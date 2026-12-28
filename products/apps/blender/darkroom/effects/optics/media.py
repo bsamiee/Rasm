@@ -4,6 +4,12 @@ from typing import Final, override
 
 import bpy
 from expression import Ok, Some
+from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.optics import chief_ray
+from rasm.compositing.operations.shapes import turned
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import Expr, math, mixed, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
@@ -12,16 +18,10 @@ from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.emission import Emission, emission, emitted, Incandescence
-from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, SEED
-from rasm.compositing.operations.optics import chief_ray
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
-from rasm.compositing.operations.shapes import turned
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Expr, math, mixed, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import stream

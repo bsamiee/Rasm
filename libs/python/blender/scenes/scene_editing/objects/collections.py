@@ -17,8 +17,8 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.edits import assigned, edited
 from rasm.datablocks.rna.paths import is_collection, Native, Struct
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, completed, Fault, joined, Outcome, Reason
-from rasm.records.trees import reached
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.traversal import reachable
 from rasm.scene_editing.objects.creation import spawned
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -98,7 +98,7 @@ def walked(root: bpy.types.LayerCollection) -> Block[tuple[bpy.types.LayerCollec
         node, ancestors = path
         return tuple((child, (*ancestors, node)) for child in node.children)
 
-    return reached(((root, ()),), children)
+    return reachable(((root, ()),), children)
 
 
 def active_editable(view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.Collection]:
@@ -144,7 +144,7 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
 
 
 def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collection, copies: frozenset[type[bpy.types.ID]], placement: Snapshot) -> Outcome[bpy.types.Collection]:
-    tree = reached((collection,), lambda held: (child for child in held.children if child.library is None))
+    tree = reachable((collection,), lambda held: (child for child in held.children if child.library is None))
     sources = dict.fromkeys(item for held in tree for item in held.objects)
     blocks = dict.fromkeys(block for item in sources if (block := item.data) is not None and type(block) in copies)
     with ExitStack() as rollback:
@@ -171,7 +171,7 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
                     if isinstance(source, bpy.types.ID) and isinstance(target, bpy.types.ID) and source != target
                 )
 
-            mapping = dict(reached(chain(collections.items(), objects.items(), data.items()), copied_parts))
+            mapping = dict(reachable(chain(collections.items(), objects.items(), data.items()), copied_parts))
             owned = frozenset(mapping.values())
 
             def remapped(value: object) -> Option[object]:
@@ -184,7 +184,7 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
                         return NOTHING
 
             def custom(group: Struct | IDPropertyGroup) -> Outcome[None]:
-                groups = reached((group,), lambda held: (item for value in held.values() for item in (value if isinstance(value, list) else (value,)) if isinstance(item, IDPropertyGroup)))
+                groups = reachable((group,), lambda held: (item for value in held.values() for item in (value if isinstance(value, list) else (value,)) if isinstance(item, IDPropertyGroup)))
                 return accumulated(
                     attempt(held, (held.id_properties_ensure() if isinstance(held, bpy.types.bpy_struct) else held).update, changes)
                     for held in groups
@@ -244,11 +244,11 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
                 original, made = pair
                 made.matrix_parent_inverse = original.matrix_parent_inverse.copy()
 
-            owners = reached(mapping.values(), children)
+            owners = reachable(mapping.values(), children)
             writes = chain.from_iterable(map(repaired, owners))
             return accumulated(writes).map(lambda _: seq.iter(positioned)(objects.items())).bind(lambda _: accumulated(map(rebuilt, tree))).bind(placed)
 
-        return retained(joined(finished, copied(tree), copied(sources), copied(blocks)), rollback)
+        return retained(combined(copied(tree), copied(sources), copied(blocks)).bind(finished), rollback)
 
 
 def grouped(item: bpy.types.Object, scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.Collection]:
@@ -279,7 +279,7 @@ def deleted(collection: bpy.types.Collection) -> Outcome[int]:
     tree = frozenset((collection, *collection.children_recursive))
     users = bpy.data.user_map(subset=tuple(tree))
     shared = tuple(child for child in tree - {collection} if child.library is not None or child.use_fake_user or users.get(child, set()) - tree)
-    included = tree - frozenset(reached(shared, lambda child: child.children))
+    included = tree - frozenset(reachable(shared, lambda child: child.children))
     items = tuple(dict.fromkeys(item for owner in included for item in owner.objects))
     return released(tuple(included)).bind(lambda count: released(tuple(item for item in items if item.users == 0)).map(lambda orphans: count + orphans))
 

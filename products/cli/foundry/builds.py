@@ -17,6 +17,8 @@ lazy import time
 
 from expression.extra.result import catch
 import msgspec
+from rasm.typography.faces.glyphs import VerticalMetrics
+from rasm.typography.shaping.corpus import Corpus
 lazy from anyio import amap, to_process, to_thread
 lazy from expression import Error, Ok, Option
 lazy from fontTools.ttLib import TTFont, TTLibError
@@ -25,23 +27,22 @@ lazy from fontTools.ufoLib.errors import UFOLibError
 lazy from packaging.markers import prepare_environment
 lazy from packaging.requirements import Requirement
 lazy from packaging.utils import canonicalize_name
+lazy from rasm.typography.faces.coverage import Coverage
+lazy from rasm.typography.rules.plans import planned, Rules
 lazy import ufoLib2
 
 from rasm.foundry.checks import Check, findings, inspected, ran
 from rasm.foundry.declaration import Declared, Faces, FontSet
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
-from rasm.records.stores import committed, content_hash, ContentHash, read, RecordFile
-from rasm.records.trees import reached
-from rasm.typography.faces.glyphs import VerticalMetrics
-from rasm.typography.shaping.corpus import Corpus
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.files import atomic_write, read_bytes, RecordFile
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.traversal import reachable
 from rasm.typography.shaping.expectations import Expected
 lazy from rasm.typography.builds import compressed, constructed, Construction, metered
-lazy from rasm.typography.faces.coverage import Coverage
 lazy from rasm.typography.faces.declaration import Face, OrnamentFace
 lazy from rasm.typography.faces.joining import fetched
 lazy from rasm.typography.requirements import Expectations, Finding, requirements, verified
 lazy from rasm.typography.rules.metrics import Metrics
-lazy from rasm.typography.rules.plans import planned, Rules
 lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -107,6 +108,11 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
         checked = tuple(sorted({verified.__module__, Expected.__module__, inspected.__module__}))
         rules = {rule.__module__ for rule in (*get_args(Rules.__value__), Metrics)}
         return combined(
+            RecordFile(path=held.corpus, decoder=msgspec.json.Decoder(Corpus)).read(),
+            _closure(package).map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure")),
+            fonts.selected(name),
+            _fingerprinted(tools).map_error(partial(Fault.of, Reason.UNREADABLE, tools)),
+        ).map(
             lambda texts, closure, selected, modules: cls(
                 declaration=held,
                 texts=texts,
@@ -115,11 +121,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
                 shared=content_hash(cls, texts, closure, sys.version_info, sys.platform, tuple((module, modules[module]) for module in sorted(modules.keys() - checked - rules))),
                 rules=frozendict({module: modules[module] for module in rules}),
                 checking=tuple((module, modules[module]) for module in checked),
-            ),
-            RecordFile(path=held.corpus, decoder=msgspec.json.Decoder(Corpus)).read(),
-            _closure(package).map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure")),
-            fonts.selected(name),
-            _fingerprinted(tools).map_error(partial(Fault.of, Reason.UNREADABLE, tools)),
+            )
         )
 
     # --- [INPUTS]
@@ -138,7 +140,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
             .read()
             .to_option()
             .filter(lambda stamp: stamp.inputs == inputs)
-            .filter(lambda stamp: read(path).map(_hashed) == Ok(stamp.hash))
+            .filter(lambda stamp: read_bytes(path).map(_hashed) == Ok(stamp.hash))
             .map(lambda stamp: Ok(_Built(face=face, path=path, stamp=stamp, current=True)))
             .default_with(partial(replace, face, original, inputs))
         )
@@ -151,7 +153,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
         return (
             fetched(self.cache)
             .bind(lambda joinings: constructed(original, face, self.texts, joinings=joinings))
-            .bind(lambda made: committed(path, lambda stage: catch(made.ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, path))).map(lambda _: made))
+            .bind(lambda made: atomic_write(path, lambda stage: catch(made.ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, path))).map(lambda _: made))
         )
 
     def _built(self, face: Faces, original: Binary, inputs: ContentHash, /) -> Outcome[_Built]:
@@ -161,7 +163,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
     def _stored(self, face: Faces, inputs: ContentHash, own: VerticalMetrics, data: bytes, /, *, metrics: VerticalMetrics | None = None) -> Outcome[_Built]:
         """Writes a face's binary and records beside it the build's inputs and bytes hashes, its own vertical metrics, and the ones the binary holds."""
         stamp = _Stamp(inputs, _hashed(data), own, own if metrics is None else metrics)
-        return committed(self.declaration.binary(face), data).bind(
+        return atomic_write(self.declaration.binary(face), data).bind(
             lambda path: RecordFile(path=self.declaration.stamp(face), decoder=msgspec.json.Decoder(_Stamp)).written(stamp).map(lambda _: _Built(face=face, path=path, stamp=stamp))
         )
 
@@ -185,8 +187,8 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
         """Writes a build's UFO source and then its binary at a family's vertical metrics, and records the build, `UNREADABLE` for a stored binary or source fontTools refuses."""
         source, buffer = self.declaration.source(done.face), BytesIO()
         with ExitStack() as opened:
-            match paired(
-                read(done.path).bind(
+            match combined(
+                read_bytes(done.path).bind(
                     lambda data: (
                         catch(TTFont, exception=TTLibError)(BytesIO(data), lazy=True, recalcBBoxes=False, recalcTimestamp=False)
                         .map(opened.enter_context)
@@ -194,13 +196,13 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
                     )
                 ),
                 catch(ufoLib2.Font.open, exception=UFOLibError)(source, lazy=False).map_error(partial(Fault.of, Reason.UNREADABLE, source)),
-            ):
+            ).outcome:
                 case Ok((font, ufo)):
                     metered(font, ufo.info, metrics)
                     font.save(buffer)
                 case Error() as faults:
                     return faults
-        return committed(source, lambda stage: catch(ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, source))).bind(
+        return atomic_write(source, lambda stage: catch(ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, source))).bind(
             lambda _: self._stored(done.face, done.stamp.inputs, done.stamp.own, buffer.getvalue(), metrics=metrics).map(lambda aligned: msgspec.structs.replace(done, stamp=aligned.stamp))
         )
 
@@ -208,7 +210,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
         """Reads the current build or applies the supplied fallback and reports elapsed time and reuse."""
         started = time.monotonic_ns()
 
-        return read(self.declaration.original(face)).bind(Binary.of).bind(partial(self._kept, replace, face)).map(lambda done: msgspec.structs.replace(done, duration=_elapsed(started)))
+        return read_bytes(self.declaration.original(face)).bind(Binary.of).bind(partial(self._kept, replace, face)).map(lambda done: msgspec.structs.replace(done, duration=_elapsed(started)))
 
     # --- [VERIFICATION]
 
@@ -234,17 +236,13 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
                 coverage = catch(_ufo_coverage, exception=UFOLibError)(source).map_error(partial(Fault.of, Reason.UNREADABLE, source))
 
         return (
-            joined(
+            combined(read_bytes(done.path).bind(Binary.of), read_bytes(self.declaration.original(face)).bind(Binary.of), coverage, approval, fetched(self.cache))
+            .bind(
                 lambda binary, original, covered, prepared, joinings: verified(binary, face, original=original, coverage=covered, approved=prepared[0], corpus=self.texts, joinings=joinings).map(
                     lambda held: _Verdict(identity=prepared[1], findings=(*external, *held))
-                ),
-                read(done.path).bind(Binary.of),
-                read(self.declaration.original(face)).bind(Binary.of),
-                coverage,
-                approval,
-                fetched(self.cache),
+                )
             )
-            .bind(lambda verdict: committed(self.declaration.check(face), msgspec.json.format(msgspec.json.encode(verdict))).map(lambda _: verdict))
+            .bind(lambda verdict: atomic_write(self.declaration.check(face), msgspec.json.format(msgspec.json.encode(verdict))).map(lambda _: verdict))
             .bind(lambda verdict: self._met(msgspec.structs.replace(done, duration=done.duration + _elapsed(started)), verdict))
         )
 
@@ -262,7 +260,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
         """Reuses current verdicts and measures stale faces in parallel after one Fontspector run over their families."""
         kept = tuple(*outcome.to_option().to_list() for outcome in held)
         files = {folder: tuple(sorted(folder.glob(f"*{suffix}"))) for folder, suffix in {(done.path.parent, done.path.suffix) for done in kept}}
-        listings = {folder: tuple((path.name, read(path).map(_hashed).default_value(None)) for path in paths) for folder, paths in files.items()}
+        listings = {folder: tuple((path.name, read_bytes(path).map(_hashed).default_value(None)) for path in paths) for folder, paths in files.items()}
         version = (await to_thread.run_sync(ran, "fontspector", "--version")).default_value(b"")
 
         def approval(done: _Built, /) -> Outcome[tuple[Option[Expected], ContentHash]]:
@@ -324,7 +322,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
     def _sourced(self, face: Faces, /) -> Outcome[Report]:
         """Writes a face's UFO source from its original."""
         started = time.monotonic_ns()
-        return read(self.declaration.original(face)).bind(Binary.of).bind(partial(self._made, face)).map(lambda _: Report(face=face.postscript, duration=_elapsed(started)))
+        return read_bytes(self.declaration.original(face)).bind(Binary.of).bind(partial(self._made, face)).map(lambda _: Report(face=face.postscript, duration=_elapsed(started)))
 
     def _approved(self, face: Faces, /) -> Outcome[Report]:
         """Writes the shaping approval of a face's current build, `ABSENT` for a face no shaping requirement reads."""
@@ -333,9 +331,9 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
             self._staged(face) if any(isinstance(requirement, Expectations) for requirement in requirements(face)) else Error(Fault.of(Reason.ABSENT, face.postscript, member="shaping requirement"))
         ).bind(
             lambda done: (
-                read(done.path)
+                read_bytes(done.path)
                 .bind(Binary.of)
-                .bind(lambda binary: committed(self.declaration.approved(face), Expected.of(binary, self.texts).encoded))
+                .bind(lambda binary: atomic_write(self.declaration.approved(face), Expected.of(binary, self.texts).encoded))
                 .map(lambda _: Report(face=face.postscript, duration=_elapsed(started), hash=done.stamp.hash))
             )
         )
@@ -365,7 +363,7 @@ def _installed(name: str, /) -> tuple[str, tuple[Requirement, ...]]:
 
 @catch(exception=metadata.PackageNotFoundError)
 def _closure(package: str, /) -> frozendict[str, str]:
-    return frozendict({name: _installed(name)[0] for name, _ in reached(((package, frozenset[str]()),), _required)})
+    return frozendict({name: _installed(name)[0] for name, _ in reachable(((package, frozenset[str]()),), _required)})
 
 
 def _required(held: tuple[str, frozenset[str]], /) -> Iterable[tuple[str, frozenset[str]]]:
@@ -402,9 +400,9 @@ def _published(destination: Path, done: _Built, /) -> Outcome[Report]:
     started = time.monotonic_ns()
     target = destination / done.path.name
     return (
-        read(done.path)
+        read_bytes(done.path)
         .filter_with(lambda data: _hashed(data) == done.stamp.hash, lambda _: Fault.of(Reason.ABSENT, done.face.postscript, member="verified build"))
-        .bind(lambda data: accumulated(starmap(committed, ((target, data), (target.with_suffix(".woff2"), compressed(data))))))
+        .bind(lambda data: accumulated(starmap(atomic_write, ((target, data), (target.with_suffix(".woff2"), compressed(data))))))
         .map(lambda _: Report(face=done.face.postscript, duration=_elapsed(started), hash=done.stamp.hash))
     )
 

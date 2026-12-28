@@ -11,16 +11,17 @@ from typing import ClassVar, Literal, Self
 
 import bpy
 import msgspec
+from rasm.materials.surfaces.closures import bsdf, bsdf_inputs, openpbr_role
+from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
+from rasm.nodes.expressions.terms import Component, Expr, math, mixed, Term, vector, xyz
 
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.image_data.sources.files import tiled_path
 from rasm.image_data.sources.tags import Tag
-from rasm.materials.surfaces.closures import bsdf, bsdf_inputs, openpbr_role
-from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_TAG, image_texture, ImagePlane, ImageSource
-from rasm.nodes.expressions.terms import Component, Expr, math, mixed, Term, vector, xyz
 from rasm.records.faults import accumulated, Outcome
-from rasm.records.fields import Case, Finite, Unit
+from rasm.records.fields import Finite, Unit
+from rasm.records.structs import Case
 from rasm.textures.materials.channels import map_kind, MapKind
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -14,14 +14,14 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import platformdirs
-
-from rasm.mahak.evidence import Anchor, Capture, digest, Provenance, Route
 from rasm.mahak.grading import Channel, CROP, Kind, Light, STILL, View
 from rasm.mahak.patches import Frame, Side
+
+from rasm.mahak.evidence import Anchor, Capture, digest, Provenance, Route
 from rasm.rasters.color.colorimetry import srgb_eotf, srgb_oetf
 from rasm.rasters.files import images
 from rasm.records.faults import completed, Fault, Outcome, Reason
-from rasm.records.stores import committed
+from rasm.records.files import atomic_write
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -340,7 +340,7 @@ def publish(kit: Kit, /) -> Outcome[Kit]:
         target = whole.path(pair.file)
         return Ok(target) if target.is_file() else completed(read(kit.path(file)) for file in (pair.left, pair.right)).bind(halves)
 
-    return completed(map(joined, pairs)).bind(lambda _: committed(whole.folder / "kit.json", msgspec.json.encode(whole))).map(lambda _: whole)
+    return completed(map(joined, pairs)).bind(lambda _: atomic_write(whole.folder / "kit.json", msgspec.json.encode(whole))).map(lambda _: whole)
 
 
 def paired(kit: Kit, draw: numpy.random.Generator, /) -> Iterator[Pair]:

@@ -10,6 +10,7 @@ from expression import NOTHING, Ok, option, Some
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
+from rasm.nodes.expressions.terms import Expr
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.errors import HostReason
@@ -19,13 +20,12 @@ from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.writes import written
 from rasm.materials.overrides import Clay, shaded
 from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.topology import Graph, Members
 from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.editing import active_output, created, group_set, group_tree, tree_of
 from rasm.nodes.trees.links import endpoints, linked_sockets
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_sessions.capture.results import intermediate
 from rasm.render_sessions.previews.capture import Readback
 from rasm.render_sessions.previews.compositor import Staging
@@ -101,10 +101,8 @@ def _swatched(identity: Identity, target: PreviewTarget) -> Outcome[bpy.types.Ma
         )
 
     desired = editor.held().bind(lambda root: editor.tree(root).to_result_with(partial(Fault.of, Reason.ABSENT, editor, member=target.node))).bind(partial(_node, name=target.node)).bind(graph)
-    return joined(
-        lambda material, graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, identity.manifest.id)).map(lambda _: material),
-        SWATCH.created(identity.manifest.id, bpy.data.materials.new, "Swatch"),
-        desired,
+    return combined(SWATCH.created(identity.manifest.id, bpy.data.materials.new, "Swatch"), desired).bind(
+        lambda material, graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, identity.manifest.id)).map(lambda _: material)
     )
 
 
@@ -119,7 +117,7 @@ def _clayed(identity: Identity, copies: ExitStack, target: PreviewTarget) -> Out
                 socket_at(node.inputs, "Material").bind(lambda socket: written(socket, ("default_value",), material)),
             )).map(lambda _: None)
 
-        return joined(connected, active_output(group), created(group, bpy.types.GeometryNodeSetMaterial))
+        return combined(active_output(group), created(group, bpy.types.GeometryNodeSetMaterial)).bind(connected)
 
     def prepared(copied: bpy.types.Object, group: bpy.types.NodeTree, material: bpy.types.Material) -> Outcome[bpy.types.Object]:
         modifiers = copied.modifiers
@@ -133,7 +131,7 @@ def _clayed(identity: Identity, copies: ExitStack, target: PreviewTarget) -> Out
         )).map(lambda _: copied)
 
     clay = CLAY.created(identity.manifest.id, bpy.data.materials.new, "Clay").bind(lambda mat: shaded(mat, Clay(), identity))
-    return joined(prepared, editor.item.resolve().bind(lambda item: _copied(identity, item, copies)), editor.held().bind(lambda tree: _copied(identity, tree, copies)), clay)
+    return combined(editor.item.resolve().bind(lambda item: _copied(identity, item, copies)), editor.held().bind(lambda tree: _copied(identity, tree, copies)), clay).bind(prepared)
 
 
 def _exposed(identity: Identity, copies: ExitStack, target: PreviewTarget, root: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:

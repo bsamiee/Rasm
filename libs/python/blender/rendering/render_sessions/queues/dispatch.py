@@ -36,9 +36,10 @@ from rasm.editors.layout import buttons, containers, rows
 from rasm.editors.layout.rows import FUNCTIONS
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.text import Label
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason, typed
-from rasm.records.fields import label
-from rasm.records.stores import content_hash, RecordFile
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash
+from rasm.records.names import label
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, RenderFrames
 from rasm.render_jobs.queues.progress import Progress
@@ -93,10 +94,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
                 return (type(preferences.target).__name__, f"{len(frames)} jobs, {delivery} delivery frames", *((f"{extra} additional temporal source renders",) if extra else ()))
 
             return combined(
-                described,
                 dispatcher.preference.read(dispatcher.identity),
                 dispatcher.planned(context, properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning).bind(lambda plan: accumulated(map(counts, plan.scopes))),
-            )
+            ).map(described)
 
         return Operator.of(
             Dispatch,
@@ -128,14 +128,10 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def bound(self, identity: Identity) -> Outcome[Dispatcher]:
         """Binds dispatcher to identity stores, render sets, routing, render, planning, and queue preference."""
-        return combined(
+        return combined(self.sets.bound(identity), FrameSize().bound(identity), RoutingRow.bound(identity), QueueRun.record.attachment.bound(identity)).map(
             lambda sets, size, routing, run: Dispatcher(
                 identity, QUEUES[identity], sets, size, routing, run, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal
-            ),
-            self.sets.bound(identity),
-            FrameSize().bound(identity),
-            RoutingRow.bound(identity),
-            QueueRun.record.attachment.bound(identity),
+            )
         )
 
     @staticmethod
@@ -238,7 +234,7 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
                 bindings = (*(("scene camera", name) for name in option.of_optional(camera).to_list()), *((f"marker at frame {marker.frame}", marker.camera) for marker in markers))
             case FixedCamera(camera=camera):
                 gaps, bindings = (), (("fixed camera", camera),)
-        return paired(
+        return combined(
             accumulated((
                 *(Error(Fault.of(Reason.ABSENT, scene, member=frame)) for frame in gaps),
                 *(
@@ -252,20 +248,23 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
             pathed.path(scene, day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
             option.of_optional(scope.layer).map(lambda name: layer_of(scene, name).map(lambda _: None)).default_value(Ok(None)),
             preflight_scene(scene, framing=dispatcher.framed.read(scene)),
-        ).map(lambda _: None)
+        ).map(lambda *_: None)
 
     def planned(plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager, host_preferences: bpy.types.Preferences) -> Outcome[Done]:
-        return paired(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in plan.scopes)).bind(
-            lambda _: launched(dispatcher, plan, preferences, manager, host_preferences.filepaths.render_output_directory)
+        return combined(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in plan.scopes)).bind(
+            lambda *_: launched(dispatcher, plan, preferences, manager, host_preferences.filepaths.render_output_directory)
         )
 
-    return joined(
-        planned,
-        dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing),
-        dispatcher.preference.read(identity),
-        rooted(bpy.types.WindowManager, context),
-        rooted(bpy.types.Preferences, context),
-    ).bind(lambda done: dispatcher.watched().map(lambda _: done))
+    return (
+        combined(
+            dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing),
+            dispatcher.preference.read(identity),
+            rooted(bpy.types.WindowManager, context),
+            rooted(bpy.types.Preferences, context),
+        )
+        .bind(planned)
+        .bind(lambda done: dispatcher.watched().map(lambda _: done))
+    )
 
 
 def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager, output_directory: str) -> Outcome[Done]:

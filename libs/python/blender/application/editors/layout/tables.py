@@ -7,13 +7,13 @@ from pathlib import PurePath
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
+from rasm.editors.layout.containers import split
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import Native, rna_definition, RnaPath, Struct, subclass
-from rasm.editors.layout.containers import split
 from rasm.editors.layout.members import marked
 from rasm.editors.layout.rows import ConditionalRow, realized, RowContent, RowDraw
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -46,7 +46,7 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
 
         named = option.of_optional(rna_definition(owner_type).name_property).to_result_with(lambda: Fault.of(Reason.ABSENT, owner_type, member="name_property"))
         settings = accumulated(Descriptor.resolve(owner_type, path, bpy.types.Property) for path in self.settings).map(lambda found: tuple(leaf for each in found for leaf in each.leaves(kinds)))
-        return combined(partial(partial, self.shown, identity), named, settings.bind(lambda found: accumulated(map(celled, found))))
+        return combined(named, settings.bind(lambda found: accumulated(map(celled, found)))).map(partial(partial, self.shown, identity))
 
     def shown(self, identity: Identity, name: bpy.types.StringProperty, held: tuple[tuple[Descriptor, RowDraw], ...], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws owner names over one row of cells per setting across the scope's owners."""

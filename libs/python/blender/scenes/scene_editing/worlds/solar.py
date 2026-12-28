@@ -7,6 +7,7 @@ import bpy
 from expression import option
 import numpy
 from numpy.typing import NDArray
+from rasm.scene_editing.worlds.atmosphere import angular_sky
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.animation import curves
@@ -14,7 +15,6 @@ from rasm.datablocks.ids.marks import Mark
 from rasm.datablocks.rna.paths import id_path, RnaPath
 from rasm.lighting.solar import SunPosition
 from rasm.records.faults import Outcome
-from rasm.scene_editing.worlds.atmosphere import angular_sky
 from rasm.scene_editing.worlds.environment import effective_worlds, followers
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -13,6 +13,10 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.datablocks.rna.properties import annotated
+from rasm.editors.images.render_viewer import editor_image
+from rasm.editors.layout.containers import even, grouped
+from rasm.editors.resources.theme import Color, display_color, Metrics
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -27,15 +31,12 @@ from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import called
 from rasm.datablocks.rna.enums import choices, enum_choices, EnumItem, IconedItem, offered
 from rasm.datablocks.rna.paths import rna, RnaPath, rooted
-from rasm.datablocks.rna.properties import annotated
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.drawing.handlers import HandlerRefresh, Refresh
 from rasm.editors.images.compare import CompareView
-from rasm.editors.images.render_viewer import editor_image
 from rasm.editors.images.views import coverage, draw_masks, overlaid, revealed
 from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import even, grouped
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.galleries import Gallery
 from rasm.editors.layout.members import Member
@@ -45,7 +46,6 @@ from rasm.editors.layout.text import Label
 from rasm.editors.resources.icons import Icon
 from rasm.editors.resources.previews import PREVIEWS
 from rasm.editors.resources.textures import Texture, Textures
-from rasm.editors.resources.theme import Color, display_color, Metrics
 from rasm.editors.screens.areas import Located
 from rasm.editors.screens.arrangements import EditorState
 from rasm.image_data.color.views import viewed
@@ -55,9 +55,9 @@ from rasm.image_data.sources.tags import Tag
 from rasm.rasters.analysis.comparison import Comparison, Metric, Severity, Threshold
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import combined, Fault, joined, Outcome, paired, Reason
-from rasm.records.stores import ContentHash
-from rasm.records.trees import Deleted, diff, Edit, Inserted, Moved
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.hashes import ContentHash
+from rasm.records.trees import Deleted, Edit, Inserted, Moved
 from rasm.render_sessions.capture.frames import CompletedRender
 from rasm.render_sessions.review.history import RenderHistory, Renders
 
@@ -163,25 +163,21 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def browsed(self, identity: Identity, context: bpy.types.Context) -> Outcome[Browsing]:
         """Returns the window manager's browser."""
-        return combined(lambda bound, window_manager: bound.struct(window_manager), self.browsing.bound(identity), rooted(bpy.types.WindowManager, context))
+        return combined(self.browsing.bound(identity), rooted(bpy.types.WindowManager, context)).map(lambda bound, window_manager: bound.struct(window_manager))
 
     def chosen(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Renders, ContentHash]]:
         """Returns renders and the stored render the browser draws as before frame, absent fault while none is stored."""
-        return joined(
-            lambda browsed, held: held.before(browsed.picked).map(lambda key: (held, key)).to_result_with(partial(Fault.of, Reason.ABSENT, self.history.record(identity).path, member="stored render")),
-            self.browsed(identity, context),
-            self.history.held(identity),
+        return combined(self.browsed(identity, context), self.history.held(identity)).bind(
+            lambda browsed, held: held.before(browsed.picked).map(lambda key: (held, key)).to_result_with(partial(Fault.of, Reason.ABSENT, self.history.record(identity).path, member="stored render"))
         )
 
     def caption(self, identity: Identity, context: bpy.types.Context) -> Outcome[str]:
         """Returns the shown frame's history name, the image's own name for a frame the history holds no entry of."""
         image = rooted(bpy.types.SpaceImageEditor, context).bind(lambda space: editor_image(context).to_result_with(partial(Fault.of, Reason.ABSENT, space, member="image")))
-        return combined(
+        return combined(image, self.history.held(identity)).map(
             lambda shown, held: (
                 self.history.stored.marked(identity.manifest.id, shown).bind(lambda mark: mark.content).bind(lambda key: option.of_optional(held.names.get(key))).default_value(shown.name)
-            ),
-            image,
-            self.history.held(identity),
+            )
         )
 
     def note(self, identity: Identity, context: bpy.types.Context) -> tuple[str, ...]:
@@ -213,9 +209,9 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         match baseline:
             case Baseline.STORED_RENDER:
-                return combined(stored, self.chosen(identity, context).bind(selected), caption, projection)
+                return combined(self.chosen(identity, context).bind(selected), caption, projection).map(stored)
             case Baseline.VIEW_LAYER:
-                return combined(raw, rooted(bpy.types.Scene, context).bind(partial(self.view, identity)), caption, projection)
+                return combined(rooted(bpy.types.Scene, context).bind(partial(self.view, identity)), caption, projection).map(raw)
 
     def side(
         self, identity: Identity, context: bpy.types.Context, baseline: Baseline, shown: tuple[bpy.types.Image, ImageFile, CompletedRender]
@@ -244,14 +240,15 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return self.reference(identity, context, Baseline[browser.baseline], *shown)
 
         return (
-            joined(source, self.browsed(identity, context), self.history.selected(identity, context))
+            combined(self.browsed(identity, context), self.history.selected(identity, context))
+            .bind(source)
             .bind(picture)
             .or_else_with(lambda faults: Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults))
         )
 
     def compared(self, identity: Identity, context: bpy.types.Context) -> Outcome[Comparison]:
         """Compares the browser's before frame with the shown buffer through the selected OCIO viewing pipeline."""
-        return joined(lambda browsed, frame: self.measured(identity, context, Baseline[browsed.baseline], frame), self.browsed(identity, context), self.read(identity, context))
+        return combined(self.browsed(identity, context), self.read(identity, context)).bind(lambda browsed, frame: self.measured(identity, context, Baseline[browsed.baseline], frame))
 
     def measured(self, identity: Identity, context: bpy.types.Context, baseline: Baseline, shown: tuple[bpy.types.Image, ImageFile, CompletedRender]) -> Outcome[Comparison]:
         """Compares the shown frame with its baseline in the editor's display encoding."""
@@ -261,7 +258,9 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             before, _, _, view = side
             output = view.display_colorspace(config).or_else_with(lambda: view.colorspace(config).filter(lambda space: not space.isData()))
             colorspace = output.to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{view.display}/{view.view}"))
-            return joined(lambda form, colorspace: Comparison.of(before, form, config, colorspace.getName(), data_range=1.0), view.form(config, shown[1].rgba(), shown[1].colorspace), colorspace)
+            return combined(view.form(config, shown[1].rgba(), shown[1].colorspace), colorspace).bind(
+                lambda form, colorspace: Comparison.of(before, form, config, colorspace.getName(), data_range=1.0)
+            )
 
         return self.side(identity, context, baseline, shown).bind(compared)
 
@@ -313,7 +312,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return (
             self
             .chosen(call.identity, call.context)
-            .bind(lambda pair: paired(self.history.snapshot(call.identity, pair[1]).read(), rooted(bpy.types.Scene, call.context)))
+            .bind(lambda pair: combined(self.history.snapshot(call.identity, pair[1]).read(), rooted(bpy.types.Scene, call.context)).outcome)
             .bind(lambda pair: restored(*pair))
         )
 
@@ -336,9 +335,11 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self
             .chosen(call.identity, call.context)
             .bind(
-                lambda pair: paired(self.history.snapshot(call.identity, pair[1]).read(), rooted(bpy.types.Scene, call.context).bind(lambda scene: Snapshot.capture(scene, owned=call.identity.owns)))
+                lambda pair: (
+                    combined(self.history.snapshot(call.identity, pair[1]).read(), rooted(bpy.types.Scene, call.context).bind(lambda scene: Snapshot.capture(scene, owned=call.identity.owns))).outcome
+                )
             )
-            .map(lambda snapshots: Done(notes=tuple(("INFO", noted(edit)) for edit in diff(snapshots[0].tree, snapshots[1].tree)) or (("INFO", "Settings match stored render"),)))
+            .map(lambda snapshots: Done(notes=tuple(("INFO", noted(edit)) for edit in snapshots[0].tree.diff(snapshots[1].tree)) or (("INFO", "Settings match stored render"),)))
         )
 
     def open_render(self, call: Call[Empty]) -> Outcome[Answer]:
@@ -363,7 +364,9 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def shown(image: bpy.types.Image) -> Outcome[Answer]:
             context = call.context
             editor = rooted(bpy.types.SpaceImageEditor, context).bind(lambda _: Located.current(context)).or_else_with(lambda _: revealed(context))
-            return joined(EditorState.applied, EditorState.of(bpy.types.SpaceImageEditor, {("image",): IdName.of(image)}), editor).map(lambda _: Done(notes=(("INFO", f"Showing {image.name}"),)))
+            return (
+                combined(EditorState.of(bpy.types.SpaceImageEditor, {("image",): IdName.of(image)}), editor).bind(EditorState.applied).map(lambda _: Done(notes=(("INFO", f"Showing {image.name}"),)))
+            )
 
         return self.chosen(call.identity, call.context).bind(opened).bind(shown)
 

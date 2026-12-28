@@ -5,12 +5,12 @@ from itertools import count
 
 from MaterialX.PyMaterialXCore import NodeDef
 from msgspec import Struct
-
 from rasm.materials.exchange.bindings import CONTEXT, sdr, shade, usd
 from rasm.materials.exchange.usd_shaders import MATERIAL_TERMINALS
-from rasm.records.trees import reached
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_library
+
+from rasm.records.traversal import reachable
 
 mtlx = import_module("pxr.UsdMtlx")
 
@@ -102,7 +102,7 @@ def prune_material(material: object, /, *, retain_materialx: bool) -> None:
         return tuple(stage.GetAttributeAtPath(supplier) for port in inputs for supplier in usd.Attribute.GetConnections(port) if supplier.HasPrefix(path))
 
     outputs = tuple(port.GetAttr() for port in shade.Material.GetOutputs(material))
-    live = {parent for attribute in reached(outputs, suppliers) for parent in usd.Attribute.GetPath(attribute).GetPrimPath().GetPrefixes()}
+    live = {parent for attribute in reachable(outputs, suppliers) for parent in usd.Attribute.GetPath(attribute).GetPrimPath().GetPrefixes()}
     for child in reversed(tuple(usd.PrimRange(prim))):
         if child.GetPath() not in live and (child.IsA(shade.Shader) or child.IsA(shade.NodeGraph)) and not child.GetChildren():
             stage.RemovePrim(child.GetPath())

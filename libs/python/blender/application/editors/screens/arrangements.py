@@ -7,12 +7,12 @@ from typing import Literal, Self, TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.editors.resources.theme import Metrics
 
 from rasm.datablocks.operators import Operation, Setting
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import Native, RnaPath, Struct, struct_at
 from rasm.datablocks.rna.values import Value
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaRef, Edge, Located, reached, retyped, window_screen, windows
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 

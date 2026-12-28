@@ -17,7 +17,7 @@ from rasm.rasters.color.colorimetry import bradford_matrix, Rgb, WhitePoint
 from rasm.rasters.color.processors import basis, called, color_space, curve_transform, matrix, optimized_group, processor, Stops, WorkingSpace
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Name, NonNegative
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -201,7 +201,7 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         viewing = correction.bind(assembled)
         if not curves or self.curve_lut is None:
             return viewing
-        return joined(lambda stages, native: processor(PyOpenColorIO.Config.CreateRaw(), PyOpenColorIO.GroupTransform([*stages, native.createGroupTransform()])), self._curves(), viewing)
+        return combined(self._curves(), viewing).bind(lambda stages, native: processor(PyOpenColorIO.Config.CreateRaw(), PyOpenColorIO.GroupTransform([*stages, native.createGroupTransform()])))
 
     def processor(self, config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[PyOpenColorIO.Processor]:
         """Compiles the configured view with white balance and exposure in scene-linear space. Data spaces pass through."""
@@ -215,10 +215,8 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         if source.isData():
             return Ok(numpy.array(values, dtype=numpy.float32, copy=True, order="C"))
         if self.curve_lut is not None and values.shape[-1] >= 4:
-            return combined(
-                lambda curve, view: applied(view.getDefaultCPUProcessor(), applied(curve.getDefaultCPUProcessor(), values, straight=True)),
-                self.curve_processor(),
-                self._processor(config, source, curves=False),
+            return combined(self.curve_processor(), self._processor(config, source, curves=False)).map(
+                lambda curve, view: applied(view.getDefaultCPUProcessor(), applied(curve.getDefaultCPUProcessor(), values, straight=True))
             )
         return self._processor(config, source).map(lambda built: applied(built.getDefaultCPUProcessor(), values))
 
@@ -227,10 +225,8 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def tagged(source: PyOpenColorIO.ColorSpace) -> Outcome[ImageFile]:
             target = Some(source) if source.isData() else self.colorspace(config)
-            return combined(
-                lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()),
-                self._form(config, values, source),
-                target.to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{self.display}/{self.view}")),
+            return combined(self._form(config, values, source), target.to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{self.display}/{self.view}"))).map(
+                lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName())
             )
 
         return color_space(config, working).bind(tagged)

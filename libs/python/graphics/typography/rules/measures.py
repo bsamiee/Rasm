@@ -5,16 +5,16 @@ lazy from collections.abc import Collection, Mapping
 lazy from functools import cache
 
 import msgspec
+from rasm.typography.faces.names import Form, GlyphName
 lazy from expression import option
 lazy from expression.collections import Block
 lazy from expression.extra.result import catch, traverse
 lazy from fontTools.misc.transform import Offset, Transform
-
-from rasm.typography.faces.names import Form, GlyphName
-lazy from rasm.records.faults import combined, Fault, Outcome, Reason
 lazy from rasm.typography.faces.glyphs import Anchor, Component, Glyph, Letter, Point, role, Side, Source
-lazy from rasm.typography.faces.joining import Joinings
 lazy from rasm.typography.outlines import paths
+
+lazy from rasm.records.faults import combined, Fault, Outcome, Reason
+lazy from rasm.typography.faces.joining import Joinings
 lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -78,13 +78,12 @@ def mapped(source: Source, matrices: Mapping[str, Transform], /) -> Source:
 def placement(source: Source, original: Binary, stem: int, /) -> Outcome[tuple[Glyph, paths.Box, Transform]]:
     """Acquires the source stem, its outline box and the map from its original height and foot together."""
     return combined(
-        lambda bounded, extent: (*bounded, Transform(scale := bounded[1].height / extent.height, 0, 0, scale, 0, bounded[1].ymin - scale * extent.ymin)),
         bounded_glyph(source, stem),
         option
         .of_optional(original.encoded.get(stem))
         .bind(lambda name: option.of_optional(original.extent(name)))
         .to_result_with(lambda: Fault.of(Reason.ABSENT, "original", member=f"outline of {GlyphName(stem=(stem,)).text}")),
-    )
+    ).map(lambda bounded, extent: (*bounded, Transform(scale := bounded[1].height / extent.height, 0, 0, scale, 0, bounded[1].ymin - scale * extent.ymin)))
 
 
 def text_outline(original: Binary, text: str, /) -> tuple[tuple[Point, ...], ...]:

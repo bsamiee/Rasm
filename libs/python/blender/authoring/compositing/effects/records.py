@@ -10,18 +10,19 @@ from expression import Ok, Option
 import msgspec
 import OpenImageIO
 import PyOpenColorIO
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.operations.blending import Blend
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import Outcome
-from rasm.records.fields import Case, Name
+from rasm.records.fields import Name
+from rasm.records.structs import Case
 from rasm.render_outputs.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------

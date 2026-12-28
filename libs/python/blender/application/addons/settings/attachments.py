@@ -13,6 +13,7 @@ import bpy
 from expression import Error, fst, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
+from rasm.datablocks.rna.properties import annotated
 
 from rasm.addons.lifecycle.callbacks import Startup
 from rasm.addons.lifecycle.identity import Identity
@@ -25,12 +26,11 @@ from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import node_trees
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
-from rasm.datablocks.rna.properties import annotated
 from rasm.datablocks.rna.values import stored
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import Host, Stored
-from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason
-from rasm.records.fields import Dated, History, Retention
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.history import Dated, History, Retention
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -116,7 +116,7 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         def apply(current: Snapshot, excluded: frozenset[RnaPath]) -> Outcome[bool]:
             return preset.projected(group, current, excluded).bind(lambda pair: pair[0].apply(group).outcome.map(lambda _: True) if pair[1] != current else Ok(False))
 
-        return joined(apply, Snapshot.capture(group), self._excluded(group, (preset,)))
+        return combined(Snapshot.capture(group), self._excluded(group, (preset,))).bind(apply)
 
     # --- [HISTORY]
 
@@ -134,7 +134,7 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         def kept(record: Snapshot, history: History[Snapshot], change: Option[V]) -> Outcome[Option[V]]:
             return self.history_store.write(group, history.add(Dated(moment=moment, value=record), retention)).map(lambda _: change) if change.is_some() else Ok(change)
 
-        return joined(lambda record, history: write().bind(partial(kept, record, history)), Snapshot.capture(group), self._history(group))
+        return combined(Snapshot.capture(group), self._history(group)).bind(lambda record, history: write().bind(partial(kept, record, history)))
 
     def stepped(self, host: Host, offset: int, moment: datetime.datetime, retention: Retention) -> Outcome[Option[None]]:
         """Undoes for positive offset, redoes for negative, preserving both branches on refusal."""
@@ -142,12 +142,12 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
         def moved(target: Snapshot, arrived: History[Snapshot], kept: History[Snapshot]) -> Outcome[Option[None]]:
             answer = target.apply(group).outcome
-            return paired(answer, self.history_store.write(group, arrived if answer.is_ok() else kept)).map(lambda _: Some(None))
+            return combined(answer, self.history_store.write(group, arrived if answer.is_ok() else kept)).map(lambda *_: Some(None))
 
         def navigated(record: Snapshot, history: History[Snapshot]) -> Outcome[Option[None]]:
             return history.step(offset, Dated(moment=moment, value=record), retention).map(lambda found: moved(*found)).default_value(Ok(NOTHING))
 
-        return joined(navigated, Snapshot.capture(group), self._history(group))
+        return combined(Snapshot.capture(group), self._history(group)).bind(navigated)
 
     def forgotten(self, host: Host, offset: int) -> Outcome[Option[Snapshot]]:
         """Removes the snapshot at signed one-based offset, leaving the live group unchanged."""

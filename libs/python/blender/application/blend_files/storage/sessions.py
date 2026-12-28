@@ -13,7 +13,7 @@ from rasm.datablocks.errors import HostReason
 from rasm.datablocks.operators import called, Operation, Setting
 from rasm.datablocks.rna.edits import restored
 from rasm.records.faults import Fault, Outcome
-from rasm.records.stores import folder_made
+from rasm.records.files import make_folder
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -99,7 +99,7 @@ def opened(path: Path, /, **params: Setting) -> Outcome[BlendFile]:
 
 def saved(path: Path, operator: Operation = bpy.ops.wm.save_as_mainfile, /, **params: Setting) -> Outcome[Path]:
     """Saves the session through a save operator and its keywords, returning the file written."""
-    return folder_made(path.parent).bind(lambda _: called(operator, {**params, "filepath": str(path)})).map(lambda _: path if params.get("copy") is True else Path(bpy.data.filepath))
+    return make_folder(path.parent).bind(lambda _: called(operator, {**params, "filepath": str(path)})).map(lambda _: path if params.get("copy") is True else Path(bpy.data.filepath))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -7,14 +7,14 @@ import msgspec
 lazy from expression import Ok
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.ttLib import TTFont
-
-from rasm.typography.faces.declaration import Band
-from rasm.typography.rules import measures
-lazy from rasm.records.faults import Outcome
 lazy from rasm.typography.faces.glyphs import Source, VerticalMetrics
 lazy from rasm.typography.faces.names import Form
 lazy from rasm.typography.outlines import measure, paths
 lazy from rasm.typography.shaping.corpus import Corpus
+
+from rasm.typography.faces.declaration import Band
+from rasm.typography.rules import measures
+lazy from rasm.records.faults import Outcome
 lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------

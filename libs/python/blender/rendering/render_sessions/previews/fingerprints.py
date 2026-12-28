@@ -25,8 +25,9 @@ from rasm.image_data.pixels.arrays import pixels
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import accumulated, combined, Fault, Outcome
-from rasm.records.stores import content_hash, ContentHash
-from rasm.records.trees import reached, Tree
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.traversal import reachable
+from rasm.records.trees import Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -122,7 +123,7 @@ def content_fingerprint(
                 members = Descriptor.saved(block, lambda prop: prop != bpy.types.Image.bl_rna.properties["pixels"])
                 settings = msgspec.msgpack.encode((block.type, block.is_float))
                 packed = tuple(numpy.frombuffer(file.data, numpy.uint8) for part in block.packed_files for file in option.of_optional(part.packed_file).to_list())
-                return combined(lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed))), pixels(block), Snapshot.capture(block, Some(members)))
+                return combined(pixels(block), Snapshot.capture(block, Some(members))).map(lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed))))
 
     @cache
     def linked(link: bpy.types.NodeLink) -> Outcome[tuple[ContentHash, tuple[()]]]:
@@ -297,7 +298,7 @@ def content_fingerprint(
             case bpy.types.NodeTree():
                 return graph(key, key, key.nodes)
             case bpy.types.Node(id_data=bpy.types.NodeTree() as tree):
-                return graph(key, tree, reached((key,), lambda node: feeding(tree)[node]))
+                return graph(key, tree, reachable((key,), lambda node: feeding(tree)[node]))
             case bpy.types.Mesh() | bpy.types.Curve() | bpy.types.Curves() | bpy.types.PointCloud() | bpy.types.GreasePencil() | bpy.types.Lattice() | bpy.types.MetaBall() | bpy.types.Volume():
                 return elements(key)
             case bpy.types.ID():

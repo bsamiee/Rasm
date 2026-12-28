@@ -18,10 +18,10 @@ from anyio.from_thread import start_blocking_portal
 from expression import Ok
 import msgspec
 import pytest
+from rasm.render_jobs.errors import JobReason
 
 from rasm.records.faults import Outcome, Reason
-from rasm.records.stores import RecordFile
-from rasm.render_jobs.errors import JobReason
+from rasm.records.files import RecordFile
 from rasm.render_jobs.queues.control import Request
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import Frames, Job, RenderQueue

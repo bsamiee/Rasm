@@ -11,6 +11,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
+from rasm.datablocks.rna.properties import annotated
 
 from rasm.addons.commands.calls import Call, documented
 from rasm.addons.commands.results import Answer, Done, ReportEntry, Unchanged
@@ -21,10 +22,9 @@ from rasm.datablocks.errors import HostReason, rendered
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.properties import annotated
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.records.fields import label
+from rasm.records.names import label
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -323,7 +323,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
                 skipped = release(NOTHING).swap().default_value(())
                 return self.finished(operator, Ok(msgspec.structs.replace(done, skipped=(*done.skipped, *skipped))))
             case _:
-                return self.finished(operator, combined(lambda answer, _: answer, result, release(Some(context))))
+                return self.finished(operator, combined(result, release(Some(context))).map(lambda answer, _: answer))
 
     # --- [REPORTS]
 

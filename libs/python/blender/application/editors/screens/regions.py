@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
-
-from rasm.datablocks.rna.paths import root_in
 from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.resources.theme import Metrics
+
+from rasm.datablocks.rna.paths import root_in
 from rasm.editors.screens.areas import areas, Located
 from rasm.records.faults import Outcome
 

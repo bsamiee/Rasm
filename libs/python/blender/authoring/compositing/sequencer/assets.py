@@ -18,7 +18,7 @@ from rasm.blend_files.assets.publishing import published
 from rasm.datablocks.rna.enums import choices, EnumItem
 from rasm.datablocks.rna.paths import rooted, Struct
 from rasm.datablocks.rna.writes import written
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -87,7 +87,7 @@ def save_effect(call: Call[Saving]) -> Outcome[Answer]:
     return (
         catch(lambda: AssetMark(key=save_effect.key, catalog=chosen.catalog), exception=msgspec.ValidationError)()
         .map_error(partial(Fault.of, Reason.INVALID, chosen.catalog))
-        .bind(lambda mark: joined(partial(stored, mark), group, folder))
+        .bind(lambda mark: combined(group, folder).bind(partial(stored, mark)))
     )
 
 

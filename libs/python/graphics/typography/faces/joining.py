@@ -13,7 +13,7 @@ lazy from expression.extra.result import catch
 lazy import httpx2
 
 lazy from rasm.records.faults import Fault, Outcome, Reason
-lazy from rasm.records.stores import committed, read
+lazy from rasm.records.files import atomic_write, read_bytes
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -53,14 +53,14 @@ def fetched(cache: Path, /) -> Outcome[Joinings]:
         return Ok(data).filter_with(lambda _: digest == pinned, lambda _: Fault.of(Reason.OUTSIDE, source, digest, member=f"SHA-256 {pinned}"))
 
     return (
-        read(held)
+        read_bytes(held)
         .bind(verified)
         .or_else_with(
             lambda _: (
                 catch(lambda: httpx2.get(source, follow_redirects=True).raise_for_status().content, exception=httpx2.HTTPError)()
                 .map_error(partial(Fault.of, Reason.FAILED, source))
                 .bind(verified)
-                .bind(lambda data: committed(held, data).map(lambda _: data))
+                .bind(lambda data: atomic_write(held, data).map(lambda _: data))
             )
         )
         .map(

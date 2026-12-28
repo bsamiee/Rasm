@@ -7,6 +7,7 @@ from typing import Annotated, Final
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
+from rasm.editors.layout.containers import aligned
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Open
@@ -15,7 +16,6 @@ from rasm.addons.commands.results import Answer, Done, Unchanged
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.rna.paths import PropertyRows, rooted, Struct
 from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import aligned
 from rasm.editors.layout.controls import Collapsible
 from rasm.editors.layout.lists.items import ItemList
 from rasm.editors.layout.members import Member

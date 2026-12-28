@@ -9,6 +9,7 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.render_sessions.previews.revisions import REVISIONS
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.records import EffectScale
@@ -20,13 +21,12 @@ from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Region
-from rasm.records.faults import accumulated, joined, Outcome
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.hashes import content_hash, ContentHash
 from rasm.render_sessions.previews.compositor import RoutedEntry
 from rasm.render_sessions.previews.fingerprints import content_fingerprint
 from rasm.render_sessions.previews.lighting import PreviewLighting
 from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
-from rasm.render_sessions.previews.revisions import REVISIONS
 from rasm.render_sessions.tiles.rendering import Tiled, TilePlan, TileRenderer
 from rasm.render_sessions.tiles.sources import effect_preview, EffectPreview, prepare_proxy, Proxy
 
@@ -156,7 +156,7 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
     results = tuple(itertools.starmap(planned, requested))
     plans = tuple(plan for result, _ in results for plan in result.to_option().to_list())
     failed = tuple(job_item for _, jobs in results for job_item in jobs)
-    return (joined(lambda _erased, staged: scheduled(plans, staged), erased, lighting.prepared()) if plans else erased.map(lambda _: ())).map(lambda jobs: (*jobs, *failed))
+    return (combined(erased, lighting.prepared()).bind(lambda _erased, staged: scheduled(plans, staged)) if plans else erased.map(lambda _: ())).map(lambda jobs: (*jobs, *failed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

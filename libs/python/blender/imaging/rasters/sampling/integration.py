@@ -13,14 +13,14 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 from optype import CanAdd
+from rasm.rasters.geometry.arithmetic import Arithmetic, smoothstep
 from scipy.stats import qmc
 
-from rasm.rasters.geometry.arithmetic import Arithmetic, smoothstep
 from rasm.rasters.geometry.frames import Raster, Region
 from rasm.rasters.sampling.noise import rng, Seed, uniforms
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive, Unit
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

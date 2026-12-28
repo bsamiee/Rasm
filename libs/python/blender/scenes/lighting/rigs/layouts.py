@@ -14,7 +14,8 @@ from rasm.rasters.analysis.lighting import LightingReading
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Case, Count, Finite, NonNegative
+from rasm.records.fields import Count, Finite, NonNegative
+from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

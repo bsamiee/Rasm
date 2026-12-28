@@ -9,6 +9,8 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
+from rasm.scene_editing.worlds.atmosphere import angular_sky, Sky, SKY_DEFAULT
+from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -35,9 +37,8 @@ from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import accumulated, Fault, Outcome
-from rasm.records.fields import label, Retention
-from rasm.scene_editing.worlds.atmosphere import angular_sky, Sky, SKY_DEFAULT
-from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
+from rasm.records.history import Retention
+from rasm.records.names import label
 from rasm.scene_editing.worlds.clouds import cloud_density, CLOUD_MATERIAL, CLOUD_MESH, CLOUD_OBJECT, cloud_place
 from rasm.scene_editing.worlds.controls import backdrop_section
 from rasm.scene_editing.worlds.shaders import world_graph

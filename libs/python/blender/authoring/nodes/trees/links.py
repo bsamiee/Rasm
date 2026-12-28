@@ -15,7 +15,7 @@ from rasm.datablocks.rna.edits import restored
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.interfaces.collections import matched_items
 from rasm.nodes.trees.editing import removed
-from rasm.records.faults import completed, Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -116,7 +116,7 @@ def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:
     @rollback.callback
     def restore() -> None:
         socket = cache(SocketAddress.socket)
-        rows = completed(paired(socket(out), socket(inlet), Ok(muted)) for out, inlet, muted in before)
+        rows = completed(combined(socket(out), socket(inlet), Ok(muted)).outcome for out, inlet, muted in before)
         restored(rows.bind(lambda links: reconcile_links(tree, links, top_first(tree), lambda _: True, restore=True)))
 
 
@@ -142,7 +142,7 @@ def reconcile_links(
 
     def connect(row: tuple[SocketAddress, SocketAddress, bool | None, bpy.types.NodeLink | None], /) -> Outcome[tuple[bpy.types.NodeLink, bool]]:
         source, target, muted, held = row
-        wire = joined(partial(linked_sockets, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets), source.socket(), target.socket()) if held is None else Ok(held)
+        wire = combined(source.socket(), target.socket()).bind(partial(linked_sockets, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets)) if held is None else Ok(held)
         return wire.bind(lambda link: written(link, ("is_muted",), muted).map(lambda prior: (link, held is None or prior.is_some())) if muted is not None else Ok((link, held is None)))
 
     def sort(additions: tuple[tuple[bpy.types.NodeLink, bool], ...], /) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:

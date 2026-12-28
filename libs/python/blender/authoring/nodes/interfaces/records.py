@@ -12,15 +12,15 @@ from expression import Error, Ok, Option, option
 from expression.extra.result import catch
 import msgspec.structs
 import numpy
+from rasm.nodes.interfaces.ports import Fixed, Socket, value_types
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Content
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Fixed, Socket, value_types
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import words
+from rasm.records.names import words
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

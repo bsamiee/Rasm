@@ -3,9 +3,9 @@
 from functools import partial
 
 import bpy
+from rasm.editors.drawing.rectangles import Rect
 
 from rasm.datablocks.errors import attempt
-from rasm.editors.drawing.rectangles import Rect
 from rasm.records.faults import Outcome, typed
 
 # --- [TYPES] ----------------------------------------------------------------------------

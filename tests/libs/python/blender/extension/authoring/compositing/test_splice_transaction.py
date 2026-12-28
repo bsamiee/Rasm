@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import bpy
 from expression import Error, Some
 import pytest
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects import splice
-from rasm.nodes.expressions.placement import group_input
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.editing import new_group
 from rasm.nodes.trees.links import linked_sockets
 from rasm.records.faults import Fault, Outcome, Reason

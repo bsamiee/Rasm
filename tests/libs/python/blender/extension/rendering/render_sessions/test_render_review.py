@@ -8,6 +8,8 @@ from expression import Error, NOTHING, Ok, Some
 import numpy
 import OpenImageIO
 import PyOpenColorIO
+from rasm.render_sessions.previews.revisions import SceneRevisions
+from rasm.testing.arrays import uniform_rgba
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import Registered
@@ -24,10 +26,8 @@ from rasm.render_sessions.calibration.patches import Charting, PlacedChart
 from rasm.render_sessions.capture.frames import CompletedRender
 from rasm.render_sessions.previews.fingerprints import content_fingerprint
 from rasm.render_sessions.previews.pending import PendingPreviews, PreviewJob, PreviewPriority
-from rasm.render_sessions.previews.revisions import SceneRevisions
 from rasm.render_sessions.review.history import RenderHistory
 from rasm.render_sessions.review.tone_response import compositing_log_window, DEFAULT_TONE_WINDOW
-from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

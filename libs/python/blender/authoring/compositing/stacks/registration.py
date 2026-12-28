@@ -62,7 +62,7 @@ class LayerStacks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def bound(self, identity: Identity) -> Outcome[LayerStackService]:
         """Binds the layer records, native rows, and screen selection."""
-        return combined(
+        return combined(self.layered.bound(identity), VIEW.bound(identity)).map(
             lambda layer_rows, view: LayerStackService(
                 identity=identity,
                 rows=self.rows,
@@ -71,9 +71,7 @@ class LayerStacks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 layer_rows=layer_rows,
                 view=view,
                 flags=PassFlags.of(),
-            ),
-            self.layered.bound(identity),
-            VIEW.bound(identity),
+            )
         )
 
     def acquisitions(self, identity: Identity) -> Acquisitions:

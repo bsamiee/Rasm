@@ -6,8 +6,8 @@ import bpy
 from expression import Some
 import numpy
 import pytest
-
 from rasm.blender_host.bench.devices import configure_cycles_cpu
+
 from rasm.datablocks.errors import HostReason
 from rasm.image_data.pixels.arrays import aspect, pixels, read_pixels_into
 from rasm.image_data.pixels.buffers import load_imbuf

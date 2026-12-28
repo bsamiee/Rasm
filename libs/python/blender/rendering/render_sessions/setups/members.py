@@ -23,8 +23,8 @@ from rasm.datablocks.snapshots.records import Snapshot, SNAPSHOT_DECODER
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import label
-from rasm.records.trees import Reparametrized, transfer
+from rasm.records.names import label
+from rasm.records.trees import Changed
 from rasm.render_outputs.view_layers.selection import layer_of
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -171,10 +171,10 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.source(context).bind(origin).bind(lambda source: Snapshot.capture(source, Some(self.categories[category])))
 
-    def transfers(self, category: Category, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[tuple[tuple[Reparametrized[Value, RnaPath, RnaPath], ...], ...]]:
+    def transfers(self, category: Category, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[tuple[tuple[Changed[Value, RnaPath, RnaPath], ...], ...]]:
         """Computes the source edits needed by each target in input order."""
         selection = Some(self.categories[category])
-        return accumulated(Snapshot.capture(target, selection).map(lambda held: transfer(held.tree, source.tree)) for target in targets)
+        return accumulated(Snapshot.capture(target, selection).map(lambda held: held.tree.updates_from(source.tree)) for target in targets)
 
     def applied(self, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[Applied]:
         """Writes source settings to each target and retains prior values for restoration."""

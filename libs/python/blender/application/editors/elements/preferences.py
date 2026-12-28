@@ -31,8 +31,8 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import realized, RowContent, RowDraw
 from rasm.editors.layout.sections import field_rows, Section
 from rasm.editors.screens.areas import Located
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason, typed
-from rasm.records.fields import label
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -101,7 +101,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
             nonlocal previous
             if (current := snapshot()) != previous:
                 previous = current
-                identity.telemetry.faulted(paired(configured(), self.changed.fired()))
+                identity.telemetry.faulted(combined(configured(), self.changed.fired()).outcome)
 
         flags = {
             Suppressible.flag(row.key): bpy.props.BoolProperty(name=row.title, description=row.description, default=True, update=changed)

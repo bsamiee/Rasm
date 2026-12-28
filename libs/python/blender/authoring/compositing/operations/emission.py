@@ -11,6 +11,11 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.choices import menus
+from rasm.nodes.expressions.placement import place_group
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector
+from rasm.nodes.geometry.fields import W
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.transforms import COLOR_INPUT
@@ -21,21 +26,16 @@ from rasm.compositing.operations.procedural import cased
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.controls.ramps import Ramp
-from rasm.nodes.expressions.choices import menus
-from rasm.nodes.expressions.placement import place_group
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector
-from rasm.nodes.geometry.fields import W
 from rasm.nodes.geometry.sampling import sampled
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import decoded, item_key
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.color import colorimetry
 from rasm.rasters.color.processors import rgb, Stops, WorkingSpace
 from rasm.records.faults import Outcome
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

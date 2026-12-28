@@ -10,6 +10,11 @@ from expression import Error, NOTHING, Ok, Option, Some
 import gpu
 from gpu_extras.batch import batch_for_shader
 import msgspec
+from rasm.editors.drawing.fonts import Align, FontStyle, Shadow
+from rasm.editors.drawing.programs import programs, QUAD, quad_batch, quad_info
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.drawing.state import draw_batch
+from rasm.editors.resources.theme import display_color, hdr_active, Metrics
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -24,11 +29,7 @@ from rasm.datablocks.rna.paths import RnaPath, root_in, rooted
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.fonts import Align, FontStyle, Shadow
 from rasm.editors.drawing.handlers import Refresh
-from rasm.editors.drawing.programs import programs, QUAD, quad_batch, quad_info
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import draw_batch
 from rasm.editors.elements.gizmos.groups import GizmoGroup
 from rasm.editors.elements.gizmos.handles import point_handle
 from rasm.editors.elements.gizmos.targets import TargetHandler
@@ -38,7 +39,6 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, native_row
 from rasm.editors.resources.icons import Icon
 from rasm.editors.resources.textures import Texture
-from rasm.editors.resources.theme import display_color, hdr_active, Metrics
 from rasm.records.faults import combined, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -224,7 +224,7 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         refreshes = self.refreshes(identity)
-        return combined(rows, self.state.bound(identity), refreshes if isinstance(refreshes, Ok | Error) else Ok(refreshes))
+        return combined(self.state.bound(identity), refreshes if isinstance(refreshes, Ok | Error) else Ok(refreshes)).map(rows)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

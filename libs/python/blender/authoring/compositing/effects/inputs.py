@@ -8,6 +8,7 @@ from itertools import groupby
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.nodes.interfaces.ports import Socket
 from typing_extensions import TypeForm
 
 from rasm.addons.lifecycle.identity import Identity
@@ -20,11 +21,10 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.declarations import InterfacePanel
 from rasm.nodes.interfaces.keys import InterfaceKeys, runtime_properties, runtime_socket
 from rasm.nodes.interfaces.menus import Choice, MenuItem
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.trees import Owner, Tree
+from rasm.records.trees import Node, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -136,7 +136,7 @@ def valued(snapshot_value: Snapshot) -> Mapping[Key, Value]:
 def snapshot(values: Mapping[Key, Value], /) -> Snapshot:
     """Returns the capture holding input values by item key, the inverse of `valued`."""
     return regrouped(
-        Snapshot(struct="SceneCompositorEffectInterfaceInputs", tree=Tree(roots=(), rows=())), {(key,): Owner[Value, RnaPath, RnaPath](rows=((("value",), held),)) for key, held in values.items()}
+        Snapshot(struct="SceneCompositorEffectInterfaceInputs", tree=Tree(roots=(), rows=())), {(key,): Node[Value, RnaPath, RnaPath](rows=((("value",), held),)) for key, held in values.items()}
     )
 
 
@@ -167,10 +167,10 @@ def rebased(values: Snapshot, *routes: tuple[Key, Key]) -> Snapshot:
     )
 
 
-def regrouped(snapshot_value: Snapshot, owners: Mapping[RnaPath, Owner[Value, RnaPath, RnaPath]]) -> Snapshot:
+def regrouped(snapshot_value: Snapshot, owners: Mapping[RnaPath, Node[Value, RnaPath, RnaPath]]) -> Snapshot:
     """Returns snapshot holding owners in order as the children of its root owner."""
     nested = frozenset(child for owner in owners.values() for child in owner.children)
-    return msgspec.structs.replace(snapshot_value, tree=Tree(roots=((),), rows=(((), Owner[Value, RnaPath, RnaPath](children=tuple(key for key in owners if key not in nested))), *owners.items())))
+    return msgspec.structs.replace(snapshot_value, tree=Tree(roots=((),), rows=(((), Node[Value, RnaPath, RnaPath](children=tuple(key for key in owners if key not in nested))), *owners.items())))
 
 
 def captured(identity: Identity, entry: CompositorOwner, prefix: Key = "") -> Outcome[Snapshot]:

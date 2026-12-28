@@ -14,6 +14,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr, mixed
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT, with_alpha
@@ -22,8 +24,6 @@ from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.ownership import Saved
 from rasm.datablocks.ids.references import IdName
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr, mixed
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.sockets import DATA_TYPES
@@ -91,8 +91,8 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
                 return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))
 
             def readback(_: object) -> Outcome[Readback]:
-                samples = value.map(lambda _: combined(_covered, read("value", "R"), read("coverage", "R"))).default_with(lambda: Ok(NOTHING))
-                return combined(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values), read("image", "R", "G", "B", "A"), samples)
+                samples = value.map(lambda _: combined(read("value", "R"), read("coverage", "R")).map(_covered)).default_with(lambda: Ok(NOTHING))
+                return combined(read("image", "R", "G", "B", "A"), samples).map(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values))
 
             return value.map(added).default_value(Ok({})).bind(attached).bind(lambda _: render(scene)).bind(readback)
     except OSError as cause:

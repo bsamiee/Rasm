@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 from scipy.ndimage import convolve1d
 
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
-from rasm.records.fields import Frozen
+from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -53,7 +53,7 @@ class Measure(StrEnum):
         return member
 
 
-class Channel(Frozen, frozen=True, kw_only=True, eq=False):
+class Channel(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Statistics of one scalar map beside the color it lies under: quantiles, then per octave its deviation, sparsity, lean and correlation with lightness."""
 
     levels: Plane
@@ -77,7 +77,7 @@ class Channel(Frozen, frozen=True, kw_only=True, eq=False):
         return not self.borrowed > OWN_SHARE
 
 
-class Texture(Frozen, frozen=True, kw_only=True, eq=False):
+class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Statistics of one patch in linear Rec.709, with its roughness and height where it has them.
 
     Per octave of a pyramid with kernel 1 4 6 4 1 it holds the deviation of Oklab `L`, `a` and `b`,

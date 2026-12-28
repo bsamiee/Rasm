@@ -8,17 +8,17 @@ from itertools import chain
 
 import bpy
 from expression import option, Some
+from rasm.materials.baking.passes import Channel, Normals, ShaderField, Signal
+from rasm.nodes.expressions.terms import widest
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.rna.paths import id_path, struct_at
 from rasm.datablocks.rna.writes import written
-from rasm.materials.baking.passes import Channel, Normals, ShaderField, Signal
-from rasm.nodes.expressions.terms import widest
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import NodeGroup, RESULT
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import socket_index
 from rasm.nodes.trees.editing import created, group_set, new_group
 from rasm.nodes.trees.links import linked_sockets, links_of

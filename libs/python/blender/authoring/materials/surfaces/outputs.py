@@ -7,16 +7,16 @@ from typing import Final, Literal
 
 import bpy
 from expression import NOTHING, Option, Some
+from rasm.materials.surfaces.closures import ports
+from rasm.nodes.expressions.terms import Expr, Term
 
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.materials.surfaces.closures import ports
 from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.graphs.topology import OUTPUTS
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import joined, Outcome
+from rasm.records.faults import combined, Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -55,7 +55,8 @@ def install_surface(
     mode = method or ("BOTH" if object_maps else "DISPLACEMENT" if heights else DISPLACEMENT_METHOD.prop.default)
     with ExitStack() as rollback:
         return retained(
-            joined(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=Some(rollback)), lower_expressions(bpy.types.ShaderNodeTree, *outputs, *aovs), tree_of(held))
+            combined(lower_expressions(bpy.types.ShaderNodeTree, *outputs, *aovs), tree_of(held))
+            .bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=Some(rollback)))
             .bind(lambda _: DISPLACEMENT_METHOD.write(held, mode))
             .map(lambda prior: prior.map(lambda value: rollback.callback(DISPLACEMENT_METHOD.write, held, value)))
             .map(lambda _: held),

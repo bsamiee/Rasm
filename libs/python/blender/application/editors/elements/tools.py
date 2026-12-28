@@ -28,8 +28,8 @@ from rasm.editors.drawing.handlers import DrawCallback, Overlay
 from rasm.editors.elements.gizmos.groups import GizmoGroup
 from rasm.editors.layout.rows import realized, RowContent, RowDraw
 from rasm.editors.resources.icons import Icons
-from rasm.records.faults import combined, Fault, Outcome, paired, Reason
-from rasm.records.fields import label
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.names import label
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -142,8 +142,8 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
             }
             return type(name, (bpy.types.WorkSpaceTool,), native)
 
-        drawn = paired(realizing(tool.settings), realizing(tool.widget_settings), realizing(tool.extra_settings))
-        return combined(built, drawn, icon)
+        drawn = combined(realizing(tool.settings), realizing(tool.widget_settings), realizing(tool.extra_settings)).outcome
+        return combined(drawn, icon).map(built)
 
     @contextmanager
     def _registered(self, identity: Identity, tools: tuple[tuple[Tool[S], DrawCallback | None], ...]) -> Generator[Outcome[None]]:

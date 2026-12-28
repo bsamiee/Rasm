@@ -18,7 +18,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.assignments import Applied, applied_tree, owned_tree
 from rasm.datablocks.snapshots.capture import Capture
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.trees import merge, Owner, transfer, Tree
+from rasm.records.trees import Node, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
                         if inactive or effective(owner)
                         else ()
                     )
-                    tree = Tree(roots=((),), rows=(((), Owner[Value, RnaPath, RnaPath](rows=rows)),)) if rows else Tree(roots=(), rows=())
+                    tree = Tree(roots=((),), rows=(((), Node[Value, RnaPath, RnaPath](rows=rows)),)) if rows else Tree(roots=(), rows=())
                 case _:
                     tree = Capture[Value](owner, stored_value, selection, owned=owned, inactive=inactive).tree()
             return kind(struct=definition.identifier, tree=tree)
@@ -85,7 +85,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
 
     def selection(self, owner: Native) -> tuple[Descriptor, ...]:
         """Resolves members and compound roots assigned on owner."""
-        owners = self.tree.owners
+        owners = self.tree.nodes
         return (
             *(descriptor for key in owners if key for descriptor in Descriptor.resolve(owner, key, bpy.types.Property).to_option().to_list() if descriptor.compound),
             *(descriptor for key, held in owners.items() for name in held.values for descriptor in Descriptor.resolve(owner, (*key, *name), bpy.types.Property).to_option().to_list()),
@@ -94,14 +94,14 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
     def projected(self, owner: Native, current: "Snapshot", locked: frozenset[RnaPath] = frozenset()) -> Outcome[tuple["Snapshot", "Snapshot"]]:
         """Returns unlocked assignments with resulting current state."""
         identifier = rna_definition(owner).identifier
-        owners, present = self.tree.owners, current.tree.owners
+        owners, present = self.tree.nodes, current.tree.nodes
 
         def within(path: RnaPath, roots: Collection[RnaPath]) -> bool:
             return any(path[: len(root)] == root for root in roots)
 
         def split() -> tuple[Snapshot, Snapshot]:
             free = {
-                key: Owner[Value, RnaPath, RnaPath](
+                key: Node[Value, RnaPath, RnaPath](
                     rows=tuple((name, value) for name, value in held.rows if not locked or not within((*key, *name), locked)),
                     children=tuple(child for child in held.children if not within(child, locked)),
                 )
@@ -113,9 +113,9 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
             values = base | {
                 key: held
                 if within(key, compounds)
-                else Owner[Value, RnaPath, RnaPath](rows=tuple({**previous.values, **held.values}.items()), children=tuple(dict.fromkeys((*previous.children, *held.children))))
+                else Node[Value, RnaPath, RnaPath](rows=tuple({**previous.values, **held.values}.items()), children=tuple(dict.fromkeys((*previous.children, *held.children))))
                 for key, held in free.items()
-                for previous in (base.get(key, Owner[Value, RnaPath, RnaPath]()),)
+                for previous in (base.get(key, Node[Value, RnaPath, RnaPath]()),)
             }
             nested = frozenset(child for held in values.values() for child in held.children)
             sparse = copy.replace(self, tree=Tree(roots=tuple(key for key in self.tree.roots if key in free), rows=tuple(free.items())))
@@ -149,7 +149,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
 
         def paste(clip: Snapshot) -> Outcome[tuple[Applied, ...]]:
             def apply(owner: Struct, target: Snapshot) -> Outcome[Applied]:
-                report = copy.replace(clip, tree=merge(target.tree, transfer(target.tree, clip.tree))).apply(owner)
+                report = copy.replace(clip, tree=target.tree.patched(target.tree.updates_from(clip.tree))).apply(owner)
                 return report.outcome.map(lambda _: report)
 
             candidates = tuple((rna_definition(owner).identifier, owner) for owner in owners)

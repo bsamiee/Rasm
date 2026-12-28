@@ -20,7 +20,7 @@ from rasm.materials.overrides import material
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.materials.texture_maps.sets import DisplacementMap, Textured, TextureProjection
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import label
+from rasm.records.names import label
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

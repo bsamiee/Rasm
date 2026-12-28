@@ -12,7 +12,7 @@ from rasm.addons.commands.operators import Operator
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.ids.marks import Key
-from rasm.records.fields import label
+from rasm.records.names import label
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

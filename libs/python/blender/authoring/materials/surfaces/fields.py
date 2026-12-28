@@ -16,17 +16,17 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
 from rasm.materials.surfaces.anisotropy import aspect_fit, geometry_normal, lobe_inputs, Orientation
 from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, input_value, mix_shader, openpbr_role, openpbr_term, ports, socket_name, ThinFilm
 from rasm.materials.surfaces.inputs import arithmetic, given, product, unit_factor, value_or
 from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms, phase_areas
 from rasm.materials.surfaces.normals import bump, displacement, uv_frame
-from rasm.materials.texture_maps.sampling import DATA_TAG, image_fields, ImagePlane
 from rasm.nodes.expressions.terms import Expr, math, Scalar, Term
+
+from rasm.materials.texture_maps.sampling import DATA_TAG, image_fields, ImagePlane
 from rasm.nodes.graphs.topology import End
 from rasm.records.faults import Outcome
-from rasm.records.fields import label
+from rasm.records.names import label
 from rasm.textures.materials.listing import Listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 

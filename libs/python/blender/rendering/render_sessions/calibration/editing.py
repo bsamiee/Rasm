@@ -13,6 +13,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.datablocks.rna.properties import annotated
+from rasm.editors.layout.containers import grouped
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -25,14 +27,12 @@ from rasm.addons.settings.attachments import Attached
 from rasm.datablocks.ids.references import Handle
 from rasm.datablocks.rna.enums import enum_choices
 from rasm.datablocks.rna.paths import rooted
-from rasm.datablocks.rna.properties import annotated
 from rasm.datablocks.rna.writes import written
 from rasm.editors.drawing.handlers import HandlerRefresh
 from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.images.regions import FrameRegion, QuadEdit
 from rasm.editors.images.views import displayed_aspect, framed, HANDLE
 from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import grouped
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, RowContent
@@ -44,8 +44,8 @@ from rasm.rasters.color.charts import ChartPlacement, Clipped, Finding, Publishe
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Quad, StMap
 from rasm.rasters.geometry.panoramas import PanoramaView
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.stores import content_hash
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.hashes import content_hash
 from rasm.render_sessions.calibration.patches import ChartImage, Charting, Need, PlacedChart
 from rasm.render_sessions.review.history import RenderHistory
 
@@ -133,7 +133,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return placement.bind(lambda held: self.charting.placed.write(chart.struct(image), PlacedChart(placement=held)))
 
         images = self.charting.shown(call.identity, call.context).to_result_with(partial(Fault.of, Reason.ABSENT, call.context.space_data, member="image"))
-        return joined(placed, images, self.charting.charts.bound(call.identity), displayed_aspect(call.context)).map(lambda _: Done())
+        return combined(images, self.charting.charts.bound(call.identity), displayed_aspect(call.context)).bind(placed).map(lambda _: Done())
 
     def sample_chart(self, call: Call[Empty]) -> Outcome[Answer]:
         """Measure each patch's mean color, reporting the chart's placement findings."""
@@ -159,7 +159,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 notes = (("INFO", f"Sampled {image.name}"), *(("WARNING", described(finding, record.placement.chart)) for finding in findings.default_value(())))
                 return self.charting.placed.write(chart.struct(image), revised).map(lambda _: Done(notes=notes))
 
-            return joined(saved, means.map(lambda measured: measured[1]), displayed_aspect(call.context).bind(record.placement.findings))
+            return combined(means.map(lambda measured: measured[1]), displayed_aspect(call.context).bind(record.placement.findings)).bind(saved)
 
         return self.located(call.identity, call.context).bind(lambda found: RenderHistory.image(call.identity, found[0], config, raw=True).bind(lambda file: kept(*found, file)))
 

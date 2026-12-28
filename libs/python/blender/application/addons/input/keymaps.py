@@ -137,7 +137,7 @@ class Keymap:
                 yield made.map(lambda items: self._items.update({identity: items}))
 
         locations = nesting(self.keymap) if isinstance(self.keymap, str) else Ok((self.keymap,))
-        return combined(lambda nest, bindings: ((Tier.KEYMAP_ITEMS, held(nest, bindings)),), locations, resolved(identity, self.bindings))
+        return combined(locations, resolved(identity, self.bindings)).map(lambda nest, bindings: ((Tier.KEYMAP_ITEMS, held(nest, bindings)),))
 
     # --- [USER_ITEMS]
 

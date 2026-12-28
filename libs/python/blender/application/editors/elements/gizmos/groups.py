@@ -13,6 +13,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import mathutils
 import msgspec
+from rasm.editors.resources.theme import display_color, Metrics, Shade, Theme
 
 from rasm.addons.commands.placements import filled, Pairs, Placement
 from rasm.addons.input.keymaps import Location, nesting
@@ -29,9 +30,8 @@ from rasm.editors.elements.gizmos.shapes import Shape
 from rasm.editors.elements.gizmos.targets import computed, gizmo_call, Target, TargetHandler, TargetUpdate
 from rasm.editors.layout.members import At, Member, resolved_at, ResolvedMember
 from rasm.editors.resources.icons import Icon, Icons, IconValue
-from rasm.editors.resources.theme import display_color, Metrics, Shade, Theme
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.fields import label
+from rasm.records.names import label
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -250,7 +250,7 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
         gizmo = created.value
         properties = {"use_undo": bool(targets) or dragging, **model.properties}
         ready = reports.settled(
-            combined(
+            combined(_operators(gizmo, placements), accumulated(_property(gizmo, name, value) for name, value in properties.items())).map(
                 lambda operators, _: _Placed(
                     gizmo=gizmo,
                     model=model,
@@ -258,16 +258,14 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
                     computed=tuple(bind(gizmo) for bind in targets if not isinstance(bind, RnaTarget)),
                     operators=operators,
                     icon=icon,
-                ),
-                _operators(gizmo, placements),
-                accumulated(_property(gizmo, name, value) for name, value in properties.items()),
+                )
             )
         )
         if ready.is_none():
             owner.gizmos.remove(gizmo)
         return ready
 
-    return combined(lambda targets, icon: partial(added, targets, icon), accumulated(starmap(prepared, named)), Icons.value(identity, model.icon))
+    return combined(accumulated(starmap(prepared, named)), Icons.value(identity, model.icon)).map(lambda targets, icon: partial(added, targets, icon))
 
 
 def _is_operated[S](binding: Target[S] | Mapping[str, Target[S]] | tuple[Placement, ...], /) -> TypeIs[tuple[Placement, ...]]:

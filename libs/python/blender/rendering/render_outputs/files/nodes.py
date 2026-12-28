@@ -23,7 +23,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.graphs.content import ItemContent, SocketMap
 from rasm.nodes.interfaces.collections import ordered_items
 from rasm.nodes.trees.links import links_of, reconcile_links, SocketAddress, top_first
-from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.formats.images import OutputFormat, Settings
 
@@ -85,7 +85,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
             by_id = {row["identifier"]: row["label"] for row in saved.values() if "label" in row}
             return tuple((item, by_id.get(socket.identifier, item.name)) for item, socket in outputs)
 
-        return paired(_read_labels(live, namespace), _bindings(live, namespace).map(named))
+        return combined(_read_labels(live, namespace), _bindings(live, namespace).map(named)).outcome
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -100,7 +100,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
                 )
             )
 
-        return _file_node(live).bind(lambda output: combined(partial(held, output), _read_labels(output, namespace), _bindings(output, namespace)))
+        return _file_node(live).bind(lambda output: combined(_read_labels(output, namespace), _bindings(output, namespace)).map(partial(held, output)))
 
     @override
     def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:

@@ -7,9 +7,10 @@ import numpy
 import OpenImageIO
 import PyOpenColorIO
 import pytest
+from rasm.blender_host.pixels import assert_pixels_close
+from rasm.testing.arrays import uniform_rgba
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import CallOp, Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
 from rasm.compositing.effects.inputs import entered
@@ -21,7 +22,6 @@ from rasm.rasters.geometry.frames import Raster, Region
 from rasm.rasters.sampling.integration import Population
 from rasm.records.faults import Reason
 from rasm.render_sessions.previews.rig import CameraPose
-from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import raised, refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

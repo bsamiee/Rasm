@@ -17,7 +17,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import Fault, joined, Outcome, paired, Reason, typed
+from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -56,7 +56,7 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
         .map_error(partial(Fault.of, Reason.OUTSIDE, f"{item!r} framing", member="triples of world coordinates"))
         .filter_with(lambda points: len(points) > 1 and bool(numpy.isfinite(points).all()), lambda points: Fault.of(Reason.OUTSIDE, f"{item!r} framing", points, member="two or more finite points"))
     )
-    return joined(fitted, typed(bpy.types.Camera, f"{item!r}.data", item.data), points)
+    return combined(typed(bpy.types.Camera, f"{item!r}.data", item.data), points).bind(fitted)
 
 
 def axial_depths(view: Matrix, points: NDArray[numpy.float32], /) -> NDArray[numpy.float64]:
@@ -94,14 +94,14 @@ def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bp
         }
         after = Snapshot.of(bpy.types.Camera, values)
         return (
-            paired(
+            combined(
                 Ok((low, high)).filter_with(
                     lambda span: near.hard_min <= span[0] <= near.hard_max and far.hard_min <= span[1] <= far.hard_max,
                     lambda span: Fault.of(Reason.OUTSIDE, f"{item!r} clipping", span, member="native camera clip ranges"),
                 ),
                 Ok(scale).filter_with(lambda held: not scaled or held <= ortho.hard_max, lambda held: Fault.of(Reason.OUTSIDE, f"{item!r} framing", held, member=ortho.name)),
             )
-            .bind(lambda _: Snapshot.capture(camera, Some(after.selection(camera)), inactive=True))
+            .bind(lambda *_: Snapshot.capture(camera, Some(after.selection(camera)), inactive=True))
             .map(lambda before: rollback.callback(before.apply, camera))
             .bind(lambda _: after.apply(camera).outcome)
         )

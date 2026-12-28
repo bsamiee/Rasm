@@ -15,8 +15,8 @@ from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import joined, Outcome
-from rasm.records.fields import label
+from rasm.records.faults import combined, Outcome
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -60,7 +60,7 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
         attachment = self.attachment
 
         def session(operation: Callable[[Attached[G], bpy.types.WindowManager], Outcome[None]], /) -> Outcome[None]:
-            return joined(operation, attachment.bound(identity), rooted(bpy.types.WindowManager, bpy.context))
+            return combined(attachment.bound(identity), rooted(bpy.types.WindowManager, bpy.context)).bind(operation)
 
         def started(attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
             return Ok(None) if attached.stored(manager) else self.loaded(identity, attached, manager)

@@ -5,12 +5,12 @@ from typing import Annotated
 
 import bpy
 from expression import NOTHING, Option, Some
+from rasm.telemetry.otlp import Collector
+from rasm.telemetry.settings import LogSettings
 from structlog.stdlib import LEVEL_TO_NAME
 
 from rasm.datablocks.rna.enums import choices
-from rasm.records.fields import Retention
-from rasm.telemetry.otlp import Collector
-from rasm.telemetry.settings import LogSettings
+from rasm.records.history import Retention
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

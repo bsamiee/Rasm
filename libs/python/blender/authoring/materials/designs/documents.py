@@ -42,7 +42,8 @@ from rasm.materials.baking.positions import SurfaceSpace
 from rasm.materials.baking.surfaces import Atlas, MappedMaterial
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Case, label
+from rasm.records.names import label
+from rasm.records.structs import Case
 from rasm.textures.materials.library import Design, MaterialBake, MaterialLibrary, TILE_TEXELS
 from rasm.textures.materials.listing import Cavity, Control, Curvature, FieldSpace, IdentityField, Image, Noise, packaged_listing, Property, Role, Stage, Variation, Varying
 from rasm.textures.materials.sets import profiles

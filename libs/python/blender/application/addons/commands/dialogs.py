@@ -8,6 +8,7 @@ import bpy
 from expression import Ok, Option
 from expression.collections import seq
 import msgspec
+from rasm.datablocks.rna.properties import annotated
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Body, Draw
@@ -16,7 +17,6 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import preferred, rna_definition, rooted
-from rasm.datablocks.rna.properties import annotated
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import Outcome
 

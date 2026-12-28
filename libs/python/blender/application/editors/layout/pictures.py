@@ -11,6 +11,8 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.drawing.programs import PROGRAMS
+from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
@@ -19,10 +21,8 @@ from rasm.datablocks.rna.paths import Struct
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.handlers import Refresh, refreshing
 from rasm.editors.drawing.offscreen import Offscreen
-from rasm.editors.drawing.programs import PROGRAMS
 from rasm.editors.layout.rows import ConditionalRow, RowDraw
 from rasm.editors.resources.previews import PREVIEWS
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaRef, Located
 from rasm.records.faults import Outcome
 

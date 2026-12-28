@@ -16,8 +16,8 @@ from mathutils import Vector
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
 from rasm.datablocks.animation.actions import animation_data, key_curves, slot_action
+
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -27,7 +27,7 @@ from rasm.datablocks.rna.paths import id_path, Native, rna, RnaPath, Struct, str
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, written
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

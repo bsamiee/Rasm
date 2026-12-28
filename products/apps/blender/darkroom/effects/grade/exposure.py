@@ -8,6 +8,10 @@ from expression import Error, Ok, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.compositing.operations.filters import bilateral
+from rasm.nodes.expressions.choices import where
+from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Term, xyz
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.entries import Enabled
@@ -16,19 +20,15 @@ from rasm.compositing.effects.inputs import entered, entry_input, path_key
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.blending import BLEND, OPACITY
-from rasm.compositing.operations.filters import bilateral
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.datablocks.animation.curves import Animation, Keys, numeric, sampled
 from rasm.datablocks.evaluation.depsgraph import playback, SceneSample
 from rasm.datablocks.rna.paths import id_path, RnaPath, Struct
 from rasm.image_data.color.views import EXPOSURE
-from rasm.nodes.expressions.choices import where
-from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Term, xyz
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.files.images import ImageFile
@@ -142,10 +142,9 @@ def later(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneComp
     ordered = tuple(scene.compositor_effects)
     following = frozenset(held.name for held in ordered[ordered.index(entry) + 1 :])
     return combined(
-        lambda path, source: (Animation(path=(*path, "value"), source=Keys(points=tuple(zip(frames, map(float, source), strict=True)))),),
         entry_input(identity, entry, LATER).bind(lambda held: id_path(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
         _products(identity, (held for held in exposure.entries(identity, scene) if held.name in following), len(frames), Enabled.RENDER, lambda owner, path: sampled(owner, path, frames)),
-    )
+    ).map(lambda path, source: (Animation(path=(*path, "value"), source=Keys(points=tuple(zip(frames, map(float, source), strict=True)))),))
 
 
 def gain(identity: Identity, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.RENDER) -> Outcome[float]:

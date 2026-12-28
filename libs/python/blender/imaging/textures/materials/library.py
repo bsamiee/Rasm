@@ -23,13 +23,14 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.textures.errors import TextureReason
 
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import completed, Fault, Outcome, Reason
-from rasm.records.stores import committed, content_hash
-from rasm.textures.errors import TextureReason
+from rasm.records.files import atomic_write
+from rasm.records.hashes import content_hash
 from rasm.textures.materials.listing import Control, Field, found, Function, Image, Listing, NativeType, Plane, Record, Role, SHIPPED, Stage, Varying
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, PITCH
 
@@ -301,7 +302,7 @@ class Design(Surface, frozen=True, kw_only=True, eq=False):
     def written(self, path: Path, /) -> Outcome[Path]:
         """Writes the design, rebasing file references and saving supplied image planes beside it."""
         if not self.embedded and (self.folder.resolve() == path.parent.resolve() or (not self.images and not self.fields)):
-            return committed(path, self.text.encode())
+            return atomic_write(path, self.text.encode())
         colors = frozenset(image for image, color in self.images if color)
 
         def externalized(image: str, /) -> Outcome[tuple[str, str]]:
@@ -331,7 +332,7 @@ class Design(Surface, frozen=True, kw_only=True, eq=False):
                         return value
 
             body = msgspec.json.encode(rebase(self._document))
-            return committed(path, msgspec.json.format(body, indent=2) + b"\n")
+            return atomic_write(path, msgspec.json.format(body, indent=2) + b"\n")
 
         return completed(map(externalized, self.embedded)).bind(written)
 

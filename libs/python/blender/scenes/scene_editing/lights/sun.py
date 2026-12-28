@@ -14,6 +14,7 @@ from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.scene_editing.worlds.atmosphere import Sky
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -38,13 +39,12 @@ from rasm.editors.layout.rows import ConditionalRow, RowDraw
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
-from rasm.records.faults import accumulated, combined, Outcome, paired
-from rasm.records.fields import Retention
+from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.history import Retention
 from rasm.scene_editing.lights.groups import Lobe
 from rasm.scene_editing.lights.solar_studies import sited, SunSetup
 from rasm.scene_editing.objects.creation import owned_object
 from rasm.scene_editing.objects.geometry import shaped, VERTEX
-from rasm.scene_editing.worlds.atmosphere import Sky
 from rasm.scene_editing.worlds.environment import effective_worlds, followers, following_atmosphere, WorldEnvironment
 from rasm.scene_editing.worlds.solar import clear_solar_keys, editable_world_trees, solar_channels
 
@@ -73,7 +73,7 @@ class SolarCaption(ConditionalRow, frozen=True, kw_only=True):
                     return (f"Solar noon {day.noon:%H:%M}", f"Polar {polar.name.lower()}", sun)
 
         moment = Study(start=start, frames=1, step=datetime.timedelta(0))
-        return combined(text, SolarDay.of(site, start.date()), moment.positions(site, refraction=refraction))
+        return combined(SolarDay.of(site, start.date()), moment.positions(site, refraction=refraction)).map(text)
 
     def drawn(self, identity: Identity) -> Outcome[RowDraw]:
         """Binds the scene's solar caption to its registered attachment."""
@@ -177,9 +177,9 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity, *, paths: bool = True
                 .map(lambda _: sun)
             )
 
-        return paired(
+        return combined(
             accumulated(following_atmosphere(world, identity) for world in effective_worlds(scene)), accumulated(solar_channels(identity, tree) for tree in editable_world_trees(scene))
-        ).bind(lambda resolved: applied(*resolved))
+        ).bind(applied)
 
     def placed(setup: SunSetup) -> Outcome[bpy.types.Object]:
         def deploy(site: Site, timing: Study, position: SunPosition) -> Outcome[bpy.types.Object]:
@@ -221,11 +221,13 @@ def place_paths(scene: bpy.types.Scene, setup: SunSetup, site: Site, year: int, 
             partial(write_splines, curve, setup.bevel)
         )
 
-    return paired(
+    return combined(
         built((SceneSun.sky_band, SceneSun.mesh), sky_band, partial(bpy.data.meshes.new, sky_band), band_mesh) if band else Ok(None),
         built((SceneSun.analemmas, SceneSun.curve), analemmas, partial(bpy.data.curves.new, analemmas, "CURVE"), loop_curve) if loops else Ok(None),
     ).bind(
-        lambda _: removed_sun_blocks(tuple(item for row, shown in ((SceneSun.sky_band, band), (SceneSun.analemmas, loops)) if not shown for item in row.serving(identity.manifest.id, scene)), identity)
+        lambda *_: removed_sun_blocks(
+            tuple(item for row, shown in ((SceneSun.sky_band, band), (SceneSun.analemmas, loops)) if not shown for item in row.serving(identity.manifest.id, scene)), identity
+        )
     )
 
 

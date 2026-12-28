@@ -30,7 +30,7 @@ from rasm.editors.layout.controls import Property
 from rasm.editors.layout.lists.items import ItemList
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
-from rasm.records.faults import accumulated, completed, joined, Outcome
+from rasm.records.faults import accumulated, combined, completed, Outcome
 from rasm.scene_editing.lights.emitters import emitters, emitting, objects_in, strengths
 from rasm.scene_editing.lights.photometry import TEMPERATURE
 from rasm.scene_editing.objects.selection import active_object
@@ -135,7 +135,7 @@ def _soloed(scene: bpy.types.Scene, chosen: bpy.types.Object | None, identity: I
 @Operator.of(Empty)
 def light_solo(call: Call[Empty]) -> Outcome[Answer]:
     """Hides other scene emitters, preserving their authored visibility."""
-    return joined(lambda scene, item: _soloed(scene, item, call.identity), rooted(bpy.types.Scene, call.context), rooted(bpy.types.ViewLayer, call.context).bind(active_object))
+    return combined(rooted(bpy.types.Scene, call.context), rooted(bpy.types.ViewLayer, call.context).bind(active_object)).bind(lambda scene, item: _soloed(scene, item, call.identity))
 
 
 @Operator.of(Empty)
@@ -166,13 +166,15 @@ def light_bulk(call: Call[Bulk]) -> Outcome[Answer]:
 @Operator.of(Emissives)
 def emissives_select(call: Call[Emissives]) -> Outcome[Answer]:
     """Selects emissive objects in scope."""
-    return joined(
-        lambda view_layer, choice: choice.owners(call.context).bind(
-            lambda reached_owners: picked(frozenset(item for item in objects_in(reached_owners) if not isinstance(item.data, bpy.types.Light) and emitting(item)), view_layer)
-        ),
-        rooted(bpy.types.ViewLayer, call.context),
-        chosen(call.properties),
-    ).map(lambda _: Done())
+    return (
+        combined(rooted(bpy.types.ViewLayer, call.context), chosen(call.properties))
+        .bind(
+            lambda view_layer, choice: choice.owners(call.context).bind(
+                lambda reached_owners: picked(frozenset(item for item in objects_in(reached_owners) if not isinstance(item.data, bpy.types.Light) and emitting(item)), view_layer)
+            )
+        )
+        .map(lambda _: Done())
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

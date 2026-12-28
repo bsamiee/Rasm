@@ -16,7 +16,7 @@ from rasm.addons.registration.acquisitions import scoped, Tier
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import rna_definition
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 
 if TYPE_CHECKING:
     from rasm.addons.registration.declarations import Acquisitions
@@ -141,7 +141,7 @@ def _walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.
     def links(struct: bpy.types.Struct) -> tuple[tuple[str, bpy.types.Struct], ...]:
         return tuple((prop.identifier, target) for prop in struct.properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) and (target := prop.fixed_type) is not None)
 
-    structs = reached(starts, lambda struct: (target for _, target in links(struct) if followed(target)))
+    structs = reachable(starts, lambda struct: (target for _, target in links(struct) if followed(target)))
     return (link for struct in structs for link in links(struct))
 
 

@@ -15,7 +15,7 @@ from scipy.stats import rankdata
 
 from rasm.rasters.files.buffers import Depth, native_blue_noise, pixels
 from rasm.records.faults import Outcome
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.hashes import content_hash, ContentHash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

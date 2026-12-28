@@ -15,7 +15,7 @@ from rasm.image_data.pixels.arrays import filled
 from rasm.image_data.sources.tags import image_tag, Tag
 from rasm.rasters.color.processors import called
 from rasm.records.faults import Outcome
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.hashes import content_hash, ContentHash
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

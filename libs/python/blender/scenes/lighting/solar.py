@@ -13,11 +13,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 from pvlib import spa
-
 from rasm.lighting.errors import LightingReason
 from rasm.rasters.geometry.units import Bearing, Inclination
+
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Count, Finite, Frozen
+from rasm.records.fields import Count, Finite
+from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -57,7 +58,7 @@ class Site(msgspec.Struct, frozen=True, kw_only=True):
         return zoneinfo.ZoneInfo(self.zone)
 
 
-class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
+class SunPosition(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """True azimuth and elevation in radians, with clockwise scene rotation."""
 
     azimuth: NDArray[numpy.float64]
@@ -153,7 +154,7 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
         return solved().map_error(partial(Fault.of, Reason.FAILED, date))
 
 
-class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
+class SunPaths(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Hourly analemmas and yearly sky band as scene unit vectors."""
 
     analemmas: NDArray[numpy.float64]

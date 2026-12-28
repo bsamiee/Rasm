@@ -10,6 +10,9 @@ import gpu
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.images.render_viewer import editor_image
+from rasm.editors.resources.theme import Color, Metrics
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -23,15 +26,12 @@ from rasm.datablocks.rna.paths import rna_definition, RnaPath, rooted
 from rasm.datablocks.rna.values import Value
 from rasm.editors.drawing.canvas import Canvas, DrawType
 from rasm.editors.drawing.handlers import Overlay, Refresh
-from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.elements.panels import Beside, Sidebar
-from rasm.editors.images.render_viewer import editor_image
 from rasm.editors.resources.textures import Texture, uploaded
-from rasm.editors.resources.theme import Color, Metrics
 from rasm.editors.screens.areas import AreaQuery, Located, region_in
 from rasm.editors.screens.arrangements import Arrangement, EditorState
 from rasm.editors.screens.regions import from_view
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -68,7 +68,7 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
         def queued(at: Located, sidebar: EditorState, tab: tuple[EditorState, ...]) -> Outcome[None]:
             return call.identity.scheduler.queued(Arrangement(at=at, steps=(sidebar, *tab)))
 
-        return joined(queued, revealed(call.context), EditorState.of(bpy.types.SpaceImageEditor, space_settings), tabbed).map(lambda _: Done())
+        return combined(revealed(call.context), EditorState.of(bpy.types.SpaceImageEditor, space_settings), tabbed).bind(queued).map(lambda _: Done())
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns the command revealing the view."""

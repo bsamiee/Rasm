@@ -13,6 +13,7 @@ from expression import Error, Ok, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
+from rasm.render_sessions.execution.sample_counts import samples
 
 from rasm.blend_files.storage.sessions import saved
 from rasm.datablocks.ids.references import IdName
@@ -21,7 +22,7 @@ from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import rna, rooted, struct_at
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
-from rasm.records.stores import RecordFile
+from rasm.records.files import RecordFile
 from rasm.render_jobs.outputs import NumberKey, Output
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import FixedCamera, Job, RenderQueue
@@ -32,7 +33,6 @@ from rasm.render_outputs.view_layers.passes import PassFlags
 from rasm.render_outputs.view_layers.selection import assign_use, layer_of, solo_uses, used
 from rasm.render_sessions.capture.results import RENDER_ORIGINS
 from rasm.render_sessions.execution.render import native
-from rasm.render_sessions.execution.sample_counts import samples
 from rasm.render_sessions.queues.dispatcher import Dispatcher
 from rasm.render_sessions.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, scene_of
 from rasm.render_sessions.queues.records import no_trailing, PrepareArguments, Refused, Sent, SENT_DECODER
@@ -173,10 +173,8 @@ def write_job(
         return extension.bind(
             lambda required: saved(file, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True).bind(
                 lambda written: combined(
-                    partial(inventoried, extension_render=required),
-                    accumulated(placed.text(active.name, output) for output in Output),
-                    catch(blend_digest, exception=OSError)(written).map_error(partial(Fault.of, Reason.UNREADABLE, written)),
-                )
+                    accumulated(placed.text(active.name, output) for output in Output), catch(blend_digest, exception=OSError)(written).map_error(partial(Fault.of, Reason.UNREADABLE, written))
+                ).map(partial(inventoried, extension_render=required))
             )
         )
 

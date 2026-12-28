@@ -9,6 +9,7 @@ import bpy
 from expression import NOTHING, Option, Some
 from expression.collections import seq
 import msgspec
+from rasm.editors.layout.containers import gridded
 
 from rasm.addons.commands.results import Done
 from rasm.addons.lifecycle.identity import Identity
@@ -17,13 +18,12 @@ from rasm.addons.registration.forms import Callbacks
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import IconedItem, offered
-from rasm.editors.layout.containers import gridded
 from rasm.editors.layout.controls import MemberControl
 from rasm.editors.layout.members import At, Member
 from rasm.editors.layout.presets import Listing, StoreCommand
 from rasm.editors.layout.rows import ConditionalRow, RowDraw
 from rasm.records.faults import Outcome
-from rasm.records.fields import label
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

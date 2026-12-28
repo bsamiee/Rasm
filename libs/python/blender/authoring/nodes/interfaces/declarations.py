@@ -7,11 +7,11 @@ from typing import Literal, Self
 import bpy
 from expression import identity, NOTHING, Ok, Option, Some
 import msgspec.structs
+from rasm.nodes.interfaces.ports import meaning, Socket, value_types
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import meaning, Socket, value_types
 from rasm.nodes.interfaces.records import item_key, Part, parts
 from rasm.nodes.interfaces.stock import resolve_stocks
 from rasm.records.faults import Outcome

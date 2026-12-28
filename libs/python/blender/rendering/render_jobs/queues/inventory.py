@@ -11,8 +11,9 @@ from expression import Option, option
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.fields import Case, Count
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.fields import Count
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.structs import Case
 from rasm.render_jobs.outputs import Output
 
 # --- [TYPES] ----------------------------------------------------------------------------

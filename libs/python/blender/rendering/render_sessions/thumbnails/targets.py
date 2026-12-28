@@ -16,7 +16,7 @@ from rasm.datablocks.rna.paths import struct_at
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.traversal import successors
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -121,7 +121,7 @@ def targets(identity: Identity, editor: Editor, tree: bpy.types.NodeTree, settin
     scope = PreviewScope[settings.scope]
     following = successors(tree, accepts=lambda link: link.is_valid and not link.is_muted)
     zones = frozenset(
-        node for start in tree.nodes for end in struct_at(start, ("paired_output",), bpy.types.Node).to_list() for node in reached((start,), lambda held: () if held == end else following[held])
+        node for start in tree.nodes for end in struct_at(start, ("paired_output",), bpy.types.Node).to_list() for node in reachable((start,), lambda held: () if held == end else following[held])
     )
 
     def chosen(node: bpy.types.Node, setting: NodeSetting) -> tuple[bpy.types.NodeSocket, ...]:

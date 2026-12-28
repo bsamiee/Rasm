@@ -19,7 +19,7 @@ from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import SocketAddress
 from rasm.nodes.trees.writes import recalled
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.records.hashes import ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

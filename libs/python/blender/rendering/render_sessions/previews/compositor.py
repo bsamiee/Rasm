@@ -12,6 +12,8 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.entries import added_entry, Enabled
@@ -28,16 +30,14 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.pixels.arrays import filled
 from rasm.image_data.sources.tags import Tag
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import Graph
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.editing import group_set
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.geometry.frames import Raster, Region
-from rasm.records.faults import accumulated, Fault, joined, Outcome
+from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.render_sessions.execution.render import reads_render
 from rasm.render_sessions.previews.rig import CameraPose, PreviewMesh
 
@@ -95,8 +95,10 @@ def compose_preview(identity: Identity, staging: Staging, scene: bpy.types.Scene
     rasters = Some(staging.rasters.default_with(lambda: (raster := Raster(bounds=Region(right=width / greater, top=height / greater), shape=(height, width)), raster)))
 
     def copied(held: RoutedEntry, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-        return joined(lambda snapshot, inputs: snapshot.apply(inputs).outcome, inputs_of(held.entry).bind(Snapshot.capture), inputs_of(entry)).bind(
-            lambda _: restored(identity, entry, held.values).map(lambda _: None) if held.values is not None else Ok(None)
+        return (
+            combined(inputs_of(held.entry).bind(Snapshot.capture), inputs_of(entry))
+            .bind(lambda snapshot, inputs: snapshot.apply(inputs).outcome)
+            .bind(lambda _: restored(identity, entry, held.values).map(lambda _: None) if held.values is not None else Ok(None))
         )
 
     @cache

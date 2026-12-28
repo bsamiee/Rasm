@@ -11,6 +11,9 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.lighting.references.distributions import Gel, ReferenceDistribution
+from rasm.lighting.references.presets import REFERENCES
+from rasm.lighting.rigs.presets import RIGS
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -34,16 +37,14 @@ from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.image_data.pixels.conversion import lighting
 from rasm.image_data.sources.tags import Tag
-from rasm.lighting.references.distributions import Gel, ReferenceDistribution
 from rasm.lighting.references.images import ReferenceImage
-from rasm.lighting.references.presets import REFERENCES
 from rasm.lighting.rigs.layouts import Arranged
-from rasm.lighting.rigs.presets import RIGS
 from rasm.nodes.controls.images import Generated
 from rasm.rasters.sampling.noise import SEED_BOUND
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.fields import label, Retention
-from rasm.records.stores import content_hash
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.hashes import content_hash
+from rasm.records.history import Retention
+from rasm.records.names import label
 from rasm.scene_editing.lights.rig_placement import RigSetup
 from rasm.scene_editing.lights.rigs import (
     active_rig,
@@ -154,7 +155,11 @@ def restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.ty
     return (
         rooted(bpy.types.ViewLayer, call.context)
         .bind(lambda layer: active_rig(layer, call.identity))
-        .bind(lambda rig: joined(lambda setup, held: change(rig, setup, held[1]).bind(lambda state: held[0].write(rig, state)), RIG_SETTINGS.read(call.identity, rig), rig_state(call.identity, rig)))
+        .bind(
+            lambda rig: combined(RIG_SETTINGS.read(call.identity, rig), rig_state(call.identity, rig)).bind(
+                lambda setup, held: change(rig, setup, held[1]).bind(lambda state: held[0].write(rig, state))
+            )
+        )
         .map(lambda _: Done())
     )
 
@@ -220,23 +225,28 @@ def rig_arrange(call: Call[Empty]) -> Outcome[Done]:
 @Operator.of(Empty)
 def rig_remove(call: Call[Empty]) -> Outcome[Done]:
     """Removes the resolved rig's lights, empty, and collection."""
-    return joined(
-        lambda rig, scene: (
-            reverted(RIG_WORLD, scene, call.identity)
-            .bind(
-                lambda _: released((
-                    *RIG_LIGHTS.serving(call.identity.manifest.id, rig),
-                    rig,
-                    *(held for target in Mark.read(call.identity.manifest.id, rig).bind(lambda mark: mark.of).to_list() for held in RIG_COLLECTION.serving(call.identity.manifest.id, target)),
-                ))
+    return (
+        combined(
+            rooted(bpy.types.ViewLayer, call.context)
+            .bind(lambda layer: active_rig(layer, call.identity))
+            .filter_with(lambda rig: RIG_EMPTY.marked(call.identity.manifest.id, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key)),
+            rooted(bpy.types.Scene, call.context),
+        )
+        .bind(
+            lambda rig, scene: (
+                reverted(RIG_WORLD, scene, call.identity)
+                .bind(
+                    lambda _: released((
+                        *RIG_LIGHTS.serving(call.identity.manifest.id, rig),
+                        rig,
+                        *(held for target in Mark.read(call.identity.manifest.id, rig).bind(lambda mark: mark.of).to_list() for held in RIG_COLLECTION.serving(call.identity.manifest.id, target)),
+                    ))
+                )
+                .bind(lambda count: accumulated((LIGHT_DATA.removed(call.identity.manifest.id), REFERENCE_IMAGE.removed(call.identity.manifest.id))).map(lambda counts: count + sum(counts)))
             )
-            .bind(lambda count: accumulated((LIGHT_DATA.removed(call.identity.manifest.id), REFERENCE_IMAGE.removed(call.identity.manifest.id))).map(lambda counts: count + sum(counts)))
-        ),
-        rooted(bpy.types.ViewLayer, call.context)
-        .bind(lambda layer: active_rig(layer, call.identity))
-        .filter_with(lambda rig: RIG_EMPTY.marked(call.identity.manifest.id, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key)),
-        rooted(bpy.types.Scene, call.context),
-    ).map(lambda count: Done(notes=(("INFO", f"Removed {count} rig data-blocks"),)))
+        )
+        .map(lambda count: Done(notes=(("INFO", f"Removed {count} rig data-blocks"),)))
+    )
 
 
 @Operator.of(ReferencePick, invoke=Some(Popup.search()), primary=Some("name"))

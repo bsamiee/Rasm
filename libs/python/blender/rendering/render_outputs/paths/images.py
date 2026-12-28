@@ -15,7 +15,7 @@ from expression.extra.result import catch
 
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import TextKey
 from rasm.render_outputs.formats.images import extension, file_format_owner
 from rasm.scene_editing.cameras.views import render_views
@@ -115,10 +115,8 @@ def file_output_path(
             case Some(mode):
                 return predicted(suffix, animated=mode)
             case _:
-                return joined(
-                    lambda still, animated: Ok(still) if still == animated else Error(Fault.of(Reason.UNMET, node, (still, animated), member="render mode for distinct still and animation paths")),
-                    predicted(suffix, animated=False),
-                    predicted(suffix, animated=True),
+                return combined(predicted(suffix, animated=False), predicted(suffix, animated=True)).bind(
+                    lambda still, animated: Ok(still) if still == animated else Error(Fault.of(Reason.UNMET, node, (still, animated), member="render mode for distinct still and animation paths"))
                 )
 
     settings = file_format_owner(node, item.to_optional()).format

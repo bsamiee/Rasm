@@ -15,6 +15,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.render_sessions.thumbnails.settings import NODE_PREVIEWS
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
@@ -26,12 +27,12 @@ from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import ContentHash, removed
+from rasm.records.files import remove_file
+from rasm.records.hashes import ContentHash
 from rasm.render_sessions.previews.capture import Readback
 from rasm.render_sessions.previews.lighting import PreviewLighting
 from rasm.render_sessions.previews.runtime import PreviewScene
 from rasm.render_sessions.thumbnails.nodes import rendered
-from rasm.render_sessions.thumbnails.settings import NODE_PREVIEWS
 from rasm.render_sessions.thumbnails.targets import Editor, PreviewTarget
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -107,7 +108,7 @@ def cache_thumbnail(
         return (
             thumbnail_paths(identity)
             .bind(lambda paths: catch(lambda: sorted(paths, key=lambda path: path.stat().st_mtime), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, thumbnail_folder(identity))))
-            .bind(lambda found: accumulated(removed(path) for path in found[:-limit]))
+            .bind(lambda found: accumulated(remove_file(path) for path in found[:-limit]))
             .map(lambda _: None)
         )
 

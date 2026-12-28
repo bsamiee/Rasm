@@ -33,8 +33,8 @@ from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Raster, Region
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.hashes import ContentHash
 from rasm.render_sessions.previews.cache import PreviewCache
 from rasm.render_sessions.previews.capture import Readback
 from rasm.render_sessions.previews.compositor import RoutedEntry, Staging
@@ -121,7 +121,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
                 return Ok(())
             match next((item.entry for item in routed if self.closes(identity, item)), None):
                 case bpy.types.SceneCompositorEffect() as live:
-                    return joined(lambda structure, values: Ok((Valued(structure, values=values),)), closing.read(identity, live), captured(identity, live))
+                    return combined(closing.read(identity, live), captured(identity, live)).bind(lambda structure, values: Ok((Valued(structure, values=values),)))
                 case None:
                     return closing.seeded(scene).map(lambda seed: (Valued(Entry(seed)),))
 
@@ -139,8 +139,8 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
                         case RoutedEntry() as target:
                             return offered((), tuple(msgspec.structs.replace(item, values=values) if item is target else item for item in routed))
                         case _:
-                            return joined(
-                                lambda entry, current: offered((Valued(entry, values=snapshot({**valued(current), **valued(values)})),), routed), row.read(identity, held), captured(identity, held)
+                            return combined(row.read(identity, held), captured(identity, held)).bind(
+                                lambda entry, current: offered((Valued(entry, values=snapshot({**valued(current), **valued(values)})),), routed)
                             )
 
                 return self.rows.found(identity, scene, name).bind(lambda held: edited(held.entry, held.row))
@@ -171,12 +171,11 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
         lighting = PreviewLighting()
         config = PyOpenColorIO.GetCurrentConfig()
         view = viewed(scene)
-        return joined(
-            lambda plan, prepared, proxy: self.render_plan(identity, plan, side, scene, proxy, lighting, prepared[0]).bind(lambda read: self.displayed(config, view, read)),
+        return combined(
             self.planned_tile(identity, scene, record, self.routed(identity, scene)),
             lighting.prepared(),
             prepare_proxy(config, self.states[identity][Handle.of(scene)].proxy, side, scale=scale, crop=crop),
-        )
+        ).bind(lambda plan, prepared, proxy: self.render_plan(identity, plan, side, scene, proxy, lighting, prepared[0]).bind(lambda read: self.displayed(config, view, read)))
 
     def render_plan(self, identity: Identity, plan: TilePlan, side: int, scene: bpy.types.Scene, plane: Option[Proxy], lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
         """Stages and renders a `TilePlan` through `self.preview`."""

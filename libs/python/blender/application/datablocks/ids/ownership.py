@@ -16,7 +16,7 @@ from rasm.datablocks.ids.blocks import kept_block, released, retained
 from rasm.datablocks.ids.marks import Key, local_marks, Mark
 from rasm.datablocks.ids.references import collection_name, renamed
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.records.hashes import ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

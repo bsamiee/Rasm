@@ -40,7 +40,7 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.rasters.files.luts import LutFormat, LutOutput
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_sessions.calibration.lut_cache import STAMPS
 from rasm.render_sessions.capture.files import exr_format
 from rasm.render_sessions.capture.results import intermediate, INTERMEDIATES
@@ -144,8 +144,8 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         **member_paths(output.members(("render", "image_settings"))),
                         ("frame_end",): frame,
                     }
-                    return paired(assigned(scene, settings), assigned(sequencer, {("name",): space}), assigned(strip_space, {("name",): space})).bind(
-                        lambda _: accumulated(
+                    return combined(assigned(scene, settings), assigned(sequencer, {("name",): space}), assigned(strip_space, {("name",): space})).bind(
+                        lambda *_: accumulated(
                             Snapshot.capture(modifier).bind(lambda snapshot: snapshot.apply(strip.modifiers.new(name=modifier.name, type=modifier.type)).outcome) for modifier in active.modifiers
                         ).map(lambda _: None)
                     )

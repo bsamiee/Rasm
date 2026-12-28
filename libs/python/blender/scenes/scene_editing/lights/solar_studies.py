@@ -11,11 +11,11 @@ import bpy
 from expression import Error, Ok
 from expression.extra.result import catch
 from mathutils import Color
+from rasm.scene_editing.worlds.atmosphere import SUN_SIZE
 
 from rasm.datablocks.rna.enums import choices
 from rasm.lighting.solar import Site, Study
-from rasm.records.faults import Fault, Outcome, paired, Reason
-from rasm.scene_editing.worlds.atmosphere import SUN_SIZE
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -103,7 +103,7 @@ def sited(setup: SunSetup) -> Outcome[tuple[Site, Study]]:
         except (ValueError, OverflowError) as error:
             return Error(Fault.of(Reason.OUTSIDE, setup, error, member="a site the time zone database holds"))
 
-    return paired(site(), study().map_error(partial(Fault.of, Reason.OUTSIDE, setup, member="Blender's solar study calendar")))
+    return combined(site(), study().map_error(partial(Fault.of, Reason.OUTSIDE, setup, member="Blender's solar study calendar"))).outcome
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

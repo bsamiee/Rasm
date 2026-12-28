@@ -30,7 +30,7 @@ from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.presets import Listing
 from rasm.editors.layout.rows import ConditionalRow, realized, RowDraw
 from rasm.editors.layout.sections import Section
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.render_outputs.view_layers.selection import layer_listing, spread, used
 
@@ -100,11 +100,13 @@ def captured(layer: bpy.types.ViewLayer) -> Outcome[Freestyle]:
         match option.of_optional(held.linestyle):
             case Some(linestyle):
                 modifiers = {stack: tuple(StyleModifier(name=item.name, kind=item.type) for item in getattr(linestyle, stack)) for stack in STACKS}
-                return combined(lambda capture, style: LineSet(name=held.name, values=capture, style=style, modifiers=modifiers), Snapshot.capture(held, Some(LINESET)), Snapshot.capture(linestyle))
+                return combined(Snapshot.capture(held, Some(LINESET)), Snapshot.capture(linestyle)).map(
+                    lambda capture, style: LineSet(name=held.name, values=capture, style=style, modifiers=modifiers)
+                )
             case _:
                 return Snapshot.capture(held, Some(LINESET)).map(lambda values: LineSet(name=held.name, values=values))
 
-    return combined(lambda capture, linesets: Freestyle(settings=capture, linesets=linesets), Snapshot.capture(settings, Some(SETTINGS)), accumulated(map(lineset, settings.linesets)))
+    return combined(Snapshot.capture(settings, Some(SETTINGS)), accumulated(map(lineset, settings.linesets))).map(lambda capture, linesets: Freestyle(settings=capture, linesets=linesets))
 
 
 def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer) -> Outcome[Applied]:
@@ -193,14 +195,12 @@ def _reconciled[H, W, T](
 @Operator.of(Empty)
 def freestyle_copy(call: Call[Empty]) -> Outcome[Answer]:
     """Copy active layer Freestyle settings and line sets to other used layers."""
-    return joined(
+    return combined(rooted(bpy.types.Scene, call.context), rooted(bpy.types.ViewLayer, call.context)).bind(
         lambda scene, view_layer: captured(view_layer).bind(
             lambda value: spread(
                 value, tuple(layer for layer in used(scene) if layer != view_layer), captured, operator.eq, partial(applied, call.identity), "Used view layers match Freestyle settings"
             )
-        ),
-        rooted(bpy.types.Scene, call.context),
-        rooted(bpy.types.ViewLayer, call.context),
+        )
     )
 
 

@@ -20,14 +20,14 @@ from MaterialX.PyMaterialXRender import BaseType, Image, ImageHandler, ImageLoad
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
 from rasm.rasters.color.identifiers import named_space
+from rasm.textures.materialx.documents import materialx_document, materialx_library, materialx_search
+
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
-from rasm.textures.materialx.documents import materialx_document, materialx_library, materialx_search
 from rasm.textures.materialx.preparation import bind_texture_node, expand_graph, limited_octaves, linearize_literals, reachable_nodes, read_texture
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -9,6 +9,7 @@ from expression import Error, NOTHING, Ok, Option, Some
 from mathutils import Matrix
 import msgspec
 import PyOpenColorIO
+from rasm.scene_editing.worlds.backdrops import BackdropSource
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.forms import reconciling
@@ -25,8 +26,8 @@ from rasm.image_data.pixels.conversion import lighting
 from rasm.lighting.references.images import ReferenceImage
 from rasm.lighting.rigs.layouts import Arranged, Matched
 from rasm.lighting.rigs.placement import Background, PlacedLight, PlacedRig, Rig
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
-from rasm.records.fields import label
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.names import label
 from rasm.scene_editing.lights.groups import light_group
 from rasm.scene_editing.lights.linking import linked, RECEIVERS
 from rasm.scene_editing.lights.photometry import emitted, ies_reconciled
@@ -35,7 +36,6 @@ from rasm.scene_editing.objects.collections import created
 from rasm.scene_editing.objects.creation import owned_object, spawned
 from rasm.scene_editing.objects.selection import active_object, descendants
 from rasm.scene_editing.objects.state import ObjectState, StackEntry
-from rasm.scene_editing.worlds.backdrops import BackdropSource
 from rasm.scene_editing.worlds.environment import reverted, swapped
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -130,7 +130,7 @@ def place_rig(target: bpy.types.Object, existing: Option[bpy.types.Object], cont
         return rig_frame(scene, layer, context, target, members, setup).bind(planned)
 
     with ExitStack() as rollback:
-        return retained(joined(placing, rooted(bpy.types.Scene, context), rooted(bpy.types.ViewLayer, context), RIG_SETTINGS.bound(identity), rig_state(identity, source)), rollback)
+        return retained(combined(rooted(bpy.types.Scene, context), rooted(bpy.types.ViewLayer, context), RIG_SETTINGS.bound(identity), rig_state(identity, source)).bind(placing), rollback)
 
 
 def place_lights(

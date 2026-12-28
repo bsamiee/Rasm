@@ -12,6 +12,11 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Seq
 import msgspec
 import PyOpenColorIO
+from rasm.compositing.operations.coordinates import FrameSpace
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.placement import group_input, place_group
+from rasm.nodes.expressions.terms import Expr, math
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT, with_alpha
@@ -20,24 +25,19 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import Blend, mixed_back, MODE, OPACITY
-from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.compositing.operations.masks import KEY, luminance_group, mask_coverage, matte, relayed, TRACK_MATTE
 from rasm.compositing.render_layers.nodes import OutputPorts, render_layer
 from rasm.compositing.render_layers.recombination import lobe_group, Recombined, TermFilter
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, EFFECTS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, TITLE
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import subclass
-from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, math
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import INPUTS, Members, Node, NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.sockets import DATA_TYPES
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.nodes import FileItem, FileItems
 from rasm.render_outputs.formats.images import OutputFormat
@@ -122,15 +122,15 @@ def planned(
                     return Ok(Expr(kind=bpy.types.NodeReroute, inputs=(("Input", base),), socket="Output", socket_type=bpy.types.NodeSocketColor))
                 case RenderPass(output=output) | NodeSource(output=output) as source:
                     found = option.of_optional(sockets.get(output)).to_result_with(partial(Fault.of, Reason.ABSENT, layer.node, member=output))
-                    return combined(lambda port, node: node.at(*port), found, source_node_expr(layer.node, source, scene))
+                    return combined(found, source_node_expr(layer.node, source, scene)).map(lambda port, node: node.at(*port))
                 case Recombined() as source:
 
                     def inner(field: Key) -> Expr:
                         return group_input(item_key(layer_key, StackLayer.source, field))
 
                     filtered = filtering.map(lambda filtering: filtering.built(layer, source, luminance)).default_value(Ok(NOTHING))
-                    return joined(
-                        lambda filtered_term, sourced_expr: source.recombined(inner, sourced_expr, scene, sockets, flags, lobe, filtered_term), filtered, source_node_expr(layer.node, source, scene)
+                    return combined(filtered, source_node_expr(layer.node, source, scene)).bind(
+                        lambda filtered_term, sourced_expr: source.recombined(inner, sourced_expr, scene, sockets, flags, lobe, filtered_term)
                     )
 
         def grouped_entry(prefix: Key, entry: Entry) -> Outcome[tuple[Key, CompositorEffect, NodeGroup]]:
@@ -162,7 +162,7 @@ def planned(
                 mixing = mixed_back(layer_key, base, content, outer(StackLayer.blend, MODE.key), weight).map(Some) if layer_key in shown else Ok(NOTHING)
                 return mixing.map(lambda mixed: LayerUnit(content=with_alpha(content, weight, masked=True), composite=mixed, parts=items, panel=panel))
 
-            return joined(lambda keyed_m, matted_m: weighed((*keyed_m.to_list(), *matted_m.to_list())), keyed_masks, matted)
+            return combined(keyed_masks, matted).bind(lambda keyed_m, matted_m: weighed((*keyed_m.to_list(), *matted_m.to_list())))
 
         def transformed(content: Expr) -> Expr:
             space = FrameSpace.of(content, aspect, scale)
@@ -184,7 +184,7 @@ def planned(
         def built_unit(source: Expr, entries: tuple[tuple[Key, CompositorEffect, NodeGroup], ...]) -> Outcome[LayerUnit]:
             return covered(source, transformed(chained(source, entries)), layer_panel(entries))
 
-        return joined(built_unit, entering(), accumulated(map(grouped_entry, layer.places, layer.effects)))
+        return combined(entering(), accumulated(map(grouped_entry, layer.places, layer.effects))).bind(built_unit)
 
     def folded(luminance: NodeGroup, lobe: NodeGroup) -> Outcome[tuple[tuple[LayerUnit, ...], Expr]]:
         base = group_input(COLOR_INPUT) if not record.layers or isinstance(record.layers[0].source, Adjustment) else canvas
@@ -226,11 +226,11 @@ def planned(
             )
             backdrop = lower_expressions(bpy.types.CompositorNodeTree, canvas).map(lambda body: frozenset(body.nodes) | {INPUTS})
             claimed = backdrop.bind(lambda shared: accumulated(lower_expressions(bpy.types.CompositorNodeTree, *held).map(lambda body: frozenset(body.nodes) - shared) for held in roots))
-            return combined(enframed, group(canvas, file_node), claimed)
+            return combined(group(canvas, file_node), claimed).map(enframed)
 
         return OutputFormat.exr(Output.DATA, layered=True).bind(exported) if files else group()
 
-    return joined(lambda luminance, lobe: folded(luminance, lobe).bind(lambda parts: built_stack(*parts)), luminance_group(config), lobe_group())
+    return combined(luminance_group(config), lobe_group()).bind(lambda luminance, lobe: folded(luminance, lobe).bind(lambda parts: built_stack(*parts)))
 
 
 def source_node_expr(node: Key, source: RenderPass | NodeSource | Recombined, scene: bpy.types.Scene) -> Outcome[Expr]:

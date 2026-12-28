@@ -10,20 +10,20 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
 import PyOpenColorIO
-
-from rasm.compositing.color.transforms import COLOR_INPUT, converted_color, hsy, logarithmic, straight
-from rasm.compositing.effects.graph_inputs import declared_inputs
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, shorter, uv_mapped
 from rasm.compositing.operations.shapes import turned
-from rasm.datablocks.ids.marks import Key
 from rasm.nodes.expressions.choices import menu, switched
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Expr, math, Scalar, Term, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
+
+from rasm.compositing.color.transforms import COLOR_INPUT, converted_color, hsy, logarithmic, straight
+from rasm.compositing.effects.graph_inputs import declared_inputs
+from rasm.datablocks.ids.marks import Key
 from rasm.nodes.graphs.groups import build_group, grouped
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, Outcome
 

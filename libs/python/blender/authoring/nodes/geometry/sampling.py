@@ -14,20 +14,20 @@ from expression.extra.result import catch
 import msgspec.structs
 import numpy
 from numpy.typing import ArrayLike, NDArray
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.geometry.fields import stored, STORED_ATTRIBUTES
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.ids.ownership import Saved
 from rasm.datablocks.rna.paths import struct_at
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.geometry.fields import stored, STORED_ATTRIBUTES
 from rasm.nodes.geometry.modifiers import attach_modifier
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import RESULT
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import base_socket
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 

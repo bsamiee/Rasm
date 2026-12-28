@@ -7,6 +7,9 @@ import bpy
 from expression import Error, Ok, Some
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.terms import Expr, rgba, xyz
+from rasm.nodes.geometry.matrices import matrix, transformed
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color import transforms
@@ -16,11 +19,8 @@ from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.image_data.color.views import ColorSpace, tint_of
-from rasm.nodes.expressions.terms import Expr, rgba, xyz
-from rasm.nodes.geometry.matrices import matrix, transformed
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import WhitePoint

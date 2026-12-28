@@ -11,9 +11,10 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
+from rasm.blender_host.pixels import assert_pixels_close
+from rasm.testing.arrays import swatch_row, uniform_rgba
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
 from rasm.compositing.effects.inputs import path_key
@@ -27,7 +28,6 @@ from rasm.rasters.color.film import Film
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason
-from rasm.testing.arrays import swatch_row, uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

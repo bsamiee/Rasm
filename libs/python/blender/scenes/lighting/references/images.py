@@ -8,14 +8,14 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
 from rasm.lighting.errors import LightingReason
 from rasm.lighting.references.distributions import Draw, Gel, ReferenceDistribution
+
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.sampling.noise import rng, Seed, SEED_BOUND
 from rasm.records.faults import Fault, Outcome
 from rasm.records.fields import Finite, NonNegative, Unit
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -16,12 +16,12 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-
 from rasm.rasters.color.identifiers import interop_space, named_space
+
 from rasm.rasters.files.buffers import applied, checked, Depth, pixels, premultiplied, rgba
 from rasm.rasters.files.formats import Format, Storage
-from rasm.records.faults import Fault, joined, Outcome, paired, Reason
-from rasm.records.stores import committed
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.files import atomic_write
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -149,9 +149,9 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return (Subimage(spec=spec, attributes=attributes, pixels=lambda: values.bind(lambda held: storage.stored(held, alpha_channel=self.alpha_channel, straight=straight or raw))),)
 
         def encode(output: OpenImageIO.ImageOutput, icc: Option[bytes]) -> Outcome[pathlib.Path]:
-            return committed(path, lambda stage: encode_subimages(path, stage, output, subimages(icc, output)))
+            return atomic_write(path, lambda stage: encode_subimages(path, stage, output, subimages(icc, output)))
 
-        return joined(encode, Format.output(path).bind(lambda pair: pair[0].stored(storage).map(lambda _: pair[1])), Ok(NOTHING) if raw else profile(config, self.colorspace))
+        return combined(Format.output(path).bind(lambda pair: pair[0].stored(storage).map(lambda _: pair[1])), Ok(NOTHING) if raw else profile(config, self.colorspace)).bind(encode)
 
     def display_pixels(self) -> Outcome[NDArray[numpy.float32]]:
         """Places the data window on the display canvas, filling uncovered pixels with zero."""
@@ -322,7 +322,7 @@ def written(path: pathlib.Path, write: Callable[[pathlib.Path], object]) -> Outc
             return Error(Fault.of(Reason.UNWRITABLE, path, error))
         return Ok(path)
 
-    return committed(path, encoded)
+    return atomic_write(path, encoded)
 
 
 def encode_subimages(path: pathlib.Path, stage: pathlib.Path, output: OpenImageIO.ImageOutput, parts: tuple[Subimage, ...], /) -> Outcome[pathlib.Path]:
@@ -354,12 +354,12 @@ def encode_subimages(path: pathlib.Path, stage: pathlib.Path, output: OpenImageI
         encoded = functools.reduce(append, range(len(parts)), answered(done=output.open(name, specs)))
     finally:
         closed = answered(done=output.close())
-    return paired(encoded, closed).map(lambda _: path)
+    return combined(encoded, closed).map(lambda *_: path)
 
 
 def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], tuple[Subimage, ...]]) -> Outcome[pathlib.Path]:
     """Opens the suffix-selected output and atomically publishes its encoded parts."""
-    return committed(
+    return atomic_write(
         path,
         lambda stage: (
             option

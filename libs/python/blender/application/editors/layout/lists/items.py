@@ -10,12 +10,13 @@ from bl_ui import UI_MT_list_item_context_menu
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
+from rasm.addons.input.gestures import Gesture
+from rasm.datablocks.rna.properties import annotated, replaced_keywords
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.placements import Placement
 from rasm.addons.commands.results import Answer, Done
-from rasm.addons.input.gestures import Gesture
 from rasm.addons.input.modal import Modal
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Classes, hook_draw, Tier
@@ -25,7 +26,6 @@ from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.operators import Operation
 from rasm.datablocks.rna.paths import context_path, Native, rna, Struct
-from rasm.datablocks.rna.properties import annotated, replaced_keywords
 from rasm.editors.layout.buttons import draw_button, operator_button
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.lists.drag import active_key, drag_began, Move, supports_dragging
@@ -33,7 +33,7 @@ from rasm.editors.layout.lists.filtering import eval_predicate, filter_flags, it
 from rasm.editors.layout.lists.selection import list_instance, picked_item, read_index, region_index, selected_index, write_selected
 from rasm.editors.layout.members import At, Member, ResolvedMember
 from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, joined_draws, Keywords, realized, RowContent, RowDraw
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -86,7 +86,7 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
         ) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[ResolvedMember[bpy.types.IntProperty]]]]:
             collection, selection = parts
             index = selection.starmap(lambda member, _: member.resolved(bpy.types.IntProperty).map(Some)).default_value(Ok(NOTHING))
-            return paired(Ok(collection), index)
+            return combined(Ok(collection), index).outcome
 
         return self._resolved(identity).bind(selected)
 
@@ -95,10 +95,10 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
 
         def resolved(listing: Member[type[Struct]], pointing: Option[Member[type[Struct]]]) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
             selection = pointing.map(lambda member: member.resolved().map(lambda bound: Some(self._index(identity, listing, member, bound)))).default_value(Ok(NOTHING))
-            return paired(listing.resolved(bpy.types.CollectionProperty), selection)
+            return combined(listing.resolved(bpy.types.CollectionProperty), selection).outcome
 
         pointing: Outcome[Option[Member[type[Struct]]]] = self.active.map(lambda member: member.located(identity).map(Some)).default_value(Ok(NOTHING))
-        return joined(resolved, self.collection.located(identity), pointing)
+        return combined(self.collection.located(identity), pointing).bind(resolved)
 
     def _index(self, identity: Identity, listing: Member[type[Struct]], pointing: Member[type[Struct]], bound: ResolvedMember) -> Selection:
         """Uses an integer member directly and gives pointer selection a native index property."""
@@ -120,7 +120,7 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
             if supports_dragging(self.move, collection):
                 keywords["sort_lock"] = True
             tip = item_property(self.tip, collection.descriptor.prop.fixed_type, bpy.types.StringProperty)
-            return combined(
+            return combined(tip, realized(self.side, identity), realized(self.absent, identity)).map(
                 lambda tip, side, absent: partial(
                     self.shown,
                     identity,
@@ -130,10 +130,7 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
                     {**keywords, **tip.map(lambda prop: {"item_dyntip_propname": prop.identifier}).default_value({})},
                     side,
                     absent,
-                ),
-                tip,
-                realized(self.side, identity),
-                realized(self.absent, identity),
+                )
             )
 
         return self._selection(identity).bind(built)
@@ -241,7 +238,7 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
                 )
             )
 
-        cells = paired(self.attachment.map(fielded).default_value(Ok(())), realized(self.cells, identity))
+        cells = combined(self.attachment.map(fielded).default_value(Ok(())), realized(self.cells, identity)).outcome
         icon = item_property(self.icon, fixed, bpy.types.IntProperty)
         drag = Some(identity.name(bpy.types.Operator, self._drag_key)) if dragging else NOTHING
 
@@ -311,7 +308,7 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
             declared = self.filters.map(lambda form: {"__annotations__": annotated(form), "draw_filter": draw_filter}).default_value({})
             return type(name, (bpy.types.UIList,), {"bl_idname": name, "draw_item": draw_item, **filtering, **declared})
 
-        return paired(cells, icon, item_property(self.order, fixed, bpy.types.Property)).map(lambda parts: (classed(parts),))
+        return combined(cells, icon, item_property(self.order, fixed, bpy.types.Property)).outcome.map(lambda parts: (classed(parts),))
 
     @contextmanager
     def _menu(self, identity: Identity, name: str) -> Generator[Outcome[None]]:

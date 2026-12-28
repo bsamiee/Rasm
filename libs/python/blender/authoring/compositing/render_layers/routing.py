@@ -12,6 +12,9 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
 import numpy
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -40,20 +43,17 @@ from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, Layout, realized
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import Graph, Node, NodeGroup
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.sampling.noise import rng
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
-from rasm.records.fields import label, Retention
-from rasm.records.stores import content_hash
-from rasm.records.trees import transfer
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.hashes import content_hash
+from rasm.records.history import Retention
+from rasm.records.names import label
 from rasm.render_outputs.files.receipts import node_files, Written
 from rasm.render_outputs.paths.templates import OutputPath, Pathed, ScenePaths, today
 from rasm.render_outputs.view_layers.cryptomatte import named_entities, Recolor, Recoloring
@@ -217,13 +217,13 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         def captured(layer: bpy.types.ViewLayer) -> Outcome[PassPreset]:
-            return combined(lambda layer_flags, routing: PassPreset(flags=layer_flags, routing=routing), Snapshot.capture(layer, selection), Snapshot.capture(self.routing.struct(layer)))
+            return combined(Snapshot.capture(layer, selection), Snapshot.capture(self.routing.struct(layer))).map(lambda layer_flags, routing: PassPreset(flags=layer_flags, routing=routing))
 
         def same(current: PassPreset, value: PassPreset) -> bool:
-            return not transfer(current.flags.tree, value.flags.tree) and not transfer(current.routing.tree, value.routing.tree)
+            return not current.flags.tree.updates_from(value.flags.tree) and not current.routing.tree.updates_from(value.routing.tree)
 
         def applied(value: PassPreset, layer: bpy.types.ViewLayer) -> Outcome[object]:
-            return paired(value.flags.apply(layer).outcome, value.routing.apply(self.routing.struct(layer)).outcome)
+            return combined(value.flags.apply(layer).outcome, value.routing.apply(self.routing.struct(layer)).outcome).outcome
 
         return layer_listing(msgspec.structs.replace(RoutingRow.presets, stock={name: stock(enabled, totals, derived) for name, enabled, totals, derived in recipes}), captured, same, applied)
 
@@ -240,12 +240,8 @@ class RoutingRow(ConditionalRow, frozen=True):
     @staticmethod
     def bound(identity: Identity) -> Outcome[PassRouting]:
         """Binds attachments and the lobe group."""
-        return combined(
-            lambda routing, pathed, layers, lobe: PassRouting(identity=identity, routing=routing, pathed=pathed, layers=layers, lobe=lobe),
-            ROUTING.bound(identity),
-            ScenePaths().bound(identity),
-            LAYER_TAG.bound(identity),
-            lobe_group(),
+        return combined(ROUTING.bound(identity), ScenePaths().bound(identity), LAYER_TAG.bound(identity), lobe_group()).map(
+            lambda routing, pathed, layers, lobe: PassRouting(identity=identity, routing=routing, pathed=pathed, layers=layers, lobe=lobe)
         )
 
     def written(self, scene: bpy.types.Scene, frame: int, identity: Identity, animation: Option[bool]) -> Outcome[tuple[Written, ...]]:
@@ -351,13 +347,17 @@ def unlisted(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Fi
 
         return routing.held(scene).map(from_tree).default_value(Ok(()))
 
-    return joined(searched, RoutingRow.bound(identity), rooted(bpy.types.ViewLayer, context), rooted(bpy.types.Scene, context))
+    return combined(RoutingRow.bound(identity), rooted(bpy.types.ViewLayer, context), rooted(bpy.types.Scene, context)).bind(searched)
 
 
 @Operator.of(Empty)
 def passes_update(call: Call[Empty]) -> Outcome[Answer]:
     """Reconcile scene pass routing and File Output nodes."""
-    return joined(lambda row, scene: row.reconciled(scene, call.context, row.pathed.path(scene, today())), RoutingRow.bound(call.identity), rooted(bpy.types.Scene, call.context)).map(lambda _: Done())
+    return (
+        combined(RoutingRow.bound(call.identity), rooted(bpy.types.Scene, call.context))
+        .bind(lambda row, scene: row.reconciled(scene, call.context, row.pathed.path(scene, today())))
+        .map(lambda _: Done())
+    )
 
 
 @functools.cache

@@ -7,9 +7,9 @@ from pathlib import Path
 from expression import Error
 import portalocker
 from portalocker.utils import LOCK_METHOD
+from rasm.render_jobs.errors import JobReason
 
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.render_jobs.errors import JobReason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

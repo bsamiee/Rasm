@@ -20,8 +20,8 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.evaluation.depsgraph import SceneSample
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.stores import content_hash
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.hashes import content_hash
 from rasm.render_jobs.queues.inventory import Job
 from rasm.render_outputs.framing.regions import Framing
 from rasm.render_outputs.view_layers.selection import used
@@ -136,7 +136,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
             def ensured(number: int | None) -> Outcome[Mapping[str, tuple[Tile, ...]] | None]:
                 return receipts(scene, number) if number is not None else Ok(None)
 
-            return receipts(scene, frame).bind(lambda center: joined(partial(reconstructed, scene, center), ensured(previous), ensured(following)))
+            return receipts(scene, frame).bind(lambda center: combined(ensured(previous), ensured(following)).bind(partial(reconstructed, scene, center)))
 
         return read
 

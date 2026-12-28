@@ -14,15 +14,15 @@ from mathutils import Matrix
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.drawing.state import depth_tested
+from rasm.editors.resources.theme import CLEAR
 
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.errors import attempt
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.framebuffer import captured, pixel_frame
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import depth_tested
 from rasm.editors.resources.textures import ensure_gpu
-from rasm.editors.resources.theme import CLEAR
 from rasm.editors.screens.areas import Located
 from rasm.records.faults import Outcome, typed
 

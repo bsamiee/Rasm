@@ -8,18 +8,18 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import gpu
 import msgspec
+from rasm.addons.input.gestures import Travel
+from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Body, Empty, Operator
 from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.input.gestures import Travel
 from rasm.addons.input.modal import Modal, Tick
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.marks import Key
 from rasm.editors.drawing.handlers import Overlay, Refresh, refreshing
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaQuery, AreaRef, Located
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.scene_editing.viewport.slices import DIGIT_KEYS, SliceComparison, SliceLayout, SlicePicture

@@ -99,7 +99,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             )
             planes = file.display_planes(tuple((layer.part, layer.qualified(lane)) for lane in _lanes(schema.channels[name])) for name, layer in layers)
             metadata = {name: value for name, value in file.metadata().items() if name.startswith("material:") and name not in {_UNIFORM, _PROPERTIES} and isinstance(value, str)}
-            return combined(lambda whole, read: cls.of(schema, chain(whole.items(), zip((name for name, _ in layers), read, strict=True)), metadata=metadata), uniform, planes)
+            return combined(uniform, planes).map(lambda whole, read: cls.of(schema, chain(whole.items(), zip((name for name, _ in layers), read, strict=True)), metadata=metadata))
 
         def schema(file: Multilayer, /) -> Outcome[Listing]:
             if listing is not None:

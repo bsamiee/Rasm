@@ -22,7 +22,7 @@ from rasm.rasters.files.buffers import Depth, fitted
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Outcome
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

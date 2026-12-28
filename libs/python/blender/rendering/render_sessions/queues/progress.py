@@ -14,7 +14,7 @@ import msgspec
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.stores import RecordFile
+from rasm.records.files import RecordFile
 from rasm.render_jobs.queues.files import QueueFiles, RunFile
 from rasm.render_jobs.queues.progress import Liveness, Progress
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand

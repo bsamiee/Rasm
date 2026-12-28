@@ -102,7 +102,7 @@ def stack_stages(stacking: LayerStackService, tree: bpy.types.NodeTree) -> Outco
                 if requires_preparation(entry)
             )
         )
-        return combined(lambda nested_targets, entry_targets: (*nested_targets, *entry_targets), nested, entries)
+        return combined(nested, entries).map(lambda nested_targets, entry_targets: (*nested_targets, *entry_targets))
 
     return stacking.read(tree).bind(lambda record: accumulated(map(targets, record.layers))).map(lambda layers: tuple(itertools.chain.from_iterable(layers)))
 

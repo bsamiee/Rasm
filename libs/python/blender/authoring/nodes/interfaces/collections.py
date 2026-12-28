@@ -18,7 +18,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
 from rasm.nodes.trees.writes import recalled, remembered, writable_members
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.trees import gathered
+from rasm.records.traversal import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -162,7 +162,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
 
 def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterable[K], /) -> tuple[T | None, ...]:
     """Matches each request to the next live item with that key in native order."""
-    available = {key: iter(items) for key, items in gathered(live).items()}
+    available = {key: iter(items) for key, items in grouped(live).items()}
     return tuple(next(available.get(request, iter(())), None) for request in requests)
 
 

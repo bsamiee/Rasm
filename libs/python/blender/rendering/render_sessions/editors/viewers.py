@@ -10,6 +10,8 @@ from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block
 import msgspec
 import PyOpenColorIO
+from rasm.compositing.color.origins import entering_space
+from rasm.editors.images.render_viewer import render_viewer, render_viewer_image
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -18,7 +20,6 @@ from rasm.addons.commands.results import Answer, Done, Unchanged
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.resources import Resource
-from rasm.compositing.color.origins import entering_space
 from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.entries import EXECUTING, Named
 from rasm.compositing.effects.inputs import grouped
@@ -30,7 +31,6 @@ from rasm.datablocks.ids.references import Handle
 from rasm.datablocks.rna.conditions import Condition, Job
 from rasm.datablocks.rna.paths import rna_definition, rooted, Struct
 from rasm.datablocks.rna.writes import written
-from rasm.editors.images.render_viewer import render_viewer, render_viewer_image
 from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.rows import RowDraw
 from rasm.editors.screens.areas import AreaQuery, areas
@@ -44,7 +44,7 @@ from rasm.rasters.color.processors import called
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Region
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.staging.preview import captured_input
 
@@ -123,11 +123,10 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
                 .bind(lambda found: connected_viewer(identity, entry, keyed_nodes, source).bind(lambda _: captured_input(identity, scene, entry, found[0])).map(partial(queued, found[1])))
             )
 
-        return joined(
-            lambda config, nodes: prepared(config, *nodes),
+        return combined(
             called(PyOpenColorIO.GetCurrentConfig, entry.name),
             grouped(entry).bind(lambda tree: (keyed_nodes := OwnedNodes.of(tree, identity.manifest.id)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (keyed_nodes, source))),
-        )
+        ).bind(lambda config, nodes: prepared(config, *nodes))
 
     def _delivered(self, identity: Identity, handle: Handle[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
         """Consumes captured pixels while the capture is the scene's pending read."""
@@ -230,20 +229,21 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             node_editors_open = node_query.located(manager.windows)
             applied_viewers = accumulated(viewer_state.applied(at) for at in render_viewers)
             applied_nodes = Block.of_seq(node_editors_open).try_head().map(lambda at: node_state.applied(at).map(lambda _: True)).default_value(Ok(False))
-            return combined(
-                lambda _viewers, has_node: Done() if has_node or render_viewers else Done(notes=(("INFO", "No compositor Node Editor or Render Viewer open"),)), applied_viewers, applied_nodes
+            return combined(applied_viewers, applied_nodes).map(
+                lambda _viewers, has_node: Done() if has_node or render_viewers else Done(notes=(("INFO", "No compositor Node Editor or Render Viewer open"),))
             )
 
-        return joined(
+        return combined(
+            EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SCENE", ("show_backdrop",): True}),
+            EditorState.of(bpy.types.SpaceImageEditor, {("render_display_compositor",): "ACTIVE_VIEWER"}),
+            rooted(bpy.types.Scene, call.context).bind(lambda scene: self.entry(call.identity, scene, chosen.name)),
+        ).bind(
             lambda node_state, viewer_state, entry: (
                 grouped(entry)
                 .map(lambda tree: OwnedNodes.of(tree, call.identity.manifest.id))
                 .bind(partial(viewed, entry))
                 .bind(lambda _: rooted(bpy.types.WindowManager, call.context).bind(partial(focus_editors, node_state, viewer_state)))
-            ),
-            EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SCENE", ("show_backdrop",): True}),
-            EditorState.of(bpy.types.SpaceImageEditor, {("render_display_compositor",): "ACTIVE_VIEWER"}),
-            rooted(bpy.types.Scene, call.context).bind(lambda scene: self.entry(call.identity, scene, chosen.name)),
+            )
         )
 
     def clear_viewer(self, call: Call[Named]) -> Outcome[Answer]:

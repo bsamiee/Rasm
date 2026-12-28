@@ -12,17 +12,17 @@ from expression import Ok, option, Some
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.terms import Expr, Scalar, Term
 
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated, Loaded
-from rasm.nodes.expressions.terms import Expr, Scalar, Term
 from rasm.nodes.graphs.content import NodeSettings
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import Outcome
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 from rasm.textures.materials.listing import Plane
 
 # --- [VALUES] ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ from copy import replace
 import bpy
 from expression import NOTHING, Ok, Some
 import pytest
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.blender_host.plugin import Registered
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
@@ -21,7 +22,6 @@ from rasm.compositing.stacks.registration import LayerStacks
 from rasm.datablocks.rna.units import parse_length
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled

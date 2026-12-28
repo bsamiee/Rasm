@@ -4,16 +4,16 @@ from typing import TYPE_CHECKING
 
 import bpy
 from expression import Ok
+from rasm.datablocks.rna.definitions import redeclared
+from rasm.nodes.expressions.terms import Expr, Term
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.lighting.rigs.emitters import Disk, Point, Spot, Sun
 from rasm.lighting.rigs.placement import PlacedLight
 from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree

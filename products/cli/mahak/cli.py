@@ -13,14 +13,14 @@ from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
 from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
+from rasm.mahak.grading import Kind, Light, View
+from rasm.mahak.tasks import gathered
 
 from rasm.mahak.drawing import shaders
-from rasm.mahak.grading import Kind, Light, View
 from rasm.mahak.judges import Judge
 from rasm.mahak.record import appended, Grade, recorded, standing
 from rasm.mahak.rounds import compare, Study
 from rasm.mahak.subjects import Design, mapped, Subject, subjects
-from rasm.mahak.tasks import gathered
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Name
 

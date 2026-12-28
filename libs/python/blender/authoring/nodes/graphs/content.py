@@ -17,8 +17,9 @@ from rasm.datablocks.rna.paths import rna_definition, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.stores import content_hash, ContentHash
-from rasm.records.trees import gathered, Owner, Tree
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.traversal import grouped
+from rasm.records.trees import Node, Tree
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -104,12 +105,12 @@ class Edited(NodeSettings, frozen=True, kw_only=True):
     def tree(self) -> Tree[Value, RnaPath, RnaPath]:
         """Editor values under their owners, each point collection as long as its declaration."""
         points = self.points
-        held = gathered((path[:-1], path) for path in points)
+        held = grouped((path[:-1], path) for path in points)
         indexed = {path: tuple((*path, index) for index in range(len(rows))) for path, rows in points.items()}
         children = {**held, **indexed, (): (*held.get((), ()), *filter(None, held))}
         members = {(): self.members, **{(*path, index): point for path, held in points.items() for index, point in enumerate(held)}}
         rows = {key: tuple(((name,), value) for name, value in held.items()) for key, held in members.items()}
-        return Tree(roots=((),), rows=tuple((key, Owner(rows=rows.get(key, ()), children=children.get(key, ()))) for key in dict.fromkeys((*children, *rows))))
+        return Tree(roots=((),), rows=tuple((key, Node(rows=rows.get(key, ()), children=children.get(key, ()))) for key in dict.fromkeys((*children, *rows))))
 
     @property
     def stamp(self) -> ContentHash:

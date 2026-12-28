@@ -19,7 +19,7 @@ from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import Outcome
-from rasm.records.fields import label
+from rasm.records.names import label
 from rasm.scene_editing.objects.creation import owned_object
 
 # --- [VALUES] ---------------------------------------------------------------------------

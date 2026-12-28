@@ -6,14 +6,14 @@ from typing import Annotated
 import bpy
 import msgspec
 import numpy
-
-from rasm.addons.lifecycle.identity import Identity
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, menus, switched, where
 from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, vector, xyz
-from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.geometry.fields import column
 from rasm.nodes.geometry.matrices import cell, composed, inverted, matrix, transform, transformed
+
+from rasm.addons.lifecycle.identity import Identity
+from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.geometry.sampling import sampled
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import record_interface

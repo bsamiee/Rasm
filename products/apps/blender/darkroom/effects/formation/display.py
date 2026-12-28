@@ -10,6 +10,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -27,9 +29,7 @@ from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import views
 from rasm.image_data.color.views import viewed
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.analysis.metering import pq_peak
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import color_space, converted, pq
@@ -110,10 +110,9 @@ def displayed_frame(identity: Identity, scene: bpy.types.Scene, plane: NDArray[n
 
     def tagged(view: DisplayView) -> Outcome[ImageFile]:
         return combined(
-            lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()),
             converted(config, PyOpenColorIO.ColorSpaceTransform(src=source, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), plane),
             view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}")),
-        )
+        ).map(lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()))
 
     return formed_view(identity, scene).bind(lambda held: held.map(tagged).default_with(lambda: viewed(scene).image(config, plane, source)))
 

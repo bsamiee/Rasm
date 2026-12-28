@@ -15,14 +15,14 @@ import numpy
 from numpy.typing import NDArray
 import psdtags
 import PyOpenColorIO
+from rasm.rasters.errors import RasterReason
 from scipy.constants import centi, inch
 import tifffile
 
-from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import Coded
 from rasm.rasters.files.images import profile, written
 from rasm.rasters.geometry.lenses import Optics
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Finite
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -147,7 +147,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             functools.partial(Fault.of, Reason.UNWRITABLE, path)
         )
         resolution = self.density * inch
-        return joined(
+        return combined(tagged, profile(config, self.colorspace)).bind(
             lambda tagged, iccprofile: written(
                 path,
                 functools.partial(
@@ -167,9 +167,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     bigtiff=False,
                     extratags=[tagged],
                 ),
-            ),
-            tagged,
-            profile(config, self.colorspace),
+            )
         )
 
 

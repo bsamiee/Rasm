@@ -20,7 +20,7 @@ from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.images import read_codes
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.records.hashes import ContentHash
 from rasm.render_outputs.files.receipts import Written
 from rasm.render_outputs.formats.images import Colorspace, OutputFormat
 from rasm.render_outputs.paths.templates import Pathed

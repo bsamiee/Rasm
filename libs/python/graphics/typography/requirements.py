@@ -16,18 +16,18 @@ lazy from expression.extra.result import catch
 lazy from fontTools.misc.transform import Offset
 lazy from fontTools.ttLib.tables.otTables import LigatureSubst
 lazy from pathops import PathOp, PathOpsError
-
-from rasm.typography.faces.declaration import Band, Em, Face, Faces, OrnamentFace, Ratio, Sheared
-lazy from rasm.records.faults import Fault, Outcome, Reason
-lazy from rasm.records.trees import reached
-lazy from rasm.typography.faces import coverage
 lazy from rasm.typography.faces.glyphs import Point, Side
-lazy from rasm.typography.faces.joining import Joining, Joinings
 lazy from rasm.typography.faces.layout import native_layout, subtables
 lazy from rasm.typography.faces.names import GlyphName
 lazy from rasm.typography.outlines import measure, paths
-lazy from rasm.typography.rules import measures
 lazy from rasm.typography.shaping.corpus import Corpus
+
+from rasm.typography.faces.declaration import Band, Em, Face, Faces, OrnamentFace, Ratio, Sheared
+lazy from rasm.records.faults import Fault, Outcome, Reason
+lazy from rasm.records.traversal import reachable
+lazy from rasm.typography.faces import coverage
+lazy from rasm.typography.faces.joining import Joining, Joinings
+lazy from rasm.typography.rules import measures
 lazy from rasm.typography.shaping.expectations import Expected
 lazy from rasm.typography.shaping.runs import Binary
 
@@ -353,7 +353,7 @@ class Identity(_Requirement, frozen=True, kw_only=True):
 
         def shapes(font: Binary, nuqta: float, glyph: str, /) -> tuple[tuple[float, float, bool], ...]:
             held, dots = font.pieces(glyph), _split(font, nuqta, glyph)[1]
-            body = reached((piece for _, piece in held[:1]), lambda piece: (other for _, other in held if other is not piece and measure.gap(piece, other) < 1))
+            body = reachable((piece for _, piece in held[:1]), lambda piece: (other for _, other in held if other is not piece and measure.gap(piece, other) < 1))
             return tuple((size / nuqta if nuqta else math.inf, measure.moments(piece).elongation, piece in dots and piece not in body) for size, piece in held[1:])
 
         built, previous = (cache(partial(shapes, font, _nuqta(font))) for font in (binary, original))

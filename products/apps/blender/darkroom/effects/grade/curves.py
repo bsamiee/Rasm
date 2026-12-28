@@ -13,6 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -28,13 +29,12 @@ from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.datablocks.ids.marks import Key, Mark
 from rasm.datablocks.rna.paths import rooted
 from rasm.nodes.controls.curves import CurveAxes, CurvePoints, Points
-from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import converted, lin_to_log, luma
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_sessions.editors.viewers import READ
 
 from .colorimetry import unread
@@ -158,7 +158,7 @@ class Curves(CurveGrade, frozen=True, kw_only=True):
                 .map(lambda stops: dict(zip(channels, map(float, entering))) | {master: float(stops[0])})
             )
 
-        return joined(solved, converted(raw, log, mean), luma(config))
+        return combined(converted(raw, log, mean), luma(config)).bind(solved)
 
     @override
     def graded(self, shell: GraphInputs, held: Mapping[Key, Points]) -> Outcome[Expr]:

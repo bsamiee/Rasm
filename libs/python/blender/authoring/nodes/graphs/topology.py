@@ -21,7 +21,7 @@ from rasm.nodes.graphs.content import Content, NodeSettings
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.trees.editing import group_tree
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

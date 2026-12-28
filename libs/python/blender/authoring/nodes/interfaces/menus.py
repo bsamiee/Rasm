@@ -83,12 +83,12 @@ class MenuItems(VariableItems, frozen=True, kw_only=True):
                 case MenuItem(name=name):
                     return menu, {item.name: native for native, item in zip(names, self.items)}.get(name, name)
 
-        return combined(named, socket_at(live.inputs, "Menu").bind(partial(typed, bpy.types.NodeSocketMenu, live)), self.collections(live, namespace))
+        return combined(socket_at(live.inputs, "Menu").bind(partial(typed, bpy.types.NodeSocketMenu, live)), self.collections(live, namespace)).map(named)
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
         entries = super().holds(live, namespace)
-        return entries if self.selected is None else combined(lambda held, choice: held and not differing(choice[0], {("default_value",): choice[1]}), entries, self._choice(live, namespace))
+        return entries if self.selected is None else combined(entries, self._choice(live, namespace)).map(lambda held, choice: held and not differing(choice[0], {("default_value",): choice[1]}))
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:

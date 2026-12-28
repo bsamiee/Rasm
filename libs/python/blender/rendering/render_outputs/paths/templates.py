@@ -38,8 +38,8 @@ from rasm.datablocks.snapshots.storage import Stored
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.stores import existing, removed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.files import nearest_folder, remove_file
 from rasm.render_jobs.outputs import Field, Fields, NumberField, NumberKey, Output, OutputName, TextField, TextKey
 from rasm.render_outputs.paths.edits import output_replace, output_version
 from rasm.render_outputs.paths.images import frame_file, frame_views, NATIVE, project_path_variable
@@ -120,7 +120,7 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
                 )
             )
 
-        return joined(built, OutputName.of(outputs.template), OutputName.of(outputs.stem))
+        return combined(OutputName.of(outputs.template), OutputName.of(outputs.stem)).bind(built)
 
     def filled_fields(self, layer: str, output: Output, item: Option[str]) -> Fields:
         """Returns fields populated for `layer`, `output`, and optional `item`."""
@@ -161,7 +161,7 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         """Removes scene outputs under job root."""
 
         def dropped(frame: int, view: Option[bpy.types.SceneRenderView]) -> Outcome[None]:
-            return frame_file(scene.render, frame, view=view).bind(lambda file: removed(file).map(lambda _: None) if bpy.path.is_subdir(str(file), str(self.base)) else Ok(None))
+            return frame_file(scene.render, frame, view=view).bind(lambda file: remove_file(file).map(lambda _: None) if bpy.path.is_subdir(str(file), str(self.base)) else Ok(None))
 
         views = frame_views(scene.render)
         return accumulated(dropped(frame, view) for frame in frames for view in views).map(lambda _: None)
@@ -259,8 +259,8 @@ def today() -> datetime.date:
 @Operator.of(Empty, icon=Some("ADD"))
 def output_take(call: Call[Empty]) -> Outcome[Answer]:
     """Set scene take past matching written files."""
-    return joined(
-        lambda paths, scene: paths.took(scene, today()).map(lambda version: Done(notes=(("INFO", f"Version {version}"),))), ScenePaths().bound(call.identity), rooted(bpy.types.Scene, call.context)
+    return combined(ScenePaths().bound(call.identity), rooted(bpy.types.Scene, call.context)).bind(
+        lambda paths, scene: paths.took(scene, today()).map(lambda version: Done(notes=(("INFO", f"Version {version}"),)))
     )
 
 
@@ -270,7 +270,7 @@ def output_folder(call: Call[Empty]) -> Outcome[Answer]:
     return (
         rooted(bpy.types.Scene, call.context)
         .bind(lambda scene: frame_file(scene.render, scene.frame_current))
-        .bind(lambda file: called(bpy.ops.wm.path_open, {"filepath": str(existing(file.parent))}))
+        .bind(lambda file: called(bpy.ops.wm.path_open, {"filepath": str(nearest_folder(file.parent))}))
         .map(lambda _: Done())
     )
 

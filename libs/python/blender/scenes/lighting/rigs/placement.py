@@ -11,15 +11,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
 from rasm.lighting.errors import LightingReason
+
 from rasm.lighting.rigs.emitters import Disk, Emitter, Light, LightRole, Point, Spot, Sun
 from rasm.lighting.rigs.layouts import Arranged, Layout, Matched
 from rasm.rasters.analysis.lighting import LightingReading
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.color.processors import luma, processor, WorkingSpace
 from rasm.rasters.files.buffers import applied
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Finite, NonNegative, Positive
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -147,7 +147,7 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         def placed(layout: Arranged) -> Outcome[Option[PlacedRig]]:
-            return joined(partial(self._placed, layout), luma(config, working).bind(grade), _scaled((self.distance, radius))).map(Some)
+            return combined(luma(config, working).bind(grade), _scaled((self.distance, radius))).bind(partial(self._placed, layout)).map(Some)
 
         return self.arranged(reading).bind(lambda arranged: arranged.map(placed).default_value(Ok(NOTHING)))
 
@@ -162,7 +162,7 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
                 for light, color in zip(layout.lights, values)
             )
             background = ambient.map(lambda world: _scaled((self.irradiance, 1.0 / math.pi), world.stops).map(lambda strength: Some(Background(color=values[-1], strength=strength))))
-            return combined(lambda emitters, world: PlacedRig(lights=emitters, background=world), lights, background.default_value(Ok(NOTHING)))
+            return combined(lights, background.default_value(Ok(NOTHING))).map(lambda emitters, world: PlacedRig(lights=emitters, background=world))
 
         return catch(msgspec.convert, exception=msgspec.ValidationError)(graded.tolist(), type=tuple[Rgb, ...]).map_error(partial(Fault.of, Reason.FAILED, colors)).bind(placed)
 

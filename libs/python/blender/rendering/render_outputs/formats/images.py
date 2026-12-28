@@ -23,7 +23,6 @@ from rasm.image_data.color.views import EmulationMode
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.trees import transfer
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -252,7 +251,7 @@ def captured_format(context: bpy.types.Context) -> Outcome[Snapshot]:
 format_listing: Final = Listing(
     preset=Preset(key="image_formats", decoder=SNAPSHOT_DECODER),
     current=captured_format,
-    matches=lambda context, values: captured_format(context).map(lambda held: tuple(not transfer(held.tree, value.tree) for value in values)),
+    matches=lambda context, values: captured_format(context).map(lambda held: tuple(not held.tree.updates_from(value.tree) for value in values)),
     applied=lambda context, value: rooted(bpy.types.Scene, context).bind(lambda scene: answered(value.apply(scene.render.image_settings), "Output format holds preset")),
 )
 

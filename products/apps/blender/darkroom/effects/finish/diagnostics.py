@@ -9,6 +9,11 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.placement import place_group
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
 from scipy.ndimage import affine_transform
 
 from rasm.compositing.color.transforms import COLOR_INPUT, extreme, with_alpha
@@ -17,25 +22,20 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key, toggled, value
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
-from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.compositing.operations.masks import ASPECT_SOCKET, centered_stroke, KEY, KEYING, luminance, relayed, SCALE_SOCKET
 from rasm.image_data.color.views import working_space
 from rasm.image_data.pixels.conversion import normalized
 from rasm.image_data.sources.files import loaded
 from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Loaded
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.placement import place_group
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.analysis.metering import Reach, Samples
 from rasm.rasters.color.processors import converted, GRAY
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, joined, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -187,12 +187,12 @@ class Difference(StagedEffect, frozen=True, kw_only=True):
             after = pixels(stage.image).bind(partial(converted, config, working, working=PyOpenColorIO.ROLE_SCENE_LINEAR))
             with ExitStack() as scope:
                 before = loaded(path, Tag(), scope=Some(scope), use=lambda image: normalized(image, config, working=working).map(projected))
-                return joined(partial(Reach.of, quantile=quantile, ceiling=ceiling), before, after).map(lambda reach: {MEASURED_GAIN.key: reach.gain})
+                return combined(before, after).bind(partial(Reach.of, quantile=quantile, ceiling=ceiling)).map(lambda reach: {MEASURED_GAIN.key: reach.gain})
 
         return (
             option
             .of_optional(self.reference)
-            .map(lambda reference: toggled(values, lambda: joined(partial(measured, reference), value(values, float, QUANTILE), value(values, float, CEILING)), AUTO_GAIN))
+            .map(lambda reference: toggled(values, lambda: combined(value(values, float, QUANTILE), value(values, float, CEILING)).bind(partial(measured, reference)), AUTO_GAIN))
             .default_value(Ok(NOTHING))
         )
 

@@ -39,7 +39,8 @@ from rasm.image_data.sources.tags import Tag
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import created, group_set
 from rasm.nodes.trees.ownership import owned
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.lenses import Lens
 from rasm.render_outputs.view_layers.selection import used
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -151,7 +152,7 @@ def remove_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answ
 
 def switch_stack(stacking: LayerStackService, call: Call[Switched]) -> Outcome[Answer]:
     """Edit another stack."""
-    return joined(lambda scene, named: stacking.switched(scene, named, call.context), rooted(bpy.types.Scene, call.context), stacking.named(call.properties.stack)).map(lambda _: Done())
+    return combined(rooted(bpy.types.Scene, call.context), stacking.named(call.properties.stack)).bind(lambda scene, named: stacking.switched(scene, named, call.context)).map(lambda _: Done())
 
 
 def edit_nested_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]:
@@ -159,7 +160,7 @@ def edit_nested_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome
     inner = stacking.selected(call.context).bind(
         lambda held: held.layer.bind(lambda layer: nested_tree(stacking.identity, held.tree, layer).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=layer.node)))
     )
-    return joined(lambda scene, inner_tree: stacking.switched(scene, inner_tree, call.context), rooted(bpy.types.Scene, call.context), inner).map(lambda _: Done())
+    return combined(rooted(bpy.types.Scene, call.context), inner).bind(lambda scene, inner_tree: stacking.switched(scene, inner_tree, call.context)).map(lambda _: Done())
 
 
 # --- [LAYERS]
@@ -295,7 +296,7 @@ def select_output(stacking: LayerStackService, call: Call[OutputChoice]) -> Outc
     def chosen(held: Selection, layer: StackLayer) -> Outcome[bool]:
         match layer.source:
             case RenderPass() | NodeSource() as source:
-                return stacking.rewritten(call.context, held, object, (LAYERS, index, StackLayer.source), lambda _: msgspec.structs.replace(source, output=output), index)
+                return stacking.rewritten(call.context, held, object, Lens((LAYERS, index, StackLayer.source)), lambda _: msgspec.structs.replace(source, output=output), index)
             case _:
                 return Ok(False)
 
@@ -355,18 +356,20 @@ def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[An
             case _:
                 return within(target.layer).bind(lambda layer: reindexed(scene, held, target, target.prefix(layer.key)))
 
-    return joined(applied, rooted(bpy.types.Scene, context), stacking.selected(context)).map(
-        lambda changed: Done() if changed else Unchanged(reason=f"{bpy.path.display_name(edit.name.lower())} changes nothing")
+    return (
+        combined(rooted(bpy.types.Scene, context), stacking.selected(context))
+        .bind(applied)
+        .map(lambda changed: Done() if changed else Unchanged(reason=f"{bpy.path.display_name(edit.name.lower())} changes nothing"))
     )
 
 
 def add_effect_to_layer(stacking: LayerStackService, call: Call[Choice]) -> Outcome[Answer]:
     """Add chosen effect to selected layer."""
-    return joined(
-        lambda record, selected: stacking.appended(call.context, selected, Entry(record)),
-        stacking.rows.offering(call.properties.kind).bind(lambda found: rooted(bpy.types.Scene, call.context).bind(found.seeded)),
-        stacking.selected(call.context),
-    ).map(lambda _: Done())
+    return (
+        combined(stacking.rows.offering(call.properties.kind).bind(lambda found: rooted(bpy.types.Scene, call.context).bind(found.seeded)), stacking.selected(call.context))
+        .bind(lambda record, selected: stacking.appended(call.context, selected, Entry(record)))
+        .map(lambda _: Done())
+    )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -17,15 +17,15 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Status, StatusCode
-
-from rasm.addons.registration.acquisitions import EventListeners
-from rasm.datablocks.errors import report_level
-from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.telemetry.entries import logger, unhandled
 from rasm.telemetry.export import ManualSpanProcessor, provider
 from rasm.telemetry.otlp import Collector
 from rasm.telemetry.process import instrumented
 from rasm.telemetry.settings import LogSettings
+
+from rasm.addons.registration.acquisitions import EventListeners
+from rasm.datablocks.errors import report_level
+from rasm.records.faults import Fault, Faults, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

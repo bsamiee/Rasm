@@ -10,7 +10,7 @@ from typing import Literal, Self
 
 from expression import NOTHING, Option, Some
 
-from rasm.records.fields import words
+from rasm.records.names import words
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

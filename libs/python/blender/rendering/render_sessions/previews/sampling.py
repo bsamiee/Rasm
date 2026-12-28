@@ -15,7 +15,7 @@ from rasm.datablocks.evaluation.depsgraph import SceneSample
 from rasm.datablocks.ids.references import Handle
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.records.hashes import ContentHash
 from rasm.render_sessions.previews.fingerprints import content_fingerprint
 from rasm.render_sessions.previews.runtime import PreviewScene
 

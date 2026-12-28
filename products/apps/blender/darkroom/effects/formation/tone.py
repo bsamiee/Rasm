@@ -14,6 +14,11 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.choices import where
+from rasm.nodes.expressions.placement import place_group
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, vector, xyz
+from rasm.nodes.geometry.matrices import composed, inverted, matrix, transformed
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.luts import tabled, TILES
@@ -25,15 +30,10 @@ from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, St
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color.views import ColorSpace, EXPOSURE
-from rasm.nodes.expressions.choices import where
-from rasm.nodes.expressions.placement import place_group
-from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, vector, xyz
-from rasm.nodes.geometry.matrices import composed, inverted, matrix, transformed
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.graphs.topology import RESULT
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.analysis.metering import Extent, Samples

@@ -17,12 +17,12 @@ from expression import Error, Ok, Some
 from expression.collections import Seq
 from expression.extra.result import catch
 import msgspec
+from rasm.render_jobs.errors import JobReason
 from tenacity import retry_if_result, Retrying, stop_after_attempt
 
 from rasm.records.faults import Fault, Faults, Outcome, Reason
-from rasm.records.fields import Case
-from rasm.records.stores import RecordFile
-from rasm.render_jobs.errors import JobReason
+from rasm.records.files import RecordFile
+from rasm.records.structs import Case
 from rasm.render_jobs.queues.control import ControlAddress, listening, QueueControl, Request
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RENDER_QUEUE_DECODER, RenderQueue

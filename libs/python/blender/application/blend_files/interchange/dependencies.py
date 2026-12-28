@@ -11,7 +11,8 @@ from expression import Error, Ok
 from expression.collections import seq
 
 from rasm.records.faults import Fault, Faults, Outcome
-from rasm.records.stores import committed, content_hash, no_clobber_move
+from rasm.records.files import atomic_write
+from rasm.records.hashes import content_hash
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -70,7 +71,7 @@ def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) 
                 case _:
                     return Error(faults)
 
-        return committed(bundle, write, place=no_clobber_move).or_else_with(reused)
+        return atomic_write(bundle, write, overwrite=False).or_else_with(reused)
 
     with ar.ResolverContextBinder(resolver.CreateDefaultContextForAsset(str(staged))):
         provisional = repository / staged.stem

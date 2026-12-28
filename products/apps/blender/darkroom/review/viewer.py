@@ -12,11 +12,18 @@ from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import gpu
 import msgspec
+from rasm.addons.input.gestures import Travel
+from rasm.editors.drawing.fonts import Align, FontStyle
+from rasm.editors.drawing.image_transfer import ColorTransfer
+from rasm.editors.drawing.programs import quad_batch, quad_info
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.drawing.state import draw_batch
+from rasm.editors.images.render_viewer import render_viewer_image
+from rasm.editors.resources.theme import Color
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.results import Answer, Done
-from rasm.addons.input.gestures import Travel
 from rasm.addons.input.modal import Modal
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.ids.references import Handle
@@ -28,16 +35,9 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.fonts import Align, FontStyle
-from rasm.editors.drawing.image_transfer import ColorTransfer
-from rasm.editors.drawing.programs import quad_batch, quad_info
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import draw_batch
-from rasm.editors.images.render_viewer import render_viewer_image
-from rasm.editors.resources.theme import Color
 from rasm.editors.screens.areas import AreaRef, Located, reached
 from rasm.image_data.color.views import NO_LOOK
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render_sessions.capture.results import active_render_slot
 
 if TYPE_CHECKING:
@@ -206,7 +206,7 @@ def begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[Origin
 
         return rooted(bpy.types.Scene, context).bind(capture)
 
-    return joined(entered, Located.current(context), rooted(bpy.types.SpaceImageEditor, context))
+    return combined(Located.current(context), rooted(bpy.types.SpaceImageEditor, context)).bind(entered)
 
 
 def handle_original(_context: bpy.types.Context, state: Original, event: bpy.types.Event) -> Outcome[tuple[Original, "rna_enums.OperatorReturnItems"]]:
@@ -251,7 +251,7 @@ def toggle_chrome(call: Call[Empty]) -> Outcome[Answer]:
 
         return at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member="editor area")).bind(applied)
 
-    return joined(toggled, Located.current(call.context), rooted(bpy.types.SpaceImageEditor, call.context))
+    return combined(Located.current(call.context), rooted(bpy.types.SpaceImageEditor, call.context)).bind(toggled)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

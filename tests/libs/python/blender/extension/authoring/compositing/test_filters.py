@@ -10,21 +10,21 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.records import Mix
-from rasm.compositing.operations import filters, shapes
 from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
 from rasm.compositing.operations.filters import bilateral, block_mean
 from rasm.compositing.operations.shapes import Join
 from rasm.nodes.expressions.terms import Expr, rgba, vector, xyz
 from rasm.nodes.geometry.fields import column
+from rasm.testing.arrays import swatch_row
+
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.records import Mix
+from rasm.compositing.operations import filters, shapes
 from rasm.nodes.geometry.sampling import sampled
 from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.records.faults import Outcome
-from rasm.testing.arrays import swatch_row
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -6,7 +6,7 @@ from functools import partial
 from typing import TYPE_CHECKING, TypeGuard
 
 import bpy
-from expression import Error, fst, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
 
@@ -14,7 +14,7 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.evaluation.depsgraph import SceneSample
 from rasm.datablocks.operators import called, Setting
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.records.faults import Fault, Outcome, paired, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render_jobs.queues.inventory import Frames
 from rasm.render_outputs.files.receipts import animation_files, still_files
 from rasm.render_outputs.view_layers.selection import layer_of, solo_uses, used
@@ -82,7 +82,7 @@ def native(identity: Identity, scene: bpy.types.Scene, call: RenderCall) -> Outc
         origin = identity.scheduler.origin()
         with render_scope(scene, layer), ExitStack() as scope, RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review, origin=origin) as request:
             seq.iter(partial(SceneSample.preserve, scope))(Some(scene).filter(lambda _: call.animation).to_list())
-            return paired(called(bpy.ops.render.render, call.native_parameters()), request.outcome).map(fst)
+            return combined(called(bpy.ops.render.render, call.native_parameters()), request.outcome).map(lambda first, _: first)
 
     return call.selected_layer(scene).bind(rendered_layer)
 

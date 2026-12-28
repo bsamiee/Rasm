@@ -11,6 +11,7 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.editors.layout.containers import aligned
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -33,7 +34,6 @@ from rasm.datablocks.rna.paths import id_data, root_in, rooted, Struct
 from rasm.editors.elements.menus import Append
 from rasm.editors.elements.panels import Child, Panel
 from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import aligned
 from rasm.editors.layout.controls import Collapsible
 from rasm.editors.layout.galleries import Gallery
 from rasm.editors.layout.members import Member

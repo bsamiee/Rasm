@@ -62,7 +62,7 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def current(cls, context: bpy.types.Context) -> Outcome[Self]:
         """Returns context window, area, and region, accumulating absences of the first two."""
-        return combined(lambda window, area: cls(window=window, area=area, region=option.of_optional(context.region)), rooted(bpy.types.Window, context), rooted(bpy.types.Area, context))
+        return combined(rooted(bpy.types.Window, context), rooted(bpy.types.Area, context)).map(lambda window, area: cls(window=window, area=area, region=option.of_optional(context.region)))
 
     @classmethod
     def resolve(cls, ref: AreaRef, *, ui_type: Option[str] = NOTHING, region_address: int | None = None) -> Option[Self]:

@@ -5,7 +5,7 @@ from functools import partial
 
 from expression import Error
 
-from rasm.records.faults import Faults, Outcome, paired
+from rasm.records.faults import combined, Faults, Outcome
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.notices import Cancelled, Completed, Failed, Started
 from rasm.render_jobs.queues.progress import Ending, Progress
@@ -65,7 +65,10 @@ def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, 
             return no_trailing(RunCommand.SUPERVISE, trailing).bind(lambda _: host.run(key, argv)).map(lambda _: 0)
         case Run() as local:
             return (
-                no_trailing(RunCommand.SUPERVISE, trailing).bind(lambda _: paired(local.inventory.read(), dispatcher.preference.read(identity))).bind(lambda pair: ran(local, *pair)).map(lambda _: 0)
+                no_trailing(RunCommand.SUPERVISE, trailing)
+                .bind(lambda _: combined(local.inventory.read(), dispatcher.preference.read(identity)).outcome)
+                .bind(lambda pair: ran(local, *pair))
+                .map(lambda _: 0)
             )
 
 

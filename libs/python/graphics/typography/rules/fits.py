@@ -13,14 +13,14 @@ lazy from expression import Ok
 lazy from expression.collections import Block
 lazy from fontTools.misc.transform import Offset
 lazy from pathops import PathOp
+lazy from rasm.typography.faces.glyphs import Glyph, Letter, Point, Source
+lazy from rasm.typography.faces.names import Form, GlyphName
+lazy from rasm.typography.outlines import measure, paths
 lazy from scipy.optimize import root_scalar
 
 from rasm.typography.faces.declaration import Code, Em, Ratio
 from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-lazy from rasm.typography.faces.glyphs import Glyph, Letter, Point, Source
-lazy from rasm.typography.faces.names import Form, GlyphName
-lazy from rasm.typography.outlines import measure, paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

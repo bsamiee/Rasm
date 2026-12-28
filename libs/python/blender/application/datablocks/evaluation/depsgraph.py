@@ -32,9 +32,19 @@ class SceneSample(msgspec.Struct, frozen=True):
 
     @classmethod
     def preserve(cls, scope: ExitStack, scene: bpy.types.Scene, /) -> None:
-        """Restores scene evaluation before restoring its active camera."""
-        scope.callback(setattr, scene, "camera", scene.camera)
-        scope.callback(cls.of(scene).apply, scene)
+        """Restores the frame, then the active camera, evaluating the scene only when it left the frame it held on entry."""
+        position, camera = cls.of(scene), scene.camera
+
+        def restore_camera() -> None:
+            if scene.camera != camera:
+                scene.camera = camera
+
+        def restore_frame() -> None:
+            if cls.of(scene) != position:
+                position.apply(scene)
+
+        scope.callback(restore_camera)
+        scope.callback(restore_frame)
 
 
 class Instancing(msgspec.Struct, frozen=True, kw_only=True):
@@ -106,7 +116,6 @@ def playback[T](view_layer: bpy.types.ViewLayer, moments: Iterable[SceneSample],
     if not isinstance(scene, bpy.types.Scene):
         return Error(Fault.of(Reason.ABSENT, view_layer, member=bpy.types.Scene))
     requested = tuple(moments)
-    original = SceneSample.of(scene)
 
     def sampled(moment: SceneSample, /) -> Outcome[T]:
         if moment != SceneSample.of(scene):
@@ -114,8 +123,7 @@ def playback[T](view_layer: bpy.types.ViewLayer, moments: Iterable[SceneSample],
         return evaluated_depsgraph(view_layer).bind(read)
 
     with ExitStack() as restore:
-        if any(moment != original for moment in requested):
-            SceneSample.preserve(restore, scene)
+        SceneSample.preserve(restore, scene)
         return accumulated(sampled(moment).map(lambda value: (moment, value)) for moment in dict.fromkeys(requested)).map(lambda values: tuple(map(dict(values).__getitem__, requested)))
 
 

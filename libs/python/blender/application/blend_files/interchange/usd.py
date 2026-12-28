@@ -18,7 +18,7 @@ from rasm.blend_files.interchange.dependencies import publish_dependencies
 from rasm.datablocks.errors import attempt, HostReason
 from rasm.datablocks.operators import called, Setting
 from rasm.records.faults import accumulated, Fault, Faults, Outcome
-from rasm.records.stores import committed
+from rasm.records.files import atomic_write
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ def write_stage[T](path: Path, read: Callable[[str], object], run: Callable[[Pat
             changes = hooked(scope).map(lambda _: {} if retain else {"generate_materialx_network": True}) if read("export_materials") and (preview or retain) else Ok({})
             return changes.bind(lambda settings: run(layer, settings)).bind(lambda _: accumulated(projections)).bind(lambda _: publish())
 
-    return committed(destination, staged).map(lambda _: path)
+    return atomic_write(destination, staged).map(lambda _: path)
 
 
 def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, hook: ImportHook | None, **params: Setting) -> Outcome[UsdImport]:

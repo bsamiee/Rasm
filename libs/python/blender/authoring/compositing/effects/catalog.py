@@ -32,7 +32,7 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.geometry.frames import Raster
-from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.scene_editing.cameras import settings
 
@@ -134,16 +134,16 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def plain(row: CompositorEffect, record: Entry, values: Mapping[Key, Value]) -> Outcome[tuple[CompositorEffect, Entry, Mapping[Key, Value]]]:
             unmixed = row.mix is Mix.REPLACE or (not record.blend.masks and all(values.get(item_key(BLEND, socket.key)) == socket.default_value for socket in (MODE, OPACITY)))
-            return paired(
+            return combined(
                 Ok(None) if row.pointwise else Error(Fault.of(Reason.OUTSIDE, entry.name, row.kind, member="pointwise effects")),
                 Ok(None) if unmixed else Error(Fault.of(Reason.OUTSIDE, entry.name, record.blend, member=f"plain {BLEND}")),
-            ).map(lambda _: (row, record, values))
+            ).map(lambda *_: (row, record, values))
 
         return (
             self
             .row(identity, entry)
             .to_result_with(partial(Fault.of, Reason.ABSENT, entry.name, member="offered effect"))
-            .bind(lambda row: joined(lambda record, capture: plain(row, record, valued(capture)), row.read(identity, entry), captured(identity, entry)))
+            .bind(lambda row: combined(row.read(identity, entry), captured(identity, entry)).bind(lambda record, capture: plain(row, record, valued(capture))))
         )
 
     # --- [PLACEMENT]
@@ -279,11 +279,9 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return written(entry, ("node_group",), copy).bind(lambda _: restored(identity, entry, values)).map(lambda _: True)
 
                 return retained(
-                    joined(
-                        placed,
-                        typed(bpy.types.NodeTree, group, group.copy()).bind(lambda copied: owner.owned(identity.manifest.id, copied, of=Some(scene), scope=Some(rollback))),
-                        captured(identity, entry),
-                    ),
+                    combined(
+                        typed(bpy.types.NodeTree, group, group.copy()).bind(lambda copied: owner.owned(identity.manifest.id, copied, of=Some(scene), scope=Some(rollback))), captured(identity, entry)
+                    ).bind(placed),
                     rollback,
                 )
 

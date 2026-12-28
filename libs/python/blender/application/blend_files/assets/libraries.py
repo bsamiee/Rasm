@@ -19,8 +19,8 @@ from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import root_in, rooted
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.stores import folder_made
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.files import make_folder
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -64,7 +64,7 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
                     .bind(configured)
                 )
 
-            yield joined(held, folder_made(self.located(identity)), rooted(bpy.types.Preferences, bpy.context))
+            yield combined(make_folder(self.located(identity)), rooted(bpy.types.Preferences, bpy.context)).bind(held)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

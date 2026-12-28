@@ -12,13 +12,15 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.compositing.operations.coordinates import dimensions, FrameSpace
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr, rgba, vector
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.entries import EXECUTING
 from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
-from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.stacks.staging import StageTarget
 from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.marks import Key
@@ -29,8 +31,6 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr, rgba, vector
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import INPUTS
 from rasm.nodes.interfaces.declarations import Interface
@@ -41,8 +41,8 @@ from rasm.nodes.trees.links import endpoints, linked_sockets, links_of
 from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.trees import reached
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.traversal import reachable
 from rasm.render_outputs.files.nodes import FileItem, FileItems
 from rasm.render_sessions.capture.files import exr_format, file_output
 from rasm.render_sessions.capture.results import intermediate
@@ -97,7 +97,7 @@ class StagedScene:
                 else ()
             )
 
-        self.sources = tuple(reached((scene,), inputs))
+        self.sources = tuple(reachable((scene,), inputs))
 
     def isolated(self, scope: ExitStack) -> Outcome[None]:
         """Copies render-enabled graphs and suppresses authored File Output and Viewer nodes."""
@@ -285,19 +285,18 @@ class StagedScene:
                 def insert(inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket) -> Outcome[None]:
                     return linked_sockets(tree, source, inlet).bind(lambda _: accumulated(relinked(tree, outlet, link) for link in links)).map(lambda _: None)
 
-                return group_set(node, capture).bind(lambda _: joined(insert, socket_at(node.inputs, COLOR_INPUT.key, keys.inputs), socket_at(node.outputs, COLOR_RESULT.key, keys.outputs)))
+                return group_set(node, capture).bind(lambda _: combined(socket_at(node.inputs, COLOR_INPUT.key, keys.inputs), socket_at(node.outputs, COLOR_RESULT.key, keys.outputs)).bind(insert))
 
             return created(tree, bpy.types.CompositorNodeGroup).bind(wired)
 
-        return joined(
-            connect,
+        return combined(
             OwnedNodes.of(tree, self.identity.manifest.id).socket(INPUTS, COLOR_INPUT.key, output=True),
             tracked(
                 scope,
                 bpy.data.node_groups.remove,
                 group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Saved.NEVER)).bind(lambda held: install_group(held, self.identity.manifest.id)),
             ),
-        )
+        ).bind(connect)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

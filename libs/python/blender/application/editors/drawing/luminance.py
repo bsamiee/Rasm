@@ -10,13 +10,13 @@ import gpu
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.drawing.programs import programs, quad_batch
+from rasm.editors.drawing.state import blended, depth_tested
 
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.errors import HostReason
 from rasm.editors.drawing.framebuffer import captured, pixel_frame
 from rasm.editors.drawing.offscreen import Offscreen, OffscreenPool
-from rasm.editors.drawing.programs import programs, quad_batch
-from rasm.editors.drawing.state import blended, depth_tested
 from rasm.editors.resources.textures import ensure_gpu
 from rasm.records.faults import Fault, Outcome, Reason
 

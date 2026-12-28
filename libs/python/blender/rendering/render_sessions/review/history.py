@@ -12,6 +12,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.editors.images.render_viewer import editor_image
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
@@ -23,7 +24,6 @@ from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot, SNAPSHOT_DECODER
 from rasm.editors.drawing.handlers import Signal
-from rasm.editors.images.render_viewer import editor_image
 from rasm.editors.resources.previews import PreviewKey, PREVIEWS
 from rasm.image_data.color.views import viewed
 from rasm.image_data.pixels.conversion import normalized
@@ -31,10 +31,11 @@ from rasm.rasters.color.viewing import converted_image, DisplayView
 from rasm.rasters.files.buffers import fitted, rgba
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason
-from rasm.records.fields import Dated, History, Retention
-from rasm.records.stores import committed, content_hash, ContentHash, files_copied, RecordFile, removed
-from rasm.render_sessions.capture.frames import combined, CompletedRender, RenderSource, stable_metadata_key
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.files import atomic_write, copy_files, RecordFile, remove_file
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.history import Dated, History, Retention
+from rasm.render_sessions.capture.frames import combined_pass, CompletedRender, RenderSource, stable_metadata_key
 from rasm.render_sessions.capture.results import ResultRead
 from rasm.render_sessions.execution.slots import RENDER_HISTORY
 from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
@@ -142,10 +143,8 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def working(frame: CompletedRender, /, *, raw: bool = False, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
         """Reads saved pixels in current scene-linear space using their captured encoding."""
-        return joined(
-            lambda pixels, encoding: converted_image(frame.config, PyOpenColorIO.ROLE_SCENE_LINEAR, pixels, source=encoding),
-            (frame.source if raw else frame.read)(view=view),
-            frame.source_encoding if raw else frame.encoding,
+        return combined((frame.source if raw else frame.read)(view=view), frame.source_encoding if raw else frame.encoding).bind(
+            lambda pixels, encoding: converted_image(frame.config, PyOpenColorIO.ROLE_SCENE_LINEAR, pixels, source=encoding)
         )
 
     @staticmethod
@@ -177,7 +176,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 case _, _, Some() if layer.is_none():
                     return frame.read(view=view)
                 case _:
-                    return combined(str(frame.file.path), config, layer, view=view)
+                    return combined_pass(str(frame.file.path), config, layer, view=view)
 
         return RenderHistory.completed(identity, key, config).bind(loaded)
 
@@ -210,11 +209,11 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
 
         def erased(key: ContentHash) -> Outcome[None]:
             COMPLETED[identity].pop(self.frame(identity, key), None)
-            return paired(
-                accumulated(map(removed, (self.frame(identity, key), self.snapshot(identity, key).path))),
+            return combined(
+                accumulated(map(remove_file, (self.frame(identity, key), self.snapshot(identity, key).path))),
                 PREVIEWS[identity].dropped(key.hex()),
                 released(tuple(self.stored.found(identity.manifest.id, content=Some(key)).to_list())),
-            ).map(lambda _: None)
+            ).map(lambda *_: None)
 
         def published(_: Path) -> Outcome[None]:
             cache = COMPLETED[identity]
@@ -227,7 +226,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             )
             for path in stale:
                 cache.pop(path, None)
-            return paired(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda _: None)
+            return combined(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda *_: None)
 
         with ExitStack() as rollback:
             written = retained(staged(rollback).bind(lambda _: self.record(identity).written(current)), rollback)
@@ -255,7 +254,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     def jobs(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Returns stale tile requests from one history read and one scene view without copying the OCIO config."""
         previews, config = PREVIEWS[identity], PyOpenColorIO.GetCurrentConfig()
-        return paired(self.held(identity), rooted(bpy.types.Scene, context).map(viewed)).map(
+        return combined(self.held(identity), rooted(bpy.types.Scene, context).map(viewed)).outcome.map(
             lambda pair: tuple(job for entry in pair[0].history.past for job in (self.tiled(identity, entry.value, pair[1], config),) if previews.read(entry.value.hex(), job.key).is_none())
         )
 
@@ -279,7 +278,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
 
             def staged(rollback: ExitStack) -> Outcome[None]:
                 frame, settings = self.frame(identity, key), self.snapshot(identity, key)
-                remove = identity.telemetry.reported(removed)
+                remove = identity.telemetry.reported(remove_file)
                 return tracked(rollback, remove, placed_file(canonical_path, frame).map(lambda _: frame)).bind(lambda _: tracked(rollback, remove, settings.written(snapshot))).map(lambda _: None)
 
             def scheduled() -> Outcome[None]:
@@ -291,7 +290,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
 
         retention = RENDER_HISTORY.read(identity).map(lambda held: held.retention)
         space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, canonical_path, member="captured output encoding"))
-        return joined(stored, content, space, self.held(identity), retention).map(lambda _: NOTHING)
+        return combined(content, space, self.held(identity), retention).bind(stored).map(lambda _: NOTHING)
 
     # --- [REGISTRATION]
 
@@ -319,7 +318,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
 
 def placed_file(source: Path, destination: Path) -> Outcome[None]:
     """Stores the render through an atomic hard link or copy."""
-    return committed(destination, lambda stage: catch(stage.hardlink_to, exception=OSError)(source).map(lambda _: ()).or_else_with(lambda _: files_copied(((source, stage),)))).map(lambda _: None)
+    return atomic_write(destination, lambda stage: catch(stage.hardlink_to, exception=OSError)(source).map(lambda _: ()).or_else_with(lambda _: copy_files(((source, stage),)))).map(lambda _: None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

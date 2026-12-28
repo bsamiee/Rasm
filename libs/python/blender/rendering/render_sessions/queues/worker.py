@@ -12,7 +12,7 @@ from expression.collections import seq
 import msgspec
 
 from rasm.addons.registration.acquisitions import each
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render_jobs.queues.inventory import Job, RenderFrames, RenderQueue
 from rasm.render_jobs.queues.notices import Estimated
 from rasm.render_jobs.queues.progress import FrameTime, Progress
@@ -38,7 +38,7 @@ def commanded(dispatcher: Dispatcher, arguments: Run | RenderFrames, trailing: t
         case Run() as run, _:
             return (
                 no_trailing(RunCommand.RENDER, trailing)
-                .bind(lambda _: joined(partial(render_queue, dispatcher, run), run.inventory.read(), dispatcher.preference.read(dispatcher.identity)))
+                .bind(lambda _: combined(run.inventory.read(), dispatcher.preference.read(dispatcher.identity)).bind(partial(render_queue, dispatcher, run)))
                 .map(lambda _: 0)
             )
         case RenderFrames(scene=name, frames=numbers), (output_root,):
@@ -110,10 +110,8 @@ def render_queue(dispatcher: Dispatcher, run: Run, queue: RenderQueue, preferenc
         match steps:
             case ((part, _), *_):
                 job = queue.jobs[part]
-                return joined(
-                    lambda scene, raw: render_frames(dispatcher, scene, tuple(frame for _, frame in steps), partial(append, part), layer=option.of_optional(job.layer), raw=raw),
-                    scene_of(job.scene),
-                    replay_source(dispatcher, queue, job),
+                return combined(scene_of(job.scene), replay_source(dispatcher, queue, job)).bind(
+                    lambda scene, raw: render_frames(dispatcher, scene, tuple(frame for _, frame in steps), partial(append, part), layer=option.of_optional(job.layer), raw=raw)
                 )
             case _:
                 return Ok(None)

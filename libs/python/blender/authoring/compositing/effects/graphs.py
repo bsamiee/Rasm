@@ -6,6 +6,10 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color import transforms
@@ -15,21 +19,17 @@ from rasm.compositing.effects.graph_inputs import declared_inputs, GraphInputs, 
 from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix, ResultOverBase
 from rasm.compositing.operations.blending import blended
-from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.compositing.render_layers.nodes import output_ports, render_layer, render_layers
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.geometry.frames import Raster
-from rasm.records.faults import joined, Outcome
+from rasm.records.faults import combined, Outcome
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.passes import PassRequest
 
@@ -91,12 +91,10 @@ def effect_graph(
             if request.is_some()
             else Ok({})
         )
-        return joined(
+        return combined(color, passes).bind(
             lambda entering, outputs: record.record.graph(
                 GraphInputs(identity=identity, config=config, color=entering, render=render, sockets=sockets, camera=camera_raster, output_ports=outputs, rasters=rasters, preview=preview)
-            ),
-            color,
-            passes,
+            )
         )
 
     def output(key: Key, expression: Expr, alpha: Expr, *, association: Key) -> Outcome[Expr]:
@@ -116,7 +114,7 @@ def effect_graph(
             frame = (original, group_input(FRAME_ASPECT), group_input(FRAME_SCALE))
             return Ok(result) if mix is Mix.REPLACE else blended(record.blend, background, result, frame, config)
 
-        return joined(finished, result, base)
+        return combined(result, base).bind(finished)
 
     def assembled(result: Expr) -> Outcome[NodeGroup]:
         return build_group(ownership.key, interface, {COLOR_RESULT.key: result.keeping(*kept)}, bpy.types.CompositorNodeTree, name=Some(title)).map(

@@ -7,6 +7,7 @@ from typing import Annotated
 import bpy
 from expression import Ok, Some
 from expression.extra.result import catch
+from rasm.render_sessions.execution.sample_counts import samples
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.results import Answer, Done, Unchanged
@@ -18,7 +19,6 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.render_outputs.view_layers.selection import used
-from rasm.render_sessions.execution.sample_counts import samples
 from rasm.render_sessions.setups.copies import added, removed, shown
 from rasm.render_sessions.setups.members import Form, Members
 

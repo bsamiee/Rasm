@@ -5,17 +5,17 @@ from typing import Protocol
 
 import bpy
 from expression import Ok
-
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.rna.units import length_scale
 from rasm.materials.exchange.bindings import sdr, shade, usd
 from rasm.materials.exchange.exports.materials import export_material
 from rasm.materials.exchange.exports.meshes import bound_meshes
-from rasm.materials.exchange.exports.networks import ShaderNetwork
 from rasm.materials.exchange.exports.rasters import field_rasterizer
+from rasm.textures.errors import MaterialXError
+
+from rasm.datablocks.errors import attempt
+from rasm.datablocks.rna.units import length_scale
+from rasm.materials.exchange.exports.networks import ShaderNetwork
 from rasm.materials.exchange.exports.sources import material_source, MaterialExport, MaterialSource
 from rasm.records.faults import Outcome
-from rasm.textures.errors import MaterialXError
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

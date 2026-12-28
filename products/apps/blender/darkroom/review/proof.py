@@ -8,6 +8,8 @@ from typing import Annotated, Final
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.editors.resources.theme import Metrics
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -20,11 +22,9 @@ from rasm.compositing.effects.records import EffectScale
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import rooted
 from rasm.editors.drawing.handlers import Refresh
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaRef, Located
-from rasm.nodes.interfaces.ports import Socket
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.hashes import content_hash, ContentHash
 from rasm.render_sessions.tiles.rendering import Tiled, TileEdit
 from rasm.scene_editing.viewport.comparison import SliceView
 from rasm.scene_editing.viewport.slices import SlicePicture
@@ -256,7 +256,7 @@ def respread(call: Call[Empty], factor: float, refusal: str) -> Outcome[Answer]:
         strip.spread = spread
         return Ok(Done(notes=(("INFO", f"{held.socket.title} strip spans {spread:.4g} of its usual range"),)))
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: joined(scaled, stepped(call.identity, scene), STRIP.read(call.identity, scene)))
+    return rooted(bpy.types.Scene, call.context).bind(lambda scene: combined(stepped(call.identity, scene), STRIP.read(call.identity, scene)).bind(scaled))
 
 
 @Operator.of(Empty, icon=Some("ZOOM_IN"), options=frozenset())

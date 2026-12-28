@@ -9,6 +9,7 @@ from typing import override
 
 import bpy
 from expression import Error, NOTHING, Option, Some
+from rasm.editors.resources.theme import CLEAR
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
@@ -18,9 +19,8 @@ from rasm.datablocks.rna.paths import Native, Struct
 from rasm.editors.layout.members import At, bound, LocatedMembers, Member
 from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, Keywords, realized, RowContent, RowDraw
 from rasm.editors.resources.icons import Icon, Icons, IconValue, Widget
-from rasm.editors.resources.theme import CLEAR
-from rasm.records.faults import Fault, Outcome, paired, Reason
-from rasm.records.fields import label
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -129,7 +129,7 @@ class Collapsible(ConditionalRow, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Realizes header and body draws for either `prop` or `key`."""
-        draws = paired(realized(self.header, identity), realized(self.rows, identity))
+        draws = combined(realized(self.header, identity), realized(self.rows, identity)).outcome
 
         def property_panel(parts: tuple[RowDraw, RowDraw], held: LocatedMembers, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
             descriptor, at = held[0]

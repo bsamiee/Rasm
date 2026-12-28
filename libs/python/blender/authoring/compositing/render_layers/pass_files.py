@@ -9,6 +9,7 @@ from typing import Annotated, Final, Literal
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.nodes.expressions.terms import Expr, rgba, xyz
 
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.color.transforms import with_alpha
@@ -20,12 +21,11 @@ from rasm.datablocks.rna.enums import choices, enum_choices, flagged
 from rasm.datablocks.rna.paths import PropertyRows, RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.materials.overrides import DataPass
-from rasm.nodes.expressions.terms import Expr, rgba, xyz
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
-from rasm.records.fields import label
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
+from rasm.records.names import label
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.nodes import FileItem, FileItems, FileLabels
 from rasm.render_outputs.formats.images import OutputFormat
@@ -174,7 +174,7 @@ def sources(
             Descriptor.resolve(socket, ("default_value",), bpy.types.FloatProperty).map(lambda member: Some(member.prop.array_length)) if carrier is bpy.types.NodeSocketVector else Ok(NOTHING)
         )
         classed = Output.MATTE if _cryptomatte_rank(name) else Output.DATA if role is Role.DATA or carrier is not bpy.types.NodeSocketColor else Output.BEAUTY
-        return combined(lambda expr, dim: sourced(expr, key(type(live), socket.identifier), name, carrier, classed, dim), oriented(name), dimensions)
+        return combined(oriented(name), dimensions).map(lambda expr, dim: sourced(expr, key(type(live), socket.identifier), name, carrier, classed, dim))
 
     def totaled(family: Family) -> Outcome[FileSocket]:
         return (
@@ -266,11 +266,10 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
     data = OutputFormat.exr(Output.DATA, layered=False)
     return accumulated(
         combined(
-            functools.partial(node, output, selected),
             Pathed.node(path, layer, output, tuple(NUKE_LAYERS.get(source.name, source.name) if nuke else source.name for source in selected), layered=layered),
             OutputFormat.exr(storage, layered=layered),
             data,
-        )
+        ).map(functools.partial(node, output, selected))
         for output in classes
         for selected in (found if split is FileSplit.ONE else tuple(source for source in found if source.output is output),)
         if selected

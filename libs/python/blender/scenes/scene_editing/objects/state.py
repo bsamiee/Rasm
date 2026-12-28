@@ -7,7 +7,7 @@ from itertools import accumulate, chain
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, snd, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 from mathutils import Matrix
 import msgspec
@@ -20,7 +20,7 @@ from rasm.datablocks.rna.paths import rna_definition
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.assignments import Applied
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, completed, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -186,7 +186,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
                 .bind(lambda _: applied())
             )
 
-        return paired(live(self.data), live(self.parent)).map(lambda found: partial(each, found))
+        return combined(live(self.data), live(self.parent)).map(lambda *found: partial(each, found))
 
     def apply(self, item: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...] = (), /) -> Outcome[Applied]:
         """Applies the object state and returns its native writes."""
@@ -271,7 +271,7 @@ def restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constrai
     def reordered(mover: Callable[[str, int], Outcome[None]]) -> tuple[Step, ...]:
         return (*planned, *(partial(mover, name, index) for name, index in moves))
 
-    return paired(kinds, move.map(reordered) if moves else Ok(planned)).map(snd)
+    return combined(kinds, move.map(reordered) if moves else Ok(planned)).map(lambda _, second: second)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

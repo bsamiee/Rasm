@@ -72,7 +72,7 @@ def editor_view(context: bpy.types.Context, image: bpy.types.Image, config: PyOp
         default = scene_default if scene_default in views else config.getDefaultView(display)
         return DisplayView(display=display, view=next((view for view in views if view in {"Un-tone-mapped", "Standard"}), default), looks_override="")
 
-    return combined(selected, rooted(bpy.types.Scene, context), rooted(bpy.types.SpaceImageEditor, context))
+    return combined(rooted(bpy.types.Scene, context), rooted(bpy.types.SpaceImageEditor, context)).map(selected)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
