@@ -158,7 +158,7 @@ auto specimens() {
                 @{@"stage" : @"material_leather",
                     @"base" : @"aniline",
                     @"hide" : @{@"folds" : @"crushed"},
-                    @"emboss" : @{@"creases" : @"crushed"}},
+                    @"embossing" : @{@"creases" : @"crushed"}},
                 0x1p-11F),
             observe(@{@"stage" : @"material_granules", @"base" : @"sports_floor", @"bed" : @"crushed"}, 0x1p-11F),
             observe(

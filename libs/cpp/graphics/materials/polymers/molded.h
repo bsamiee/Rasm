@@ -5,7 +5,7 @@
 #include "foams.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/loss.h"
-#include "graphics/materials/organic/hide.h"
+#include "graphics/materials/organic/embossing.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/weathering/handling.h"
 #include "graphics/shading/primitives.h"
@@ -25,7 +25,7 @@ typedef struct ROLE(substance, 0.1F) material_molded {
     material_compound body;
     material_granules granules;
     material_foaming foam;
-    material_emboss grain MEANING("Skin or cloth copied into the mold");
+    material_embossing grain MEANING("Skin or cloth copied into the mold");
     material_etching etching;
     material_marks erosion MEANING("Craters sparks left in the mold, standing up on the part");
     material_bosses bosses;
