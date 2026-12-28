@@ -115,6 +115,19 @@ def test_an_edited_design_reads_as_a_fresh_one_over_the_texels_of_the_last(libra
     numpy.testing.assert_array_equal(settled(raster.maps("height"))["height"], before)
 
 
+def test_an_edited_design_reads_as_a_fresh_one_over_the_texels_of_the_last(library: MaterialLibrary) -> None:
+    """Change one control between two readings of a tile, and find the earlier surface as it was."""
+    tile = Tile(256, width=0.3)
+    design = settled(Design.read(library, {"formed": [{"stage": "material_plaster"}]}))
+    raster = settled(design.program().bind(lambda program: program.raster(tile)))
+    before = settled(raster.maps("height"))["height"]
+    program = settled(design.edited({"formed[0].coats[0].struck": 2.0}).bind(Design.program))
+    assert raster.edited is not None
+    edited = settled(raster.edited(program))
+    numpy.testing.assert_array_equal(settled(edited.maps("height"))["height"], settled(settled(program.raster(tile)).maps("height"))["height"])
+    numpy.testing.assert_array_equal(settled(raster.maps("height"))["height"], before)
+
+
 def test_designs_share_an_image_they_both_show(library: MaterialLibrary, tmp_path: Path) -> None:
     """Save two designs over one picture beside each other as one file, and read that file once for both."""
     picture = numpy.random.default_rng(3).random((32, 32, 1), numpy.float32)

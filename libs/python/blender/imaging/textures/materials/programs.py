@@ -253,7 +253,9 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     texels. It yields the share done after each step and returns their planes by name, one texel for a
     property that is the same everywhere. A raster over several surfaces is one more such function.
     `cost` tells what a whole reading takes, where that is known. `repeats` states whether the rows, and
-    the columns, go on at the opposite side.
+    the columns, go on at the opposite side. `edited` lays the program of a changed design over the same
+    texels and goes on from what the stages before the change found, which this raster finds anew if it is
+    read again.
     """
 
     listing: Listing
@@ -263,6 +265,7 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     repeats: tuple[bool, bool] = (True, True)
     read: Callable[[Mapping[str, Channel], Window, int], Generator[float, None, Outcome[Mapping[str, Plane]]]]
     cost: Callable[[], Cost] | None = None
+    edited: Callable[["Program"], Outcome["Raster"]] | None = None
 
     def reading(self, channels: str | Iterable[str] | None = None, /, *, window: Window | None = None, reduction: int = 1) -> Generator[float, None, Outcome[MaterialMaps]]:
         """Reads properties by the names files use, by default all a texel stores, with the coverage beside them.
@@ -299,14 +302,16 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class _Bake(msgspec.Struct, frozen=True, eq=False):
-    """A native bake, which one reading holds at a time, with the planes it reads in place.
+    """A native bake, which one reading holds at a time, with the planes and pictures it reads in place.
 
-    `begun` keeps the textures of a window that was stopped, as the bake would go on with that window if
+    `lying` is how it lies on its domain, which another program has to share to go on with it. `begun` keeps the textures of a window that was stopped, as the bake would go on with that window if
     those of the next one took their addresses.
     """
 
     handle: Handle
+    lying: Mapping[str, object]
     planes: tuple[object, ...]
+    pictures: Mapping[str, Texture]
     begun: list[Mapping[str, Texture]] = msgspec.field(default_factory=list)
 
 
@@ -336,6 +341,10 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             The surface, or a fault for an option, member or case nothing has, for a plane of another size and for a domain the design cannot be laid on.
         """
+        return self._over(domain, options, SimpleQueue())
+
+    def _over(self, domain: Tile | Atlas, options: RasterOptions, idle: SimpleQueue[_Bake], /) -> Outcome[Raster]:
+        """Lays the design over a domain, going on with an idle bake that lies on it the same way."""
         native, (rows, columns) = self.library.native, domain.shape
         match domain:
             case Tile():
@@ -351,11 +360,12 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             record, passes = native.records.record, {**options.get("passes", {}), **drawn}
             shown = (ctypes.c_void_p * len(self.places))(*(pictures[place].native if place in pictures else None for place in self.places))
             placement = {"origin": options.get("origin", (0.0, 0.0)), "texel": texel, "turn": options.get("turn", (0.0, 0.0, 0.0, 1.0))}
+            lying = {"placement": placement, "width": columns, "height": rows, **edges, "slot": options.get("slot", 0)}
             texels = {name: planes[name] for name in supplied if name != "slots" or "slot" in options}
             worn = {"textures": shown, "texture_count": len(shown), **{name: number for name, number in options.items() if name in {"object", "instance", "face"}}}
             records = combined(
                 record("material_instance", worn),
-                record("material_domain", {"placement": placement, "width": columns, "height": rows, **edges, **texels, "slot": options.get("slot", 0)}),
+                record("material_domain", {**lying, **texels}),
                 record("material_environment", {"given": {name: planes[name] for name in domain.given}, "passes": passes}),
                 record("scheduling_pace", options.get("pace", {}), "pace"),
             )
@@ -364,9 +374,21 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 def created() -> Outcome[_Bake]:
                     stated = (*map(ctypes.byref, (instance, area, around)), options.get("memory", 0.0), pace)
                     made = native.create("bake_create", self.name, self.handle, *stated)
-                    return made.map(lambda handle: _Bake(handle, (planes, pictures, passes)))
+                    return made.map(lambda handle: _Bake(handle, lying, (planes, passes), pictures))
 
-                return created().map(lambda bake: self._laid(domain, texel, bake, created))
+                def continued(held: _Bake, /) -> Outcome[_Bake]:
+                    changed = native.call("bake_edit", self.name, held.handle, self.handle, ctypes.byref(instance))
+                    return changed.map(lambda _: _Bake(held.handle, lying, held.planes, pictures))
+
+                match _taken(idle):
+                    case None:
+                        first = created()
+                    case held if held.lying == lying:
+                        first = continued(held)
+                    case held:
+                        idle.put(held)
+                        first = created()
+                return first.map(lambda bake: self._laid(domain, options, texel, bake, created))
 
             return records.bind(baked)
 
@@ -390,20 +412,15 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             case _:
                 return Ok({})
 
-    def _laid(self, domain: Tile | Atlas, texel: float, bake: _Bake, created: Callable[[], Outcome[_Bake]], /) -> Raster:
+    def _laid(self, domain: Tile | Atlas, options: RasterOptions, texel: float, bake: _Bake, created: Callable[[], Outcome[_Bake]], /) -> Raster:
         """Reads from one bake, a reading that starts while another holds it taking one of its own."""
         native, idle = self.library.native, SimpleQueue[_Bake]()
         idle.put(bake)
 
-        def taken() -> Outcome[_Bake]:
-            try:
-                return Ok(idle.get_nowait())
-            except Empty:
-                return created()
-
         def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
             texels = 4 * sum(4 if channel.lanes == 3 else channel.lanes for channel in properties.values()) * (window.width // reduction)
-            match taken():
+            free = _taken(idle)
+            match created() if free is None else Ok(free):
                 case Error(faults):
                     return Error(faults)
                 case Ok(held):
@@ -416,7 +433,10 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             found = native.functions["bake_cost_read"](bake.handle)
             return Cost(bytes=found.bytes, least=found.least, allowed=found.allowed, seconds=None if math.isnan(found.seconds) else found.seconds, parts=found.parts)
 
-        return Raster(listing=self.library.listing, shape=domain.shape, texel=texel, uv_map=domain.uv_map, repeats=domain.repeats, read=read, cost=cost)
+        def edited(program: Program, /) -> Outcome[Raster]:
+            return program._over(domain, options, idle if program.library is self.library else SimpleQueue())
+
+        return Raster(listing=self.library.listing, shape=domain.shape, texel=texel, uv_map=domain.uv_map, repeats=domain.repeats, read=read, cost=cost, edited=edited)
 
     def _formed(self, bake: _Bake, properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
         native, shape = self.library.native, (window.height // reduction, window.width // reduction)
@@ -461,6 +481,13 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _taken(idle: SimpleQueue[_Bake], /) -> _Bake | None:
+    try:
+        return idle.get_nowait()
+    except Empty:
+        return None
 
 
 def _covered(positions: Plane, /) -> NDArray[numpy.bool_]:
