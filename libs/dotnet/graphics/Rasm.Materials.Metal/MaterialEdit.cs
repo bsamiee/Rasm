@@ -232,6 +232,9 @@ public sealed class MaterialEdit {
 
     internal static MaterialEdit Of(params Seq<Change> changes) => Of(new Changes(changes.Strict()));
 
+    [Description("Hands over pictures held in memory, by the paths the design names them with")]
+    internal static MaterialEdit Holding(HashMap<string, PixelFrame> pictures) => Of(new Changes(Seq<Change>()) { Pictures = pictures });
+
     internal static MaterialEdit Failed(Error error) => Of(new Changes(error));
 
     private static MaterialEdit Of(Changes changes) => new(_ => changes);

@@ -59,6 +59,14 @@ public static class MaterialControls {
 
     internal static Key KeyOf(string step, string path) => new Key.Path([new Key.Named(step), new Key.Named(path)]);
 
+    internal static string PathOf(Key key) => key is Key.Path { Segments: [_, Key.Named { Name: var path }] } ? path : "";
+
+    [Description("Surfaces a stage takes, the one it starts from first")]
+    internal static Seq<(Func<string, StageList> List, string Title, Func<MaterialStep, Option<MaterialStep>> Source)> Inputs { get; } = [
+        (StageList.On, "Starts from", static step => step.Before),
+        (StageList.With, "Joined with", static step => step.Second),
+    ];
+
     internal static Option<MaterialOrigin> Origin(MaterialStep step, string path)
         => step.Lanes(path).Map(lanes => (step.States(path), step.Standard(path)) switch {
             (true, _) or (_, { IsNone: true }) => MaterialOrigin.Author,
@@ -112,8 +120,7 @@ public static class MaterialControls {
         return new([
             Named(key, step),
             .. Preset(step, "", step.Stage).ToSeq(),
-            .. Input(StageList.On(step.Place), "Starts from", step.Before, step.Stage.Surfaces > 0),
-            .. Input(StageList.With(step.Place), "Joined with", step.Second, step.Stage.Surfaces > 1),
+            .. Inputs.Take(step.Stage.Surfaces).Bind(input => Input(input.List(step.Place), input.Title, input.Source(step))),
             .. Record(step, step.Stage, "", flat: false, spread).Map(static held => held.Row),
         ]) {
             Name = step.Title, Key = new Key.Named(key), Help = step.Stage.Meaning,
@@ -126,10 +133,10 @@ public static class MaterialControls {
 
         bool Moved(MaterialDesign held) => held.Step(key).Exists(static now => now.Moved);
 
-        Seq<Row<MaterialDesign>> Input(StageList list, string name, Option<MaterialStep> source, bool takes) {
+        Seq<Row<MaterialDesign>> Input(StageList list, string name, Option<MaterialStep> source) {
             Seq<string> named = toSeq(design.Steps.TakeWhile(prior => !string.Equals(prior.Place, step.Place, StringComparison.Ordinal))).Choose(static prior => prior.Name).Distinct().Strict();
             string slot = $"{key}{list.Place[step.Place.Length..]}";
-            return !takes ? [] : [
+            return [
                 Row.Of<MaterialDesign, string>(name, _ => source.Bind(static prior => prior.Name), (held, wanted) => held.Edit(MaterialEdit.Choose(slot, wanted)),
                     _ => new Domain<string>.Offered(named), KeyOf(key, list.Place)),
                 .. Some(Listed(design, list, name, spread)).Filter(static branch => !branch.Rows.IsEmpty).ToSeq(),
@@ -153,7 +160,7 @@ public static class MaterialControls {
     // --- [RECORDS]
 
     private static Seq<(Option<parameter_subject> Subject, Row<MaterialDesign> Row)> Record(MaterialStep step, MaterialRecord record, string within, bool flat, Spread spread)
-        => record.Parameters.Bind(parameter => step.Placed(within.Length is 0 ? parameter.Name : $"{within}.{parameter.Name}").ToSeq().Bind(place => Member(step, place, flat, spread)));
+        => step.Members(record, within).Bind(parameter => step.Placed(MaterialMembers.Joined(within, parameter.Name)).ToSeq().Bind(place => Member(step, place, flat, spread)));
 
     private static Seq<(Option<parameter_subject> Subject, Row<MaterialDesign> Row)> Member(MaterialStep step, MaterialPlace place, bool flat, Spread spread) {
         string title = flat ? place.Title : place.Parameter.Title;
@@ -164,11 +171,16 @@ public static class MaterialControls {
                 [.. Preset(step, place.Path, part).ToSeq(), .. Record(step, part, place.Path, flat, spread).Map(static held => held.Row)]) {
                 Name = title, Key = KeyOf(step.Key, place.Path), Help = place.Parameter.Meaning, Folded = true,
             })),
-            (_, { Count: { IsSome: true } count }) => toSeq(Enumerable.Range(0, count.IfNone(0))).Choose(entry => step.Placed($"{place.Path}[{entry}]"))
-                .Bind(entry => Fields(step, entry, string.Create(CultureInfo.InvariantCulture, $"{title} {entry.Entry.IfNone(0) + 1}"), spread)).Map(field => (place.Subject, (Row<MaterialDesign>)field)),
-            _ => Fields(step, place, title, spread).Map(field => (place.Subject, (Row<MaterialDesign>)field)),
+            _ => Entered(step, place, title, spread).Map(field => (place.Subject, (Row<MaterialDesign>)field)),
         };
     }
+
+    [Description("Controls of a member, those of each entry where it is an array")]
+    private static Seq<Field<MaterialDesign>> Entered(MaterialStep step, MaterialPlace place, string title, Spread spread)
+        => place.Parameter.Count.Match(
+            Some: count => toSeq(Enumerable.Range(0, count)).Choose(entry => step.Placed($"{place.Path}[{entry}]"))
+                .Bind(entry => Fields(step, entry, string.Create(CultureInfo.InvariantCulture, $"{title} {entry.Entry.IfNone(0) + 1}"), spread)),
+            None: () => Fields(step, place, title, spread));
 
     private static Field<MaterialDesign, string> Named(string key, MaterialStep step)
         => Row.Of<MaterialDesign, string>("Name", held => held.Step(key).Map(static now => now.Name.IfNone("")), (held, name) => held.Edit(MaterialEdit.Rename(key, name)),
@@ -243,7 +255,6 @@ public static class MaterialControls {
         string at = $"{key}.{path}";
         Seq<string> section = Sectioned(step, place);
         return place.Parameter switch {
-            MaterialParameter.Valued { Supplied: true } or MaterialParameter.Word { Name: "name" } => [],
             MaterialParameter.Color color when place.Lane.IsNone && !step.Numbers(path).Exists(static held => held.Divided) => [
                 Driven(Colored(color), new Domain<Unicolour>.Any(), title, None), .. toSeq(Enumerable.Range(3, int.Max(0, color.Lanes - 3))).Bind(Lane),
             ],
@@ -295,12 +306,19 @@ public static class MaterialControls {
         Option<long> Bits(MaterialDesign design) => design.Step(key).Bind(now => now.Lanes(path)).Bind(static lanes => lanes.Head).Map(static bits => (long)bits);
 
         Field<MaterialDesign> Numbered(string none, Func<MaterialStep, Seq<Option<string>>> names)
-            => Own(Row.Of<MaterialDesign, int>(title, design => design.Step(key).Bind(now => now.Lanes(path)).Bind(static lanes => lanes.Head).Map(static number => (int)number),
-                (design, number) => design.Edit(design.Step(key).Bind(now => names(now).At(int.Max(0, number - 1))).Flatten().Filter(_ => number > 0)
-                    .Match(Some: name => MaterialEdit.Choose(at, name), None: () => MaterialEdit.Json(at, () => JsonValue.Create(number)))),
-                design => new Domain<int>.Offered(toSeq(Enumerable.Range(0, design.Step(key).Map(now => names(now).Count).IfNone(0) + 1))), KeyOf(key, path)) with {
-                Face = (design, number) => new Item<int>(number is 0 ? none : design.Step(key).Bind(now => names(now).At(number - 1)).Flatten().IfNone(() => number.ToString(CultureInfo.InvariantCulture))),
+            => Own(Row.Of<MaterialDesign, string>(title,
+                design => from now in design.Step(key)
+                          from number in now.Lanes(path).Bind(static lanes => lanes.Head)
+                          select number is 0d ? "" : Called(names(now).At((int)number - 1).Flatten(), (int)number - 1),
+                (design, name) => design.Edit((name.Length is 0 ? Some(0) : Position(name))
+                    .Match(Some: number => MaterialEdit.Json(at, () => JsonValue.Create(number)), None: () => MaterialEdit.Choose(at, name))),
+                design => new Domain<string>.Offered(["", .. design.Step(key).Map(now => names(now).Map(Called)).IfNone([])]), KeyOf(key, path)) with {
+                Face = (_, name) => new Item<string>(name.Length is 0 ? none : Position(name).Map(static number => number.ToString(CultureInfo.InvariantCulture)).IfNone(name)),
             });
+
+        static string Called(Option<string> name, int index) => name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"));
+
+        static Option<int> Position(string name) => name is ['[', .. var index, ']'] ? parseInt(index).Map(static at => at + 1) : None;
 
         Field<MaterialDesign> Guided(MaterialParameter.Guide guide) {
             MaterialControl<double> control = new(key, path, static value => [value], static lanes => lanes.Head);
@@ -329,6 +347,53 @@ public static class MaterialControls {
             => Own(Row.Of<MaterialDesign, Response<T>>(title, design => design.Step(key).Bind(now => now.Response(path)).Map(held => control.Response(held.Curve)),
                 (design, response) => design.Edit(MaterialEdit.Stated(at, control.Curved(response))), key: KeyOf(key, path)));
     }
+
+    // --- [COMPARISON]
+
+    [Description("""
+        Every control of a record inside a stage, by its path from the record, through the entries its lists have.
+        An entry is called by its name where it has one, and a choice of several cases is one control
+        """)]
+    internal static Seq<(string Path, Field<MaterialDesign> Field)> Leaves(MaterialStep step, MaterialRecord record, string within)
+        => step.Members(record, within).Bind(parameter => {
+            string at = MaterialMembers.Joined(within, parameter.Name);
+            return step.Inside(parameter).Match(
+                Some: inner => Parts(step, parameter, at).Bind(part => Leaves(step, inner, at + part).Map(held => (Path: MaterialMembers.Joined(parameter.Name + part, held.Path), held.Field))),
+                None: () => step.Placed(at).ToSeq().Bind(place => (parameter is MaterialParameter.Choice { Flags: true } choice
+                        ? Seq(Several(step, place, choice)) : Entered(step, place, parameter.Title, s_even))
+                    .Bind(static field => field.Cons(field.Folded.ToSeq().Bind(static group => group.Rows).Choose(static row => row is Field<MaterialDesign> inner ? Some(inner) : None)))
+                    .Map(field => (Path: parameter.Name + PathOf(field.Property.Key)[place.Path.Length..], Field: field))));
+        });
+
+    [Description("Lists of a record inside a stage, by their paths from the record")]
+    internal static Seq<string> Lists(MaterialStep step, MaterialRecord record, string within)
+        => step.Members(record, within).Bind(parameter => step.Inside(parameter).ToSeq().Bind(inner => {
+            string at = MaterialMembers.Joined(within, parameter.Name);
+            Seq<string> inside = Parts(step, parameter, at).Bind(part => Lists(step, inner, at + part).Map(list => MaterialMembers.Joined(parameter.Name + part, list)));
+            return Repeats(parameter) ? parameter.Name.Cons(inside) : inside;
+        }));
+
+    [Description("Ends of the paths of the entries a list holds, as .red or [2]")]
+    internal static Seq<string> Entries(MaterialStep step, string list)
+        => toSeq(Enumerable.Range(0, step.Count(list))).Map(number => step.Entry($"{list}[{number}]").Bind(static entry => entry.Name).Map(static name => $".{name}").IfNone($"[{number}]")).Strict();
+
+    private static Seq<string> Parts(MaterialStep step, MaterialParameter parameter, string at) => Repeats(parameter) ? Entries(step, at) : [""];
+
+    private static bool Repeats(MaterialParameter parameter) => parameter is MaterialParameter.Rows || parameter.Count.IsSome;
+
+    private static Field<MaterialDesign> Several(MaterialStep step, MaterialPlace place, MaterialParameter.Choice choice) {
+        (string key, string path) = (step.Key, place.Path);
+        return new Field<MaterialDesign, Seq<MaterialCase>>(new Property<MaterialDesign, Seq<MaterialCase>>(KeyOf(key, path), choice.Title,
+            design => design.Step(key).Bind(now => now.Lanes(path)).Bind(static lanes => lanes.Head)
+                .Map(bits => choice.Cases.Filter(held => held.Value is not 0L && ((long)bits & held.Value) == held.Value).Strict())) {
+            Section = Sectioned(step, place),
+            Help = choice.Meaning,
+            Write = Some<Func<MaterialDesign, Seq<MaterialCase>, Fin<MaterialDesign>>>((design, cases) =>
+                design.Edit(MaterialEdit.Set($"{key}.{path}", cases.Fold(0L, static (bits, held) => bits | held.Value)))),
+        }) { Face = static (_, cases) => new Item<Seq<MaterialCase>>(string.Join(", ", cases.Map(static held => held.Title))) };
+    }
+
+    // --- [PLACES]
 
     [Description("A list by its place in the record, or in one around it")]
     private static Option<string> Around(MaterialStep step, string list) => step.Placed(list).Map(static place => place.Path);
@@ -404,58 +469,4 @@ public static class MaterialControls {
         };
 
     private static string Titled(string name) => $"{char.ToUpperInvariant(name[0])}{name[1..]}";
-
-    // --- [COMPARISON]
-
-    [Description("One row for each control two designs differ in, then one for each stage, field, name or input only one of them has so")]
-    internal static Seq<Difference<MaterialDesign>> Between(MaterialDesign from, MaterialDesign to, Seq<string> places) {
-        (Seq<(string Place, Seq<Field<MaterialDesign>> Fields)> controls, Seq<(string Place, Seq<Field<MaterialDesign>> Fields)> others) = places
-            .Filter(static place => !place.EndsWith(".stated", StringComparison.Ordinal)).Map(place => (Place: place, Fields: Controlled(place))).Strict().Partition(static row => !row.Fields.IsEmpty);
-        return (toSeq(controls.Bind(static row => row.Fields).DistinctBy(static field => field.Property.Key)).Bind(field => field.Property.Differences(from, to))
-                .Map(row => Seeds(row) ? row with { Divides = false } : row)
-            + others.Map(static row => Rooted(row.Place)).Distinct().Map<Difference<MaterialDesign>>(place => new MaterialDifference(place, from.Json(place), to.Json(place))))
-            .Map(static row => row with { Turn = 1d }).Strict();
-
-        Seq<Field<MaterialDesign>> Controlled(string place)
-            => from.Located(place).Filter(held => to.Step(held.Step.Key).Exists(other => string.Equals(other.Stage.Name, held.Step.Stage.Name, StringComparison.Ordinal))).ToSeq().Bind(held => Reached(held.Step, held.Path));
-
-        Seq<Field<MaterialDesign>> Reached(MaterialStep step, string path)
-            => (step.Placed(path), path.LastIndexOfAny(['.', '['])) switch {
-                ( { IsSome: true } found, _) => found.ToSeq().Bind(place => step.Inside(place.Parameter).IsSome ? [] : Fields(step, place, place.Parameter.Title, s_even)),
-                (_, > 0 and var end) => Reached(step, path[..end]),
-                _ => [],
-            };
-
-        bool Seeds(Difference<MaterialDesign> row)
-            => controls.Exists(held => held.Fields.Exists(field => row.Key.Within(field.Property.Key)) && from.Located(held.Place).Bind(static found => found.Step.Placed(found.Path))
-                .Exists(static place => place.Parameter is MaterialParameter.Number { Seed: true }));
-    }
-
-    [Description("Named states are compared whole")]
-    private static string Rooted(string place) => place.Split('.') is ["variants", var state, ..] ? $"variants.{state}" : place;
-}
-
-[Description("Stage, field, name or input that stands in one of two designs alone, or otherwise in each")]
-internal sealed record MaterialDifference : Difference<MaterialDesign> {
-    private readonly string _place;
-    private readonly Option<string> _from;
-    private readonly Option<string> _to;
-
-    internal MaterialDifference(string place, Option<string> from, Option<string> to) : base(new Key.Named(place), [place]) => (_place, _from, _to) = (place, from, to);
-
-    public override (Option<string> From, Option<string> To) Values(QuantityFormat format) => (_from.Map(Said), _to.Map(Said));
-
-    private static string Said(string json)
-        => JsonNode.Parse(json) switch {
-            JsonObject held => Seq("name", "base", "stage", "chain").Choose(key => Optional(held[key])).Head.Map(static named => named.ToString()).IfNone(json),
-            JsonValue value => value.ToString(),
-            _ => json,
-        };
-
-    public override Option<double> Share(MaterialDesign state) => Some(state.Json(_place) == _to ? 1d : 0d);
-
-    protected override Func<MaterialDesign, Fin<MaterialDesign>> Moved(MaterialDesign state, double by) {
-        Option<string> next = by > 0d ? _to : _from;
-        return design => design.Json(_place) == next ? design : design.Edit(next.Match(Some: text => MaterialEdit.Of(new Change.Text(_place, text)), None: () => MaterialEdit.Remove(_place)));
-    }
 }

@@ -60,7 +60,8 @@ public sealed unsafe class MaterialStep {
 
     internal MaterialStep(MaterialDesign.Held design, material_node* node, MaterialRecord stage, Seq<MaterialStep> earlier) {
         const string fields = "fields.";
-        (_design, _node, Stage, Place) = (design, node, stage, MaterialLibrary.Text(node->place));
+        _node = node;
+        (_design, Stage, Place) = (design, stage, MaterialLibrary.Text(node->place));
         Entries = toSeq(new ReadOnlySpan<material_entry>(node->entries, (int)node->entry_count).ToArray())
             .Map(static entry => new MaterialEntry(MaterialLibrary.Text(entry.place), Given(entry.name), Given(entry.@base), Given(entry.source))).Strict();
         Stated = toSeq(new ReadOnlySpan<nint>(node->stated, (int)node->stated_count).ToArray()).Map(static place => MaterialLibrary.Text((sbyte*)place)).Strict();
@@ -91,17 +92,32 @@ public sealed unsafe class MaterialStep {
     }
 
     [Description("Paths of every part and list entry that is a record of one type")]
-    public Seq<string> Parts<TRecord>() where TRecord : unmanaged => Records("", Stage).Filter(static held => Holds<TRecord>(held.Record)).Map(static held => held.Path).Strict();
+    public Seq<string> Parts<TRecord>() where TRecord : unmanaged => Contained("", Stage).Filter(static held => Holds<TRecord>(held.Record)).Map(static held => held.Path).Strict();
 
     [Description("Entries a list or an array of parts holds now")]
     public int Count(string path) => _design.Retained(() => Placed(path).Bind(list => Entered((nint)_node->record, list)).IfNone(0));
 
-    private Seq<(string Path, MaterialRecord Record)> Records(string path, MaterialRecord record)
-        => record.Parameters.Bind(parameter => Inside(parameter).ToSeq().Bind(inner => {
-            string at = path.Length is 0 ? parameter.Name : $"{path}.{parameter.Name}";
-            Seq<string> places = parameter is MaterialParameter.Rows || parameter.Count.IsSome ? toSeq(Enumerable.Range(0, Count(at))).Map(entry => $"{at}[{entry}]") : [at];
-            return places.Bind(place => (Path: place, Record: inner).Cons(Records(place, inner)));
-        }));
+    [Description("The record of the stage at the empty path, and every part and list entry inside it")]
+    internal Seq<(string Path, MaterialRecord Record)> Records => (Path: "", Record: Stage).Cons(Contained("", Stage)).Strict();
+
+    private Seq<(string Path, MaterialRecord Record)> Contained(string path, MaterialRecord record)
+        => record.Parameters.Bind(parameter => Inside(parameter).ToSeq().Bind(inner => Entered(MaterialMembers.Joined(path, parameter.Name), parameter)
+            .Bind(place => (Path: place, Record: inner).Cons(Contained(place, inner)))));
+
+    private Seq<string> Entered(string path, MaterialParameter parameter)
+        => parameter is MaterialParameter.Rows || parameter.Count.IsSome ? toSeq(Enumerable.Range(0, Count(path))).Map(entry => $"{path}[{entry}]") : [path];
+
+    [Description("Members of a record inside the stage that a person sets: none an operation fills, none that only counts a list, and of those that share memory the one its choice names")]
+    internal Seq<MaterialParameter> Members(MaterialRecord record, string within)
+        => record.Parameters.Filter(parameter => parameter is { Supplied: false, Counts.IsNone: true } and not MaterialParameter.Word { Name: "name" }
+            && parameter.When.ForAll(when => Case(MaterialMembers.Joined(within, when.Path)) == Some(when.Case)));
+
+    private Option<string> Case(string path)
+        => from place in Placed(path)
+           from choice in place.Parameter is MaterialParameter.Choice held ? Some(held) : None
+           from value in Lanes(path).Bind(static lanes => lanes.Head)
+           from named in choice.Cases.Find(held => held.Value == (long)value)
+           select named.Name;
 
     internal Option<MaterialRecord> Inside(MaterialParameter parameter)
         => parameter switch {
@@ -163,9 +179,18 @@ public sealed unsafe class MaterialStep {
     // --- [FOLLOWING]
 
     [Description("Paths of the controls that follow a field")]
-    public Seq<string> Following(string field)
-        => _design.Retained(() => Controls.Filter(held => held.InUse && Counted(_design.Fields, held.Control.field).Exists(step => string.Equals(step.Key, field, StringComparison.Ordinal)))
-            .Choose(held => Path(held.Control)).Distinct().Strict());
+    public Seq<string> Following(string field) => Reads.Filter(read => string.Equals(read.Field, field, StringComparison.Ordinal)).Map(static read => read.Path).Distinct().Strict();
+
+    [Description("Every control that takes its value from a field, with the field")]
+    internal Seq<(string Path, string Field)> Reads
+        => _design.Retained(() => (Controls.Filter(static held => held.InUse).Choose(held => from path in Path(held.Control)
+                                                                                             from field in Counted(_design.Fields, held.Control.field)
+                                                                                             select (Path: path, Field: field.Key))
+            + Records.Bind(held => held.Record.Parameters.Filter(static parameter => parameter is MaterialParameter.Guide or MaterialParameter.Field)
+                    .Bind(parameter => Entered(MaterialMembers.Joined(held.Path, parameter.Name), parameter)))
+                .Choose(path => (Response(path).Filter(static held => held.Curve.InUse).Bind(static held => FieldDriver.Read(held.Curve.Driver)).Map(static driver => driver.Field)
+                    || Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(_design.Fields, (uint)number)).Map(static field => field.Key))
+                    .Map(field => (Path: path, Field: field)))).Strict());
 
     private Seq<(field_control Control, bool InUse)> Controls
         => toSeq(new ReadOnlySpan<field_control>(_node->controls, (int)_node->control_count).ToArray()).Map(static control => (Control: control, InUse: true))

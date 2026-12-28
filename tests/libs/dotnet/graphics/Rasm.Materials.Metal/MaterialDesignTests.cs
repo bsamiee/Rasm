@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Shading;
 using Rasm.Testing;
@@ -71,6 +72,20 @@ public sealed class MaterialDesignTests : IDisposable {
         Assert.Equal((0.25f, true, false), (following.Value, following.Follows, held.Follows));
         Assert.Equal(0.25f, held.Value);
         Assert.Equal<(double, float)>([(0d, 0f), (1d, 0.75f)], held.Followed.Bind(static field => field.Response.Knots).Map(static knot => (knot.At, knot.Value)));
+    }
+
+    [Fact]
+    public void AFieldDrivesTheOneMemberItWasGivenAndNoneBesideIt() {
+        MaterialDesign skin = MaterialDesign.Of("skin", new material_texture { film = 0.42f, film_ior = 1.33f }, _library).ThrowIfFail();
+
+        MaterialStep driven = skin.Edit(
+            MaterialEdit.Field("drying", new field_value { most = 1f }),
+            skin.Control("skin", static (ref material_texture stage) => ref stage.film).Follow("drying", (0d, 0.25f), (1d, 0.75f))).ThrowIfFail().Step("skin").IfNone(static () => throw new InvalidOperationException());
+
+        Assert.Equal(["film"], driven.Following("drying"));
+        Assert.Equal(Some<Seq<double>>([1.33f]), driven.Lanes("film_ior"));
+        Assert.Equal(Some(((int)Marshal.OffsetOf<material_texture>(nameof(material_texture.film)), 1, parameter_scalar.float32)),
+            MaterialListing.Current.Place(driven.Stage, "film").Map(static place => (place.Offset, place.Parameter.Lanes, ((MaterialParameter.Valued)place.Parameter).Scalar)));
     }
 
     // --- [SURFACES]

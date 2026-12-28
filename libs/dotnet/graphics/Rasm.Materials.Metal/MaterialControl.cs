@@ -257,6 +257,8 @@ internal static class MaterialMembers {
     internal static bool Within(string place, string outer)
         => outer.Length is 0 || (place.StartsWith(outer, StringComparison.Ordinal) && (place.Length == outer.Length || place[outer.Length] is '.' or '['));
 
+    internal static string Joined(string outer, string inner) => outer.Length is 0 ? inner : inner is "" or ['[', ..] ? outer + inner : $"{outer}.{inner}";
+
     [Description("Where a member stands in its record")]
     internal static Fin<MaterialPlace> Place<TStage, TControl>(MaterialListing listing, MaterialMember<TStage, TControl> member) where TStage : unmanaged where TControl : unmanaged {
         TStage stage = default;
@@ -300,7 +302,7 @@ internal static class MaterialMembers {
         return Inside("", record);
 
         Seq<MaterialPlace> Inside(string path, MaterialRecord inner)
-            => inner.Parameters.Bind(parameter => Entries(path.Length is 0 ? parameter.Name : $"{path}.{parameter.Name}", parameter.Count).Bind(place => parameter switch {
+            => inner.Parameters.Bind(parameter => Entries(Joined(path, parameter.Name), parameter.Count).Bind(place => parameter switch {
                 MaterialParameter.Part part => listing.Record(part.Record).ToSeq().Bind(held => Inside(place, held)),
                 MaterialParameter.Valued => listing.Place(record, place).ToSeq(),
                 MaterialParameter.Rows or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response => [],

@@ -49,7 +49,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         internal int Hash => _text.Value.Hash;
 
         internal Held(MaterialLibrary library, nint design) {
-            (Library, Native) = (library, (material_design*)design);
+            Library = library;
+            Native = (material_design*)design;
             _resource = new NativeResource(design, static address => MaterialLibrary.Table->design_destroy((material_design*)address), library.Native);
             _text = new(() => {
                 string text = Retained(() => MaterialLibrary.Text(MaterialLibrary.Table->design_text_read(Native)));
@@ -73,15 +74,6 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
                 JsonObject members => Optional(members[key]),
                 JsonArray rows => parseInt(key).Filter(index => index >= 0 && index < rows.Count).Bind(index => Optional(rows[index])),
                 _ => Option<JsonNode>.None,
-            }));
-
-        [Description("Places where another design of the same library differs")]
-        internal Seq<string> Changes(Held other)
-            => Retained(() => other.Retained(() => {
-                nint[] places = new nint[MaterialLibrary.Table->design_changes_read(Native, other.Native, null, 0)];
-                fixed (nint* first = places)
-                    _ = MaterialLibrary.Table->design_changes_read(Native, other.Native, (sbyte**)first, (nuint)places.Length);
-                return toSeq(places).Map(static place => MaterialLibrary.Text((sbyte*)place)).Strict();
             }));
 
         private Seq<MaterialStep> Laid(material_node* nodes, int count)
@@ -153,7 +145,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         using PinnedMemory pins = new();
         sbyte* bytes = pins.Text(text);
         nuint size = (nuint)Encoding.UTF8.GetByteCount(text);
-        return Made(library, (native, made, error) => MaterialLibrary.Table->design_read(native, bytes, size, made, error), nameof(MaterialDesign), origin.Map(Path.GetFullPath), []);
+        return Made(library, (native, made, error) => MaterialLibrary.Table->design_read(native, bytes, size, made, error), nameof(MaterialDesign), origin.Map(Path.GetFullPath), HashMap<string, PixelFrame>());
     }
 
     private static unsafe Fin<MaterialDesign> Made(MaterialLibrary library, Making call, object subject, Option<string> origin, HashMap<string, PixelFrame> pictures)
@@ -180,7 +172,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
                .IterM(row => ((PixelStream)row.Value).Save(Path.Combine(folder, row.Key), OutputDepth.Float32))
            from moved in IO.lift(() => whole.Relocated(folder))
            from saved in FilePublication.Write(file, stream => IO.liftVAsync(environment => stream.WriteAsync(Encoding.UTF8.GetBytes(moved.To()), environment.Token).ToUnit()), durability: Durability.Atomic)
-           select moved with { Pictures = [] };
+           select moved with { Pictures = HashMap<string, PixelFrame>() };
 
     [Description("Lets relative paths start from a folder, as they stand")]
     public MaterialDesign At(string directory) => this with { Origin = Some(Path.GetFullPath(directory)), Shown = Shown.Map(shown => (shown.Whole.At(directory), shown.State)) };
@@ -240,11 +232,17 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public Seq<Field<MaterialDesign>> Followers(string field)
         => toSeq((Steps + Fields).Bind(step => step.Following(field).Choose(path => MaterialControls.Field(step, path))).DistinctBy(static row => row.Property.Key)).Strict();
 
-    [Description("Text the design states at a place, as a saved one would")]
-    internal Option<string> Json(string place) => Bound.ToOption().Bind(held => held.Stated(place)).Map(static node => node.ToJsonString());
+    [Description("What a saved design would state at a place")]
+    internal Option<JsonNode> Stated(string place)
+        => Bound.ToOption().Bind(held => held.Stated(Located(place).Map(static at => MaterialMembers.Joined(at.Step.Place, at.Step.Numbered(at.Path))).IfNone(place)));
+
+    internal Option<string> Json(string place) => Stated(place).Map(static node => node.ToJsonString());
 
     [Description("Name the design states at a place, as a word of a stage")]
-    internal Option<string> Word(string place) => Bound.ToOption().Bind(held => held.Stated(place)).Bind(static node => node is JsonValue value && value.TryGetValue(out string? word) ? Optional(word) : None);
+    internal Option<string> Word(string place) => Stated(place).Bind(static node => node is JsonValue value && value.TryGetValue(out string? word) ? Optional(word) : None);
+
+    [Description("Texts of the entries of a list")]
+    internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => row?.ToJsonString() ?? "").Strict();
 
     private MaterialListing Listing => Library.Map(static library => library.Listing).IfFail(MaterialListing.Current);
 
@@ -314,13 +312,15 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     [Description("""
         What another design has otherwise, by the controls it differs in, each carried over by itself, together or by a share.
-        Stages, choices and the field a control follows go over whole at a share of 1
+        Stages match by name, then by their kind in order, then by parts of one kind in different stages, so a brick can take the joint of a rubble wall.
+        Every row is a MaterialDifference. Stages, choices and the field a control follows go over whole at a share of 1
         """)]
     public Fin<Differences<MaterialDesign>> Differences(MaterialDesign other)
         => from held in Bound
            from same in other.Under(held.Library, Origin)
-           from theirs in same.Bound
-           select new Differences<MaterialDesign>(MaterialControls.Between(this, same, held.Changes(theirs))) {
+           let states = (State || other.State).IsSome ? [] : (States + same.States).Map(static state => state.Name).Distinct().Strict()
+           from rows in MaterialComparison.Between(this, same with { Shown = None }, states)
+           select new Differences<MaterialDesign>(rows) {
                Together = Some<Func<MaterialDesign, Func<MaterialDesign, Fin<MaterialDesign>>, Fin<MaterialDesign>>>(static (design, write)
                    => write(design with { Collected = Some(MaterialEdit.Empty) }).Bind(collected => design.Edit(collected.Collected.IfNone(MaterialEdit.Empty).Settled()))),
            };
