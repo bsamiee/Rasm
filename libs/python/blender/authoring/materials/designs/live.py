@@ -66,8 +66,9 @@ class LiveDesigns:
         opened, activated, self._object = self._object >= 0, uid != self._object, uid
         designs = () if item is None else _live_designs(item)
         reshaped = item is not None and any(changed.get(block, False) for block in (item, item.data) if block is not None)
-        edited = bool(designs) and (reshaped or any(design.material in changed or not design.reads.isdisjoint(changed) for design in designs))
-        spread = {block.session_uid for block in changed if isinstance(block, DesignTree | bpy.types.Image)}
+        edited = bool(designs) and (reshaped or any(not design.reads.isdisjoint(changed) for design in designs))
+        read = {row.item for tree in design_trees() for row in tree.reads}
+        spread = {block.session_uid for block in changed if isinstance(block, DesignTree) or block in read}
         self._bake = None if reshaped or activated else self._bake
         if opened and (spread or edited or (activated and designs)):
             self._edited, self._changed = not activated and (edited or self._edited), self._changed | spread
