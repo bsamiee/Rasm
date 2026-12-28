@@ -10,7 +10,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/interface_digest.h"

@@ -41,7 +41,7 @@
 #include "graphics/materials/spacings.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"

@@ -21,7 +21,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "outcome.hxx"
+#include "errors.hxx"
 #include "plan.hxx"
 #include "queue.h"
 #include "queue.hxx"

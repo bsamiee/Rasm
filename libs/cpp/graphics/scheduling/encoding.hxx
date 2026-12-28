@@ -21,7 +21,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
-#include "outcome.hxx"
+#include "errors.hxx"
 #include "pace.hxx"
 #include "pipelines.hxx"
 #include "queue.hxx"

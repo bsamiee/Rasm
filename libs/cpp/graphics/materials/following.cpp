@@ -24,7 +24,7 @@
 #include "fields/reading.h"
 #include "fields/surface_readings.h"
 #include "forming.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"

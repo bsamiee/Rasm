@@ -30,7 +30,7 @@
 #include "graphics/materials/library.hxx"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "layouts.hxx"
 

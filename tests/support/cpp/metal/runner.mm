@@ -38,7 +38,7 @@
 #include "compute.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/session/session.h"

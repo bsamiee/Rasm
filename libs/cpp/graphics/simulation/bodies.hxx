@@ -30,7 +30,7 @@
 #include <vector>
 
 #include "domain.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/pictures.h"
 #include "world.hxx"

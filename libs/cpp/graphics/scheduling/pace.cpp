@@ -30,7 +30,7 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hxx"
-#include "outcome.hxx"
+#include "errors.hxx"
 #include "pace.h"
 
 #pragma clang assume_nonnull begin

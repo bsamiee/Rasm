@@ -29,7 +29,7 @@
 #include <variant>
 #include <vector>
 
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
 

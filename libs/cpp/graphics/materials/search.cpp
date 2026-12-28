@@ -34,7 +34,7 @@
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/appearance.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "library.h"
 #include "records.hxx"
 #include "stage.h"

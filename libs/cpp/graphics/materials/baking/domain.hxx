@@ -19,7 +19,7 @@
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/bake.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "region.h"

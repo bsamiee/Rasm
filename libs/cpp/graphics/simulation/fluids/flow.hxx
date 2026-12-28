@@ -24,7 +24,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.hxx"
 #include "graphics/simulation/world.hxx"

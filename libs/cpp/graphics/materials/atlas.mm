@@ -18,7 +18,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "geometry/meshes/scene.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "library.hxx"
 #include "records.hxx"

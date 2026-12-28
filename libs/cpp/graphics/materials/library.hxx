@@ -24,7 +24,7 @@
 #include "bake.h"
 #include "catalog.hxx"
 #include "design.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/fields/pictures.h"

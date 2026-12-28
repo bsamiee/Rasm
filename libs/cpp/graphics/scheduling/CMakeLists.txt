@@ -7,7 +7,7 @@ add_library(${PROJECT_NAME}-abi STATIC ${plans})
 target_interface(${PROJECT_NAME}-abi)
 target_sources(
     ${PROJECT_NAME}-abi
-    PUBLIC FILE_SET HEADERS FILES limits.hxx ordering.hxx outcome.hxx pace.hxx plan.hxx
+    PUBLIC FILE_SET HEADERS FILES errors.hxx limits.hxx ordering.hxx pace.hxx plan.hxx
 )
 target_link_libraries(${PROJECT_NAME}-abi PUBLIC rasm-outcomes rasm-parameters rasm-shading)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)

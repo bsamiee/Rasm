@@ -32,7 +32,7 @@
 #include "graphics/emulation/kernel.hxx"
 #include "graphics/emulation/memory/bytes.hxx"
 #include "graphics/emulation/raster.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/pace.hxx"
 #include "graphics/scheduling/queue.h"

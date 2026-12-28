@@ -19,7 +19,7 @@
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "graphics/reconstruction/frames.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/camera.h"
 #include "metal/buffer.hxx"
 #include "metal/runner.hxx"

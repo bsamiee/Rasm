@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <memory>
 
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/simulation/bodies.hxx"
 #include "graphics/simulation/domain.hxx"

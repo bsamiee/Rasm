@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hxx"
-#include "outcome.hxx"
+#include "errors.hxx"
 #include "pace.hxx"
 #include "queue.h"
 #include "queue.hxx"

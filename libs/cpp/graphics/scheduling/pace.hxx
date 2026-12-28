@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "outcome.hxx"
+#include "errors.hxx"
 #include "pace.h"
 
 #pragma clang assume_nonnull begin

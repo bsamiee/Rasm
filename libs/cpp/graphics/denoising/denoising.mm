@@ -31,7 +31,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/denoising/interface_digest.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/transients.hxx"
 
 #pragma clang assume_nonnull begin

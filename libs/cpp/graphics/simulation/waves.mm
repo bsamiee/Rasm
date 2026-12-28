@@ -11,7 +11,7 @@
 #include "bodies.hxx"
 #include "domain.hxx"
 #include "fields.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
 #include "world.hxx"
 

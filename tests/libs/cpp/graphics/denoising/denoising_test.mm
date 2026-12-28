@@ -30,7 +30,7 @@
 #include <vector>
 
 #include "graphics/denoising/denoising.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "metal/compute_harness.hxx"
 #include "testing/string_makers.hxx"
 #include "testing/tolerance.hxx"

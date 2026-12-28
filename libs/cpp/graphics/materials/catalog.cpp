@@ -31,7 +31,7 @@
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
 #include "design.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/pictures.h"
 #include "library.h"

@@ -37,7 +37,7 @@
 #include "data/parameters/vectors.h"
 #include "design.h"
 #include "following.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"

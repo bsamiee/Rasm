@@ -29,7 +29,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"

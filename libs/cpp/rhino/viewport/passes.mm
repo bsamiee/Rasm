@@ -24,7 +24,7 @@
 #include "data/outcomes/requirements.hxx"
 #include "displays.hxx"
 #include "frames.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "rhino/errors.hxx"
 
 using data::outcomes::require;

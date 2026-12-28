@@ -11,7 +11,7 @@
 #include <span>
 #include <string>
 
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.hxx"
 #include "layouts/current/digest.h"

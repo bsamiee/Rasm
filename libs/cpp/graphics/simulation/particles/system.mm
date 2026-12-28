@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/lowering.h"

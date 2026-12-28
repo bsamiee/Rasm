@@ -29,7 +29,7 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hxx"
-#include "outcome.hxx"
+#include "errors.hxx"
 #include "queue.h"
 
 #pragma clang assume_nonnull begin

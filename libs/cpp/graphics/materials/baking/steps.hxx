@@ -17,7 +17,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "domain.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.hxx"

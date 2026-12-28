@@ -11,7 +11,7 @@
 
 #include "catalog.hxx"
 #include "design.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
 

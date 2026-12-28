@@ -23,7 +23,7 @@
 #include "data/parameters/parameter.h"
 #include "drawings.h"
 #include "drawings.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"

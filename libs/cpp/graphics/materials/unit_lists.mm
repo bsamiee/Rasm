@@ -37,7 +37,7 @@
 #include "data/parameters/vectors.h"
 #include "design.hxx"
 #include "following.hxx"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "layouts/bonds.h"

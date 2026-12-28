@@ -5,7 +5,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/materials/records.hxx"
 #include "graphics/materials/scene.h"
-#include "graphics/scheduling/outcome.hxx"
+#include "graphics/scheduling/errors.hxx"
 
 #pragma clang assume_nonnull begin
 

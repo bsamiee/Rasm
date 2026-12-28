@@ -26,7 +26,7 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hxx"
-#include "outcome.hxx"
+#include "errors.hxx"
 #include "pace.h"
 #include "plan.h"
 #include "queue.h"
