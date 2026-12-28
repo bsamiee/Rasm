@@ -17,7 +17,7 @@ internal static class Streams {
         => new Work.Render(
             hash => hash.Appended((new XxHash128().Integer(frame.Key), []), (frame.Picture, extent, frame switch {
                 CodedFrame coded => (object)(coded.Motion, coded.Drag, coded.Older),
-                PlayedFrame played => (played.Settings, (played.Time, played.Held, played.Interval), played.Later, played.Drives, played.Wall, played.Tile),
+                PlayedFrame played => (played.Settings, (played.Time, played.Held, played.Since, played.Interval), played.Later, played.Drives, played.Wall, played.Tile),
             })),
             (scope, node) => {
                 bool follows = keeps || scope.Coding.Exists(coded => coded.Digest == node.Digest);

@@ -341,11 +341,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             : from own in IO.lift(Fault.Unless(buffer.Purpose is not CommandPurpose.Lent, MetalReason.Unsupported, frame.GetType()))
               from streams in IO.lift(() => _shared.Opened(typeof(StreamCache), static _ => Fin.Succ(new StreamCache())))
               let counting = Streams.Counting(picture.Extent)
-              from drawn in IO.lift(() => streams.Taken(frame.Number,
-                      number => Numbered(number).Map(Drawn).Bind(earlier => Graph(earlier, [], supplied).Bind(graph => graph.Digest(earlier))).ToOption(),
-                      number => Numbered(number).Bind(counting).Map(static plan => (plan.Earlier, plan.Carried)).IfFail(static _ => (0u, 0UL))))
+              from drawn in IO.lift(() => streams.Taken(frame.Number, Named, number => Numbered(number).Bind(counting).Map(static plan => (plan.Earlier, plan.Carried)).IfFail(static _ => (0u, 0UL))))
                   .Transferring(resting => toSeq(Range(resting.Number + 1, frame.Number - resting.Number)).IterM(number => Shown(number, resting.Stream))
-                          .Map(_ => streams.Rested(digest, frame.Number, resting.Stream)),
+                          .Map(_ => streams.Rested(Named(frame.Number).IfNone(digest), frame.Number, resting.Stream)),
                       static resting => IO.lift(resting.Stream.Dispose))
               from kept in IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest)).ToFin(Fault.Of(MetalReason.OutOfMemory, frame.GetType())))
               select unit);
@@ -354,6 +352,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             => from shown in IO.lift(() => Numbered(number).Map(Drawn))
                from ended in Finished(buffer.Pace, commands => Encoded(commands, None, shown, None, supplied, [], frame.GetType().Name, static _ => unitIO, static _ => None, Some(stream)))
                select ended;
+
+        Option<UInt128> Named(int number)
+            => frame.Earlier(number).Map(held => new Picture.Generated(picture.Extent, held)).Bind(held => Graph(held, [], supplied).Bind(graph => graph.Digest(held))).ToOption();
 
         Fin<StreamFrame> Numbered(int number) => number == frame.Number ? frame : frame.Earlier(number);
 

@@ -44,12 +44,13 @@ internal static class Videos {
 
     private static imaging_video Stated(PlayedFrame played, PixelExtent given, double interval) {
         PlayedVideo video = played.Settings;
+        Display_view view = video.View.Map(static seen => seen.Parameters(refresh: 0u)).IfNone(default(Display_view));
         (int width, int height) = Given(played) is imaging_video_role.shown ? (given.Width, given.Height) : (0, 0);
         return new() {
             seconds = played.Held.TotalSeconds, interval = (float)interval, wear = video.Wear,
             path = video.Path.Map(static path => path.Parameters()).IfNone(default(Video_path)),
             display = video.Display.Map(static display => display.Parameters(Gamut.StandardRgb)).IfNone(default(imaging_display)),
-            view = video.View.Map(static view => view.Parameters(refresh: 0u)).IfNone(default(Display_view)),
+            view = view with { opening = view.opening + (float)played.Since.TotalSeconds },
             width = (uint)width, height = (uint)height,
         };
     }

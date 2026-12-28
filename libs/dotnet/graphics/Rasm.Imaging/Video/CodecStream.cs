@@ -54,12 +54,12 @@ public closed record StreamFrame(Picture Picture) : ProceduralField {
     [Description("Whether it goes on from another picture at all")]
     public bool Runs { get; init; } = true;
 
-    [Description("Names of the pictures of a stream that begins at a frame of the shot, each with all before it and with the pictures its clips show")]
-    internal static Fin<Seq<UInt128>> Keys(EffectContext context, Seq<Clip> clips, int first, int count, double rate)
-        => clips.Traverse(clip => context.Clip(clip).Map(held => (Clip: clip, Held: held))).As().Map(played => toSeq(Range(first, count))
-            .Scan(UInt128.Zero, (before, frame) => new XxHash128().Integer(before).Integer(context.Key(frame))
-                .Rows(played, (digest, row) => digest.Optional(row.Clip.At(context with { Time = Some(NodaTime.Duration.FromSeconds(frame / rate)) }, row.Held),
-                    (named, shown) => named.Integer(row.Held.Key(shown.Index)))).GetCurrentHashAsUInt128()).Tail.Strict());
+    [Description("Names of the pictures of a stream, whose times in the shot are given by number. Each names all before it and the pictures its clips show")]
+    internal static Fin<Seq<UInt128>> Keys(EffectContext context, Seq<Clip> clips, int count, Func<int, NodaTime.Duration> times)
+        => clips.Traverse(clip => context.Clip(clip).Map(held => (Clip: clip, Held: held))).As().Map(played => toSeq(Range(0, count)).Map(times)
+            .Scan(UInt128.Zero, (before, time) => new XxHash128().Integer(before).Integer(context.Key(context.Numbered(time)))
+                .Rows(played, (digest, row) => digest.Optional(row.Clip.At(context with { Time = Some(time) }, row.Held), (named, shown) => named.Integer(row.Held.Key(shown.Index))))
+                .GetCurrentHashAsUInt128()).Tail.Strict());
 }
 
 [Description("Picture of a coded stream, given to its encoder in display code values")]
@@ -129,7 +129,7 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
     private Fin<StreamFrame> Frame(int number, PixelExtent size, EffectContext context) {
         int first = context.Numbered(Opening);
         double rate = context.Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
-        return StreamFrame.Keys(context, Clip.ToSeq(), first, number + 1, rate).Bind(keys => {
+        return StreamFrame.Keys(context, Clip.ToSeq(), number + 1, Moment).Bind(keys => {
             return Built(number);
 
             Fin<StreamFrame> Built(int at)
@@ -139,7 +139,7 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
                    from older in now.State is { Damage.Stale: > 0f, Older: var back } ? back.Traverse(count => Signal(int.Max(at - int.Max(count, 1), 0)).Map(static held => held.Picture)).As() : Fin.Succ<Seq<Picture>>([])
                    select (StreamFrame)new CodedFrame(now.State, now.Picture) {
                        Number = at, Key = keys[at], Earlier = Built,
-                       Time = NodaTime.Duration.FromSeconds((first + at) / rate),
+                       Time = Moment(at),
                        Interval = Some(NodaTime.Duration.FromSeconds(1d / rate)),
                        Motion = before.Map(earlier => (
                            (Picture)new Picture.Generated(size, new Reprojection.Flow(now.Picture, earlier, FlowSettings.Default)), ShadingTypes.motion_field_displacement((float)(-1d / rate)))),
@@ -148,6 +148,8 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
                        Seed = now.Context.Seeded(now.State.Damage.Seed, (uint)at),
                    };
         });
+
+        NodaTime.Duration Moment(int at) => NodaTime.Duration.FromSeconds((first + at) / rate);
 
         Fin<(CodecStream State, Picture Picture, EffectContext Context)> Signal(int at)
             => context.Ahead(first + at, Some(size)).Map(held => (
