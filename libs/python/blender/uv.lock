@@ -39,6 +39,7 @@ members = [
     "rasm-blender-lights",
     "rasm-blender-materials",
     "rasm-blender-nodes",
+    "rasm-blender-physics",
     "rasm-blender-render",
     "rasm-blender-review",
     "rasm-blender-workspace",
@@ -1662,6 +1663,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rasm-blender-physics"
+version = "0.1.0"
+source = { editable = "scenes/physics" }
+dependencies = [
+    { name = "cachetools" },
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "rasm-bindings" },
+    { name = "rasm-blender-addons" },
+    { name = "rasm-blender-datablocks" },
+    { name = "rasm-blender-nodes" },
+    { name = "rasm-rasters" },
+    { name = "rasm-records" },
+    { name = "rasm-solvers", extra = ["metal"] },
+    { name = "rasm-visual-effects" },
+    { name = "scipy" },
+]
+
+[[package]]
 name = "rasm-blender-render"
 version = "0.1.0"
 source = { editable = "rendering/render" }
@@ -1764,6 +1786,7 @@ dependencies = [
     { name = "rasm-blender-image-data", extra = ["addon"] },
     { name = "rasm-blender-lights" },
     { name = "rasm-blender-nodes" },
+    { name = "rasm-blender-physics" },
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
     { name = "rasm-rasters" },
@@ -2037,7 +2060,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-metal = []
+metal = [
+    { name = "rasm-bindings", extra = ["metal"] },
+]
 
 [[package]]
 name = "rasm-telemetry"

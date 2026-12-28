@@ -1,0 +1,39 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-blender-physics"
+version           = "0.1.0"
+description       = "Smoke and fire solved from the objects of a Blender scene, as volumes any machine renders"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.physics"]
+import-namespaces = ["rasm"]
+requires-python   = ">=3.13"
+
+dependencies = [
+    "cachetools>=8.0.5",
+    "expression",
+    "msgspec",
+    "numpy",
+    "opencolorio",
+    "rasm-bindings",
+    "rasm-blender-addons",
+    "rasm-blender-datablocks",
+    "rasm-blender-nodes",
+    "rasm-rasters",
+    "rasm-records",
+    "rasm-solvers[metal]",
+    "rasm-visual-effects",     # Its listing states how smoke and burning gas look
+    "scipy",
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-blender-physics"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/physics" }
