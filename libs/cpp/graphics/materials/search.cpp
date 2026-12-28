@@ -725,8 +725,8 @@ auto matches_for(std::shared_ptr<const Search_index> index, std::span<const std:
 
 auto alike(const material_matches& matches, std::span<const Appearance_measurement* _Nullable const> looks, const material_likeness& likeness, float least) -> std::unique_ptr<material_matches> {
     const auto answered = [&](std::size_t at) { return std::ranges::any_of(matches.results, [=](const Search_result& result) { return result.answers[at].worth > 0.0F; }); };
-    const auto spoken = std::ranges::fold_left(
-        std::views::indices(matches.terms.size()) | std::views::filter(answered), 0.0, [&](double sum, std::size_t at) { return sum + matches.terms[at].second; });
+    const auto spoken =
+        std::ranges::fold_left(std::views::indices(matches.terms.size()) | std::views::filter(answered), 0.0, [&](double sum, std::size_t at) { return sum + matches.terms[at].second; });
     const auto whole = std::log1p(static_cast<double>(matches.index->looks.size()));
     const double color{likeness.color};
     const double texture{likeness.picture.octave_count > 0U ? likeness.texture : 0.0F};
@@ -734,11 +734,16 @@ auto alike(const material_matches& matches, std::span<const Appearance_measureme
         const auto found = material_appearance_compare(&likeness.picture, &look, likeness.comparison);
         return (color * double{found.color.distance} + texture * double{found.texture.compared > 0U ? found.texture.distance : 1.0F}) / (color + texture);
     };
-    auto results = std::views::zip_transform([&](Search_result held, const Appearance_measurement* _Nullable look) {
-        held.distance = borrowed(look).transform(apart);
-        held.score = static_cast<float>((double{held.score} * spoken + held.distance.transform([=](double distance) { return whole * std::exp(-distance); }).value_or(0.0)) / (spoken + whole));
-        return held;
-    }, matches.results, looks) | std::ranges::to<std::vector>();
+    auto results =
+        std::views::zip_transform(
+            [&](Search_result held, const Appearance_measurement* _Nullable look) {
+                held.distance = borrowed(look).transform(apart);
+                held.score = static_cast<float>((double{held.score} * spoken + held.distance.transform([=](double distance) { return whole * std::exp(-distance); }).value_or(0.0)) / (spoken + whole));
+                return held;
+            },
+            matches.results,
+            looks)
+        | std::ranges::to<std::vector>();
     return std::make_unique<material_matches>(matches.index, ordered(std::move(results), least), matches.terms);
 }
 
