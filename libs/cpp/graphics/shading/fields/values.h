@@ -176,8 +176,8 @@ template <typename Read>
     const float3 heading = safe_normalize(way);
     const Dual_vector<3, 2> offset = place_duals(read.placed(at, basis)) - float3(start);
     const auto turned = [&] {
-        const float2 along = reach > 0.0F ? heading.xy : float2(1.0F, 0.0F);
-        const Dual<2> found = turn(offset[0] * along.x + offset[1] * along.y, offset[1] * along.x - offset[0] * along.y);
+        const float2 axis = reach > 0.0F ? heading.xy : float2(1.0F, 0.0F);
+        const Dual<2> found = turn(offset[0] * axis.x + offset[1] * axis.y, offset[1] * axis.x - offset[0] * axis.y);
         return found.value < 0.0F ? found + 1.0F : found;
     };
     const auto laid = [&]() -> Measured {
