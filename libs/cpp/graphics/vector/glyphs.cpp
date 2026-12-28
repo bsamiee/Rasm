@@ -19,6 +19,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/paths.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/vectors.h"
 #include "outlines.h"
 #include "paths.h"
@@ -40,7 +41,7 @@ struct Glyph_set {
         const auto drawn = contours
                            | std::views::transform([&](const vector_contour& contour) { return closed_pieces(stated.subspan(contour.first_curve, contour.curve_count), flatness); })
                            | std::ranges::to<std::vector>();
-        const auto wedge = [](simd_double2 a, simd_double2 b) static { return a.x * b.y - a.y * b.x; };
+        const auto wedge = [](simd_double2 one, simd_double2 other) static { return one.x * other.y - one.y * other.x; };
         const auto area = std::ranges::fold_left(drawn | std::views::join, 0.0, [&](double sum, const Quadratic& piece) {
             return sum + 2 * wedge(piece.start, piece.control) + 2 * wedge(piece.control, piece.end) + wedge(piece.start, piece.end);
         });
