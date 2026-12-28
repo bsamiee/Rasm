@@ -54,7 +54,7 @@ static_assert(__builtin_offsetof(metal_surface_properties, coat) == 176U && __bu
 static_assert(__builtin_offsetof(metal_surface_properties, haze_anisotropy) == 88U && __builtin_offsetof(metal_surface_properties, fluorescence_band) == 304U
               && __builtin_offsetof(metal_surface_properties, metamerism) == 320U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET metal_surface_properties metal_surface_properties_dielectric = {
     .base = {1.0F, 1.0F, 1.0F, 1.0F},
