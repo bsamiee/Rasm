@@ -370,7 +370,7 @@ internal static class Statistics {
             Measurement.Percentiles percentiles => Answered(percentiles, Counted(texels.Span[0, 0], percentiles.Shares)
                 .Map(_ => toSeq(texels.Span.GetRowSpan(0).ToArray()).Map(static level => level.X).Strict())),
             Measurement.Tones tones => Answered(tones, new ReadOnlyMemory2D<Option<LevelRange>>(
-                [.. texels.Span.ToArray().Cast<Vector4>().Select(static cell => cell.W > 0f ? Some(new LevelRange(cell.X, cell.Y)) : None)], texels.Height, texels.Width)),
+                [.. MemoryMarshal.ToEnumerable(Contiguous(texels)).Select(static cell => cell.W > 0f ? Some(new LevelRange(cell.X, cell.Y)) : None)], texels.Height, texels.Width)),
             Measurement.Clipping clipping => Answered(clipping, new ClippedPixels(
                 Cell(texels, 0, imaging_measured_column.mean), Cell(texels, 1, imaging_measured_column.mean), Cell(texels, 2, imaging_measured_column.mean)) {
                 Count = (int)Cell(texels, 0, imaging_measured_column.amount).Y,
@@ -385,7 +385,7 @@ internal static class Statistics {
                 })).Map(static found => found.Joined())),
             Measurement.Lighting lighting => Answered(lighting, Answer(Lit(texels, lighting, measured.Working), measured.Working)),
             Measurement.Noise noise => Answered(noise, Profiled(texels.Span.GetRowSpan(0), noise)),
-            Measurement.Patches patches => Answered(patches, toSeq(texels.Span.ToArray().Cast<Vector4>())
+            Measurement.Patches patches => Answered(patches, toSeq(MemoryMarshal.ToEnumerable(Contiguous(texels)))
                 .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
                 .Traverse(identity).As()
                 .Bind(colors => ChartSamples.Validated(patches.Placement.Chart, measured.Working, colors))),
@@ -420,20 +420,29 @@ internal static class Statistics {
 
     private static Vector4 Cell(ReadOnlyMemory2D<Vector4> texels, int row, imaging_measured_column column) => texels.Span[row, (int)column];
 
-    private static Fin<Seq<ReadOnlyMemory2D<float>>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) {
-        float[] samples = GC.AllocateUninitializedArray<float>(checked(planes * texels.Height * texels.Width));
-        return texels.TryGetMemory(out ReadOnlyMemory<Vector4> flat)
-            ? toSeq(Range(0, planes)).Map(plane => {
-                MemoryMarshal.Cast<Vector4, float>(flat.Span).AsSpan2D(flat.Length, 4).GetColumn(plane).CopyTo(samples.AsSpan(plane * flat.Length, flat.Length));
-                return new ReadOnlyMemory2D<float>(samples, plane * flat.Length, texels.Height, texels.Width, 0);
-            }).Strict()
-            : Fault.Of(ImagingReason.Unsupported, (texels.Height, texels.Width));
+    private static ReadOnlyMemory<Vector4> Contiguous(ReadOnlyMemory2D<Vector4> texels) {
+        return texels.TryGetMemory(out ReadOnlyMemory<Vector4> flat) ? flat : Packed(texels);
+
+        static ReadOnlyMemory<Vector4> Packed(ReadOnlyMemory2D<Vector4> rows) {
+            Vector4[] packed = GC.AllocateUninitializedArray<Vector4>(checked((int)rows.Length));
+            rows.Span.CopyTo(packed.AsSpan());
+            return packed;
+        }
+    }
+
+    private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) {
+        ReadOnlyMemory<Vector4> flat = Contiguous(texels);
+        float[] samples = GC.AllocateUninitializedArray<float>(checked(planes * flat.Length));
+        return toSeq(Range(0, planes)).Map(plane => {
+            MemoryMarshal.Cast<Vector4, float>(flat.Span).AsSpan2D(flat.Length, 4).GetColumn(plane).CopyTo(samples.AsSpan(plane * flat.Length, flat.Length));
+            return new ReadOnlyMemory2D<float>(samples, plane * flat.Length, texels.Height, texels.Width, 0);
+        }).Strict();
     }
 
     private static unsafe imaging_light Lit(ReadOnlyMemory2D<Vector4> texels, Measurement.Lighting lighting, Gamut working) {
         using PinnedMemory pins = new();
         Seq<nint> tables = Tables(lighting).Map(table =>
-            (nint)pins.Of<Vector4>(texels.Slice(table.Area.Y, table.Area.X, table.Area.Height, table.Area.Width).Span.ToArray().Cast<Vector4>().ToArray())).Strict();
+            (nint)pins.Of(Contiguous(texels.Slice(table.Area.Y, table.Area.X, table.Area.Height, table.Area.Width)))).Strict();
         imaging_lighting asked = Parameters(lighting, working);
         imaging_light light = default;
         NativeMethods.imaging_light_read(&asked, (float*)tables[0], (float*)tables.Skip(1).Head.IfNone(0), &light);

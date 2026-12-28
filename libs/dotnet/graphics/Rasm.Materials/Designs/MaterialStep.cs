@@ -38,7 +38,7 @@ public sealed unsafe class MaterialStep {
 
     public Option<string> Preset => Entry("").Bind(static entry => entry.Base).Bind(Stage.Preset).Map(static preset => preset.Title);
 
-    public Option<string> Chain => Place.Split('.') is ["chains", var chain, ..] ? Some(chain) : None;
+    public Option<string> Chain => Place.StartsWith("chains.", StringComparison.Ordinal) && Place.Split('.', 3) is [_, var chain, ..] ? Some(chain) : None;
 
     public string Key => Name.IfNone(Place);
 

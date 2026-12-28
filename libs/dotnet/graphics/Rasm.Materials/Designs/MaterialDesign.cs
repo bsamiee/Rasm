@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO.Hashing;
@@ -58,6 +59,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         private readonly NativeResource _resource;
         private readonly Lazy<(string Text, int Hash)> _text;
         private readonly Lazy<Option<JsonNode>> _document;
+        private readonly Lazy<FrozenDictionary<string, MaterialStep>> _index;
 
         internal MaterialLibrary Library { get; }
         internal material_design* Native { get; }
@@ -81,6 +83,11 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             Graph = library.Table->design_graph_read(Native);
             Fields = Laid(Graph->fields, (int)Graph->field_count);
             Steps = Laid(Graph->nodes, (int)Graph->count);
+            _index = new(() => {
+                Seq<MaterialStep> all = Steps + Fields;
+                return (all.Choose(static step => step.Name.Map(name => (Key: name, Step: step))) + all.Map(static step => (Key: step.Place, Step: step)))
+                    .DistinctBy(static row => row.Key, StringComparer.Ordinal).ToFrozenDictionary(static row => row.Key, static row => row.Step, StringComparer.Ordinal);
+            });
             Images = toSeq(new ReadOnlySpan<material_image>(Graph->images, (int)Graph->image_count).ToArray())
                 .Map(static image => new MaterialImage(MaterialLibrary.Text(image.place), MaterialLibrary.Text(image.path), image.color is not 0u) {
                     Page = (int)image.page, Layer = MaterialLibrary.Text(image.layer) is { Length: > 0 } layer ? Some(layer) : None,
@@ -92,6 +99,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         internal T Retained<T>(Func<T> use) => _resource.Retained(_ => use());
 
         public void Dispose() => _resource.Dispose();
+
+        internal Option<MaterialStep> Step(string key) => Optional(_index.Value.GetValueOrDefault(key));
 
         internal Option<JsonNode> Stated(string place)
             => toSeq(place.Split(['.', '[', ']'], StringSplitOptions.RemoveEmptyEntries)).Fold(_document.Value, static (found, key) => found.Bind(node => node switch {
@@ -209,8 +218,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     // --- [READING]
 
-    public Option<MaterialStep> Step(string key)
-        => (Steps + Fields).Find(step => step.Name == Some(key)) || (Steps + Fields).Find(step => string.Equals(step.Place, key, StringComparison.Ordinal));
+    public Option<MaterialStep> Step(string key) => Bound.ToOption().Bind(held => held.Step(key));
 
     public MaterialControl<TStage> Control<TStage>(string step) where TStage : unmanaged => new(Listing, step, "", Step(step).Match(Some: static held => held.Entry("").Bind(static entry => entry.Name), None: () => Some(step)));
 

@@ -111,7 +111,7 @@ public static class MaterialEditor {
     private sealed record Rows(MaterialDesign Design, Seq<MeasuredProperty> Measures) {
         internal Seq<Row<MaterialDesign>> Staged
             => Shared.Cons(Seq((StageList.Formed, "Formed"), (StageList.Weathered, "Weathered")).Map<Row<MaterialDesign>>(list => Listed(list.Item1, list.Item2))
-                + Design.Steps.Choose(static step => step.Place.StartsWith("chains.", StringComparison.Ordinal) ? Some(step.Place.Split('.')[1]) : None).Distinct()
+                + Design.Steps.Choose(static step => step.Chain).Distinct()
                     .Map<Row<MaterialDesign>>(chain => new Group<MaterialDesign>(Laid($"chains.{chain}.stages")) { Name = chain, Key = new Key.Named(chain) }));
 
         internal Seq<Row<MaterialDesign>> Grouped {
