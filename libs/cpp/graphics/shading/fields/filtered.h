@@ -420,6 +420,9 @@ struct Sampled_section {
     auto operator()(const Dual<2> x) const -> Dual<2> { return placed(0.0F, 1.0F).averaged(*this, x); }
 };
 
+template <typename Shape>
+Sampled_section(Shape) -> Sampled_section<Shape>;
+
 template <typename Section>
 struct Repeated {
     Section section;

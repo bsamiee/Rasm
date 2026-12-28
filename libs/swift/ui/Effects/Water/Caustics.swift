@@ -6,12 +6,6 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum WaterFunction: String, EffectFunction {
-    case caustics
-
-    var usage: Shader.UsageType { .layerEffect }
-}
-
 @MemberwiseInit(.public) public struct Caustics: DrawnEffect {
     public var scale: CGFloat = 6
     public var amplitude: CGFloat = 6
@@ -45,19 +39,18 @@ internal enum WaterFunction: String, EffectFunction {
         let reach = distance * share / simd_max(wave, SIMD4(repeating: .leastNormalMagnitude))
         let rate = rates * Double(speed)
         let offset = Double(seed &* 0x9E37_79B9) * 0x1p-32
-        let turns = SIMD4(frame.context.phase(rate.x), frame.context.phase(rate.y), frame.context.phase(rate.z), frame.context.phase(rate.w)) / .pi
+        let turned = { (radians: Double) in Float(2 * frame.context.cycle(radians / (2 * .pi))) }
+        let turns = SIMD4(turned(rate.x), turned(rate.y), turned(rate.z), turned(rate.w))
         let slope = Float.pi * simd_dot(wave * wave, reach)
         let contrast = Float(max(causticGain, 0))
         let focus = slope > 0 ? min(contrast / (1 + contrast) / slope, 1 + contrast) : 0
         let record = effect_caustics(
             across: across, down: down, phase: turns + Float(offset) * SIMD4(1, 1.37, 2.83, 5.51), distance: reach, focusing: focus, turbulence: max(0, turbulence),
             dispersion: dispersion.isFinite ? dispersion : 0, seed: seed)
-        return EffectDraw(WaterFunction.caustics, record, colors: [frame.context.resolveRGBA(tint ?? .white)], reach: .square(distance))
+        return EffectDraw(record, colors: [frame.context.resolveRGBA(tint ?? .white)], reach: .square(distance))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == Caustics { public static var waterCaustics: Self { Self() } }
-
-extension EffectContext { fileprivate func phase(_ radiansPerSecond: Double) -> Float { Float((time * radiansPerSecond).truncatingRemainder(dividingBy: 2 * .pi)) } }

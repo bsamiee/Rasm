@@ -93,6 +93,58 @@ import simd
         #expect(image[32, 32] == SIMD4(0, 1, 0, 1))
         #expect(simd_distance(SIMD4<Float>(image[12, 32]), .one) < 0.01)
     }
+
+    // --- [LOOKS]
+
+    @Test func eachCornerKeepsItsOwnRadius() async throws {
+        let region = SurfaceRegion(CGRect(x: 0, y: 0, width: 64, height: 64), radii: .init(bottomLeading: 28))
+        let image = try await RegionSheet(groups: [RegionGroup(region, style: RegionStyle(styles: [.fill(.red)]))]).drawn()
+        #expect(image[2, 61].w == 0)
+        #expect([image[61, 61], image[2, 2], image[61, 2]].allSatisfy { pixel in pixel.w > 0.99 })
+    }
+
+    @Test(arguments: [(CGFloat(0), false), (12, true)]) func onlyRegionsThatRunTogetherFillTheirGap(flow: CGFloat, isFilled: Bool) async throws {
+        let regions = [16, 34].map { x in SurfaceRegion(CGRect(x: x, y: 24, width: 14, height: 16), radius: 2) }
+        let image = try await RegionSheet(groups: [RegionGroup(regions, flow: flow, style: RegionStyle(styles: [.fill(.red)]))]).drawn()
+        #expect((image[32, 32].w > 0) == isFilled)
+        #expect(image[22, 32].w > 0.99 && image[42, 32].w > 0.99)
+    }
+
+    @Test(arguments: [(Angle.zero, SIMD2(60, 32), SIMD2(3, 32)), (.degrees(90), SIMD2(32, 60), SIMD2(32, 3)), (.degrees(225), SIMD2(3, 3), SIMD2(60, 60))]) func aWashGrowsTowardItsSide(
+        angle: Angle, near: SIMD2<Int>, far: SIMD2<Int>
+    ) async throws {
+        let whole = SurfaceRegion(CGRect(x: 0, y: 0, width: 64, height: 64))
+        let image = try await RegionSheet(groups: [RegionGroup(whole, style: RegionStyle(styles: [.stroke(.wash(toward: angle), color: .white)]))]).drawn()
+        #expect(image[near.x, near.y].w > 0.98)
+        #expect(image[far.x, far.y].w < 0.02)
+        #expect(abs(image[32, 32].w - 0.5) < 0.05)
+    }
+
+    @Test func wavesRepeatAcrossTheirRegion() async throws {
+        let whole = SurfaceRegion(CGRect(x: 0, y: 0, width: 64, height: 64))
+        let image = try await RegionSheet(groups: [RegionGroup(whole, style: RegionStyle(styles: [.stroke(.waves(4, toward: .zero), color: .white)]))]).drawn()
+        let row = (0..<64).map { x in Float(image[x, 32].w) }
+        #expect((0..<48).allSatisfy { x in abs(row[x] - row[x + 16]) < 0.01 })
+        #expect((row.max() ?? 0) - (row.min() ?? 1) > 0.9)
+    }
+
+    @Test func anEdgeLitFromOneSideIsBrightestThere() async throws {
+        let line = RegionLine.lit(from: .zero, shade: 0.25, thickness: 4, side: -1)
+        let image = try await RegionSheet(groups: [RegionGroup(Self.window, style: RegionStyle(styles: [.stroke(line, color: .white)]))]).drawn()
+        #expect(image[50, 32].w > 0.98)
+        #expect(abs(image[13, 32].w - 0.25) < 0.02)
+    }
+
+    @Test func withoutTransparencyAFilledRegionCoversWhatLiesUnderItAndLosesItsGlass() async throws {
+        let source = try GPU.current.device.texture(.rgba16, 64, 64) { _, _ in SIMD4<Float16>(0, 1, 0, 1) }
+        let groups = [RegionStyle(styles: [.fill(.red, opacity: 0.5)]), RegionStyle(surface: LayerSurface())].map { style in RegionGroup(Self.window, style: style) }
+        let solid = RegionSheet(groups: groups).withoutTransparency
+        #expect(solid.groups.map { group in group.style.surface == nil } == [true, true])
+        let image = try await solid.drawn(over: source)
+        let bare = try await solid.drawn()
+        #expect(bare[32, 32].w > 0.99)
+        #expect(simd_distance(SIMD4<Float>(image[32, 32]), SIMD4<Float>(bare[32, 32])) < 0.01)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -36,19 +36,21 @@ def word: reduce bytes as $byte (0; (. * 31 + $byte) % 4294967296) | if . == 0 t
 
 # --- [LOOKS]
 
-def formed($book; $record; $place; $node): . as $held | $book.fields[$record] as $members | $book.constants[$record] as $constants | $book.documents[$record] as $looks
-    | def stated: ["base", "source", "name", "synonyms", "title", "family", "appearance"];
+def formed($book; $record; $place; $node): . as $held | $book.fields[$record] as $members
+    | ($book | if ($node | type) == "object" and $node.fields != null and $members.fields == null then .shared += $node.fields else . end) as $book | $book.constants[$record] as $constants | $book.documents[$record] as $looks
+    | def stated: (if $members.fields == null then ["fields"] else [] end) + ["base", "source", "name", "synonyms", "title", "family", "appearance"];
       def list($member; $at; $value; $before): $value | to_entries
           | map(.key as $index | (.value | if type == "string" then {base: .} else . end) as $entry
               | first($before[] | select(.name != null and .name == $entry.name?)) // null | formed($book; $member.part; "\($at).\($entry.name? // $index)"; $entry));
       def drawn($member): $book.fields[$member.part] | to_entries | if length == 1 and .[0].value.names != null and .[0].value.names != "word" then .[0].key else null end;
       def entries($member; $at; $stated): (. // []) as $before
           | ($stated | if type == "array" and drawn($member) != null and all(.[]; type == "string") then map(explode[] | {(drawn($member)): ([.] | implode)}) else . end) as $value
-          | if $member.count != null and ($value | length) > $member.count then refused($at; "has \($value | length) entries, \($member.count) fit")
+          | if $member.pointer and $member.count == 1 and ($value | type) != "array" then [$before[0] | formed($book; $member.part; $at; $value)]
+            elif $member.count != null and ($value | length) > $member.count then refused($at; "has \($value | length) entries, \($member.count) fit")
             elif $value | type == "array" then list($member; $at; $value; $before)
             elif $value | type != "object" then refused($at; "is \($value | tojson), no list of \($member.part)")
             else changed($value; 1; $at; . as $entry | .held | formed($book; $member.part; $entry.at; $entry.value)) end;
-      def followed($member; $at; $value): (objects | .follows // .response) // {} | . as $before | ($value | keys_unsorted - ["field", "knots", "blend", "measure", "lane", "reach", "value", "follows", "extent"]) as $strange
+      def followed($member; $at; $value): ($value | if .field | type == "string" and $book.shared[.]? != null then .field = $book.shared[.field] else . end) as $value | (objects | .follows // .response) // {} | . as $before | ($value | keys_unsorted - ["field", "knots", "blend", "measure", "lane", "reach", "value", "follows", "extent"]) as $strange
           | if $strange != [] then refused($at; "holds \($strange | join(", ")), no part of a control that follows") else . end
           | $before + ($value | del(.field) | if .knots then .knots |= answers($member; $at) else . end)
           | if $value | has("field") | not then . elif $value.field == null then del(.field)

@@ -21,7 +21,7 @@
 #include "rhino/boundary.hpp"
 #include "rhino/errors.h"
 #include "rhino/pixels.h"
-#include "rhino/render/windows.h"
+#include "rhino/render/sessions.h"
 #include "rhino_host/runtime.hpp"
 
 namespace bench {

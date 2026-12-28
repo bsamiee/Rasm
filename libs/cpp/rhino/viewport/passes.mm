@@ -23,8 +23,6 @@
 #include "frames.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "rhino/arguments.hpp"
-#include "rhino/boundary.hpp"
-#include "rhino/errors.h"
 #include "rhino/errors.hpp"
 
 namespace rhino::viewport {
@@ -144,24 +142,20 @@ auto Pass_pipelines::bind(const Pass& pass, const Stage& stage, Depth_test depth
 // --- [PASSES]
 
 auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(const Pass&)>& draw) -> std::expected<void, values::Rhino_error> {
-    std::reference_wrapper work{draw};
-    const auto encode = [](void* context, const rhino_frame* frame, const rhino_frame_pass* pass) static -> rhino_status {
-        const auto& drawn = static_cast<const decltype(work)*>(context)->get();
-        return values::contain(rhino_status_failed, [&] {
-            const Pass borrowed{
-                .encoder = (__bridge id<MTLRenderCommandEncoder>)frame->render_encoder,
-                .format =
-                    {.samples = frame->raster_sample_count,
-                        .colors = {static_cast<MTLPixelFormat>(frame->color_pixel_formats[0]), static_cast<MTLPixelFormat>(frame->color_pixel_formats[1])},
-                        .depth = static_cast<MTLPixelFormat>(frame->depth_pixel_format),
-                        .stencil = static_cast<MTLPixelFormat>(frame->stencil_pixel_format)},
-                .frame = *frame,
-                .metadata = *pass
-            };
-            return pass->attachments != rhino_frame_attachment_source_unavailable ? values::status_of(drawn(borrowed)) : rhino_status_unsupported;
+    rhino_frame frame{};
+    rhino_frame_pass pass{};
+    return values::outcome_of(rhino_frame_read(&pipeline, ON_ZERO_TOLERANCE, true, &frame, &pass, {})).and_then([&] {
+        return draw(Pass{
+            .encoder = (__bridge id<MTLRenderCommandEncoder>)frame.render_encoder,
+            .format =
+                {.samples = frame.raster_sample_count,
+                    .colors = {static_cast<MTLPixelFormat>(frame.color_pixel_formats[0]), static_cast<MTLPixelFormat>(frame.color_pixel_formats[1])},
+                    .depth = static_cast<MTLPixelFormat>(frame.depth_pixel_format),
+                    .stencil = static_cast<MTLPixelFormat>(frame.stencil_pixel_format)},
+            .frame = frame,
+            .metadata = pass
         });
-    };
-    return values::outcome_of(rhino_frame_draw(&pipeline, ON_ZERO_TOLERANCE, {.on = encode, .context = &work}));
+    });
 }
 
 // --- [RESOURCES]

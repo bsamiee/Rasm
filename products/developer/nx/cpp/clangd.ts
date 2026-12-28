@@ -4,21 +4,21 @@ import { basename, delimiter, dirname, extname, join, posix, resolve, sep } from
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
+import { CompilerCache } from '@rasm/compilation/compiler-cache';
+import { Includes } from '@rasm/compilation/includes';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { inheritProcess } from '@rasm/process/inheritance';
 import { runProcess } from '@rasm/process/run';
 import { Array, type Cause, Clock, Duration, Effect, FileSystem, Match, MutableRef, Option, Pool, Predicate, Pull, Queue, Schema, ScopedCache, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess } from 'effect/process';
-import { ContentStore } from '#/content-store';
-import { Includes } from '#/includes';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LEVELS = ['error', 'warning', 'notice', 'hint'] as const;
 const HEADER_END = Buffer.from('\r\n\r\n');
 const CONTENT_LENGTH = /^content-length:\s*(?<length>\d+)/imv;
-const DRIVER = [import.meta.url, import.meta.resolve('#/includes')].map((url) => hashFile(fileURLToPath(url)));
+const DRIVER = [import.meta.url, import.meta.resolve('@rasm/compilation/includes')].map((url) => hashFile(fileURLToPath(url)));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,7 +69,7 @@ const frames = (held: Buffer, piece: Uint8Array) => {
 
 const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
     const fs = yield* FileSystem.FileSystem;
-    const { seat, remember } = yield* ContentStore(root);
+    const { capacity, permit, remember } = yield* CompilerCache(root);
     const { stdout } = yield* runProcess(['clangd', '--version'], { cwd: root });
     const { stdout: listed } = yield* runProcess(['git', 'ls-files', '-coz', '--exclude-standard', '--', ...Includes.extensions.map((extension) => `*.${extension}`)], { cwd: root });
     const { roots, located } = new Includes({ root });
@@ -127,7 +127,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             );
         });
     });
-    const workers = yield* Pool.makeWithTTL({ acquire: ScopedCache.make({ capacity: 1, lookup: openWorker }), min: 0, max: ContentStore.places, timeToLive: Duration.infinity });
+    const workers = yield* Pool.makeWithTTL({ acquire: ScopedCache.make({ capacity: 1, lookup: openWorker }), min: 0, max: capacity, timeToLive: Duration.infinity });
     const diagnosed = Effect.fnUntraced(function* (file: string, config?: string) {
         const directory = UndefinedOr.map(config, (path) => dirname(resolve(root, path)));
         const { params } = yield* Pool.use(workers, (worker) =>
@@ -148,6 +148,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
     });
 
     return {
+        capacity,
         files: Array.dedupe([...listed.split('\0'), ...shaders]).filter((file) => file !== '' && NxWorkspace.isContained(file) && existsSync(join(root, file))),
         diagnose: Effect.fnUntraced(function* (file: string) {
             const configs = NxWorkspace.ancestors(file)
@@ -172,10 +173,10 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             });
             const read = diagnosed(file, config);
             const report = yield* Option.match(invocation, {
-                onNone: () => Effect.map(seat(read), (text) => ({ text, reused: false })),
+                onNone: () => Effect.map(permit(read), (text) => ({ text, reused: false })),
                 onSome: ({ directory, flags }) =>
                     remember(hashObject([identity, file, configs, located(directory), flags.map(normalized)]), () =>
-                        seat(
+                        permit(
                             Effect.gen(function* () {
                                 const started = yield* Clock.currentTimeMillis;
                                 const text = yield* read;

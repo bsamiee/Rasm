@@ -569,7 +569,7 @@ auto set_linetype_taper(ON_Linetype& target, std::span<const rhino_point2d> poin
         return {};
     };
     const auto apply = [&target, points] {
-        return values::simple_array_of(points, [](const rhino_point2d& point) static { return ON_2dPoint{point.x, point.y}; }).and_then([&target](const ON_SimpleArray<ON_2dPoint>& taper) {
+        return values::simple_array_of(points, [](const rhino_point2d& point) static { return std::bit_cast<ON_2dPoint>(point); }).and_then([&target](const ON_SimpleArray<ON_2dPoint>& taper) {
             return values::require(std::ranges::all_of(taper, &ON_2dPoint::IsValid), values::Rhino_error::invalid).and_then([&] {
                 return values::require(target.SetTaper(taper), values::Rhino_error::declined);
             });
@@ -599,14 +599,11 @@ auto read_linetype_shapes(const ON_Linetype& target, const rhino_rows& receiver)
 
 }
 
-extern "C" rhino_status rhino_linetype_taper_set(void* linetype, const rhino_point2d* _Nullable points, size_t count) noexcept {
-    return values::boundary(
-        [linetype, points, count] { return values::build_from(set_linetype_taper, as_mutable<ON_Linetype>(static_cast<ON_Object*>(linetype)), values::elements_of(points, count)); });
+extern "C" rhino_status rhino_linetype_taper_set(ON_Linetype* linetype, const rhino_point2d* _Nullable points, size_t count) noexcept {
+    return values::boundary([points, count](ON_Linetype& target) { return values::elements_of(points, count).and_then(std::bind_front(set_linetype_taper, std::ref(target))); }, borrowed(linetype));
 }
 
-extern "C" rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes) noexcept {
-    return values::boundary(
-        [linetype](const rhino_rows& receiver) { return values::as<ON_Linetype>(linetype).and_then([&receiver](const ON_Linetype& target) { return read_linetype_shapes(target, receiver); }); },
-        values::receiver_of(shapes));
+extern "C" rhino_status rhino_linetype_shapes_read(const ON_Linetype* linetype, rhino_rows shapes) noexcept {
+    return values::boundary(read_linetype_shapes, borrowed(linetype), values::receiver_of(shapes));
 }
 }

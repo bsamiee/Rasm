@@ -1,36 +1,91 @@
 #pragma once
 
 #include "emulsions.h"
+#include "frame.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "stocks.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
-#include "stocks.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Film_grain {
-    Film_frame frame;
-    packed_float3 amount MEANING("Grain of the fast, medium and slow crystals against a diffuse densitometer, about 1.3 for dyes and 1.6 for silver in a scan from a collimated lamp. Fast crystals "
-                                 "take the faintest light, so they carry the shadows of a negative");
+typedef struct SUBJECT(pattern) Film_crystals {
+    Film_granularity developed MEANING("Crystals as their development leaves them, the shares of a layer adding up to 1");
+    packed_float4 ceiling PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Most image each layer forms");
+    uint32_t unexposed PARAMETER(parameter_unit_one, 0, 1, "1 where the crystals no light reached take the dye, as in a slide");
+
+#ifdef __METAL_VERSION__
+    auto mass(int speed) const -> float4;
+    auto share(int speed) const -> float4;
+    auto cloud(int speed) const -> float4;
+    auto formed(float4 image) const -> metal::float3x4;
+    auto clear(float4 image) const -> float4;
+    auto size_variance() const -> float;
+#endif
+} Film_crystals;
+
+typedef struct SUBJECT(pattern) Film_grain {
+    Film_frame frame SUPPLIED("Film the picture lies on, and where it lies there");
+    packed_float3 amount PARAMETER(parameter_unit_one,
+        0.0F,
+        100.0F,
+        "Grain of the fast, medium and slow crystals against a diffuse densitometer, about 1.3 for dyes and 1.6 for silver in a scan from a collimated lamp. Fast crystals take the faintest light, "
+        "so they carry the shadows of a negative") USUAL(0.0F, 3.0F);
+    Film_crystals crystals MEANING("Crystals of the stage the picture is made on, which film_crystals gives");
 } Film_grain;
 
 typedef struct SUBJECT(pattern) Picture_grain {
     metal_table_texture scan MEANING("Normal scores of a scanned grain as large as the picture, none to draw crystals");
     Film_grain grain;
-    Film_granularity crystals MEANING("Crystals of the stock the picture is made of");
-    packed_float4 ceiling PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Most image each layer of that stock forms, which film_ceilings gives");
-    film_image_code image MEANING("Crystals of that stock that take the dye, the exposed ones in a negative");
     float chroma PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 gives the three layers one grain, 1 each its own");
 } Picture_grain;
 
-static_assert(sizeof(Film_grain) == 56U && alignof(Film_grain) == 4U);
+static_assert(sizeof(Film_crystals) == 140U && alignof(Film_crystals) == 4U);
+static_assert(sizeof(Film_grain) == 196U && alignof(Film_grain) == 4U);
 static_assert(sizeof(Picture_grain) == 208U && alignof(Picture_grain) == 8U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline float film_gain(const Film_stage stage, const Film_layer layer) {
+    const float vigor = film_vigor(layer.completion, film_dose(stage.stock.developer, stage.development));
+    return film_image(stage.stock.image, stage.development) == film_image_code_unexposed ? 1.0F : vigor;
+}
+
+static inline Film_layer_crystals film_layer_crystals(const Film_layer_crystals published, const float gain, const float area) {
+    const float whole = published.speeds[0].share + published.speeds[1].share + published.speeds[2].share;
+    const float part = whole > 0.0F ? 1.0F / whole : 0.0F;
+    const Film_population fast = {.mass = area * gain * published.speeds[0].mass, .share = part * published.speeds[0].share};
+    const Film_population medium = {.mass = area * gain * published.speeds[1].mass, .share = part * published.speeds[1].share};
+    const Film_population slow = {.mass = area * gain * published.speeds[2].mass, .share = part * published.speeds[2].share};
+    const Film_layer_crystals developed = {.speeds = {fast, medium, slow}, .fog = area * gain * gain * published.fog};
+    return developed;
+}
+
+MEANING("Crystals of a stage as its development leaves them, at their size on that gauge") static inline Film_crystals film_crystals(const Film_stage stage) {
+    const Film_stock stock = stage.stock;
+    const float area = stage.crystal_size * stage.crystal_size;
+    const packed_float4 gain = {film_gain(stage, stock.layers[0]), film_gain(stage, stock.layers[1]), film_gain(stage, stock.layers[2]), film_gain(stage, stock.layers[3])};
+    const Film_layer_crystals first = film_layer_crystals(stock.grain.layers[0], gain.x, area);
+    const Film_layer_crystals second = film_layer_crystals(stock.grain.layers[1], gain.y, area);
+    const Film_layer_crystals third = film_layer_crystals(stock.grain.layers[2], gain.z, area);
+    const Film_layer_crystals fourth = film_layer_crystals(stock.grain.layers[3], gain.w, area);
+    const Film_granularity developed = {.layers = {first, second, third, fourth}, .size_spread = stock.grain.size_spread, .cloud_density = stock.grain.cloud_density};
+    const packed_float4 ceiling = {
+        gain.x * film_ceiling(stock.layers[0].curve), gain.y * film_ceiling(stock.layers[1].curve), gain.z * film_ceiling(stock.layers[2].curve), gain.w * film_ceiling(stock.layers[3].curve)
+    };
+    const uint32_t unexposed = film_image(stock.image, stage.development) == film_image_code_unexposed ? 1U : 0U;
+    const Film_crystals crystals = {.developed = developed, .ceiling = ceiling, .unexposed = unexposed};
+    return crystals;
+}
+
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Film_noise {
     float pitch;
@@ -141,10 +196,47 @@ struct Crystal_lattice {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto sample_grain_density(const Film_crystals film, const float4 image, const float2 corner, const Film_grain grain) -> metal::float3x4 {
+// --- [CRYSTALS]
+
+[[gnu::always_inline]] inline auto Film_crystals::mass(const int speed) const -> float4 {
+    return lanes_of<film_layer_limit, float>([&](const int layer) { return developed.layers[layer].speeds[speed].mass; });
+}
+
+[[gnu::always_inline]] inline auto Film_crystals::share(const int speed) const -> float4 {
+    return lanes_of<film_layer_limit, float>([&](const int layer) { return developed.layers[layer].speeds[speed].share; });
+}
+
+[[gnu::always_inline]] inline auto Film_crystals::cloud(const int speed) const -> float4 {
+    return lanes_of<film_layer_limit, float>([&](const int layer) { return film_cloud_radius(developed.layers[layer].speeds[speed].mass, developed.cloud_density); });
+}
+
+[[gnu::always_inline]] inline auto Film_crystals::formed(const float4 image) const -> metal::float3x4 {
+    const float4 filled = metal::saturate(safe_div(image, float4(ceiling)));
+    const float4 exposed = unexposed != 0U ? 1.0F - filled : filled;
+    const float4 waiting = 1.0F - metal::saturate(safe_div(exposed, 2.0F * share(0), float4(1.0F)));
+    const float4 late = metal::saturate(safe_div(exposed - 1.0F + 2.0F * share(2), 2.0F * share(2)));
+    const float4 fast = 1.0F - waiting * waiting;
+    const float4 slow = late * late;
+    const float4 medium = metal::saturate(safe_div(exposed - share(0) * fast - share(2) * slow, share(1)));
+    const auto taken = [&](const float4 grains) { return unexposed != 0U ? 1.0F - grains : grains; };
+    return {taken(fast), taken(medium), taken(slow)};
+}
+
+[[gnu::always_inline]] inline auto Film_crystals::clear(const float4 image) const -> float4 {
+    const float4 fog = lanes_of<film_layer_limit, float>([&](const int layer) { return developed.layers[layer].fog; });
+    return fog * (1.0F - metal::saturate(safe_div(image, float4(ceiling))));
+}
+
+[[gnu::always_inline]] inline auto Film_crystals::size_variance() const -> float { return metal::exp(developed.size_spread * developed.size_spread) - 1.0F; }
+
+// --- [GRAIN]
+
+[[gnu::always_inline]] static inline auto sample_grain_density(const Film_grain grain, const float4 image, const float2 corner) -> metal::float3x4 {
     constexpr float least_population = 1.0F;
     constexpr float dense_population = 4.0F;
     const Film_frame frame = grain.frame;
+    const Film_crystals film = grain.crystals;
+    const float4 ceiling = film.ceiling;
     const float2 at = corner + float2(float(frame.origin.x), float(frame.origin.y));
     const uint2 cell = uint2(int2(metal::floor(at)));
     const uint field = branch(frame.draws(0U), uint(frame.index));
@@ -152,10 +244,10 @@ struct Crystal_lattice {
     const float area = pixel * pixel;
     const metal::float3x4 shares = film.formed(image);
     const float4 noise = Film_noise{pixel, field}(at);
-    const auto density = [&](const int speed) { return safe_div(film.share[speed] * film.ceiling, film.mass[speed]); };
+    const auto density = [&](const int speed) { return safe_div(film.share(speed) * ceiling, film.mass(speed)); };
     const auto counts = [&](const int speed) { return Crystal_count_distribution{density(speed) * area, shares[speed], film.size_variance()}; };
     const auto dense = [&](const int speed) { return metal::smoothstep(least_population, dense_population, density(speed) * area); };
-    const auto together = [&](const int speed) { return dense(speed) * counts(speed).spread() * film.mass[speed] / area; };
+    const auto together = [&](const int speed) { return dense(speed) * counts(speed).spread() * film.mass(speed) / area; };
     const float4 fog = metal::sqrt(film.clear(image) / area);
     const metal::float3x4 joined{together(0), together(1), together(2)};
     const float4 whole = metal::sqrt(joined[0] * joined[0] + joined[1] * joined[1] + joined[2] * joined[2] + fog * fog);
@@ -167,41 +259,42 @@ struct Crystal_lattice {
         const bool4 loose = drawn.population > 0.0F && part < 1.0F;
         const auto placed = [&](const int layer) {
             const uint stream = branch(field, uint(3 * layer + speed) + 1U);
-            const auto seen = [&] { return Crystal_lattice{metal::rsqrt(density(speed)[layer]), drawn.share[layer], film.size_spread}(at * pixel, (at + 1.0F) * pixel, stream); };
+            const auto seen = [&] { return Crystal_lattice{metal::rsqrt(density(speed)[layer]), drawn.share[layer], film.developed.size_spread}(at * pixel, (at + 1.0F) * pixel, stream); };
             return loose[layer] ? metal::sqrt(1.0F - part[layer] * part[layer]) * (seen() - mean[layer]) : 0.0F;
         };
         const float4 change = metal::any(loose) ? counted + lanes_of<film_layer_limit, float>(placed) : counted;
-        return change * film.mass[speed] / area;
+        return change * film.mass(speed) / area;
     };
     const float4 veil = safe_div(fog * fog, whole) * noise;
     return {grain.amount[0] * (fluctuation(0) + veil), grain.amount[1] * fluctuation(1), grain.amount[2] * fluctuation(2)};
 }
 
-[[gnu::always_inline]] static inline auto apply_picture_grain(
-    const float4 color, const float2 corner, const Film_crystals film, const Film_grain grain, const float chroma, const metal_table_texture scan = {}) -> float4 {
+[[gnu::always_inline]] static inline auto apply_picture_grain(const float4 color, const float2 corner, const Film_grain grain, const float chroma, const metal_table_texture scan = {}) -> float4 {
     const Film_frame frame = grain.frame;
+    const Film_crystals film = grain.crystals;
+    const float4 ceiling = film.ceiling;
     const float pixel = frame.pixel;
     const float3 held = frame.density(unpremultiply(color).rgb);
-    const float4 image = metal::min(float4(held, 0.0F), film.ceiling);
+    const float4 image = metal::min(float4(held, 0.0F), ceiling);
     const auto optical_attenuation = [&](const int speed) {
         const float4 cloud = film.cloud(speed) / pixel;
         return metal::rsqrt(1.0F + 4.0F * M_PI_F * cloud * cloud);
     };
     const auto simulated_grain = [&] {
-        const metal::float3x4 drawn = sample_grain_density(film, image, corner, grain);
+        const metal::float3x4 drawn = sample_grain_density(grain, image, corner);
         return (drawn[0] * optical_attenuation(0) + drawn[1] * optical_attenuation(1) + drawn[2] * optical_attenuation(2)).xyz;
     };
     const auto scanned_grain = [&] {
         const metal::float3x4 shares = film.formed(image);
         const auto variance = [&](const int speed) {
             const float4 passed = grain.amount[speed] * optical_attenuation(speed);
-            return passed * passed * film.mass[speed] * film.share[speed] * film.ceiling * shares[speed] * (1.0F - shares[speed] + film.size_variance());
+            return passed * passed * film.mass(speed) * film.share(speed) * ceiling * shares[speed] * (1.0F - shares[speed] + film.size_variance());
         };
         const float4 clear = grain.amount[0] * optical_attenuation(0);
         return metal::sqrt((variance(0) + variance(1) + variance(2) + clear * clear * film.clear(image)) / (pixel * pixel)).xyz * scan.read(uint2(metal::max(corner, 0.0F))).rgb;
     };
     const float3 change = metal::is_null_texture(scan) ? simulated_grain() : scanned_grain();
-    const bool3 used = film.ceiling.xyz > 0.0F;
+    const bool3 used = ceiling.xyz > 0.0F;
     const float3 shared = metal::dot(change, float3(used)) * metal::rsqrt(metal::dot(float3(used), float3(1.0F)));
     const float3 own = metal::select(float3(change.x), change, used);
     return frame.shown(color, held, held + metal::mix(shared, own, chroma));

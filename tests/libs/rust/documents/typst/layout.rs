@@ -1,8 +1,10 @@
+use core::assert_matches;
 use core::panic::Location;
 
 use rayon::iter::{ParallelIterator, walk_tree_prefix};
 use typst::introspection::DocumentPosition;
-use typst::layout::FrameItem;
+use typst::layout::{Frame, FrameItem};
+use typst::syntax::VirtualPath;
 use typst::visualize::Paint;
 use typst::{Feature, Features};
 use typst_bundle::Bundle;
@@ -50,12 +52,7 @@ fn schedule_repeats_active_headers_and_reduces_subtotals_across_page_breaks() ->
     let mut project = project(source)?;
     project.revise_files(|files| files.layout("layout"))?;
     let document = project.compile::<PagedDocument>()?;
-    let pages = document
-        .output
-        .pages()
-        .iter()
-        .map(|page| page_text(page).collect::<Vec<_>>())
-        .collect::<Vec<_>>();
+    let pages = document.output.pages().iter().map(|page| page_text(page).collect::<Vec<_>>()).collect::<Vec<_>>();
     assert!(pages.len() >= 3);
     assert!(pages[1].contains(&"Envelope"));
     assert!(pages.iter().all(|page| page.contains(&"Component") && page.contains(&"Quantity") && page.contains(&"Measured openings")));
@@ -154,15 +151,10 @@ fn html_schedule_keeps_spanning_headers_and_only_authored_groups() -> Result<(),
         _ => None,
     })
     .collect::<Vec<_>>();
-    let rows = |section| {
-        elements.iter().find(|element| element.tag == section).map(|element| {
-            element.children.iter().filter(|node| matches!(node, HtmlNode::Element(row) if row.tag == tag::tr)).count()
-        })
-    };
+    let rows =
+        |section| elements.iter().find(|element| element.tag == section).map(|element| element.children.iter().filter(|node| matches!(node, HtmlNode::Element(row) if row.tag == tag::tr)).count());
     assert_eq!([rows(tag::thead), rows(tag::tbody), rows(tag::tfoot)], [Some(2), Some(4), Some(1)]);
-    let span = |attribute| {
-        elements.iter().filter(|element| element.tag == tag::th).any(|element| element.attrs.get(attribute).is_some_and(|n| n == "2"))
-    };
+    let span = |attribute| elements.iter().filter(|element| element.tag == tag::th).any(|element| element.attrs.get(attribute).is_some_and(|value| value == "2"));
     assert!(span(attr::rowspan) && span(attr::colspan));
     let html = document.html(&HtmlOptions::default())?;
     let html = String::from_utf8_lossy(html.as_slice());
@@ -174,7 +166,7 @@ fn html_schedule_keeps_spanning_headers_and_only_authored_groups() -> Result<(),
 
 #[test]
 fn page_regions_resolve_running_marks_and_folios_independently_of_panel_geometry() -> Result<(), Failure> {
-    let source = r##"
+    let source = r#"
 #import "/layout/regions.typ": page-regions
 #import "/layout/tracks.typ": tracks
 #let heading-text(mark) = if mark != none { mark.body.text }
@@ -211,25 +203,17 @@ Continued.
 = Roof
 #metadata("closure") <phase>
 New section.
-"##;
+"#;
     let mut project = project(source)?;
     project.revise_files(|files| files.layout("layout"))?;
     let document = project.compile::<PagedDocument>()?;
     let pages = document.output.pages();
     itertools::assert_equal(pages.iter().map(|page| page.number), [1, 20, 21]);
-    let running = document
-        .query::<(usize, usize, bool, (Option<String>, Option<String>), (Option<String>, Option<String>, Option<String>))>("<running>")
-        .ok()?;
+    let running = document.query::<(usize, usize, bool, (Option<String>, Option<String>), (Option<String>, Option<String>, Option<String>))>("<running>").ok()?;
     itertools::assert_equal(
         running.iter().map(|item| {
             let (physical, logical, recto, (previous, first), (last_phase, start_phase, end_phase)) = &item.value;
-            (
-                *physical,
-                *logical,
-                *recto,
-                (previous.as_deref(), first.as_deref()),
-                (last_phase.as_deref(), start_phase.as_deref(), end_phase.as_deref()),
-            )
+            (*physical, *logical, *recto, (previous.as_deref(), first.as_deref()), (last_phase.as_deref(), start_phase.as_deref(), end_phase.as_deref()))
         }),
         [
             (1, 1, true, (None, Some("Envelope")), (None, Some("inspection"), Some("assembly"))),
@@ -238,14 +222,9 @@ New section.
         ],
     );
     let folios = document.query::<(usize, usize, String)>("<folio>").ok()?;
-    itertools::assert_equal(
-        folios.iter().map(|item| (item.value.0, item.value.1, item.value.2.as_str())),
-        [(1, 1, "i"), (2, 20, "i"), (3, 21, "i")],
-    );
+    itertools::assert_equal(folios.iter().map(|item| (item.value.0, item.value.1, item.value.2.as_str())), [(1, 1, "i"), (2, 20, "i"), (3, 21, "i")]);
 
-    let position = |name| {
-        document.select(&format!("<{name}>"))?.next().and_then(|element| element.position).and_then(DocumentPosition::as_paged).ok_or_else(|| Failure::from(Location::caller()))
-    };
+    let position = |name| document.select(&format!("<{name}>"))?.next().and_then(|element| element.position).and_then(DocumentPosition::as_paged).ok_or_else(|| Failure::from(Location::caller()));
     let [wide_left, wide_right, narrow_top, narrow_bottom] = ["wide-a", "wide-b", "narrow-a", "narrow-b"].try_map(position)?;
     assert_eq!(wide_left.point.y, wide_right.point.y);
     assert!(wide_left.point.x < wide_right.point.x);
@@ -291,18 +270,13 @@ fn page_regions_scope_running_marks_to_their_own_matter_and_preserve_html_headin
     itertools::assert_equal(
         running.iter().map(|item| {
             let (chapter, opens, physical) = &item.value;
-            (item.path.as_ref().map(|path| path.get_without_slash()), chapter.as_deref(), *opens, *physical)
+            (item.path.as_ref().map(VirtualPath::get_without_slash), chapter.as_deref(), *opens, *physical)
         }),
-        [
-            (Some("first.pdf"), Some("First chapter"), true, 1),
-            (Some("second.pdf"), None, false, 1),
-            (Some("second.pdf"), Some("Second chapter"), true, 2),
-            (Some("second.pdf"), None, false, 3),
-        ],
+        [(Some("first.pdf"), Some("First chapter"), true, 1), (Some("second.pdf"), None, false, 1), (Some("second.pdf"), Some("Second chapter"), true, 2), (Some("second.pdf"), None, false, 3)],
     );
     let reader = document.select("<reader>")?.next().ok_or_else(|| Failure::from(Location::caller()))?;
-    assert!(matches!(reader.position, Some(DocumentPosition::Html(_))));
-    assert_eq!(reader.path.as_ref().map(|path| path.get_without_slash()), Some("reader.html"));
+    assert_matches!(reader.position, Some(DocumentPosition::Html(_)));
+    assert_eq!(reader.path.as_ref().map(VirtualPath::get_without_slash), Some("reader.html"));
     Ok(())
 }
 
@@ -334,6 +308,19 @@ fn html_tracks_preserve_native_spans_and_reflow_inside_authored_figures() -> Res
 
 #[test]
 fn intervals_scale_clipped_marks_and_preserve_visible_readouts() -> Result<(), Failure> {
+    fn children(frame: &Frame) -> impl DoubleEndedIterator<Item = &Frame> {
+        frame.items().filter_map(|(_, item)| match item {
+            FrameItem::Group(group) => Some(&group.frame),
+            _ => None,
+        })
+    }
+    fn widths_on(frame: &Frame) -> impl Iterator<Item = f64> {
+        frame.items().filter_map(|(_, item)| match item {
+            FrameItem::Shape(shape, _) if matches!(&shape.fill, Some(Paint::Solid(color)) if color.to_hex() == "#206080") => Some(shape.bbox(false).size().x.to_pt()),
+            _ => None,
+        })
+    }
+
     let source = r##"
 #import "/layout/intervals.typ": intervals
 #set page(width: 250pt, height: 340pt, margin: 12pt)
@@ -356,26 +343,7 @@ fn intervals_scale_clipped_marks_and_preserve_visible_readouts() -> Result<(), F
     let mut project = project_at("intervals.typ", source, Features::from_iter([Feature::Html]))?;
     project.revise_files(|files| files.layout("layout"))?;
     let paged = project.compile::<PagedDocument>()?;
-    let widths = paged
-        .output
-        .pages()
-        .iter()
-        .flat_map(|page| {
-            walk_tree_prefix(&page.frame, |frame| {
-                frame.items().filter_map(|(_, item)| match item {
-                    FrameItem::Group(group) => Some(&group.frame),
-                    _ => None,
-                })
-            })
-            .flat_map_iter(|frame| {
-                frame.items().filter_map(|(_, item)| match item {
-                    FrameItem::Shape(shape, _) if matches!(&shape.fill, Some(Paint::Solid(color)) if color.to_hex() == "#206080") => Some(shape.bbox(false).size().x.to_pt()),
-                    _ => None,
-                })
-            })
-            .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let widths = paged.output.pages().iter().flat_map(|page| walk_tree_prefix(&page.frame, |frame| children(frame)).flat_map_iter(widths_on).collect::<Vec<_>>()).collect::<Vec<_>>();
     assert_eq!(widths.len(), 4);
     let bounds = widths.into_iter().filter(|&width| width > 5.0).collect::<Vec<_>>();
     assert_eq!(bounds.len(), 2);
@@ -408,12 +376,15 @@ fn measured_flow_keeps_records_together_and_fits_variants_without_scaling_semant
     project.revise_files(|files| files.layout("document"))?;
     let pages = project.compile::<PagedDocument>()?;
     let rows = pages.query::<usize>("<row>").ok()?;
-    let columns = rows.iter().filter_map(|item| match item.position {
-        Some(DocumentPosition::Paged(position)) => Some((item.value, position.point.x)),
-        _ => None,
-    }).collect::<Vec<_>>();
-    assert!(matches!(&columns[..], [(0, first), (1, left), (2, right), (3, last)] if first < last && left == right));
-    assert!(matches!(&pages.query::<f64>("<chosen>").ok()?[..], [chosen] if (chosen.value - 12.0).abs() < f64::EPSILON));
+    let columns = rows
+        .iter()
+        .filter_map(|item| match item.position {
+            Some(DocumentPosition::Paged(position)) => Some((item.value, position.point.x)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_matches!(&columns, deref!([(0, first), (1, left), (2, right), (3, last)]) if first < last && left == right);
+    assert_matches!(&pages.query::<f64>("<chosen>").ok()?, deref!([chosen]) if (chosen.value - 12.0).abs() < f64::EPSILON);
     assert!(pages.output.pages().iter().any(|page| page_text(page).any(|run| run == "Short")));
     let web = project.compile::<HtmlDocument>()?.html(&HtmlOptions::default())?;
     let html = String::from_utf8_lossy(&web);
@@ -423,18 +394,25 @@ fn measured_flow_keeps_records_together_and_fits_variants_without_scaling_semant
 
 #[test]
 fn flow_keeps_constrained_pairs_on_one_page_in_reading_order() -> Result<(), Failure> {
-    let mut project = project(r#"
+    let mut project = project(
+        r#"
 #import "/layout/flow.typ": flow
 #set page(width: 190pt, height: 116pt, margin: 10pt)
 #flow(range(16), height: 62.5%, render: id => block(height: 30pt)[#metadata(id) <row> #id],
   gap: 2pt, columns: 2, penalty: (a, b) => if a in (2, 7, 12) { none } else { 0 })
-"#)?;
+"#,
+    )?;
     project.revise_files(|files| files.layout("layout"))?;
     let document = project.compile::<PagedDocument>()?;
-    let positions = document.query::<usize>("<row>").ok()?.into_iter().filter_map(|item| match item.position {
-        Some(DocumentPosition::Paged(position)) => Some((item.value, position.page, position.point.x)),
-        _ => None,
-    }).collect::<Vec<_>>();
+    let positions = document
+        .query::<usize>("<row>")
+        .ok()?
+        .into_iter()
+        .filter_map(|item| match item.position {
+            Some(DocumentPosition::Paged(position)) => Some((item.value, position.page, position.point.x)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     itertools::assert_equal(positions.iter().map(|row| row.0), 0..16);
     assert!(positions.array_windows().all(|[(id, page, x), (_, next, y)]| page <= next && (![2, 7, 12].contains(id) || (page, x) == (next, y))));
     Ok(())
@@ -495,9 +473,7 @@ fn intrinsic_layout_reserves_panel_and_interval_widths() -> Result<(), Failure> 
     let mut project = project(source)?;
     project.revise_files(|files| files.layout("layout"))?;
     let print = project.compile::<PagedDocument>()?;
-    let position = |label| {
-        print.select(label)?.next().and_then(|element| element.position).and_then(DocumentPosition::as_paged).ok_or_else(|| Failure::from(Location::caller()))
-    };
+    let position = |label| print.select(label)?.next().and_then(|element| element.position).and_then(DocumentPosition::as_paged).ok_or_else(|| Failure::from(Location::caller()));
     let [first, second, lower, upper] = ["<first>", "<second>", "<minimum>", "<maximum>"].try_map(position)?;
     assert_eq!(first.point.y, second.point.y);
     assert!(((second.point.x - first.point.x).to_pt() - 111.0).abs() < 0.01);
@@ -532,7 +508,8 @@ fn diverging_bars_group_by_the_original_value_and_publish_ordered_intervals() ->
 
 #[test]
 fn automatic_ranks_and_routing_share_physical_and_relative_port_offsets() -> Result<(), Failure> {
-    let mut project = project(r#"
+    let mut project = project(
+        r#"
 #import "/figures/network.typ": network
 #import "/figures/routes.typ": route
 #let connect(frames, from, to, ..options) = {
@@ -544,7 +521,8 @@ fn automatic_ranks_and_routing_share_physical_and_relative_port_offsets() -> Res
 #network((a: [In], b: [Out]),
   ((from: "a", to: "b", from-port: (right, 9pt), to-port: ((left, 25% + 2pt), top, bottom)),),
   node: (_, body) => box(width: 40pt, height: 28pt, body), routing: connect)
-"#)?;
+"#,
+    )?;
     project.revise_files(|files| files.figures("figures"))?;
     project.compile::<PagedDocument>()?;
     Ok(())
@@ -552,7 +530,8 @@ fn automatic_ranks_and_routing_share_physical_and_relative_port_offsets() -> Res
 
 #[test]
 fn nested_networks_keep_titles_native_and_emit_editable_curves() -> Result<(), Failure> {
-    let mut project = project(r#"
+    let mut project = project(
+        r#"
 #import "/graphics/network.typ": network
 #set page(width: auto, height: auto, margin: 0pt)
 #let place(sizes, edges, groups: (:)) = {
@@ -594,7 +573,8 @@ fn nested_networks_keep_titles_native_and_emit_editable_curves() -> Result<(), F
     plant: (title: [Power station], padding: 1em),
   ),
 )
-"#)?;
+"#,
+    )?;
     project.revise_files(|files| files.figures("graphics"))?;
     let document = project.compile::<PagedDocument>()?;
     let page = document.output.pages().first().ok_or_else(|| Failure::from(Location::caller()))?;
@@ -605,7 +585,8 @@ fn nested_networks_keep_titles_native_and_emit_editable_curves() -> Result<(), F
 
 #[test]
 fn native_layout_places_measured_nodes_and_routes_each_edge_occurrence() -> Result<(), Failure> {
-    let mut project = project(r#"
+    let mut project = project(
+        r#"
 #import "/graphics/network.typ": network
 #set page(width: auto, height: auto, margin: 0pt)
 #let geometry(sizes, edges) = {
@@ -632,7 +613,8 @@ fn native_layout_places_measured_nodes_and_routes_each_edge_occurrence() -> Resu
   layout: geometry,
   routing: (..args) => panic("the layout already supplied connectors"),
 )
-"#)?;
+"#,
+    )?;
     project.revise_files(|files| files.figures("graphics"))?;
     let document = project.compile::<PagedDocument>()?;
     let labels = page_text(document.output.pages().first().ok_or_else(|| Failure::from(Location::caller()))?).collect::<Vec<_>>();
@@ -642,7 +624,8 @@ fn native_layout_places_measured_nodes_and_routes_each_edge_occurrence() -> Resu
 
 #[test]
 fn network_exposes_the_same_route_as_print_graphics_and_accessible_web_content() -> Result<(), Failure> {
-    let mut project = project(r#"
+    let mut project = project(
+        r#"
 #import "/graphics/network.typ": network
 #import "/graphics/routes.typ": route
 #let detour(boxes, from, to, ..settings) = {
@@ -659,7 +642,8 @@ fn network_exposes_the_same_route_as_print_graphics_and_accessible_web_content()
   routing: detour,
   alt: "Water bypasses the filter.",
 )
-"#)?;
+"#,
+    )?;
     project.revise_files(|files| files.figures("graphics"))?;
     let print = project.compile::<PagedDocument>()?;
     assert!(print.output.pages().iter().any(|page| page_text(page).any(|text| text == "Bypass")));

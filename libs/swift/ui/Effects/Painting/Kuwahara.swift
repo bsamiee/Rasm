@@ -1,46 +1,46 @@
-internal import Imaging
-internal import ImagingLayout
+public import Imaging
+public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct Kuwahara: RenderedEffect {
-    public var radius: EffectLength = .share(14.0 / 1080)
-    public var sharpness: Float = 8
-    public var eccentricity: Float = 1
-    public var uniformity: EffectLength = .share(10.0 / 3240)
-    public var hold: Float = 0
-    public var changes: ClosedRange<Float> = 0.015...0.15
+    public var brush: imaging_kuwahara = .anisotropic
+    public var radius: EffectLength? = nil
+    public var uniformity: EffectLength? = nil
+    public var regions: (any MTLTexture)? = nil
+    public var form: (any MTLTexture)? = nil
 
     public var appliesLimit: Bool { true }
 
-    private func brush(in frame: EffectFrame, share: Double = 1) -> imaging_kuwahara {
-        let side = Double(max(1, min(frame.bounds.width, frame.bounds.height)))
-        let measure = { (length: EffectLength) in Float(min(max(frame.points(length) / side, 0), 1)) }
-        return imaging_kuwahara(
-            radius: Float(share) * measure(radius), sharpness: min(max(sharpness, 0), 64), eccentricity: min(max(eccentricity, -0.9), 4), uniformity: measure(uniformity),
-            hold: min(max(hold, 0), 1), across: changes)
+    public static func == (left: Self, right: Self) -> Bool {
+        identical(left.brush, right.brush) && (left.radius, left.uniformity) == (right.radius, right.uniformity) && left.regions === right.regions && left.form === right.form
+    }
+
+    private func placed(in frame: EffectFrame, share: Double = 1) -> imaging_kuwahara {
+        var placed = brush
+        (placed.radius, placed.uniformity) = (Float(share) * (frame.share(of: radius) ?? brush.radius), frame.share(of: uniformity) ?? brush.uniformity)
+        return placed
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let brush = brush(in: frame)
+        let brush = placed(in: frame)
         let side = Float(min(frame.bounds.width, frame.bounds.height))
         let tensor = Float(frame.context.pixelLength) + Float(3).squareRoot() * side * brush.uniformity
-        let stretch = 1 + max(brush.eccentricity, 0)
-        let across = 1 / (1 + min(brush.eccentricity, 0))
-        return EffectDraw(
-            FilterFunction.kuwahara, brush, reach: .square(max(side * brush.radius * max(stretch, across), tensor)), spread: .zero, inlineFailure: brush.hold > 0 ? .textureInputs : nil)
+        let stretch = max(1 + max(brush.eccentricity, 0), 1 / (1 + min(brush.eccentricity, 0)))
+        let isWhole = brush.hold == 0 && regions == nil && form == nil
+        return EffectDraw(brush, reach: .square(max(side * brush.radius * stretch, tensor)), spread: .zero, dithers: true, refusal: isWhole ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
-        let brush = brush(in: frame, share: share.value)
+        let brush = placed(in: frame, share: share.value)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(brush.plan(of: input, radii: share.picture, into: output))]
+            input, output, _ throws(RenderingError) in [.plan(brush.plan(of: input, radii: share.picture, regions: regions, along: form, into: output))]
         }
     }
 }

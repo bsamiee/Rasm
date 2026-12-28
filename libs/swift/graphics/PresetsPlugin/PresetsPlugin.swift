@@ -30,6 +30,7 @@ extension Target {
         let include = context.package.directoryURL.appending(path: "libs/cpp", directoryHint: .isDirectory)
         let lender = include.appending(path: "graphics/shading", directoryHint: .isDirectory)
         let generator = lender.appending(path: "listing", directoryHint: .isDirectory)
+        let native = ["DRIVERKIT", "IPHONEOS", "TVOS", "WATCHOS", "XROS"].flatMap { platform in ["-u", "\(platform)_DEPLOYMENT_TARGET"] }
         let layouts = target.modules.compactMap { module in module as? ClangSourceModuleTarget }
         let stated = Set(target.modules.filter { module in !(module is ClangSourceModuleTarget) }.flatMap(\.recursiveTargetDependencies).map(\.id))
         return try layouts.filter { layout in !stated.contains(layout.id) }.compactMap { layout in
@@ -41,7 +42,7 @@ extension Target {
                 ? nil
                 : .buildCommand(
                     displayName: "Generate the looks of \(layout.name)", executable: URL(filePath: "/usr/bin/env"),
-                    arguments: [
+                    arguments: native + [
                         "LISTING_MODULES=\(([layout] + read).map(\.name).joined(separator: " "))", generator.appending(component: "listing.sh").filePath, output.filePath, include.filePath,
                         layout.directoryURL.filePath, lender.filePath
                     ],

@@ -6,20 +6,16 @@ public import SwiftUI
 public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect {
     public let base: Base
     public let control: FieldControl
-    private let record: String
-    private let isMoving: Bool
+    fileprivate let record: String
 
-    fileprivate init(_ base: Base, record: String, control: FieldControl) {
-        (self.base, self.record, self.control) = (base, record, control)
-        isMoving = control.following.field.isMoving
-    }
+    private var isMoving: Bool { control.following.field.isMoving }
 
     public var drivers: EffectDriver { isMoving ? base.drivers.union(.clock) : base.drivers }
     public var authoredColors: Set<Color> { base.authoredColors }
     public var degradesOnReduceTransparency: Bool { base.degradesOnReduceTransparency }
     public var resolvesOverTime: Bool { base.resolvesOverTime }
-    public var withoutFlashes: Self { Self(base.withoutFlashes, record: record, control: control) }
-    public var withoutTransparency: Self { Self(base.withoutTransparency, record: record, control: control) }
+    public var withoutFlashes: Self { Self(base: base.withoutFlashes, control: control, record: record) }
+    public var withoutTransparency: Self { Self(base: base.withoutTransparency, control: control, record: record) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw { base.draw(in: frame).driven(by: control, of: record) }
 
@@ -34,7 +30,7 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect {
 
 extension DrawnEffect {
     public func varying<Record: BitwiseCopyable>(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> DrivenEffect<Self> {
-        DrivenEffect(self, record: String(describing: Record.self), control: FieldControl(member, following: following))
+        DrivenEffect(base: self, control: FieldControl(member, following: following), record: String(describing: Record.self))
     }
 }
 

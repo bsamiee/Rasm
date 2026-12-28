@@ -196,27 +196,43 @@ static inline auto lognormal(const float deviation, const float standard) -> flo
 
 struct Normal_scores {
     static constexpr constant float reach = 4.0F;
-    metal_table_texture quantiles;
+    metal_table_texture table MEANING("Values at even steps of the score. Row n holds the values that scores averaged to level n stand for, row 0 those of the picture itself");
+
+    static auto score_at(const float place, const uint width) -> float { return reach * (2.0F * place / float(width - 1U) - 1.0F); }
 
     auto scored(const float4 value) const -> float4 {
-        constexpr uint doublings = 12U;
-        const uint last = metal::min(table_size(quantiles), 1U << doublings) - 1U;
+        const uint width = table.get_width();
         return lanes_of<4, float>([&](const int lane) {
-            const auto held = [&](const uint index) { return table_entry(quantiles, index)[lane]; };
-            const uint upper = metal::max(partition_point<doublings>(0U, last, [&](const uint index) { return held(index) < value[lane]; }), 1U);
-            const float2 ends(held(upper - 1U), held(upper));
-            const float place = float(upper - 1U) + metal::saturate(safe_div(value[lane] - ends.x, ends.y - ends.x));
-            return reach * (2.0F * place / float(last) - 1.0F);
+            const float own = value[lane];
+            const auto held = [&](const uint index) { return table.read(uint2(index, 0U))[lane]; };
+            const uint first = partition_point(0U, width, [&](const uint index) { return held(index) < own; });
+            const auto between = [&] {
+                const uint upper = metal::clamp(first, 1U, width - 1U);
+                const float2 ends(held(upper - 1U), held(upper));
+                return score_at(float(upper - 1U) + metal::saturate(safe_div(own - ends.x, ends.y - ends.x)), width);
+            };
+            const auto shared = [&] {
+                const uint next = partition_point(first + 1U, width, [&](const uint index) { return held(index) <= own; });
+                return normal_mean_between(score_at(float(first), width), score_at(float(next - 1U), width));
+            };
+            return first < width && held(first) == own ? shared() : between();
         });
     }
 
-    auto restored(const float4 score) const -> float4 {
-        const uint last = table_size(quantiles) - 1U;
-        return lanes_of<4, float>([&](const int lane) {
-            const float place = metal::saturate(0.5F + 0.5F * score[lane] / reach) * float(last);
-            const uint lower = metal::min(uint(place), last - 1U);
-            return metal::mix(table_entry(quantiles, lower)[lane], table_entry(quantiles, lower + 1U)[lane], place - float(lower));
-        });
+    auto restored(const float4 score, const float level = 0.0F) const -> float4 {
+        const uint last = table.get_width() - 1U;
+        const float row = metal::clamp(level, 0.0F, float(table.get_height() - 1U));
+        const uint finer = uint(row);
+        const float apart = row - float(finer);
+        const float share = apart * (2.0F - apart);
+        const auto held = [&](const uint at) {
+            return lanes_of<4, float>([&](const int lane) {
+                const float place = metal::saturate(0.5F + 0.5F * score[lane] / reach) * float(last);
+                const uint lower = metal::min(uint(place), last - 1U);
+                return metal::mix(table.read(uint2(lower, at))[lane], table.read(uint2(lower + 1U, at))[lane], place - float(lower));
+            });
+        };
+        return share > 0.0F ? metal::mix(held(finer), held(finer + 1U), share) : held(finer);
     }
 
     auto restored(const float4 score, const float4 hidden) const -> float4 {

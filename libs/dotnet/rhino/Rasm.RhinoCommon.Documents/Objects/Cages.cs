@@ -69,8 +69,8 @@ public static unsafe class Cages {
             select edited).OnMainThread;
 
     private static Fin<Seq<Guid>> Apply(RhinoDoc doc, Guid control, Seq<Guid> objects, CaptiveChange change)
-        => Native.Pinned(objects, captives => Native.Rows<Guid, Guid>((change, control, objects), static changed => changed,
-            rows => DocumentNative.rhino_captives_change(Address(doc, control), (rhino_captive_change)change, captives, (nuint)objects.Count, *rows)));
+        => Native.Refusing(refused => Native.Pinned(objects, captives => Native.Rows<Guid, Guid>((change, control, objects), static changed => changed,
+            rows => DocumentNative.rhino_captives_change(Address(doc, control), (rhino_captive_change)change, captives, (nuint)objects.Count, *rows, refused))));
 
     public static IO<Seq<Guid>> Capture(RhinoDoc doc, Guid control, Seq<Guid> objects) => Edit(doc, control, objects, CaptiveChange.Capture);
 

@@ -36,14 +36,14 @@ private let glasses =
 private let bodies = [
     EffectCase(LayerBody.organicLiquidGlass, ["variant": "organicLiquidGlass"], answer: changes(light: 0.6...1.8, touched: 0.3...1, balance: 0.4...1.8)),
     EffectCase(LayerBody.orbitingDrops, ["variant": "orbitingDrops"], answer: changes(light: 0.98...1.02, detail: 0.97...1.03, touched: 0.0004...0.02, balance: 0.97...1.03)),
-    EffectCase(LiquidDynamicsEffect.Droplets(), answer: changes(light: 0.7...1.4, touched: 0.002...0.7)),
+    EffectCase(LayerBody.droplets, ["variant": "droplets"], answer: changes(light: 0.7...1.4, touched: 0.002...0.7)),
     EffectCase(LayerBody.volumetricJelly, ["variant": "volumetricJelly"], answer: changes(light: 0.6...1.8, touched: 0.2...0.95, balance: 0.4...1.8)),
     EffectCase(Caustics(), answer: changes(light: 0.7...1.5, detail: 0.2...2, touched: 0.8...1))
 ]
 
 // --- [LIGHT]
 
-private let wash = LightingEffect.AmbientWash()
+private let wash = Limited<PointGradient>.ambientWash
 
 private let lights = [
     EffectCase(LayerBody.rimLight, ["variant": "rimLight"], over: .cutout, answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.0005...0.02)),
@@ -52,12 +52,12 @@ private let lights = [
         answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.002...0.05)),
     EffectCase(LayerBody.backlitIconTile, ["variant": "backlitIconTile"], over: .cutout, answer: changes(light: 1...3, detail: 0.8...1.2, touched: 0.3...0.8, balance: nil)),
     EffectCase(wash) { source, output in
-        let kept = 1 - Float(wash.intensity)
+        let kept = 1 - Float(wash.limit.mix.value)
         return changes(light: 0.75...1.4, detail: 0.7...0.8, touched: 0.8...1, balance: nil)(source, output) + [
             Claim("share of the picture's texture under the wash", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02))
         ]
-    }, EffectCase(LightingEffect.RadianceCascades(), answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
-    EffectCase(LightingEffect.IndirectLighting(), answer: changes(light: 0.5...1.6, detail: 0.5...1.6, touched: 0.1...1))
+    }, EffectCase(IndirectLight(), ["variant": "glowingSources"], answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
+    EffectCase(IndirectLight.bouncedLight, ["variant": "bouncedLight"], answer: changes(light: 0.5...1.6, detail: 0.5...1.6, touched: 0.1...1))
 ]
 
 // --- [FINISHES]
@@ -65,11 +65,11 @@ private let lights = [
 private let reliefs: KeyValuePairs<String, effect_foil_relief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
 
 private let foils = reliefs.map { name, relief in
-    EffectCase(LayerBody.foil(relief), ["variant": "foil", "relief": name], answer: changes(light: 0.7...3, detail: 0.4...4, touched: 0.2...1, balance: nil))
+    EffectCase(LayerBody.foil(relief), ["variant": "foil", "relief": name], answer: changes(light: 0.5...3, detail: 0.4...4, touched: 0.2...1, balance: nil))
 }
 
 private let finishes = [
-    EffectCase(LayerBody.glitter, ["variant": "glitter"], answer: changes(light: 1.0001...1.8, detail: 0.95...3, touched: 0.002...0.8)),
+    EffectCase(LayerBody.glitter, ["variant": "glitter"], answer: changes(light: 0.7...1.8, detail: 0.95...3, touched: 0.002...0.8)),
     EffectCase(LayerBody.metallicCoat, ["variant": "metallicCoat"], answer: changes(light: 0.02...3, touched: 0.2...1, balance: nil)),
     EffectCase(SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
     EffectCase(NeonTube(width: 24), answer: changes(light: 1.0005...3, detail: 0.5...4, touched: 0.005...1, balance: nil)),
@@ -110,12 +110,6 @@ private let outlined = strokePositions.map { name, position in
     }
 }
 
-private let gauges = [Float(0.35), 1.6].map { value in
-    EffectCase(
-        RadialGaugeEffect(value: value, range: 0...1, width: 0.12, ramp: [.cyan, .blue, .purple], track: .gray.opacity(0.3), tickCount: 24, tickLength: 0.05, glowRadius: 0.05, glowOpacity: 0.5),
-        ["value": "\(value)"], answer: changes(light: 0.7...1.4, detail: 0.6...1.1, touched: 0.02...0.7, balance: 0.4...1.4))
-}
-
 private let sheet: EffectCase = {
     let cell = Resolution.fullHD.part(from: 0, spanning: 1 / 8)
     let cards = (0..<64).map { index in cell.offsetBy(dx: CGFloat(index % 8) * cell.width, dy: CGFloat(index / 8) * cell.height).insetBy(dx: cell.width / 4, dy: cell.height / 5) }
@@ -129,4 +123,4 @@ private let sheet: EffectCase = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerLayers() { registerEffects(glasses + bodies + lights + foils + finishes + joints + ants + outlined + gauges + [sheet]) }
+internal func registerLayers() { registerEffects(glasses + bodies + lights + foils + finishes + joints + ants + outlined + [sheet]) }

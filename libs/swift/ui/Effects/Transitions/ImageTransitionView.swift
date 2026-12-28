@@ -29,8 +29,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
         fileprivate func layer(at timestamp: TimeInterval, in frame: EffectFrame, to destination: Image?, separation: CGFloat) -> InlinePass {
             let share = share(at: timestamp)
             let (progress, rate) = (curve.value(at: share), curve.velocity(at: share) / interval)
-            let context = frame.context.withTime((reversed ? 1 - share : share) * interval)
-            let stage = TransitionStage(progress: reversed ? 1 - progress : progress, rate: reversed ? -rate : rate, frame: frame.with(context: context))
+            let stage = TransitionStage(progress: reversed ? 1 - progress : progress, rate: reversed ? -rate : rate, frame: frame.at((reversed ? 1 - share : share) * interval))
             return transition.layer(in: stage, to: destination, separation: reversed ? -separation : separation)
         }
     }

@@ -14,8 +14,8 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ViewCatalog(Seq<HostView> Rows) {
-    public Option<HelpTopic> Help { get; init; }
+internal sealed record ViewCatalog(Seq<HostView> Rows) {
+    public Option<string> Help { get; init; }
 
     private static readonly ConditionalWeakTable<HostSession, Ref<Option<Owned<ViewCatalog>>>> s_loaded = [];
 
@@ -24,6 +24,9 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
 
     internal static Fin<ViewCatalog> Current
         => Session.Current.Bind(static session => Registration(session).Value.Map(static held => held.Value).ToFin(Fault.Of(RhinoReason.Unavailable, session.Assembly)));
+
+    internal static Option<string> Topic(Option<string> declared)
+        => (declared || Current.ToOption().Bind(static catalog => catalog.Help)).Filter(static topic => !string.IsNullOrWhiteSpace(topic));
 
     internal static IO<Unit> Load(ViewCatalog catalog)
         => IO.lift(static () => Session.Current).Bind(session => Scopes.Replace(Registration(session),
@@ -46,7 +49,7 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
            from notifications in Optional(Application.Instance).Filter(_ => !byId.IsEmpty).Traverse(app =>
                HostEvent.Of<NotificationEventArgs>(h => app.NotificationActivated += h, h => app.NotificationActivated -= h)
                    .Choose(args => parseGuid(args.UserData).Bind(byId.Find))
-                   .Within(static panel => panel.Show(Panels.FloatPanelMode.Show), Delivery.Posted)).As()
+                   .Within(static panel => panel.Host.Present(Panels.FloatPanelMode.Show), Delivery.Posted)).As()
            select unit;
 
     private static IO<Unit> Placed(HostView.Panel panel, Option<IconResource> icon, Rhino.PlugIns.PlugIn plugIn) {
@@ -60,9 +63,9 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
             None: () => Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, icon: null, panelType: panel.Kind)));
     }
 
-    internal static IO<Unit> Pages(PageDialog dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages)
+    internal static IO<Unit> Pages(OptionsDialogPage.PageType dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages)
         => Loaded<HostView.Page>()
-            .Bind(listed => listed.Filter(page => page.Kind == dialog).ChooseM(page => Page(page, new RowScope(page.Identity, document, new CommitMode.Immediate()))))
+            .Bind(listed => listed.Filter(page => page.Kind == dialog).ChooseM(page => Page(page, new RowScope(page.Identity, document))))
             .Bind(built => IO.lift(() => built.Iter(pages.Add)));
 
     public static IO<Option<OptionsDialogPage>> Page(HostView.Page page, RowScope scope)

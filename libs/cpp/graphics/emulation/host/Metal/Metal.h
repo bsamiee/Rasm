@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -87,6 +88,7 @@ typedef NSUInteger MTLResourceOptions;
 inline constexpr MTLTextureUsage MTLTextureUsageUnknown = 0U;
 inline constexpr MTLTextureUsage MTLTextureUsageShaderRead = 1U;
 inline constexpr MTLTextureUsage MTLTextureUsageShaderWrite = 2U;
+inline constexpr MTLTextureUsage MTLTextureUsageRenderTarget = 4U;
 inline constexpr MTLTextureUsage MTLTextureUsageShaderAtomic = 32U;
 inline constexpr MTLResourceOptions MTLResourceStorageModeShared = 0U;
 inline constexpr MTLResourceOptions MTLResourceStorageModePrivate = 32U;
@@ -156,6 +158,7 @@ public:
     OBJECT_PROPERTY(std::uint64_t, maxBufferLength);
     OBJECT_PROPERTY(std::uint64_t, recommendedMaxWorkingSetSize);
     OBJECT_PROPERTY(std::uint64_t, currentAllocatedSize);
+    OBJECT_PROPERTY(std::uint64_t, allocatedSize);
 
 private:
     std::shared_ptr<Object> held_;
@@ -197,6 +200,8 @@ struct Occupied {
 class MTLAllocation : public NSObject {
 public:
     virtual auto occupied() const -> Occupied { return {}; }
+
+    auto allocatedSize() const -> std::uint64_t { return occupied().length; }
 };
 
 class MTLResource : public MTLAllocation {};
@@ -251,7 +256,7 @@ public:
 
     auto levels() const -> std::span<const graphics::emulation::Image_level> { return levels_; }
 
-    auto view(std::size_t first, std::size_t count, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture>;
+    auto view(std::size_t first, std::size_t count, std::optional<std::size_t> plane, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture>;
 
 private:
     texture_memory memory_;

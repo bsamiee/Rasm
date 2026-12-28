@@ -7,34 +7,30 @@
 #include <ranges>
 #include <span>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
+using data::outcomes::borrowed;
 using graphics::scheduling::every;
 using graphics::scheduling::Plan;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
+using graphics::scheduling::sized;
 using graphics::scheduling::stated;
+using graphics::scheduling::supplies;
 using graphics::scheduling::within;
 
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto lamps_of(const Relit_scene& scene) -> std::span<const Relighting_lamp> {
-#pragma clang unsafe_buffer_usage begin
-    return {scene.lamps, scene.lamps != nullptr ? scene.relighting.lamps : 0U};
-#pragma clang unsafe_buffer_usage end
-}
-
-auto held(const scheduling_request& request, relighting_role role) -> double { return static_cast<double>(request.held >> std::uint32_t{role} & 1U); }
+auto lamps_of(const Relit_scene& scene) -> std::span<const Relighting_lamp> { return borrowed(scene.lamps, scene.relighting.lamps); }
 
 auto accepted(const Relit_scene& scene, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double widest = 16384.0;
-    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
-        .and_then([&] { return within("scene", held(request, relighting_role_scene), 1.0, 1.0); })
-        .and_then([&] { return within("depth", held(request, relighting_role_depth), 1.0, 1.0); })
-        .and_then([&] { return within("relighting.lamps", scene.relighting.lamps, 0.0, scene.lamps != nullptr ? double{relighting_most_lamps} : 0.0); });
+    return sized(request).and_then([&] { return every(supplies(request, relighting_role_scene, "scene"), supplies(request, relighting_role_depth, "depth")); }).and_then([&] {
+        return within("relighting.lamps", scene.relighting.lamps, 0.0, scene.lamps != nullptr ? double{relighting_most_lamps} : 0.0);
+    });
 }
 
 auto estimated(Plan& plan, const Relit_scene& scene, const scheduling_resource& image, Resource picture, Resource depth) -> Resource {

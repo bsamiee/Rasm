@@ -11,6 +11,23 @@
         "emerald_glass": { "source": "refractiveindex.info specs/isuzu/filter/IVG550", "absorption": [826.9, 294.5, 1854.7], "ior": 1.5208, "dispersion": 0.016 },
         "opal_glass": { "source": "Scattering set so half a millimeter passes a quarter of the light, no measurement found", "absorption": [3.1, 1.0, 1.2], "scattering": [8000.0, 8000.0, 8000.0], "ior": 1.5234, "dispersion": 0.0156 }
     },
+    "material_zoning": {
+        "streaks": {
+            "source": "Chosen for a melt stirred with a little cobalt glass. Its sheets are 0.3 mm thick on average and stand near square to the face, as their folds run some 4 m along a hinge, so they show as strings",
+            "layers": {
+                "folds": [
+                    { "name": "major", "amplitude": 0.014, "wavelength": 0.035, "hinge": 0.3, "persistence": 0.04, "roughness": 0.3, "octaves": 3 },
+                    { "name": "minor", "amplitude": 0.15, "wavelength": 0.5, "hinge": 4.0, "persistence": 0.3, "roughness": 0.3, "octaves": 2 }
+                ],
+                "beds": { "thickness": 0.0015, "variation": 1.1, "correlation": 0.3, "extent": 20.0, "pinching": 1.2, "gradation": 0.2, "doublings": 4 },
+                "laminae": { "thickness": 0.0003, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.2, "gradation": 0.2, "doublings": 5 },
+                "attitude": { "strike": -1.07, "lean": 0.04 }
+            },
+            "content": { "grading": { "contrast": 10.0, "coherence": 0.1 }, "clouds": { "size": 0.02, "stretch": 4.0, "contrast": 1.6, "hurst": 0.5 } },
+            "second": "cobalt_glass",
+            "share": 0.008
+        }
+    },
     "material_glass_forming": {
         "table": {
             "center": [0.15, 0.15],
@@ -60,10 +77,10 @@
         "cross_reeded": { "figure": { "pitch": [0.0127, 0.0127], "depth": 0.0012, "fillet": 0.0002 } },
         "prismatic": { "figure": { "corners": [{}, { "place": 0.5, "height": 1.0 }], "pitch": [0.011, 0.0], "depth": 0.0042, "fillet": 0.00025 } },
         "pyramid": { "figure": { "corners": [{}, { "place": 0.5, "height": 1.0 }], "pitch": [0.024, 0.024], "depth": 0.0035, "fillet": 0.0009 } },
-        "basket": { "figure": { "pitch": [0.0115, 0.0115], "depth": 0.00065, "fillet": 0.0006, "crossing": 1.0, "alternation": 1.0 } },
-        "hammered": { "figure": { "pitch": [0.0085, 0.0085], "depth": -0.0009, "fillet": 0.00018 }, "scatter": 0.88, "seed": 3 }
+        "basket": { "figure": { "pitch": [0.0115, 0.0115], "depth": 0.00065, "fillet": 0.0006, "crossing": 1.0, "alternation": 1.0 } }
     },
-    "material_glass_trails": { "raindrop": { "spacing": 0.024, "width": 0.0012, "height": 0.0005, "wander": 0.0008, "reach": 0.04, "drop": 0.006, "drop_height": 0.0014, "drop_spacing": 0.07 } },
+    "material_strands": { "glass_threads": { "length": 0.6, "width": 0.003, "depth": 0.0005, "orientation": 1.5708, "density": 1.0, "pitch": 0.024 }, "glass_drops": { "base": "glass_threads", "length": 0.012, "length_spread": 0.3, "width": 0.0105, "width_spread": 0.3, "depth": 0.0014, "taper": 0.6, "gap": 0.058 } },
+    "material_glass_trails": { "raindrop": { "threads": "glass_threads", "drops": "glass_drops", "sway": 0.0008, "reach": 0.04 } },
     "material_glass": {
         "float": { "sheet": { "matrix": "clear_glass", "faces": ["floated", "floated"], "thickness": 0.006 } },
         "low_iron": { "base": "float", "sheet": { "matrix": "low_iron_glass", "thickness": 0.01 } },
@@ -78,12 +95,28 @@
         "cross_reeded": { "base": "reeded", "sheet": { "thickness": 0.005 }, "roller": "cross_reeded" },
         "prismatic": { "base": "reeded", "sheet": { "thickness": 0.006 }, "roller": "prismatic" },
         "basket": { "base": "reeded", "roller": "basket" },
-        "hammered": { "base": "reeded", "sheet": { "faces": [{ "base": "floated", "figures": [{ "pitch": [0.0016, 0.0024], "depth": 6e-6, "rounding": 0.6, "scatter": 1.0, "spread": 0.7 }] }] }, "roller": "hammered" },
+        "hammered": {
+            "base": "float",
+            "sheet": {
+                "faces": [
+                    {
+                        "figures": [
+                            { "pitch": [0.0016, 0.0024], "depth": 6e-6, "rounding": 0.6, "scatter": 1.0, "spread": 0.7 },
+                            { "pitch": [0.0085, 0.0085], "depth": -0.0009, "rounding": 0.3, "scatter": 0.88, "spread": 0.35 }
+                        ],
+                        "seed": 3
+                    },
+                    { "base": "rolled" }
+                ],
+                "thickness": 0.004
+            }
+        },
         "rain": { "base": "float", "sheet": { "faces": ["rain", "rolled"], "thickness": 0.004 } },
         "raindrop": { "base": "rain", "sheet": { "faces": [{ "base": "wavy", "roughness": 0.45 }, { "base": "rolled" }] }, "trails": "raindrop" },
         "cathedral": { "sheet": { "matrix": { "absorption": [95.0, 22.0, 48.0], "ior": 1.5234, "dispersion": 0.0156 }, "inclusions": ["drawn_seeds"], "cords": { "base": "melt", "amplitude": 1.24e-5, "wavelength": 0.004, "stretch": 2.0 }, "faces": ["wavy", "rolled"], "thickness": 0.003 } },
         "amber_cathedral": { "base": "cathedral", "sheet": { "matrix": "amber_glass" } },
         "bubbled": { "sheet": { "matrix": "low_iron_glass", "inclusions": [{ "name": "seeds", "base": "seeds", "content": 0.0004, "diameter": 0.0016, "spread": 2.0 }], "faces": ["wavy", "wavy"], "thickness": 0.008 } },
+        "streaky_cobalt": { "synonyms": ["streaky glass", "art glass"], "base": "low_iron", "sheet": { "zoning": "streaks", "inclusions": [{ "base": "seeds", "content": 0.0006, "diameter": 0.0018, "spread": 1.5 }], "faces": ["buffed", "buffed"], "thickness": 0.015 } },
         "cut_crystal": { "sheet": { "matrix": "lead_crystal", "faces": [{}, {}], "thickness": 0.009 }, "roller": "pyramid" },
         "laminated": {
             "base": "float",
@@ -156,12 +189,6 @@
         "uranyl": { "source": "Emission of NIST SRM 2941a, peak 526 nm, borate glass. Absorption of 1.5% U3O8 in Thomas Webb glass, Calas 2022. Yield assumed", "color": [0.0, 3.61, 0.0], "yield": 0.3, "emission": 0.5355, "band": [0.414, 0.065], "absorption": 282.0, "reach": 0.003 },
         "manganese": { "source": "Emission of NIST SRM 2940a, peak 616 nm, borate glass excited at 412 nm. Absorption and yield assumed", "color": [3.31, 0.83, 0.0], "yield": 0.2, "emission": 0.6338, "band": [0.412, 0.03], "absorption": 6.0, "reach": 0.003 },
         "copper": { "source": "Emission of NIST SRM 2943, peak 445 nm, excited at 330 nm. Absorption and yield assumed", "color": [0.0, 0.59, 3.03], "yield": 0.3, "emission": 0.462, "band": [0.33, 0.06], "absorption": 60.0, "reach": 0.003 }
-    },
-    "material_temper": {
-        "tempered": { "source": "Wave under the 0.13 mm limit quoted for tempered glass, retardation near the 50 nm limit of AGNORA. Pitches assumed", "wave": 8e-5, "wavelength": 0.27, "jets": [0.045, 0.0], "retardation": 0.07, "drift": 0.4, "polarized": 0.35 },
-        "heat_strengthened": { "base": "tempered", "wave": 5e-5, "retardation": 0.03 },
-        "nozzles": { "base": "tempered", "jets": [0.05, 0.05], "retardation": 0.11 },
-        "polarized": { "base": "nozzles", "polarized": 1.0 }
     },
     "material_face": { "solar": { "base": "rolled", "figures": [{ "pitch": [0.0012, 0.0012], "depth": 2e-5, "rounding": 0.6, "scatter": 0.6, "spread": 0.4 }], "roughness": 0.08, "seed": 1 } },
     "material_cover_glass": {

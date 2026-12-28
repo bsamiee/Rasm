@@ -31,7 +31,14 @@ public enum BlendingSpace: Hashable, Sendable {
             case .display, .signal: true
             }
         try RenderingError.require(stated.white > 0 && stated.white.isFinite && isPivoted, .parameters)
-        return Blending_parameters(mode: mode, space: stated.space, white: stated.white, grey: stated.grey, latitude: stated.latitude, luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z))
+        return Blending_parameters(mode: mode, space: stated.space, white: stated.white, grey: stated.grey, latitude: stated.latitude, luminance: .init(luminance))
+    }
+
+    package func blending(_ mode: Blending_mode_code) -> Blending_parameters {
+        switch Result(catching: { () throws(RenderingError) in try parameters(mode) }) {
+        case .success(let stated): stated
+        case .failure: Blending_parameters(mode: mode, space: .blending_space_code_display, white: 1, grey: 0, latitude: 0, luminance: .luminance)
+        }
     }
 }
 

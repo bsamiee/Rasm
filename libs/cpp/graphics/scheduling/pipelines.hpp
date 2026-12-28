@@ -20,9 +20,11 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/overloaded.hpp"
 #include "outcome.hpp"
+#include "pace.hpp"
+#include "queue.h"
 #include "queue.hpp"
-#include "timing.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -59,9 +61,15 @@ class Pipeline {
 public:
     explicit Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<double>> built = {});
 
-    auto state() const -> id<MTLComputePipelineState> { return std::get<id<MTLComputePipelineState>>(state_); }
+    auto dispatched() const -> id<MTLComputePipelineState> _Nullable {
+        return state_.visit<id<MTLComputePipelineState> _Nullable>(
+            data::outcomes::Overloaded{[](id<MTLComputePipelineState> state) static { return state; }, [](const Raster_state&) static { return id<MTLComputePipelineState>{}; }});
+    }
 
-    auto raster() const -> const Raster_state& { return std::get<Raster_state>(state_); }
+    auto raster() const -> std::optional<const Raster_state&> {
+        return state_.visit<std::optional<const Raster_state&>>(
+            data::outcomes::Overloaded{[](const Raster_state& held) static { return std::optional<const Raster_state&>{held}; }, [](id<MTLComputePipelineState>) static { return std::nullopt; }});
+    }
 
     auto built() const -> std::optional<std::chrono::duration<double>> { return built_; }
 
@@ -79,8 +87,6 @@ private:
 class Pipelines {
 public:
     static auto open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> std::expected<std::unique_ptr<Pipelines>, Failure>;
-
-    auto device() const -> id<MTLDevice>;
 
     auto add(id<MTLLibrary> library) -> std::expected<void, Failure>;
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
@@ -120,6 +126,7 @@ private:
     std::set<std::filesystem::path> read_archives_{};
     mutable std::mutex lock_{};
     std::mutex saving_{};
+    std::chrono::steady_clock::time_point (*now_)() noexcept {std::chrono::steady_clock::now};
 };
 
 }

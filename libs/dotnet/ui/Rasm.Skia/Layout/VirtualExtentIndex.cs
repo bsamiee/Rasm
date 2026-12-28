@@ -18,7 +18,7 @@ internal sealed record Ruler(int Count, float Total, Func<int, (float Start, flo
     }
 }
 
-public sealed class VirtualExtentIndex {
+internal sealed class VirtualExtentIndex {
     private readonly double[] _starts;
     private readonly float[] _extents;
     private readonly FrozenDictionary<Key, int> _positions;

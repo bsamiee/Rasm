@@ -1,5 +1,7 @@
 ---
 Name: SimulationLayout
+Tags:
+    - { Name: simulation_medium, SwiftConformsTo: Swift.Equatable }
 Globals:
     - { Name: simulation_ocean_sea_breeze, SwiftName: simulation_ocean_sea.breeze }
     - { Name: simulation_foam_whitecaps, SwiftName: simulation_foam.whitecaps }
@@ -20,3 +22,28 @@ Globals:
     - { Name: simulation_discharge_parameters_arc, SwiftName: simulation_discharge_parameters.arc }
     - { Name: simulation_discharge_parameters_lichtenberg_figure, SwiftName: simulation_discharge_parameters.lichtenbergFigure }
     - { Name: simulation_discharge_parameters_mineral_dendrite, SwiftName: simulation_discharge_parameters.mineralDendrite }
+    - { Name: simulation_particle_birth_spark, SwiftName: simulation_particle_birth.spark }
+    - { Name: simulation_particle_birth_ember, SwiftName: simulation_particle_birth.ember }
+    - { Name: simulation_particle_birth_dust, SwiftName: simulation_particle_birth.dust }
+    - { Name: simulation_medium_air, SwiftName: simulation_medium.air }
+    - { Name: simulation_medium_water, SwiftName: simulation_medium.water }
+    - { Name: simulation_particle_gravity_earth, SwiftName: simulation_particle_gravity.earth }
+    - { Name: simulation_particle_air_still, SwiftName: simulation_particle_air.still }
+    - { Name: simulation_particle_turbulence_breeze, SwiftName: simulation_particle_turbulence.breeze }
+    - { Name: simulation_particle_burning_iron, SwiftName: simulation_particle_burning.iron }
+    - { Name: simulation_particle_burning_char, SwiftName: simulation_particle_burning.char }
+    - { Name: simulation_particle_heat_iron, SwiftName: simulation_particle_heat.iron }
+    - { Name: simulation_particle_heat_char, SwiftName: simulation_particle_heat.char }
+    - { Name: simulation_particle_move_plain, SwiftName: simulation_particle_move.plain }
+    - { Name: simulation_particle_look_dust, SwiftName: simulation_particle_look.dust }
+    - { Name: simulation_particle_look_confetti, SwiftName: simulation_particle_look.confetti }
+    - { Name: simulation_particle_look_ember, SwiftName: simulation_particle_look.ember }
+    - { Name: simulation_particle_emission_steady, SwiftName: simulation_particle_emission.steady }
+    - { Name: simulation_particle_emission_puff, SwiftName: simulation_particle_emission.puff }
+    - { Name: simulation_particle_emission_pulsed, SwiftName: simulation_particle_emission.pulsed }
+    - { Name: simulation_particle_attraction_point, SwiftName: simulation_particle_attraction.point }
+    - { Name: simulation_particle_attraction_vortex, SwiftName: simulation_particle_attraction.vortex }
+    - { Name: simulation_particle_flock_birds, SwiftName: simulation_particle_flock.birds }
+    - { Name: simulation_particle_limit_cruising, SwiftName: simulation_particle_limit.cruising }
+    - { Name: simulation_particle_collision_ground, SwiftName: simulation_particle_collision.ground }
+    - { Name: simulation_particle_end_always, SwiftName: simulation_particle_end.always }

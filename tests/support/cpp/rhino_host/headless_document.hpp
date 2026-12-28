@@ -2,7 +2,6 @@
 
 #include <boost/scope/unique_resource.hpp>
 #include <opennurbs.h>
-#include <pthread.h>
 #include <rhinoSdkApp.h>
 #include <rhinoSdkDoc.h>
 
@@ -13,8 +12,6 @@ namespace test {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Headless_document {
-    static auto on_main_thread() noexcept -> bool { return pthread_main_np() != 0 && ::RhinoIsMainThread(); }
-
     struct Serial {
         static auto make_default() noexcept -> unsigned int { return CRhinoDoc::NullRuntimeSerialNumber; }
 
@@ -37,7 +34,7 @@ public:
     auto serial() const noexcept -> unsigned int { return ownership_.get(); }
 
     auto document() const& [[clang::lifetimebound]] -> std::optional<CRhinoDoc&> {
-        auto* const found = ownership_ && on_main_thread() ? CRhinoDoc::FromRuntimeSerialNumber(serial()) : nullptr;
+        auto* const found = CRhinoDoc::FromRuntimeSerialNumber(serial());
         return found != nullptr && found->IsAvailable() ? std::optional<CRhinoDoc&>{*found} : std::nullopt;
     }
 
@@ -46,7 +43,7 @@ public:
     auto ready() const -> bool { return document().transform(&CRhinoDoc::IsHeadless).value_or(false); }
 
 private:
-    const boost::scope::unique_resource<unsigned int, Close, Serial> ownership_{on_main_thread() ? create() : CRhinoDoc::NullRuntimeSerialNumber};
+    const boost::scope::unique_resource<unsigned int, Close, Serial> ownership_{create()};
 };
 
 }

@@ -1,20 +1,29 @@
 public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public protocol FieldRecord: BitwiseCopyable {}
 
+public protocol FieldDesign: Hashable, Sendable { func field(over extent: SIMD2<Float>) -> Field }
+
 public struct Field: Hashable, Sendable {
     private final class Node: Sendable {
         let record: AuthoredRecord
+        let design: (any FieldDesign)?
         let digest: Int
+        let moves = Mutex<Bool?>(nil)
 
-        init(_ record: AuthoredRecord) {
+        var designed: AnyHashable? { design.map { design in AnyHashable(design) } }
+
+        init(_ record: AuthoredRecord, design: (any FieldDesign)? = nil) {
             var hasher = Hasher()
             hasher.combine(record.name)
             hasher.combine(record.bytes)
             hasher.combine(record.fields)
             self.record = record
+            self.design = design
+            hasher.combine(design.map { design in AnyHashable(design) })
             digest = hasher.finalize()
         }
     }
@@ -23,11 +32,25 @@ public struct Field: Hashable, Sendable {
 
     package init(_ record: AuthoredRecord) { node = Node(record) }
 
+    public init(_ design: some FieldDesign) { node = Node(design.field(over: .one).record, design: design) }
+
     public init<Record: FieldRecord>(_ record: Record, _ members: FieldMember<Record>...) { self.init(AuthoredRecord(record, members)) }
 
     package var record: AuthoredRecord { node.record }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.record == rhs.record }
+    package func record(over extent: SIMD2<Float>) -> AuthoredRecord { node.design?.field(over: extent).record(over: extent) ?? node.record }
+
+    public var isMoving: Bool {
+        node.moves.withLock { known in
+            let moves = known ?? isEverMoving
+            known = moves
+            return moves
+        }
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record
+    }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(node.digest) }
 }

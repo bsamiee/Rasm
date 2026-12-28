@@ -32,7 +32,10 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_supply : uin
     simulation_supply_toward MEANING("Matter inside reaches the values, each at its rate"),
     simulation_supply_added
     MEANING("Each value times its rate is added every second. The temperature is then a rise, and fuel and burned gas are counted against gas as heavy as the air at rest, so a burner gives "
-            "the same mass however thin its own flame has made the gas there")
+            "the same mass however thin its own flame has made the gas there"),
+    simulation_supply_total
+    MEANING("Each value of fuel, smoke and burned gas times its rate is the kilograms the whole shape gives every second, whatever its size, as a burner is measured. The temperature rises as it "
+            "does when added. A field that cuts the shape leaves its share of that")
 } simulation_supply;
 
 static_assert(sizeof(simulation_air) == 16U && alignof(simulation_air) == 4U);

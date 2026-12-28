@@ -36,7 +36,7 @@ typedef struct SUBJECT(relief) material_plaster_coat {
     material_mix mix MEANING("Binder, sand and the lumps of a thrown coat, its spots pits of air, its skin the fines a trowel brought up. With a free path, what lies beneath shows where it is thin");
     material_embedded_fibers fibers MEANING("Straw, chaff or hair beaten into the mix, which ties its flakes together");
     material_application tool MEANING("Passes that spread the mix, marking it wherever their plane touches");
-    material_roughness waves MEANING("Waves of the wall the rule, the darby or the arm left in its face, none for a wall ruled true");
+    material_roughness waves MEANING("Waves of the wall the rule, the darby or the arm left in its face, none for a wall ruled true") PER_SURFACE;
     material_shrinkage drying MEANING("Water it lost as it set, which sinks it over the joints it fills and parts it into plates, its depth that of the coat");
     material_detachment detachment MEANING("Where it lets go of the wall and how its broken edge looks");
     material_blisters drums MEANING("Places it stands off the wall before it falls");

@@ -131,16 +131,20 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     @State private var events: [EffectEvent] = []
     @State private var clock = SurfaceEffectClock()
     @State private var frameCursor = SurfaceEffectFrameCursor()
+    @State private var grids = FieldGrids()
     @GestureState private var drag: SurfaceInteraction?
 
     let effect: EffectChain
     let drivers: EffectDriver
     let isEnabled: Bool
+    var layer: CGRect? = nil
     let trigger: Trigger
     let play: EffectPlay?
 
+    private var whole: CGRect { layer ?? CGRect(origin: .zero, size: surfaceSize) }
+
     func body(content: Content) -> some View {
-        let colors = colors.withTime(colors.time, headroom: policy.headroom)
+        let colors = colors.with { shown in shown.headroom = policy.headroom }
         let visible = appeared && policy.scenePhase != .background && policy.isWindowVisible
         let budget = policy.budget(isVisible: visible)
         let active = isEnabled && budget.permitsShaders
@@ -152,7 +156,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let effect = (dimsFlashes ? stated.withoutFlashes : stated).settled(in: colors)
         let rendersEffect = active && (play == nil || !live.isEmpty)
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)
-        let drawnSize = CGSize(width: surfaceSize.width + 2 * margin, height: surfaceSize.height + 2 * margin)
+        let drawnSize = CGSize(width: whole.width + 2 * margin, height: whole.height + 2 * margin)
         let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: EffectFrame(size: drawnSize, context: colors, budget: budget))
         let shown = clock.holding(policy.heldTime)
         let elapsed = shown.time(at: CACurrentMediaTime())
@@ -163,13 +167,14 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let tracksHover = admitsLocalInput && !suppressesHover && requested.contains(.hover)
         let tracksDrag = admitsLocalInput && requested.contains(.drag)
         let interaction = readsPointer ? inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? held : .idle
-        let still = colors.withTime(elapsed, interaction: interaction)
+        let still = colors.with { shown in (shown.time, shown.interaction) = (elapsed, interaction) }
         let resolved = effect.resolvedPasses(context: still, budget: budget)
         let ticks = clockRunning && (drivers.contains(.clock) || effect.resolvesOverTime || resolved.contains { pass in pass.isInline && pass.isClocked })
         let slots = max(play?.slots ?? 0, effect.resolvesOverTime ? 0 : resolved.count(where: \.isInline))
         let follow = interaction.isActive ? theme.motion.follow : theme.motion.release
         func surfaces(_ placement: EffectPass.Placement) -> EffectSurfaces {
-            EffectSurfaces(placement: placement, chain: effect, isEnabled: rendersEffect, context: still, clock: shown, budget: budget, origin: origin, isTicking: clockRunning)
+            EffectSurfaces(
+                placement: placement, chain: effect, isEnabled: rendersEffect, context: still, clock: shown, budget: budget, origin: origin, layer: layer, grids: grids, isTicking: clockRunning)
         }
         let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !ticks)) { timelineContext in
             let nominalInterval: TimeInterval? =
@@ -182,8 +187,9 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             let sampled = ticks ? frameCursor.sample(clock: clock, at: CACurrentMediaTime(), nominalInterval: nominalInterval) : nil
             content.padding(margin).motionAnimation(.custom(follow)) { view in
                 view.modifier(
-                    InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots, failures: failures) { eased in
-                        effect.resolvedPasses(context: colors.withTime(sampled?.time ?? elapsed, interaction: eased, frameTiming: sampled?.timing), budget: budget)
+                    InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots, failures: failures, layer: layer, grids: grids) { eased in
+                        let now = colors.with { shown in (shown.time, shown.interaction, shown.frameTiming) = (sampled?.time ?? elapsed, eased, sampled?.timing) }
+                        return effect.resolvedPasses(context: now, budget: budget)
                     })
             }.padding(-margin)
         }
@@ -230,8 +236,8 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     }
 
     private func normalized(_ location: CGPoint) -> CGPoint {
-        switch surfaceSize.width.isFinite && surfaceSize.height.isFinite && surfaceSize.width > 0 && surfaceSize.height > 0 {
-        case true: CGPoint(x: location.x / surfaceSize.width, y: location.y / surfaceSize.height)
+        switch whole.width.isFinite && whole.height.isFinite && whole.width > 0 && whole.height > 0 {
+        case true: CGPoint(x: (location.x - whole.minX) / whole.width, y: (location.y - whole.minY) / whole.height)
         case false: CGPoint(x: 0.5, y: 0.5)
         }
     }
@@ -266,6 +272,8 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
     let isEnabled: Bool
     let slots: Int
     let failures: EffectFailures?
+    let layer: CGRect?
+    let grids: FieldGrids
     let resolve: (SurfaceInteraction) -> [ResolvedEffectPass]
 
     func body(content: Content) -> some View {
@@ -276,7 +284,8 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
             }
         }
         let empty = InlineSteps.Step(draw: nil, frame: EffectFrame(size: .zero))
-        content.modifier(InlinePassModifier(steps: InlineSteps(steps + repeatElement(empty, count: max(0, slots - steps.count)), reporting: failures), index: 0))
+        let all = InlineSteps(steps + repeatElement(empty, count: max(0, slots - steps.count)), reporting: failures, showing: layer, reading: grids.observed)
+        content.modifier(InlinePassModifier(steps: all, index: 0))
     }
 }
 
@@ -288,11 +297,13 @@ struct EffectSurfaces: View {
     let clock: SurfaceEffectClock
     let budget: EffectBudget
     let origin: CGPoint
+    let layer: CGRect?
+    let grids: FieldGrids
     let isTicking: Bool
 
     var body: some View {
         TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !(isTicking && chain.resolvesOverTime))) { _ in
-            layers(in: isTicking && chain.resolvesOverTime ? context.withTime(clock.time(at: CACurrentMediaTime())) : context)
+            layers(in: context.with { shown in shown.time = isTicking && chain.resolvesOverTime ? clock.time(at: CACurrentMediaTime()) : shown.time })
         }
     }
 
@@ -310,17 +321,18 @@ struct EffectSurfaces: View {
         }
         return ZStack {
             ForEach(layers, id: \.id) { layer in
+                let limit = layer.limit
                 let surface = ProceduralSurface(
                     id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, origin: origin,
-                    encode: layer.encode
-                ).environment(\.showsSurfaces, layer.enabled).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
-                switch layer.limit?.coverage {
+                    whole: self.layer, encode: layer.encode
+                ).environment(\.showsSurfaces, layer.enabled).opacity(layer.enabled ? limit?.mix.value ?? 1 : 0)
+                switch limit?.mix.follows {
                 case nil: surface
-                case let coverage?:
+                case let mask?:
                     surface.mask {
-                        ZStack {
-                            Rectangle().opacity(layer.limit?.least ?? 0)
-                            Rectangle().visualEffect { [context] view, proxy in view.surfaceEffect(coverage, in: proxy, context: context) }
+                        Rectangle().visualEffect { [context, whole = self.layer, grids = grids.observed] view, proxy in
+                            let frame = EffectFrame(size: proxy.size, context: context).viewed(in: CGRect(origin: .zero, size: proxy.size), showing: whole, reading: grids)
+                            return view.applying(FieldPreview(mask).inlinePass(in: frame), isEnabled: true)
                         }
                     }
                 }
@@ -332,9 +344,10 @@ struct EffectSurfaces: View {
 private struct ProceduralSurfaceState: Equatable, Sendable {
     let passID: ResolvedEffectPass.ID
     let chain: EffectChain
-    let content: EffectContext.ContentIdentity
+    let content: EffectContext
     let interaction: SurfaceInteraction
     let origin: CGPoint
+    let layer: CGRect?
     let staticTime: Double?
 }
 
@@ -348,19 +361,22 @@ private struct ProceduralSurface: View {
     let context: EffectContext
     let clock: SurfaceEffectClock
     let origin: CGPoint
+    let whole: CGRect?
     let encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void
 
     var body: some View {
         let liveClock = clock.isRunning && cadence == .display
-        let state = ProceduralSurfaceState(passID: id, chain: chain, content: context.contentIdentity, interaction: context.interaction, origin: origin, staticTime: liveClock ? nil : context.time)
-        let program: MetalSurfaceProgram<ProceduralSurfaceState> = .main(
-            .session { graph, drawable, _, time, surfaceState, live, budget, session throws(RenderingError) in
-                let renderedTime = liveClock ? clock.time(at: live.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? live.time)
-                let rendered = context.withTime(renderedTime, destination: live.destination, frameTiming: live.frameTiming, pixelLength: live.pixelLength, headroom: live.headroom)
-                try encode(
-                    EffectTextures(destination: drawable.texture, session: session),
-                    EffectFrame(bounds: CGRect(origin: surfaceState.origin, size: rendered.size(of: drawable.texture)), context: rendered, budget: budget), &graph)
-            })
+        let state = ProceduralSurfaceState(
+            passID: id, chain: chain, content: context.content, interaction: context.interaction, origin: origin, layer: whole, staticTime: liveClock ? nil : context.time)
+        let program: MetalSurfaceProgram<ProceduralSurfaceState> = .encoder { graph, drawing throws(RenderingError) in
+            let live = drawing.frame.context
+            let rendered = context.with { shown in
+                (shown.destination, shown.frameTiming, shown.pixelLength, shown.headroom) = (live.destination, live.frameTiming, live.pixelLength, live.headroom)
+                shown.time = drawing.state.staticTime ?? live.frameTiming.map { timing in clock.time(at: timing.presentationTimestamp) } ?? live.time
+            }
+            let view = CGRect(origin: drawing.state.origin, size: drawing.frame.bounds.size)
+            try encode(drawing.textures, EffectFrame(bounds: view, context: rendered, budget: drawing.frame.budget).viewed(in: view, showing: drawing.state.layer), &graph)
+        }
         MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines).onStatusChange { [failures] status in
             switch status {
             case .faulted(let error), .unavailable(let error): failures?.found([.refused(error)])
@@ -398,9 +414,13 @@ private final class InlineSteps: Sendable {
 
     let steps: [Step]
     private let failures: EffectFailures?
+    private let layer: CGRect?
+    private let grids: FieldGrids
     private let drawn = Mutex<(bounds: CGRect, passes: [InlinePass])?>(nil)
 
-    init(_ steps: [Step], reporting failures: EffectFailures?) { (self.steps, self.failures) = (steps, failures) }
+    init(_ steps: [Step], reporting failures: EffectFailures?, showing layer: CGRect?, reading grids: FieldGrids) {
+        (self.steps, self.failures, self.layer, self.grids) = (steps, failures, layer, grids)
+    }
 
     func pass(_ index: Int, over bounds: CGRect) -> InlinePass {
         switch drawn.withLock(\.self) {
@@ -416,10 +436,10 @@ private final class InlineSteps: Sendable {
     private func passes(over bounds: CGRect) -> [InlinePass] {
         let first: (pass: InlinePass, canvas: CGRect) = (.disabled, bounds)
         return steps.reductions(first) { last, step in
-            var frame = step.frame
-            (frame.bounds, frame.canvas) = (bounds, last.canvas)
+            let frame = step.frame.viewed(in: bounds, showing: layer, over: last.canvas, reading: grids)
             let pass = step.draw?(frame) ?? .disabled
-            return (pass, last.canvas.union(bounds.insetBy(dx: -pass.spread.width, dy: -pass.spread.height)))
+            let (dx, dy) = (-pass.spread.width, -pass.spread.height)
+            return (pass, last.canvas.union(last.canvas.insetBy(dx: dx, dy: dy).intersection(frame.bounds.insetBy(dx: dx, dy: dy))))
         }.dropFirst().map(\.pass)
     }
 }
@@ -456,11 +476,14 @@ extension EnvironmentValues {
 extension GeometryProxy { func bounds(lit space: UUID?) -> CGRect { CGRect(origin: space.map { space in frame(in: .named(space)).origin } ?? .zero, size: size) } }
 
 extension View {
-    public func surfaceEffect(_ effect: some SurfaceEffect, drivers: EffectDriver = [], isEnabled: Bool = true) -> some View { surfaceEffect(drivers: drivers, isEnabled: isEnabled) { effect } }
+    public func surfaceEffect(_ effect: some SurfaceEffect, layer: CGRect? = nil, drivers: EffectDriver = [], isEnabled: Bool = true) -> some View {
+        surfaceEffect(layer: layer, drivers: drivers, isEnabled: isEnabled) { effect }
+    }
 
-    public func surfaceEffect(drivers: EffectDriver = [], isEnabled: Bool = true, @EffectChain _ effect: () -> EffectChain) -> some View {
+    public func surfaceEffect(layer: CGRect? = nil, drivers: EffectDriver = [], isEnabled: Bool = true, @EffectChain _ effect: () -> EffectChain) -> some View {
         let chain = effect()
-        return modifier(SurfaceEffectHostModifier(effect: chain, drivers: drivers, isEnabled: isEnabled, trigger: false, play: nil)).environment(\.surfaceEffectColors, chain.authoredColors)
+        return modifier(SurfaceEffectHostModifier(effect: chain, drivers: drivers, isEnabled: isEnabled, layer: layer, trigger: false, play: nil)).environment(
+            \.surfaceEffectColors, chain.authoredColors)
     }
 
     public func surfaceEffectBackground<Source: View>(drivers: EffectDriver = [], isEnabled: Bool = true, @ContentBuilder source: () -> Source, @EffectChain _ effects: () -> EffectChain) -> some View

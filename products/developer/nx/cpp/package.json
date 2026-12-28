@@ -18,16 +18,15 @@
         "./cmake-lists": "./cmake-lists.ts",
         "./cmake-tree": "./cmake-tree.ts",
         "./clangd": "./clangd.ts",
-        "./content-store": "./content-store.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
         "./executors/bench/google-benchmark": "./executors/bench/google-benchmark.ts",
-        "./includes": "./includes.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@rasm/benchmark": "workspace:*",
+        "@rasm/compilation": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"

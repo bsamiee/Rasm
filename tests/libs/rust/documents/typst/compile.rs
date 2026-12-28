@@ -13,13 +13,13 @@ use rasm_typst::files::{Files, package_closure};
 use rasm_typst::{Delivery, Project, TypstError, fonts};
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use serde::{Deserialize, Serialize};
-use typst::{Library, LibraryExt as _, World as _};
 use typst::diag::{FileError, PackageError, Severity, SourceDiagnostic, Tracepoint};
 use typst::foundations::{Binding, Bytes, Dict, Value, sys};
 use typst::introspection::DocumentPosition;
 use typst::layout::Abs;
 use typst::syntax::package::{PackageInfo, PackageManifest, PackageSpec, TemplateInfo};
 use typst::syntax::{DiagSpan, Span, SubRange};
+use typst::{Library, LibraryExt as _, World as _};
 use typst_kit::diagnostics::DiagnosticFormat;
 use typst_kit::files::FileStore;
 use typst_layout::PagedDocument;
@@ -58,15 +58,17 @@ fn compile_records_inject_distinct_inputs_without_modifying_base_project() -> Re
     let values = records
         .par_iter()
         .map_init(
-            || project.records::<PagedDocument, _>(|snapshot, record: &&BatchInput| {
-                snapshot.set_inputs(inputs(*record)?);
-                Ok(())
-            }),
+            || {
+                project.records::<PagedDocument, _>(|snapshot, &record: &&BatchInput| {
+                    snapshot.set_inputs(inputs(record)?);
+                    Ok(())
+                })
+            },
             |compile, record| compile(record),
         )
         .map(|(record, result)| Ok((record, queried_inputs(&result?.output)?)))
         .collect::<Result<Vec<_>, TypstError>>()?;
-    assert!(values.iter().zip(&records).all(|((record, values), expected)| *record == expected && values.as_slice() == core::slice::from_ref(expected)));
+    assert!(core::iter::zip(&values, &records).all(|((record, values), expected)| *record == expected && values.as_slice() == core::slice::from_ref(expected)));
     assert_eq!(queried_inputs(&compile::<PagedDocument>(&project)?.output)?, [initial]);
     Ok(())
 }
@@ -79,12 +81,16 @@ fn native_inputs_supply_binary_assets_and_lengths_without_text_conversion() -> R
         snapshot.set_inputs(Dict::from_iter([("icon".into(), Value::Bytes(Bytes::new(PNG_1X1))), ("extent".into(), Value::Length(extent.into()))]));
         Ok(())
     });
-    let widths = extents.into_iter().map(configure).map(|(extent, result)| {
-        let document = result?;
-        let element = document.select("<width>")?.next().ok_or(core::panic::Location::caller())?;
-        assert_matches!(element.value.to_packed::<typst::introspection::MetadataElem>().map(|item| &item.value), Some(Value::Length(length)) if *length == extent.into());
-        Ok(extent)
-    }).collect::<Result<Vec<_>, Failure>>()?;
+    let widths = extents
+        .into_iter()
+        .map(configure)
+        .map(|(extent, result)| {
+            let document = result?;
+            let element = document.select("<width>")?.next().ok_or(core::panic::Location::caller())?;
+            assert_matches!(element.value.to_packed::<typst::introspection::MetadataElem>().map(|item| &item.value), Some(Value::Length(length)) if *length == extent.into());
+            Ok(extent)
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
     assert_eq!(widths, extents);
     Ok(())
 }
@@ -102,7 +108,7 @@ async fn asynchronous_preview_keeps_the_edited_revision_and_prepares_inputs_off_
     editor.edit(editor.main, |source| source.edit(11..16, "Next"))?;
     let document = preview.await?;
     let result = document.query::<String>("<result>").ok()?;
-    assert_matches!(&result[..], [item] if item.value == "First Async");
+    assert_matches!(&result, deref!([item]) if item.value == "First Async");
     assert!(editor.source(editor.main)?.text().contains("Next"));
     Ok(())
 }
@@ -112,19 +118,22 @@ async fn native_stream_keeps_local_records_and_partial_projection_errors_after_t
     let records = [Rc::new(1), Rc::new(0), Rc::new(2)];
     let results = {
         let base = Arc::new(project("#metadata(sys.inputs.value) <field>")?);
-        base.stream::<PagedDocument, _, _>(stream::iter(&records), Delivery::Ready(NonZero::<usize>::MIN), |snapshot, record| {
-            snapshot.set_inputs(match ***record {
+        base.stream::<PagedDocument, _, _>(stream::iter(&records), Delivery::Ready(NonZero::<usize>::MIN), |snapshot, &record| {
+            snapshot.set_inputs(match **record {
                 0 => inputs(&0)?,
                 value => Dict::from_iter([("value".into(), Value::Int(value))]),
             });
             Ok(())
         })
     };
-    let values = results.map(|(record, output)| {
-        let data = output.and_then(|document| document.evaluate("query(<field>).first().value"));
-        (record, data.map(|result| result.value))
-    }).collect::<Vec<_>>().await;
-    assert_matches!(&values[..], [(one, Ok(Value::Int(1))), (zero, Err(TypstError::Input { .. })), (two, Ok(Value::Int(2)))]
+    let values = results
+        .map(|(record, output)| {
+            let data = output.and_then(|document| document.evaluate("query(<field>).first().value"));
+            (record, data.map(|result| result.value))
+        })
+        .collect::<Vec<_>>()
+        .await;
+    assert_matches!(&values, deref!([(one, Ok(Value::Int(1))), (zero, Err(TypstError::Input { .. })), (two, Ok(Value::Int(2)))])
         if Rc::ptr_eq(one, &records[0]) && Rc::ptr_eq(zero, &records[1]) && Rc::ptr_eq(two, &records[2]));
     Ok(())
 }
@@ -144,9 +153,9 @@ async fn stream_preserves_record_identity_through_failure_without_an_unpin_bound
     assert_eq!(record, first);
     assert!(output?.world.files.ids().any(|id| id == first));
     assert_matches!(stream.next().await, Some((entry, Err(TypstError::Diagnostics { .. }))) if entry == missing);
-    let (record, output) = stream.next().await.ok_or(core::panic::Location::caller())?;
-    assert_eq!(record, last);
-    let files = output?.world.files.ids().collect::<HashSet<_>>();
+    let (entry, final_result) = stream.next().await.ok_or(core::panic::Location::caller())?;
+    assert_eq!(entry, last);
+    let files = final_result?.world.files.ids().collect::<HashSet<_>>();
     assert!(files.contains(&last) && !files.contains(&first));
     assert!(stream.next().await.is_none());
     Ok(())
@@ -163,9 +172,9 @@ fn retained_document_uses_the_source_and_page_from_its_own_revision() -> Result<
     let second = project.compile::<PagedDocument>()?;
     let prior = first.query::<i64>("<key>").ok()?;
     let current = second.query::<i64>("<key>").ok()?;
-    assert_matches!(&prior[..], [item] if item.value == 42 && item.span.id() == Some(part)
+    assert_matches!(&prior, deref!([item]) if item.value == 42 && item.span.id() == Some(part)
         && matches!(&item.position, Some(DocumentPosition::Paged(position)) if position.page.get() == 2));
-    assert_matches!(&current[..], [item] if item.value == 7 && matches!(&item.position, Some(DocumentPosition::Paged(position)) if position.page.get() == 1));
+    assert_matches!(&current, deref!([item]) if item.value == 7 && matches!(&item.position, Some(DocumentPosition::Paged(position)) if position.page.get() == 1));
     assert_eq!(first.world.file(part)?.as_slice(), original.as_bytes());
     assert_eq!(first.world.source(part)?.text(), original.trim_start_matches('\u{feff}'));
     Ok(())
@@ -190,7 +199,7 @@ fn replacing_inputs_preserves_caller_bindings_in_sys_and_std() -> Result<(), Fai
     project.set_inputs(inputs(&HashMap::from([("title", "Atlas")]))?);
     let output = compile::<PagedDocument>(&project)?.output;
     let results = query::<[String; 5]>(&output, &selector(&project, "<values>")?).collect::<Result<Vec<_>, _>>()?;
-    assert_matches!(&results[..], [item] if item.value == ["fa", "en", "Atlas", "Atlas", "retained"]);
+    assert_matches!(&results, deref!([item]) if item.value == ["fa", "en", "Atlas", "Atlas", "retained"]);
     Ok(())
 }
 
@@ -205,7 +214,7 @@ fn invalid_input_encoding_is_refused_without_replacing_previous_inputs() -> Resu
     assert_matches!(result, Err(TypstError::Input { .. }));
     let compiled = compile::<PagedDocument>(&project)?;
     let queried = query::<HashMap<String, i64>>(&compiled.output, &selector(&project, "<inputs>")?).collect::<Result<Vec<_>, _>>()?;
-    assert_matches!(&queried[..], [item] if item.value == HashMap::from([("revision".into(), 42)]));
+    assert_matches!(&queried, deref!([item]) if item.value == HashMap::from([("revision".into(), 42)]));
     Ok(())
 }
 
@@ -322,7 +331,7 @@ fn native_calls_follow_package_assets_and_page_context_without_parsing_arguments
     let literal = r#"#panic("never read as markup")"#;
     let compiled = project.compose::<PagedDocument>(call(spec.to_string(), "entry", [literal]))?;
     let queried = compiled.query::<(String, String, u8)>("<answer>").ok()?;
-    assert_matches!(&queried[..], [item] if item.value == (literal.into(), "mm".into(), 1));
+    assert_matches!(&queried, deref!([item]) if item.value == (literal.into(), "mm".into(), 1));
     assert_eq!(package_closure(compiled.world.files.ids()), HashSet::from([spec]));
     assert_eq!(project.source(project.main)?.text(), "Main text");
     Ok(())
@@ -346,10 +355,10 @@ fn template_instantiation_preserves_relative_paths_and_bytes() -> Result<(), Fai
     ])?;
     let project = Project::from_package(Files { packages: Some(packages), ..Files::default() }, &spec, "2026-05-01T00:00Z[UTC]".parse()?)?;
     assert_eq!(project.main, file_id(template_main)?);
-    assert_eq!(project.files.loader().overlay, HashMap::from([(project.main, Bytes::from_string(source)), (file_id(template_data)?, Bytes::new([1_u8, 12, 255]))]));
+    assert_eq!(project.files.loader.overlay, HashMap::from([(project.main, Bytes::from_string(source)), (file_id(template_data)?, Bytes::new([1_u8, 12, 255]))]));
     let output = project.compile::<PagedDocument>()?;
     let values = output.query::<Vec<u8>>("<data>").ok()?;
-    assert_matches!(&values[..], [item] if item.value == [1_u8, 12, 255]);
+    assert_matches!(&values, deref!([item]) if item.value == [1_u8, 12, 255]);
     assert_eq!(package_closure(output.world.files.ids()), HashSet::from([spec]));
     Ok(())
 }
@@ -375,7 +384,7 @@ fn native_bindings_are_scoped_to_revisions_and_available_through_std() -> Result
     });
     let second = project.compile::<PagedDocument>()?;
     let units = |document: &rasm_typst::Document<PagedDocument>| document.query::<(String, String, u8)>("<units>").ok();
-    assert_matches!(&units(&first)?[..], [item] if item.value == ("mm".into(), "mm".into(), 3));
-    assert_matches!(&units(&second)?[..], [item] if item.value == ("cm".into(), "cm".into(), 3));
+    assert_matches!(&units(&first)?, deref!([item]) if item.value == ("mm".into(), "mm".into(), 3));
+    assert_matches!(&units(&second)?, deref!([item]) if item.value == ("cm".into(), "cm".into(), 3));
     Ok(())
 }

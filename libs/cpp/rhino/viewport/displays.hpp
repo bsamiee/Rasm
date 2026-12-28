@@ -1,29 +1,37 @@
 #pragma once
 
+#include <boost/scope/scope_exit.hpp>
+#include <rhinoSdkChannelAttributes.h>
+
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "captures.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "drawings.h"
-#include "pipelines.h"
+#include "frames.h"
+#include "modes.h"
+#include "picks.h"
 #include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/buffers.h"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/registrations.hpp"
 #include "rhino/slot_map.hpp"
-#include "settings.h"
+#include "views.h"
 
 extern "C" auto CRhinoDisplayPen_Delete(CRhinoDisplayPen* _Nonnull pen) noexcept -> void;
 extern "C" auto CRhino2dDisplayPath_Delete(CRhino2dDisplayPath* _Nonnull path) noexcept -> void;
@@ -31,6 +39,76 @@ extern "C" auto CRhino2dDisplayPath_Delete(CRhino2dDisplayPath* _Nonnull path) n
 namespace rhino::viewport {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [FRAMES]
+
+struct Frame_pass {
+    unsigned serial;
+    unsigned started;
+    int pass;
+    int level;
+    int eye;
+    std::optional<unsigned> stage;
+    CRhinoDisplayEngine* _Nullable engine;
+
+    explicit Frame_pass(CRhinoDisplayPipeline& pipeline)
+        : serial{pipeline.RuntimeSerialNumber()},
+          started{pipeline.m_nFrameStartTime},
+          pass{pipeline.RenderPass()},
+          level{pipeline.NestLevel()},
+          eye{pipeline.ActiveStereoProjection()},
+          stage{data::outcomes::borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel)},
+          engine{pipeline.Engine()} {}
+
+    auto operator==(const Frame_pass&) const noexcept -> bool = default;
+};
+
+struct Clipping {
+    ON_SimpleArray<ON_ClippingPlaneInfo> planes{};
+    bool enabled{true};
+
+    static auto of(const CRhinoDisplayPipeline& pipeline) -> Clipping;
+
+    auto with(const ON_UUID& id, const ON_PlaneEquation& removed) const -> Clipping;
+
+    auto without(const ON_UUID& id) const -> Clipping;
+
+    auto apply(CRhinoDisplayPipeline& pipeline) const -> void;
+};
+
+struct Side {
+    ON_UUID viewport;
+    ON_2dPoint through;
+    ON_2dVector toward;
+
+    static auto of(const rhino_view_side& side) -> std::expected<Side, values::Rhino_error>;
+
+    auto splits(const CRhinoDisplayPipeline& pipeline) const -> bool;
+
+    auto kept(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_PlaneEquation>;
+};
+
+struct Offscreen_shot {
+    std::reference_wrapper<const ON_Viewport> camera;
+    std::reference_wrapper<const CDisplayPipelineAttributes> attributes;
+    std::optional<const ObjectArray&> subjects{};
+    std::span<const ON_PlaneEquation> sections{};
+    std::optional<const ON_3dmView&> focus{};
+    std::optional<const rhino_frame_mask&> mask{};
+    bool conduits{};
+    std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> in_frame{};
+    std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> after_frame{};
+};
+
+class Offscreen {
+public:
+    auto draw(CRhinoDoc& document, const CRhinoViewport& source, const Offscreen_shot& shot) [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error>;
+
+private:
+    CRhinoViewport target_{};
+    CRhinoDib bitmap_{};
+    std::unique_ptr<CRhinoDisplayPipeline> pipeline_{};
+};
 
 // --- [DRAWINGS]
 
@@ -86,6 +164,22 @@ struct Drawing : std::variant<Bitmap, Path> {
     }
 };
 
+// --- [PICKS]
+
+class Registered_pick_filter;
+
+struct Pick_filters {
+    Pick_filters(std::uint32_t serial, std::stop_token closing);
+
+    auto add(const rhino_pick_filter& described, rhino_pick_filter_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
+
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
+
+private:
+    const std::stop_token closing_;
+    values::Slot_map<std::shared_ptr<Registered_pick_filter>> filters_;
+};
+
 // --- [STATE]
 
 struct Settings;
@@ -116,9 +210,72 @@ struct Displays {
 
 inline auto viewport_of(unsigned int serial) -> std::optional<CRhinoViewport&> { return data::outcomes::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); }
 
+inline auto viewport_of(unsigned int serial, unsigned int document) -> std::optional<CRhinoViewport&> {
+    return viewport_of(serial).and_then([document](CRhinoViewport& found) { return data::outcomes::borrowed(found.DocumentRuntimeSerialNumber() == document ? &found : nullptr); });
+}
+
 inline auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<CRhinoDisplayPipeline>, values::Rhino_error> {
     return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
 }
+
+auto resolve_viewport(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
+
+auto viewport_in(const CRhinoDoc& document [[clang::lifetimebound]], const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
+
+auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
+
+auto writable_viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error>;
+
+auto set_camera(CRhinoViewport& viewport, ON_Viewport camera, const ON_UUID& id, const ON_3dPoint& target, bool record) -> std::expected<void, values::Rhino_error>;
+
+// --- [FRAMES]
+
+inline auto active_viewport_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<const CRhinoViewport&> {
+    const auto* const detail = pipeline.InDetailViewDraw();
+    return data::outcomes::borrowed(detail != nullptr ? &detail->Viewport() : pipeline.GetRhinoVP());
+}
+
+inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_frame_screen_port> {
+    rhino_frame_screen_port port{};
+    return viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top, &port.near_depth, &port.far_depth) ? std::optional{port} : std::nullopt;
+}
+
+inline auto drawn_viewport_of(const CRhinoDisplayPipeline& pipeline) -> ON_UUID { return active_viewport_of(pipeline).transform(&CRhinoViewport::ViewportId).value_or(pipeline.VP().ViewportId()); }
+
+auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass;
+
+auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double;
+
+auto clip_to(CRhinoDisplayPipeline& pipeline, const ON_PlaneEquation& kept, std::invocable auto drawn) -> void {
+    const auto prior = Clipping::of(pipeline);
+    const boost::scope::scope_exit restored{[&] noexcept { values::contain([&] { prior.apply(pipeline); }); }};
+    prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()).apply(pipeline);
+    std::invoke(drawn);
+}
+
+auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -> std::vector<bool>;
+
+auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
+
+auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::expected<std::vector<float>, values::Rhino_error>;
+
+// --- [IMAGES]
+
+auto drawable(ON_2iSize size) -> bool;
+
+auto rectangle_of(const rhino_region& area) -> std::expected<ON_4iRect, values::Rhino_error>;
+
+inline auto mapped_pixel(ON_2iPoint point, ON_2iSize logical, ON_2iSize frame) -> std::optional<ON_2iPoint> {
+    const auto center = [](int coordinate, int source, int target) static { return static_cast<int>(((std::int64_t{coordinate} * 2 + 1) * target) / (std::int64_t{source} * 2)); };
+    return point.x >= 0 && point.x < logical.cx && point.y >= 0 && point.y < logical.cy && frame.cx > 0 && frame.cy > 0
+               ? std::optional{ON_2iPoint{center(point.x, logical.cx, frame.cx), center(point.y, logical.cy, frame.cy)}}
+               : std::nullopt;
+}
+
+auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size = std::nullopt) -> std::expected<void, values::Rhino_error>;
+
+auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& request)
+    -> std::expected<void, values::Rhino_error>;
 
 // --- [DRAWINGS]
 
@@ -141,5 +298,9 @@ auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) 
 auto reset_pipelines(std::optional<const CRhinoDoc&> spared = std::nullopt) -> void;
 
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error>;
+
+// --- [PICKS]
+
+auto set_clipping(CRhinoPickContext& context, const CRhinoViewport& viewport) -> void;
 
 }

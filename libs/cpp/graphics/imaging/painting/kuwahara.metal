@@ -2,11 +2,9 @@
 
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "kuwahara.h"
 #include "region_mask.h"
@@ -16,42 +14,16 @@
 constexpr constant float resolve_tone = 0.05F;
 constexpr constant float resolve_contrast = 4.0F;
 constexpr constant float least_agreement = 1e-4F;
-constexpr constant float2 stroke_coherence(0.15F, 0.6F);
-constexpr constant uint bristle_field = 0x42727368U;
-constexpr constant float bristle_contrast = 0.54F;
 
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto brush_finish(const metal::texture2d<float, metal::access::read> source, const float4 paint, const uint2 position, const Kuwahara_finish_parameters finish) -> float4 {
-    const auto held = [&] {
-        const auto tap = [&](const int2 offset) { return clamped(source, int2(position), offset).rgb; };
-        const float3 across = tap(int2(1, 0)) - tap(int2(-1, 0));
-        const float3 down = tap(int2(0, 1)) - tap(int2(0, -1));
-        const float strength = 0.5F * metal::fast::length(float2(metal::fast::length(across), metal::fast::length(down)));
-        const float hold = finish.high > finish.low ? metal::smoothstep(finish.low, finish.high, strength) : float(strength >= finish.low);
-        return metal::mix(paint, source.read(position), finish.hold * hold);
-    };
-    const float4 picture = finish.hold > 0.0F ? held() : paint;
-    const Canvas_weave_parameters weave = finish.weave;
-    const float2 pitch = finish.pitch * float2(1.0F, weave.pitch_ratio);
-    const float narrow = metal::min(pitch.x, pitch.y);
-    const auto woven = [&] {
-        const uint seed = as_type<uint>(weave.seed);
-        const float2 grid = (rotation(-weave.rotation) * shading::sample_position(position)) / pitch;
-        const int2 yarn = int2(metal::floor(grid));
-        const float2 cell = metal::fract(grid) - 0.5F;
-        const float2 draws = float2(unit_draws(int4(yarn.x, yarn.y >> 2, 0, 0), seed ^ 0x4C696E65U).x, unit_draws(int4(yarn.x >> 2, yarn.y, 0, 0), seed ^ 0x57656674U).x);
-        const float2 slub = metal::fma(float2(weave.slub), 2.0F * draws - 1.0F, float2(1.0F));
-        const float tooth = unit_draws(int4(yarn, 0, 0), seed ^ 0x546F6F74U).x - 0.5F;
-        const float2 slope = metal::sinpi(2.0F * cell) * metal::cospi(cell.yx) * slub;
-        const float2 facing = ((yarn.x + yarn.y) & 1) != 0 ? slope : slope.yx;
-        const float strands = metal::dot(facing, float2(weave.raised_yarn, weave.recessed_yarn)) + weave.tooth * tooth;
-        const float ripple = finish.relief * metal::smoothstep(2.0F, 4.0F, narrow) * strands;
-        return float4(picture.rgb * metal::fast::exp2(ripple), picture.a);
-    };
-    return finish.relief > 0.0F && narrow > 2.0F ? woven() : picture;
+inline auto edge_strength(const metal::texture2d<float, metal::access::read> picture, const int2 at) -> float {
+    const auto tap = [&](const int2 offset) { return clamped(picture, at, offset).rgb; };
+    const float3 across = tap(int2(1, 0)) - tap(int2(-1, 0));
+    const float3 down = tap(int2(0, 1)) - tap(int2(0, -1));
+    return 0.5F * metal::fast::length(float2(metal::fast::length(across), metal::fast::length(down)));
 }
 
 inline auto flattened(const metal::texture2d<float, metal::access::read> source, const Region_mask regions, const uint2 position, const Orientation flow, const float2 stated, const float sharpness)
@@ -120,63 +92,6 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void kuwahara_sectors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> structure [[texture(2)]],
-    metal::texture2d<float, metal::access::read> numbers [[texture(3), function_constant(region_numbers)]],
-    metal::texture2d<uint, metal::access::read> labels [[texture(3), function_constant(region_labels)]],
-    constant Kuwahara_sectors_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
-    const float radius = varied(parameters.radius, uv);
-    const Region_mask regions{numbers, labels};
-    const Orientation flow = parameters.eccentricity != 0.0F ? Orientation::of(structure.read(position).xyz) : Orientation{float2(1.0F, 0.0F), 0.0F};
-    const float stretch = 1.0F + parameters.eccentricity * flow.coherence;
-    const float4 paint = flattened(source, regions, position, flow, float2(radius * stretch, radius / stretch), parameters.sharpness);
-    output.write(brush_finish(source, paint, position, parameters.finish), position);
-}
-
-[[kernel]] void brush_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> paint [[texture(2)]],
-    metal::texture2d<float> structure [[texture(3)]],
-    constant Brush_resolve_parameters& brush [[buffer(0)]]) {
-    constexpr metal::sampler flow_sampler(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
-    const uint2 position = grid_position();
-    const float2 extent = float2(texture_extent(output));
-    const float4 pixel = source.read(position);
-    const float2 center = shading::sample_position(position);
-    const auto grain = [&](const float2 point) __attribute__((always_inline)) { return gradient_noise(point / brush.bristle, bristle_field); };
-
-    struct Trace {
-        Streamline path;
-        float2 grain;
-    };
-
-    const auto relief = [&] {
-        const auto flow = [&](const float2 point) { return Orientation::of(structure.sample(flow_sampler, point / extent).xyz); };
-        const Orientation form = flow(center);
-        const float length = metal::min(brush.length, float(brush_trace_steps) * brush.bristle);
-        const float start = grain(center);
-        const auto traced = [&](const float side) {
-            return fold(Steps<brush_trace_steps>(metal::ceil(length / brush.bristle)), Trace{{center, side * form.along}, float2(start, 0.0F)}, [&](const uint step, const Trace held) {
-                const float reach = metal::min(brush.bristle, length - float(step) * brush.bristle);
-                const float2 point = held.path.ahead(reach);
-                const float sampled = grain(point);
-                return Trace{held.path.turned(reach, flow(point)), float2(sampled, metal::fma(reach, held.grain.x + sampled, held.grain.y))};
-            }).grain.y;
-        };
-        const float mean = (traced(1.0F) + traced(-1.0F)) / (4.0F * length);
-        return metal::exp2(0.5F * brush.impasto * metal::smoothstep(stroke_coherence.x, stroke_coherence.y, form.coherence) * metal::clamp(bristle_contrast * mean, -1.0F, 1.0F));
-    };
-    const auto painted = [&] {
-        const float gain = brush.impasto > 0.0F && brush.length > 0.0F && brush.bristle >= 1.0F ? relief() : 1.0F;
-        const float4 color = widened(paint, pixel, center * float2(texture_extent(paint)) / extent - 0.5F);
-        return brush_finish(source, float4(gain * color.rgb, color.a), position, brush.finish);
-    };
-    output.write(pixel.a > 0.0F ? painted() : pixel, position);
-}
-
 [[kernel]] void imaging_kuwahara_flatten(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<float> form [[texture(2)]],
@@ -203,8 +118,13 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
     const float4 pixel = picture.read(at);
     const auto finished = [&] {
         const float2 place = shading::sample_position(at) * float2(texture_extent(flat)) / float2(texture_extent(output)) - 0.5F;
-        const Kuwahara_finish_parameters kept{record.hold, record.faintest, record.strongest, 0.0F, 0.0F, {}};
-        return brush_finish(picture, widened(flat, pixel, place), at, kept);
+        const float4 paint = widened(flat, pixel, place);
+        const auto held = [&] {
+            const float strength = edge_strength(picture, int2(at));
+            const float share = record.strongest > record.faintest ? metal::smoothstep(record.faintest, record.strongest, strength) : float(strength >= record.faintest);
+            return metal::mix(paint, pixel, record.hold * share);
+        };
+        return record.hold > 0.0F ? held() : paint;
     };
     output.write(pixel.a > 0.0F ? finished() : pixel, at);
 }

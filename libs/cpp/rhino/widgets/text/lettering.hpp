@@ -3,7 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -12,7 +11,7 @@
 
 #include "formats.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.h"
 
 namespace rhino::widgets {
 
@@ -133,10 +132,6 @@ constexpr auto font_of(const rhino_style& style, rhino_style_state state) noexce
     const std::uint32_t font = std::span{style.states}[state].font;
     return font == 0U ? style.font : font - 1U;
 }
-
-auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString&;
-
-auto decode_text(Rows rows, const rhino_display_list& list) -> std::expected<Rows, Refusal>;
 
 // --- [DRAWING]
 

@@ -123,6 +123,7 @@
             TOOLCHAIN_LTO_CACHE_DIR = "$XDG_CACHE_HOME/llvm/lto";
           }
           // lib.optionalAttrs isDarwin {
+            LIBCXX_HEADERS = "${sysroot}/include/c++/v1";
             XCODE_XCCONFIG_FILE = "$PRJ_ROOT/.config/xcode/xcode.xcconfig";
           };
         };

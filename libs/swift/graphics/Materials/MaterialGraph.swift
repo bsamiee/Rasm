@@ -23,7 +23,7 @@ internal import ShadingLayout
         }
     }
 
-    private struct Written {
+    @unsafe private struct Written {
         var entries: [material_entry] = []
         var controls: [field_control] = []
 

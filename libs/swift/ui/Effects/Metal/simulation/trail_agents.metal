@@ -13,17 +13,17 @@ constexpr constant uint placement_attempts = 8U;
 
 [[kernel]] void trail_agents_seed(device float4* const agents [[buffer(0)]],
     constant uint& seed [[buffer(1)]],
-    constant shader_scatter& starts [[buffer(2)]],
+    constant metal_scatter_parameters& starts [[buffer(2)]],
+    const device uchar* const fields [[buffer(3)]],
+    constant float2& span [[buffer(4)]],
     const metal::texture2d<float> food [[texture(0)]],
     const uint index [[thread_position_in_grid]]) {
-    constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 extent(food.get_width(), food.get_height());
     const float side = metal::min(extent.x, extent.y);
     const float3 draws = unit_draws(index, seed).xyz;
     const auto clustered = [&] {
-        const auto elements = starts.elements;
-        const Site place{float4(0.0F, 0.0F, extent), float2(0.0F), 1.0F, shading_color_encoding{}, {}};
-        const auto read = scatter_reader(starts, place, [&](const float2 at) { return half4(half3(half(food.sample(linear, at).r)), 1.0H); });
+        const Scatter_population elements(starts);
+        const auto read = scatter_followed(fields, span, starts.time);
         const auto sample = [&](const uint attempt, const float4 held) -> float4 {
             const float4 random = unit_draws(index, seed, attempt, 1U);
             const auto element = scatter_element(elements, (random.xy - 0.5F) * extent / side, random.z, 0.0F, read);
@@ -37,7 +37,7 @@ constexpr constant uint placement_attempts = 8U;
         const float4 place_found = fold(Steps<placement_attempts>(), float4(0.0F, 0.0F, 0.0F, -1.0F), sample, searching);
         return searching(place_found) ? float4(0.0F) : place_found;
     };
-    agents[index] = starts.elements.levels > 0U ? clustered() : float4(draws.xy * extent, draws.z * math_tau, 1.0F);
+    agents[index] = starts.levels > 0U ? clustered() : float4(draws.xy * extent, draws.z * math_tau, 1.0F);
 }
 
 [[kernel]] void trail_agents(device float4* const agents [[buffer(0)]],

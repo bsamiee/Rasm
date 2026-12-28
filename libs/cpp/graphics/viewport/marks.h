@@ -75,7 +75,10 @@ typedef struct SUBJECT(form) viewport_marking {
     const viewport_mark* _Nonnull rows;
     const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut. None for marks on the picture");
     double scene MEANING("Place in the world that positions and the camera are measured from, which has to lie beside the view")[3];
-    double visible PARAMETER(parameter_unit_meter, 0.0, INFINITY, "Height of the view at what it looks at, which bounds how far a pattern grows. 0 where every start lies beside the view");
+    double visible PARAMETER(parameter_unit_meter,
+        0.0,
+        INFINITY,
+        "Height of the view at what it looks at, which bounds how far a pattern grows. 0 takes it from the lens, as far from the eye as the scene is measured from");
     uint32_t sheet_count;
     uint32_t reserved;
 } viewport_marking;

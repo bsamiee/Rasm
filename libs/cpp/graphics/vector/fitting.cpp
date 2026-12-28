@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/random/hash.h"
@@ -660,7 +661,7 @@ auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_r
     const auto [curves, contours, before] = outlined(paths);
     const bool strays = hand.bow > 0.0F || hand.wobble > 0.0F;
     Path_record made{};
-    std::ranges::for_each(std::views::enumerate(scheduling::listed(paths.paths, paths.path_count)), [&](const auto& entry) {
+    std::ranges::for_each(std::views::enumerate(data::outcomes::borrowed(paths.paths, paths.path_count)), [&](const auto& entry) {
         const auto& [index, path] = entry;
         const auto place = static_cast<std::size_t>(index);
         const Draws draws{.seed = path.seed ^ mixed_word(hand.seed)};
@@ -679,9 +680,9 @@ auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_r
         made.paths.push_back({.verb_count = drawn, .sample_count = static_cast<std::uint32_t>(made.samples.size() - samples), .seed = path.seed, .revision = path.revision});
     });
     const auto kept = [&](Path_record record) {
-        record.verbs.assign_range(scheduling::listed(paths.verbs, paths.verb_count));
+        record.verbs.assign_range(data::outcomes::borrowed(paths.verbs, paths.verb_count));
         record.points.assign_range(std::views::counted(paths.points, static_cast<std::ptrdiff_t>(paths.point_count)));
-        record.weights.assign_range(scheduling::listed(paths.weights, paths.weight_count));
+        record.weights.assign_range(data::outcomes::borrowed(paths.weights, paths.weight_count));
         return record;
     };
     return strays ? std::move(made) : kept(std::move(made));
@@ -753,7 +754,7 @@ extern "C" auto vector_paths_fit(const packed_float2* points,
     std::size_t size,
     scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
     const auto places = std::views::counted(points, static_cast<std::ptrdiff_t>(count));
-    const auto held = graphics::scheduling::listed(samples, count);
+    const auto held = data::outcomes::borrowed(samples, count);
     return graphics::scheduling::stated(
         [&] { return graphics::vector::seen(places, held, *smoothing).transform([&] { return graphics::vector::fitted(places, held, *smoothing); }); }, storage, size, refusal);
 }

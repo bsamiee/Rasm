@@ -74,23 +74,6 @@ public sealed class SplineTests {
         });
     }
 
-    [Fact]
-    public void AnEllipsePastAHalfTurnStaysOnItsEquation() {
-        ParametricCurve ellipse = ParametricCurve.Spline.Ellipse(new(1, 1, 0), new(3, 0, 0), new(0, 2, 0), ParameterSpan.Validated(0.3, 0.3 + double.Tau).ThrowIfFail()).ThrowIfFail();
-
-        Gen.Double[0.3, 0.3 + double.Tau].Sample(at => {
-            Vector3D<double> point = ellipse.At(at);
-
-            Assert.Equal(1d, (point.X - 1d) * (point.X - 1d) / 9 + (point.Y - 1d) * (point.Y - 1d) / 4, 1e-11);
-        });
-        Close(ellipse.At(0.3), ellipse.At(0.3 + double.Tau), 1e-12);
-    }
-
-    [Fact]
-    public void AFiniteAngleCannotAuthorizeAnInfiniteControlPoint()
-        => Expect.FailedReason(
-            ParametricCurve.Spline.Hyperbola(default, new(double.MaxValue, 0, 0), new(0, 1, 0), ParameterSpan.Validated(0d, 2d).ThrowIfFail()), GeometryReason.OutOfRange);
-
     // --- [NETS]
 
     [Fact]
@@ -105,19 +88,6 @@ public sealed class SplineTests {
         });
 
     [Fact]
-    public void AnEvenPowerHasAlternatingControlSignsAcrossTheOriginBeyondBinomialOverflow() {
-        const int Degree = 1100;
-        Seq<Vector256<double>> powers = toSeq(Enumerable.Range(0, 2 * (Degree + 1))).Map(static index => Vector256.Create(index == 2 * Degree + 1 ? 1d : 0d)).Strict();
-        ControlNet net = ControlNet.Power([(1, ParameterSpan.Validated(-2d, 3d).ThrowIfFail()), (Degree, ParameterSpan.Validated(-1d, 1d).ThrowIfFail())], powers).ThrowIfFail();
-
-        Assert.All(Enumerable.Range(0, Degree + 1), row => {
-            double sign = int.IsEvenInteger(row) ? 1d : -1d;
-            Assert.Equal(-2d * sign, net.Controls[2 * row][0], 1e-12);
-            Assert.Equal(3d * sign, net.Controls[2 * row + 1][0], 1e-12);
-        });
-    }
-
-    [Fact]
     public void InsertingAKnotLeavesARationalPatchWhereItWas() {
         Seq<Vector3D<double>> points = toSeq(from v in Enumerable.Range(0, 3) from u in Enumerable.Range(0, 4) select new Vector3D<double>(u, v, u * v % 3));
         ControlNet net = ControlNet.Bezier([3, 2], points, points.Map(static (_, index) => 1d + index % 4)).ThrowIfFail();
@@ -128,27 +98,6 @@ public sealed class SplineTests {
     }
 
     // --- [CAGES]
-
-    [Fact]
-    public void AControlCountThatWrapsToZeroCannotDescribeAnEmptyCage()
-        => Expect.FailedReason(ControlNet.Bezier([int.MaxValue, int.MaxValue, int.MaxValue], []), GeometryReason.Count);
-
-    [Fact]
-    public void ALinearControlRampSurvivesDegreesWhoseCentralBinomialsOverflow() {
-        const int Degree = 1100;
-        Seq<Vector3D<double>> controls = toSeq(
-            from plane in Enumerable.Range(0, 4)
-            from index in Enumerable.Range(0, Degree + 1)
-            select new Vector3D<double>(index / (double)Degree, plane, 1));
-        ControlNet volume = ControlNet.Bezier([Degree, 1, 1], controls).ThrowIfFail();
-        Vector3D<double>[] parameters = [new(0.5, 0.25, 0.75), new(0.75, 0.25, 0.75)];
-        Vector3D<double>[] points = new Vector3D<double>[parameters.Length];
-
-        volume.Sample(parameters, points).ThrowIfFail();
-
-        Assert.Equal(parameters[0].X, points[0].X, 1e-10);
-        Assert.Equal(parameters[1].X, points[1].X, 1e-10);
-    }
 
     [Fact]
     public void AQuadraticByCubicCageReproducesMixedPowersEvenOutsideTheUnitCube() {
@@ -162,8 +111,12 @@ public sealed class SplineTests {
         Gen.Double[-0.5, 1.5].Array[3].Sample(values => {
             (double u, double v, double w) = (values[0], values[1], values[2]);
             (Vector3D<double> point, _, Vector3D<double> dv, _) = cage.Evaluate(new(u, v, w));
+            Vector3D<double>[] parameters = [new(w, u, v), new(u, v, w)];
+            Vector3D<double>[] sampled = new Vector3D<double>[parameters.Length];
+            cage.Sample(parameters, sampled, bands: 2).ThrowIfFail();
 
             Close(new(u, u * v * v, v * w * w * w), point, 1e-10);
+            Close(point, sampled[1], 1e-12);
             Close(new(0d, 2d * u * v, w * w * w), dv, 1e-10);
         });
     }

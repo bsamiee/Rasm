@@ -176,7 +176,7 @@ public struct PixelContract: Hashable, Sendable {
         try pixelColorSpace(for: role).map { space throws(RenderingError) in
             switch space.cgColorSpace {
             case let cgSpace?: cgSpace
-            case nil: throw .colorSpaceUnavailable(space.name as String)
+            case nil: throw .unavailable(.colorSpace(space.name as String))
             }
         }
     }

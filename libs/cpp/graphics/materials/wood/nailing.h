@@ -45,11 +45,10 @@ struct Nail_marks {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_nailing::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float faded = 3.0F;
     const auto driven = [&]() -> Surface_state {
         const metal::float3x3 into = surface_axes(held.unit.within) * metal::transpose(surface_axes(held.site));
         const float2 fall = safe_normalize((into * float3(bearing(run.fall), 0.0F)).xy);
-        const Nail_marks marks = fixings.uphill(held, fall, washed > 0.0F ? faded * run.length : 0.0F, Nail_marks{}, [&](const Nail_marks before, const Fixing nail) -> Nail_marks {
+        const Nail_marks marks = fixings.uphill(held, fall, washed > 0.0F ? run.farthest() : 0.0F, Nail_marks{}, [&](const Nail_marks before, const Fixing nail) -> Nail_marks {
             const float size = metal::exp2(strength_spread * triangular_quantile(unit_draws(nail.key).x));
             const Dual<2> down = nail.along * fall.x + nail.across * fall.y;
             const Dual<2> aside = nail.across * fall.x - nail.along * fall.y;

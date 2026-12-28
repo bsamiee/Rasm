@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/kernel.h"
 #include "marks.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,6 +62,51 @@ template <auto Member, typename Record>
     return passing([&](const bool earlier) { return channel_answer((earlier ? settings.earlier : settings.rows).*Member, row); });
 }
 
+struct Placed_mark {
+    Passing passing;
+    float2 center;
+    float radius;
+    float strength;
+    float reach;
+    uint shape;
+
+    static auto of(const constant chart_marks& settings, const device chart_shape* const shapes, const device chart_bin* const bins, const bool crowds, const uint row) -> Placed_mark {
+        const chart_frame frame = settings.frame;
+        const auto columns = [&](const bool earlier) -> const constant chart_mark_columns& { return earlier ? settings.earlier : settings.rows; };
+        const auto placed = [&](const bool earlier) {
+            const constant chart_mark_columns& held = columns(earlier);
+            return float2(value_scale_share(frame.across, column_value(held.across, row)), value_scale_share(frame.up, column_value(held.up, row)));
+        };
+        const float2 now = placed(false);
+        const float2 before = settings.progress < 1.0F ? placed(true) : now;
+        const auto between = Passing::between(present(before), present(now), settings.progress);
+        const float2 shares = between([&](const bool earlier) { return earlier ? before : now; });
+        const float2 place(chart_frame_point(frame, shares.x, shares.y));
+        const auto thinned = [&] {
+            const Lattice lattice(settings.lattice);
+            const uint cell = lattice.index(lattice.place(frame, shares));
+            const float rows = cell != ~0U ? counted_rows(lattice.held, uint2(cell % lattice.held.columns, cell / lattice.held.columns), bins) : 0.0F;
+            return (1.0F - chart_handover_share(settings.crowding, rows)) / (1.0F + settings.crowding.thinning * metal::max(rows - 1.0F, 0.0F));
+        };
+        const auto drawn = [&] {
+            const float size = answered<&chart_mark_columns::radius>(settings, between, row).x;
+            const uint figure = uint(metal::max(column_value(columns(between.progress <= 0.0F).shape, row), 0.0F)) % settings.shapes;
+            const float2 extent = size * shape_extent(shapes[figure]);
+            const float farthest = metal::max(extent.x, extent.y) * (shapes[figure].arm > 0.0F ? M_SQRT2_F : 1.0F) + 0.5F * settings.outline_width;
+            const float ink = between.shown * metal::saturate(answered<&chart_mark_columns::opacity>(settings, between, row).x);
+            return Placed_mark{between, place, size, size > 0.0F && ink > 0.0F ? ink * (crowds ? thinned() : 1.0F) : 0.0F, farthest, figure};
+        };
+        return between.shown > 0.0F ? drawn() : Placed_mark{between, place, 0.0F, 0.0F, 0.0F, 0U};
+    }
+
+    auto seen(const Page page) const thread -> bool {
+        const float2 around(reach + page.pixel(center));
+        const float4 middle = page.at(center);
+        const float4 across = metal::abs(page.clip[0]) * around.x + metal::abs(page.clip[1]) * around.y;
+        return strength > 0.0F && middle.w + across.w > 0.0F && metal::all(metal::abs(middle.xy) - across.xy <= middle.w + across.w);
+    }
+};
+
 template <typename Contour>
 [[gnu::always_inline]] static inline auto outlined(
     const float area, const Contour contour, const metal::float2x2 step, const float4 fill, const float4 outline, const float width, const uint row, const uint held) -> Drawn {
@@ -74,43 +120,29 @@ template <typename Contour>
 
 // --- [MARKS]
 
+[[kernel]] void chart_marks_seen(
+    device uint* const seen [[buffer(0)]], const device chart_bin* const bins [[buffer(1)]], const constant chart_marks& settings [[buffer(2)]], const device chart_shape* const shapes [[buffer(3)]]) {
+    const uint row = grid_index().x;
+    const bool crowds = settings.crowding.handover[1] > 0.0F || settings.crowding.thinning > 0.0F;
+    seen[row] = uint(charts::Placed_mark::of(settings, shapes, bins, crowds, row).seen(charts::Page(settings.page)));
+}
+
+[[kernel]] void chart_marks_counted(device metal::packed_uint4& arguments [[buffer(0)]], const device uint* const sums [[buffer(1)]], const constant uint& count [[buffer(2)]]) {
+    arguments = metal::packed_uint4(4U, sums[count], 0U, 0U);
+}
+
 [[vertex]] auto chart_marks_vertex(const constant chart_marks& settings [[buffer(0)]],
     const device chart_shape* const shapes [[buffer(1)]],
     const device chart_bin* const bins [[buffer(2), function_constant(crowded)]],
+    const device uint* const rows [[buffer(3)]],
     const uint corner [[vertex_id]],
-    const uint row [[instance_id]]) -> Mark_vertex {
-    const chart_frame frame = settings.frame;
+    const uint instance [[instance_id]]) -> Mark_vertex {
+    const uint row = rows[instance];
     const charts::Page page(settings.page);
-    const auto columns = [&](const bool earlier) -> const constant chart_mark_columns& { return earlier ? settings.earlier : settings.rows; };
-    const auto placed = [&](const bool earlier) {
-        const constant chart_mark_columns& held = columns(earlier);
-        return float2(value_scale_share(frame.across, charts::column_value(held.across, row)), value_scale_share(frame.up, charts::column_value(held.up, row)));
-    };
-    const bool moving = settings.progress < 1.0F;
-    const float2 now = placed(false);
-    const float2 before = moving ? placed(true) : now;
-    const auto passing = charts::Passing::between(present(before), present(now), settings.progress);
-    const float2 shares = passing([&](const bool earlier) { return earlier ? before : now; });
-    const float2 center(chart_frame_point(frame, shares.x, shares.y));
-    const float radius = charts::answered<&chart_mark_columns::radius>(settings, passing, row).x;
-    const auto thinned = [&] {
-        const charts::Lattice lattice(settings.lattice);
-        const uint cell = lattice.index(lattice.place(frame, shares));
-        const float rows = cell != ~0U ? float(bins[cell].count) : 0.0F;
-        return (1.0F - chart_handover_share(settings.crowding, rows)) / (1.0F + settings.crowding.thinning * metal::max(rows - 1.0F, 0.0F));
-    };
-    const auto drawn = [&] {
-        const float strength = passing.shown * metal::saturate(charts::answered<&chart_mark_columns::opacity>(settings, passing, row).x) * (crowded ? thinned() : 1.0F);
-        const uint shape = uint(metal::max(charts::column_value(columns(passing.progress <= 0.0F).shape, row), 0.0F)) % settings.shapes;
-        const float2 extent = radius * charts::shape_extent(shapes[shape]);
-        const float reach = metal::max(extent.x, extent.y) * (shapes[shape].arm > 0.0F ? M_SQRT2_F : 1.0F) + 0.5F * settings.outline_width + page.pixel(center);
-        const float2 local = reach * (2.0F * quad_corner(corner) - 1.0F);
-        const float2 at = center + rotation(charts::answered<&chart_mark_columns::turn>(settings, passing, row).x) * local;
-        return Mark_vertex{
-            strength > 0.0F ? page.at(at) : charts::nowhere, page.ink(charts::answered<&chart_mark_columns::color>(settings, passing, row)) * strength, local, radius, strength, shape, row
-        };
-    };
-    return passing.shown > 0.0F && radius > 0.0F ? drawn() : Mark_vertex{charts::nowhere, float4(0.0F), float2(0.0F), 0.0F, 0.0F, 0U, row};
+    const auto mark = charts::Placed_mark::of(settings, shapes, crowded ? bins : nullptr, crowded, row);
+    const float2 local = (mark.reach + page.pixel(mark.center)) * (2.0F * quad_corner(corner) - 1.0F);
+    const float2 at = mark.center + rotation(charts::answered<&chart_mark_columns::turn>(settings, mark.passing, row).x) * local;
+    return {page.at(at), page.ink(charts::answered<&chart_mark_columns::color>(settings, mark.passing, row)) * mark.strength, local, mark.radius, mark.strength, mark.shape, row};
 }
 
 [[fragment]] auto chart_marks_fragment(const Mark_vertex input [[stage_in]],
@@ -154,7 +186,7 @@ template <typename Contour>
     const auto drawn = [&] {
         const charts::Interval bar = charts::Interval::of(frame, {packed_float2(interval.xy), packed_float2(interval.zw)}, settings.edge);
         const float opacity = passing.shown * metal::saturate(charts::answered<&chart_bar_columns::opacity>(settings, passing, row).x);
-        const float2 at = bar.bounds(quad_corner(corner), 0.5F * settings.outline_width + page.pixel(bar.page(float2(bar.middle, 0.0F))));
+        const float2 at = bar.bounds(quad_corner(corner), metal::max(0.5F * settings.outline_width, settings.glow.radius) + page.pixel(bar.page(float2(bar.middle, 0.0F))));
         const float4 fill = settings.follow < chart_follow_across ? passing(colored) : float4(0.0F);
         return Bar_vertex{opacity > 0.0F ? page.at(at) : charts::nowhere, interval, fill, at, opacity, row};
     };
@@ -188,5 +220,12 @@ template <typename Contour>
     const float light = settings.cushions != nullptr ? lit() : 1.0F;
     const float4 fill = page.ink(float4(straight.rgb * light, straight.a)) * input.opacity;
     const auto contour = [&] { return bar.contour(local); };
-    return charts::outlined(bar.coverage(local, step), contour, step, fill, page.ink(settings.outline) * input.opacity, settings.outline_width, input.row, identified ? held : 0U);
+    const chart_glow glow = settings.glow;
+    const auto shed = [&] {
+        const float away = metal::saturate(metal::max(contour().distance, 0.0F) / glow.radius);
+        return glow.strength * metal::exp2(-glow.falloff * away) * (1.0F - metal::smoothstep(0.75F, 1.0F, away));
+    };
+    const float around = glow.radius > 0.0F ? shed() : 0.0F;
+    const auto drawn = charts::outlined(bar.coverage(local, step), contour, step, fill, page.ink(settings.outline) * input.opacity, settings.outline_width, input.row, identified ? held : 0U);
+    return with<&Drawn::color>(drawn, drawn.color + (1.0F - drawn.color.a) * around * fill);
 }

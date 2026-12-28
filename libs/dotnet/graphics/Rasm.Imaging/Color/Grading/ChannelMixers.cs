@@ -27,7 +27,7 @@ public sealed record ChannelMixer(Vector3 Red, Vector3 Green, Vector3 Blue, Vect
     public static Seq<DomainRule<ChannelMixer>> Domains { get; } =
         Seq<Expression<Func<ChannelMixer, Vector3>>>(static state => state.Red, static state => state.Green, static state => state.Blue, static state => state.Offset)
             .Bind(static row => DomainRule.Each(
-                row, static _ => Scale.Free.Within(-2d, 2d), static channel => channel.X, static channel => channel.Y, static channel => channel.Z));
+                row, static _ => Scale.Free.Within(-8d, 8d) with { Usual = Some((-2d, 2d)) }, static channel => channel.X, static channel => channel.Y, static channel => channel.Z));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Vector3 weights = context.Working.Luminance;

@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -50,9 +49,10 @@ auto level_scene(std::uint32_t width, std::uint32_t height, float across) -> eff
     return scene;
 }
 
-auto even_fog(id<MTLTexture> colors) -> effect_sky_fog {
+auto even_fog() -> effect_sky_fog {
     effect_sky_fog fog{};
-    fog.paint = {.colors = std::bit_cast<metal_table_texture>(colors.gpuResourceID), .extinction = {-1, -1, -1}, .absorbed = 1};
+    fog.paint = {.extinction = {-1, -1, -1}, .absorbed = 1};
+    fog.colors = 1;
     fog.samples = 8;
     fog.extinction = 1;
     fog.height = infinity;
@@ -75,17 +75,6 @@ auto thickness_following(const Record& record, field_kind kind, field_lane lane,
     return chain;
 }
 
-auto seen(const test::metal::Operation_stage& stage, const effect_sky_scene& scene, id<MTLTexture> colors, id<MTLTexture> depth) -> std::vector<std::array<float, 4>> {
-    const auto drawn = stage.plane(stage.size);
-    const test::metal::Supplied result{.role = effect_sky_role_picture, .object = drawn};
-    const test::metal::Supplied given{.role = effect_sky_role_depth, .object = depth};
-    const id<MTLResource> reached = colors;
-    stage.run(effect_sky_plan, scene, std::span{&result, 1UZ}, std::span{&given, 1UZ}, std::span{&reached, 1UZ});
-    std::vector<std::array<float, 4>> texels(std::size_t{stage.size.width} * stage.size.height);
-    [drawn getBytes:texels.data() bytesPerRow:stage.size.width * sizeof(texels.front()) fromRegion:MTLRegionMake2D(0U, 0U, stage.size.width, stage.size.height) mipmapLevel:0U];
-    return texels;
-}
-
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -100,7 +89,7 @@ TEST_CASE("Fog takes light between its start and its end alone, as thick as its 
         constexpr std::array tint{1.0F, 0.25F, 0.5F, 1.0F};
         const auto colors = stage.plane([&](std::uint32_t, std::uint32_t) { return tint; });
         const auto depth = stage.plane([distance](std::uint32_t, std::uint32_t) { return std::array{distance, 0.0F, 0.0F, 1.0F}; });
-        auto fog = even_fog(colors);
+        auto fog = even_fog();
         fog.start = 2;
         fog.cutoff = 4;
         const field_ramp across{.shape = field_ramp_shape_linear, .past = field_repeat_held, .basis = field_basis_frame, .start = {0.1F, 0, 0}, .end = {0.9F, 0, 0}};
@@ -108,7 +97,8 @@ TEST_CASE("Fog takes light between its start and its end alone, as thick as its 
         auto scene = level_scene(width, 1U, 0);
         scene.fogs = &fog;
         scene.fog_count = 1;
-        const auto actual = seen(stage, scene, colors, depth);
+        const auto actual =
+            stage.picture(effect_sky_plan, scene, effect_sky_role_picture, {{.role = effect_sky_role_depth, .object = depth}, {.role = effect_sky_role_cloud_textures, .object = colors}});
         std::ranges::for_each(std::views::indices(width), [&](std::uint32_t x) {
             CAPTURE(x);
             const auto taken = -std::expm1(-double(x) / intervals * (std::clamp(double{distance}, 2.0, 4.0) - 2.0));
@@ -124,7 +114,7 @@ TEST_CASE("Billows of fog stay in the world when the camera moves", "[gpu][sky]"
         const test::metal::Operation_stage stage{width, 1U};
         const auto colors = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
         const auto depth = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 0.0F, 0.0F, 1.0F}; });
-        auto fog = even_fog(colors);
+        auto fog = even_fog();
         field_noise billows{};
         billows.wavelength = {.x = 6, .y = 6, .z = 6};
         billows.basis = metal_noise_basis_code_perlin;
@@ -136,7 +126,7 @@ TEST_CASE("Billows of fog stay in the world when the camera moves", "[gpu][sky]"
             held.travel = {.x = -across, .y = 0, .z = 0};
             scene.fogs = &held;
             scene.fog_count = 1;
-            return seen(stage, scene, colors, depth);
+            return stage.picture(effect_sky_plan, scene, effect_sky_role_picture, {{.role = effect_sky_role_depth, .object = depth}, {.role = effect_sky_role_cloud_textures, .object = colors}});
         };
         const auto before = seen_from(0);
         const auto after = seen_from(moved);

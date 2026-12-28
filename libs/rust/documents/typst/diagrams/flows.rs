@@ -7,6 +7,7 @@ use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools as _;
 use merman::DiagramFamilyId;
 use rustc_hash::FxHashMap;
+use serde::Deserialize as _;
 use typst::diag::{At as _, HintedStrResult, SourceResult};
 use typst::foundations::calc::DecNum;
 use typst::foundations::{Array, Dict, FromValue, IntoValue, Str, Value, dict, format_str, func, ops};
@@ -48,15 +49,18 @@ impl<K: Eq + Hash, V: Copy + IntoValue + FromValue> Flows<K, V> {
 }
 
 impl<K, V: Copy + IntoValue> Flows<K, V> {
-    pub fn transfers(&self) -> impl ExactSizeIterator<Item = ([&K; 2], V)> {
-        self.edges.iter().map(|(&pair, &amount)| (pair.map(|index| &self.nodes[index]), amount))
-    }
+    pub fn transfers(&self) -> impl ExactSizeIterator<Item = ([&K; 2], V)> { self.edges.iter().map(|(&pair, &amount)| (pair.map(|index| &self.nodes[index]), amount)) }
 
     pub fn source(&self, mut node: impl FnMut(&K) -> (Str, Option<Color>), frontmatter: Dict) -> Result<Str, TypstError> {
-        self.encode(Span::detached(), |key| {
-            let (label, color) = node(key);
-            Ok((label, color.map_or(Value::Auto, Value::Color)))
-        }, frontmatter).map_err(|errors| typst_error(None, &errors))
+        self.encode(
+            Span::detached(),
+            |key| {
+                let (label, color) = node(key);
+                Ok((label, color.map_or(Value::Auto, Value::Color)))
+            },
+            frontmatter,
+        )
+        .map_err(|errors| typst_error(None, &errors))
     }
 
     fn totals(&self) -> HintedStrResult<Vec<[Value; 2]>> {
@@ -73,19 +77,20 @@ impl<K, V: Copy + IntoValue> Flows<K, V> {
 
     fn encode(&self, span: Span, mut node: impl FnMut(&K) -> HintedStrResult<(Str, Value)>, mut frontmatter: Dict) -> SourceResult<Str> {
         let family = DiagramFamilyId::SANKEY.as_str();
-        let section = |dict: &mut Dict, key| dict.take(key).ok().map(Value::cast::<Dict>).transpose().at(span).map(Option::unwrap_or_default);
+        let section = |dict: &mut Dict, key: &str| dict.remove(key.into(), Some(Dict::new().into_value())).at(span)?.cast::<Dict>().at(span);
         let mut config = section(&mut frontmatter, "config")?;
         let mut settings = section(&mut config, family)?;
         let defaults = section(&mut settings, "nodeColors")?;
         let site = merman::default_site_config();
         let default = |key| site.get_path(&[family, key]);
-        let show = settings.get("showValues").ok().cloned().map(Value::cast::<bool>).transpose().at(span)?
-            .or_else(|| default("showValues")?.as_bool()).unwrap_or_default();
+        let visible = default("showValues").map(bool::deserialize).transpose().map_err(|error| eco_format!("{error}")).at(span)?.unwrap_or_default();
+        let show = settings.at("showValues".into(), Some(visible.into_value())).at(span)?.cast::<bool>().at(span)?;
         let padding = match settings.get("nodePadding") {
             Ok(Value::Str(text)) => text.as_str().trim().parse().ok(),
             Ok(value) => value.clone().cast::<f64>().ok(),
             Err(_) => None,
-        }.or_else(|| default("nodePadding")?.as_f64());
+        }
+        .or(default("nodePadding").map(f64::deserialize).transpose().map_err(|error| eco_format!("{error}")).at(span)?);
         let [prefix, suffix] = ["prefix", "suffix"].map(|key| match settings.get(key) {
             Ok(Value::Str(text)) => text.as_str(),
             _ => "",
@@ -93,37 +98,43 @@ impl<K, V: Copy + IntoValue> Flows<K, V> {
         let totals = show.then(|| self.totals()).transpose().at(span)?;
         let mut repetitions = FxHashMap::default();
         let mut colors = Dict::new();
-        let ids = self.nodes.iter().enumerate().map(|(index, key)| {
-            let (label, paint) = node(key)?;
-            let paint = match paint {
-                Value::Auto => defaults.get(&label).cloned().unwrap_or_default(),
-                other => other,
-            };
-            let caption = match label.as_str().trim() {
-                "" => "\u{2060}",
-                trimmed => trimmed,
-            };
-            let label = match &totals {
-                Some(totals) => {
-                    let [sent, received] = &totals[index];
-                    let amount = match ops::compare(sent, received)?.is_lt() {
-                        true => received,
-                        false => sent,
-                    };
-                    format_str!("{caption}\n{prefix}{}{suffix}", number(amount.clone())?)
+        let ids = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(index, key)| {
+                let (name, paint) = node(key)?;
+                let paint = match paint {
+                    Value::Auto => defaults.at(name.clone(), Some(Value::None))?,
+                    other => other,
+                };
+                let caption = match name.as_str().trim() {
+                    "" => "\u{2060}",
+                    trimmed => trimmed,
+                };
+                let label = match &totals {
+                    Some(totals) => {
+                        let [sent, received] = &totals[index];
+                        let amount = match ops::compare(sent, received)? {
+                            core::cmp::Ordering::Less => received,
+                            _ => sent,
+                        };
+                        format_str!("{caption}\n{prefix}{}{suffix}", number(amount.clone())?)
+                    }
+                    None => Str::from(caption),
+                };
+                let count = repetitions.entry(label.clone()).or_insert(0);
+                let id = identifier(&label, *count);
+                *count += 1;
+                match paint {
+                    Value::None => {}
+                    Value::Color(color) => colors.insert(id.clone(), color.to_hex().into_value()),
+                    other => colors.insert(id.clone(), other),
                 }
-                None => Str::from(caption),
-            };
-            let count = repetitions.entry(label.clone()).or_insert(0);
-            let id = identifier(&label, *count);
-            *count += 1;
-            match paint {
-                Value::None => {}
-                Value::Color(color) => colors.insert(id.clone(), color.to_hex().into_value()),
-                other => colors.insert(id.clone(), other),
-            }
-            Ok(id)
-        }).collect::<HintedStrResult<Vec<_>>>().at(span)?;
+                Ok(id)
+            })
+            .collect::<HintedStrResult<Vec<_>>>()
+            .at(span)?;
 
         let spacing = match (show, padding) {
             (true, Some(base)) => dict! { "nodePadding" => base + 15.0 },
@@ -153,14 +164,14 @@ fn number(value: Value) -> HintedStrResult<String> {
 }
 
 fn identifier(label: &str, repetition: usize) -> Str {
-    let encoded = label.chars().enumerate().format_with("", |(position, c), write| {
+    let encoded = label.chars().enumerate().format_with("", |(position, character), write| {
         let width = match position {
             0 => repetition,
             _ => 0,
         };
-        match c {
-            ' '..='~' if width == 0 && !matches!(c, '#' | '%' | '&' | ';' | '=' | '<' | '>' | '0'..='9') => write(&c),
-            _ => write(&format_args!("&#{}{}", "0".repeat(width), u32::from(c))),
+        match character {
+            ' '..='~' if width == 0 && !matches!(character, '#' | '%' | '&' | ';' | '=' | '<' | '>' | '0'..='9') => write(&character),
+            _ => write(&format_args!("&#{}{}", "0".repeat(width), u32::from(character))),
         }
     });
     format_str!("{encoded}")
@@ -170,15 +181,20 @@ fn identifier(label: &str, repetition: usize) -> Str {
 
 #[func]
 pub(crate) fn sankey(span: Span, nodes: Dict, transfers: Vec<Array>, frontmatter: Dict) -> SourceResult<Str> {
-    let flows = Flows::aggregate(transfers.iter().map(|row| match row.as_slice() {
-        [Value::Str(from), Value::Str(to), weight] => Ok(([from, to], weight.clone().cast::<DecNum>()?)),
+    let flows = Flows::aggregate(transfers.into_iter().map(|row| match row.into_iter().collect_tuple() {
+        Some((Value::Str(from), Value::Str(to), weight)) => Ok(([from, to], weight.cast::<DecNum>()?)),
         _ => Err("expected a source, destination, and amount".into()),
-    })).at(span)?;
-    flows.encode(span, |id| {
-        let pair = nodes.get(id)?.clone().cast::<Array>()?;
-        match pair.as_slice() {
-            [Value::Str(label), color] => Ok((label.clone(), color.clone())),
-            _ => Err(eco_format!("expected a label and color for {id}").into()),
-        }
-    }, frontmatter)
+    }))
+    .at(span)?;
+    flows.encode(
+        span,
+        move |id| {
+            let pair = nodes.get(id)?.clone().cast::<Array>()?;
+            match pair.into_iter().collect_tuple() {
+                Some((Value::Str(label), color)) => Ok((label, color)),
+                _ => Err(eco_format!("expected a label and color for {id}").into()),
+            }
+        },
+        frontmatter,
+    )
 }

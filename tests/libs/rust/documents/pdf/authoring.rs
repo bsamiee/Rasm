@@ -346,8 +346,8 @@ fn author_keeps_semantic_ids_in_the_page_stream_and_emits_supplied_page_boxes() 
     let operations = Content::decode(&pdf.get_page_content(id))?.operations;
     let marked = operations
         .iter()
-        .filter_map(|op| match op.operands.as_slice() {
-            [_, Object::Dictionary(properties), ..] if properties.has(b"MCID") => Some(properties.get(b"MCID")),
+        .filter_map(|op| match &op.operands {
+            deref!([_, Object::Dictionary(properties), ..]) if properties.has(b"MCID") => Some(properties.get(b"MCID")),
             _ => None,
         })
         .collect::<Result<Vec<_>, _>>()?;

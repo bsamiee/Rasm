@@ -100,7 +100,7 @@ internal static class Selections {
         });
     }
 
-    private static FieldNode<Picture> Combined(field_operation operation, uint first, uint second = 0u, float other = 0f, float share = 1f, field_lane lane = field_lane.x)
+    internal static FieldNode<Picture> Combined(field_operation operation, uint first, uint second = 0u, float other = 0f, float share = 1f, field_lane lane = field_lane.x)
         => FieldNode<Picture>.Of(field_kind.combination, new field_combination {
             operation = operation, first = first, first_lane = lane, second = second, other = new Vector4(other), share = share,
         });

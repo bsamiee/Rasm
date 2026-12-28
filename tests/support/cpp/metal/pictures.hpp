@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/vector/drawings.h"
 
@@ -64,7 +64,25 @@ public:
         release();
     }
 
-    auto draw(vector_picture_role role, id<MTLTexture> _Nonnull target) -> std::expected<void, std::string> {
+    auto draw(vector_picture_role role, id<MTLTexture> _Nonnull target) -> std::expected<void, std::string> { return filled(role, target); }
+
+    auto hits(std::span<const packed_float2> points, std::uint32_t hit_count, float reach) -> std::expected<std::vector<vector_hit>, std::string> {
+        const auto rows = points.size() * hit_count;
+        const id<MTLBuffer> answers = [device_ newBufferWithLength:rows * sizeof(vector_hit) options:MTLResourceStorageModeShared];
+        query_ = {.view = 0U, .point_count = static_cast<std::uint32_t>(points.size()), .hit_count = hit_count, .reach = reach};
+        resources_[vector_picture_role_points].object = [device_ newBufferWithBytes:points.data() length:points.size_bytes() options:MTLResourceStorageModeShared];
+        return filled(vector_picture_role_hits, answers).transform([&] {
+            const std::span held{static_cast<const vector_hit*>(answers.contents), rows};
+            return std::vector(held.begin(), held.end());
+        });
+    }
+
+private:
+    static auto failed(const char* step, const scheduling_refusal& refusal) -> std::unexpected<std::string> {
+        return std::unexpected{std::format("{} refused {} row {}: {}", step, refusal.control != nullptr ? refusal.control : "the drawing", refusal.row, refusal.value)};
+    }
+
+    auto filled(vector_picture_role role, id<MTLResource> _Nonnull target) -> std::expected<void, std::string> {
         constexpr auto most_asks = 8;
         resources_[role].object = target;
         auto outcome = std::expected<bool, std::string>{true};
@@ -75,11 +93,6 @@ public:
         });
     }
 
-private:
-    static auto failed(const char* step, const scheduling_refusal& refusal) -> std::unexpected<std::string> {
-        return std::unexpected{std::format("{} refused {} row {}: {}", step, refusal.control != nullptr ? refusal.control : "the drawing", refusal.row, refusal.value)};
-    }
-
     auto release() -> void {
         std::ranges::fill(std::span{resources_}.subspan(vector_picture_role_counts), graphics_resource{});
         kept_.clear();
@@ -87,9 +100,9 @@ private:
 
     auto ask(vector_picture_role role) -> std::expected<bool, std::string> {
         const auto bit = [](std::size_t at) static { return std::uint64_t{1} << at; };
-        const auto filled = [&](std::size_t at) { return at != role && at != vector_picture_role_counts && resources_[at].object != nil; };
-        const auto held = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(filled) | std::views::transform(bit), std::uint64_t{}, std::bit_or{});
-        const vector_viewing viewing{.drawing = block_.data(), .views = views_.data(), .view_count = views_.size(), .counts = counts_.empty() ? nullptr : counts_.data()};
+        const auto given = [&](std::size_t at) { return at != role && at != vector_picture_role_counts && resources_[at].object != nil; };
+        const auto held = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(given) | std::views::transform(bit), std::uint64_t{}, std::bit_or{});
+        const vector_viewing viewing{.drawing = block_.data(), .views = views_.data(), .view_count = views_.size(), .counts = counts_.empty() ? nullptr : counts_.data(), .query = query_};
         const scheduling_request request{.width = width_, .height = height_, .held = held, .wanted = bit(role)};
         scheduling_refusal refusal{};
         const auto size = vector_picture_plan(&viewing, &request, nullptr, 0U, &refusal);
@@ -126,6 +139,7 @@ private:
     std::vector<vector_view> views_;
     std::uint32_t width_;
     std::uint32_t height_;
+    vector_query query_{};
     std::vector<Kept_object> kept_{};
     std::vector<graphics_resource> resources_ = std::vector<graphics_resource>(vector_picture_role_ramps + 1UZ);
     std::vector<std::byte> counts_{};

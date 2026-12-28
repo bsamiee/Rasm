@@ -8,6 +8,7 @@
 #include <numeric>
 #include <ranges>
 #include <span>
+#include <vector>
 
 #include "graphics/shading/primitives.h"
 
@@ -182,9 +183,10 @@ extern "C" auto imaging_tone_zones_table(const imaging_tone_zones zones, const G
     using graphics::imaging::Zone;
     const auto stated = graphics::imaging::zones_of(zones, graphics::imaging::span_of(style));
     const auto acts = [](const Zone& zone) { return std::ranges::any_of(zone.lanes, [](const Curve& curve) { return curve.mode() != zone_curve_code_identity; }); };
-    const auto end =
-        std::ranges::copy(stated | std::views::filter(acts) | std::views::transform(&Zone::lanes) | std::views::join | std::views::transform(&Curve::texels) | std::views::join, texels).out;
-    return static_cast<std::uint32_t>((end - texels) / (4 * imaging_tone_table_width));
+    const auto rows =
+        stated | std::views::filter(acts) | std::views::transform(&Zone::lanes) | std::views::join | std::views::transform(&Curve::texels) | std::views::join | std::ranges::to<std::vector>();
+    std::ranges::copy(std::as_bytes(std::span{rows}), reinterpret_cast<std::byte*>(texels));
+    return static_cast<std::uint32_t>(rows.size() / (4U * imaging_tone_table_width));
 }
 
 #pragma clang assume_nonnull end

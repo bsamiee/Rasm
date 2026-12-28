@@ -4,6 +4,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/parameter.h"
@@ -157,7 +158,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const float across_middle = metal::copysign(metal::min(metal::abs(middle.point.y), 0.5F * parting), middle.point.y);
     const float2 place = middle.point.xy - float2(0.0F, across_middle) + field;
     const float down = rows > 0U ? metal::clamp(place.y, finest_relief, 2.0F * field.y - finest_relief) : place.y;
-    const Surface_location in_field{float3(place.x, down, middle.point.z), middle.dx, middle.dy};
+    const Surface_location in_field{float3(place.x, down, middle.point.z), middle.dx, middle.dy, middle.outward};
     const Surface_state bare = cells.laid(mounted ? panel.with<&Surface_state::site, &Surface_state::period>(in_field, Pattern_period{}) : held).with<&Surface_state::site>(held.site);
     const Surface_location at = bare.unit.within * wall_axes;
     const uint cell = mounted ? branch(panel.element, bare.element) : bare.element;
@@ -193,7 +194,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     };
     const auto celled = [&] {
         const float side = metal::max(extent.x, extent.y);
-        const float drift = wafer.film_drift > 0.0F && side > 0.0F ? wander<2U>(at.point, side, brownian, 1.0F, at.footprint(), branch(branch(wafer.seed, cell), 4U)).standard().x : 0.0F;
+        const float drift = wafer.film_drift > 0.0F && side > 0.0F ? rough<2U>(at, side, brownian, branch(branch(wafer.seed, cell), 4U)).value : 0.0F;
         const float coating = wafer.film * metal::max(1.0F + wafer.film_spread * normal_quantile(draw.y) + wafer.film_drift * drift, 0.0F);
         const Surface_state sound = bare.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(
             metallic_beneath(dielectric_surface(), wafer.reflected(coating, wafer.etched(at, cell), ambient) * passed, wafer.roughness, 0.0F), uint(material_photovoltaic_constituent_cell), cell);

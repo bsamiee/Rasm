@@ -1,8 +1,11 @@
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Units;
@@ -54,11 +57,18 @@ public closed record RestorePacing {
            select restored;
 }
 
-public sealed record NamedViewState(StateName Name) : NamedState(NamedViews.Table, Name) {
+public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
+    public static NamedTable Table { get; } = new(StringComparer.OrdinalIgnoreCase, static doc => NamedViews.Rows(doc, static view => IO.pure<NamedState>(NamedViews.State(view)))) {
+        Hold = static (doc, viewports) => NamedViews.Held(doc, ViewportSet.Of(viewports)),
+        Importing = Some<Func<RhinoDoc, FilePath, Option<Seq<string>>, IO<Unit>>>(NamedViews.Merged),
+    };
+
+    [Description("Saves what this viewport shows. With neither a source nor a camera, the stored view is saved again")]
     public Option<ViewportTarget> Source { get; init; }
 
     public Option<CameraView> Camera { get; init; }
 
+    [Description("Changes the view before it is stored")]
     public Func<ViewInfo, IO<Unit>> Stage { get; init; } = static _ => unitIO;
 
     public ViewportSet Viewports { get; init; } = new ViewportTarget.Active();
@@ -73,42 +83,36 @@ public sealed record NamedViewState(StateName Name) : NamedState(NamedViews.Tabl
 
     public HostSetting DisplayMode { get; init; }
 
-    protected override IO<Unit> Save(RhinoDoc doc) => NamedViews.Saved(doc, this);
+    protected override IO<Unit> SaveCore(RhinoDoc doc) => NamedViews.Saved(doc, this);
+
+    protected override IO<Unit> RestoreCore(RhinoDoc doc) => NamedViews.Restored(doc, this);
+
+    protected override IO<Unit> RenameCore(RhinoDoc doc, string from, string to) => Calls.Accepted(() => doc.NamedViews.Rename(from, to));
+
+    protected override IO<Unit> DeleteCore(RhinoDoc doc) => NamedViews.Deleted(doc, Name);
+
+    protected override IO<Unit> ArchiveCore(RhinoDoc doc, File3dm archive) => NamedViews.Read(doc, Name, view => IO.lift(() => archive.AllNamedViews.Add(view)));
 
     protected override IO<DocumentHold> Hold(RhinoDoc doc) => NamedViews.Held(doc, Viewports);
 
-    protected override IO<Unit> Restore(RhinoDoc doc) => NamedViews.Restored(doc, this);
+    [Description("Moves, turns or scales the stored view with the model around it")]
+    public IO<Unit> TransformBy(RhinoDoc doc, Transform xform) => Edited(doc, NamedViews.Transformed(doc, this, xform), new Redraw.AllViews(Deferred: true));
 }
 
-public sealed class NamedViews : NamedTable {
-    private NamedViews() : base(StringComparer.OrdinalIgnoreCase) { }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    public static NamedViews Table { get; } = new();
+public static class NamedViews {
 
     // --- [ROWS]
 
-    public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc) => Rows(doc, static view => IO.pure(Entry(view)));
-
-    public override IO<Seq<NamedEntry>> Entries(File3dm file) => Scopes.Acquired(IO.lift(() => Conversions.Rows(file.AllNamedViews))).Map(static views => views.Map(Entry).Strict()).Bracket();
-
-    protected override IO<Unit> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
-        => Reversible(doc, entry, name, static (host, from, to) => Calls.Accepted(() => host.NamedViews.Rename(from, to)));
-
-    protected override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name) => use(Row(file, entry.Name)).Bind(view => IO.lift(() => { view.Name = name; })).Bracket();
-
-    protected override IO<Unit> Delete(RhinoDoc doc, NamedEntry entry) => Written(doc, entry.Name, _ => Deleted(doc, entry.Name));
-
-    protected override IO<Unit> Delete(File3dm file, NamedEntry entry) => use(Row(file, entry.Name)).Bind(view => Calls.Accepted(() => file.AllNamedViews.Delete(view))).Bracket();
-
-    protected override IO<DocumentHold> Hold(RhinoDoc doc, Option<Seq<Guid>> viewports) => Held(doc, ViewportSet.Of(viewports));
-
-    protected override Option<Func<RhinoDoc, NamedEntry, Transform, IO<Unit>>> TransformEntry => Some(Transformed);
-
-    protected override Option<Func<RhinoDoc, FilePath, Option<Seq<StateName>>, IO<Unit>>> Import => Some(Merged);
-
-    protected override Option<Func<RhinoDoc, Seq<NamedEntry>, File3dm, IO<Unit>>> Archive => Some(Archived);
-
-    public override Option<Func<RhinoDoc, Guid, IO<Option<NamedEntry>>>> Current => Some(Shown);
+    [Description("Finds the named view a viewport shows")]
+    public static IO<Option<NamedViewState>> Current(RhinoDoc doc, Guid viewport)
+        => Viewports.With(doc, new ViewportTarget.Id(viewport), row =>
+            from shown in CameraSource.Read(doc, row)
+            let space = Viewports.SpaceIn(Some(row.Viewport))
+            from tolerances in Tolerances.Read(doc, space)
+            from matched in IO.lift(() => Matched(doc, row.Viewport, shown, space, tolerances))
+            select matched);
 
     public static IO<TValue> Read<TValue>(RhinoDoc doc, string name, Func<ViewInfo, IO<TValue>> read)
         => Find(doc, name).Bind(index => use(Snapshot(doc, index)).Bind(read).Bracket()).OnMainThread;
@@ -122,7 +126,7 @@ public sealed class NamedViews : NamedTable {
                    Some: id => read(view).Map(value => Some((id, value))),
                    None: static () => IO.pure(Option<(Guid, TValue)>.None)))
                let values = toHashMap(rows.Somes())
-               from resolved in IO.lift(ids.Traverse(id => values.Find(id).ToFin(Fault.Of(RhinoReason.Missing, (Table, id)))).As())
+               from resolved in IO.lift(ids.Traverse(id => values.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id))).As())
                select resolved;
     }
 
@@ -133,8 +137,8 @@ public sealed class NamedViews : NamedTable {
             return identity.Match(
                 Some: id => (named.Filter(index => Matches(table, index, id))
                     || toSeq(Range(0, table.Count)).Find(index => Matches(table, index, id)))
-                    .ToFin(Fault.Of(RhinoReason.Missing, (Table, id))),
-                None: () => named.ToFin(Table.Missing(name)));
+                    .ToFin(Fault.Of(RhinoReason.Missing, id)),
+                None: () => named.ToFin(Fault.Of(RhinoReason.Missing, name)));
         }).OnMainThread;
 
     private static bool Matches(NamedViewTable table, int index, Guid id) {
@@ -142,39 +146,29 @@ public sealed class NamedViews : NamedTable {
         return Identified(view) == Some(id);
     }
 
-    private IO<ViewInfo> Row(File3dm file, string name) => IO.lift(() => Optional(file.AllNamedViews.FindName(name)).ToFin(Missing(name)));
-
-    private static IO<Seq<T>> Rows<T>(RhinoDoc doc, Func<ViewInfo, IO<T>> read)
+    internal static IO<Seq<T>> Rows<T>(RhinoDoc doc, Func<ViewInfo, IO<T>> read)
         => IO.lift(() => toSeq(Range(0, doc.NamedViews.Count)))
             .Bind(indices => indices.MapM(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(read).Bracket())).OnMainThread;
 
     private static Option<Guid> Identified(ViewInfo view) => Conversions.Present(view.NamedViewId) || Conversions.Present(view.Viewport.Id);
 
-    private static NamedEntry Entry(ViewInfo view) => new(Table, view.Name, Identified(view));
+    internal static NamedViewState State(ViewInfo view) => new(view.Name) { Id = Identified(view) };
 
-    private static IO<Option<NamedEntry>> Shown(RhinoDoc doc, Guid viewport)
-        => Viewports.With(doc, new ViewportTarget.Id(viewport), row =>
-            from shown in CameraSource.Read(doc, row)
-            let space = Viewports.SpaceIn(Some(row.Viewport))
-            from tolerances in Tolerances.Read(doc, space)
-            from matched in IO.lift(() => Matched(doc, row.Viewport, shown, space, tolerances))
-            select matched);
-
-    private static Option<NamedEntry> Matched(RhinoDoc doc, RhinoViewport viewport, CameraView camera, Space space, Tolerances tolerances) {
+    private static Option<NamedViewState> Matched(RhinoDoc doc, RhinoViewport viewport, CameraView camera, Space space, Tolerances tolerances) {
         using ViewInfo live = new(viewport);
         NamedViewTable table = doc.NamedViews;
-        Option<NamedEntry> Match(int index) {
+        Option<NamedViewState> Match(int index) {
             using ViewInfo? view = table[index];
             return view is not null && (view.ViewType is ViewType.PageView) == (space == Space.Page)
-                ? CameraSource.Viewed(view, doc).ToOption().Filter(stored => camera.Matches(stored, tolerances)).Map(_ => Entry(view))
+                ? CameraSource.Viewed(view, doc).ToOption().Filter(stored => camera.Matches(stored, tolerances)).Map(_ => State(view))
                 : None;
         }
 
-        Option<NamedEntry> identity = Conversions.Present(live.NamedViewId).Bind(id => Conversions.Present(table.FindByName(live.Name))
+        Option<NamedViewState> identity = Conversions.Present(live.NamedViewId).Bind(id => Conversions.Present(table.FindByName(live.Name))
             .Filter(index => Matches(table, index, id)).Bind(Match)
             || Range(0, table.Count).Where(index => Matches(table, index, id)).Select(Match).FirstOrDefault());
         return identity || (Range(0, table.Count).SelectMany(index => Match(index).ToSeq()).Take(2).ToArray() switch {
-            [NamedEntry entry] => Some(entry),
+            [NamedViewState state] => Some(state),
             _ => None,
         });
     }
@@ -216,7 +210,7 @@ public sealed class NamedViews : NamedTable {
            from registered in UndoRecords.Register(doc, name, Put(doc, name, prior), Put(doc, name, next))
            select registered;
 
-    private static IO<Unit> Put(RhinoDoc doc, string name, Option<ViewInfo> row) => row.Match(Some: view => Added(doc, view), None: () => Deleted(doc, name));
+    private static IO<Unit> Put(RhinoDoc doc, string name, Option<ViewInfo> row) => row.Match(Some: view => Added(doc, view), None: () => Calls.Accepted(() => doc.NamedViews.Delete(name)));
 
     private static IO<Option<ViewInfo>> Stored(RhinoDoc doc, string name)
         => IO.lift(() => Conversions.Present(doc.NamedViews.FindByName(name))).Bind(found => found.Traverse(index => Snapshot(doc, index)).As());
@@ -229,12 +223,12 @@ public sealed class NamedViews : NamedTable {
 
     private static IO<Unit> Added(RhinoDoc doc, ViewInfo view) => IO.lift(() => Conversions.Required(Conversions.Present(doc.NamedViews.Add(view)))).Map(unit);
 
-    private static IO<Unit> Deleted(RhinoDoc doc, string name) => Calls.Accepted(() => doc.NamedViews.Delete(name));
+    internal static IO<Unit> Deleted(RhinoDoc doc, string name) => Written(doc, name, _ => Put(doc, name, None));
 
     // --- [VIEWPORTS]
 
     internal static IO<Unit> Restored(RhinoDoc doc, NamedViewState state)
-        => (from index in Find(doc, state.Name)
+        => (from index in Find(doc, state.Name, state.Id)
             from stored in use(Calls.Of(() => doc.NamedViews[index]))
             from applied in Viewports.Edit(doc, state.Viewports, row => Applied(doc, state, index, stored, row), new Redraw.Silent())
             select unit).Bracket().OnMainThread;
@@ -309,15 +303,25 @@ public sealed class NamedViews : NamedTable {
 
     // --- [EXCHANGE]
 
-    private static IO<Unit> Transformed(RhinoDoc doc, NamedEntry entry, Transform xform)
-        => Staged(doc, entry.Name, Find(doc, entry.Name).Bind(index => Snapshot(doc, index)), view => Moved(view, xform));
+    internal static IO<Unit> Transformed(RhinoDoc doc, NamedViewState state, Transform xform)
+        => Staged(doc, state.Name, Find(doc, state.Name, state.Id).Bind(index => Snapshot(doc, index)), view => Moved(view, xform));
 
-    private static IO<Unit> Merged(RhinoDoc doc, FilePath path, Option<Seq<StateName>> names)
-        => Table.Imported(doc, path, names, static archive => archive.AllNamedViews, static view => view.Name,
-            (view, scaling) => Moved(view, scaling) >> Saved(doc, view.Name, view));
+    internal static IO<Unit> Merged(RhinoDoc doc, FilePath path, Option<Seq<string>> names)
+        => Imported(doc, path, names, static archive => archive.AllNamedViews, static view => view.Name, (view, scaling) => Moved(view, scaling) >> Saved(doc, view.Name, view));
 
-    private static IO<Unit> Archived(RhinoDoc doc, Seq<NamedEntry> entries, File3dm archive)
-        => entries.IterM(entry => Read(doc, entry.Name, view => IO.lift(() => archive.AllNamedViews.Add(view))));
+    internal static IO<Unit> Imported<T>(
+        RhinoDoc doc, FilePath path, Option<Seq<string>> names, Func<File3dm, IEnumerable<T>> rows, Func<T, string> name, Func<T, Transform, IO<Unit>> write)
+        => Archives.Use(path, read =>
+            from stored in IO.lift(() => Conversions.Rows(rows(read.Model)))
+            let named = stored.ToLookup(name, StringComparer.OrdinalIgnoreCase)
+            from chosen in IO.lift(names.Match(Some: wanted => wanted.Traverse(held => toSeq(named[held]).Head.ToFin(Fault.Of(RhinoReason.Missing, held))).As(), None: () => stored))
+            from scaling in Archives.Scaling(read.Model, doc)
+            from written in chosen.IterM(row => write(row, scaling))
+            select written, Some((Tables: File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.None)));
+
+    internal static Fin<double> Dilation(Transform xform)
+        => Fault.Unless(xform.DecomposeSimilarity(out _, out double dilation, out _, RhinoMath.SqrtEpsilon) is not TransformSimilarityType.NotSimilarity, RhinoReason.Invalid, xform)
+            .Map(_ => Math.Abs(dilation));
 
     private static IO<Unit> Moved(ViewInfo view, Transform xform)
         => from dilation in IO.lift(Dilation(xform))

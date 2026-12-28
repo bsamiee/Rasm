@@ -6,7 +6,6 @@
 #include <array>
 #include <atomic>
 #include <bit>
-#include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +13,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <thread>
@@ -21,11 +21,12 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/session.h"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.h"
 
 namespace test {
 
@@ -63,7 +64,8 @@ public:
                     const auto released = previous == 0U ? std::move(completed.native_owner) : std::shared_ptr<Receipt>{};
                 },
             .context = receipt.get(),
-            .paint = nullptr
+            .paint = nullptr,
+            .picture = nullptr
         };
         rhino_handle handle{};
         const auto status = rhino_display_list_add(session.get(), &list, callbacks, &handle, nullptr);
@@ -78,19 +80,10 @@ public:
 
     auto releases() const noexcept -> unsigned { return receipt_->releases.load(std::memory_order::relaxed); }
 
-    template <typename ReadTime = std::constant_wrapper<std::chrono::steady_clock::now>>
-        requires std::is_nothrow_invocable_r_v<std::chrono::steady_clock::time_point, const ReadTime&>
-    auto await_release(CFTimeInterval timeout = 5.0, const ReadTime& read_time = {}) const noexcept -> unsigned {
-        const auto pump = [timeout, &read_time](const auto& count) noexcept {
-            const auto start = std::invoke_r<std::chrono::steady_clock::time_point>(read_time);
-            auto left = timeout;
-            while (count() == 0U && left >= 0.0 && CFRunLoopRunInMode(kCFRunLoopDefaultMode, left, Boolean{1U}) == kCFRunLoopRunHandledSource) {
-                const auto now = std::invoke_r<std::chrono::steady_clock::time_point>(read_time);
-                left = timeout - std::chrono::duration<CFTimeInterval>{now - start}.count();
-            }
-            return count();
-        };
-        return CFRunLoopGetCurrent() == CFRunLoopGetMain() ? pump([held = *this] noexcept { return held.releases(); }) : releases();
+    auto await_release() const noexcept -> unsigned {
+        constexpr CFTimeInterval patience = 5.0;
+        return data::outcomes::iterate(releases(),
+            [&](unsigned count) { return count == 0U && CFRunLoopRunInMode(kCFRunLoopDefaultMode, patience, Boolean{1U}) == kCFRunLoopRunHandledSource ? std::optional{releases()} : std::nullopt; });
     }
 
 private:

@@ -12,7 +12,6 @@ internal import simd
 public protocol RenderedTransition: Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
 
 @MemberwiseInit(.public) public struct TransitionMaps: Sendable {
-    public var guide: (any MTLTexture)? = nil
     public var motion: (any MTLTexture)? = nil
     public var returning: (any MTLTexture)? = nil
     public var sourceDepth: (any MTLTexture)? = nil
@@ -73,10 +72,8 @@ extension PictureTransition: RenderedTransition {
     public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
         let (stage, maps, output) = (pair.stage, pair.maps, pair.output)
         var record = stated(in: stage)
-        try RenderingError.require(maps.guide == nil || record.scene.wipe.influence > 0, .effectCase)
         try RenderingError.require(!stage.changes || Geometry.code != .morph || maps.motion != nil, .requiredInput)
         try RenderingError.require(!stage.changes || record.scene.camera.parallax == .zero || (maps.sourceDepth != nil && maps.destinationDepth != nil), .requiredInput)
-        record.scene.wipe.light = maps.guide == nil ? record.scene.wipe.light : .zero
         let arriving = try stage.changes ? arrival(record.scene.wipe, over: pair, into: &graph) : nil
         let drift = try maps.motion ?? motion.map { grid throws(RenderingError) in try grid.texture(on: output.device) }
         record.scene.motion = (maps.motion == nil ? motion?.field : nil) ?? record.scene.motion.stated(over: 1)
@@ -104,15 +101,14 @@ extension PictureTransition: RenderedTransition {
     }
 
     private func arrival(_ wipe: effect_transition_wipe, over pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
-        switch (pair.maps.guide, guide) {
+        switch guide {
         case _ where wipe.influence <= 0 || wipe.light.x != wipe.light.y: return nil
-        case (let picture?, _): return picture
-        case (nil, .sampled(let grid, _)?): return try grid.texture(on: pair.output.device)
-        case (nil, .field(let field, _)?):
+        case .sampled(let grid, _)?: return try grid.texture(on: pair.output.device)
+        case .field(let field, _)?:
             let arriving = try graph.effectTexture(like: pair.output, format: .r16Float, label: "Transition.Guide")
             try graph.encode(Pass.fields([FieldTarget(field, into: arriving)], over: FieldBox(SIMD2<Float>(pair.stage.extent)), time: pair.stage.frame.context.time).passes)
             return arriving
-        case (nil, .light?), (nil, nil): throw .unmet(.requiredInput)
+        case .light?, nil: throw .unmet(.requiredInput)
         }
     }
 }

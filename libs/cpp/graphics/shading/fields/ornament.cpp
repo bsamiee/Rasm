@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "field.h"
 #include "graphics/shading/vectors.h"
 #include "symmetry.h"
@@ -25,6 +26,8 @@
 #pragma clang assume_nonnull begin
 
 namespace {
+
+using data::outcomes::borrowed;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -92,9 +95,8 @@ struct Lattice {
     auto window(double reach) const -> std::vector<simd_int2> {
         const auto times = [&](std::size_t axis) { return open[axis] ? 0 : static_cast<int>(std::clamp(std::ceil(reach / height(axis)), 1.0, 100.0)); };
         const std::array most{times(0UZ), times(1UZ)};
-        return std::views::cartesian_product(std::views::iota(-most[1], most[1] + 1), std::views::iota(-most[0], most[0] + 1))
-               | std::views::transform([](const auto& pair) static { return simd_make_int2(std::get<1>(pair), std::get<0>(pair)); })
-               | std::ranges::to<std::vector>();
+        const auto row = [&](int up) { return std::views::iota(-most[0], most[0] + 1) | std::views::transform([up](int along) { return simd_make_int2(along, up); }); };
+        return std::views::iota(-most[1], most[1] + 1) | std::views::transform(row) | std::views::join | std::ranges::to<std::vector>();
     }
 };
 
@@ -278,11 +280,6 @@ struct Made {
 
 #pragma clang unsafe_buffer_usage begin
 
-template <typename Item>
-auto records(Item* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::span<Item> {
-    return {first, first != nullptr ? count : 0UZ};
-}
-
 template <typename Record>
 auto loaded(const void* record) -> Record {
     Record held;
@@ -415,7 +412,7 @@ template <typename Item, typename Alike, typename Kept>
 auto laid_out(const std::vector<Item>& listed, const shading_ornament_design& design, Alike alike, Kept kept) -> std::vector<Item> {
     const std::uint32_t turns = std::clamp(design.symmetry.turns, 1U, static_cast<std::uint32_t>(shading_symmetry_turns));
     const simd_double2 glide = double{design.symmetry.glide.x} * placed(design.along) + double{design.symmetry.glide.y} * placed(design.up);
-    const auto choices = records(design.choices.first, design.choices.count);
+    const auto choices = borrowed(design.choices.first, design.choices.count);
     std::vector<Item> own;
     std::ranges::for_each(listed, [&](const Item& item) {
         std::ranges::for_each(std::views::indices(design.symmetry.mirrored != 0U ? 2U * turns : turns), [&](std::uint32_t index) {
@@ -437,10 +434,10 @@ auto laid_out(const std::vector<Item>& listed, const shading_ornament_design& de
 }
 
 auto listed_tiles(const shading_ornament_design& design) -> std::expected<std::vector<Tile>, field_made> {
-    const auto corners = records(design.corners.first, design.corners.count);
-    const auto tiles = records(design.tiles.first, design.tiles.count);
+    const auto corners = borrowed(design.corners.first, design.corners.count);
+    const auto tiles = borrowed(design.tiles.first, design.tiles.count);
     std::vector<std::size_t> past(tiles.size());
-    std::transform_inclusive_scan(tiles.begin(), tiles.end(), past.begin(), std::plus{}, [](const shading_ornament_tile& tile) static { return std::size_t{tile.corners}; });
+    std::transform_inclusive_scan(tiles.begin(), tiles.end(), past.begin(), std::plus{}, [](const shading_ornament_tile& tile) static { return std::size_t{tile.corners}; }, 0UZ);
     const auto numbers = std::views::indices(tiles.size());
     const auto broken = std::ranges::find_if(numbers, [&](std::size_t index) { return tiles[index].corners < 3U || past[index] > corners.size(); });
     const auto listed = [&] {
@@ -603,7 +600,7 @@ auto strap_bands(const std::vector<Tile>& tiles, simd_double2 angle, double spli
 }
 
 auto join_bands(const std::vector<Tile>& tiles, const shading_ornament_design& design) -> std::expected<std::vector<Band>, field_made> {
-    const auto joins = records(design.joins.first, design.joins.count);
+    const auto joins = borrowed(design.joins.first, design.joins.count);
     const auto sides = sides_of(tiles);
     const auto sound = [&](const shading_ornament_join& join) { return join.from < sides.size() && join.to < sides.size() && join.from != join.to && sides[join.from].tile == sides[join.to].tile; };
     const auto broken = std::ranges::find_if_not(joins, sound);
@@ -617,7 +614,7 @@ auto join_bands(const std::vector<Tile>& tiles, const shading_ornament_design& d
 }
 
 auto arc_bands(const shading_ornament_design& design) -> std::vector<Band> {
-    const auto drawn = records(design.arcs.first, design.arcs.count) | std::views::transform([](const shading_ornament_arc& arc) static {
+    const auto drawn = borrowed(design.arcs.first, design.arcs.count) | std::views::transform([](const shading_ornament_arc& arc) static {
         const bool own = arc.widths.x == 0.0F && arc.widths.y == 0.0F;
         return Band{.row = banded(still(placed(arc.from), own ? 1.0F : arc.widths.x), still(placed(arc.to), own ? 1.0F : arc.widths.y), arc.bulge)};
     });
@@ -953,8 +950,9 @@ auto pieced(Net net, const std::vector<Tile>& tiles) -> Net {
     std::ranges::for_each(found | std::views::filter(std::not_fn(encloses)), [&](const Walked& walk) {
         const Curve& edge = walk.ring.front();
         const simd_double2 inside = edge.at(0.5) + 10.0 * seam * beside(edge.heading(0.5));
-        const auto held = std::views::cartesian_product(std::views::indices(closed), steps)
-                          | std::views::transform([](const auto& pair) static { return Around{.piece = std::get<0>(pair), .step = std::get<1>(pair)}; })
+        const auto held = std::views::indices(closed)
+                          | std::views::transform([&](std::size_t piece) { return steps | std::views::transform([piece](simd_int2 step) { return Around{.piece = piece, .step = step}; }); })
+                          | std::views::join
                           | std::views::filter([&](const Around& own) { return holds(net.pieces[own.piece], inside - net.lattice.offset(own.step)); })
                           | std::ranges::to<std::vector>();
         const auto around = std::ranges::min_element(held, {}, [&](const Around& own) { return net.pieces[own.piece].area; });
@@ -1185,8 +1183,8 @@ auto outlined(const Net& net, shading_ornament_cell& cell) -> field_made {
     });
     const bool asked = cell.corners == nullptr || cell.parts == nullptr;
     const bool fits = !asked && cell.corner_count >= corners.size() && cell.part_count >= parts.size();
-    std::ranges::copy(corners | std::views::take(fits ? std::ranges::ssize(corners) : 0), records(cell.corners, cell.corner_count).begin());
-    std::ranges::copy(parts | std::views::take(fits ? std::ranges::ssize(parts) : 0), records(cell.parts, cell.part_count).begin());
+    std::ranges::copy(corners | std::views::take(fits ? std::ranges::ssize(corners) : 0), borrowed(cell.corners, cell.corner_count).begin());
+    std::ranges::copy(parts | std::views::take(fits ? std::ranges::ssize(parts) : 0), borrowed(cell.parts, cell.part_count).begin());
     cell.corner_count = corners.size();
     cell.part_count = parts.size();
     cell.along = packed(net.lattice.open[0] ? simd_double2{} : net.lattice.along);
@@ -1221,10 +1219,10 @@ auto made_of(const shading_ornament_design& design, const shading_ornament_strap
     const simd_double2 up = placed(design.up);
     const std::uint32_t listed = design.choices.count;
     const bool aligned = simd_length(along) > 0.0 && simd_length(up) > 0.0 && std::abs(wedge(unit(along), unit(up))) < seam;
-    const auto joins = records(design.joins.first, design.joins.count);
+    const auto joins = borrowed(design.joins.first, design.joins.count);
     const std::uint32_t choices = std::ranges::fold_left(joins, 1U, [](std::uint32_t most, const shading_ornament_join& join) static { return std::max(most, join.choice + 1U); });
     const bool varied = design.form == shading_ornament_form_joins && design.choosing != shading_ornament_choosing_listed && choices > 1U;
-    const auto entries = records(design.choices.first, listed);
+    const auto entries = borrowed(design.choices.first, listed);
     const auto unknown = std::ranges::find_if(entries, [&](const shading_ornament_choice& entry) { return entry.choice > choices; });
     const double contact = double{strap.contact};
     const auto formed = [&](const std::vector<Tile>& tiles) -> std::expected<Made, field_made> {
@@ -1272,7 +1270,7 @@ auto built(const shading_ornament_design& design, const shading_ornament_strap& 
 auto shading_ornament_build(const shading_ornament_design* const design, const shading_ornament_strap* const strap, void* _Nullable const block) noexcept -> field_made {
     return built(*design, *strap, [&](const Made& made) {
         const auto bytes = written(made, *design, *strap);
-        const auto room = records(static_cast<std::byte*>(block), bytes.size());
+        const auto room = borrowed(static_cast<std::byte*>(block), bytes.size());
         std::ranges::copy(bytes | std::views::take(std::ranges::ssize(room)), room.begin());
         return field_made{.bytes = bytes.size(), .reason = 0U, .entry = 0U, .part = 0U, .reserved = 0U};
     });

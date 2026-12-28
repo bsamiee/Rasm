@@ -10,10 +10,11 @@ internal import SwiftUI
 private let extent = Resolution.fullHD
 
 private let focus = [
-    EffectCase(Defocus(radius: .share(0.006)), answer: changes(detail: 0.05...0.25)),
+    EffectCase(Defocus(.even(.share(0.006))), answer: changes(detail: 0.05...0.25)),
     EffectCase(answer: changes(detail: 0.05...0.8)) { surfaces throws(RenderingError) in
-        try LensDefocus(
-            depth: surfaces.depth(), focus: Lens_focus(focal_length: 0.015, f_number: 2, sensor_height: 0.024, distance: 0.4, tilt: .init(x: 0, y: 0), curvature: 0), aperture: Aperture(blades: 6))
+        try Defocus(.depth(Following(.picture(.texture(surfaces.depth()))))).with { defocus in
+            defocus.look.lens.focus = Lens_focus(focal_length: 0.015, f_number: 2, sensor_height: 0.024, distance: 0.4, tilt: .zero, curvature: 0)
+        }
     }, EffectCase(Diffraction(), answer: changes(light: 0.93...1.03, detail: 0.1...0.8))
 ]
 
@@ -32,12 +33,20 @@ private let motion = [
     }
 ]
 
+private func street(_ count: Int) -> EffectCase {
+    let lamps = (0..<count).map { index in
+        LensFlare.Lamp(position: .fixed(UnitPoint(x: (0.618 * Double(index)).truncatingRemainder(dividingBy: 1), y: (Double(index) + 0.5) / Double(count))), intensity: 1 / Float(count))
+    }
+    return EffectCase(LensFlare(lamps: lamps), ["lamps": "\(count)"], answer: changes(light: 1.0005...2, detail: 0.95...1.6, touched: 0.005...1, balance: nil))
+}
+
 private let light = [
     EffectCase(Glare(), ["cause": "halo"], answer: changes(light: 0.93...1.02, detail: 0.8...0.96, balance: 0.8...1.05)),
+    EffectCase(Glare(from: .linear(start: .leading, end: .trailing)), ["cause": "halo", "from": "ramp"], answer: changes(light: 0.93...1.02, detail: 0.8...0.99, balance: 0.8...1.1)),
     EffectCase(Glare.halation, ["cause": "soft"], answer: changes(light: 0.95...1.02, detail: 0.85...1.02, touched: 0.02...1, balance: 0.85...1.05)),
     EffectCase(LensFlare(), ["preset": "lensFlare"], answer: changes(light: 1.0005...2, detail: 0.95...1.6, touched: 0.005...1, balance: nil)),
     EffectCase(LensFlare.pointGlare(), ["preset": "pointGlare"], answer: changes(light: 1.0001...1.2, detail: 0.95...1.2, touched: 0.001...0.4)),
-    EffectCase(LightShafts(), answer: changes(light: 1.001...3, detail: 0.9...1.6))
+    street(8), street(64), EffectCase(LightShafts(), answer: changes(light: 1.001...3, detail: 0.9...1.6))
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

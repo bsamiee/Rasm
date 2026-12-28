@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
@@ -36,9 +37,7 @@ auto with_plan(const imaging_convolution& convolution, const scheduling_request&
 }
 
 auto named(const scheduling_plan& plan, std::string_view function) -> std::vector<scheduling_pass> {
-    return graphics::scheduling::listed(plan.passes, plan.pass_count)
-           | std::views::filter([function](const scheduling_pass& pass) { return pass.function == function; })
-           | std::ranges::to<std::vector>();
+    return data::outcomes::borrowed(plan.passes, plan.pass_count) | std::views::filter([function](const scheduling_pass& pass) { return pass.function == function; }) | std::ranges::to<std::vector>();
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -161,7 +160,7 @@ TEST_CASE("Tiles of a spread fill every row of the picture once, whatever the sp
         }) == height);
         CHECK(named(plan, "imaging_convolution_product").size() == joins.size());
         CHECK(named(plan, "imaging_convolution_spread").empty());
-        CHECK(std::ranges::count(graphics::scheduling::listed(plan.resources, plan.resource_count), scheduling_source_prepared, &scheduling_resource::source) == 1);
+        CHECK(std::ranges::count(data::outcomes::borrowed(plan.resources, plan.resource_count), scheduling_source_prepared, &scheduling_resource::source) == 1);
     });
 }
 
@@ -172,7 +171,7 @@ TEST_CASE("A spread of few taps is laid tap by tap, unless its transform is aske
     constexpr std::uint64_t held = (1ULL << imaging_convolution_role_scene) | (1ULL << imaging_convolution_role_spread);
     CHECK(with_plan(convolution, {.width = 640U, .height = 480U, .held = held}, [](const scheduling_plan& plan) static { return named(plan, "imaging_convolution_taps").size() == plan.pass_count; }));
     with_plan(convolution, {.width = 640U, .height = 480U, .held = held, .wanted = 1ULL << imaging_convolution_role_spectrum}, [](const scheduling_plan& plan) static {
-        const auto passes = graphics::scheduling::listed(plan.passes, plan.pass_count)
+        const auto passes = data::outcomes::borrowed(plan.passes, plan.pass_count)
                             | std::views::transform([](const scheduling_pass& pass) static { return std::string{pass.function}; })
                             | std::ranges::to<std::vector>();
         CHECK_THAT(passes, Catch::Matchers::RangeEquals(std::vector<std::string>{"imaging_convolution_spread", "imaging_fourier_lines", "imaging_convolution_total"}));

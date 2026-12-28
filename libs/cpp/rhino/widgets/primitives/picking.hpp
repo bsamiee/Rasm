@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -10,9 +9,8 @@
 #include <utility>
 #include <vector>
 
-#include "apertures.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/lists/evaluations.hpp"
 
 namespace rhino::widgets {
 
@@ -38,34 +36,14 @@ struct Hit {
     std::uint64_t identity{};
     std::optional<ON_2dPoint> source{};
     std::optional<ON_3dPoint> contact_world{};
-    std::optional<Aperture_map> aperture{};
-};
+    std::optional<ON_Xform> pictured{};
 
-struct Copy_pick {
-    std::reference_wrapper<const CRhinoPickContext> world;
-    ON_Xform placed;
-    std::optional<std::optional<CRhinoPickContext>> moved{};
-
-    auto local() -> std::optional<const CRhinoPickContext&>;
-};
-
-struct Pick_sample {
-    double distance{};
-    double selection_depth{};
-    std::optional<ON_3dPoint> point{};
-    std::optional<ON_2dPoint> surface{};
-    ON_COMPONENT_INDEX component{};
-    bool background{};
+    auto rank() const noexcept { return std::tuple{background, passive, priority, distance, depth, identity}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline constexpr data::outcomes::Overloaded pick_rank{
-    [](const Hit& hit) static noexcept { return std::tuple{hit.background, hit.passive, hit.priority, hit.distance, hit.depth, hit.identity}; },
-    [](const Pick_sample& sample) static noexcept { return std::tuple{sample.background, sample.distance, -sample.selection_depth}; }
-};
-
-inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || pick_rank(*right) < pick_rank(*left)) ? right : left; };
+inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || right->rank() < left->rank()) ? right : left; };
 
 auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
     auto candidates = std::views::transform(std::forward<decltype(elements)>(elements), std::move(sample));
@@ -74,12 +52,12 @@ auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
 
 auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::vector<ON_COMPONENT_INDEX>;
 
-auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, Clock::time_point now) -> std::optional<Hit>;
+auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, Clock::time_point now, View_source source = View_source::sampled) -> std::optional<Hit>;
 
 auto pick(List& list, const CRhinoPickContext& context, const Selection& selection, Clock::time_point now) -> std::optional<Hit>;
 
 auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& context, const Selection& selection, CRhinoObjRefArray& picked, Clock::time_point now) -> int;
 
-auto pick_published(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, Clock::time_point now) -> std::optional<Hit>;
+auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const Selection& selection, Clock::time_point now) -> bool;
 
 }

@@ -13,6 +13,8 @@ Use `cpp:testing` for test registration and runners, `cpp:debugging` for runtime
 
 ## [01]-[WORKSPACE]
 
+From the checkout, compile and run heavy portable probes together with `navgan run --scratch <dir> sh -c 'clang++ -O3 probe.cpp -o probe && ./probe'`. Use `navgan run --commit HEAD <command>` for committed sources in a shared checkout.
+
 Use a root project to set shared defaults and add members in dependency order. Give independently configurable members their own `project()`.
 
 ```cmake

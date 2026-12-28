@@ -10,6 +10,7 @@
 #include <span>
 
 #include "clouds.h"
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/weather.h"
 
@@ -208,8 +209,6 @@ auto formed(effect_cloud_deck deck, const Sounding& air, effect_cloud_derived_fl
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" auto effect_cloud_formed(const effect_cloud_deck* deck, const shading_weather_level* levels, std::size_t count, effect_cloud_derived_flags derived) noexcept -> effect_cloud_deck {
-#pragma clang unsafe_buffer_usage begin
-    const std::span rows{levels, count};
-#pragma clang unsafe_buffer_usage end
+    const auto rows = data::outcomes::borrowed(levels, count);
     return rows.empty() ? *deck : graphics::effects::formed(*deck, {rows}, derived);
 }

@@ -44,6 +44,7 @@ Rasm/
 │   ├── cmake/                # Toolchains, triplets, overlay ports and shared modules
 │   ├── dotnet/
 │   ├── licenses/
+│   ├── metal-textures/       # Texture types compiled once for every shader
 │   ├── nix/                  # Development shells
 │   ├── pandoc/               # HTML edition of the language guides
 │   ├── patches/              # Patches of npm and Git dependencies

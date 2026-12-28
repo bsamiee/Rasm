@@ -158,15 +158,23 @@ TEST_CASE("A site kilometers out keeps every stray, stroke and width wherever it
 
 TEST_CASE("Lines of a site stand where the model puts them, kilometers from the origin of its world", "[gpu]") {
     const auto site = GENERATE(10'000.0, 4'000'000.0);
-    CAPTURE(site);
-    with_image(side, side, [site](const Image& image) {
+    const auto grown = GENERATE(false, true);
+    const auto [parallel, visible] = GENERATE(table<bool, double>({{true, 3.2}, {true, 0.0}, {false, 0.0}}));
+    CAPTURE(site, grown, parallel, visible);
+    with_image(side, side, [=](const Image& image) {
+        constexpr float away = 10;
         const Scene scene{.image = image};
         const hatch_family family{.angle = 0.7F, .spacing = 1, .marks = {.width = 0.5F}};
-        const auto marks = laid(scene, 2);
+        auto marks = laid(scene, grown ? 0.5F : 2);
+        marks.least = grown ? 20 : 0;
+        auto& camera = marks.camera.camera;
+        camera.lens.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear;
+        camera.lens.size = {camera.lens.size.x / (parallel ? 1 : away), camera.lens.size.y / (parallel ? 1 : away)};
+        camera.view_to_world.rows[3].z = parallel ? 0 : away;
         const std::vector rows{lines(family)};
         const viewport_sheet sheet{.origin = {1.25, -0.5, 0}, .across = {1, 0, 0}, .up = {0, 1, 0}};
-        const viewport_marking marking{.marks = marks, .rows = rows.data(), .sheets = &sheet, .scene = {site, -site, 0}, .visible = 3.2, .sheet_count = 1, .reserved = 0};
-        const auto actual = scene.stage.picture(viewport_mark_plan, marking, viewport_mark_role_picture, {scene.flat()});
+        const viewport_marking marking{.marks = marks, .rows = rows.data(), .sheets = &sheet, .scene = {site, -site, 0}, .visible = visible, .sheet_count = 1, .reserved = 0};
+        const auto actual = scene.stage.picture(viewport_mark_plan, marking, viewport_mark_role_picture, {scene.flat(parallel ? -away : 0)});
         const auto angle = double{family.angle};
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
             const auto right = site + double{scene.surface().x(x)} - 1.25;

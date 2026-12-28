@@ -1,7 +1,5 @@
 #pragma once
 
-#include <stdint.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -80,30 +78,6 @@ typedef struct rhino_cylinder {
     double height1;
     double height2;
 } rhino_cylinder;
-
-typedef struct rhino_mesh_parameters {
-    double tolerance;
-    double relative_tolerance;
-    double minimum_tolerance;
-    double minimum_edge_length;
-    double maximum_edge_length;
-    double grid_aspect_ratio;
-    double grid_angle_radians;
-    double grid_amplification;
-    double refine_angle_radians;
-    int32_t grid_min_count;
-    int32_t grid_max_count;
-    uint32_t texture_range;
-    uint32_t subd_density;
-    uint8_t subd_location;
-    bool subd_absolute;
-    bool jagged_seams;
-    bool refine;
-    bool simple_planes;
-    bool compute_curvature;
-    bool closed_object_post_process;
-    bool double_precision;
-} rhino_mesh_parameters;
 
 #pragma clang assume_nonnull end
 

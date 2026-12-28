@@ -190,6 +190,23 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     }
 
     [Fact]
+    public async Task ANameTypedInAScriptOffersItsRiseAtTheCrownAndEnterTakesIt() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        const string Name = "panj-o-haft tond";
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            from drawn in (Macro.Of(ArchPlacement.Definition, MacroStep.Of(nameof(ArchParameters.Name), Name),
+                MacroStep.Of(Point3d.Origin), MacroStep.Of(new Point3d(4d * metre, 0d, 0d)), MacroStep.Enter) with { Scripted = true }).Run(doc)
+            from placed in ArchObjects.Definition.FindAll(doc)
+            from standing in IO.lift(() => {
+                ArchShape shape = Assert.Single(placed).State.Shape;
+                Assert.Equal(ArchType.PanjOHaft, shape.Type);
+                Assert.Equal(ArchName.Search(Name)[0].Shape.Rise, shape.Rise, 1e-9);
+            })
+            select standing));
+    }
+
+    [Fact]
     public async Task AScriptLaysTwoRingsOfWholeBricksWithTheInnerOneSetBack() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(

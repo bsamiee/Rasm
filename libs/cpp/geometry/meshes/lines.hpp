@@ -31,20 +31,24 @@ struct Nearest {
     float outside{std::numeric_limits<float>::infinity()};
 };
 
-}
-
-struct mesh_lines {
+struct Lines {
     std::vector<mesh_segment> segments;
     std::vector<std::array<Eigen::Vector3f, 2>> facings;
     std::unique_ptr<RTCDeviceTy, std::constant_wrapper<rtcReleaseDevice>> device;
     std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree;
 
-    explicit mesh_lines(const std::vector<geometry::meshes::Piece>& pieces);
-    mesh_lines(mesh_lines&&) = delete;
-    auto operator=(mesh_lines&&) -> mesh_lines& = delete;
+    explicit Lines(const std::vector<Piece>& pieces);
+    Lines(Lines&&) = delete;
+    auto operator=(Lines&&) -> Lines& = delete;
 
-    auto from(std::uint32_t segment, const Eigen::Vector3f& point) const -> geometry::meshes::Nearest;
-    auto near(const Eigen::Vector3f& point, float reach, const std::function<float(const geometry::meshes::Nearest&, float)>& visit) const -> void;
-    auto nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach) const -> std::optional<geometry::meshes::Nearest>;
-    auto place(const geometry::meshes::Nearest& found) const -> Eigen::Vector3f;
+    auto from(std::uint32_t segment, const Eigen::Vector3f& point) const -> Nearest;
+    auto near(const Eigen::Vector3f& point, float reach, const std::function<float(const Nearest&, float)>& visit) const -> void;
+    auto nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach) const -> std::optional<Nearest>;
+    auto place(const Nearest& found) const -> Eigen::Vector3f;
+};
+
+}
+
+struct mesh_lines : geometry::meshes::Lines {
+    using Lines::Lines;
 };

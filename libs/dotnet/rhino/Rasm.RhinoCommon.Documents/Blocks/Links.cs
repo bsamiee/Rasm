@@ -251,9 +251,9 @@ public static class Links {
     // --- [LAYERS]
 
     public static unsafe IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
-        => IO.lift(() => Native.Pinned(nested, ids => Native.Rows<rhino_linked_layer, LinkedLayer>(
+        => IO.lift(() => Native.Refusing(refused => Native.Pinned(nested, ids => Native.Rows<rhino_linked_layer, LinkedLayer>(
             definition, static row => new LinkedLayer(row.id, Settings(row.reference_file), Settings(row.current)), rows => DocumentNative.rhino_block_linked_layers_read(
-                doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows)))).OnMainThread;
+                doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows, refused))))).OnMainThread;
 
     private static ReferencedLayerState Settings(rhino_layer_settings row)
         => new(

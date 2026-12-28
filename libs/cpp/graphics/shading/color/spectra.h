@@ -523,7 +523,9 @@ PRESET lamp_emitter lamp_sodium_low_pressure SOURCE("NIST, the pair of sodium li
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wold-style-cast"
+#ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
+#endif
 
 static inline float shading_table_place(const float wavelength, const float shortest, const float interval, const float last) {
     const float place = (wavelength - shortest) / interval;
@@ -579,7 +581,9 @@ MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own uni
     }
 }
 
+#ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage end
+#endif
 #pragma clang diagnostic pop
 
 // --- [RENDERING]

@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using Rasm.Imaging;
 using Rasm.Imaging.Files;
@@ -21,12 +23,17 @@ public sealed record MaterialExr : MaterialFormat {
     private const string AcrossAttribute = "material:uaddressmode";
     private const string DownAttribute = "material:vaddressmode";
     private const string UvAttribute = "material:texcoord";
+    private const string RangesAttribute = "material:ranges";
     private static readonly Lazy<string> s_properties = new(static () => {
         using JsonDocument listing = JsonDocument.Parse(MaterialListing.Source);
         return listing.RootElement.GetProperty("channels").GetRawText();
     });
 
+    [Description("A part of the file for each property, in place of one part with a layer for each. A file saved again keeps the parts it has")]
     public bool Multipart { get; init; }
+
+    [Description("Uncompressed suits a wall that is larger than memory. Its file is read where it is looked at, and saving maps read from it writes only the parts laid on them since")]
+    public ExrCompression Compression { get; init; } = ExrCompression.Zip;
 
     public override string Name => "OpenEXR";
 
@@ -37,32 +44,42 @@ public sealed record MaterialExr : MaterialFormat {
     // --- [WRITING]
 
     public override IO<Seq<(string Name, BlobSource Source)>> Files(MaterialMaps maps, string file)
-        => IO.lift(() => Image(maps)).Map(image => Seq((file, (BlobSource)new BlobSource.Writer(stream => image.Write(FileMetadata.Empty, stream)))));
+        => IO.lift(() => Image(maps).Map(image => {
+            Seq<PropertyPlane> planes = toSeq(maps.Planes);
+            string next = image.Fields[RangesAttribute];
+            return Seq((file, (from mapped in maps.File.Filter(lanes => Compression == ExrCompression.Uncompressed && lanes.DisplayOrigin == maps.DisplayOrigin && lanes.Holds(planes))
+                               from held in mapped.Fields.Find(RangesAttribute).Filter(ranges => ranges.Length == next.Length && mapped.Fields.SetItem(RangesAttribute, next) == image.Fields)
+                               select (BlobSource)new BlobSource.PathWriter(target => mapped.Save(target, planes, (held, next))))
+                .IfNone(() => new BlobSource.Writer(stream => image.Write(FileMetadata.Empty, stream)))));
+        }));
 
     public Fin<ImageFile.Exr> Image(MaterialMaps maps)
-        => Planes(maps).Map(planes => Image(planes, Fields(maps, maps.Values.Omitted(planes.Map(static plane => plane.Property)))) with {
-            Multipart = Multipart,
-            DisplayOrigin = maps.DisplayOrigin,
-        });
+        => Planes(maps).Map(planes => Image(planes, Fields(maps, maps.Values.Omitted(planes.Map(static plane => plane.Property)))) with { DisplayOrigin = maps.DisplayOrigin });
 
-    private static Fin<Seq<(material_property Property, PixelStream Pixels)>> Planes(MaterialMaps maps)
+    private static Fin<Seq<(material_property Property, PixelStream Pixels, Option<LaneRange> Range)>> Planes(MaterialMaps maps)
         => maps.Planes.IsEmpty
             ? from property in maps.Values.Properties.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(maps)))
               from texel in PixelFrame.Row([maps.Values.Texel.Values(property)], new PixelContent.Values())
-              select Seq((Property: property, Pixels: (PixelStream)texel))
-            : toSeq(maps.Planes).Map(static plane => (Property: plane.Channel.Property, Pixels: plane.Stream)).Strict();
+              select Seq((Property: property, Pixels: (PixelStream)texel, Range: Option<LaneRange>.None))
+            : toSeq(maps.Planes).Map(static plane => (Property: plane.Channel.Property, Pixels: plane.Stream, Range: Some(plane.Range))).Strict();
 
-    public static IO<Unit> Write(Stream stream, MapPlacement placement, MaterialValues constants, Seq<(material_property Property, PixelStream Pixels)> planes)
+    [Description("Writes planes as a caller forms them, holding one band of rows at a time. A range that is known is stated, so whoever opens the file need not find it")]
+    public IO<Unit> Write(Stream stream, MapPlacement placement, MaterialValues constants, Seq<(material_property Property, PixelStream Pixels, Option<LaneRange> Range)> planes)
         => from extent in IO.lift(planes.Head.Map(static plane => plane.Pixels.Extent).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(planes))))
            let fields = Stated(Map<string, string>(), placement, Pitch(placement, extent), constants.Omitted(planes.Map(static plane => plane.Property)))
            from written in Image(planes, fields).Write(FileMetadata.Empty, stream)
            select written;
 
-    private static ImageFile.Exr Image(Seq<(material_property Property, PixelStream Pixels)> planes, Map<string, string> fields)
+    private ImageFile.Exr Image(Seq<(material_property Property, PixelStream Pixels, Option<LaneRange> Range)> planes, Map<string, string> fields)
         => new(planes.Map(static plane => new ExrLayer<PixelStream>(plane.Property.Channel.Exchange, plane.Pixels, Layout(plane.Property.Channel))).Strict(),
-            OutputDepth.Float32, ExrCompression.Zip, Multipart: true) {
-            Fields = fields.AddOrUpdate(PropertiesAttribute, s_properties.Value),
+            OutputDepth.Float32, Compression, Multipart) {
+            Fields = fields.AddOrUpdate(PropertiesAttribute, s_properties.Value).AddOrUpdate(RangesAttribute, Ranges(planes.Choose(static plane => plane.Range.Map(range => (plane.Property.Channel, range))))),
         };
+
+    private static string Ranges(Seq<(MaterialChannel Channel, LaneRange Range)> planes)
+        => $"{{{string.Join(',', planes.Map(static plane => (plane.Channel, Ends: toSeq(Enumerable.Range(0, plane.Channel.Lanes)).Bind(lane => Seq(plane.Range.Least[lane], plane.Range.Most[lane])).Strict()))
+            .Filter(static plane => !plane.Channel.Derived && plane.Ends.ForAll(float.IsFinite))
+            .Map(static plane => $"\"{plane.Channel.Exchange}\":[{string.Join(',', plane.Ends.Map(static end => string.Create(CultureInfo.InvariantCulture, $"{end,16:E8}")))}]"))}}}";
 
     private static ExrChannels Layout(MaterialChannel channel) => new(toSeq(channel.Color ? "RGBA" : "XYZW").Take(channel.Lanes).Map(static lane => lane.ToString()).Strict());
 
@@ -126,7 +143,7 @@ public sealed record MaterialExr : MaterialFormat {
            from across in fields.Find(AcrossAttribute).Traverse(Address).As()
            from down in fields.Find(DownAttribute).Traverse(Address).As()
            select new Description(values, pitch, across, down, fields.Find(UvAttribute),
-               fields.Filter(static (key, _) => key is not (TexelAttribute or PropertiesAttribute or ComponentsAttribute or PitchAttribute or AcrossAttribute or DownAttribute or UvAttribute)));
+               fields.Filter(static (key, _) => key is not (TexelAttribute or PropertiesAttribute or RangesAttribute or ComponentsAttribute or PitchAttribute or AcrossAttribute or DownAttribute or UvAttribute)));
 
     internal static Fin<WrapMode> Address(string text)
         => WrapMode.TryGet(text is "constant" ? WrapMode.Black.Key : text, out WrapMode? mode) ? mode : Fault.Of(ImagingReason.Unsupported, text);
@@ -151,21 +168,42 @@ public sealed record MaterialExr : MaterialFormat {
 
     public override IO<Seq<MaterialImport>> Read(string path)
         => ImageFile.Exr.Open(path, file => file.Metadata.Fields.Keys.Any(static key => key is TexelAttribute or PropertiesAttribute or ComponentsAttribute or PitchAttribute)
-            ? Read(file).Map(maps => Seq(new MaterialImport(Path.GetFileNameWithoutExtension(path), maps, Unread(file))))
+            ? Read(file, path).Map(maps => Seq(new MaterialImport(Path.GetFileNameWithoutExtension(path), maps, Unread(file))))
             : IO.pure(Seq<MaterialImport>())).Bind(read => read.IsEmpty ? new TextureSet().Read(path) : IO.pure(read));
 
     private static Seq<string> Unread(ExrSource file)
         => file.Planes.Choose(static plane => plane.Name).Filter(static name => MaterialListing.Channel(name).IsNone).Distinct().Strict();
 
-    private static IO<MaterialMaps> Read(ExrSource file)
+    private static IO<MaterialMaps> Read(ExrSource file, string path)
         => from layers in IO.lift(() => toSeq(MaterialListing.Current.Channels).Traverse(channel => Found(channel, file.Planes)).As().Map(static found => found.Somes().Strict()))
            from origin in IO.lift(Origin(layers.Map(static layer => layer.Plane)))
            from description in IO.lift(Read(file.Metadata.Fields))
-           from planes in layers.AsEnumerable().GroupBy(static layer => layer.Plane.Part).MapM(part =>
-               file.Read(toSeq(part).Map(static layer => (layer.Plane, Layout(layer.Channel)))).Map(frames =>
-                   toSeq(part.Zip(frames, static (layer, pixels) => PropertyPlane.Of(layer.Channel.Property, pixels))).Strict()))
-           from maps in IO.lift(() => MaterialMaps.Of(description.Values, planes.Flatten().Strict()))
-           select description.Applied(maps) with { DisplayOrigin = origin };
+           from lanes in IO.lift(() => MappedLanes.Reaches(path) ? layers.Traverse(layer => Plain(file, layer.Channel, layer.Plane)).As().Map(static found => found.Flatten().Strict()) : None)
+           from shape in IO.lift(file.Stream(layers[0].Plane))
+           from mapped in IO.lift(() => lanes.Map(starts => new MappedLanes(path, origin, file.Metadata.Fields, shape.Window.Width, starts)))
+           from planes in mapped.Match(
+               Some: held => IO.lift(() => Mapped(held, layers.Map(static layer => layer.Channel), shape, file.Metadata.Fields)),
+               None: () => Decoded(file, layers))
+           from maps in IO.lift(() => MaterialMaps.Of(description.Values, planes))
+           select description.Applied(maps) with { DisplayOrigin = origin, File = mapped };
+
+    private static IO<Seq<PropertyPlane>> Decoded(ExrSource file, Seq<(MaterialChannel Channel, ExrPlane Plane)> layers)
+        => layers.AsEnumerable().GroupBy(static layer => layer.Plane.Part).MapM(part =>
+            file.Read(toSeq(part).Map(static layer => (layer.Plane, Layout(layer.Channel)))).Map(frames =>
+                toSeq(part.Zip(frames, static (layer, pixels) => PropertyPlane.Of(layer.Channel.Property, pixels))).Strict())).Map(static planes => planes.Flatten().Strict());
+
+    private static Seq<PropertyPlane> Mapped(MappedLanes lanes, Seq<MaterialChannel> channels, PixelStream shape, Map<string, string> fields) {
+        FrozenDictionary<string, ImmutableArray<float>> ranges = fields.Find(RangesAttribute).Bind(static text => Decoded<ImmutableArray<float>>(text).ToOption())
+            .IfNone([]).ToFrozenDictionary(StringComparer.Ordinal);
+        return [.. channels.AsParallel().Select(channel => lanes.Plane(channel, shape.Extent, shape.Window,
+            ranges.TryGetValue(channel.Exchange, out ImmutableArray<float> ends) && ends.Length == 2 * channel.Lanes ? Some(new LaneRange(Ends(ends, 0), Ends(ends, 1))) : None))];
+
+        static Vector4 Ends(ImmutableArray<float> ends, int end) => Enumerable.Range(0, ends.Length / 2).Aggregate(Vector4.Zero, (held, lane) => held.WithElement(lane, ends[(2 * lane) + end]));
+    }
+
+    private static Option<Seq<(material_property Property, int Lane, ImmutableArray<long> Starts)>> Plain(ExrSource file, MaterialChannel channel, ExrPlane plane)
+        => file.Rows(plane).Bind(rows => Layout(channel).Names.Map(static (name, lane) => (Name: name, Lane: lane)).Traverse(row =>
+            plane.Components.Zip(rows).Find(held => string.Equals(held.First, row.Name, StringComparison.Ordinal)).Map(held => (channel.Property, row.Lane, held.Second))).As());
 
     private static Fin<Option<(MaterialChannel Channel, ExrPlane Plane)>> Found(MaterialChannel channel, Seq<ExrPlane> planes)
         => planes.Filter(plane => plane.Name == Some(channel.Exchange)).Strict() switch {

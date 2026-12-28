@@ -14,6 +14,7 @@
 
 extern "C" {
 #include "graphics/imaging/film/frame.h"
+#include "graphics/imaging/film/presets.h"
 }
 
 namespace {

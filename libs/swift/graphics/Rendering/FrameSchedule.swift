@@ -133,7 +133,7 @@ package final class FrameSchedule: Sendable {
         }
     }
 
-    package func acquire() async throws(RenderingError) -> Int {
+    func acquire() async throws(RenderingError) -> Int {
         try RenderingError.checkCancellation()
         try access.check()
         let waiter = Deferred<Int, RenderingError>()
@@ -161,7 +161,7 @@ package final class FrameSchedule: Sendable {
         }
     }
 
-    package func release(_ slot: Int) {
+    func release(_ slot: Int) {
         let waiter = state.withLock { held in
             let waiter = held.waiting.popFirst()
             held.free.append(contentsOf: waiter == nil ? [slot] : [])
@@ -175,7 +175,7 @@ package final class FrameSchedule: Sendable {
 
     // --- [FRAMES]
 
-    package func begin(
+    func begin(
         on slot: Int, answer: @escaping @Sendable (GPUCommitMetrics.ID, Result<Feedback, RenderingError>) -> Void, signal: @escaping @Sendable () -> Void = {},
         retire: @escaping @Sendable () -> Void = {}
     ) throws(RenderingError) -> GPUCommitMetrics.ID {
@@ -202,7 +202,7 @@ package final class FrameSchedule: Sendable {
         }
     }
 
-    package func complete(_ id: GPUCommitMetrics.ID, with feedback: Feedback) {
+    func complete(_ id: GPUCommitMetrics.ID, with feedback: Feedback) {
         let fault = feedback.error.map { Fault(first: id, failure: .submissionFailed(id, $0), reason: GPUFault($0)) }
         let now = access.scheduler.elapsed()
         let (refused, retired) = state.withLock { held in
@@ -295,7 +295,7 @@ package final class FrameSchedule: Sendable {
 
     // --- [RECOVERY]
 
-    package func settled() async throws(RenderingError) {
+    func settled() async throws(RenderingError) {
         switch fault?.isRecoverable {
         case true?: try await drained()
         case false?, nil: ()
@@ -320,7 +320,7 @@ package final class FrameSchedule: Sendable {
 
     private func returnsMemory(since ended: GPUCommitMetrics.ID) -> Bool { state.withLock { held in !held.isIdle || held.completed != ended } }
 
-    package func clearFault() throws(RenderingError) -> Bool {
+    func clearFault() throws(RenderingError) -> Bool {
         try access.check()
         return try state.withLock { held throws(RenderingError) in
             switch held.fault {

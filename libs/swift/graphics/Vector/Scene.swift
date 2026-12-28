@@ -101,7 +101,7 @@ public final class VectorScene: Sendable {
                     unsafe counts.withUnsafeBytes { counts in
                         var viewing = unsafe vector_viewing(
                             drawing: block.baseAddress.unsafelyUnwrapped, views: views.baseAddress.unsafelyUnwrapped, view_count: views.count, counts: counts.isEmpty ? nil : counts.baseAddress,
-                            scratch: memory ?? 0, blended: blending ? 1 : 0, reserved: 0)
+                            scratch: memory ?? 0, blended: blending ? 1 : 0, reserved: 0, query: vector_query())
                         return unsafe vector_picture_plan(&viewing, request, storage, size, refusal)
                     }
                 }

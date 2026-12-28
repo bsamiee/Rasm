@@ -35,7 +35,6 @@ constexpr NSUInteger buffer_slots = 31U;
 constexpr NSUInteger texture_slots = 128U;
 constexpr std::size_t ring_depth = 3U;
 constexpr std::chrono::seconds patience{10};
-constexpr std::ptrdiff_t precise_timestamp_limit = 4;
 constexpr MTLStages compute_stages = MTLStageDispatch | MTLStageBlit;
 constexpr MTLStages render_stages = MTLStageVertex | MTLStageFragment;
 
@@ -48,18 +47,9 @@ struct Timestamp_span {
 
 struct Timeline {
     id<MTL4CounterHeap> heap;
-    Commit_mode mode;
     std::vector<Timestamp_span> spans{};
     NSUInteger used{};
 };
-
-struct Render_mark {
-    MTLRenderStages stage;
-    std::string_view suffix;
-};
-
-constexpr std::array pass_marks{Render_mark{.stage = MTLRenderStageFragment, .suffix = ""}};
-constexpr std::array stage_marks{Render_mark{.stage = MTLRenderStageVertex, .suffix = "_vertex"}, Render_mark{.stage = MTLRenderStageFragment, .suffix = "_fragment"}};
 
 struct Compute_program {
     std::string entry;
@@ -624,32 +614,15 @@ auto bind_arguments(id<MTL4ArgumentTable> _Nonnull table, std::span<const Buffer
     std::ranges::for_each(textures, [table](const Texture_binding& binding) { [table setTexture:binding.texture.gpuResourceID atIndex:binding.index]; });
 }
 
-auto reserved(Timeline& timeline, NSUInteger closing) -> std::optional<NSUInteger> { return closing == 0U ? std::nullopt : std::optional{std::exchange(timeline.used, timeline.used + closing + 1U)}; }
-
-auto render_marks(Commit_mode mode) -> std::span<const Render_mark> {
-    switch (mode) {
-    case Commit_mode::unmeasured:
-        return {};
-    case Commit_mode::pass_timestamps:
-        return pass_marks;
-    case Commit_mode::stage_timestamps_precise:
-        return stage_marks;
-    }
-    __builtin_verbose_trap("compute harness", "unknown commit mode");
+auto opened(Timeline& timeline, std::string_view label) -> std::optional<NSUInteger> {
+    const auto next = [&] { return timeline.spans.emplace_back(std::string{label}, std::exchange(timeline.used, timeline.used + 2U)).start_index; };
+    return timeline.heap == nil ? std::nullopt : std::optional{next()};
 }
 
 auto recording_passes(const auto& commands, Commit_mode mode) {
-    const auto shares_encoder = [mode](const Compiled_command& left, const Compiled_command& right) {
-        const auto stages = left.stages() | right.stages();
-        return mode == Commit_mode::unmeasured ? (stages & render_stages) == 0U : mode == Commit_mode::stage_timestamps_precise && stages == MTLStageDispatch;
-    };
-    return commands | std::views::chunk_by(shares_encoder) | std::views::transform([mode](auto run) {
-        const auto count = std::ranges::distance(run);
-        const auto width = mode == Commit_mode::stage_timestamps_precise && count >= precise_timestamp_limit ? decltype(count){precise_timestamp_limit - 1} : count;
-        return std::views::iota(decltype(count){0}, count)
-               | std::views::stride(width)
-               | std::views::transform([first = run.begin(), width, count](auto offset) { return std::views::counted(first + offset, std::min(width, count - offset)); });
-    }) | std::views::join;
+    return commands | std::views::chunk_by([mode](const Compiled_command& left, const Compiled_command& right) {
+        return mode == Commit_mode::unmeasured && ((left.stages() | right.stages()) & render_stages) == 0U;
+    });
 }
 
 template <typename Encoder>
@@ -677,8 +650,7 @@ auto encode_render(id<MTL4CommandBuffer> _Nonnull command_buffer,
         attachment.clearDepth = depth.clear;
     });
     return encode_pass([command_buffer renderCommandEncoderWithDescriptor:descriptor], "Cannot create a Metal 4 render encoder", [&](id<MTL4RenderCommandEncoder> _Nonnull encoder) {
-        const auto marks = render_marks(timeline.mode);
-        const auto start = reserved(timeline, marks.size());
+        const auto start = opened(timeline, label);
         const auto stamp = [&](MTLRenderStages stage, NSUInteger slot) {
             [encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise afterStage:stage intoHeap:timeline.heap atIndex:slot];
         };
@@ -693,19 +665,14 @@ auto encode_render(id<MTL4CommandBuffer> _Nonnull command_buffer,
             retained_objects.push_back(draw.depth_stencil_state);
             [encoder setRenderPipelineState:compiled.pipeline];
             [encoder setDepthStencilState:draw.depth_stencil_state];
-            [encoder drawPrimitives:draw.primitive vertexStart:0U vertexCount:draw.vertex_count instanceCount:draw.instance_count baseInstance:draw.base_instance];
+            [encoder drawPrimitives:draw.primitive vertexStart:0U vertexCount:draw.vertex_count instanceCount:draw.instance_count];
         });
-        std::ranges::for_each(start, [&](NSUInteger slot) {
-            std::ranges::for_each(std::views::indices(marks.size()), [&](std::size_t at) {
-                stamp(marks[at].stage, slot + at + 1U);
-                timeline.spans.push_back(Timestamp_span{.label = std::format("{}{}", label, marks[at].suffix), .start_index = slot + at});
-            });
-        });
+        std::ranges::for_each(start, [&](NSUInteger slot) { stamp(MTLRenderStageFragment, slot + 1U); });
     });
 }
 
 auto encode_compute(id<MTL4CommandBuffer> _Nonnull command_buffer, id<MTL4ArgumentTable> _Nonnull table, const auto& commands, Timeline& timeline) -> std::expected<void, Compute_error> {
-    const auto start = reserved(timeline, timeline.mode == Commit_mode::unmeasured ? 0U : static_cast<NSUInteger>(commands.size()));
+    const auto start = opened(timeline, commands.front().label());
     const auto blit_start = commands.front().stages() == MTLStageBlit ? start : std::nullopt;
     const auto stamp_blit = [&](NSUInteger slot) { [command_buffer writeTimestampIntoHeap:timeline.heap atIndex:slot]; };
     std::ranges::for_each(blit_start, stamp_blit);
@@ -723,22 +690,15 @@ auto encode_compute(id<MTL4CommandBuffer> _Nonnull command_buffer, id<MTL4Argume
         };
         const auto dispatch_start = blit_start ? std::nullopt : start;
         const auto stamp = [&](NSUInteger slot) { [encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise intoHeap:timeline.heap atIndex:slot]; };
-        const auto step = [&](const auto& row) {
-            const auto& [offset, command] = row;
-            const auto index = static_cast<NSUInteger>(offset);
-            command.visit(encode);
-            std::ranges::for_each(dispatch_start, [&](NSUInteger slot) { stamp(slot + index + 1U); });
-            std::ranges::for_each(start, [&](NSUInteger slot) { timeline.spans.push_back(Timestamp_span{.label = std::string{command.label()}, .start_index = slot + index}); });
-        };
-        const auto indexed = commands | std::views::enumerate;
         [encoder setArgumentTable:table];
         [encoder barrierAfterQueueStages:compute_stages | render_stages beforeStages:compute_stages visibilityOptions:MTL4VisibilityOptionDevice];
         std::ranges::for_each(dispatch_start, stamp);
-        step(indexed.front());
-        std::ranges::for_each(indexed | std::views::drop(1U), [&](const auto& row) {
+        commands.front().visit(encode);
+        std::ranges::for_each(commands | std::views::drop(1), [&](const Compiled_command& command) {
             [encoder barrierAfterEncoderStages:compute_stages beforeEncoderStages:compute_stages visibilityOptions:MTL4VisibilityOptionDevice];
-            step(row);
+            command.visit(encode);
         });
+        std::ranges::for_each(dispatch_start, [&](NSUInteger slot) { stamp(slot + 1U); });
     }).transform([&] { std::ranges::for_each(blit_start, [&](NSUInteger slot) { stamp_blit(slot + 1U); }); });
 }
 
@@ -870,8 +830,7 @@ auto Compute_harness::commit(std::span<const Compiled_command> cycle, std::size_
             })
             .and_then([&] { return require(!slot.landed.valid() || arrived(slot.landed), Compute_failure::command, "Metal 4 command allocator stayed in flight past the completion timeout"); })
             .and_then([&] -> std::expected<NSUInteger, Compute_error> {
-                const auto renders = mode == Commit_mode::stage_timestamps_precise ? std::ranges::count(commands, render_stages, &Compiled_command::stages) : 0;
-                const auto counters = mode == Commit_mode::unmeasured ? NSUInteger{} : 2U * count + static_cast<NSUInteger>(renders);
+                const auto counters = mode == Commit_mode::unmeasured ? NSUInteger{} : 2U * count;
                 const auto prepare = [&] {
                     MTL4CounterHeapDescriptor* const descriptor = [MTL4CounterHeapDescriptor new];
                     descriptor.type = MTL4CounterHeapTypeTimestamp;
@@ -888,13 +847,13 @@ auto Compute_harness::commit(std::span<const Compiled_command> cycle, std::size_
             .and_then([&](NSUInteger counters) {
                 const id<MTL4CommandBuffer> command_buffer = slot.command;
                 const auto encode_start = held.clock();
-                Submission::Resources resources{.residency = residency, .allocator = slot.allocator, .command = slot.command, .timeline = {.heap = slot.counters, .mode = mode}};
+                Submission::Resources resources{.residency = residency, .allocator = slot.allocator, .command = slot.command, .timeline = {.heap = counters == 0U ? nil : slot.counters}};
                 [resources.allocator reset];
                 [command_buffer beginCommandBufferWithAllocator:resources.allocator];
                 const auto encoded = recording(
                     [&] {
                         [command_buffer useResidencySet:residency.membership_->set];
-                        [(mode == Commit_mode::unmeasured ? nil : resources.timeline.heap) invalidateCounterRange:NSMakeRange(0U, counters)];
+                        [resources.timeline.heap invalidateCounterRange:NSMakeRange(0U, counters)];
                         return each(recording_passes(commands, mode), [&](const auto& batch) {
                             const auto& command = batch.front();
                             return command.visit(Overloaded{

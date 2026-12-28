@@ -17,6 +17,7 @@
                     "center": [1.2, 1.3, 1.5],
                     "across": [-0.5878428, 0.5426241, 0],
                     "up": [0.3509128, 0.3801555, -0.6101983],
+                    "edge": -0.6,
                     "radiance": [1.7407, 1.7407, 1.7407]
                 }
             ],
@@ -27,6 +28,51 @@
             "title": "Sun and blue sky",
             "lights": [{ "name": "sun", "shape": "distant", "center": [-0.5, 0.5, 0.7071], "angular_radius": 0.00465, "radiance": [40930, 38310, 35070] }],
             "backdrop": { "sky": [0.183, 0.225, 0.276], "ground": 0.2, "horizon_width": 0.1, "softbox_width": 0.1 },
+            "gain": [1, 1, 1]
+        },
+        "bottle": {
+            "title": "Strips behind glass",
+            "source": "Two strips of 0.3 x 1.2 m and dark cards, as guides to product photography set them for a bottle 0.3 m tall. Strengths worked out for a highlight of 1 in glass of index 1.5",
+            "lights": [
+                {
+                    "name": "left",
+                    "shape": "rectangle",
+                    "center": [-1.87939, 0.68404, 0],
+                    "across": [0.17101, 0.46985, 0],
+                    "up": [0, 0, 2],
+                    "radiance": [14.34, 14.34, 14.34]
+                },
+                {
+                    "name": "right",
+                    "shape": "rectangle",
+                    "center": [1.87939, 0.68404, 0],
+                    "across": [0.17101, -0.46985, 0],
+                    "up": [0, 0, 2],
+                    "radiance": [14.34, 14.34, 14.34]
+                }
+            ],
+            "masks": [
+                { "name": "left_card", "center": [-1.77265, -0.31257, 0], "across": [-0.08963, 0.5083, 0], "up": [0, 0, 2.2] },
+                { "name": "right_card", "center": [1.77265, -0.31257, 0], "across": [-0.08963, -0.5083, 0], "up": [0, 0, 2.2] }
+            ],
+            "backdrop": { "sky": [0.25, 0.25, 0.25], "ground": 1, "horizon_width": 0.1, "softbox_width": 0.1 },
+            "gain": [1, 1, 1]
+        },
+        "table_top": {
+            "title": "Overhead box",
+            "source": "A softbox of 1 x 1.4 m tilted over a set 0.7 m wide, as guides to product photography place it. Strengths worked out for a white face of 1",
+            "lights": [
+                {
+                    "name": "box",
+                    "shape": "rectangle",
+                    "center": [0, 0.5, 1.2],
+                    "across": [0, 0.90631, -0.42262],
+                    "up": [0.71429, 0, 0],
+                    "fade": 0.6,
+                    "radiance": [2.835, 2.835, 2.835]
+                }
+            ],
+            "backdrop": { "sky": [0.15, 0.15, 0.15], "ground": 0.25, "horizon_width": 0.1, "softbox_width": 0.1 },
             "gain": [1, 1, 1]
         }
     },

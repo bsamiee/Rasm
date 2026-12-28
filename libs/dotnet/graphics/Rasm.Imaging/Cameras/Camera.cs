@@ -22,7 +22,9 @@ public sealed partial record Shutter {
 }
 
 public sealed partial record Iris {
-    public static ImmutableArray<Vector2> Quadrature { get; } = [.. new GaussLegendreRule(-1d, 1d, 16).Samples];
+    public static ImmutableArray<Vector2> Quadrature { get; } = [.. new GaussLegendreRule(-1d, 1d, 16) switch {
+        var rule => rule.Abscissas.Zip(rule.Weights, static (place, weight) => new Vector2((float)place, (float)weight)),
+    }];
 
     [Description("Distance from the middle to a corner, where 1 is the radius of a blur")]
     public float Circumradius => CameraTypes.imaging_iris_circumradius(Blades, Roundness);
@@ -97,7 +99,7 @@ public sealed partial record LensFocus {
 
     [Description("Picture value of a surface of 1 cd/m2, where the metered gray is 0.18")]
     public double Exposed(Exposure exposure, double squeeze = 1d)
-        => CameraTypes.lens_exposed(new Lens {
+        => CameraTypes.lens_exposed(new Shading.Lens {
             focus = Optics, pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
             exposure = new imaging_exposure {
                 shutter = new imaging_shutter { seconds = (float)exposure.Shutter.Seconds.TotalSeconds, opening = exposure.Shutter.Opening, closing = exposure.Shutter.Closing },

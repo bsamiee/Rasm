@@ -13,9 +13,9 @@ public import Rendering
 
 private struct SurfaceDisplaySignature: Equatable, Sendable {
     let deviceID: UInt64
-    let pixelFormat: MTLPixelFormat
-    let colorSpace: PixelColorSpace
-    let dynamicRange: SurfaceDynamicRange
+    let pixels: PixelContract
+    let upscales: Bool
+    let dynamicRange: CALayer.DynamicRange
     let headroom: CGFloat
     let drawableAccess: MetalSurfaceConfiguration.DrawableAccess
     let presentsWithTransaction: Bool
@@ -34,8 +34,6 @@ private struct PreparationKey: Equatable, Sendable {
 private struct SurfaceHostState: Sendable {
     var drawableSize: CGSize = .zero
     var drawnSize: CGSize = .zero
-    var pixels = PixelContract.edr
-    var upscales = false
     var headroom: CGFloat = 1
     var displaySignature: SurfaceDisplaySignature?
 }
@@ -84,7 +82,7 @@ private struct SurfaceHostState: Sendable {
     private var statusContinuation: AsyncStream<MetalSurfaceStatus>.Continuation?
     private var statusTask: Task<Void, Never>?
     var isInView = true
-    var heldTime: Double? { didSet { heldTime == oldValue ? () : syncScheduling(invalidatingDemand: true) } }
+    var heldTime: Double? { didSet { syncScheduling(invalidatingDemand: heldTime != oldValue) } }
     var onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)?
     var onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
     public private(set) var metalLayer: CAMetalLayer?
@@ -137,7 +135,7 @@ private struct SurfaceHostState: Sendable {
 
     private var canSubmit: Bool { isShown && hasDrawableSize && !renderActivity.isPaused && budget.permitsShaders && (!needsPreparation || prepared != nil) }
 
-    private var needsPreparation: Bool { content.program.form == .passes || !pipelines.isEmpty }
+    private var needsPreparation: Bool { content.program.work.makesPasses || !pipelines.isEmpty }
 
     private var desiredPreparationKey: PreparationKey? {
         switch (needsPreparation, frameRing?.device, metalLayer?.pixelFormat) {
@@ -155,10 +153,10 @@ private struct SurfaceHostState: Sendable {
 
     private var drawableContext: EffectContext {
         let width = hostState.drawnSize.width
-        return context.withTime(context.time, pixelLength: width > 0 ? bounds.width / width : nil, headroom: Float(headroom))
+        return context.with { shown in (shown.pixelLength, shown.headroom) = (width > 0 ? bounds.width / width : shown.pixelLength, Float(headroom)) }
     }
 
-    private var shownConfiguration: MetalSurfaceConfiguration { configuration.with { shown in shown.pixels = hostState.pixels } }
+    private var shownConfiguration: MetalSurfaceConfiguration { configuration.with { shown in shown.pixels = hostState.displaySignature?.pixels ?? shown.pixels } }
 
     private var headroom: CGFloat {
         switch hostState.displaySignature?.dynamicRange {
@@ -179,7 +177,7 @@ private struct SurfaceHostState: Sendable {
     private var nominalFrameInterval: TimeInterval? {
         let range = playback.range
         let rate = Double(range.preferred ?? range.maximum)
-        return rate > 0 ? 1 / rate : capabilities?.display.minimumRefreshInterval
+        return rate > 0 ? 1 / rate : capabilities.map { shown in 1 / Double(shown.maximumFramesPerSecond) }
     }
 
     // --- [LIFECYCLE]
@@ -217,7 +215,7 @@ private struct SurfaceHostState: Sendable {
         let isRescheduled = changedDevice || !content.program.isScheduled(like: self.content.program)
         let isReconfigured = isRescheduled || previousConfiguration != configuration || self.budget != budget || self.content.cadence != content.cadence
         let isPresentationStale = isRescheduled || self.pipelines != pipelines || self.content.cadence != content.cadence
-        let isContextStale = self.context.contentIdentity != context.contentIdentity || self.context.interaction != context.interaction
+        let isContextStale = !self.context.isContentEqual(to: context) || self.context.interaction != context.interaction
         let isPolicyStale = self.budget != budget || self.renderActivity != renderActivity || previousConfiguration.emptyFrame != configuration.emptyFrame
         let invalidatesDemand = content.redraws(after: self.content) || isContextStale || isPolicyStale
 
@@ -343,20 +341,7 @@ private struct SurfaceHostState: Sendable {
     // --- [DRAWABLE]
 
     private func refreshDisplayCapabilities(invalidatingDemand: Bool = false) {
-        let signatureChanged: Bool =
-            switch metalLayer?.device {
-            case let device?:
-                {
-                    let next = SurfaceCapabilities(device: device, screen: unsafe window?.screen)
-                    switch capabilities {
-                    case next: return updateDrawableSize()
-                    default:
-                        capabilities = next
-                        return configureLayer()
-                    }
-                }()
-            case nil: updateDrawableSize()
-            }
+        let signatureChanged = configureLayer()
         let brightness = headroom
         let brightened = hostState.headroom != brightness
         hostState.headroom = brightness
@@ -367,74 +352,68 @@ private struct SurfaceHostState: Sendable {
     private func mountDrawableLayer() {
         let drawableLayer = CAMetalLayer()
         metalLayer = drawableLayer
-        _ = configureLayer()
-        switch drawableLayer.device {
-        case let device?:
-            do throws(RenderingError) {
-                let ring =
-                    switch frameRing {
-                    case let kept? where kept.device === device: kept
-                    default: try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
-                    }
-                try ring.residency.attachLayer(drawableLayer, to: ring.commandQueue, owner: self, evictable: false)
-                _ = activeSession(for: ring)
-                layer?.addSublayer(drawableLayer)
-                frameRing = ring
-                pipelineError = nil
-            } catch { pipelineError = error }
-        case nil: pipelineError = .metal4Unsupported
+        configureLayer()
+        attachRing(to: drawableLayer)
+        switch frameRing {
+        case .some: layer?.addSublayer(drawableLayer)
+        case nil: ()
         }
         publishStatus()
     }
 
+    private func attachRing(to layer: CAMetalLayer) {
+        do throws(RenderingError) {
+            let ring =
+                switch (layer.device, frameRing) {
+                case (let device?, let kept?) where kept.device === device: kept
+                case (let device?, _): try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
+                case (nil, _): throw .metal4Unsupported
+                }
+            try ring.residency.attachLayer(layer, owner: self, evictable: false)
+            (frameRing, pipelineError) = (ring, nil)
+            _ = activeSession(for: ring)
+        } catch { (frameRing, computeSession, pipelineError) = (nil, nil, error) }
+    }
+
     @discardableResult private func configureLayer() -> Bool {
-        switch metalLayer {
-        case let layer?:
-            let device = content.device ?? layer.device ?? layer.preferredDevice ?? MTLCreateSystemDefaultDevice()
+        switch (metalLayer, content.device ?? metalLayer?.device ?? metalLayer?.preferredDevice ?? MTLCreateSystemDefaultDevice()) {
+        case (let layer?, let device?):
             layer.device = device
             layer.name = configuration.label
-            let resolvedCapabilities = device.map { SurfaceCapabilities(device: $0, screen: unsafe window?.screen) }
-            capabilities = resolvedCapabilities
+            let shown = SurfaceCapabilities(device: device, screen: unsafe window?.screen)
+            capabilities = shown
             let toneMapping = configuration.toneMapping.metadata
             let mapsTones = toneMapping != nil
-            let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque && !mapsTones) ?? configuration.pixels
-            let upscales = configuration.upscaling == .spatial && content.program.form == .passes && device.map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) == true
-            let access = upscales ? .shaderReadWrite : configuration.drawableAccess
-            hostState.pixels = effectivePixels
-            hostState.upscales = upscales
-            let isFocused = unsafe window?.isKeyWindow ?? true
-            let dynamicRange =
-                resolvedCapabilities?.preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
-                ?? (configuration.pixels.dynamicRange.isExtended ? .high : .standard)
-            let headroom = resolvedCapabilities?.resolvedHeadroom(for: configuration.pixels, dynamicRange: dynamicRange) ?? CGFloat(effectivePixels.dynamicRange.effectiveHeadroom)
-            let nextSignature = device.map { resolvedDevice in
-                SurfaceDisplaySignature(
-                    deviceID: resolvedDevice.registryID, pixelFormat: effectivePixels.drawablePixelFormat, colorSpace: effectivePixels.drawableColorSpace, dynamicRange: dynamicRange,
-                    headroom: headroom, drawableAccess: access, presentsWithTransaction: configuration.presentsWithTransaction, ringDepth: configuration.ringDepth,
-                    contentsGravity: configuration.contentsGravity, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
-            }
-            let changed = hostState.displaySignature != nextSignature
+            let upscales = configuration.upscaling == .spatial && content.program.work.makesPasses && MTLFXSpatialScalerDescriptor.supportsMetal4FX(device)
+            let dynamicRange = shown.preferredDynamicRange(
+                for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: unsafe window?.isKeyWindow ?? true)
+            let signature = SurfaceDisplaySignature(
+                deviceID: device.registryID, pixels: shown.resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque && !mapsTones), upscales: upscales, dynamicRange: dynamicRange,
+                headroom: shown.resolvedHeadroom(for: configuration.pixels, dynamicRange: dynamicRange), drawableAccess: upscales ? .shaderReadWrite : configuration.drawableAccess,
+                presentsWithTransaction: configuration.presentsWithTransaction, ringDepth: configuration.ringDepth, contentsGravity: configuration.contentsGravity, isOpaque: configuration.isOpaque,
+                toneMapping: configuration.toneMapping)
+            let changed = hostState.displaySignature != signature
             (changed ? layer : nil).map { layer in
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                layer.pixelFormat = effectivePixels.drawablePixelFormat
-                layer.colorspace = effectivePixels.drawableColorSpace.cgColorSpace
+                layer.pixelFormat = signature.pixels.drawablePixelFormat
+                layer.colorspace = signature.pixels.drawableColorSpace.cgColorSpace
                 layer.wantsExtendedDynamicRangeContent = mapsTones || dynamicRange != .standard
                 layer.edrMetadata = toneMapping
-                layer.preferredDynamicRange = dynamicRange.layerDynamicRange
-                layer.contentsHeadroom = mapsTones ? 0 : headroom
+                layer.preferredDynamicRange = dynamicRange
+                layer.contentsHeadroom = mapsTones ? 0 : signature.headroom
                 layer.toneMapMode = mapsTones || dynamicRange == .standard ? .automatic : .ifSupported
-                layer.presentsWithTransaction = configuration.presentsWithTransaction
-                layer.framebufferOnly = access == .renderAttachment
-                layer.maximumDrawableCount = configuration.ringDepth.rawValue
-                layer.contentsGravity = configuration.contentsGravity
-                layer.isOpaque = configuration.isOpaque
+                layer.presentsWithTransaction = signature.presentsWithTransaction
+                layer.framebufferOnly = signature.drawableAccess == .renderAttachment
+                layer.maximumDrawableCount = signature.ringDepth.rawValue
+                layer.contentsGravity = signature.contentsGravity
+                layer.isOpaque = signature.isOpaque
                 CATransaction.commit()
-                hostState.displaySignature = nextSignature
+                hostState.displaySignature = signature
             }
             let resized = updateDrawableSize()
             return changed || resized
-        case nil: return false
+        case (nil, _), (_, nil): return false
         }
     }
 
@@ -444,7 +423,7 @@ private struct SurfaceHostState: Sendable {
         let whole = CGSize(width: (bounds.width * scale).rounded(.up), height: (bounds.height * scale).rounded(.up))
         let resolution = configuration.resolution(for: cadence, budget: budget)
         let drawn = CGSize(width: (whole.width * resolution).rounded(.up), height: (whole.height * resolution).rounded(.up))
-        let pixels = hostState.upscales ? whole : drawn
+        let pixels = hostState.displaySignature?.upscales == true ? whole : drawn
         switch (metalLayer, scale, pixels.width, pixels.height) {
         case (let layer?, CGFloat.leastNonzeroMagnitude...CGFloat.greatestFiniteMagnitude, 0...CGFloat.greatestFiniteMagnitude, 0...CGFloat.greatestFiniteMagnitude)
         where layer.frame != bounds || layer.contentsScale != scale || (hostState.drawableSize, hostState.drawnSize) != (pixels, drawn):
@@ -463,31 +442,21 @@ private struct SurfaceHostState: Sendable {
     }
 
     private func rebuildFrameRingIfMounted() {
-        switch (metalLayer, metalLayer?.device) {
-        case (let layer?, let device?):
+        switch metalLayer {
+        case let layer?:
             stopScheduling()
             detachRingResources(layer: layer)
-            do throws(RenderingError) {
-                let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
-                try ring.residency.attachLayer(layer, to: ring.commandQueue, owner: self, evictable: false)
-                frameRing = ring
-                _ = activeSession(for: ring)
-                pipelineError = nil
-            } catch {
-                frameRing = nil
-                computeSession = nil
-                pipelineError = error
-            }
+            attachRing(to: layer)
             reconcilePreparation()
             publishStatus()
-        default: detachRingResources(layer: nil)
+        case nil: detachRingResources(layer: nil)
         }
     }
 
     private func detachRingResources(layer: CAMetalLayer?) {
         computeSession = nil
         switch (frameRing, layer) {
-        case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
+        case (let ring?, let layer?): ring.residency.detachLayer(layer)
         default: ()
         }
         frameRing = nil
@@ -538,7 +507,7 @@ private struct SurfaceHostState: Sendable {
     private func releaseDrawables() {
         stopScheduling()
         switch (frameRing, metalLayer) {
-        case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
+        case (let ring?, let layer?): ring.residency.detachLayer(layer)
         default: ()
         }
         metalLayer.take()?.removeFromSuperlayer()

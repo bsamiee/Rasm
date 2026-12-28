@@ -286,21 +286,17 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
     let fields = sheets.clone().into_iter().any(|page| !page.fields.is_empty()).then(|| application.zip(options.created).ok_or(PdfError::PageFields)).transpose()?;
     let press = options.standards.press.as_ref();
     let bytes = authored.finish()?;
+    let placement = |(index, page): (usize, &'page Page)| {
+        let scale = page.unit.get::<point_computer>();
+        let height = options.page_settings.get(&index).and_then(|paper| paper.surface).map_or_else(|| (page.size.height * scale).cast::<f32>(), |surface| surface.height());
+        (page, Affine::scale_non_uniform(scale, -scale).then_translate(Vec2::new(0.0, f64::from(height))))
+    };
     let edit = |input: &[u8]| {
         let mut structure = lopdf::Document::load_mem(input)?;
         let identifiers = structure.page_iter().collect::<Vec<_>>();
         press.map(|standard| standards::close(&mut structure, standard, standards::archival(options))).transpose()?;
         layered.then(|| layers::bind(&mut structure, &identifiers, groups, application)).transpose()?;
-        measured
-            .map(|unit| {
-                let pages = sheets.clone().into_iter().enumerate().map(|(index, page)| {
-                    let scale = page.unit.get::<point_computer>();
-                    let height = options.page_settings.get(&index).and_then(|paper| paper.surface).map_or_else(|| (page.size.height * scale).cast::<f32>(), |surface| surface.height());
-                    (page, Affine::scale_non_uniform(scale, -scale).then_translate(Vec2::new(0.0, f64::from(height))))
-                });
-                rectilinear::write(&mut structure, &identifiers, pages, unit)
-            })
-            .transpose()?;
+        measured.map(|unit| rectilinear::write(&mut structure, &identifiers, sheets.clone().into_iter().enumerate().map(placement), unit)).transpose()?;
         navigated.then(|| navigation::write(&mut structure, &identifiers, &options.navigation)).transpose()?;
         fields.map(|credentials| write_fields(&mut structure, iter::zip(identifiers, sheets), credentials)).transpose()?;
         let document = Document::from_structure(structure)?;

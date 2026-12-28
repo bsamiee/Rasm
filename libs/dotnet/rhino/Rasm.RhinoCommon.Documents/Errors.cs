@@ -67,6 +67,8 @@ public static class RhinoResults {
         public bool Only(params Seq<RhinoReason> reasons) => error.Count > 0 && AllMatch(error, reasons);
 
         public bool EndsCommand => HasEnding(error);
+
+        public Error Indexed(int index) => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault.At(index) : leaf)).As());
     }
 
     private static bool AllMatch(Error error, Seq<RhinoReason> reasons) => error switch {

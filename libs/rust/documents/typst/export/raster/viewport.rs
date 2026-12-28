@@ -2,7 +2,7 @@ use core::cmp::Ordering;
 
 use tiny_skia::{IntRect, Pixmap, Rect, Transform};
 use typst::foundations::Smart;
-use typst::layout::{self, Abs, Frame, FrameItem, FrameKind, GroupItem, Point, Size};
+use typst::layout::{self, Abs, Frame, FrameItem, FrameKind, GroupItem, Point, Sides, Size};
 use typst::visualize::Paint;
 use typst_layout::Page;
 
@@ -40,7 +40,7 @@ fn tile(page: &Page, paper_size: Size, size: Size, origin: Point, bleed: Point, 
     paper.push(bleed, FrameItem::Group(GroupItem::new(content)));
     let mut frame = Frame::soft(size);
     frame.push(origin, FrameItem::Group(GroupItem::new(paper)));
-    Page { frame, bleed: Default::default(), fill, ..page.clone() }
+    Page { frame, bleed: Sides::default(), fill, ..page.clone() }
 }
 
 fn select(frame: &Frame, transform: Transform, region: Rect) -> Frame {
@@ -52,15 +52,19 @@ fn select(frame: &Frame, transform: Transform, region: Rect) -> Frame {
             FrameItem::Group(group) => {
                 let layout::Transform { sx, ky, kx, sy, tx, ty } = group.transform;
                 let local = Transform::from_row(sx.get().cast(), ky.get().cast(), kx.get().cast(), sy.get().cast(), pts(tx), pts(ty));
-                let frame = select(&group.frame, transform.pre_concat(local), region);
-                (!frame.is_empty()).then(|| FrameItem::Group(GroupItem { frame, ..group.clone() }))
+                let content = select(&group.frame, transform.pre_concat(local), region);
+                (!content.is_empty()).then(|| FrameItem::Group(GroupItem { frame: content, ..group.clone() }))
             }
-            _ => extent(item).and_then(|bounds| {
-                let min = bounds.min.min(bounds.max);
-                let max = bounds.min.max(bounds.max);
-                Rect::from_ltrb(pts(min.x), pts(min.y), pts(max.x), pts(max.y)).and_then(|rect| rect.transform(transform))
-            }).is_none_or(|rect| rect.intersect(&region).is_some()).then(|| item.clone()),
-        }.map(|item| (*pos, item))
+            _ => extent(item)
+                .and_then(|bounds| {
+                    let min = bounds.min.min(bounds.max);
+                    let max = bounds.min.max(bounds.max);
+                    Rect::from_ltrb(pts(min.x), pts(min.y), pts(max.x), pts(max.y))?.transform(transform)
+                })
+                .is_none_or(|rect| rect.intersect(&region).is_some())
+                .then(|| item.clone()),
+        }
+        .map(|item| (*pos, item))
     }));
     selected
 }
@@ -79,13 +83,9 @@ fn extent(item: &FrameItem) -> Option<layout::Rect> {
     }
 }
 
-fn translate(transform: Transform, point: Point) -> Transform {
-    transform.pre_translate(pts(point.x), pts(point.y))
-}
+fn translate(transform: Transform, point: Point) -> Transform { transform.pre_translate(pts(point.x), pts(point.y)) }
 
-fn pts(length: Abs) -> f32 {
-    length.to_pt().cast()
-}
+fn pts(length: Abs) -> f32 { length.to_pt().cast() }
 
 fn length(pixels: u32, density: f32) -> Option<Abs> {
     let points = (f64::from(pixels) / f64::from(density)).cast::<f32>();

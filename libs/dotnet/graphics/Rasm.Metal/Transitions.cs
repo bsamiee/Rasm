@@ -11,8 +11,7 @@ namespace Rasm.Metal;
 
 public static class Transitions {
     private static readonly Seq<effect_transition_role> s_planes = [
-        effect_transition_role.motion, effect_transition_role.returning, effect_transition_role.confidence, effect_transition_role.first_depth, effect_transition_role.second_depth,
-        effect_transition_role.guide,
+        effect_transition_role.motion, effect_transition_role.returning, effect_transition_role.first_depth, effect_transition_role.second_depth, effect_transition_role.guide,
     ];
 
     extension(Picture first) {
@@ -24,17 +23,21 @@ public static class Transitions {
             effect_transition_scene scene = stated with {
                 frame = stated.frame with { index = frame, source = light, destination = light, output = light },
                 timing = stated.timing with { progress = progress, rate = rate.IfNone(1f / stated.timing.seconds) },
+                motion = Meant(effect_transition_role.motion, stated.motion, 1f),
+                returning = Meant(effect_transition_role.returning, stated.returning, -1f),
             };
             Seq<effect_transition_role> missing = Read(transition).Filter(role => !planes.ContainsKey(role)).Strict();
             return from timed in Fault.Unless(progress is >= 0f and <= 1f && scene.frame.taps <= (uint)effect_transition_limit.taps, ImagingReason.Range, (progress, scene.frame.taps))
                    from supplied in Fault.Unless(missing.IsEmpty, ImagingReason.Missing, missing)
                    from sheet in Sheet(transition)
-                   from trusted in Picture.Table([Vector4.One])
-                   let pictures = (Seq(first, second) + s_planes.Map(role => planes.Find(role).IfNone(role is effect_transition_role.confidence ? trusted : KernelRecord.Clear))).Map(static picture => (KernelResource)picture)
+                   let pictures = (Seq(first, second) + s_planes.Map(role => planes.Find(role).IfNone(KernelRecord.Clear))).Map(static picture => (KernelResource)picture)
                    from drawn in transition.geometry is effect_transition_geometry.prisms
                        ? Turned(pictures)
                        : KernelRecord.Kernel(scene, sheet.Function).Drawn(extent, pictures + sheet.Rows.Map(static rows => (KernelResource)rows).ToSeq())
                    select drawn;
+
+            motion_field Meant(effect_transition_role role, motion_field motion, float seconds)
+                => !planes.ContainsKey(role) ? default : motion.span is 0f ? ShadingTypes.motion_field_displacement(seconds) : motion;
 
             Fin<Picture> Turned(Seq<KernelResource> pictures) {
                 effect_transition_prisms prisms = transition.prisms with { extent = Vector64.ConvertToSingle(Vector64.Create(extent.Width, extent.Height)) };
@@ -52,8 +55,7 @@ public static class Transitions {
     }
 
     private static Seq<effect_transition_role> Read(effect_transition transition)
-        => (transition.geometry is effect_transition_geometry.morph ? Seq(effect_transition_role.motion, effect_transition_role.returning) : [])
-           + (transition.scene.flow.sampled > 0f ? Seq(effect_transition_role.motion) : [])
+        => (transition.geometry is effect_transition_geometry.morph || transition.scene.flow.carried is not 0f ? Seq(effect_transition_role.motion) : [])
            + (transition.scene.camera.parallax != Vector2.Zero ? Seq(effect_transition_role.first_depth, effect_transition_role.second_depth) : [])
            + (transition.scene.wipe is { influence: > 0f } wipe && wipe.light.X == wipe.light.Y ? Seq(effect_transition_role.guide) : []);
 
@@ -68,7 +70,7 @@ public static class Transitions {
             effect_transition_geometry.genie => (ShaderFunction.EffectTransitionGenie, Some(KernelRows.Of(transition.genie))),
             effect_transition_geometry.container => (ShaderFunction.EffectTransitionContainer, Some(KernelRows.Of(transition.container))),
             effect_transition_geometry.morph => (ShaderFunction.EffectTransitionMorph, Some(KernelRows.Of(transition.morph))),
-            effect_transition_geometry.sand or effect_transition_geometry.shatter or _ => Fault.Of(ImagingReason.Unsupported, transition.geometry),
+            effect_transition_geometry.shatter or _ => Fault.Of(ImagingReason.Unsupported, transition.geometry),
         };
 
     private static int Count(float value) => int.Clamp((int)value, 1, (int)effect_transition_limit.prisms);

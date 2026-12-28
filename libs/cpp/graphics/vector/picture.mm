@@ -21,7 +21,6 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.hpp"
@@ -35,11 +34,11 @@ using data::outcomes::iterate;
 using data::outcomes::traverse;
 using graphics::scheduling::Bound;
 using graphics::scheduling::Cause;
-using graphics::scheduling::Executor;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Lent;
 using graphics::scheduling::Operation;
+using graphics::scheduling::Queue;
 using graphics::scheduling::refused;
 using graphics::scheduling::reported;
 using graphics::scheduling::Storing;
@@ -79,7 +78,7 @@ struct Prepared_views {
 }
 
 struct vector_picture {
-    Executor executor;
+    std::shared_ptr<Queue> queue;
     id<MTLBuffer> drawing;
     std::vector<id<MTLTexture>> images;
     std::optional<Prepared_views> prepared{};
@@ -100,18 +99,18 @@ constexpr auto role_bit = [](std::size_t role) static { return std::uint64_t{1} 
 
 // --- [DRAWING]
 
-auto copied(const Executor& executor, const vector_drawing& stated, id<MTLBuffer> _Nullable before, packed_float4& changed) -> std::expected<id<MTLBuffer>, Failure> {
+auto copied(const Queue& queue, const vector_drawing& stated, id<MTLBuffer> _Nullable before, packed_float4& changed) -> std::expected<id<MTLBuffer>, Failure> {
     scheduling_refusal refusal{};
     const auto write = [&](void* _Nullable storage, std::size_t size) { return vector_drawing_write(&stated, before.contents, &changed, storage, size, &refusal); };
     const auto size = write(nullptr, 0UZ);
     const auto filled = [&](id<MTLBuffer> made) { return write(made.contents, size) != 0UZ ? std::expected<id<MTLBuffer>, Failure>{made} : refused(refusal); };
-    return size != 0UZ ? graphics::scheduling::buffer(executor.queue().memory(), size, MTLResourceStorageModeShared).and_then(filled) : refused(refusal);
+    return size != 0UZ ? graphics::scheduling::buffer(queue.memory(), size, MTLResourceStorageModeShared).and_then(filled) : refused(refusal);
 }
 
-auto images_of(const Executor& executor, const vector_drawing& drawing) -> std::expected<std::vector<id<MTLTexture>>, Failure> {
+auto images_of(const Queue& queue, const vector_drawing& drawing) -> std::expected<std::vector<id<MTLTexture>>, Failure> {
     auto images = viewed(drawing.images, drawing.image_count) | std::ranges::to<std::vector<id<MTLTexture>>>();
-    const bool readable = std::ranges::all_of(
-        images, [&](id<MTLTexture> image) { return image.device == executor.queue().device() && (image.usage == MTLTextureUsageUnknown || (image.usage & MTLTextureUsageShaderRead) != 0U); });
+    const bool readable =
+        std::ranges::all_of(images, [&](id<MTLTexture> image) { return image.device == queue.device() && (image.usage == MTLTextureUsageUnknown || (image.usage & MTLTextureUsageShaderRead) != 0U); });
     return valid({{.holds = readable, .reason = "an image of a paint needs a texture on the device of the session that shaders can read"}}).transform([&] { return std::move(images); });
 }
 
@@ -173,18 +172,18 @@ auto opened(Preparing& preparing) -> std::expected<void, Failure> {
     return asked().and_then(counted_again).and_then([&](std::vector<std::byte> stated) {
         plan = std::move(stated);
         finished = !names(plan_of(plan), vector_picture_role_counts);
-        Storing storing{.memory = picture.executor.queue().memory()};
+        Storing storing{.memory = picture.queue->memory()};
         std::ranges::for_each(resources_of(plan_of(plan)) | std::views::filter([](const scheduling_resource& content) static { return content.role == vector_picture_role_counts; }),
             [&](const scheduling_resource& content) { views.resources[content.role].resource = storing.room<std::byte>(content.bytes, MTLResourceStorageModeShared); });
         return storing.outcome;
     });
 }
 
-auto advanced(const Executor& executor, std::span<Preparing> preparing) -> std::expected<std::optional<std::size_t>, Failure> {
+auto advanced(const Queue& queue, std::span<Preparing> preparing) -> std::expected<std::optional<std::size_t>, Failure> {
     auto open = preparing | std::views::filter(std::not_fn(&Preparing::finished)) | std::views::transform([](Preparing& held) static { return std::ref(held); }) | std::ranges::to<std::vector>();
     const auto run = [&] {
         const auto operations = open | std::views::transform([](Preparing& held) static { return operation_of(held.picture, held.plan, held.views.resources); }) | std::ranges::to<std::vector>();
-        return executor.run(operations);
+        return queue.run(operations);
     };
     const auto read = [&]() -> std::optional<std::size_t> {
         std::ranges::for_each(open, [](Preparing& held) static {
@@ -197,7 +196,7 @@ auto advanced(const Executor& executor, std::span<Preparing> preparing) -> std::
     return open.empty() ? std::expected<std::optional<std::size_t>, Failure>{std::nullopt} : each(open, opened).and_then(run).transform(read);
 }
 
-auto compiled(const Executor& executor, std::span<const vector_preparation> stated) -> std::expected<void, Failure> {
+auto compiled(const Queue& queue, std::span<const vector_preparation> stated) -> std::expected<void, Failure> {
     const auto plan = [](const vector_preparation& given) static {
         const auto& views = *given.picture->prepared;
         const auto [width, height] = views.page();
@@ -209,7 +208,7 @@ auto compiled(const Executor& executor, std::span<const vector_preparation> stat
             std::views::zip_transform(
                 [](const vector_preparation& given, std::span<const std::byte> made, std::span<Bound> bound) static { return operation_of(*given.picture, made, bound); }, stated, plans, resources)
             | std::ranges::to<std::vector>();
-        return executor.prepare(operations).transform([](double) static {});
+        return queue.prepare(operations).transform([](double) static {});
     });
 }
 
@@ -219,15 +218,15 @@ auto prepared(std::span<const vector_preparation> stated) -> std::expected<void,
         return !views.empty() && std::ranges::all_of(views, [](const vector_view& view) static { return view.extent[0] > 0U && view.extent[1] > 0U; });
     };
     const auto pictures = stated | std::views::transform(&vector_preparation::picture);
-    const auto& executor = pictures.front()->executor;
-    const bool together = std::ranges::all_of(pictures, [&](const vector_picture* picture) { return &picture->executor.queue() == &executor.queue(); });
+    const auto queue = pictures.front()->queue;
+    const bool together = std::ranges::all_of(pictures, [&](const vector_picture* picture) { return picture->queue == queue; });
     const auto traced = [&] {
         auto preparing = stated
                          | std::views::filter([](const vector_preparation& given) static { return !given.picture->prepared || !alike(*given.picture->prepared, given); })
                          | std::views::transform([](const vector_preparation& given) static { return started(*given.picture, given); })
                          | std::ranges::to<std::vector>();
         std::ranges::for_each(preparing, [](Preparing& held) static { held.picture.prepared.reset(); });
-        return iterate(preparing.size(), [&](std::size_t) { return advanced(executor, preparing); }).transform([&](std::size_t) {
+        return iterate(preparing.size(), [&](std::size_t) { return advanced(*queue, preparing); }).transform([&](std::size_t) {
             std::ranges::for_each(preparing, [](Preparing& held) static { held.picture.prepared = std::move(held.views); });
         });
     };
@@ -235,7 +234,7 @@ auto prepared(std::span<const vector_preparation> stated) -> std::expected<void,
                      {.holds = std::set<const vector_picture*>{std::from_range, pictures}.size() == stated.size(), .reason = "a picture is named once, with all its views"},
                      {.holds = together, .reason = "pictures prepared together belong to one session"}})
         .and_then(traced)
-        .and_then([&] { return compiled(executor, stated); });
+        .and_then([&] { return compiled(*queue, stated); });
 }
 
 auto views_of(vector_picture& picture) -> std::expected<std::reference_wrapper<const Prepared_views>, Failure> {
@@ -248,7 +247,7 @@ auto views_of(vector_picture& picture) -> std::expected<std::reference_wrapper<c
 auto writable(const vector_picture& picture, std::span<const id<MTLTexture>> targets) -> std::expected<void, Failure> {
     constexpr std::array identity_formats{MTLPixelFormatR32Uint, MTLPixelFormatRG32Uint, MTLPixelFormatRGBA32Uint};
     auto given = targets | std::views::filter([](id<MTLTexture> target) static { return target != nil; });
-    const auto written = [&](id<MTLTexture> target) { return target.device == picture.executor.queue().device() && (target.usage & MTLTextureUsageShaderWrite) != 0U; };
+    const auto written = [&](id<MTLTexture> target) { return target.device == picture.queue->device() && (target.usage & MTLTextureUsageShaderWrite) != 0U; };
     const auto apart = [&](id<MTLTexture> target) { return std::ranges::none_of(picture.images, [&](id<MTLTexture> image) { return graphics::scheduling::aliases(target, image); }); };
     const auto typed = [&](const auto& row) {
         const auto& [role, target] = row;
@@ -286,19 +285,19 @@ auto draw(vector_picture& picture, const vector_results* _Nullable results, std:
 
 auto vector_picture_create(graphics_session* session, const vector_drawing* drawing, vector_picture* _Nullable* _Nonnull picture, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {
-        const auto& executor = session->executor;
-        return images_of(executor, *drawing).and_then([&](std::vector<id<MTLTexture>> images) {
+        const auto& queue = session->queue;
+        return images_of(*queue, *drawing).and_then([&](std::vector<id<MTLTexture>> images) {
             packed_float4 changed{};
-            return copied(executor, *drawing, nil, changed).transform([&](id<MTLBuffer> block) { *picture = new vector_picture{.executor = executor, .drawing = block, .images = std::move(images)}; });
+            return copied(*queue, *drawing, nil, changed).transform([&](id<MTLBuffer> block) { *picture = new vector_picture{.queue = queue, .drawing = block, .images = std::move(images)}; });
         });
     });
 }
 
 auto vector_picture_update(vector_picture* picture, const vector_drawing* drawing, packed_float4* _Nullable changed, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {
-        return images_of(picture->executor, *drawing).and_then([&](std::vector<id<MTLTexture>> images) {
+        return images_of(*picture->queue, *drawing).and_then([&](std::vector<id<MTLTexture>> images) {
             packed_float4 moved{};
-            return copied(picture->executor, *drawing, picture->drawing, moved).transform([&](id<MTLBuffer> block) {
+            return copied(*picture->queue, *drawing, picture->drawing, moved).transform([&](id<MTLBuffer> block) {
                 const bool same = std::bit_cast<std::array<float, 4>>(moved) == std::array<float, 4>{};
                 picture->prepared = same ? std::exchange(picture->prepared, std::nullopt) : std::nullopt;
                 picture->drawing = same ? picture->drawing : block;
@@ -321,11 +320,11 @@ auto vector_picture_draw(
     vector_picture* picture, const vector_results* _Nullable results, scheduling_commands* _Nullable commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
-        const auto& executor = picture->executor;
+        const auto& queue = *picture->queue;
         const bool passing = commands != nullptr && commands->attachments != nullptr;
         id<NSObject> held = nil;
         const auto perform = [&](std::span<const Operation> operations) {
-            const auto written = commands != nullptr ? executor.record(operations, *commands) : Lent{.outcome = executor.run(operations)};
+            const auto written = commands != nullptr ? queue.encode(operations, *commands) : Lent{.outcome = queue.run(operations)};
             held = written.retained;
             return written.outcome;
         };

@@ -10,27 +10,24 @@
 #include <ranges>
 #include <span>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/shading/climate.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/primitives.h"
 
 namespace {
 
+using data::outcomes::borrowed;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto stated(const void* setting) -> material_setting {
     std::array<std::byte, sizeof(material_setting)> bytes{};
-#pragma clang unsafe_buffer_usage begin
-    std::ranges::copy(std::span{static_cast<const std::byte*>(setting), bytes.size()}, bytes.begin());
-#pragma clang unsafe_buffer_usage end
+    std::ranges::copy(borrowed(static_cast<const std::byte*>(setting), bytes.size()), bytes.begin());
     return std::bit_cast<material_setting>(bytes);
 }
 
-auto places_of(const material_setting& held) -> std::span<const material_place> {
-#pragma clang unsafe_buffer_usage begin
-    return {held.places.first, held.places.first != nullptr ? held.places.count : 0U};
-#pragma clang unsafe_buffer_usage end
-}
+auto places_of(const material_setting& held) -> std::span<const material_place> { return borrowed(held.places.first, held.places.count); }
 
 auto standing(const material_place& place) -> material_standing { return {.place = place, .year = shading_climate_year_of(&place.climate)}; }
 
@@ -86,9 +83,7 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
 auto material_setting_made(const void* const setting, void* _Nullable const bytes) noexcept -> field_made {
     const auto held = stated(setting);
     const auto places = places_of(held);
-#pragma clang unsafe_buffer_usage begin
-    const std::span made{static_cast<std::byte*>(bytes), bytes != nullptr ? places.size() * sizeof(material_standing) : 0U};
-#pragma clang unsafe_buffer_usage end
+    const auto made = borrowed(static_cast<std::byte*>(bytes), places.size() * sizeof(material_standing));
     std::ranges::for_each(std::views::zip(places | std::views::transform(standing), std::views::indices(made.size() / sizeof(material_standing))), [&](const auto& row) {
         const auto& [stood, index] = row;
         std::ranges::copy(std::as_bytes(std::span{&stood, 1UZ}), made.subspan(index * sizeof(material_standing)).begin());

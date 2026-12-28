@@ -112,7 +112,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     // --- [OPENING]
 
-    [Description("Reads the text a design is saved as, with the library every design uses unless another is given")]
+    [Description("Reads the text a design is saved as, with the library every design uses. A Weaving Information File makes a cotton cloth")]
     public static Fin<MaterialDesign> From(string value)
         => MaterialLibrary.Default.RunSafe().Match<Fin<MaterialDesign>>(Succ: library => library.Design(value), Fail: error => new MaterialDesign(value, error));
 
@@ -291,6 +291,21 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             using PinnedMemory pins = new();
             sbyte* at = pins.Text(place);
             return held.Retained(() => Made(held.Library, (_, part, error) => held.Library.Table->design_lift(held.Native, at, part, error), place, Origin, Pictures));
+        });
+
+    [Description("""
+        The weave at a place as a Weaving Information File, which looms and weaving programs open: threading, tie-up, treadling, and the color, spacing and thickness
+        of each end and pick over one repeat. Fades, a figure and dyes along a yarn stay out of it
+        """)]
+    public unsafe Fin<string> WeavingFile(string place)
+        => Bound.Bind(held => {
+            using PinnedMemory pins = new();
+            sbyte* at = pins.Text(place);
+            return held.Retained(() => held.Library.Called((_, error) => {
+                sbyte* text = null;
+                material_status status = held.Library.Table->design_weave_read(held.Native, at, &text, error);
+                return (status, text is null ? "" : MaterialLibrary.Text(text));
+            }, place));
         });
 
     [Description("The design as another library holds it, with the pictures it has in memory")]

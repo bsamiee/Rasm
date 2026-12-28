@@ -129,7 +129,7 @@ struct Transport {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto fed(const simulation_fluid_source source, const Stained held, const Gas gas, const float share, const float active) -> Stained {
+[[gnu::always_inline]] inline auto fed(const simulation_fluid_source source, const Stained held, const Gas gas, const Supplied part, const float active) -> Stained {
     const bool toward = source.supply == simulation_supply_toward;
     const simulation_matter given = source.matter;
     const simulation_matter_rates rates = source.rates;
@@ -137,10 +137,13 @@ struct Transport {
     const float4 speed(rates.temperature, rates.fuel, rates.smoke, rates.products);
     const float4 values(given.temperature - (toward ? gas.air.temperature : 0.0F), given.fuel, given.smoke, given.products);
     const float thin = gas.volume(held.matter);
-    const float4 portion = share * (toward ? -expm1(-speed * active) : speed * active * float4(1.0F, thin, 1.0F, thin));
+    const bool total = source.supply == simulation_supply_total;
+    const float gained = thin * (total ? part.density / gas.air.density : part.share);
+    const float4 added = speed * active * float4(part.share, gained, total ? part.density : part.share, gained);
+    const float4 portion = toward ? part.share * -expm1(-speed * active) : added;
     const Matter matter = Matter::of((toward ? 1.0F - portion : float4(1.0F)) * held.matter.lanes() + portion * values).bounded();
     const float4 stain = (toward ? 1.0F - portion.z : 1.0F) * held.stain + float4(portion.z * values.z * color, 0.0F);
-    const float dyed = share * -expm1(-rates.color * active);
+    const float dyed = part.share * -expm1(-rates.color * active);
     return {matter, float4(metal::mix(stain.rgb, matter.smoke * color, dyed), stain.a)};
 }
 
@@ -242,8 +245,9 @@ struct Standing {
     const Matter faded = Matter::of(before.lanes() * metal::exp(-interval * float4(fading.temperature, fading.fuel, fading.smoke, fading.products)));
     const float4 worn = metal::exp(-interval * fading.smoke) * stood.stain;
     const Stained left{faded, float4(metal::mix(worn.rgb, float3(faded.smoke), -expm1(-interval * fading.color)), worn.a)};
-    const Stained given = fold_feeds(
-        step, rows, fine, point, matter_followed != 0U, left, [&](const simulation_fluid_feed feed, const float share, const Stained held) { return fed(feed.source, held, gas, share, feed.active); });
+    const Stained given = fold_feeds(step, rows, fine, point, matter_followed != 0U, left, [&](const simulation_fluid_feed feed, const Supplied part, const Stained held) {
+        return fed(feed.source, held, gas, part, feed.active);
+    });
     const float3 skin = pictured(skins, fine, float3(index) + 0.5F, float4(0.0F)).xyz;
     const float touched = -expm1(-skin.z * interval);
     const Matter warmed = with<&Matter::excess>(given.matter, metal::mix(given.matter.excess, safe_div(skin.x, skin.y) - step.air.temperature, touched));

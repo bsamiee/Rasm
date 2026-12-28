@@ -312,7 +312,7 @@ struct Volumes {
         const float3 within = metal::min(share, 1.0F - share) * float3(own.size);
         const float edge = metal::min3(within.x, within.y, within.z);
         const auto filled = [&] {
-            const float height = metal::max(metal::dot(point, up) - own.base, 0.0F);
+            const float height = metal::max(metal::dot(point, up) - own.level, 0.0F);
             const float faded = own.feather > 0.0F ? metal::smoothstep(0.0F, own.feather, edge) : 1.0F;
             const float risen = own.falloff > 0.0F ? metal::exp(-own.falloff * height) : 1.0F;
             const float stored = own.density.picture.slot != 0U ? metal::max(value(held.density, own.density, point), 0.0F) : 1.0F;

@@ -19,22 +19,20 @@
 #include <vector>
 
 #include "graphics/shading/parameter.h"
+#include "paints.hpp"
 #include "primitives.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/viewport/passes.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/rails.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
-#include "rhino/widgets/styles/styles.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/lists/scalars.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/lettering.hpp"
-#include "strokes.hpp"
 
 namespace rhino::widgets {
 
@@ -92,9 +90,9 @@ struct Ruler_context {
     std::uint32_t font;
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [TRACKS]
 
@@ -208,11 +206,7 @@ auto sight_of(const Track& track, const ON_Curve& curve, const ON_Interval& draw
     return sight.length > 0.0 ? value_range() : std::nullopt;
 }
 
-}
-
 // --- [RANKS]
-
-namespace {
 
 template <typename Item>
 auto first_turn_of(const Ruler_context& context, std::vector<Item> items) -> std::vector<Item> {
@@ -319,11 +313,7 @@ auto ranking_of(const Ruler_context& context, std::span<const std::vector<Major>
     return Ranking{.crowded = labeled && labels.fitted ? std::move(labels.crowded) : std::nullopt, .fitted = std::move(labels.fitted), .ticks = std::move(ticks)};
 }
 
-}
-
 // --- [TICKS]
-
-namespace {
 
 auto ticks_on(const rhino_ruler& ruler, double side) noexcept -> bool { return magic_enum::enum_flags_test(ruler.flags, side < 0.0 ? rhino_ruler_flags_right : rhino_ruler_flags_left); }
 
@@ -509,11 +499,7 @@ auto rule_labels(const Ruler_context& context, const Rank& rank, std::span<const
     });
 }
 
-}
-
 // --- [MARKS]
-
-namespace {
 
 auto rule(const Reader& reader, const rhino_ruler& ruler, const View& view, const Marks_key& key, Primitive_cache& built) -> void {
     const ON_Interval drawn{evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)};

@@ -21,7 +21,7 @@ mapfile -t packages <"${work}/packages"
 # --- [DECLARATIONS] ---------------------------------------------------------------------
 
 {
-    find "${packages[@]}" -type f -name '*.h'
+    find "${packages[@]}" -type f -name '*.h' ! -name presets.h
     printf '%s\n' "${packages[@]}" | sed -n '/\.[a-z]*$/p'
 } | LC_ALL=C sort -u | sed 's/.*/#include "&"/' >"${work}/headers.h"
 "${compiler[@]}" -H -fsyntax-only -Xclang -ast-dump=json "${work}/headers.h" >"${work}/declarations.json" 2>"${work}/reached" || {
@@ -61,12 +61,12 @@ esac
 case ${kind} in
     schema | swift) cat -- "${work}/${kind}" >"${output}" ;;
     constants)
-        find "${own[@]}" -type f -name '*.h' | LC_ALL=C sort | sed "s|^${include}/||; s|.*|#include \"&\"|" >"${work}/own.h"
+        find "${own[@]}" -type f -name '*.h' ! -name presets.h | LC_ALL=C sort | sed "s|^${include}/||; s|.*|#include \"&\"|" >"${work}/own.h"
         cat -- <(echo '#pragma once') "${work}/own.h" "${work}/constants" >"${output}"
         ;;
     *)
         jq -r --rawfile source "${folder}/measurements.c.in" '
-            .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured // empty | "\(.),"), $tail
+            .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured | strings | "\(.),"), $tail
         ' "${work}/facts" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements"
         "${work}/measurements" | "${filter[@]}" --arg output measured "${work}/facts" - >"${output}"
         ;;

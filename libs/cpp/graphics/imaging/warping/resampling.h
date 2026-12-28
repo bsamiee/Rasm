@@ -20,8 +20,8 @@
 enum { warp_most_moments = 32, warp_most_taps = 1024, warp_most_frames = 1024, warp_most_planes = 8, warp_most_cuts = 64 };
 
 enum {
-    warp_constant_contents MEANING("Warp_content of each plane, four bits apiece, the first plane lowest"),
-    warp_constant_kinds MEANING("A bit for each Warp_map_code in the chain, so a pipeline holds the maps it runs. Every kind where it is left out"),
+    warp_constant_contents MEANING("warp_content of each plane, four bits apiece, the first plane lowest"),
+    warp_constant_kinds MEANING("A bit for each warp_map_code in the chain, so a pipeline holds the maps it runs. Every kind where it is left out"),
     warp_constant_followed MEANING("True where numbers of the chain follow fields")
 };
 
@@ -29,7 +29,7 @@ enum {
 
 // --- [PLANES]
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_content : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_content : uint32_t {
     warp_content_none,
     warp_content_color MEANING("Premultiplied light, which a fringe parts into its spectrum"),
     warp_content_averaged MEANING("Mattes, heights and other numbers that mix"),
@@ -37,11 +37,11 @@ typedef enum __attribute__((enum_extensibility(closed))) Warp_content : uint32_t
     warp_content_depth MEANING("Meters to the surface as its lens states them, nearest, and carried over to the lens the result is seen through"),
     warp_content_inverse_depth MEANING("One over those meters, in any scale"),
     warp_content_normal MEANING("Unit vectors right, up and toward the viewer, in the axes of the camera"),
-    warp_content_motion MEANING(
-        "Ways the picture moves, as the field of its frame states them. The result holds them in its own pixels, right and down, over the same span, with the motion of the maps")
-} Warp_content;
+    warp_content_motion
+    MEANING("Ways the picture moves, as the field of its frame states them. The result holds them in its own pixels, right and down, over the same span, with the motion of the maps")
+} warp_content;
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_sides : uint32_t { warp_sides_both, warp_sides_front, warp_sides_back } Warp_sides;
+typedef enum __attribute__((enum_extensibility(closed))) warp_sides : uint32_t { warp_sides_both, warp_sides_front, warp_sides_back } warp_sides;
 
 typedef struct Warp_frame {
 #ifdef __METAL_VERSION__
@@ -72,7 +72,7 @@ typedef struct Warp_sampling {
     float fringe PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the distance from the axis by which the ends of the spectrum part, half a short side out, at the whole strength of the chain")
         USUAL(-0.02F, 0.02F);
     float fringe_power PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Power of that distance by which the fringe grows");
-    Warp_sides sides MEANING("Sides of a folded picture that show");
+    warp_sides sides MEANING("Sides of a folded picture that show");
     uint32_t taps PARAMETER(parameter_unit_one, 1, warp_most_taps, "Most places read for a pixel, over its area, its exposure and its spectrum together") USUAL(16, 256);
     imaging_shutter shutter MEANING("Exposure of the result, around the time of the picture");
     uint32_t moments PARAMETER(parameter_unit_one, 1, warp_most_moments, "Chains that follow, each at its imaging_warp_moment. A pixel follows the path between them");
@@ -126,9 +126,8 @@ PRESET metal_packed_float4x4 warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wold-style-cast"
 
-MEANING("Seconds from the pictured moment at which a chain is stated. The chains stand evenly over the exposure of the whole frame, or over an interval where it takes no time")
-
-static inline float imaging_warp_moment(const Warp_sampling sampling, const uint32_t index) {
+MEANING("Seconds from the pictured moment at which a chain is stated. The chains stand evenly over the exposure of the whole frame, or over an interval where it takes no time") static inline float
+imaging_warp_moment(const Warp_sampling sampling, const uint32_t index) {
     const packed_float2 whole = {0.0F, 1.0F};
     const packed_float2 span = imaging_shutter_span(sampling.shutter, whole);
     const float spread = span.y > span.x ? span.y - span.x : sampling.interval;
@@ -144,10 +143,10 @@ static inline float imaging_warp_moment(const Warp_sampling sampling, const uint
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING(
-    "Bound of what a part of the result reads, from the bytes the kernel takes: the chains of every moment after their sampling. The part is stated in pixels of the source, onto which the result is "
-    "scaled. A number that follows a field stands at the value that moves farthest") Warp_reach
-    imaging_warp_reach(const Warp_sampling* _Nonnull sampling, const void* _Nonnull moments, size_t bytes, packed_float2 extent, Warp_box part);
+[[gnu::nothrow]] MEANING("Bound of what a part of the result reads, from the bytes the kernel takes: the chains of every moment after their sampling. The part is stated in pixels of the source, onto "
+                         "which the result is "
+                         "scaled. A number that follows a field stands at the value that moves farthest")
+Warp_reach imaging_warp_reach(const Warp_sampling* _Nonnull sampling, const void* _Nonnull moments, size_t bytes, packed_float2 extent, Warp_box part);
 
 #ifdef __cplusplus
 }

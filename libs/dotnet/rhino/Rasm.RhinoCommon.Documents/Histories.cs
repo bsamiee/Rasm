@@ -129,13 +129,13 @@ public static unsafe class Histories {
     // --- [GRAPH]
 
     public static IO<HistoryGraph> Graph(RhinoDoc doc, Guid id)
-        => GraphSearch.Reach(
+        => Children(doc).Bind(children => GraphSearch.Reach(
                 [id],
                 vertex => IO.lift(() => Optional(doc.Objects.FindId(vertex))
                     .Filter(static found => !found.IsDeleted)
                     .Map(found => Conversions.Rows(found.HistoryParents()).Map(parent => new SEquatableEdge<Guid>(parent, vertex))
-                        + Conversions.Rows(found.HistoryChildren()).Map(child => new SEquatableEdge<Guid>(vertex, child)))),
-                static (vertex, edges) => edges.IfNone([]).Map(edge => edge.GetOtherVertex(vertex)))
+                        + children(found).Map(child => new SEquatableEdge<Guid>(vertex, child)))),
+                static (vertex, edges) => edges.IfNone([]).Map(edge => edge.GetOtherVertex(vertex))))
             .Map(static reached => {
                 HashSet<Guid> missing = toHashSet(reached.Vertices.Filter(vertex => reached.Readings[vertex].ToOption().Bind(identity).IsNone));
                 ILookup<Guid, SEquatableEdge<Guid>> outgoing = reached.Vertices
@@ -144,6 +144,14 @@ public static unsafe class Histories {
                 return new HistoryGraph(reached.Vertices.ToBidirectionalGraph(vertex => outgoing[vertex]).ToArrayBidirectionalGraph(), missing);
             })
             .OnMainThread;
+
+    private static IO<Func<RhinoObject, Seq<Guid>>> Children(RhinoDoc doc)
+        => IO.lift(() => Native.Available
+            ? Native.Rows<rhino_history_link, rhino_history_link>(nameof(Graph), static link => link, links => DocumentNative.rhino_history_links_read(doc.RuntimeSerialNumber, *links))
+                .Map(static links => links.ToLookup(static link => link.antecedent))
+                .Map<Func<RhinoObject, Seq<Guid>>>(static links => found =>
+                    toSeq(links[found.Id]).Filter(link => found.IsReference || !link.reference).Map(static link => link.descendant).Strict())
+            : Fin.Succ<Func<RhinoObject, Seq<Guid>>>(static found => Conversions.Rows(found.HistoryChildren())));
 
     public static IO<(bool MissingAntecedents, bool Descendant, bool Antecedent)> Relation(RhinoDoc doc, Guid id, Guid other)
         => IO.lift(() => Native.Value<rhino_history_relation>((id, other), relation => DocumentNative.rhino_history_relation_read(

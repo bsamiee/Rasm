@@ -1,6 +1,7 @@
 internal import Algorithms
 @unsafe @preconcurrency package import Metal
 @unsafe @preconcurrency internal import MetalFX
+internal import SchedulingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -90,9 +91,12 @@ struct PreparedPass: Sendable {
     let label: String
     let work: CommandCosts.Work
     private let body: Body
+    private let weight: Double
+    private let cut: scheduling_axis_flags
 
-    init(_ label: String, _ command: ComputeCommand, weight: Double = 1) {
+    init(_ label: String, _ command: ComputeCommand, weight: Double = 1, cut: scheduling_axis_flags = []) {
         self.label = label
+        (self.weight, self.cut) = (weight, cut)
         body = .command(command)
         work =
             switch command {
@@ -107,12 +111,35 @@ struct PreparedPass: Sendable {
         self.label = label
         work = CommandCosts.Work(.pass(label), weight * (target.map { texture in MTLSize(width: texture.width, height: texture.height, depth: texture.depth * texture.arrayLength).count } ?? 1))
         body = .encoded(encode)
+        (self.weight, cut) = (weight, [])
     }
 
     private var command: ComputeCommand? {
         switch body {
         case .command(let command): command
         case .encoded: nil
+        }
+    }
+
+    // --- [SPLITTING]
+
+    func split(where fits: (CommandCosts.Work) -> Bool) -> [Self] {
+        switch (body, fits(work)) {
+        case (.command(.dispatch(let pipeline, let arguments, let grid, let group, nil)), false):
+            let parts = arguments.gridOrigin.flatMap { origin in
+                grid.longestAxis(among: cut, inGroupsOf: group).map { axis, groups in
+                    func part(_ range: Range<Int>) -> Self {
+                        var start = origin
+                        start[axis] += UInt32(range.lowerBound * group.sides[axis])
+                        let dispatch = ComputeCommand.dispatch(pipeline, arguments.moved(to: start), grid: grid.part(range, along: axis, inGroupsOf: group), group: group, indirect: nil)
+                        return Self(label, dispatch, weight: weight, cut: cut)
+                    }
+                    let near = max((1..<groups).partitioningIndex { count in !fits(part(0..<count).work) } - 1, 1)
+                    return [part(0..<near), part(near..<groups)]
+                }
+            }
+            return parts ?? [self]
+        case (.command, _), (.encoded, _): return [self]
         }
     }
 
@@ -141,7 +168,7 @@ struct PreparedPass: Sendable {
                     (try library(source, holding: name, load).prepared(ComputeRequest(name, constants: constants, linkage: linkage)), name)
                 case .compiled(let pipeline): (pipeline, pipeline.label ?? "Compiled compute")
                 }
-            self.init(name, try .dispatch(pipeline, arguments: arguments, grid: grid, device: device, allowsSpare: pass.allowsSpareArguments), weight: pass.weight)
+            self.init(name, try .dispatch(pipeline, arguments: arguments, grid: grid, device: device, allowsSpare: pass.allowsSpareArguments), weight: pass.weight, cut: pass.cut)
         case .render(let render, let commands):
             let attachments = try render.attachments(on: device)
             let attempts = commands.map { command in Result { () throws(RenderingError) in try RenderCommand(command, attachments: attachments, device: device, load: load) } }
@@ -211,7 +238,7 @@ extension ComputeCommand {
             case .threads, .threadgroups, .cooperative: nil
             }
         try bound.threadgroupMemory.fit(in: device, beside: pipeline.staticThreadgroupMemoryLength)
-        return .dispatch(pipeline, bound, grid: grid, group: try Renderer.threadgroupSize(for: grid, pipeline: pipeline), indirect: indirect)
+        return .dispatch(pipeline, bound, grid: grid, group: try grid.threadsPerThreadgroup(of: pipeline), indirect: indirect)
     }
 }
 
@@ -242,6 +269,34 @@ extension [(index: Int, length: Int)] {
     fileprivate func fit(in device: any MTLDevice, beside held: Int = 0) throws(RenderingError) {
         let total = reduce(held) { total, memory in total + memory.length }
         try RenderingError.require(total <= device.maxThreadgroupMemoryLength, .capacity(total, limit: device.maxThreadgroupMemoryLength))
+    }
+}
+
+extension Pass.Grid {
+    fileprivate func longestAxis(among axes: scheduling_axis_flags, inGroupsOf group: MTLSize) -> (axis: Int, groups: Int)? {
+        let groups: SIMD3<Int> =
+            switch self {
+            case .threads(let threads, _): (threads.sides &+ group.sides &- 1) / group.sides
+            case .threadgroups(let groups, _), .cooperative(let groups, _): groups.sides
+            case .indirect, .indirectThreadgroups: .zero
+            }
+        let permitted: [scheduling_axis_flags] = [.x, .y, .z]
+        return permitted.indices.filter { axis in axes.contains(permitted[axis]) && groups[axis] > 1 }.max { groups[$0] < groups[$1] }.map { ($0, groups[$0]) }
+    }
+
+    fileprivate func part(_ range: Range<Int>, along axis: Int, inGroupsOf group: MTLSize) -> Self {
+        func replaced(_ size: MTLSize, by length: Int) -> MTLSize {
+            var sides = size.sides
+            sides[axis] = length
+            return MTLSize(width: sides.x, height: sides.y, depth: sides.z)
+        }
+        return switch self {
+        case .threads(let threads, let stated):
+            .threads(replaced(threads, by: min(range.upperBound * group.sides[axis], threads.sides[axis]) - range.lowerBound * group.sides[axis]), threadsPerThreadgroup: stated)
+        case .threadgroups(let groups, let stated): .threadgroups(replaced(groups, by: range.count), threadsPerThreadgroup: stated)
+        case .cooperative(let groups, let simdgroups): .cooperative(replaced(groups, by: range.count), simdgroups: simdgroups)
+        case .indirect, .indirectThreadgroups: self
+        }
     }
 }
 
@@ -367,8 +422,8 @@ extension Pass.MeshGrid {
         let mostObjects = pipeline.maxTotalThreadsPerObjectThreadgroup
         let isCountable =
             switch self {
-            case .threads(let threads): Renderer.isCountable(threads)
-            case .threadgroups(let groups): Renderer.isCountable(groups, by: objectThreads) && (mostObjects > 0 || groups.count <= Double(pipeline.maxTotalThreadgroupsPerMeshGrid))
+            case .threads(let threads): threads.isCountable()
+            case .threadgroups(let groups): groups.isCountable(by: objectThreads) && (mostObjects > 0 || groups.count <= Double(pipeline.maxTotalThreadgroupsPerMeshGrid))
             case .indirect: true
             }
         switch self {
@@ -389,29 +444,29 @@ extension Pass.MeshGrid {
 
 // --- [GRIDS]
 
-extension Renderer {
-    package static func threadgroupSize(for grid: Pass.Grid, pipeline: any MTLComputePipelineState) throws(RenderingError) -> MTLSize {
+extension Pass.Grid {
+    package func threadsPerThreadgroup(of pipeline: any MTLComputePipelineState) throws(RenderingError) -> MTLSize {
         let most = pipeline.maxTotalThreadsPerThreadgroup
         let width = max(min(pipeline.threadExecutionWidth, most), 1)
         let limit = pipeline.device.maxThreadsPerThreadgroup
         let required = pipeline.requiredThreadsPerThreadgroup.nonempty
         let row = MTLSize(width: min(most, limit.width), height: 1, depth: 1)
         let (group, isCountable): (MTLSize?, Bool) =
-            switch grid {
+            switch self {
             case .threads(let threads, let stated):
                 (
                     stated ?? required ?? MTLSize(width: min(width, limit.width), height: min(threads.height, most / width, limit.height), depth: 1),
-                    isCountable(threads) && required.map { size in threads.sides % size.sides == .zero } ?? true
+                    threads.isCountable() && required.map { size in threads.sides % size.sides == .zero } ?? true
                 )
             case .threadgroups(let groups, let stated):
                 {
                     let threads = stated ?? required ?? row
-                    return (threads, isCountable(groups, by: threads))
+                    return (threads, groups.isCountable(by: threads))
                 }()
             case .cooperative(let groups, let simdgroups):
                 {
                     let threads = MTLSize(width: min(simdgroups, most) * pipeline.threadExecutionWidth, height: 1, depth: 1)
-                    return (threads, isCountable(groups, by: threads))
+                    return (threads, groups.isCountable(by: threads))
                 }()
             case .indirectThreadgroups(_, _, let threads): (threads ?? required ?? row, true)
             case .indirect: (required ?? .one, true)
@@ -421,10 +476,6 @@ extension Renderer {
         case .some, nil: throw .unmet(.parameters)
         }
     }
-
-    static func isCountable(_ extent: MTLSize, by group: MTLSize = .one) -> Bool {
-        all(extent.sides .> .zero) && all(group.sides .> .zero) && all(extent.sides .<= SIMD3(repeating: Int(UInt32.max)) / group.sides)
-    }
 }
 
 extension MTLSize {
@@ -433,6 +484,8 @@ extension MTLSize {
     var sides: SIMD3<Int> { SIMD3(width, height, depth) }
     fileprivate var count: Double { Double(width) * Double(height) * Double(depth) }
     fileprivate var nonempty: Self? { all(sides .> .zero) ? self : nil }
+
+    func isCountable(by group: Self = .one) -> Bool { all(sides .> .zero) && all(group.sides .> .zero) && all(sides .<= SIMD3(repeating: Int(UInt32.max)) / group.sides) }
 
     fileprivate func fits(_ total: Int, within limit: Self) -> Bool { all(sides .> .zero) && all(sides .<= limit.sides) && width <= total / height / depth }
 }

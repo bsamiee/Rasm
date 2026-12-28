@@ -115,7 +115,9 @@ static inline auto stroke_share(const Stroke_marks marks, const float pitch, con
 
 template <typename Number = Stroke_numbers>
 static inline auto stroke_coverage(const Stroke_marks marks, const Ruled_place place, const float darkness, const uint field, const Number number = {}) -> float {
-    constexpr uint2 most(9U, 5U);
+    constexpr uint most_along = 9U;
+    constexpr uint most_across = 5U;
+    const uint2 most(most_along, most_across);
     const float rows = metal::length(place.across);
     const float marked = safe_div(wedge(place.along, place.across), rows, 1.0F);
     const float skew = safe_div(metal::dot(place.along, place.across), rows * rows);
@@ -138,7 +140,7 @@ static inline auto stroke_coverage(const Stroke_marks marks, const Ruled_place p
         const float2 center(ends ? place.cell.x : 0.0F, place.cell.y);
         const int2 first = int2(metal::ceil(center - window));
         const uint2 count = metal::min(uint2(metal::max(int2(metal::floor(center + window)) - first + 1, 0)), most);
-        const float2 inked = fold(Steps<most.x * most.y>(count.x * count.y), float2(0.0F), [&](const uint index, const float2 held) {
+        const float2 inked = fold(Steps<most_along * most_across>(count.x * count.y), float2(0.0F), [&](const uint index, const float2 held) {
             const uint place_in_row = index % count.x;
             const int2 cell = first + int2(uint2(place_in_row, index / count.x));
             const int2 own = loose || stirred ? number(cell, ends) : cell;

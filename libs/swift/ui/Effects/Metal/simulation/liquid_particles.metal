@@ -23,10 +23,10 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
 [[kernel]] void liquid_grid_scatter(const device float4* const points [[buffer(0)]],
     device metal::atomic_int* const grid [[buffer(1)]],
     constant uint2& size [[buffer(2)]],
-    constant float3& scale [[buffer(3)]],
+    constant float4& scale [[buffer(3)]],
     const uint index [[thread_position_in_grid]]) {
     const float4 point = points[index];
-    const float2 sample = metal::clamp(point.xy / scale.x - 0.5F, 0.0F, float2(size.x - 1U, size.y - 1U));
+    const float2 sample = metal::clamp((point.xy - scale.w * point.zw) / scale.x - 0.5F, 0.0F, float2(size.x - 1U, size.y - 1U));
     const uint2 first = uint2(sample);
     const float2 fraction = sample - float2(first);
     const float4 prefix = scale.z * float4((1.0F - fraction.x) * (1.0F - fraction.y), 1.0F - fraction.y, 1.0F - fraction.x * fraction.y, 1.0F);
@@ -44,7 +44,7 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
 
 [[kernel]] void liquid_grid_density(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const device packed_int3* const grid [[buffer(0)]],
-    constant float3& scale [[buffer(1)]],
+    constant float4& scale [[buffer(1)]],
     constant float& rest_density [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const int3 cell(grid[gid.y * output.get_width() + gid.x]);
@@ -54,7 +54,7 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
 }
 
 [[kernel]] void liquid_particles(device float4* const points [[buffer(0)]],
-    constant float3& scale [[buffer(1)]],
+    constant float2& scale [[buffer(1)]],
     constant float4& solver [[buffer(2)]],
     constant float2& gravity [[buffer(3)]],
     metal::texture2d<float, metal::access::sample> grid [[texture(0)]],
@@ -68,12 +68,14 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
     const float2 fluid = grid.sample(linear, cell).xy;
     const float2 velocity = limit_speed(metal::mix(point.zw, fluid, solver.z) + solver.x * (gravity - pressure * solver.y / (2.0F * scale.x)), scale.y);
     const float2 proposed = p + solver.x * velocity;
-    const float2 extent(container.get_width(), container.get_height());
-    const float2 clipped = metal::clamp(proposed, 0.5F, extent - 0.5F);
-    const float clearance = container.sample(linear, clipped).r;
+    const float2 texels(container.get_width(), container.get_height());
+    const float side = metal::min(texels.x, texels.y);
+    const float2 farthest = (texels - 0.5F) / side;
+    const float2 clipped = metal::clamp(proposed, 0.5F / side, farthest);
+    const float clearance = container.sample(linear, clipped * side).r;
     const auto collided = [&] {
-        const float2 gradient = safe_normalize(central_difference([&](const float2 at) { return container.sample(linear, at).r; }, clipped, 1.0F));
-        const float2 resolved = metal::clamp(clipped - clearance * gradient, 0.5F, extent - 0.5F);
+        const float2 gradient = safe_normalize(central_difference([&](const float2 at) { return container.sample(linear, at).r; }, clipped * side, 1.0F));
+        const float2 resolved = metal::clamp(clipped - clearance * gradient, 0.5F / side, farthest);
         return float4(resolved, velocity - (1.0F + solver.w) * metal::max(0.0F, metal::dot(velocity, gradient)) * gradient);
     };
     points[index] = clearance > 0.0F ? collided() : float4(clipped, metal::select(velocity, -solver.w * velocity, (proposed - clipped) * velocity > 0.0F));

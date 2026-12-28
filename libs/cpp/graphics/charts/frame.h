@@ -134,6 +134,14 @@ MEANING("Values under a point of the page") static inline packed_float2 chart_fr
 
 #ifndef __METAL_VERSION__
 
+MEANING("Length on the page of both scales, around a center that of the outermost turn and the way from one radius to the other") static inline packed_float2 chart_frame_lengths(
+    const chart_frame frame) {
+    const bool turning = frame.layout == chart_layout_round;
+    const float outermost = __builtin_fmaxf(frame.extent.x, frame.extent.y);
+    const packed_float2 lengths = {__builtin_fabsf(turning ? frame.sweep * outermost : frame.extent.x), __builtin_fabsf(turning ? frame.extent.y - frame.extent.x : frame.extent.y)};
+    return lengths;
+}
+
 MEANING("Page whose units are the pixels of a target") static inline chart_page chart_page_flat(const float width, const float height, const shading_color_encoding encoding) {
     const chart_page page = {{{{2.0F / width, 0.0F, 0.0F, 0.0F}, {0.0F, -2.0F / height, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {-1.0F, 1.0F, 0.0F, 1.0F}}}, {width, height}, encoding};
     return page;
@@ -185,13 +193,13 @@ struct Interval {
         };
         const auto turned = [&] {
             const float2 radii = metal::mix(float2(frame.extent.x), float2(frame.extent.y), float2(low.y, high.y));
-            const float middle = 0.5F * (radii.x + radii.y);
+            const float ring = 0.5F * (radii.x + radii.y);
             const float turn = 0.5F * metal::abs(frame.sweep * (high.x - low.x));
-            const float narrow = safe_div(half_least.x, middle);
-            const float2 extent(metal::max(turn, narrow), metal::max(0.5F * metal::abs(radii.y - radii.x) - half_gap.y, half_least.y));
-            const float2 heading = bearing(frame.start + 0.5F * frame.sweep * (low.x + high.x));
-            const float4 corners = frame.sweep * (high.x - low.x) < 0.0F ? float4(edge.corners).yxwz : float4(edge.corners);
-            return Interval{float2(frame.origin), heading, extent, middle, radii.y < radii.x ? corners.zwxy : corners, float2(turn > narrow ? half_gap.x : 0.0F, half_gap.y), true};
+            const float narrow = safe_div(half_least.x, ring);
+            const float2 reach(metal::max(turn, narrow), metal::max(0.5F * metal::abs(radii.y - radii.x) - half_gap.y, half_least.y));
+            const float2 toward = bearing(frame.start + 0.5F * frame.sweep * (low.x + high.x));
+            const float4 ordered = frame.sweep * (high.x - low.x) < 0.0F ? float4(edge.corners).yxwz : float4(edge.corners);
+            return Interval{float2(frame.origin), toward, reach, ring, radii.y < radii.x ? ordered.zwxy : ordered, float2(turn > narrow ? half_gap.x : 0.0F, half_gap.y), true};
         };
         return frame.layout == chart_layout_round ? turned() : flat();
     }

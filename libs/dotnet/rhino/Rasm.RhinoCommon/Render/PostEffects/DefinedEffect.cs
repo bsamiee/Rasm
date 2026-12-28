@@ -243,7 +243,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     public sealed override void AddUISections(PostEffectUI ui)
         => ignore(Session.Run(_definition.Sections.IterM(build => IO.lift(() => ui.AddSection(new EffectSection<TState>(this, _definition, build))))));
 
-    public sealed override bool DisplayHelp() => Session.Run(_definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(value: false))).IfFail(alternative: false);
+    public sealed override bool DisplayHelp() => Session.Run(_definition.Help.Traverse(static topic => Calls.Accepted(() => RhinoHelp.Show(topic)).OnMainThread).As().Map(static shown => shown.IsSome)).IfFail(alternative: false);
 
     // --- [CLEANUP]
 

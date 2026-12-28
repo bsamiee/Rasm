@@ -51,7 +51,6 @@
     STEP(tone_logarithmic, "tone_curve_logarithmic", straight, tone_curve_applied<Tone_curve_logarithmic_parameters>, tone_curve_applied<Tone_curve_logarithmic_parameters>) \
     STEP(tone_neutral, "pbr_neutral", straight, pbr_neutral_applied, pbr_neutral_applied) \
     STEP(fill, "color_fill", premultiplied, color_fill_applied, color_fill_applied) \
-    STEP(chroma_key, "chroma_key", premultiplied, chroma_key_applied, chroma_key_applied) \
     STEP(screen_key, "imaging_screen_key", premultiplied, screen_key_applied, screen_key_applied) \
     STEP(threshold_matte, "threshold_matte", premultiplied, threshold_matte_applied, threshold_matte_applied) \
     STEP(quantized, "quantized", straight, quantized_applied, quantized_from<Table_texels>) \
@@ -67,7 +66,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_working_space :
     imaging_working_space_stored MEANING("Numbers as the picture stores them. A program over a texture of light reads that light"),
     imaging_working_space_light MEANING("Light, by the curve and the primaries of the picture"),
     imaging_working_space_logarithm MEANING("Logarithm of that light"),
-    imaging_working_space_scene MEANING("Light of a picture that stores it without a curve")
+    imaging_working_space_scene MEANING("Light of a picture that stores it without a curve"),
+    imaging_working_space_display MEANING("Codes of that light on the curve of sRGB, whatever the picture stores. The curve goes on above 1, and straight on below 0")
 } imaging_working_space;
 
 #define IMAGING_COLOR_STEP_CODE(code, ...) imaging_color_step_code_##code,
@@ -80,7 +80,7 @@ typedef struct imaging_color_step {
     uint32_t stride MEANING("Bytes to the next step, over the record and the tables of this one");
     imaging_color_step_code code MEANING("Operation, read where one function runs any program. A stitched step holds its own");
     imaging_working_space space MEANING("Numbers the step reads and writes");
-    float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color before the step that stays, mixed outside the logarithm. 0 takes the whole step");
+    float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color before the step that stays, mixed outside the logarithm and the codes. 0 takes the whole step");
 } imaging_color_step;
 
 static_assert(sizeof(Color_program_limit) == 4U && sizeof(imaging_working_space) == 4U && sizeof(imaging_color_step_code) == 4U);
@@ -114,12 +114,18 @@ template <auto& Applied, metal_pixel_alpha Alpha, typename Answers = Step_number
 [[gnu::always_inline]] inline auto color_worked(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
     constexpr bool premultiplied = Alpha == metal_pixel_alpha_premultiplied;
     const imaging_color_step held = answers.stated(*reinterpret_cast<const device imaging_color_step*>(step), place);
-    const auto mapped = [&](const float4 light, const auto map) {
-        return held.space != imaging_working_space_logarithm ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
+    const auto mapped = [&](const float4 light, const auto logarithmic, const auto coded) __attribute__((always_inline)) {
+        const auto map = [&](const float3 rgb) { return held.space == imaging_working_space_logarithm ? logarithmic(rgb) : coded(rgb); };
+        const bool maps = held.space == imaging_working_space_logarithm || held.space == imaging_working_space_display;
+        return !maps ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
     };
     const auto worked = [&]() __attribute__((always_inline)) {
-        const float4 entered = mapped(color, [](const float3 light) { return agx_log<false>(light); });
-        const float4 found = mapped(run<Applied>(entered, site, step, answers, place), [](const float3 logarithm) { return agx_log<true>(logarithm); });
+        const float4 entered =
+            mapped(color, [](const float3 light) { return agx_log<false>(light); }, [](const float3 light) { return metal::select(srgb_encoded(light), 12.92F * light, light < 0.0F); });
+        const float4 found = mapped(
+            run<Applied>(entered, site, step, answers, place),
+            [](const float3 logarithm) { return agx_log<true>(logarithm); },
+            [](const float3 code) { return metal::select(srgb_decoded(code), code / 12.92F, code < 0.0F); });
         const auto mixed = [&] { return premultiplied ? metal::mix(found, color, held.kept) : unpremultiply(metal::mix(associated(found), associated(color), held.kept)); };
         return held.kept > 0.0F ? mixed() : found;
     };
@@ -152,6 +158,7 @@ static inline auto space_encoding(const imaging_working_space space, const shadi
         return {};
     case imaging_working_space_light:
     case imaging_working_space_logarithm:
+    case imaging_working_space_display:
         return stored;
     case imaging_working_space_scene:
         return {stored.primaries, shading_color_transfer_linear};

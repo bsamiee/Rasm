@@ -26,10 +26,13 @@ public sealed record ColorMatch(
 
     public static Seq<DomainRule<ColorMatch>> Domains { get; } = [
         DomainRule.Of(static (ColorMatch state) => state.Reference, static _ => EffectFiles.Picture),
+        DomainRule.Of(static (ColorMatch state) => state.Measured, static _ => EffectFiles.Picture),
     ];
 
     [Description("More pictures of the same look. The match follows all of them")]
     public Seq<string> References { get; init; }
+    [Description("Picture the difference is measured on, which then changes every view of a set or every frame of a shot alike. None measures each picture on its own")]
+    public Option<string> Measured { get; init; }
     [Description("Greatest change of any color as an Oklab distance")]
     [Range(0.01f, 2f)] public float Limit { get; init; } = 0.25f;
     [Description("Color to leave alone, such as skin")]
@@ -41,17 +44,19 @@ public sealed record ColorMatch(
 
     private Seq<string> Pictures => Reference.ToSeq() + References;
 
-    public EffectNeeds Needs => Inactive ? EffectNeeds.None : new EffectNeeds { Images = Pictures } + Kept.Map(static coverage => coverage.Needs).IfNone(EffectNeeds.None);
+    public EffectNeeds Needs => Inactive ? EffectNeeds.None : new EffectNeeds { Images = Pictures + Measured.ToSeq() } + Kept.Map(static coverage => coverage.Needs).IfNone(EffectNeeds.None);
 
     private bool Inactive => Strength is 0f || (Tone is 0f && Color is 0f);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Inactive || Pictures.IsEmpty ? Option<EffectResult>.None
             : from frames in Pictures.Traverse(context.Image).As()
+              from measured in Measured.Traverse(context.Image).As()
               from kept in Kept.Traverse(coverage => coverage.Plane(input, context)).As()
-              let linear = ColorMetadata.LinearSrgb.Encoding
+              let linear = ColorEncoding.LinearSrgb
               let source = input.Converted(context.Encoding, linear)
-              let lattice = new Picture.Generated(Matching.Lattice.Extent, new Matching.Lattice(source, frames.Map(frame => Picture.Of(frame, linear))))
+              let lattice = new Picture.Generated(Matching.Lattice.Extent, new Matching.Lattice(
+                  measured.Map(frame => Picture.Of(frame, linear)).IfNone(source), frames.Map(frame => Picture.Of(frame, linear))))
               let matched = context.Field(new Matching.Apply(source, lattice, kept.Flatten()) {
                   Strength = Strength, Tone = Tone, Color = Color, Limit = Limit, NeutralProtection = NeutralProtection, Protection = Protection,
                   ProtectedColor = new Vector3((float)ProtectedColor.Oklab.L, (float)ProtectedColor.Oklab.A, (float)ProtectedColor.Oklab.B), ProtectedReach = ProtectedReach,

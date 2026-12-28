@@ -5,20 +5,9 @@ internal import Foundation
 internal import MemberwiseInit
 internal import ShadingLayout
 public import SwiftUI
+public import Vector
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-internal enum InlineFunction: String, EffectFunction {
-    case gauge = "radial_gauge"
-    case scaled = "effect_scaled"
-
-    var usage: Shader.UsageType {
-        switch self {
-        case .gauge: .colorEffect
-        case .scaled: .layerEffect
-        }
-    }
-}
 
 public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     @MemberwiseInit(.public) public struct Glyph: Equatable, Sendable {
@@ -53,7 +42,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
                 case .combined(let rise, let blur, let grain, let softness): (rise, blur, grain, softness)
                 }
             let size = grain.isFinite && grain > 0 ? max(grain, pixel) : 0
-            return (rise.isFinite ? rise : 0, RasterVisualization.nonnegative(blur), size, RasterVisualization.unit(softness))
+            return (rise.isFinite ? rise : 0, blur.isFinite ? max(blur, 0) : 0, size, softness.isFinite ? min(max(softness, 0), 1) : 0)
         }
     }
 
@@ -92,7 +81,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
 
     public func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         let placed = layout.flatMap { line in line.flatMap { run in run.map { slice in (slice: slice, range: slice.characterIndices.minAndMax().map { $0.min...$0.max }) } } }
-        let ranks = Self.ranks(placed.lazy.compactMap(\.range))
+        let ranks = GlyphField.ranks(placed.lazy.compactMap(\.range))
         let slices = placed.map { item in (slice: item.slice, phase: item.range.flatMap { ranks[$0.lowerBound] }.map { progress(at: $0) } ?? 1) }
         let pixel = Float(1 / max(context.environment.displayScale, 1))
         let (rise, blur, grain, softness) = (context.environment.accessibilityReduceMotion ? Profile.fade : profile).controls(pixel: pixel)
@@ -124,11 +113,10 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
         }
     }
 
-    internal static func ranks<Index: Comparable & Hashable>(_ ranges: some Sequence<ClosedRange<Index>>) -> [Index: Int] {
-        let ordered = ranges.sorted { earlier, later in earlier.lowerBound < later.lowerBound }
-        let ends = ordered.lazy.map(\.upperBound).reductions(max)
-        let steps = zip(ends, ordered.dropFirst()).map { end, next in end < next.lowerBound ? 1 : 0 }
-        return Dictionary(zip(ordered.lazy.map(\.lowerBound), steps.reductions(0, +)), uniquingKeysWith: { first, _ in first })
+    public func appearance(at rank: Int) -> GlyphField.Appearance {
+        let (shown, (rise, blur, grain, softness)) = (progress(at: rank), profile.controls())
+        let way: SIMD2<Float> = (1 - shown) * (axis == .vertical ? SIMD2(1, 0) : SIMD2(0, 1))
+        return GlyphField.Appearance(shown: shown, shift: rise * way, blur: blur * way, grain: grain, softness: softness)
     }
 
     internal func progress(at rank: Int) -> Float {
@@ -159,68 +147,17 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     }
 }
 
-public struct RadialGaugeEffect: DrawnEffect {
-    public let value: Float
-    public let range: ClosedRange<Float>
-    public let start: Angle
-    public let width: Float
-    public let ramp: [Color]
-    public let track: Color
-    public let tickCount: UInt16
-    public let tickLength: Float
-    public let tickWidth: Float?
-    public let tickColor: Color
-    public let glowRadius: Float
-    public let glowOpacity: Float
-    public let glowFalloff: Float
-    public let overflowTrackOpacity: Float
-    public let widthLimit: SIMD2<Float>
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    public init(
-        value: Float, range: ClosedRange<Float>, width: Float, ramp: [Color], start: Angle = .degrees(-90), track: Color = .clear, tickCount: UInt16 = 0, tickLength: Float = 0,
-        tickWidth: Float? = nil, tickColor: Color = .primary, glowRadius: Float = 0, glowOpacity: Float = 0, glowFalloff: Float = 3, overflowTrackOpacity: Float = 0.7,
-        widthLimit: (oneTurn: Float, twoTurns: Float) = (0.5, 0.22)
-    ) {
-        self.value = value.isFinite ? value : range.lowerBound
-        self.range = range
-        self.start = start.radians.isFinite ? start : .zero
-        self.width = RasterVisualization.nonnegative(width)
-        self.ramp = ramp.isEmpty ? [.clear] : ramp
-        self.track = track
-        self.tickCount = tickCount
-        self.tickLength = RasterVisualization.nonnegative(tickLength)
-        self.tickWidth = tickWidth.map { RasterVisualization.nonnegative($0) }
-        self.tickColor = tickColor
-        self.glowRadius = RasterVisualization.nonnegative(glowRadius)
-        self.glowOpacity = RasterVisualization.unit(glowOpacity)
-        self.glowFalloff = RasterVisualization.nonnegative(glowFalloff)
-        self.overflowTrackOpacity = RasterVisualization.unit(overflowTrackOpacity)
-        self.widthLimit = SIMD2(RasterVisualization.unit(widthLimit.oneTurn), min(0.25, RasterVisualization.unit(widthLimit.twoTurns)))
-    }
-
-    public var authoredColors: Set<Color> { Set(ramp + [track, tickColor]) }
-
-    public func draw(in frame: EffectFrame) -> EffectDraw {
-        let progress = min(max(range.share(of: value), 0), 2)
-        let period = 2 * Double.pi
-        let begin = start.radians.truncatingRemainder(dividingBy: period)
-        let end = begin + Double(progress) * period
-        let pixel = Float(frame.context.pixelLength)
-        let resolvedTickWidth = tickWidth ?? pixel
-        let (ticks, reach): (UInt32, Float) =
-            switch (tickCount, tickLength, resolvedTickWidth) {
-            case (0, _, _), (_, 0, _), (_, _, 0): (0, 0)
-            default: (UInt32(tickCount), tickLength)
-            }
-        let available = max(0, Float(min(frame.bounds.size.width, frame.bounds.size.height)) * 0.5 - reach - max(pixel, glowRadius))
-        let (limit, opacity) = progress > 1 ? (widthLimit.y, overflowTrackOpacity) : (widthLimit.x, 1)
-        let stroke = min(width, 2 * available * limit)
-        let outer = available - stroke * 0.5
-        let inner = max(0, outer - stroke - min(pixel, stroke * 0.25))
-        let geometry = shader_radial_gauge(
-            start_cap: Angle.radians(begin).direction, end_cap: Angle.radians(end).direction, progress: progress, start: Float(begin / period), radius: outer, inner_radius: inner, width: stroke,
-            track_opacity: opacity, glow_radius: glowRadius, glow_opacity: glowOpacity, glow_falloff: glowFalloff, tick_length: reach, tick_width: resolvedTickWidth, ticks: ticks,
-            colors: UInt32(clamping: ramp.count))
-        return EffectDraw(InlineFunction.gauge, geometry, colors: ([track, tickColor] + ramp).map(frame.context.resolveRGBA))
+extension Array {
+    func separated(by span: (Element) -> Range<Float>) -> [(element: Element, span: Range<Float>)] {
+        let ordered = map { element in (element: element, span: span(element)) }.filter { entry in entry.span.lowerBound.isFinite && entry.span.upperBound.isFinite }.sorted { first, second in
+            first.span.lowerBound < second.span.lowerBound
+        }
+        let ends = ordered.lazy.reductions(-Float.greatestFiniteMagnitude) { end, entry in Swift.max(end, entry.span.upperBound) }
+        return zip(ordered, ends).compactMap { entry, end in
+            let start = Swift.max(entry.span.lowerBound, end)
+            return start < entry.span.upperBound ? (entry.element, start..<entry.span.upperBound) : nil
+        }
     }
 }

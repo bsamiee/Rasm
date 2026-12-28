@@ -1,7 +1,10 @@
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -57,8 +60,46 @@ public sealed class Markups : Table<Markup> {
             Table.Inserted(doc, IO.lift(() =>
                 Conversions.Present(doc.Markups.Create(view, geometries, attributes)).ToFin(Fault.Of(RhinoReason.Declined, view.MainViewport.Id))))));
 
+    [Description("Draws these members from this view in place of what the markup holds")]
+    public static IO<Unit> Replace(RhinoDoc doc, ComponentRef<Markup> address, RhinoView view, Seq<GeometryPair> members)
+        => Commits.Write(doc, Table.Find(doc, address).Bind(markup => (
+            from shown in use(() => new ViewInfo(view.ActiveViewport))
+            from held in Session(doc)
+            from saved in (
+                from ended in Ended(doc)
+                from opened in Calls.Accepted(() => doc.Markups.Edit(markup.Index))
+                from viewed in Calls.Accepted(() => (doc.Views.ActiveView ?? view).ActiveViewport.PushViewInfo(shown, includeTraceImage: true))
+                from stale in ActiveObjectIds(doc)
+                from cleared in ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale), Prune.Delete)
+                from drawn in ObjectEdits.Add(doc, members)
+                from stored in Calls.Accepted(doc.Markups.Save)
+                select stored).Ensuring(held.Revert).Ensuring(held.Release)
+            select saved).Bracket()));
+
     public static IO<Unit> View(RhinoDoc doc, ComponentRef<Markup> address)
-        => Table.Find(doc, address).Bind(markup => Calls.Accepted(() => doc.Markups.View(markup.Index))).OnMainThread;
+        => Commits.Write(doc, Table.Find(doc, address).Bind(markup => EditTransaction.Held(Session(doc), Ended(doc) >> Calls.Accepted(() => doc.Markups.View(markup.Index)))));
+
+    [Description("Brings back the open markup and the view of the active viewport")]
+    public static IO<DocumentHold> Session(RhinoDoc doc)
+        => IO.lift(() => (
+                Mode: doc.MarkupMode,
+                Active: Conversions.Present(doc.Markups.ActiveIndex).Bind(index => Optional(doc.Markups.FindIndex(index))).Map(static row => row.Id),
+                View: Optional(doc.Views.ActiveView).Map(static view => (Target: view, Info: new ViewInfo(view.ActiveViewport)))))
+            .Map(prior => new DocumentHold(
+                when(IO.lift(() => doc.IsLive),
+                    from ended in Ended(doc)
+                    from shown in prior.View.Traverse(held => Commits.Drawn(doc, new Redraw.View(held.Target), Calls.Accepted(() => held.Target.ActiveViewport.PushViewInfo(held.Info, includeTraceImage: true)))).As()
+                    from standing in IO.lift(() => prior.Active.Bind(id => Conversions.Present(doc.Markups.Find(id, ignoreDeletedMarkups: true))))
+                    from opened in standing.Traverse(index => Calls.Accepted(() => prior.Mode switch {
+                        MarkupMode.View => doc.Markups.View(index),
+                        MarkupMode.Edit => doc.Markups.Edit(index),
+                        MarkupMode.None or MarkupMode.Create => true,
+                    })).As()
+                    select unit).As(),
+                IO.lift(() => prior.View.Iter(static held => held.Info.Dispose()))))
+            .OnMainThread;
+
+    private static IO<Unit> Ended(RhinoDoc doc) => when(IO.lift(() => doc.MarkupMode is not MarkupMode.None), Calls.Accepted(doc.Markups.Cancel)).As();
 
     public static IO<Unit> Edit(RhinoDoc doc, ComponentRef<Markup> address)
         => Table.Find(doc, address).Bind(markup => Calls.Accepted(() => doc.Markups.Edit(markup.Index))).OnMainThread;

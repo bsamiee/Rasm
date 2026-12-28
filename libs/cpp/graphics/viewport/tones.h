@@ -34,7 +34,7 @@ typedef struct viewport_tone_axis {
     packed_float2 range MEANING("Values at the first and last color, whichever is the larger. Equal ends change from one to the other there");
 } viewport_tone_axis;
 
-typedef struct viewport_tone_table {
+typedef struct SUBJECT(tone) viewport_tone_table {
     shading_camera_view camera;
     viewport_tone_axis across MEANING("What picks a column of the table, or a tone from black to white without one");
     viewport_tone_axis down MEANING("What picks a row of the table, from the top");
@@ -46,7 +46,7 @@ typedef struct viewport_tone_table {
     uint32_t colors MEANING("Colors bound by the number of a material, linear with their opacity apart, for objects without a picture. 0 for white");
 } viewport_tone_table;
 
-typedef struct viewport_relief {
+typedef struct SUBJECT(tone) viewport_relief {
     shading_camera_view camera;
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the picture, so a finer picture draws the same relief") USUAL(0.25F, 1.0F);
     float ridge PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light an edge that stands out gains") USUAL(0.0F, 2.0F);

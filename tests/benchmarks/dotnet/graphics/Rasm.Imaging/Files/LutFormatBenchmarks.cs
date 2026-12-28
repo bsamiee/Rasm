@@ -43,8 +43,7 @@ public class LutFormatBenchmarks {
                 float.Clamp(fr * 0.02f + fg * 0.05f + fb * 0.93f, 0f, 1f),
             ];
         })];
-        Lut3D source = Lut3D.From(Edge, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
-        _transform = new ColorTransform.Cube(source, LutInterpolation.Tetrahedral);
+        _transform = ColorTransform.Cube.From(Edge, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
         _stream = EncodedStreams.Streams.GetStream();
         try {
             DigestValidator.Require(nameof(Encode), Encode() > 0L);

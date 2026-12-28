@@ -34,13 +34,12 @@ constexpr Lens_prescription bare_glass{
     .count = 3U
 };
 
-auto flare_of(float f_number, std::uint32_t elements) -> imaging_flare {
+auto flare_of(float f_number) -> imaging_flare {
     return {
         .lens =
             {.focus = {.focal_length = 0.0489F, .f_number = f_number, .sensor_height = 0.024F, .distance = 1.0e+9F},
                 .pupil = {.iris = {.blades = 6, .rotation = 0.0F, .roundness = 1.0F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F}}},
-        .reflected = 1.0F,
-        .elements = elements
+        .reflected = 1.0F
     };
 }
 
@@ -50,16 +49,14 @@ auto drawn(const Operation_stage& stage,
     float f_number,
     std::span<const imaging_lamp> lamps,
     std::span<const imaging_flare_element> elements,
-    std::span<const packed_float4> colors,
+    std::span<const imaging_flare_color> colors,
     const Lens_prescription* glass) -> std::vector<std::array<float, 4>> {
     const imaging_flare_scene scene{
-        .flare = flare_of(f_number, static_cast<std::uint32_t>(elements.size())),
-        .lamps = lamps.data(),
-        .elements = elements.data(),
-        .colors = colors.data(),
-        .glass = glass,
-        .lamp_count = static_cast<std::uint32_t>(lamps.size()),
-        .color_count = static_cast<std::uint32_t>(colors.size())
+        .flare = flare_of(f_number),
+        .lamps = {.first = lamps.data(), .count = static_cast<std::uint32_t>(lamps.size())},
+        .elements = {.first = elements.data(), .count = static_cast<std::uint32_t>(elements.size())},
+        .colors = {.first = colors.data(), .count = static_cast<std::uint32_t>(colors.size())},
+        .glass = glass
     };
     return stage.picture(imaging_flare_plan, scene, imaging_flare_role_light);
 }
@@ -76,7 +73,9 @@ TEST_CASE("An element reads its own colors at the place its ramp states", "[gpu]
     @autoreleasepool {
         const auto [offset, green, blue] = GENERATE(table<float, float, float>({{0.0F, 0.75F, 0.25F}, {0.5F, 1.0F, 0.0F}}));
         CAPTURE(offset);
-        constexpr std::array colors{packed_float4{1.0F, 0.0F, 0.0F, 1.0F}, packed_float4{0.0F, 1.0F, 0.0F, 1.0F}, packed_float4{0.0F, 0.0F, 1.0F, 1.0F}, packed_float4{1.0F, 0.0F, 0.0F, 1.0F}};
+        constexpr std::array colors{
+            imaging_flare_color{{1.0F, 0.0F, 0.0F, 1.0F}}, imaging_flare_color{{0.0F, 1.0F, 0.0F, 1.0F}}, imaging_flare_color{{0.0F, 0.0F, 1.0F, 1.0F}}, imaging_flare_color{{1.0F, 0.0F, 0.0F, 1.0F}}
+        };
         const std::array streak{imaging_flare_element{
             .shape = imaging_flare_shape_streak,
             .copies = 1U,
@@ -100,7 +99,7 @@ TEST_CASE("Elements placed by hand and traced reflections share one picture, lam
     @autoreleasepool {
         const Operation_stage stage{96U, 64U};
         const std::array lamps{lamp_at(20.0F, 24.0F), lamp_at(70.0F, 30.0F)};
-        constexpr std::array colors{packed_float4{1.0F, 0.9F, 0.8F, 1.0F}, packed_float4{0.4F, 0.6F, 1.0F, 1.0F}};
+        constexpr std::array colors{imaging_flare_color{{1.0F, 0.9F, 0.8F, 1.0F}}, imaging_flare_color{{0.4F, 0.6F, 1.0F, 1.0F}}};
         constexpr std::array placed{
             imaging_flare_element{.shape = imaging_flare_shape_glow, .copies = 1U, .light = {1.0F, 1.0F, 1.0F}, .first = 1.0F, .last = 1.0F, .spacing = 1.0F, .size = 0.05F, .softness = 0.02F},
             imaging_flare_element{

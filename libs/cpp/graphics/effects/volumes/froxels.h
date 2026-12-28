@@ -8,7 +8,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_froxels {
+typedef struct SUBJECT(quality) effect_froxels {
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the eye to the far face of the last slice");
     float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over the slices. 1 keeps them even, 2 lengthens each by the same amount") USUAL(1.0F, 3.0F);
 #ifdef __METAL_VERSION__

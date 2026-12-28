@@ -8,6 +8,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "library.h"
+#include "sampling/pages.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,13 +19,6 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_sampler material_sampler;
-
-typedef struct material_sampled_object {
-    uint32_t slot MEANING("Number of the surface in slots");
-    uint32_t object MEANING("Numbers its pieces are drawn by, as in material_instance, so the surface looks the same in a bake");
-    uint32_t instance;
-    uint32_t face;
-} material_sampled_object;
 
 typedef struct material_points {
     void* places MEANING("RGBA32Float. Point of the material in meters, with coverage above 0 in the last lane where a surface is seen");
@@ -60,7 +54,7 @@ typedef struct material_sampled_stage {
             const material_instance* _Nullable instance MEANING("Pictures, fields and numbers of these surfaces alone, null for those of the program"), \
             const material_domain* domain MEANING("Part of the material's plane the surface can show, as a wall 30 m long or one repeat, with the finest pitch worth preparing. It takes no " \
                                                   "positions, and a repeat is closed along the cut a bake makes"), \
-            const material_environment* _Nullable environment MEANING("As in a bake, but every texture spans the domain at a size of its own. It takes no outline"), \
+            const material_environment* _Nullable environment MEANING("As in a bake. It takes no outline"), \
             uint64_t memory MEANING("Bytes it may hold beside the program and the planes, 0 for 256 MiB. Less memory prepares coarser relief"), \
             scheduling_pace pace, \
             material_sampler* _Nullable* _Nonnull sampler, \

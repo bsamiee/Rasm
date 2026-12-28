@@ -31,14 +31,14 @@ public static class Populations {
     internal static Fin<long> Visits(ProceduralField.PopulationLayer layer)
         => Visits(layer.Points, layer.Points.Elements.Largest, Pixel(layer.Frame), layer.Crowding, PopulationTypes.population_most_painted);
 
-    internal static Fin<long> Visits(ProceduralField.Starfield field) {
-        (Starfield sky, PointScatter stars, double pixel) = (field.Settings, field.Stars.Elements, Pixel(field.Frame));
+    internal static Fin<long> Visits(ProceduralField.Starfield field, PixelExtent extent) {
+        (Starfield sky, PointScatter stars, double pixel) = (field.Settings, field.Stars.Elements, 1d / extent.ShortSide);
         double shutter = sky.Shutter.TotalSeconds;
         double approach = double.Log(2d) * sky.Flight * shutter;
-        double smeared = Vector2.Transform(Vector2.Zero, field.Frame).Length() * double.Abs(approach);
+        double smeared = (new Vector2(extent.Width, extent.Height).Length() / (2d * extent.ShortSide) + Starfields.Center(sky, extent).Length()) * double.Abs(approach);
         return Visits(field.Stars,
             level => (sky.Reach(stars, level, pixel) + sky.Velocity.Length() * shutter * double.Exp2(double.Max(sky.Parallax, 0f) * (level + 1)) + smeared) / double.Max(1d - double.Max(approach, 0d), float.Epsilon),
-            pixel, sky.Crowding, ShadingTypes.metal_star_budget);
+            pixel, sky.Crowding, InternalMetalTypes.effect_star_most_visits);
     }
 
     private static double Pixel(Matrix3x2 frame) => double.Sqrt(float.Abs(frame.GetDeterminant()));

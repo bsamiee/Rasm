@@ -9,15 +9,6 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum SkyFunction: String, EffectFunction {
-    case stars = "effect_star_field"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? { rawValue }
-    var usage: Shader.UsageType { .layerEffect }
-    var dithersColor: Bool { true }
-}
-
 @MemberwiseInit(.public) public struct Starfield: DrawnEffect {
     @MemberwiseInit(.public) public struct Clustering: Equatable, Sendable {
         public var places: Scatter
@@ -39,9 +30,11 @@ internal enum SkyFunction: String, EffectFunction {
             let side = max(min(size.width, size.height), 1)
             let half = places.effectiveSpacing / 2
             let offset = place.map { place in SIMD2(Float(Double((place.x - 0.5) * size.width / side) - half), Float(Double((place.y - 0.5) * size.height / side) - half)) }
-            return scatter.record(at: time, travel: offset ?? .zero, stream: Self.self).elements
+            return scatter.record(at: time, travel: offset ?? .zero, stream: Starfield.stream, use: 2)
         }
     }
+
+    private static let stream = "starfield"
 
     public var stars: Scatter = Scatter(spacing: 1.0 / 130, size: 0.0009, brightness: -5.8, levels: 8, growth: 0.12, rise: 4.0 / 3)
     public var expectedCount: Int? = nil
@@ -109,7 +102,7 @@ internal enum SkyFunction: String, EffectFunction {
         let exposure = Double(bounded(shutter))
         func drifted(_ seconds: Double) -> SIMD2<Float> { SIMD2(finite(Double(drift.x) * seconds), finite(Double(drift.y) * seconds)) }
         var field = effect_star_field()
-        field.stars = placement(in: frame.bounds.size).record(at: time, travel: drifted(time), zoom: flight.isFinite && flight != 0 ? flight * time : nil, stream: Self.self).elements
+        field.stars = placement(in: frame.bounds.size).record(at: time, travel: drifted(time), zoom: flight.isFinite && flight != 0 ? flight * time : nil, stream: Self.stream)
         field.stars.variation = pointwiseMax(field.stars.variation, SIMD2(abs(finite(radiusVariationStops)), abs(finite(brightnessVariationStops))))
         field.stars.separation = positionJitter.map { jitter in (1 - bounded(jitter, 0...1)) * field.stars.spacing } ?? field.stars.separation
         field.clusters = clusters?.record(in: frame.bounds.size, at: time) ?? field.clusters
@@ -130,19 +123,18 @@ internal enum SkyFunction: String, EffectFunction {
 
     private func members(of field: effect_star_field, in frame: EffectFrame) -> [FieldMember<effect_star_field>] {
         let side = Float(min(frame.bounds.width, frame.bounds.height))
-        let body = Varying(1, follows: stars.density.follows, least: stars.density.least).amount(in: frame)
-        func clouds(_ draw: UInt32) -> Field {
+        func clouds(_ use: UInt32) -> Field {
             let wavelength = Float(max(cloudSize.isFinite ? cloudSize : 0, 0.001)) * side
             var noise = field_noise()
             noise.place = field_placement(basis: .site, origin: .init(x: Float(frame.bounds.width) / 2, y: Float(frame.bounds.height) / 2, z: 0), turn: .init())
             noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
-            (noise.basis, noise.seed) = (.perlin, stars.seed &+ draw)
+            (noise.basis, noise.seed) = (.perlin, field.stars.seed.use(use).hashed)
             noise.octaves = metal_octaves_parameters(detail: Float(max(cloudOctaves.isFinite ? cloudOctaves : 1, 1) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
             return Field(noise)
         }
         func gathered(_ clouds: Field, over range: ClosedRange<Float>, following alignment: Double, power: Double = 1) -> Following {
-            let level = Following(clouds, at: Coverage.knots(from: range.lowerBound, to: range.upperBound, \.eased), lane: .y).answered
-            let weight = body.scaled(from: 1 - min(max(alignment, 0), 1), to: 1).field
+            let level = Following(clouds, at: .steps(from: range.lowerBound, to: range.upperBound, \.eased), lane: .y).answered
+            let weight = Varying(1, follows: stars.density.follows, least: 1 - min(max(alignment, 0), 1)).field
             return Following(level.combined(.product, with: weight.combined(.power, with: .value(Float(max(power, .ulpOfOne))))))
         }
         let (gas, dark) = (clouds(3), clouds(4))
@@ -152,14 +144,13 @@ internal enum SkyFunction: String, EffectFunction {
             .varying(\.gas_color, following: Following(gas, lane: .y))
         ]
         let dimmed: [FieldMember<effect_star_field>] = [.varying(\.dust, following: gathered(dark, over: dustRange, following: dustAlignment).scaled(from: 0, to: Double(field.dust)))]
-        return placement(in: frame.bounds.size).members(at: \.stars, in: frame) + (clusters?.scatter.members(at: \.clusters, in: frame) ?? []) + (field.gas > 0 && cover > 0 ? shining : []) + (field.dust > 0 ? dimmed : [])
+        return placement(in: frame.bounds.size).members(at: \.stars) + (clusters?.scatter.members(at: \.clusters) ?? []) + (field.gas > 0 && cover > 0 ? shining : []) + (field.dust > 0 ? dimmed : [])
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let colors = colors(in: frame.context)
         let field = record(in: frame, colors: colors.count)
-        let reach = stars.needsLight || clusters?.places.needsLight == true ? frame.bounds.size : .zero
-        return EffectDraw(SkyFunction.stars, field, members: members(of: field, in: frame), colors: colors, reach: reach, spread: .zero)
+        return EffectDraw(field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true)
     }
 
     private func placement(in size: CGSize) -> Scatter {

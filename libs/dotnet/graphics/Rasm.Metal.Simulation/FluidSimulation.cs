@@ -23,7 +23,7 @@ public sealed record FluidMedium {
         Expansion = CoefficientOfThermalExpansion.FromPerKelvin(2.07e-4),
     };
 
-    public Temperature Temperature { get; init; } = Temperature.FromKelvins(293.15);
+    public UnitsNet.Temperature Temperature { get; init; } = UnitsNet.Temperature.FromKelvins(293.15);
 
     public Density Density { get; init; } = Density.FromKilogramsPerCubicMeter(1.204);
 
@@ -42,7 +42,7 @@ public sealed record FluidMedium {
 [Description("What a flow carries")]
 public sealed record FluidMatter {
     [Description("Omit for that of the medium")]
-    public Followed<Temperature> Temperature { get; init; }
+    public Followed<UnitsNet.Temperature> Temperature { get; init; }
 
     [Description("Mass share of the gas that can still burn")]
     public Followed<float> Fuel { get; init; }
@@ -56,7 +56,7 @@ public sealed record FluidMatter {
     [Description("Color of the smoke in linear light. 1 leaves it as it is drawn. A picture that Each channel follows gives its own colors")]
     public Followed<Vector3> Color { get; init; }
 
-    internal (simulation_matter Record, Seq<FollowedNumber> Follows, bool Smokes) Stated(nint matter, Temperature otherwise) {
+    internal (simulation_matter Record, Seq<FollowedNumber> Follows, bool Smokes) Stated(nint matter, UnitsNet.Temperature otherwise) {
         StatedNumber heat = Temperature.Stated(matter + FollowedNumbers.Place<simulation_matter>(nameof(simulation_matter.temperature)), 1u,
             static held => new Vector4((float)held.Kelvins), new Vector4((float)otherwise.Kelvins));
         StatedNumber fuel = Fuel.Stated(matter + FollowedNumbers.Place<simulation_matter>(nameof(simulation_matter.fuel)), 1u, static share => new Vector4(share));
@@ -101,10 +101,10 @@ public sealed record FluidFuel {
     [Range(0d, 20d)] public float Oxygen { get; init; } = 4f;
 
     [Description("Temperature at which the mixture burns freely")]
-    public Temperature Ignition { get; init; } = Temperature.FromKelvins(810);
+    public UnitsNet.Temperature Ignition { get; init; } = UnitsNet.Temperature.FromKelvins(810);
 
     [Description("How sharply burning stops below ignition")]
-    public Temperature Activation { get; init; } = Temperature.FromKelvins(9000);
+    public UnitsNet.Temperature Activation { get; init; } = UnitsNet.Temperature.FromKelvins(9000);
 
     [Description("How quickly mixed fuel and oxygen burn")]
     public Frequency Rate { get; init; } = Frequency.FromPerSecond(200);
@@ -146,7 +146,7 @@ public closed record FluidSupply(FluidMatter Matter) {
 
     internal (simulation_fluid_source Record, Seq<FollowedNumber> Follows) Stated(simulation_fluid_source source, FluidMedium medium) {
         (simulation_matter matter, Seq<FollowedNumber> follows, bool smokes) = Matter.Stated(
-            FollowedNumbers.Place<simulation_fluid_source>(nameof(simulation_fluid_source.matter)), this is Toward ? medium.Temperature : Temperature.FromKelvins(0));
+            FollowedNumbers.Place<simulation_fluid_source>(nameof(simulation_fluid_source.matter)), this is Toward ? medium.Temperature : UnitsNet.Temperature.FromKelvins(0));
         simulation_fluid_source given = source with { matter = matter };
         return (this switch {
             Toward { Rates: var rates } => given with { rates = rates.Record, supply = simulation_supply.toward },

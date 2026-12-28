@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
@@ -47,7 +48,7 @@ public:
             const auto record = copied(node.record, type.size);
             node.record = record.data();
             node.controls = answered(node);
-            std::ranges::for_each(scheduling::listed(type.members, type.member_count), [&](const field_member& member) { settle(record.subspan(member.offset), member); });
+            std::ranges::for_each(data::outcomes::borrowed(type.members, type.member_count), [&](const field_member& member) { settle(record.subspan(member.offset), member); });
         });
         return held;
     }
@@ -72,14 +73,14 @@ private:
     }
 
     auto copied(const void* _Nullable bytes, std::size_t size) -> std::span<std::byte> {
-        const auto stated = scheduling::listed(static_cast<const std::byte*>(bytes), size);
+        const auto stated = data::outcomes::borrowed(static_cast<const std::byte*>(bytes), size);
         const auto room = std::as_writable_bytes(std::span{rooms_.emplace_back(size / sizeof(std::max_align_t) + 1U)}).first(size);
         std::ranges::copy(stated, room.begin());
         return room;
     }
 
     auto answered(const field_node& node) -> const field_control* {
-        auto& held = controls_.emplace_back(std::from_range, scheduling::listed(node.controls, node.control_count));
+        auto& held = controls_.emplace_back(std::from_range, data::outcomes::borrowed(node.controls, node.control_count));
         std::ranges::for_each(held, [&](field_control& control) {
             auto& knots = control.response.knots;
             knots.first = static_cast<const field_knot*>(static_cast<const void*>(copied(knots.first, knots.count * sizeof(field_knot)).data()));

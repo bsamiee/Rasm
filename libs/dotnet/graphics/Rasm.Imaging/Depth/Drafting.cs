@@ -77,7 +77,7 @@ public sealed record Isolines(
     private static Fin<(Picture Scalar, ChannelSource Channel)> Luminance(Picture input, EffectContext context)
         => (new Picture.Positional(
             new Picture.Point(context.Decoded(input), new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(rgb, context.Working.Luminance))))),
-            new PositionalOperation.Unpremultiply()), ChannelSource.InputRed);
+            new PositionalOperation.Alpha(AlphaConvention.Straight)), ChannelSource.InputRed);
 
     private static Fin<(Picture Scalar, ChannelSource Channel)> Elevation(EffectContext context)
         => context.Surface.Map(static (Picture Scalar, ChannelSource Channel) (surface) => (surface.Positions, ChannelSource.InputBlue));

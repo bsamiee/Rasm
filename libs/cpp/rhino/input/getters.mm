@@ -27,9 +27,8 @@
 #include "rhino/identities.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
-#include "rhino/widgets/interaction/constraints.hpp"
-#include "rhino/widgets/interaction/getters.hpp"
+#include "rhino/widgets/hosts/overlay.hpp"
+#include "rhino/widgets/interaction/guides.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
 
 using data::outcomes::borrowed;

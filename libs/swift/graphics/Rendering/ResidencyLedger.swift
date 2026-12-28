@@ -169,17 +169,17 @@ public final class ResidencyLedger: Sendable {
 
     public var activeQueueSetCount: Int { state.withLock { held in held.attachedSets.count + 1 } }
 
-    public func attachLayer(_ layer: CAMetalLayer, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
+    public func attachLayer(_ layer: CAMetalLayer, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
         try RenderingError.require(layer.device === queue.device, .sameDevice)
-        try attach(AttachedSet(residencySet: layer.residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: AttachedSet.Owner(object: layer), evictable: evictable), to: queue)
+        try attach(AttachedSet(residencySet: layer.residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: AttachedSet.Owner(object: layer), evictable: evictable))
     }
 
-    public func attachSet(_ residencySet: any MTLResidencySet, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
-        try attach(AttachedSet(residencySet: residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: nil, evictable: evictable), to: queue)
+    public func attachSet(_ residencySet: any MTLResidencySet, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
+        try attach(AttachedSet(residencySet: residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: nil, evictable: evictable))
     }
 
-    private func attach(_ attachment: AttachedSet, to queue: any MTL4CommandQueue) throws(RenderingError) {
-        try RenderingError.require(queue === self.queue && attachment.residencySet.device === queue.device, .sameQueue)
+    private func attach(_ attachment: AttachedSet) throws(RenderingError) {
+        try RenderingError.require(attachment.residencySet.device === queue.device, .sameDevice)
         let id = ObjectIdentifier(attachment.residencySet)
         let layer = attachment.layer?.object
         try state.withLock { held throws(RenderingError) in
@@ -199,16 +199,11 @@ public final class ResidencyLedger: Sendable {
         }
     }
 
-    public func detachLayer(_ layer: CAMetalLayer, from queue: any MTL4CommandQueue) {
-        state.withLock { held in
-            let attached = held.attachedSets.elements.first { $0.value.layer?.object === layer }?.key
-            (queue === self.queue ? attached : nil).map { detach($0, in: &held) }
-        }
+    public func detachLayer(_ layer: CAMetalLayer) {
+        state.withLock { held in held.attachedSets.elements.first { $0.value.layer?.object === layer }.map { detach($0.key, in: &held) } }
     }
 
-    public func detachSet(_ residencySet: any MTLResidencySet, from queue: any MTL4CommandQueue) {
-        state.withLock { held in (queue === self.queue ? ObjectIdentifier(residencySet) : nil).map { detach($0, in: &held) } }
-    }
+    public func detachSet(_ residencySet: any MTLResidencySet) { state.withLock { held in detach(ObjectIdentifier(residencySet), in: &held) } }
 
     private func detach(_ id: ObjectIdentifier, in held: inout State) { held.attachedSets.removeValue(forKey: id).map { entry in queue.removeResidencySet(entry.residencySet) } }
 }

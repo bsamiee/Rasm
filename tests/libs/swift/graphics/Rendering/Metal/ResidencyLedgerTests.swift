@@ -14,10 +14,10 @@ extension MTLDevice { fileprivate func residencySets(_ count: Int) throws -> [an
 extension ResidencyLedger {
     fileprivate var freePlaces: Int { Self.maximumQueueResidencySets - activeQueueSetCount }
 
-    fileprivate func attached(among sets: [any MTLResidencySet], on queue: any MTL4CommandQueue) -> [Int] {
+    fileprivate func attached(among sets: [any MTLResidencySet]) -> [Int] {
         sets.indices.filter { index in
             let count = activeQueueSetCount
-            detachSet(sets[index], from: queue)
+            detachSet(sets[index])
             return activeQueueSetCount < count
         }
     }
@@ -68,18 +68,18 @@ extension ResidencyLedger {
         let ledger = try ResidencyLedger(device: queue.device, queue: queue)
         let places = ledger.freePlaces
         let sets = try queue.device.residencySets(places + 1)
-        try sets.dropLast().forEach { set in try ledger.attachSet(set, to: queue) }
-        try ledger.attachSet(sets[0], to: queue)
-        try ledger.attachSet(sets[places], to: queue)
-        #expect(ledger.attached(among: sets, on: queue) == [0] + Array(2...places))
+        try sets.dropLast().forEach { set in try ledger.attachSet(set) }
+        try ledger.attachSet(sets[0])
+        try ledger.attachSet(sets[places])
+        #expect(ledger.attached(among: sets) == [0] + Array(2...places))
     }
 
     @Test func aQueueFullOfPinnedSetsRefusesAnother() throws {
         let queue = try GPU.current.queue
         let ledger = try ResidencyLedger(device: queue.device, queue: queue)
         let sets = try queue.device.residencySets(ledger.freePlaces + 1)
-        try sets.dropLast().forEach { set in try ledger.attachSet(set, to: queue, evictable: false) }
-        #expect(throws: RenderingError.unmet(.capacity(33, limit: 32))) { try ledger.attachSet(sets[sets.count - 1], to: queue) }
+        try sets.dropLast().forEach { set in try ledger.attachSet(set, evictable: false) }
+        #expect(throws: RenderingError.unmet(.capacity(33, limit: 32))) { try ledger.attachSet(sets[sets.count - 1]) }
     }
 
     @Test func aSetLeavesTheQueueOnceItsOwnerIsGone() throws {
@@ -87,13 +87,13 @@ extension ResidencyLedger {
         let ledger = try ResidencyLedger(device: queue.device, queue: queue)
         let sets = try queue.device.residencySets(3)
         let owner = NSObject()
-        try ledger.attachSet(sets[0], to: queue, owner: owner, evictable: false)
+        try ledger.attachSet(sets[0], owner: owner, evictable: false)
         do {
             let closed = NSObject()
-            try ledger.attachSet(sets[1], to: queue, owner: closed, evictable: false)
+            try ledger.attachSet(sets[1], owner: closed, evictable: false)
         }
-        try ledger.attachSet(sets[2], to: queue)
-        withExtendedLifetime(owner) { #expect(ledger.attached(among: sets, on: queue) == [0, 2]) }
+        try ledger.attachSet(sets[2])
+        withExtendedLifetime(owner) { #expect(ledger.attached(among: sets) == [0, 2]) }
     }
 
     @Test func aLayerTakesOnePlaceUntilItIsDetached() throws {
@@ -102,10 +102,10 @@ extension ResidencyLedger {
         let layer = CAMetalLayer()
         layer.device = queue.device
         let places = ledger.freePlaces
-        try ledger.attachLayer(layer, to: queue)
-        try ledger.attachLayer(layer, to: queue)
+        try ledger.attachLayer(layer)
+        try ledger.attachLayer(layer)
         #expect(ledger.freePlaces == places - 1)
-        ledger.detachLayer(layer, from: queue)
+        ledger.detachLayer(layer)
         #expect(ledger.freePlaces == places)
     }
 }

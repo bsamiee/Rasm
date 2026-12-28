@@ -191,7 +191,7 @@ extern "C" rhino_status rhino_meshes_join(
                         [&](ON_Mesh& joined) { return RhinoJoinMeshesPreservingVertexAttributes(sources, joined, defaults.Count() == 0 ? nullptr : &defaults) && joined.IsValid(); });
                 });
             },
-            pieces_of<ON_Mesh>(meshes, count),
+            values::elements_of(meshes, count).and_then(pieces_of<ON_Mesh>),
             values::elements_of(missing_colors, color_count).and_then([](std::span<const rhino_color> colors) static { return values::simple_array_of(colors, values::color_of); }));
     });
 }
@@ -321,8 +321,8 @@ extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* bool
                 [&](const ON_SimpleArray<const ON_Mesh*>& first, const ON_SimpleArray<const ON_Mesh*>& second) {
                     return create_boolean(first, second, request, receiver, values::receiver_of(facts), values::receiver_of(log));
                 },
-                pieces_of<ON_Mesh>(request.first, request.first_count),
-                pieces_of<ON_Mesh>(request.second, request.second_count));
+                values::elements_of(request.first, request.first_count).and_then(pieces_of<ON_Mesh>),
+                values::elements_of(request.second, request.second_count).and_then(pieces_of<ON_Mesh>));
         },
         borrowed(boolean),
         values::receiver_of(meshes));

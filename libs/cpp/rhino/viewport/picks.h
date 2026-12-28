@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
@@ -75,6 +76,10 @@ typedef struct rhino_choice {
 } rhino_choice;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] rhino_status rhino_visible_objects_read(uint32_t view, const rhino_region* _Nullable region, rhino_rows ids);
+
+[[gnu::nothrow]] rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_pick_filter_register(rhino_session* session, const rhino_pick_filter* filter, rhino_pick_filter_callbacks callbacks, rhino_handle* handle);
 

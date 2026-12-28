@@ -9,15 +9,16 @@
 // --- [PICTURES]
 
 INSTANTIATE_EFFECT(effect_image);
+INSTANTIATE_EFFECT(effect_alpha_outline);
 INSTANTIATE_EFFECT(effect_grade);
 INSTANTIATE_EFFECT(effect_display);
-INSTANTIATE_NAMED_EFFECT("effect_gain_decode", Gain_decode);
+INSTANTIATE_EFFECT(Gain_decode);
 INSTANTIATE_EFFECT(Adaptive_sharpen_parameters);
-INSTANTIATE_NAMED_EFFECT("effect_edge_matte", Edge_matte);
-INSTANTIATE_NAMED_EFFECT("effect_deband", Deband);
-INSTANTIATE_NAMED_EFFECT("effect_antialias", Antialias);
-INSTANTIATE_NAMED_EFFECT("effect_hatching", Hatching);
-INSTANTIATE_NAMED_EFFECT("effect_glitch", Glitch);
+INSTANTIATE_EFFECT(Edge_matte);
+INSTANTIATE_EFFECT(Deband);
+INSTANTIATE_EFFECT(Antialias);
+INSTANTIATE_EFFECT(Hatching);
+INSTANTIATE_EFFECT(Glitch);
 
 // --- [CAMERA]
 

@@ -65,6 +65,13 @@ typedef struct rhino_history_relation {
     uint8_t reserved;
 } rhino_history_relation;
 
+typedef struct rhino_history_link {
+    rhino_uuid antecedent;
+    rhino_uuid descendant;
+    bool reference;
+    uint8_t reserved[3];
+} rhino_history_link;
+
 typedef struct rhino_history_record {
     rhino_uuid command;
     int32_t version;
@@ -77,7 +84,9 @@ typedef struct rhino_history_record {
 
 [[gnu::nothrow]] rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t value_id, rhino_rows values);
 
-[[gnu::nothrow]] rhino_status rhino_history_values_write(CRhinoHistory* history, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count);
+[[gnu::nothrow]] rhino_status rhino_history_values_write(CRhinoHistory* history, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count, int32_t* refused);
+
+[[gnu::nothrow]] rhino_status rhino_history_links_read(uint32_t document, rhino_rows links);
 
 [[gnu::nothrow]] rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation);
 

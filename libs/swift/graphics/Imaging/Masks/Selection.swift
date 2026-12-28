@@ -31,9 +31,9 @@ extension Field {
     }
 
     public func keyed(
-        near light: SIMD3<Float>, hue width: Float, chroma: Float = .infinity, lightness: Float = .infinity, softness: Float = 0.25, alpha: metal_pixel_alpha = .premultiplied
+        near color: PerceptualColor, hue width: Float, chroma: Float = .infinity, lightness: Float = .infinity, softness: Float = 0.25, alpha: metal_pixel_alpha = .premultiplied
     ) -> Self {
-        let picked = PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(light)).oklab
+        let picked = color.oklab
         let (depth, across, up) = (Float(picked.x), Float(picked.y), Float(picked.z))
         let axes: [(measure: imaging_measure, center: Float, width: Float)] = [
             (.perceived_hue, atan2(up, across) / (2 * .pi), width), (.perceived_chroma, hypot(across, up), chroma), (.perceived_lightness, depth, lightness)

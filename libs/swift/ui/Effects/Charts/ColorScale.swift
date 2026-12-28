@@ -25,6 +25,7 @@ public import ShadingLayout
     public var missing: Missing = Missing()
     public var lines: chart_isolines? = nil
     public var smoothing: Float = 0
+    public var ranks: Int = 256
 }
 
 extension hatch_family {
@@ -67,26 +68,41 @@ extension ColorScale {
         return contoured
     }
 
+    var knots: [field_knot] { stops.map { stop in field_knot(at: stop.share, value: SIMD4(stop.color.x, stop.color.y, stop.color.z, stop.color.w * held(opacity, in: 0...1))) } }
+
     public func pass(
         _ values: any MTLTexture, in lane: field_lane = .x, covering coverage: field_lane = .w, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil,
         around labels: (any MTLTexture)? = nil, into target: any MTLTexture
-    ) throws(RenderingError) -> Pass { try unsafe pass(values, in: lane, covering: coverage, lit: light, around: labels, into: target) { _ in } }
-
-    var knots: [field_knot] { stops.map { stop in field_knot(at: stop.share, value: SIMD4(stop.color.x, stop.color.y, stop.color.z, stop.color.w * held(opacity, in: 0...1))) } }
+    ) throws(RenderingError) -> Pass {
+        let stretched = unsafe chart_scaled(scale, columns: UInt32(values.width), rows: UInt32(values.height), width: Float(target.width), height: Float(target.height))
+        return try unsafe pass(values, in: lane, covering: coverage, lit: light, around: labels, into: target, laid: stretched)
+    }
 
     @unsafe func pass(
         _ values: any MTLTexture, in lane: field_lane, covering coverage: field_lane, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil, around labels: (any MTLTexture)? = nil,
-        into target: any MTLTexture, placing place: (inout ScaledPicture) -> Void
+        tinted tints: (any MTLTexture)? = nil, into target: any MTLTexture, laid laying: chart_scaled
     ) throws(RenderingError) -> Pass {
         let isRising = zip(stops, stops.dropFirst()).allSatisfy { former, latter in former.share <= latter.share }
-        let isDrawable = scale.transfer != .ranked && scale.lowest.isFinite && scale.highest.isFinite && (lines?.interval ?? 0) >= 0
-        try RenderingError.require(!stops.isEmpty && isRising && isDrawable, .parameters)
-        return unsafe ScaledPicture(values, on: scale, into: target).with { picture in
-            unsafe (picture.record.missing, picture.record.hatch, picture.record.hatch_ink) = (missing.color, missing.hatch, missing.ink)
-            unsafe (picture.record.value, picture.record.coverage, picture.record.smoothing) = (lane, coverage, held(smoothing, in: 0...1))
-            unsafe picture.record.lines = lines ?? picture.record.lines
-            unsafe (picture.tones, picture.record.tones, picture.labels) = (light?.picture, light?.levels ?? picture.record.tones, labels)
-            unsafe place(&picture)
-        }.pass(knots, blend: blend)
+        try RenderingError.require(!stops.isEmpty && isRising && scale.lowest.isFinite && scale.highest.isFinite, .parameters)
+        let knots = knots
+        var record = unsafe laying
+        unsafe (record.scale, record.colors, record.lines) = (scale, field_response(of: knots, blend: blend), lines ?? laying.lines)
+        unsafe (record.missing, record.hatch, record.hatch_ink) = (missing.color, missing.hatch, missing.ink)
+        unsafe (record.value, record.coverage, record.smoothing) = (lane, coverage, held(smoothing, in: 0...1))
+        unsafe record.tones = light?.levels ?? laying.tones
+        nonisolated(unsafe) let scaled = unsafe record
+        let reading: [chart_scaled_role: (any MTLTexture)?] = [.values: values, .labels: labels, .tones: light?.picture, .tints: tints]
+        return .plan(
+            Pass.Plan(reading: reading.mapValues { texture in texture.map { texture in .texture(texture) } }, writing: [.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)) {
+                [ranks] request, storage, size, refusal in
+                unsafe knots.withUnsafeBufferPointer { knots in
+                    let drawing = unsafe chart_scaled_drawing(scaled: scaled, ranks: UInt32(clamping: ranks), reserved: 0, knots: knots.baseAddress, knot_count: knots.count)
+                    return unsafe withUnsafePointer(to: drawing) { drawing in unsafe chart_scaled_plan(drawing, request, storage, size, refusal) }
+                }
+            })
     }
+}
+
+extension field_response {
+    init(of knots: [field_knot], blend: field_blend) { self = unsafe Self(knots: field_knot_rows(first: nil, count: UInt32(knots.count), offset: 0), blend: blend, measure: .value) }
 }

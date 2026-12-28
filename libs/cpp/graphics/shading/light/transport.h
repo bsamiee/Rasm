@@ -20,21 +20,21 @@ enum { metal_march_most_samples = 256, metal_march_most_octaves = 8 };
 extern "C" {
 #endif
 
-typedef struct metal_march_parameters {
-    uint32_t samples PARAMETER("1", 1, metal_march_most_samples, "Steps along a ray. Fewer add noise that averages out over frames") USUAL(8, 128);
-    uint32_t octaves PARAMETER("1", 0, metal_march_most_octaves, "Stages over which scattered light spreads. 0 keeps single scattering alone") USUAL(2, 5);
-    float growth PARAMETER("1", 0.125F, 8.0F, "Exponent of distance over steps. 1 keeps steps even, 2 lengthens each by the same amount") USUAL(1.0F, 3.0F);
-    float cutoff PARAMETER("1", 0.0F, 1.0F, "Transmittance below which a ray stops") USUAL(0.0F, 0.01F);
+typedef struct SUBJECT(light) metal_march_parameters {
+    uint32_t samples PARAMETER(parameter_unit_one, 1, metal_march_most_samples, "Steps along a ray. Fewer add noise that averages out over frames") USUAL(8, 128);
+    uint32_t octaves PARAMETER(parameter_unit_one, 0, metal_march_most_octaves, "Stages over which scattered light spreads. 0 keeps single scattering alone") USUAL(2, 5);
+    float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over steps. 1 keeps steps even, 2 lengthens each by the same amount") USUAL(1.0F, 3.0F);
+    float cutoff PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Transmittance below which a ray stops") USUAL(0.0F, 0.01F);
 } metal_march_parameters;
 
-typedef struct metal_distant_light {
-    packed_float3 direction MEANING("Unit direction toward the light");
-    packed_float3 irradiance PARAMETER("W/m²", 0.0F, INFINITY, "Light on a surface facing the source");
+typedef struct SUBJECT(light) metal_distant_light {
+    packed_float3 direction PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction toward the light");
+    packed_float3 irradiance PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, INFINITY, "Light on a surface facing the source");
 } metal_distant_light;
 
-typedef struct metal_dome_light {
-    packed_float3 above PARAMETER("W/(m² sr)", 0.0F, INFINITY, "Mean radiance of the upper hemisphere");
-    packed_float3 below PARAMETER("W/(m² sr)", 0.0F, INFINITY, "Mean radiance of the lower hemisphere");
+typedef struct SUBJECT(light) metal_dome_light {
+    packed_float3 above PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Mean radiance of the upper hemisphere");
+    packed_float3 below PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Mean radiance of the lower hemisphere");
 } metal_dome_light;
 
 static_assert(sizeof(metal_march_parameters) == 16U && alignof(metal_march_parameters) == 4U);
@@ -192,13 +192,6 @@ struct Diffusion {
     metal::vec<float, N> albedo;
     metal::vec<float, N> decay;
     metal::vec<float, N> redirected;
-
-    static auto through(const Medium<N> medium, const metal::vec<float, N> asymmetry) -> Diffusion {
-        const metal::vec<float, N> albedo = safe_div(medium.scattering, medium.extinction());
-        const metal::vec<float, N> forward = metal::max(asymmetry, 0.0F);
-        const metal::vec<float, N> transport = metal::max(1.0F - albedo * forward, FLT_EPSILON);
-        return {transport, albedo * (1.0F - forward) / transport, metal::sqrt(3.0F * (1.0F - albedo) / transport), 1.0F - forward};
-    }
 };
 
 template <int N = 3>
@@ -211,25 +204,6 @@ struct Slab {
     float cosine;
 
     static constexpr constant float extrapolation = 2.0F / 3.0F;
-
-    [[gnu::always_inline]] static auto holding(const Diffusion<N> diffusion, const Optical_depths<N> depths) -> Slab {
-        constexpr float deepest = 1.0F / FLT_EPSILON;
-        const float cosine = metal::max(depths.inclination, FLT_EPSILON);
-        const metal::vec<float, N> front = metal::min(diffusion.transport * depths.toward * cosine, deepest);
-        const metal::vec<float, N> back = metal::min(diffusion.transport * depths.beyond * cosine, deepest);
-        const metal::vec<float, N> thickness = front + back;
-        const metal::vec<float, N> k = diffusion.decay;
-        const metal::vec<float, N> front_decay = metal::exp(-k * front);
-        const metal::vec<float, N> back_decay = metal::exp(-k * back);
-        const auto escaped = [&](const metal::vec<float, N> depth, const metal::vec<float, N> decay) {
-            const metal::vec<float, N> squared = decay * decay;
-            return depth * exprel(-2.0F * k * depth, squared) + 0.5F * extrapolation * (1.0F + squared);
-        };
-        const metal::vec<float, N> round_trip = front_decay * front_decay * back_decay * back_decay;
-        const metal::vec<float, N> norm =
-            metal::fma(k * k, metal::vec<float, N>(extrapolation * extrapolation), 1.0F) * thickness * exprel(-2.0F * k * thickness, round_trip) + extrapolation * (1.0F + round_trip);
-        return {diffusion, front, back, front_decay * escaped(back, back_decay) / norm, back_decay * escaped(front, front_decay) / norm, cosine};
-    }
 
     auto beam() const -> metal::vec<float, N> {
         const float nudge = metal::sqrt(FLT_EPSILON);
@@ -244,12 +218,31 @@ struct Slab {
 
 template <int N, typename Asymmetry>
 static inline auto diffusion_of(const Medium<N> medium, const Asymmetry asymmetry) -> Diffusion<N> {
-    return Diffusion<N>::through(medium, metal::vec<float, N>(asymmetry));
+    const metal::vec<float, N> albedo = safe_div(medium.scattering, medium.extinction());
+    const metal::vec<float, N> forward = metal::max(metal::vec<float, N>(asymmetry), 0.0F);
+    const metal::vec<float, N> transport = metal::max(1.0F - albedo * forward, FLT_EPSILON);
+    return {transport, albedo * (1.0F - forward) / transport, metal::sqrt(3.0F * (1.0F - albedo) / transport), 1.0F - forward};
 }
 
 template <int N>
 [[gnu::always_inline]] static inline auto slab_of(const Diffusion<N> diffusion, const Optical_depths<N> depths) -> Slab<N> {
-    return Slab<N>::holding(diffusion, depths);
+    constexpr float extrapolation = Slab<N>::extrapolation;
+    constexpr float deepest = 1.0F / FLT_EPSILON;
+    const float cosine = metal::max(depths.inclination, FLT_EPSILON);
+    const metal::vec<float, N> front = metal::min(diffusion.transport * depths.toward * cosine, deepest);
+    const metal::vec<float, N> back = metal::min(diffusion.transport * depths.beyond * cosine, deepest);
+    const metal::vec<float, N> thickness = front + back;
+    const metal::vec<float, N> k = diffusion.decay;
+    const metal::vec<float, N> front_decay = metal::exp(-k * front);
+    const metal::vec<float, N> back_decay = metal::exp(-k * back);
+    const auto escaped = [&](const metal::vec<float, N> depth, const metal::vec<float, N> decay) {
+        const metal::vec<float, N> squared = decay * decay;
+        return depth * exprel(-2.0F * k * depth, squared) + 0.5F * extrapolation * (1.0F + squared);
+    };
+    const metal::vec<float, N> round_trip = front_decay * front_decay * back_decay * back_decay;
+    const metal::vec<float, N> norm =
+        metal::fma(k * k, metal::vec<float, N>(extrapolation * extrapolation), 1.0F) * thickness * exprel(-2.0F * k * thickness, round_trip) + extrapolation * (1.0F + round_trip);
+    return {diffusion, front, back, front_decay * escaped(back, back_decay) / norm, back_decay * escaped(front, front_decay) / norm, cosine};
 }
 
 template <int N>
@@ -303,9 +296,8 @@ struct Closest_approach {
 template <typename Phase, typename Shadow>
 static inline auto dome_scattering(const metal_dome_light dome, const float3 up, const Phase phase, const float3 origin, const float3 ray, const Shadow shadow) {
     return [=](const Medium<> medium, const Segment<> segment) {
-        const auto lit = [&] { return slab_of(diffusion_of(medium, phase.asymmetry()), shadow(origin + ray * segment.place, up, INFINITY)).lit(dome); };
         const bool shining = metal::any(medium.scattering * (float3(dome.above) + float3(dome.below)) > 0.0F);
-        return shining ? medium.scattering * lit() * segment.attenuated() : float3(0.0F);
+        return shining ? medium.scattering * slab_of(diffusion_of(medium, phase.asymmetry()), shadow(origin + ray * segment.place, up, INFINITY)).lit(dome) * segment.attenuated() : float3(0.0F);
     };
 }
 

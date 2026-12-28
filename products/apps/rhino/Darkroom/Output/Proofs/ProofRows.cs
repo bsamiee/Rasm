@@ -130,7 +130,7 @@ internal static class ProofRows {
             => proof.Enlarged
                 ? new View.Layers(shown.Grown(), new ImageView(whole.Picture) {
                     Rules = whole.Rules, Accessibility = whole.Accessibility, Overlays = [new ImageMark.Point(place)],
-                    BoxSizing = new BoxSizing(PanelInterface.Fixed(120f), PanelInterface.Fixed(90f)),
+                    Width = PanelInterface.Fixed(120f), Height = PanelInterface.Fixed(90f),
                 }) { Align = UnitPoint.Start }
                 : shown;
 

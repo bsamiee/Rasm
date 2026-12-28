@@ -1,3 +1,5 @@
+#include "rhino/widgets/text/labels.hpp"
+
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -19,7 +21,6 @@
 #include "bench/runner.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/text/candidates.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 #include "scene.hpp"
 

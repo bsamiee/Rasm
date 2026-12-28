@@ -21,7 +21,7 @@ public struct LightReadings: Sendable {
 
     public func light(under lighting: imaging_lighting) -> imaging_light? {
         var light = imaging_light()
-        let (rows, faces) = (Self.texels(of: table), facings.map(Self.texels))
+        let (rows, faces) = (ImageGPU.texels(of: table), facings.map(ImageGPU.texels))
         unsafe rows.withUnsafeBytes { rows in
             unsafe (faces ?? []).withUnsafeBytes { faces in
                 unsafe withUnsafePointer(to: lighting) { lighting in
@@ -32,25 +32,14 @@ public struct LightReadings: Sendable {
         }
         return light.found == 0 ? nil : light
     }
-
-    private static func texels(of picture: any MTLTexture) -> [SIMD4<Float>] {
-        let (width, height) = (picture.width, picture.height)
-        return unsafe Array(unsafeUninitializedCapacity: width * height) { texels, count in
-            unsafe picture.getBytes(
-                texels.baseAddress.unsafelyUnwrapped, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-            count = width * height
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_lighting {
-    public init(in gamut: Gamut, seen view: shading_camera_view = .init(), likeness: Float = 0.06, height: Float = 0.7, elapsed: Float = 0, settling: Float = 0) {
-        func primary(_ linear: SIMD3<Double>) -> packed_float3 { .init(SIMD3<Float>(PerceptualColor(gamut: gamut, linear: linear).xyz)) }
+    public init(in gamut: Gamut, seen view: shading_camera_view = .init(), likeness: Float = 0.06, height: Float = 0.7, elapsed: Float = 0, settling: Float = 0, region: Sample_region = .init()) {
         self.init(
-            light: .init(gamut.luminanceWeights), to_xyz: .init(c0: primary(SIMD3(1, 0, 0)), c1: primary(SIMD3(0, 1, 0)), c2: primary(SIMD3(0, 0, 1))), view: view, likeness: likeness, height: height,
-            elapsed: elapsed, settling: settling)
+            light: .init(gamut.luminanceWeights), to_xyz: metal_working_gamut(gamut).to_xyz, view: view, likeness: likeness, height: height, elapsed: elapsed, settling: settling, region: region)
     }
 
     public func plan(

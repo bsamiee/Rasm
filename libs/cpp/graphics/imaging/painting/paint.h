@@ -5,6 +5,7 @@
 #include "graphics/shading/fields/paper.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/substances.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
@@ -45,7 +46,7 @@ typedef struct SUBJECT(color) imaging_paint_pigment {
 
 typedef struct SUBJECT(color) imaging_paint_palette {
     imaging_paint_pigment pigments[imaging_paint_limit_pigments];
-    uint32_t count PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Pigments on it");
+    uint32_t count COUNTS("pigments");
     float binder PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Refractive index of what holds the grains once dry, near 1 for a chalky paint and 1.5 for oil") USUAL(1.2F, 1.55F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the dry paint") USUAL(0.15F, 0.95F);
     float body PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Pigment in a full layer of paint that covers, 0 for one that lets the sheet show as far as a color asks") USUAL(0.0F, 100.0F);
@@ -53,7 +54,7 @@ typedef struct SUBJECT(color) imaging_paint_palette {
 
 typedef struct SUBJECT(relief) imaging_paint_sheet {
     packed_float3 color COLOR("Color of the bare sheet, linear Rec.709");
-    float pixel PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Side of a pixel on the sheet") USUAL(2.0e-5F, 5.0e-4F);
+    float pixel SUPPLIED("Side of a pixel on the sheet, meters");
     paper_tooth tooth MEANING("Height of the bare sheet, unless its relief is handed over in meters");
     float grain PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of that tooth on the painting");
     float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its pores the size closes. A sheet with little drinks a wash, lets it bleed past its edge and dries without a rim")
@@ -86,8 +87,10 @@ typedef struct imaging_paint_round {
 // --- [WORK]
 
 typedef struct SUBJECT(form) imaging_paint_wash {
-    packed_float4 mix PARAMETER(
-        parameter_unit_one, 0.0F, INFINITY, "Share of each of the palette's pigments in the paint of a drawing, or micrometers of each in a wash with neither drawing nor picture")[2];
+    float mix PARAMETER(parameter_unit_one,
+        0.0F,
+        1000.0F,
+        "Share of each of the palette's pigments in the paint of a drawing, or micrometers of each in a wash with neither drawing nor picture")[imaging_paint_limit_pigments];
     float strength PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Factor on the pigment, 0 for clean water") USUAL(0.0F, 2.0F);
     float water PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of water laid with it. A drawing states its own, up to this") USUAL(3.0e-5F, 1.0e-3F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which that depth varies from place to place") USUAL(0.0F, 0.8F);
@@ -100,8 +103,10 @@ typedef struct SUBJECT(form) imaging_paint_wash {
 } imaging_paint_wash;
 
 typedef struct SUBJECT(form) imaging_paint_brush {
-    packed_float4 mix PARAMETER(
-        parameter_unit_one, 0.0F, INFINITY, "Share of each of the palette's pigments in the paint of a brush that follows a drawing. A brush that paints a picture mixes its own for each stroke")[2];
+    float mix PARAMETER(parameter_unit_one,
+        0.0F,
+        1000.0F,
+        "Share of each of the palette's pigments in the paint of a brush that follows a drawing. A brush that paints a picture mixes its own for each stroke")[imaging_paint_limit_pigments];
     float width PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Width of the mark under full pressure") USUAL(5.0e-4F, 0.05F);
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of wet paint a full brush lays, 0 for a clean brush that only moves what lies there") USUAL(2.0e-5F, 1.5e-3F);
     float pigment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume of pigment in that wet paint. A palette that does not cover thins it by itself where it paints a picture") USUAL(0.005F, 0.4F);
@@ -140,8 +145,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_step_kind
 
 typedef struct SUBJECT(form) imaging_paint_step {
     imaging_paint_step_kind kind;
-    uint32_t drawing MEANING("Drawn stroke it follows, counted from 1. 0 follows the picture, or covers the sheet where there is none");
-    float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the paint then runs before the next step, infinite until it is dry. A glaze is dry already");
+    uint32_t drawing PARAMETER(parameter_unit_one, 0, imaging_paint_limit_drawings, "Drawn stroke it follows, counted from 1. 0 follows the picture, or covers the sheet where there is none");
+    float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the paint then runs before the next step. Past the time it takes to dry, it is dry. A glaze is dry already");
     imaging_paint_wash wash;
     imaging_paint_brush brush;
 } imaging_paint_step;

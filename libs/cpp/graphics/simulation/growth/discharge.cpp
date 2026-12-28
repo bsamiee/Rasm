@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -144,10 +145,10 @@ class Leader {
 public:
     explicit Leader(const simulation_discharge_scene& scene)
         : asked_{scene.parameters}, ground_{scene.ground, asked_.step}, draws_{asked_.seed} {
-        targets_.assign_range(scheduling::listed(scene.targets, scene.target_count) | std::views::transform([&](packed_float3 target) { return ground_.within(target); }));
+        targets_.assign_range(data::outcomes::borrowed(scene.targets, scene.target_count) | std::views::transform([&](packed_float3 target) { return ground_.within(target); }));
         passage_ = Passage{ground_, targets_};
         wanted_ = std::min<std::size_t>(asked_.strikes, targets_.size());
-        std::ranges::for_each(scheduling::listed(scene.tips, scene.tip_count),
+        std::ranges::for_each(data::outcomes::borrowed(scene.tips, scene.tip_count),
             [&](const simulation_growth_tip& tip) { add({.place = ground_.within(tip.position), .distance = 0.0F, .arrival = tip.time}, unit(ground_.laid(placed(tip.heading)))); });
     }
 
@@ -219,7 +220,12 @@ private:
         const auto span = std::max(most - least, std::numeric_limits<float>::min());
         std::vector<double> sums(sites_.size());
         std::transform_inclusive_scan(
-            sites_.begin(), sites_.end(), sums.begin(), std::plus{}, [&](const Site& site) { return double{site.openness} * std::pow(double{(level(site) - least) / span}, double{asked_.exponent}); });
+            sites_.begin(),
+            sites_.end(),
+            sums.begin(),
+            std::plus{},
+            [&](const Site& site) { return double{site.openness} * std::pow(double{(level(site) - least) / span}, double{asked_.exponent}); },
+            0.0);
         const auto rank = double{draws_(static_cast<std::uint32_t>(grown_.size()), std::to_underlying(Use::pick))} * sums.back();
         const auto found = std::ranges::upper_bound(sums, rank);
         return std::min(static_cast<std::size_t>(std::ranges::distance(sums.begin(), found)), sites_.size() - 1U);

@@ -27,7 +27,8 @@ internal static class PanelLayout {
         (PhysicalAxis axis, float height) = layout;
         bool wide = axis == PhysicalAxis.Horizontal;
         View title = heading with {
-            BoxSizing = new BoxSizing(wide ? PanelInterface.Fixed(262f) : Sizing.Fill, PanelInterface.Fixed(wide ? 54f : height < 730f ? 47f : 52f)),
+            Width = wide ? PanelInterface.Fixed(262f) : Sizing.Fill,
+            Height = PanelInterface.Fixed(wide ? 54f : height < 730f ? 47f : 52f),
         };
         ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(0f)), (LengthProperty.Inset, new StyleLength(0f))] };
         ViewStyle linked = new() { Strokes = Seq(new Stroke(s_ink)) };
@@ -40,7 +41,7 @@ internal static class PanelLayout {
         };
         View body = new View.Flex(axis, title.Cons(wide ? sections.Map(static section => section.BoxSizing.Width is Sizing.Fixed ? section
             : new View.Scroll(PhysicalAxis.Vertical, section.Stretched(PhysicalAxis.Horizontal)) {
-                BoxSizing = new BoxSizing(PanelInterface.Fixed(294f), Sizing.Fill),
+                Width = PanelInterface.Fixed(294f), Height = Sizing.Fill,
             }) : sections)) { Align = UnitPoint.Start, Gap = new StyleLength(wide ? 18f : 5f) }.Stretched(axis.Cross);
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(axis, body).Grown(),
@@ -78,7 +79,7 @@ internal static class PanelLayout {
             new View.Text(caption) { Key = label, Role = role ?? TypeRole.Label, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
             value.LabelledBy(label)) {
             Align = UnitPoint.Leading,
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = new Limits(Some(new StyleLength(height)), None) }),
+            Width = Sizing.Fill, Height = Sizing.Content with { Limits = new Limits(Some(new StyleLength(height)), None) },
         };
     }
 

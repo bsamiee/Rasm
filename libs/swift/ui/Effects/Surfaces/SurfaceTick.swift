@@ -33,13 +33,7 @@ struct SurfaceRenderClock: Sendable {
         clock.previousPresentation = budget.isPaused ? nil : presentation
         clock.lastSubmission = presentation
         let timing = EffectContext.FrameTiming(presentationTimestamp: presentation, submissionDeadline: deadline, elapsed: step, nominalInterval: nominalInterval)
-        return (clock, context.withTime(held ?? clock.elapsed, destination: configuration.attachmentColorSpace, frameTiming: timing))
-    }
-
-    func advancing(
-        to tick: SurfaceTick, context: EffectContext, configuration: MetalSurfaceConfiguration, budget: EffectBudget, nominalInterval: TimeInterval? = nil, held: Double? = nil
-    ) -> (clock: Self, context: EffectContext) {
-        advancing(presentation: tick.presentation, deadline: tick.deadline, context: context, configuration: configuration, budget: budget, nominalInterval: nominalInterval, held: held)
+        return (clock, context.with { shown in (shown.time, shown.destination, shown.frameTiming) = (held ?? clock.elapsed, configuration.attachmentColorSpace, timing) })
     }
 }
 

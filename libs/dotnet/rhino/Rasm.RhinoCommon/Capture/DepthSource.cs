@@ -160,23 +160,22 @@ public closed record DepthSource {
         => Native.Value<nint>(computed.Size, scene => {
             Seq<Seq<Plane>> regions = computed.InwardClippingRegions;
             Plane[] sides = [.. regions.Bind(static region => region)];
+            rhino_depth_object[] entries = [.. computed.Objects.Map(static entry => new rhino_depth_object {
+                geometry = (ON_Geometry*)Interop.NativeGeometryConstPointer(entry.Geometry),
+                mesh_parameters = (ON_MeshParameters*)entry.Mesh.Map(Native.ConstPointer).IfNone(nint.Zero),
+                id = entry.Id,
+            })];
             fixed (Plane* planes = sides)
-            fixed (rhino_mesh_parameters* meshing = computed.Objects.Map(static entry => entry.Mesh.Map(Native.Meshing).IfNone(default(rhino_mesh_parameters))).ToArray()) {
-                nint fields = (nint)meshing;
+            fixed (rhino_depth_object* objects = entries) {
                 Seq<nint> offsets = regions.Scan((nint)planes, static (start, region) => start + (nint)region.Count * sizeof(Plane));
                 rhino_depth_region[] clipping = [.. regions.Zip(offsets, static (region, start) => new rhino_depth_region {
                     planes = (Plane*)start,
                     plane_count = (nuint)region.Count,
                 })];
-                fixed (rhino_depth_object* objects = computed.Objects.Select((entry, index) => new rhino_depth_object {
-                    geometry = (void*)Interop.NativeGeometryConstPointer(entry.Geometry),
-                    mesh_parameters = entry.Mesh.IsSome ? (rhino_mesh_parameters*)fields + index : null,
-                    id = entry.Id,
-                }).ToArray())
                 fixed (rhino_depth_region* clips = clipping) {
                     return HostNative.rhino_depth_scene_create(
-                        (void*)Interop.NativeNonConstPointer(projection), (uint)computed.Size.Width, (uint)computed.Size.Height,
-                        objects, (nuint)computed.Objects.Count, clips, (nuint)clipping.Length, (rhino_depth_scene**)scene);
+                        (ON_Viewport*)Interop.NativeNonConstPointer(projection), (uint)computed.Size.Width, (uint)computed.Size.Height,
+                        objects, (nuint)entries.Length, clips, (nuint)clipping.Length, (rhino_depth_scene**)scene);
                 }
             }
         }, computed, projection);

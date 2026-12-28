@@ -121,6 +121,19 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Assert.Equal(8d, free.Shape.Profile.Arcs[0].Circle.Radius * free.Length, 1e-9);
     }
 
+    [Theory]
+    [InlineData("panj-o-haft tond")]
+    [InlineData("پنج او هفت تند")]
+    public void ANameInEitherScriptSetsTheProfileAndItsRiseWithoutTurningTheArchOver(string name) {
+        double rise = ArchName.Search(name)[0].Shape.Rise;
+        ArchState hung = new(Springings.Semicircle with { Shape = ArchShape.First(ArchType.Semicircular).Oriented(-1d) }, [], 1d);
+        ArchShape named = ArchParameters.Name.Written(hung, name).ThrowIfFail().Arch.Shape;
+        Assert.Equal(ArchType.PanjOHaft, named.Type);
+        Assert.Equal(-rise, named.Rise, 1e-12);
+        Expect.FailedReason(ArchParameters.Name.Written(hung, "no such arch"), ArchReason.NameUnknown);
+        Expect.FailedReason(ArchParameters.Name.Written(hung, " "), ArchReason.NameUnknown);
+    }
+
     [Fact]
     public void AFixedBasketHandleChangesSpanAboutItsMiddleWhenTheCrownCrossesTheFloor()
         => Gen.Int[1, 100].Sample(static rise => {

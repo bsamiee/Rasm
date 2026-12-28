@@ -266,7 +266,7 @@ public sealed class LutFormatTests(Fixtures fixtures) {
     public async Task AVolumeReadsAndWritesInTheValueOrderAndScaleOfItsFormat(LutFormat format, string head, string rows) {
         ColorTransform decoded = format.Decode(Encoding.UTF8.GetBytes(head + rows)).ThrowIfFail();
         await using MemoryStream stream = new();
-        await format.Encode(new ColorTransform.Cube(Lut3D.From(2, s_volume, Vector3.Zero, Vector3.One).ThrowIfFail(), LutInterpolation.Tetrahedral), "look", FileMetadata.Empty)
+        await format.Encode(ColorTransform.Cube.From(2, s_volume, Vector3.Zero, Vector3.One).ThrowIfFail(), "look", FileMetadata.Empty)
             .ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
 
         Expect.Close(s_volume, Assert.IsType<ColorTransform.Cube>(Assert.Single(decoded.Steps)).Lattice.Data, 1e-6f);
@@ -413,19 +413,19 @@ public sealed class LutFormatTests(Fixtures fixtures) {
     public void DdsRefusesValuesThatTheSharedExponentCannotRepresent(float outside) {
         float[] samples = new float[24];
         samples[^1] = outside;
-        Lut3D lattice = Lut3D.From(2, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
+        ColorTransform cube = ColorTransform.Cube.From(2, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
 
         _ = Expect.FailedReason(
-            LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), FileMetadata.Empty),
+            LutFormat.DirectDrawSurface.Encode(cube, nameof(LutFormat.DirectDrawSurface), FileMetadata.Empty),
             ImagingReason.Unsupported);
     }
 
     [Fact]
     public async Task DdsExportWritesAnHdrTexelInTheStandardBitOrder() {
         float[] samples = [2f, 1f, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        Lut3D lattice = Lut3D.From(2, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
+        ColorTransform cube = ColorTransform.Cube.From(2, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
         await using MemoryStream stream = new();
-        await LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), FileMetadata.Empty)
+        await LutFormat.DirectDrawSurface.Encode(cube, nameof(LutFormat.DirectDrawSurface), FileMetadata.Empty)
             .ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
 
         byte[] file = stream.ToArray();

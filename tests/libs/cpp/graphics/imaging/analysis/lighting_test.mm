@@ -142,6 +142,35 @@ TEST_CASE("Light that rises to the right comes from the right", "[gpu][analysis]
     }
 }
 
+TEST_CASE("A part of a picture tells its own light, at its own detail", "[gpu][analysis]") {
+    constexpr std::uint32_t height = 40U;
+    const auto half = GENERATE(96U, 300U);
+    const auto right = GENERATE(false, true);
+    auto lighting = settings;
+    lighting.region = {.left = static_cast<std::int32_t>(right ? half : 0U), .top = 4, .right = static_cast<std::int32_t>(right ? 2U * half : half), .bottom = 36};
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{2U * half, height};
+        const auto light = read(stage, lighting, false, {{.role = imaging_light_role_scene, .object = stage.plane([=](std::uint32_t x, std::uint32_t) {
+                                                              const auto level = 0.2F + 0.6F * (static_cast<float>(x < half ? x : 2U * half - 1U - x) + 0.5F) / static_cast<float>(half);
+                                                              return std::array{level, level, level, 1.0F};
+                                                          })}});
+        const auto side = right ? -1.0F : 1.0F;
+        CAPTURE(light.direction.x, light.direction.y, light.turn_spread);
+        CHECK(side * light.direction.x > 0.7F);
+        CHECK(std::abs(light.direction.y) < 0.05F);
+        CHECK_THAT(light.mean, Catch::Matchers::WithinAbs(0.5, 1e-2));
+    }
+}
+
+TEST_CASE("A part lies within its picture", "[analysis]") {
+    const scheduling_request request{.width = 8U, .height = 8U, .held = 1ULL << imaging_light_role_scene, .wanted = 1ULL << imaging_light_role_readings};
+    auto lighting = settings;
+    lighting.region = {.left = 2, .top = 0, .right = 9, .bottom = 8};
+    scheduling_refusal refusal{};
+    CHECK(imaging_lighting_plan(&lighting, &request, nullptr, 0U, &refusal) == 0U);
+    CHECK(std::string_view{refusal.control} == "region.right");
+}
+
 TEST_CASE("What surrounds the middle and outshines it is a backlight and the rim", "[gpu][analysis]") {
     constexpr std::uint32_t side = 64U;
     @autoreleasepool {

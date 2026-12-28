@@ -34,24 +34,22 @@ internal sealed class HeldResource<T>(Func<Fin<T>> create) : IDisposable where T
 }
 
 internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
-    private readonly IScopedCache<(Type Kind, MPSImageEdgeMode Edge, object Parameters), MPSUnaryImageKernel> _kernels =
-        PipelineCache.Scoped<(Type, MPSImageEdgeMode, object), MPSUnaryImageKernel>(32);
+    private readonly IScopedCache<(Type Kind, MPSImageEdgeMode Edge), MPSUnaryImageKernel> _kernels =
+        PipelineCache.Scoped<(Type, MPSImageEdgeMode), MPSUnaryImageKernel>(32);
 
-    internal Unit Encode<T, TParameters>(
-        CommandStream buffer, WorkKey work, MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination)
-        where T : MPSUnaryImageKernel where TParameters : notnull {
-        using Lifetime<MPSUnaryImageKernel> template = _kernels.ScopedGetOrAdd((typeof(T), edge, parameters), static (key, factory) => {
-            MPSUnaryImageKernel made = factory.Create(factory.Device, factory.Parameters);
+    internal Unit Encode<T>(CommandStream buffer, MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination) where T : MPSUnaryImageKernel {
+        using Lifetime<MPSUnaryImageKernel> template = _kernels.ScopedGetOrAdd((typeof(T), edge), static (key, factory) => {
+            MPSUnaryImageKernel made = factory.Create(factory.Device);
             made.EdgeMode = key.Edge;
             return new Scoped<MPSUnaryImageKernel>(made);
-        }, (Create: create, Device: device, Parameters: parameters));
+        }, (Create: create, Device: device));
         using MPSUnaryImageKernel kernel = (MPSUnaryImageKernel)template.Value.Copy(zone: null);
-        return Encoded(kernel, buffer, work, source, destination);
+        return Encoded(kernel, buffer, new WorkKey(typeof(T).Name, 0), source, destination);
     }
 
     internal static Unit Encoded(MPSUnaryImageKernel kernel, CommandStream buffer, WorkKey work, MPSImage source, MPSImage destination) {
         Seq<MTLRegion> regions = buffer.Regions(work, destination.Width, destination.Height, new MTLSize(1, 1, 1));
-        return regions.Count <= 1 || kernel is MPSImageIntegral or MPSImageIntegralOfSquares or MPSImageTranspose or MPSImageScale or MPSImageReduceUnary
+        return regions.Count <= 1 || kernel is MPSImageTranspose or MPSImageScale or MPSImageReduceUnary
             ? Encode((nint)destination.Width, (nint)destination.Height) : Tiled();
 
         Unit Tiled() {

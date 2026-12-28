@@ -28,6 +28,8 @@ typedef struct SUBJECT(pattern) material_clustering {
 
     auto crowd(const Surface_location at, const uint seed) const -> struct Crowd;
 
+    auto alike(const float own, const Surface_location middle, const uint seed) const -> float;
+
 private:
     auto wave(const Surface_location at, const uint seed) const -> Dual<2> { return undulation(at, metal::select(float3(reach), float3(INFINITY), float3(reach) == 0.0F), seed); }
 
@@ -110,6 +112,11 @@ inline auto material_clustering::crowd(const Surface_location at, const uint see
     };
     const Crowd around = crowds() ? gathered() : Crowd{1.0F};
     return guided() ? around.enriched(min(max(rich(at), 0.0F), richest())) : around;
+}
+
+inline auto material_clustering::alike(const float own, const Surface_location middle, const uint seed) const -> float {
+    const auto shared = [&] { return normal_survival(-(likeness * wave(middle.widened(0.0F), seed).value + metal::sqrt(1.0F - likeness * likeness) * normal_quantile(own))); };
+    return likeness > 0.0F && metal::any(float3(reach) > 0.0F) ? shared() : own;
 }
 
 #endif

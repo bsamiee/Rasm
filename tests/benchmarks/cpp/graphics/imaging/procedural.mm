@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -65,25 +66,6 @@ auto focus_workload(const Compute_harness& harness, const benchmark::State& stat
     return generator_of(harness, extent, {.entry = "focus"}, upload(records[0]), upload(records[1]));
 }
 
-auto noise_workload(const Compute_harness& harness, const benchmark::State& state, const Noise_row& row) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const auto octaves = row.octaves ? static_cast<std::size_t>(state.range(2)) : 1U;
-    const auto source = [&] {
-        auto settings = default_noise(row.basis);
-        settings.octaves.detail = static_cast<float>(octaves);
-        return settings;
-    }();
-    const auto settings = [&](std::uint32_t frame) {
-        return metal_noise_parameters{
-            .source = source,
-            .frame = {.rows = {{1.0F / 128.0F, 0.0F}, {0.0F, 1.0F / 128.0F}, {0.75F * static_cast<float>(frame), -0.5F * static_cast<float>(frame)}}},
-            .seed = default_seed(frame),
-            .fourth_coordinate = 0.0F
-        };
-    };
-    return generator_of(harness, extent, {.entry = "noise"}, harness.upload(std::views::single(settings(0U))), harness.upload(std::views::single(settings(1U))));
-}
-
 auto ramp_gradient_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const Ramp_gradient gradient{
@@ -140,17 +122,7 @@ auto bolt_workload(const Compute_harness& harness, const benchmark::State& state
             .chance = 1.0F
         };
     };
-    const Shape_layer paint{
-        .frame = centered_frame,
-        .gate = default_noise(),
-        .seed = default_seed(0U),
-        .band = 0.01F,
-        .outline_offset = 0.004F,
-        .outline_width = 0.012F,
-        .roughness = 0.008F,
-        .inverted = 0U,
-        .roughness_frequency = 1.0F
-    };
+    const Shape_layer paint{.frame = centered_frame, .edge = default_noise(), .band = 0.01F, .outline_offset = 0.004F, .outline_width = 0.012F, .roughness = 0.008F, .inverted = 0U};
     return lift(
         [&](auto opening, auto closing, auto field, auto shape, auto colors, auto paths, auto distances, auto output) {
             const auto frame = [&](id<MTLBuffer> walk) -> std::vector<Step> {
@@ -172,31 +144,45 @@ auto bolt_workload(const Compute_harness& harness, const benchmark::State& state
         plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-auto density_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto density_workload(const Compute_harness& harness, const benchmark::State& state, const std::invocable<std::uint32_t> auto& matter) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
         const auto layer = [&](std::uint32_t frame) {
             return imaging_density_picture{
                 .paint = {.colors = table_handle(colors), .extinction = {.x = 1.4F, .y = 1.4F, .z = 1.4F}, .absorbed = 1.0F},
-                .cover = {.coverage = {}, .value = 1.0F, .least = 1.0F},
-                .matter =
-                    {.noise = default_noise(),
-                        .bend = default_noise(),
-                        .seed = default_seed(frame),
-                        .bend_reach = 0.25F,
-                        .vortex_radius = 0.9F,
-                        .vortex_twist = 1.2F,
-                        .vortex_tunnel = 0.4F,
-                        .vortex_turns = 0.2F + (0.5F * static_cast<float>(frame)),
-                        .vortex_arms = 3U,
-                        .envelope = {.x = 1.0F, .y = 1.0F, .z = 0.0F},
-                        .contrast = 1.0F},
-                .frame = {.rows = {{2.0F / static_cast<float>(extent.width), 0.0F}, {0.0F, 2.0F / static_cast<float>(extent.height)}, {-1.0F, -1.0F}}},
-                .within = identity_frame()
+                .cover = 1.0F,
+                .matter = matter(frame),
+                .frame = {.rows = {{2.0F / static_cast<float>(extent.width), 0.0F}, {0.0F, 2.0F / static_cast<float>(extent.height)}, {-1.0F, -1.0F}}}
             };
         };
         return generator_of(
             harness, extent, {.entry = "imaging_density", .indirect_resources = {colors}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
+    });
+}
+
+auto noise_workload(const Compute_harness& harness, const benchmark::State& state, const Noise_row& row) -> std::expected<Gpu_workload, Compute_error> {
+    return density_workload(harness, state, [&](std::uint32_t frame) {
+        auto noise = default_noise(row.basis, frame);
+        noise.wavelength = {.x = 0.09F, .y = 0.09F, .z = 0.0F};
+        noise.octaves.detail = row.octaves ? static_cast<float>(state.range(2)) : 1.0F;
+        return imaging_noise_density{.noise = noise, .contrast = 1.0F};
+    });
+}
+
+auto vortex_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+    return density_workload(harness, state, [](std::uint32_t frame) static {
+        return imaging_noise_density{
+            .noise = default_noise(metal_noise_basis_code_perlin, frame),
+            .bend = default_noise(metal_noise_basis_code_perlin, frame),
+            .bend_reach = 0.25F,
+            .vortex_radius = 0.9F,
+            .vortex_twist = 1.2F,
+            .vortex_tunnel = 0.4F,
+            .vortex_turns = 0.2F + (0.5F * static_cast<float>(frame)),
+            .vortex_arms = 3U,
+            .envelope = {.x = 1.0F, .y = 1.0F, .z = 0.0F},
+            .contrast = 1.0F
+        };
     });
 }
 
@@ -218,7 +204,7 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
     });
     register_workload(context, "imaging/procedural/ramp_gradient", ramp_gradient_workload);
     register_workload(context, "imaging/procedural/bolt", bolt_workload);
-    register_workload(context, "imaging/patterns/density", density_workload);
+    register_workload(context, "imaging/patterns/density", vortex_workload);
 }
 
 }

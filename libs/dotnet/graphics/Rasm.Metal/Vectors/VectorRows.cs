@@ -33,6 +33,8 @@ internal sealed class VectorRows {
     private static readonly vector_node s_plain = new() { transform = Matrix3x2.Identity, opacity = 1f };
     private static readonly vector_group s_open = new() { clip = NativeMethods.vector_none, mask_backdrop = Vector4.UnitW };
 
+    private static readonly VectorPaint s_solid = Css.Black;
+
     private readonly VectorView _view;
     private readonly ColorEncoding _page;
     private readonly Func<Vector4, Vector4> _encode;
@@ -55,6 +57,7 @@ internal sealed class VectorRows {
     private readonly List<vector_stop> _stops = [];
     private readonly List<vector_mesh_point> _meshPoints = [];
     private readonly List<float> _levels = [];
+    private uint _numbered;
 
     internal DrawnVectors Source { get; }
 
@@ -120,15 +123,25 @@ internal sealed class VectorRows {
 
     private static Fin<Unit> Each<T>(Seq<T> items, Func<T, Fin<Unit>> step) => items.FoldM(unit, (_, item) => step(item)).As();
 
-    private Fin<Unit> Drawn(VectorDrawing drawing, Space around) {
+    private Seq<(VectorInk Ink, uint Number)> Numbered(VectorDrawing.Shape shape) {
+        uint place = ++_numbered;
+        return shape.Inks.Map(ink => (Ink: ink with { Paint = s_solid }, Number: shape.Number.IfNone(ink is VectorInk.Fill ? place : 0u))).Strict();
+    }
+
+    private Fin<Unit> Drawn(VectorDrawing drawing, Space around, bool masks = false) {
         (Matrix3x2 placement, UnitsNet.Length one) = drawing.Placed(around.Unit);
         Space inside = around.Within(placement, one);
         vector_node node = new() { transform = placement, opacity = drawing.Opacity, blend_mode = drawing.Blend.Code() };
         bool plain = drawing.Opacity == Fraction.MaxValue && drawing.Blend == BlendingMode.Normal;
+        Seq<(VectorInk Ink, uint Number)> inks = drawing switch {
+            VectorDrawing.Shape counted when !masks && Source.Reading is VectorReading.Shape => Numbered(counted),
+            VectorDrawing.Shape shape => shape.Inks.Map(static ink => (Ink: ink, Number: 0u)),
+            VectorDrawing.Group => [],
+        };
         return drawing switch {
-            VectorDrawing.Shape shape when shape.Mask.IsNone && (plain || shape.Inks.Count is 1) => Each(shape.Inks, ink => Inked(node, shape.Path, ink, inside)),
-            VectorDrawing.Shape shape => Grouped(node, s_open with { isolated = 1 }, shape.Mask, inside, () => Each(shape.Inks, ink => Inked(s_plain, shape.Path, ink, inside))),
-            VectorDrawing.Group group => Grouped(node, s_open with { isolated = (ushort)group.Isolated.Flag }, group.Mask, inside, () => Each(group.Drawings, inner => Drawn(inner, inside))),
+            VectorDrawing.Shape shape when shape.Mask.IsNone && (plain || shape.Inks.Count is 1) => Each(inks, row => Inked(node with { id = row.Number }, shape.Path, row.Ink, inside)),
+            VectorDrawing.Shape shape => Grouped(node, s_open with { isolated = 1 }, shape.Mask, inside, () => Each(inks, row => Inked(s_plain with { id = row.Number }, shape.Path, row.Ink, inside))),
+            VectorDrawing.Group group => Grouped(node, s_open with { isolated = (ushort)group.Isolated.Flag }, group.Mask, inside, () => Each(group.Drawings, inner => Drawn(inner, inside, masks))),
         };
     }
 
@@ -136,7 +149,7 @@ internal sealed class VectorRows {
         int row = (int)Added(_groups, unmasked);
         return Enclosed(node with { kind = vector_node_kind.group, item = (uint)row }, first =>
             from masked in mask.Traverse(held => from keyed in Keyed(unmasked, held)
-                                                 from drawn in Drawn(held.Drawing, inside)
+                                                 from drawn in Drawn(held.Drawing, inside, masks: true)
                                                  select keyed with { mask_count = (uint)(_nodes.Count - first) }).As()
             let settled = _groups[row] = masked.IfNone(unmasked)
             from drawn in content()

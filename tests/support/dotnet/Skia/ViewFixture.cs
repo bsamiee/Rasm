@@ -26,7 +26,7 @@ public sealed class ViewFixture : IDisposable {
             NodaTime.Duration.FromMilliseconds(50),
             new QuantityFormat(CultureInfo.InvariantCulture),
             _fonts);
-        _theme = new(() => Theme.Of(Host).Solved(Host).ThrowIfFail());
+        _theme = new(() => Host.Solved().ThrowIfFail());
     }
 
     internal HostAppearance Host { get; }

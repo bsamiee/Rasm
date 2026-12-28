@@ -38,51 +38,6 @@ typedef struct SUBJECT(light) Light_leak {
 
 static_assert(sizeof(Light_leak) == 136U && alignof(Light_leak) == 4U);
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-PRESET Light_leak light_leak_camera_back = {
-    .place = film_place_code_gate,
-    .color = {1.0F, 0.95F, 0.86F},
-    .exposure = 24.0F,
-    .back = 1U,
-    .transmission = 0.29F,
-    .scatter = 1.8e+4F,
-    .width = 6500.0F,
-    .distance = 900.0F,
-    .reach = 5600.0F,
-    .variation = 0.6F,
-    .drift = 2600.0F,
-    .pace = 1.0F,
-    .flicker = 0.4F,
-    .openings = 3U
-};
-PRESET Light_leak light_leak_edge_fog = {
-    .place = film_place_code_strip,
-    .span = {.count = 72U, .fade = 24.0F},
-    .color = {1.0F, 0.95F, 0.86F},
-    .exposure = 12.0F,
-    .back = 1U,
-    .transmission = 0.4F,
-    .scatter = 9.0e+4F,
-    .width = 3.0e+4F,
-    .distance = 2500.0F,
-    .reach = 3800.0F,
-    .variation = 0.8F,
-    .interval = 9.0F,
-    .openings = 5U
-};
-PRESET Light_leak light_leak_roll_end = {
-    .place = film_place_code_strip,
-    .color = {1.0F, 0.95F, 0.86F},
-    .exposure = 400.0F,
-    .transmission = 0.55F,
-    .angle = 1.5707964F,
-    .width = 1.0e+6F,
-    .distance = 4000.0F,
-    .reach = 1.1e+4F,
-    .openings = 1U
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__

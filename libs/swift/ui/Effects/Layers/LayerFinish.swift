@@ -62,7 +62,7 @@ public import SwiftUI
         let gain = light.w * Float(max(0, intensity))
         let record = effect_layer_sweep(
             color: packed_float3(x: light.x * gain, y: light.y * gain, z: light.z * gain), progress: Float(travelled), heading: angle.direction, width: Float(max(0.02, width)))
-        return EffectDraw(LayerFunction.sweep, record)
+        return EffectDraw(record)
     }
 }
 

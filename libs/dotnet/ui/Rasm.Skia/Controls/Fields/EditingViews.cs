@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
@@ -14,7 +15,6 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Traversals;
-using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Fields;
 
@@ -39,7 +39,7 @@ internal sealed record FieldFrame(Bound Value, params Seq<View> Content) {
             + Cleared.Filter(_ => Value.Settable).Map<View>(clear => Buttons.Dismiss(new Key.Named(nameof(Cleared)).Under(Value.Key),
                 Readout.Words.Write(culture, "Value.Clear", ("field", Value.Name)), clear)).ToSeq()
             + Actions
-            + opens.Map<View>(static _ => new View.Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }).ToSeq()) {
+            + opens.Map(static _ => CommandAppearance.Chevron(UnitPoint.Bottom, [StyleState.Changed])).ToSeq()) {
             Wraps = Wraps,
             Gap = Wraps ? Gap.Row : Gap.Cell,
             Align = UnitPoint.Center,
@@ -70,12 +70,15 @@ public static class EditingViews {
                 Content<T>.Failed => [StyleState.Refused],
             };
 
+        [Description("Why there is nothing to show, an error nobody foresaw included")]
+        internal Option<string> Reason => content is Content<T>.Failed failed ? Some(failed.Error.Message) : content.Message;
+
         public View Drawn(Func<T, View> ready)
             => content switch {
                 Content<T>.Pending pending => pending.Prior.Map(value => ready(value).WithState(StyleState.Busy))
                     .IfNone(() => new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting()))),
                 Content<T>.Ready held => ready(held.Value),
-                Content<T>.Empty or Content<T>.Failed => content.Message.Map(static text => (View)new View.Text(text) { Role = TypeRole.Note }).IfNone(static () => new View.Layers()) with {
+                Content<T>.Empty or Content<T>.Failed => content.Reason.Map(static text => (View)new View.Text(text) { Role = TypeRole.Note }).IfNone(static () => new View.Layers()) with {
                     Style = ElementStyle.None with { States = content.States },
                     Accessibility = new() { Role = AccessibilityRole.Status },
                 },
@@ -156,15 +159,50 @@ public static class EditingViews {
                }.Describing(measured.Value);
     }
 
+    extension<T>(Bound<T> value) where T : notnull {
+        [Description("A track of stops with its tools beside it, as a ramp or a response has")]
+        internal View Tracked(View track, Seq<View> tools)
+            => new View.Flex(PhysicalAxis.Horizontal, track.Grown().Cons(tools)) {
+                Gap = Gap.Row,
+                Style = StyleRole.Field,
+                Width = Sizing.Fill,
+                Accessibility = new() { Role = AccessibilityRole.Group },
+            }.Showing(value);
+
+        [Description("A stop on a track, which opens the editor of what it holds")]
+        internal View Stopped<TStop>(Key key, View marker, Func<T, Key, Option<TStop>> read, Func<T, Key, TStop, T> write, Func<Bound<TStop>, View> editor) where TStop : notnull {
+            View stop = marker with { Style = StyleRole.Stop };
+            return !value.Settable ? stop : new View.Opening(stop, () => editor(value.Focused(held => read(held, key), (held, next) => write(held, key, next)) with {
+                Key = key.Under(value.Key),
+            })) { Trigger = new Trigger.Secondary() };
+        }
+    }
+
+    extension<T>(Bound<Response<T>> response) where T : notnull {
+        internal ChoiceField<ResponseBlend> Blending(Seq<ResponseBlend> offered, CultureInfo culture)
+            => new(response.Focused(static held => Some(held.Blend), static (held, blend) => held with { Blend = blend }, new Domain<ResponseBlend>.Offered(offered)) with {
+                Key = new Key.Named(nameof(Response<>.Blend)).Under(response.Key),
+                Name = Readout.Words.Write(culture, "Curve.Blend"),
+            });
+    }
+
+    extension<T>(Interaction.Drag<T> drag) where T : notnull {
+        [Description("Reads aloud what a grip holds, in place of where it stands")]
+        internal Interaction.Drag<T> Speaking(Func<Key, Option<string>> value)
+            => drag with {
+                Face = (key, at) => {
+                    View face = drag.Face(key, at);
+                    return face with { Accessibility = new AccessibilityProperties { Value = value(key) }.Describing(drag.Value).Combine(face.Accessibility) };
+                },
+            };
+    }
+
     internal static string Numbered(Bound bound, CultureInfo culture, int index, int count)
         => count <= 1 ? bound.Name : Readout.Words.Write(culture, "Value.Component", ("field", bound.Name), ("index", index + 1));
 }
 
 internal static class FieldGrips {
     private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new StyleLength())] })]);
-
-    internal static View Chevron(bool flipped)
-        => new View.Layers { Style = new(StyleRole.Chevron) { Transform = flipped ? Some(SKMatrix.CreateScale(-1f, 1f)) : None } };
 
     internal static View.Grid Scrubbed<T>(Interaction.Drag<T> drag, View entry, Option<View> help = default, Option<Key> shared = default) where T : notnull
         => new(new Tracks(Sizing.Content, Sizing.Fill) { Shared = shared }, Seq(

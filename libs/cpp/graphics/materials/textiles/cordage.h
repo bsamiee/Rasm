@@ -5,7 +5,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "yarn.h"
-#include "yarn_order.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

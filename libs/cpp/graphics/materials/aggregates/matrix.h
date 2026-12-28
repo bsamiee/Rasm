@@ -28,7 +28,6 @@ enum { material_spot_sizes = 6 };
 struct Particle_bed {
     Surface_state state;
     Dual<2> grains;
-    Dual<2> compaction = 0.0F;
     Dual<2> covered MEANING("Share of the face its skin still closes over the bodies, 0 where they lie bare to the depth washed around them") = 0.0F;
     float3 host MEANING("Dry color of the matter bodies lie in, without its skin and the tone between its grains") = state.surface.base.rgb;
 

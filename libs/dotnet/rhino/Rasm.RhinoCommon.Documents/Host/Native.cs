@@ -155,33 +155,6 @@ public static unsafe class Native {
 
     public static Color Argb(rhino_color color) => Color.FromArgb(unchecked((int)color.argb));
 
-    public static rhino_mesh_parameters Meshing(MeshingParameters parameters) {
-        using SubDDisplayParameters subd = parameters.SubDDisplayParameters();
-        return new() {
-            tolerance = parameters.Tolerance,
-            relative_tolerance = parameters.RelativeTolerance,
-            minimum_tolerance = parameters.MinimumTolerance,
-            minimum_edge_length = parameters.MinimumEdgeLength,
-            maximum_edge_length = parameters.MaximumEdgeLength,
-            grid_aspect_ratio = parameters.GridAspectRatio,
-            grid_angle_radians = parameters.GridAngle,
-            grid_amplification = parameters.GridAmplification,
-            refine_angle_radians = parameters.RefineAngle,
-            grid_min_count = parameters.GridMinCount,
-            grid_max_count = parameters.GridMaxCount,
-            texture_range = (uint)parameters.TextureRange,
-            subd_density = subd.DisplayDensity(SubD.Empty),
-            subd_location = checked((byte)subd.MeshLocation),
-            subd_absolute = subd.DisplayDensityIsAbsolute,
-            jagged_seams = parameters.JaggedSeams,
-            refine = parameters.RefineGrid,
-            simple_planes = parameters.SimplePlanes,
-            compute_curvature = parameters.ComputeCurvature,
-            closed_object_post_process = parameters.ClosedObjectPostProcess,
-            double_precision = parameters.DoublePrecision,
-        };
-    }
-
     public static string Text(rhino_text text) => text.count is 0 ? "" : new((char*)text.units, 0, checked((int)text.count));
 
     public static T Sent<T>(Option<string> text, Func<rhino_text, T> call) => text.Match(Some: held => Sent(held, call), None: () => call(default));
@@ -262,6 +235,13 @@ public static unsafe class Native {
         } finally {
             foreach (object? owner in held) GC.KeepAlive(owner);
         }
+    }
+
+    public static Fin<T> Refusing<T>(SentEntry<int, Fin<T>> call, int lead = 0) {
+        int refused = -1;
+        Fin<T> answer = call(&refused);
+        Option<int> index = Conversions.Present(refused).Map(at => at + lead);
+        return answer.MapFail(error => index.Fold(error, static (held, at) => held.Indexed(at)));
     }
 
     public static Fin<T> Geometry<T>(object subject, NativeEntry<nint> entry, params ReadOnlySpan<object?> held) where T : GeometryBase

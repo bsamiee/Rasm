@@ -39,7 +39,7 @@ typedef struct SUBJECT(variation) Scattered_marks {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of a spot's outline as a share of its radius, or of the way of a run as a share of its width");
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its radius over which a spot fades out, 0 for a clear edge");
     float curl PARAMETER(parameter_unit_radian, 0.0F, 6.0F, "Most a line or a pleat turns from one end to the other");
-    float fork PARAMETER(parameter_unit_radian, 0.0F, 1.2F, "Angle at which a line parts in two halfway, 0 for none");
+    float fork PARAMETER(parameter_unit_radian, 0.0F, 1.2F, "Angle at which a line or a pleat parts in two halfway, 0 for none");
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of their length, from the right edge toward the foot at a quarter turn");
     float angle_spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Deviation of that direction. Past 1 every direction up to it is as likely");
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the strength that differs from mark to mark");
@@ -109,6 +109,8 @@ static inline auto marked(const thread Scattered_marks& marks, const float size,
     const float bow = 0.25F * marks.curl * (2.0F * draw.x - 1.0F) / reach;
     const float offset = local.y - bow * local.x * local.x;
     const float lean = 2.0F * bow * local.x;
+    const float parted = marks.fork > 0.0F ? side * metal::tan(marks.fork) : 0.0F;
+    const bool parts = marks.fork > 0.0F && share > 0.0F;
     const auto spotted = [&] {
         const float radius = metal::length(local);
         const float2 outward = safe_div(local, float2(radius), float2(1.0F, 0.0F));
@@ -116,8 +118,7 @@ static inline auto marked(const thread Scattered_marks& marks, const float size,
         return spread_mark(reach * metal::max(1.0F + ragged, 0.1F) - radius, outward, metal::max(marks.softness * reach, texel), 1.0F - marks.softness, rim_width, texel);
     };
     const auto lined = [&] {
-        const float parted = marks.fork > 0.0F ? side * metal::tan(marks.fork) : 0.0F;
-        const float branched = marks.fork > 0.0F && share > 0.0F ? offset - parted * local.x : INFINITY;
+        const float branched = parts ? offset - parted * local.x : INFINITY;
         const bool forked = metal::abs(branched) < metal::abs(offset);
         const float beside = forked ? branched : offset;
         const float rate = -lean - (forked ? parted : 0.0F);
@@ -130,10 +131,14 @@ static inline auto marked(const thread Scattered_marks& marks, const float size,
     };
     const auto lapped = [&] {
         const float width = marks.width * (0.35F + 0.65F * draw.z) * metal::max(share + 1.0F, 0.05F);
-        const float ramp = side * offset / width;
-        const float raised = ramp < 1.0F ? shape_coverage(-side * offset, texel) * metal::sqrt(metal::saturate(1.0F - share * share)) : 0.0F;
-        const float fall = -raised * side / width;
-        return Mark_cover{raised, 0.0F, raised * (1.0F - metal::max(ramp, 0.0F)), float2(-fall * lean, fall)};
+        const auto pleated = [&](const float beside, const float rate) {
+            const float ramp = side * beside / width;
+            const float raised = ramp < 1.0F ? shape_coverage(-side * beside, texel) * metal::sqrt(metal::saturate(1.0F - share * share)) : 0.0F;
+            const float fall = -raised * side / width;
+            return Mark_cover{raised, 0.0F, raised * (1.0F - metal::max(ramp, 0.0F)), float2(-fall * rate, fall)};
+        };
+        const Mark_cover whole = pleated(offset, lean);
+        return parts ? pleated(offset - parted * local.x, lean + parted).over(whole) : whole;
     };
     const auto ran = [&] {
         const float passed = local.x + reach;

@@ -43,7 +43,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_terrain_role :
 typedef struct viewport_terrain_view {
     const viewport_sun* _Nullable suns MEANING("Suns that light the ground, as many as the exposure states. Null for the sky");
     viewport_terrain terrain;
-    viewport_exposure exposure MEANING("How sun and sky add up over the ground, read where that is asked for");
+    viewport_exposure exposure MEANING("How sun and sky add up over the ground, read where that is asked for. A map leaves its camera unread");
     uint32_t columns PARAMETER(parameter_unit_one, 1U, grid_longest_side, "Heights across the height picture");
     uint32_t rows PARAMETER(parameter_unit_one, 1U, grid_longest_side, "Heights down the height picture");
     uint32_t mapped MEANING("1 lays the whole ground over the picture as a map, 0 sees it from the camera");

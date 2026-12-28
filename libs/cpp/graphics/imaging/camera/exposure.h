@@ -22,17 +22,14 @@ typedef struct SUBJECT(tone) imaging_exposure {
 static_assert(sizeof(imaging_shutter) == 24U && alignof(imaging_shutter) == 4U && __builtin_offsetof(imaging_shutter, readout) == 16U);
 static_assert(sizeof(imaging_exposure) == 32U && alignof(imaging_exposure) == 4U && __builtin_offsetof(imaging_exposure, sensitivity) == 24U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET imaging_shutter imaging_shutter_focal_plane = {.seconds = 0.004F, .readout = {0.0F, 0.0035F}};
-
-PRESET imaging_shutter imaging_shutter_leaf = {.seconds = 0.004F, .opening = 0.25F, .closing = 0.25F};
-
-PRESET imaging_shutter imaging_shutter_electronic = {.seconds = 0.004F, .readout = {0.0F, 0.064F}};
-
-PRESET imaging_shutter imaging_shutter_cine = {.seconds = 1.0F / 48.0F, .opening = 0.1F, .closing = 0.1F};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [METERING]
+
+MEANING("Lux seconds by which a sensor or a film of this speed records a value of 1, as metered gray, 0.18, takes 10 over the speed") static inline float imaging_white_exposure(
+    const float sensitivity) {
+    return 10.0F / (0.18F * sensitivity);
+}
 
 // --- [BLADES]
 
@@ -83,10 +80,4 @@ MEANING("First and last second at which any pixel gathers the light between two 
     const float across = 0.5F * (__builtin_fabsf(shutter.readout.x) + __builtin_fabsf(shutter.readout.y));
     const packed_float2 span = {imaging_shutter_moment(shutter, light.x, middle) - across, imaging_shutter_moment(shutter, light.y, middle) + across};
     return span;
-}
-
-static inline float imaging_shutter_reach(const imaging_shutter shutter) {
-    const packed_float2 whole = {0.0F, 1.0F};
-    const packed_float2 span = imaging_shutter_span(shutter, whole);
-    return -span.x > span.y ? -span.x : span.y;
 }

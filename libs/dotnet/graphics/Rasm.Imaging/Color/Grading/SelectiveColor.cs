@@ -4,6 +4,9 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet.Units;
 using Wacton.Unicolour;
 
@@ -39,13 +42,21 @@ public sealed partial class HueRange {
             var rgb => center with { X = (float)((new Unicolour(ColourSpace.Rgb, rgb.X, rgb.Y, rgb.Z).Hsb.H / 360d + 1d / 6d) % 1d) },
         };
 
-    public Option<ColorTransform> Graded(GradingStyle style, Gamut working, float shift, float saturation, float stops)
-        => (shift, saturation, stops) is (0f, 1f, 0f) ? None : new ColorTransform.HueRange(this, style, working, shift, saturation, float.Exp2(stops), Isolated: false);
+    [Description("The range as masks over a picture in the signal of a style")]
+    public Seq<Mask> Selection(GradingStyle style, Gamut working) {
+        bool encoded = style.Encoding.IsSome;
+        return Seq(
+            Window(new MaskKey(imaging_measure.hue), Center.X, Width.X, Softness.X),
+            Window(new MaskKey(encoded ? imaging_measure.relative_colorfulness : imaging_measure.colorfulness), Center.Y, Width.Y, Softness.Y, scale: 1f / style.SaturationScale),
+            Window(new MaskKey(imaging_measure.light) { Stops = encoded }, Center.Z, Width.Z, Softness.Z, offset: encoded ? float.Log2(Metering.MiddleGray) : 0f))
+            .Somes().Map(key => new Mask(MaskOperation.Multiply, key with { Axis = working.Luminance }, None, Inverted: false)).Strict();
 
-    public Option<ColorTransform> Isolated(GradingStyle style, Gamut working)
-        => Width == Vector3.PositiveInfinity ? None : new ColorTransform.HueRange(this, style, working, 0f, 1f, 1f, Isolated: true);
-
-    public ColorTransform Weight(GradingStyle style, Gamut working) => new ColorTransform.HueWeight(this, style, working);
+        static Option<MaskKey> Window(MaskKey key, float center, float width, float softness, float scale = 1f, float offset = 0f)
+            => float.IsPositiveInfinity(width) ? None : key with {
+                Levels = Some(new LevelRange((center - (width + softness) * 0.5f) * scale + offset, (center + (width + softness) * 0.5f) * scale + offset)),
+                Softness = softness * 0.5f * scale,
+            };
+    }
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref Vector3 center, ref Vector3 width, ref Vector3 softness)
         => validationError = Vector3.AllWhereAllBitsSet(Vector3.IsFinite(center) & Vector3.GreaterThanOrEqual(width, Vector3.Zero)
@@ -61,23 +72,41 @@ public sealed record SelectiveColor(
     [property: Description("Stops of light inside the range")][property: Range(-4f, 4f)] float Exposure = 0f) : IEffect<SelectiveColor>, IDomains<SelectiveColor> {
     public static SelectiveColor Default { get; } = new(HueRange.Open);
 
+    public static SelectiveColor HueIsolation { get; } = Default with { Isolated = true };
+
     public static Seq<DomainRule<SelectiveColor>> Domains { get; } =
         [DomainRule.Of(static (SelectiveColor state) => state.Shift, static _ => Scale.Angle.Within(-double.Pi, double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau) })];
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => EffectResult.Graded(input, Range.Graded(GradingStyle.Linear, context.Working, (float)Shift.Revolutions, Saturation, Exposure));
+    [Description("Dye added to the colors' own, 1 for twice as much and -1 for none. A gray holds no dye and stays")]
+    [Range(-1f, 8f), Usual(-1d, 2d)] public float Density { get; init; }
+
+    [Description("Color the range is mixed toward, as far as it is opaque")]
+    public Option<Unicolour> Tint { get; init; }
+
+    [Description("Turns and scales chroma in Oklab, where a hue stays itself as chroma rises")]
+    public bool Perceived { get; init; }
+
+    [Description("Shows every other color in gray")]
+    public bool Isolated { get; init; }
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        ColorTransform.HueRange held = new(Range, GradingStyle.Linear, context.Working);
+        ColorTransform.HueRange graded = held with {
+            Shift = (float)Shift.Revolutions,
+            Saturation = Saturation,
+            Gain = float.Exp2(Exposure),
+            Density = Density,
+            Tint = Tint.Map(context.Working.Linear).IfNone(Vector4.Zero),
+        };
+        Seq<ColorTransform> steps = [
+            .. Isolated && Range.Width != Vector3.PositiveInfinity ? Seq<ColorTransform>(held with { Isolated = true }) : [],
+            .. graded == held ? [] : Seq<ColorTransform>(graded with { Perceived = Perceived }),
+        ];
+        return EffectResult.Graded(input, steps.IsEmpty ? None : Some(ColorTransform.Of(steps)));
+    }
 
     public Option<Func<Vector3, Fin<SelectiveColor>>> AroundHue()
         => Some<Func<Vector3, Fin<SelectiveColor>>>(light => Range.Around(light).Map(range => this with { Range = range }));
-}
-
-public sealed record HueIsolation(HueRange Range) : IEffect<HueIsolation> {
-    public static HueIsolation Default { get; } = new(HueRange.Open);
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Range.Isolated(GradingStyle.Linear, context.Working));
-
-    public Option<Func<Vector3, Fin<HueIsolation>>> AroundHue()
-        => Some<Func<Vector3, Fin<HueIsolation>>>(light => Range.Around(light).Map(range => this with { Range = range }));
 }
 
 public sealed record InkAdjustment(InkFamilies Inks, [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 1f) : IEffect<InkAdjustment> {

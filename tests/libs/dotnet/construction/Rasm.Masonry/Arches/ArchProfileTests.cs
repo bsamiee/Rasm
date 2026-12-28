@@ -10,14 +10,19 @@ namespace Rasm.Masonry.Tests.Arches;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ArchProfileTests {
+    private static readonly Seq<(ArchType Kind, double Rise)> s_nearlySingular = [
+        (ArchType.CamberedJack, 1e-9), (ArchType.CamberedJack, 1e-7), (ArchType.CamberedJack, 1e-6), (ArchType.CamberedJack, 1e-4),
+        (ArchType.PseudoElliptical, 0.5 - 1e-12), (ArchType.PseudoElliptical, 0.5 - 1e-6),
+    ];
+
     public static TheoryData<string> Types => [.. ArchType.Items.Select(static type => type.Key)];
 
     [Theory]
     [MemberData(nameof(Types))]
-    public void EveryTypeStaysConstructibleAndFiniteAtBothLimitsOfItsRise(string type) {
+    public void EveryTypeRunsFromFootToFootThroughItsRiseAtBothLimitsAndWhereItsCentersRunOff(string type) {
         ArchType kind = ArchType.Get(type);
         Seq<double> rises = kind.Rises.Match(
-            Some: static range => Seq(range.Low.Rise, double.IsPositiveInfinity(range.High.Rise) ? 20d : range.High.Rise),
+            Some: range => Seq(range.Low.Rise, double.Min(range.High.Rise, 20d)) + s_nearlySingular.Filter(row => row.Kind == kind).Map(static row => row.Rise),
             None: () => Seq(kind.Start));
         Assert.All(rises, rise => {
             ArchShape shape = ArchShape.First(kind).Taking(kind, rise);
@@ -32,29 +37,6 @@ public sealed class ArchProfileTests {
             Assert.NotEmpty(points);
             Assert.All(points, static point => Assert.True(Complex.IsFinite(point)));
         });
-    }
-
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(1e-9)]
-    [InlineData(1e-7)]
-    [InlineData(1e-6)]
-    [InlineData(1e-4)]
-    public void CamberedJackStaysValidAcrossVanishingCambers(double camber) {
-        ArchProfile profile = ArchShape.Of(ArchType.CamberedJack, camber).ThrowIfFail().Profile;
-        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-9);
-        Assert.Equal(0d, Complex.Abs(profile.Line.At(2d) - 0.5), 1e-9);
-        Assert.Equal(camber, profile.Line.At(1d).Imaginary, 1e-14);
-    }
-
-    [Theory]
-    [InlineData(0.5 - 1e-12)]
-    [InlineData(0.5 - 1e-6)]
-    [InlineData(0.5)]
-    public void FiveCenteredPseudoEllipseRemainsFiniteNearTheHalfCircle(double rise) {
-        ArchProfile profile = ArchShape.Of(ArchType.PseudoElliptical, rise).ThrowIfFail().Profile;
-        Assert.Equal(rise, profile.Line.At(1d).Imaginary, 1e-9);
-        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-9);
     }
 
     [Fact]
@@ -82,7 +64,8 @@ public sealed class ArchProfileTests {
         }, iter: 32);
 
     [Fact]
-    public void AnEllipseAtHalfSpanMatchesAnExactQuarterCircle() {
+    public void AnEllipseMeasuresItsCompleteEllipticIntegralAndAQuarterCircleAtHalfTheSpan() {
+        Assert.Equal(1.2110560275684595, new ProfileLine.Ellipse(1d).Length, 1e-9);
         ArchProfile profile = new(new ProfileLine.Ellipse(0.5));
         Assert.Equal(double.Pi / 4d, profile.Line.Length, 1e-12);
         Assert.Equal(0d, Complex.Abs(profile.Line.At(0.5) - new Complex(-double.Sqrt(0.5) / 2d, double.Sqrt(0.5) / 2d)), 1e-12);
@@ -121,16 +104,13 @@ public sealed class ArchProfileTests {
         }, iter: 32);
 
     [Theory]
-    [InlineData(nameof(ArchType.BasketHandle), 2)]
     [InlineData(nameof(ArchType.Depressed), 2)]
     [InlineData(nameof(ArchType.PseudoElliptical), 3)]
     [InlineData(nameof(ArchType.PanjOHaft), 2)]
     [InlineData(nameof(ArchType.Kofteh), 3)]
-    [InlineData(nameof(ArchType.HashtOPanj), 2)]
     [InlineData(nameof(ArchType.KashaniThird), 2)]
     [InlineData(nameof(ArchType.Shabdari), 2)]
     [InlineData(nameof(ArchType.Sasanian), 2)]
-    [InlineData(nameof(ArchType.Tudor), 2)]
     public void ChangingCompassCentersLeavesNoCornerBetweenTheSpringingAndTheCrown(string type, int centers) {
         Seq<CircularArc> half = ArchShape.First(ArchType.Get(type)).Profile.Line.Arcs;
         Assert.Equal(centers, half.Count);

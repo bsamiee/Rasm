@@ -3,15 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "frames.h"
-#include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
-#include "rhino/render/overlays.h"
 #include "rhino/sdk.h"
-#include "rhino/views.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,59 +17,67 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct rhino_world_axes_icon {
-    int32_t axis_length;
-    int32_t label_radius;
-} rhino_world_axes_icon;
+// --- [VIEWPORTS]
 
-typedef enum rhino_view_layer : uint32_t { rhino_view_layer_picture, rhino_view_layer_light, rhino_view_layer_mask, rhino_view_layer_lines, rhino_view_layer_depth } rhino_view_layer;
-
-typedef struct rhino_view_capture {
-    rhino_render_view view;
-    const DisplayAttrsMgrListDesc* _Nullable draft;
-    rhino_frame_mask mask;
-    rhino_uuid viewport;
-    rhino_uuid mode;
-    uint32_t document;
-    int32_t samples;
-    rhino_overlay_features_flags features;
-    rhino_view_layer layer;
-    bool conduits;
+typedef struct rhino_viewport_edit {
+    const CRhinoViewport* _Nullable state;
+    const ON_Viewport* _Nullable projection;
+    const bool* _Nullable construction_z_axis;
+    bool records_projection;
     uint8_t reserved[7];
-} rhino_view_capture;
+} rhino_viewport_edit;
 
-typedef struct rhino_view_image {
-    rhino_pixels pixels;
-    const float* _Nullable distances;
-    double gamma;
+typedef enum __attribute__((flag_enum)) rhino_viewport_flags : uint32_t {
+    rhino_viewport_flags_none = 0U,
+    rhino_viewport_flags_objects = 1U << 0U,
+    rhino_viewport_flags_level_of_detail = 1U << 1U,
+    rhino_viewport_flags_samples = 1U << 2U,
+    rhino_viewport_flags_model_xform = 1U << 3U,
+    rhino_viewport_flags_marked_object_xform = 1U << 4U,
+    rhino_viewport_flags_frame_rate = 1U << 5U,
+    rhino_viewport_flags_downgrade = 1U << 6U
+} rhino_viewport_flags;
+
+typedef struct rhino_viewport_settings {
+    rhino_uuid viewport;
+    const rhino_object* _Nullable objects;
+    size_t object_count;
+    rhino_xform model_xform;
+    rhino_xform marked_object_xform;
+    int32_t mark;
+    uint32_t level_of_detail;
+    double frame_rate;
     int32_t samples;
-    bool post_processed;
+    rhino_viewport_flags flags;
+    uint32_t document;
+    bool downgrade;
     uint8_t reserved[3];
-} rhino_view_image;
+} rhino_viewport_settings;
+
+// --- [APPLICATION]
+
+typedef struct rhino_view_aids {
+    int32_t axes_icon_length;
+    int32_t axes_icon_label_radius;
+    bool uv_indicators;
+    uint8_t reserved[3];
+} rhino_view_aids;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_visible_objects_read(uint32_t view, const rhino_region* _Nullable region, rhino_rows ids);
+// --- [VIEWPORTS]
 
-[[gnu::nothrow]] rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count);
+[[gnu::nothrow]] rhino_status rhino_viewport_edit_apply(uint32_t document, rhino_uuid viewport, const rhino_viewport_edit* edit);
+
+[[gnu::nothrow]] rhino_status rhino_viewport_settings_add(rhino_session* session, const rhino_viewport_settings* settings, rhino_handle* handle);
 
 [[gnu::nothrow]] rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, ON_Viewport* viewport);
 
-[[gnu::nothrow]] rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid viewport, const ON_Viewport* projection, bool record);
-
-[[gnu::nothrow]] rhino_status rhino_viewport_state_restore(CRhinoViewport* viewport, const CRhinoViewport* snapshot);
-
-[[gnu::nothrow]] rhino_status rhino_construction_z_axis_set(CRhinoViewport* viewport, bool visible);
-
-[[gnu::nothrow]] rhino_status rhino_view_capture_read(const rhino_view_capture* capture, rhino_rows images);
-
-[[gnu::nothrow]] rhino_status rhino_print_tile_read(const CRhinoPrintInfo* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
-
-[[gnu::nothrow]] rhino_status rhino_uv_indicators_set(const bool* _Nullable shown, bool* prior);
-
-[[gnu::nothrow]] rhino_status rhino_world_axes_icon_read(rhino_world_axes_icon* icon);
-
 [[gnu::nothrow]] rhino_status rhino_view_content_read(uint32_t view, void* _Nullable* _Nonnull content);
+
+// --- [APPLICATION]
+
+[[gnu::nothrow]] rhino_status rhino_view_aids_exchange(const bool* _Nullable uv_indicators, rhino_view_aids* prior);
 
 #pragma clang assume_nonnull end
 

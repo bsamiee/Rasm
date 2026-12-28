@@ -1,29 +1,38 @@
+#[cfg(feature = "ide")]
+use core::error::Error;
 use core::iter;
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Read};
-use std::path::{Path, PathBuf, absolute};
-use std::sync::Arc;
+#[cfg(feature = "ide")]
+use std::error::Report;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::nonpoison::RwLock;
+use std::sync::{Arc, OnceLock};
 
-use cap_std::ambient_authority;
-use cap_std::fs::Dir;
 use ecow::eco_format;
 use indexmap::IndexMap;
 use itertools::Itertools as _;
+#[cfg(feature = "ide")]
+use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use rustc_hash::FxHashMap;
 use tar::{Archive, EntryType};
 use typst::foundations::Bytes;
 use typst_bundle::VirtualFs;
-use typst_kit::files::{FileLoader, FileStore, FsRoot};
+use typst_kit::files::{FileLoader, FileStore};
 use typst_kit::packages::SystemPackages;
 use typst_library::diag::{FileError, FileResult, PackageError};
 use typst_syntax::package::PackageSpec;
 use typst_syntax::{FileId, PathError, RootedPath, Source, VirtualPath, VirtualRoot};
 
+use self::directory::Root;
 use crate::Sources;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
+pub mod directory;
 #[cfg(feature = "http")]
 pub mod http;
+pub(crate) mod sources;
 pub mod template;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,8 +45,8 @@ pub trait Storage: Send + Sync {
 }
 
 impl<L: FileLoader + Send + Sync> Storage for FileStore<L> {
-    fn source(&self, id: FileId) -> FileResult<Source> { FileStore::source(self, id) }
-    fn file(&self, id: FileId) -> FileResult<Bytes> { FileStore::file(self, id) }
+    fn source(&self, id: FileId) -> FileResult<Source> { Self::source(self, id) }
+    fn file(&self, id: FileId) -> FileResult<Bytes> { Self::file(self, id) }
 }
 
 impl<F: Storage + ?Sized> Storage for &F {
@@ -53,65 +62,62 @@ impl<F: Storage + ?Sized> Storage for Arc<F> {
 }
 
 #[derive(Debug)]
-pub struct Root {
-    pub mut(self) path: FsRoot,
-    pub mut(self) directory: Dir,
+pub struct Cache<L> {
+    pub mut(self) loader: L,
+    files: RwLock<FxHashMap<FileId, Arc<OnceLock<Slot>>>>,
 }
 
-impl Root {
-    pub fn open(path: FsRoot) -> FileResult<Self> {
-        let path = FsRoot::new(absolute(path.path()).map_err(|error| FileError::from_io(error, path.path()))?);
-        let directory = Dir::open_ambient_dir(path.path(), ambient_authority()).map_err(|error| FileError::from_io(error, path.path()))?;
-        Ok(Self { path, directory })
+#[derive(Debug, Clone)]
+struct Slot {
+    bytes: FileResult<Bytes>,
+    source: OnceLock<FileResult<Source>>,
+    read_bytes: OnceLock<()>,
+}
+
+impl<L> Cache<L> {
+    #[must_use]
+    pub fn new(loader: L) -> Self { Self { loader, files: RwLock::default() } }
+
+    pub(crate) fn revise<R>(&mut self, edit: impl FnOnce(&mut L) -> R) -> R {
+        self.files.get_mut().clear();
+        edit(&mut self.loader)
     }
 
-    pub fn read(&self, path: &VirtualPath) -> FileResult<Bytes> { self.at(path, |directory, relative| directory.read(relative)).map(Bytes::new) }
+    pub(crate) fn dependencies(&mut self) -> (&L, impl Iterator<Item = FileId> + '_) { (&self.loader, self.files.get_mut().keys().copied()) }
 
-    pub fn resolve(&self, path: &VirtualPath) -> FileResult<PathBuf> {
-        self.at(path, |directory, relative| directory.canonicalize(relative)).map(|real| self.path.path().join(real))
+    fn slot(&self, id: FileId) -> Arc<OnceLock<Slot>> {
+        let cached = self.files.read().get(&id).cloned();
+        cached.unwrap_or_else(|| self.files.write().entry(id).or_default().clone())
     }
 
-    pub fn paths(&self) -> FileResult<impl Iterator<Item = FileResult<VirtualPath>> + '_> {
-        let root = self.path.path();
-        let entries = self.directory.entries().map_err(|error| FileError::from_io(error, root))?;
-        let mut directories = vec![(PathBuf::new(), entries)];
-        Ok(iter::from_fn(move || loop {
-            let (parent, entries) = directories.last_mut()?;
-            let entry = match entries.next() {
-                Some(Ok(entry)) => entry,
-                Some(Err(error)) => break Some(Err(FileError::from_io(error, &root.join(parent)))),
-                None => {
-                    drop(directories.pop());
-                    continue;
-                }
-            };
-            let path = parent.join(entry.file_name());
-            let children = entry.file_type().and_then(|kind| {
-                kind.is_dir().then(|| entry.open_dir()?.entries()).transpose()
-            });
-            match children {
-                Ok(Some(entries)) => directories.push((path, entries)),
-                Ok(None) => break Some(VirtualPath::virtualize(Path::new(""), &path).map_err(|error| {
-                    FileError::Other(Some(eco_format!("{}: {error}", root.join(&path).display())))
-                })),
-                Err(error) => break Some(Err(FileError::from_io(error, &root.join(path)))),
-            }
-        }))
-    }
-
-    fn subdirectory(&self, path: &VirtualPath) -> FileResult<Self> {
-        let directory = self.at(path, |directory, relative| directory.open_dir(relative))?;
-        Ok(Self { path: FsRoot::new(self.path.resolve(path)?), directory })
-    }
-
-    fn at<T>(&self, path: &VirtualPath, operation: impl FnOnce(&Dir, &Path) -> io::Result<T>) -> FileResult<T> {
-        let relative = path.realize(Path::new("."))?;
-        operation(&self.directory, &relative).map_err(|error| match error.kind() {
-            io::ErrorKind::IsADirectory => FileError::IsDirectory,
-            _ => FileError::from_io(error, &self.path.path().join(relative)),
-        })
+    fn read<R>(&self, id: FileId, read: impl FnOnce(&Slot) -> R) -> R
+    where L: FileLoader {
+        read(self.slot(id).get_or_init(|| Slot::new(self.loader.load(id), OnceLock::new())))
     }
 }
+
+impl Slot {
+    const fn new(bytes: FileResult<Bytes>, source: OnceLock<FileResult<Source>>) -> Self { Self { bytes, source, read_bytes: OnceLock::new() } }
+
+    fn parse(&self, id: FileId) -> FileResult<Source> { self.source.get_or_init(|| parse(id, self.bytes.as_ref().map_err(Clone::clone)?)).clone() }
+}
+
+impl<L: FileLoader + Send + Sync> Storage for Cache<L> {
+    fn source(&self, id: FileId) -> FileResult<Source> { self.read(id, |slot| slot.parse(id)) }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> { self.read(id, |slot| slot.bytes.clone()) }
+
+    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { self.read(id, |slot| (slot.parse(id), slot.bytes.clone())) }
+}
+
+pub(crate) const UTF8_BOM: &str = "\u{feff}";
+
+pub(crate) fn parse(id: FileId, bytes: &Bytes) -> FileResult<Source> {
+    let text = bytes.as_str()?;
+    Ok(Source::new(id, text.strip_prefix(UTF8_BOM).unwrap_or(text).to_owned()))
+}
+
+pub(crate) fn missing(id: FileId) -> FileError { FileError::NotFound(id.vpath().get_without_slash().into()) }
 
 #[derive(Debug, Default)]
 pub struct Files {
@@ -133,40 +139,53 @@ macro_rules! modules {
 
 impl Files {
     pub fn layout(&mut self, directory: &str) -> Result<(), PathError> {
-        self.mount(directory, modules!("layout"; "css", "fit", "flow", "intervals", "regions", "schedule", "tracks").into_iter().chain(modules!("figures"; "scales")))
+        self.mount(directory, iter::chain(modules!("layout"; "css", "fit", "flow", "intervals", "regions", "schedule", "tracks"), modules!("figures"; "scales")))
     }
 
     pub fn diagrams(&mut self, directory: &str) -> Result<(), PathError> {
         self.mount(directory, modules!("diagrams"; "architecture", "classes", "entities", "flowchart", "gantt", "mermaid", "sankey", "sequence", "states", "syntax"))
     }
 
-    pub fn figures(&mut self, directory: &str) -> Result<(), PathError> {
-        self.mount(directory, modules!("figures"; "layers", "network", "plot", "routes", "scales", "treemap"))
-    }
+    pub fn figures(&mut self, directory: &str) -> Result<(), PathError> { self.mount(directory, modules!("figures"; "layers", "network", "plot", "routes", "scales", "treemap")) }
 
-    pub fn resolve(&self, id: FileId) -> FileResult<Option<PathBuf>> {
-        self.access(id, |_| None, |root| root.resolve(id.vpath()).map(Some))
-    }
+    pub fn resolve(&self, id: FileId) -> FileResult<Option<PathBuf>> { self.access(id, |_| None, |root| root.resolve(id.vpath()).map(Some)) }
 
     #[cfg(feature = "ide")]
-    pub(crate) fn memory_files<'files>(&'files self, root: &'files VirtualRoot) -> impl Iterator<Item = FileId> + 'files {
-        self.input(root).ok().into_iter().flat_map(move |input| {
-            self.overlay.keys().copied().filter(move |id| id.root() == root)
-                .chain(input.into_iter().flat_map(move |files| files.keys().map(move |path| RootedPath::new(root.clone(), path.clone()).intern())))
+    pub fn siblings(&self, current: FileId) -> impl Iterator<Item = RootedPath> + use<> {
+        let root = current.get().root();
+        let selected = current.vpath().parent().and_then(|parent| {
+            let entries = |directory: &Root| directory.at(&parent, |base, relative| base.read_dir(relative));
+            let children = match (root, catalog(root, self.input(root))?) {
+                (_, Some(_)) => None,
+                (VirtualRoot::Project, None) => self.root.as_ref().map(entries),
+                (VirtualRoot::Package(spec), None) => {
+                    let packages = self.packages.as_ref()?;
+                    let location = iter::chain(packages.data(), packages.cache()).find_map(|source| source.obtain(spec))?;
+                    Some(Root::open(location).and_then(|directory| entries(&directory)))
+                }
+            }?;
+            Some((parent, catalog(root, children)?))
+        });
+        selected.into_iter().flat_map(move |(parent, children)| {
+            children.filter_map(move |entry| {
+                let entry = catalog(root, entry)?;
+                let kind = catalog(root, entry.file_type())?;
+                (kind.is_file() || kind.is_symlink()).then_some(())?;
+                let path = catalog(root, parent.join(entry.file_name().to_str()?))?;
+                Some(RootedPath::new(root.clone(), path))
+            })
         })
     }
 
     #[cfg(feature = "ide")]
-    pub(crate) fn local_root<T>(&self, id: FileId, within: impl FnOnce(&Root) -> T) -> Option<T> {
-        match (id.root(), self.input(id.root()).ok()?) {
-            (_, Some(_)) => None,
-            (VirtualRoot::Project, None) => self.root.as_ref().map(within),
-            (VirtualRoot::Package(spec), None) => {
-                let packages = self.packages.as_ref()?;
-                let path = packages.data().into_iter().chain(packages.cache()).find_map(|location| location.obtain(spec))?;
-                Root::open(path).ok().map(|root| within(&root))
-            }
-        }
+    pub(crate) fn memory_files<'files>(&'files self, root: &'files VirtualRoot) -> impl Iterator<Item = FileId> + 'files {
+        catalog(root, self.input(root)).into_iter().flat_map(move |input| {
+            self.overlay
+                .keys()
+                .copied()
+                .filter(move |id| id.root() == root)
+                .chain(input.into_iter().flat_map(move |files| files.keys().map(move |path| RootedPath::new(root.clone(), path.clone()).intern())))
+        })
     }
 
     fn mount(&mut self, directory: &str, modules: impl IntoIterator<Item = (&'static str, &'static str)>) -> Result<(), PathError> {
@@ -191,9 +210,9 @@ impl Files {
 
     fn access<T>(&self, id: FileId, memory: impl FnOnce(&Bytes) -> T, disk: impl FnOnce(&Root) -> FileResult<T>) -> FileResult<T> {
         let path = id.get();
-        let missing = || FileError::NotFound(path.vpath().get_without_slash().into());
+        let missing = || missing(id);
         match (self.overlay.get(&id), self.input(path.root())?, path.root()) {
-            (Some(bytes), _, _) => Ok(memory(bytes)),
+            (Some(bytes), ..) => Ok(memory(bytes)),
             (None, Some(files), _) => files.get(path.vpath()).map(memory).ok_or_else(missing),
             (None, None, VirtualRoot::Project) => disk(self.root.as_ref().ok_or_else(missing)?),
             (None, None, VirtualRoot::Package(spec)) => disk(&self.package(spec)?),
@@ -202,33 +221,45 @@ impl Files {
 }
 
 impl FileLoader for Files {
-    fn load(&self, id: FileId) -> FileResult<Bytes> {
-        self.access(id, Bytes::clone, |root| root.read(id.vpath()))
-    }
+    fn load(&self, id: FileId) -> FileResult<Bytes> { self.access(id, Bytes::clone, |root| root.read(id.vpath())) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#[cfg(feature = "ide")]
+fn catalog<T>(root: &VirtualRoot, result: Result<T, impl Error>) -> Option<T> {
+    result.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), ?root, "cannot list catalog entry")).ok()
+}
+
 impl TryFrom<&Sources> for Files {
     type Error = FileError;
 
-    fn try_from(sources: &Sources) -> FileResult<Self> {
-        let grouped = sources.dependencies().map(|(id, file)| (id.get(), file.bytes)).sorted_unstable_by_key(|&(path, _)| {
-            let package = match path.root() {
-                VirtualRoot::Project => None,
-                VirtualRoot::Package(spec) => Some((&spec.namespace, &spec.name, spec.version)),
-            };
-            (package, path.vpath().get_with_slash())
-        }).chunk_by(|&(path, _)| path);
-        let paths = grouped.into_iter().map(|(path, mut files)| {
-            let bytes = files.all_equal_value().map_err(|_| FileError::Other(Some(eco_format!("conflicting contents for {path:?}"))))
-                .and_then(|(_, bytes)| bytes.clone());
-            (path, bytes)
-        }).chunk_by(|&(path, _)| path.root());
-        let inputs = paths.into_iter().map(|(root, files)| {
-            let entries = files.map(|(path, bytes)| bytes.map(|bytes| (path.vpath().clone(), bytes))).collect::<FileResult<_>>()?;
-            Ok((root.clone(), Arc::new(entries)))
-        }).collect::<FileResult<_>>()?;
+    fn try_from(value: &Sources) -> FileResult<Self> {
+        let grouped = value
+            .dependencies()
+            .map(|(id, file)| (id.get(), file.bytes))
+            .sorted_unstable_by_key(|&(path, _)| {
+                let package = match path.root() {
+                    VirtualRoot::Project => None,
+                    VirtualRoot::Package(spec) => Some((&spec.namespace, &spec.name, spec.version)),
+                };
+                (package, path.vpath().get_with_slash())
+            })
+            .chunk_by(|&(path, _)| path);
+        let paths = grouped
+            .into_iter()
+            .map(|(path, mut files)| {
+                let bytes = files.all_equal_value().map_err(|error| FileError::Other(Some(eco_format!("conflicting contents for {path:?}: {error}")))).and_then(|(_, bytes)| bytes.clone());
+                (path, bytes)
+            })
+            .chunk_by(|&(path, _)| path.root());
+        let inputs = paths
+            .into_iter()
+            .map(|(root, files)| {
+                let entries = files.map(|(path, bytes)| bytes.map(|bytes| (path.vpath().clone(), bytes))).collect::<FileResult<_>>()?;
+                Ok((root.clone(), Arc::new(entries)))
+            })
+            .collect::<FileResult<_>>()?;
         Ok(Self { inputs, ..Self::default() })
     }
 }
@@ -236,19 +267,24 @@ impl TryFrom<&Sources> for Files {
 pub fn unpack(mut archive: Archive<impl Read>) -> Result<VirtualFs, PackageError> {
     fn malformed(error: impl core::fmt::Display) -> PackageError { PackageError::MalformedArchive(Some(eco_format!("{error}"))) }
 
-    archive.entries().map_err(malformed)?.map(|entry| {
-        let mut entry = entry.map_err(malformed)?;
-        match entry.header().entry_type() {
-            EntryType::Directory | EntryType::XGlobalHeader | EntryType::XHeader => Ok(None),
-            EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => {
-                let path = VirtualPath::new(str::from_utf8(&entry.path_bytes()).map_err(malformed)?).map_err(malformed)?;
-                let mut bytes = Vec::new();
-                entry.read_to_end(&mut bytes).map_err(malformed)?;
-                Ok(Some((path, Bytes::new(bytes))))
+    archive
+        .entries()
+        .map_err(malformed)?
+        .map(|entry| {
+            let mut entry = entry.map_err(malformed)?;
+            match entry.header().entry_type() {
+                EntryType::Directory | EntryType::XGlobalHeader | EntryType::XHeader => Ok(None),
+                EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => {
+                    let path = VirtualPath::new(str::from_utf8(&entry.path_bytes()).map_err(malformed)?).map_err(malformed)?;
+                    let mut bytes = Vec::new();
+                    entry.read_to_end(&mut bytes).map_err(malformed)?;
+                    Ok(Some((path, Bytes::new(bytes))))
+                }
+                kind => Err(malformed(format_args!("unsupported {kind:?} at {}", entry.path().map_err(malformed)?.display()))),
             }
-            kind => Err(malformed(format_args!("unsupported {kind:?} at {}", entry.path().map_err(malformed)?.display()))),
-        }
-    }).filter_map(Result::transpose).collect()
+        })
+        .filter_map(Result::transpose)
+        .collect()
 }
 
 #[must_use]
@@ -256,7 +292,8 @@ pub fn project_id(path: VirtualPath) -> FileId { RootedPath::new(VirtualRoot::Pr
 
 #[must_use]
 pub fn package_closure(files: impl IntoIterator<Item = FileId>) -> HashSet<PackageSpec> {
-    files.into_iter()
+    files
+        .into_iter()
         .filter_map(|id| match id.root() {
             VirtualRoot::Package(spec) => Some(spec.clone()),
             VirtualRoot::Project => None,

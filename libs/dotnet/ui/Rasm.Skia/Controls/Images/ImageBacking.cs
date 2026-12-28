@@ -1,6 +1,7 @@
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -47,14 +48,12 @@ public static class ImageBacking {
         internal View Drawn(HashSet<StyleState> states = default, params Seq<View> content)
             => new View.Layers(content) { Style = backing with { States = backing.States + states } }.Grown();
 
-        internal View Stated<T>(Content<T> content) where T : notnull {
-            Option<string> message = content is Content<T>.Failed failed ? Some(failed.Error.Message) : content.Message;
-            return backing.Drawn(content.States, message.Map<View>(static text => new View.Fitted(
+        internal View Stated<T>(Content<T> content) where T : notnull
+            => backing.Drawn(content.States, content.Reason.Map<View>(static text => new View.Fitted(
                 new View.Flex(PhysicalAxis.Vertical, new View.Text(text) { Role = TypeRole.Note, MaxLines = 3 }) { Align = UnitPoint.Center }.Grown(),
                 View.Empty) { Along = PhysicalAxis.Vertical }).ToSeq()) with {
-                Behavior = Behavior.None with { Help = message.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }) },
-                Accessibility = new() { Role = content is Content<T>.Pending ? AccessibilityRole.ProgressBar : AccessibilityRole.Status, Help = message },
+                Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(content.Reason) },
+                Accessibility = new() { Role = content is Content<T>.Pending ? AccessibilityRole.ProgressBar : AccessibilityRole.Status, Help = content.Reason },
             };
-        }
     }
 }

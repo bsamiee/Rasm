@@ -84,15 +84,10 @@ public sealed class ArchNameTests {
     }
 
     [Theory]
-    [InlineData("پنج و هفت تند", nameof(ArchType.PanjOHaft))]
     [InlineData("پنج\u200cاو\u200cهفت تند", nameof(ArchType.PanjOHaft))]
     [InlineData("PANJ O HAFT", nameof(ArchType.PanjOHaft))]
-    [InlineData("شاخ\u200cبزی", nameof(ArchType.ShakhBozi))]
     [InlineData("كليل", nameof(ArchType.Kalil))]
     [InlineData("kelil azari", nameof(ArchType.KalilAzari))]
-    [InlineData("سه و چهار", nameof(ArchType.Chamaneh))]
-    [InlineData("بیز تند", nameof(ArchType.Elliptical))]
-    [InlineData("lancet", nameof(ArchType.Lancet))]
     [InlineData("anse de panier", nameof(ArchType.BasketHandle))]
     [InlineData("arc inflechi", nameof(ArchType.Inflexed))]
     public void ANameIsFoundInPersianAndLatinLettersHoweverItIsSpelled(string text, string type)

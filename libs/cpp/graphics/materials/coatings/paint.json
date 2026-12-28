@@ -1,26 +1,11 @@
 {
     "material_film": {
-        "limewash": {
-            "source": "studies/evidence/masonry/coats.md 1, 3. Filling is an estimate",
-            "thickness": 7.5e-5,
-            "coats": 2,
-            "shrinkage": 0.78,
-            "leveling": 0.0015,
-            "filling": 0.02,
-            "cling": 0.33,
-            "penetration": 0.0001,
-            "drainage": 0.004,
-            "gathering": 0.4,
-            "porosity": 0.5,
-            "hardness": 0.2,
-            "roughness": 0.93,
-            "ior": 1.5
-        },
+        "limewash": { "source": "studies/evidence/masonry/coats.md 1, 3 and estimates", "thickness": 7.5e-5, "coats": 2, "shrinkage": 0.78, "leveling": 0.0015, "filling": 0.02, "cling": 0.33, "penetration": 0.0001, "drainage": 0.004, "gathering": 0.4, "porosity": 0.5, "hardness": 0.2, "roughness": 0.93, "ior": 1.5 },
         "distemper": { "source": "Whiting in weak glue. An estimate, as no thickness was found", "base": "limewash", "thickness": 6e-5, "shrinkage": 0.6, "filling": 0.006, "penetration": 3e-5, "gathering": 0.0, "hardness": 0.05, "roughness": 0.97 },
         "silicate": { "source": "studies/evidence/masonry/coats.md 1, KEIM Granital: use for each square meter alone, so 60 um a coat is an estimate", "base": "limewash", "thickness": 6e-5, "shrinkage": 0.55, "filling": 0.006, "penetration": 0.0002, "gathering": 0.0, "hardness": 0.35, "roughness": 0.88 },
         "casein": { "source": "Skimmed milk, lime and earths. An estimate, as no thickness was found", "thickness": 2.5e-5, "coats": 2, "shrinkage": 0.75, "leveling": 0.0006, "cling": 0.25, "drainage": 0.0015, "penetration": 2e-5, "porosity": 0.2, "hardness": 0.2, "roughness": 0.8, "ior": 1.5 },
         "oil": { "source": "studies/evidence/masonry/coats.md 4: 50 um a coat, marks under 1 mm gone and those over 3 mm kept", "thickness": 5e-5, "coats": 2, "shrinkage": 0.3, "leveling": 0.0015, "cling": 0.4, "drainage": 0.001, "hardness": 0.2, "roughness": 0.28, "haze": 0.93, "haze_spread": 0.45, "ior": 1.5 },
-        "emulsion": { "source": "studies/evidence/masonry/coats.md 4: 96 um wet. Its solids are an estimate", "thickness": 3.6e-5, "coats": 2, "shrinkage": 0.62, "leveling": 0.0012, "cling": 0.3, "drainage": 0.0012, "porosity": 0.08, "hardness": 0.15, "roughness": 0.5, "haze": 0.8, "haze_spread": 0.4, "ior": 1.5 },
+        "emulsion": { "source": "studies/evidence/masonry/coats.md 4: 96 um wet. Solids estimated", "thickness": 3.6e-5, "coats": 2, "shrinkage": 0.62, "leveling": 0.0012, "cling": 0.3, "drainage": 0.0012, "porosity": 0.08, "hardness": 0.15, "roughness": 0.5, "haze": 0.8, "haze_spread": 0.4, "ior": 1.5 },
         "masonry": { "source": "Thick acrylic for rough walls. An estimate", "base": "emulsion", "thickness": 0.00015, "shrinkage": 0.45, "leveling": 0.002, "filling": 0.004, "roughness": 0.75, "haze": 0.3 },
         "clear_coat": { "source": "studies/evidence/masonry/coats.md 4: 41 um dry in the trial", "thickness": 4.1e-5, "coats": 1, "shrinkage": 0.5, "leveling": 0.004, "cling": 0.6, "hardness": 0.25, "roughness": 0.04, "ior": 1.5 },
         "varnish": { "source": "studies/evidence/masonry/coats.md 7: about 30 um a layer in japanned wood, index of old oil 1.52 to 1.57", "thickness": 3e-5, "coats": 4, "shrinkage": 0.4, "leveling": 0.005, "cling": 0.35, "drainage": 0.0015, "hardness": 0.2, "roughness": 0.12, "ior": 1.52 },
@@ -28,7 +13,8 @@
         "urushi": { "source": "studies/evidence/masonry/coats.md 7: 30 um a layer of European japanning, the nearest relative measured. Index 1.53", "thickness": 3e-5, "coats": 2, "shrinkage": 0.15, "leveling": 0.012, "cling": 0.35, "drainage": 0.002, "hardness": 0.3, "roughness": 0.05, "ior": 1.53 },
         "epoxy": { "source": "https://rosap.ntl.bts.gov/view/dot/24981, table 9: 348 um for zinc epoxy, epoxy and urethane. The share of each is an estimate", "thickness": 0.0002, "coats": 1, "shrinkage": 0.25, "leveling": 0.002, "cling": 0.6, "drainage": 0.001, "hardness": 0.3, "roughness": 0.4, "ior": 1.55 },
         "powder": { "source": "Polyester powder melted to one film of 80 um, a usual thickness of its makers. An estimate", "thickness": 8e-5, "coats": 1, "leveling": 0.0012, "cling": 0.5, "hardness": 0.25, "roughness": 0.3, "ior": 1.5 },
-        "impasto": { "source": "Stiff oil laid once, 0.6 mm in the mean. An estimate", "thickness": 0.0006, "coats": 1, "shrinkage": 0.05, "leveling": 0.0003, "cling": 0.6, "hardness": 0.15, "roughness": 0.3, "ior": 1.5 }
+        "impasto": { "source": "Stiff oil laid once, 0.6 mm in the mean. An estimate", "thickness": 0.0006, "coats": 1, "shrinkage": 0.05, "leveling": 0.0003, "cling": 0.6, "hardness": 0.15, "roughness": 0.3, "ior": 1.5 },
+        "gesso": { "source": "studies/evidence/masonry/coats.md 6: 400 to 500 um, 15 to 20 coats", "thickness": 3e-5, "coats": 15, "shrinkage": 0.5, "leveling": 0.006, "cling": 0.6, "porosity": 0.4, "hardness": 0.15, "roughness": 0.6, "ior": 1.5 }
     },
     "material_pigmentation": {
         "lime": { "source": "Slaked lime at half the volume of the dry film, as its pores take the other half", "colorants": [{ "name": "lime", "pigment": "pigment_lime", "share": 0.5 }], "chalking": 0.6 },
@@ -117,55 +103,32 @@
         "iron_red": { "source": "An estimate", "colorants": [{ "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.3 }] },
         "yellow_clay": { "source": "An estimate", "colorants": [{ "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.35 }] }
     },
+    "material_fronts": {
+        "rubbed": { "source": "An estimate, in years", "preference": { "edge": 2.0, "pit": -1.5, "reach": 0.004, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.09, "delay": 60.0, "speed": 0.0006, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5 }, "seed": 18 },
+        "damp": {
+            "source": "studies/evidence/masonry/coats.md 2, over 30 years",
+            "preference": { "pit": 0.3, "moisture": 1.5, "runoff": 1.2, "reach": 0.008, "clustering": 0.9, "cluster": 0.4 },
+            "sites": { "spacing": 0.35, "delay": 34.0, "speed": 0.0038, "speed_spread": 1.3, "raggedness": 0.6, "generations": 5 },
+            "grain": 0.06,
+            "wander": 0.004,
+            "seed": 55
+        },
+        "weathered": { "source": "Speeds are estimates in years", "preference": { "reach": 0.01, "clustering": 1.2, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 30.0, "speed": 0.005, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 53 }
+    },
     "material_detachment": {
-        "rubbed_off": {
-            "source": "Brushing, rain and hands take a wash off its arrises first. Speeds are estimates in years",
-            "fronts": { "preference": { "edge": 2.0, "pit": -1.5, "reach": 0.004, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.09, "delay": 60.0, "speed": 0.0006, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5 }, "seed": 18 },
-            "age": 28.0,
-            "refuge": 1.5,
-            "clinging": 0.4
-        },
-        "damp_flaking": {
-            "source": "studies/evidence/masonry/coats.md 2: 26% bare, patches from 309 mm down to a few mm, islands of 2.3 to 16.3 mm, fitted over 30 years",
-            "fronts": { "preference": { "pit": 0.3, "moisture": 1.5, "runoff": 1.2, "reach": 0.008, "clustering": 0.9, "cluster": 0.4 }, "sites": { "spacing": 0.35, "delay": 34.0, "speed": 0.0038, "speed_spread": 1.3, "raggedness": 0.6, "generations": 5 }, "grain": 0.06, "wander": 0.004, "seed": 55 },
-            "age": 30.0,
-            "breakage": 0.5,
-            "scatter": 0.012,
-            "crazing": 0.06,
-            "key": 0.8,
-            "refuge": -0.3,
-            "clinging": 0.3
-        },
-        "weathering_off": {
-            "source": "Sun and wet lift paint from boards, from its cracks on. Speeds are estimates in years",
-            "fronts": { "preference": { "reach": 0.01, "clustering": 1.2, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 30.0, "speed": 0.005, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 53 },
-            "age": 14.0,
-            "breakage": 0.5,
-            "scatter": 0.02,
-            "crazing": 0.05,
-            "refuge": 1.5
-        },
-        "trafficked": { "source": "Tires wear a line from its high ground. An estimate", "base": "rubbed_off", "fronts": { "preference": { "edge": 0.0, "pit": -2.0, "clustering": 1.2 }, "sites": { "spacing": 0.12, "delay": 5.0, "speed": 0.012, "raggedness": 0.5 }, "seed": 36 }, "age": 1.5, "clinging": 0.6 },
-        "underfilm_rust": {
-            "source": "https://rosap.ntl.bts.gov/view/dot/24981, table 16: rust runs 2.2 mm a year from a cut in the mean of nine coats under salt spray",
-            "base": "weathering_off",
-            "fronts": { "preference": { "clustering": 1.0 }, "sites": { "delay": 18.0, "speed": 0.002, "raggedness": 0.35 }, "seed": 61 },
-            "age": 10.0,
-            "breakage": 0.45,
-            "scatter": 0.006,
-            "crazing": 0.02,
-            "refuge": 0.0
-        }
+        "rubbed_off": { "source": "Brushing, rain and hands. An estimate", "fronts": "rubbed", "age": 28.0, "refuge": 1.5, "clinging": 0.4 },
+        "damp_flaking": { "source": "studies/evidence/masonry/coats.md 2: 26% bare, islands of 2.3 to 16.3 mm", "fronts": "damp", "age": 30.0, "breakage": 0.5, "scatter": 0.012, "crazing": 0.06, "key": 0.8, "refuge": -0.3, "clinging": 0.3 },
+        "weathering_off": { "source": "Sun and wet lift paint from boards. An estimate", "fronts": "weathered", "age": 14.0, "breakage": 0.5, "scatter": 0.02, "crazing": 0.05, "refuge": 1.5 },
+        "trafficked": { "source": "Tires wear the high ground. An estimate", "base": "rubbed_off", "fronts": { "base": "rubbed", "preference": { "edge": 0.0, "pit": -2.0, "clustering": 1.2 }, "sites": { "spacing": 0.12, "delay": 5.0, "speed": 0.012, "raggedness": 0.5 }, "seed": 36 }, "age": 1.5, "clinging": 0.6 },
+        "underfilm_rust": { "source": "https://rosap.ntl.bts.gov/view/dot/24981: 2.2 mm a year from a cut", "base": "weathering_off", "fronts": { "base": "weathered", "sites": { "delay": 18.0, "speed": 0.002 }, "seed": 61 }, "age": 10.0, "breakage": 0.45, "scatter": 0.006, "crazing": 0.02, "refuge": 0.0 }
     },
-    "material_runs": {
-        "drips": { "source": "Width and trail from scans of aerosol paint. https://rosap.ntl.bts.gov/view/dot/24981: urethane mastic sags from 178 um wet. The rest is an estimate", "spacing": 0.03, "hold": 0.000178, "length": 0.045, "width": 0.0045, "rise": 0.0009, "trail": 0.8, "spread": 1.5, "fall": 1.5708 }
-    },
+    "material_runs": { "drips": { "source": "Width and trail from scans. https://rosap.ntl.bts.gov/view/dot/24981: sags from 178 um wet. The rest is an estimate", "spacing": 0.03, "hold": 0.000178, "length": 0.045, "width": 0.0045, "rise": 0.0009, "trail": 0.8, "spread": 1.5, "fall": 1.5708 } },
     "material_wrinkles": { "wrinkle_finish": { "source": "Ridges 0.6 to 2 mm apart, as black instrument cases show. Depth is an estimate", "spacing": 0.0011, "depth": 7e-5 } },
     "material_application": { "orange_peel": { "source": "studies/evidence/masonry/coats.md 4: a finish is judged in bands of 0.1 to 30 mm. Its height is an estimate", "stipple": [0.006, 0.006], "relief": 1.5e-6, "hurst": 0.8, "seed": 16 } },
     "material_flakes": {
         "aluminum": { "source": "studies/evidence/masonry/coats.md 7, Aluminum flake: 5 to 50 um wide", "color": [0.9, 0.91, 0.92], "edge": [0.97, 0.97, 0.98], "opacity": 1.0, "size": 3.5e-5, "cover": 0.55, "tilt": 0.09, "roughness": 0.2, "seed": 21, "shell_ior": 1.46 },
         "coarse_aluminum": { "source": "studies/evidence/masonry/coats.md 7: glitter of 0.2 mm, wider than any car paint grade", "base": "aluminum", "size": 0.0002, "cover": 0.35, "tilt": 0.16, "roughness": 0.12, "seed": 22 },
-        "mica": { "source": "Titania over mica. An estimate", "color": [0.93, 0.92, 0.9], "edge": [1.0, 1.0, 1.0], "opacity": 0.45, "size": 2.5e-5, "cover": 0.5, "tilt": 0.12, "roughness": 0.25, "shell": 0.25, "shell_spread": 0.12, "shell_ior": 2.4, "seed": 23 },
+        "mica": { "source": "An estimate", "color": [0.93, 0.92, 0.9], "edge": [1.0, 1.0, 1.0], "opacity": 0.45, "size": 2.5e-5, "cover": 0.5, "tilt": 0.12, "roughness": 0.25, "shell": 0.25, "shell_spread": 0.12, "shell_ior": 2.4, "seed": 23 },
         "gold_powder": { "source": "studies/evidence/masonry/coats.md 7, Round gold powder for maki-e, grade A15: 10 um. Its cover is an estimate", "color": [1.0, 0.71, 0.29], "edge": [1.0, 0.93, 0.7], "opacity": 1.0, "size": 1e-5, "cover": 0.6, "tilt": 0.25, "roughness": 0.3, "seed": 24 }
     },
     "material_coating": {
@@ -205,13 +168,7 @@
         "emulsion": { "film": "emulsion", "pigments": "sage", "strokes": "roller" },
         "red_oxide": { "source": "Iron oxide in oil, one coat", "film": { "base": "oil", "coats": 1, "roughness": 0.65, "haze": 0.0 }, "pigments": "iron_red", "strokes": "brush" },
         "red_lead": { "source": "Red lead in linseed oil, one coat", "base": "red_oxide", "film": { "roughness": 0.5 }, "pigments": { "colorants": [{ "name": "red_lead", "pigment": "pigment_red_lead", "share": 0.35 }] } },
-        "zinc_primer": {
-            "source": "Zinc dust at the usual 75 um, matte and open. An estimate",
-            "base": "red_oxide",
-            "film": { "thickness": 7.5e-5, "porosity": 0.2, "roughness": 0.8 },
-            "pigments": { "colorants": [{ "name": "zinc_dust", "pigment": { "color": [0.3, 0.31, 0.33], "scattering": 300000.0 }, "share": 0.6 }] },
-            "strokes": "spray"
-        },
+        "zinc_primer": { "source": "Zinc dust, matte. An estimate", "base": "red_oxide", "film": { "thickness": 7.5e-5, "porosity": 0.2, "roughness": 0.8 }, "pigments": { "colorants": [{ "name": "zinc_dust", "pigment": { "color": [0.3, 0.31, 0.33], "scattering": 300000.0 }, "share": 0.6 }] }, "strokes": "spray" },
         "enamel": {
             "source": "Alkyd over primer, 2 coats of 45 um. An estimate",
             "film": { "base": "oil", "thickness": 4.5e-5, "leveling": 0.002, "roughness": 0.42, "haze": 0.0 },
@@ -230,28 +187,10 @@
         "dipped_enamel": { "source": "Drawn from a bath and hung, so it beads along its lower edge. An estimate", "base": "white_enamel", "film": { "drainage": 0.003, "gathering": 0.25 }, "runs": { "base": "drips", "width": 0.0032, "rise": 0.00035 } },
         "lacquer": { "film": "clear_coat", "strokes": "orange_peel" },
         "varnish": { "source": "Resin in oil, amber at 0.1 mm. An estimate", "film": "varnish", "pigments": { "colorants": [{ "name": "resin", "pigment": { "color": [0.5, 0.2, 0.03], "scattering": 1500.0 }, "share": 0.5 }] }, "strokes": "brush" },
-        "checked_varnish": {
-            "source": "studies/evidence/masonry/coats.md 7: old varnish of 0.12 mm in plates of about 2 mm. Their reach is an estimate",
-            "base": "varnish",
-            "film": { "coats": 6, "roughness": 0.2 },
-            "pigments": { "colorants": { "resin": { "pigment": { "color": [0.5, 0.2, 0.03], "scattering": 3000.0 } } } },
-            "cracks": { "base": "crazed_glaze", "depth": 7e-5 }
-        },
-        "japan_black": {
-            "source": "studies/evidence/masonry/coats.md 7: a black layer of 3 um under dark clear varnish of 30 um a layer, 3 to 5 of them",
-            "film": { "base": "varnish", "roughness": 0.06 },
-            "pigments": { "colorants": [{ "name": "asphalt", "pigment": { "color": [0.12, 0.02, 0.004], "scattering": 3000.0 }, "share": 0.5 }] },
-            "strokes": "orange_peel"
-        },
+        "checked_varnish": { "source": "studies/evidence/masonry/coats.md 7. Their reach is an estimate", "base": "varnish", "film": { "coats": 6, "roughness": 0.2 }, "pigments": { "colorants": { "resin": { "pigment": { "scattering": 3000.0 } } } }, "cracks": { "base": "crazed_glaze", "depth": 7e-5 } },
+        "japan_black": { "source": "studies/evidence/masonry/coats.md 7", "film": { "base": "varnish", "roughness": 0.06 }, "pigments": { "colorants": [{ "name": "asphalt", "pigment": { "color": [0.12, 0.02, 0.004], "scattering": 3000.0 }, "share": 0.5 }] }, "strokes": "orange_peel" },
         "red_bole": { "source": "studies/evidence/masonry/coats.md 6: 30 to 40 um in 3 to 5 coats", "film": { "thickness": 9e-6, "coats": 4, "shrinkage": 0.7, "leveling": 0.003, "cling": 0.5, "porosity": 0.25, "hardness": 0.1, "roughness": 0.32, "ior": 1.5 }, "pigments": "iron_red", "strokes": "brush" },
-        "gesso": {
-            "source": "studies/evidence/masonry/coats.md 5 and 6: mostly 400 to 500 um, 15 to 20 coats",
-            "film": { "thickness": 3e-5, "coats": 15, "shrinkage": 0.5, "leveling": 0.006, "cling": 0.6, "porosity": 0.4, "hardness": 0.15, "roughness": 0.6, "ior": 1.5 },
-            "pigments": "gypsum",
-            "strokes": "brush",
-            "crossing": 1.5708,
-            "cracks": { "base": "gesso", "depth": 0.0 }
-        }
+        "gesso": { "source": "studies/evidence/masonry/coats.md 5", "film": "gesso", "pigments": "gypsum", "strokes": "brush", "crossing": 1.5708, "cracks": { "base": "gesso", "depth": 0.0 } }
     },
     "material_paint": {
         "limewash": {
@@ -261,10 +200,7 @@
                 { "name": "top", "base": "limewash", "pigments": "lime", "strokes": { "missed": 0.08 } }
             ]
         },
-        "worn_limewash": {
-            "source": "studies/evidence/masonry/coats.md 1 and 3: two coats, 25 um or less left over an arris, where they hide 62% of the brick. What the brush missed and the years of wear are estimates",
-            "coats": [{ "name": "wash", "base": "limewash", "film": { "cling": 0.15 }, "strokes": { "missed": 0.15, "dry": 0.6 }, "loss": "rubbed_off" }]
-        },
+        "worn_limewash": { "source": "studies/evidence/masonry/coats.md 1, 3: 25 um over an arris. Misses and years are estimates", "coats": [{ "name": "wash", "base": "limewash", "film": { "cling": 0.15 }, "strokes": { "missed": 0.15, "dry": 0.6 }, "loss": "rubbed_off" }] },
         "ultramarine_limewash": { "base": "limewash", "coats": { "top": { "pigments": "ultramarine_lime" } } },
         "flaking_limewash": {
             "source": "studies/evidence/masonry/coats.md 2: a skin of 0.07 mm at its edges, islands of 2 to 16 mm. Reference study: an ochre coat shows in a band of 5 to 15 mm around most losses",
@@ -291,30 +227,11 @@
         "ultramarine_oil": { "base": "brushed", "coats": { "color": { "pigments": "ultramarine_oil" } } },
         "viridian_oil": { "base": "brushed", "coats": { "color": { "pigments": "viridian" } } },
         "turquoise_oil": { "base": "brushed", "coats": { "color": { "pigments": "turquoise" } } },
-        "impasto": {
-            "base": "brushed",
-            "coats": {
-                "color": {
-                    "film": "impasto",
-                    "pigments": {
-                        "source": "An estimate",
-                        "colorants": [
-                            { "name": "lead_white", "pigment": "pigment_lead_white", "share": 0.15 },
-                            { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.2 }
-                        ],
-                        "hunger": 0.0
-                    },
-                    "strokes": "impasto"
-                }
-            }
-        },
+        "impasto": { "base": "brushed", "coats": { "color": { "film": "impasto", "pigments": { "base": "white_lead", "colorants": { "lead_white": { "share": 0.15 }, "yellow_ochre": { "share": 0.2 } }, "chalking": 0.0 }, "strokes": "impasto" } } },
         "rolled": { "coats": [{ "name": "color", "base": "emulsion" }] },
         "masonry": { "source": "Two coats by a long nap over render or brick", "base": "rolled", "coats": { "color": { "film": "masonry", "pigments": { "base": "cream", "chalking": 0.15 }, "strokes": "masonry_roller" } } },
         "sprayed": { "base": "rolled", "coats": { "color": { "film": { "thickness": 5.5e-5, "cling": 0.4, "roughness": 0.15, "haze": 0.93, "haze_spread": 0.53 }, "pigments": "gray", "strokes": "spray" } } },
-        "road": {
-            "source": "Cold paint of 0.4 mm, sprayed in one pass. An estimate",
-            "coats": [{ "name": "line", "film": { "thickness": 0.0004, "coats": 1, "shrinkage": 0.45, "leveling": 0.003, "cling": 0.3, "hardness": 0.25, "roughness": 0.6, "ior": 1.5 }, "pigments": "white", "strokes": "spray", "loss": "trafficked" }]
-        },
+        "road": { "source": "Cold paint of 0.4 mm, sprayed once. An estimate", "coats": [{ "name": "line", "film": { "thickness": 0.0004, "coats": 1, "shrinkage": 0.45, "leveling": 0.003, "cling": 0.3, "hardness": 0.25, "roughness": 0.6, "ior": 1.5 }, "pigments": "white", "strokes": "spray", "loss": "trafficked" }] },
         "bridge_steel": {
             "source": "https://rosap.ntl.bts.gov/view/dot/24981: zinc-rich epoxy, epoxy and urethane, 348 um in all, no creep of rust from a cut in 18 months outdoors",
             "coats": [

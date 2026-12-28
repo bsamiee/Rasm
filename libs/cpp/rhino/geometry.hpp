@@ -19,7 +19,6 @@
 #include "boundary.hpp"
 #include "buffers.h"
 #include "data/outcomes/traversal.hpp"
-#include "enumerations.hpp"
 #include "errors.hpp"
 #include "geometry.h"
 
@@ -29,6 +28,7 @@ namespace rhino::values {
 
 static_assert(Same_layout<rhino_point, ON_3dPoint> && offsetof(rhino_point, y) == offsetof(ON_3dPoint, y) && offsetof(rhino_point, z) == offsetof(ON_3dPoint, z));
 static_assert(Same_layout<rhino_vector, ON_3dVector> && offsetof(rhino_vector, y) == offsetof(ON_3dVector, y) && offsetof(rhino_vector, z) == offsetof(ON_3dVector, z));
+static_assert(Same_layout<rhino_point2d, ON_2dPoint> && offsetof(rhino_point2d, y) == offsetof(ON_2dPoint, y));
 static_assert(Same_layout<rhino_vector2d, ON_2dVector> && offsetof(rhino_vector2d, y) == offsetof(ON_2dVector, y));
 static_assert(Same_layout<rhino_interval, ON_Interval> && offsetof(rhino_interval, t1) == offsetof(ON_Interval, m_t) + sizeof(double));
 static_assert(Same_layout<rhino_bounding_box, ON_BoundingBox> && offsetof(rhino_bounding_box, max) == offsetof(ON_BoundingBox, m_max));
@@ -41,7 +41,6 @@ static_assert(Same_layout<rhino_arc, ON_Arc> && offsetof(rhino_arc, angle_radian
 static_assert(Same_layout<rhino_sphere, ON_Sphere> && offsetof(rhino_sphere, radius) == offsetof(ON_Sphere, radius));
 static_assert(Same_layout<rhino_cylinder, ON_Cylinder> && offsetof(rhino_cylinder, height1) == offsetof(ON_Cylinder, height)
               && offsetof(rhino_cylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
-static_assert(std::same_as<decltype(rhino_mesh_parameters::subd_location), std::underlying_type_t<ON_SubDComponentLocation>>);
 
 class Cancellation {
 public:
@@ -178,48 +177,11 @@ inline auto cylinder_of(const rhino_cylinder& cylinder) -> std::expected<ON_Cyli
     });
 }
 
-inline auto mesh_parameters_of(std::optional<const rhino_mesh_parameters&> parameters) -> std::expected<ON_MeshParameters, Rhino_error> {
-    const auto build = [](const rhino_mesh_parameters& stated) static {
-        return enumerator_of(static_cast<ON_SubDComponentLocation>(stated.subd_location)).transform([&stated](ON_SubDComponentLocation location) {
-            ON_SubDDisplayParameters subd =
-                stated.subd_absolute ? ON_SubDDisplayParameters::CreateFromAbsoluteDisplayDensity(stated.subd_density) : ON_SubDDisplayParameters::CreateFromDisplayDensity(stated.subd_density);
-            subd.SetMeshLocation(location);
-            ON_MeshParameters built;
-            built.SetTolerance(stated.tolerance);
-            built.SetRelativeTolerance(stated.relative_tolerance);
-            built.SetMinimumTolerance(stated.minimum_tolerance);
-            built.SetMinimumEdgeLength(stated.minimum_edge_length);
-            built.SetMaximumEdgeLength(stated.maximum_edge_length);
-            built.SetGridAspectRatio(stated.grid_aspect_ratio);
-            built.SetGridAngleRadians(stated.grid_angle_radians);
-            built.SetGridAmplification(stated.grid_amplification);
-            built.SetRefineAngleRadians(stated.refine_angle_radians);
-            built.SetGridMinCount(stated.grid_min_count);
-            built.SetGridMaxCount(stated.grid_max_count);
-            built.SetTextureRange(stated.texture_range);
-            built.SetJaggedSeams(stated.jagged_seams);
-            built.SetRefine(stated.refine);
-            built.SetSimplePlanes(stated.simple_planes);
-            built.SetComputeCurvature(stated.compute_curvature);
-            built.SetClosedObjectPostProcess(stated.closed_object_post_process);
-            built.SetDoublePrecision(stated.double_precision);
-            built.SetSubDDisplayParameters(subd);
-            return built;
-        });
-    };
-    return parameters ? build(*parameters) : std::expected<ON_MeshParameters, Rhino_error>{ON_MeshParameters::DefaultMesh};
-}
-
 // --- [OBJECTS]
 
 template <std::derived_from<ON_Object> Derived>
 auto as(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
     return present(Derived::Cast(&object), Rhino_error::mismatched);
-}
-
-template <std::derived_from<ON_Object> Derived>
-auto as(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
-    return present(static_cast<const ON_Object*>(lent), Rhino_error::invalid).and_then([](const ON_Object& object) { return as<Derived>(object); });
 }
 
 template <std::derived_from<ON_Object> Derived>

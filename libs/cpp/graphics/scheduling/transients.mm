@@ -117,6 +117,17 @@ auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::e
     });
 }
 
+auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable { return [resource conformsToProtocol:@protocol(MTLTexture)] ? static_cast<id<MTLTexture>>(resource) : nil; }
+
+auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable { return [resource conformsToProtocol:@protocol(MTLBuffer)] ? static_cast<id<MTLBuffer>>(resource) : nil; }
+
+auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable {
+    return [whole newTextureViewWithPixelFormat:whole.pixelFormat
+                                    textureType:(plane != 0U ? MTLTextureType2D : whole.textureType)
+                                         levels:(level != 0U ? NSMakeRange(level - 1U, 1U) : NSMakeRange(0U, whole.mipmapLevelCount))
+                                         slices:(plane != 0U ? NSMakeRange(plane - 1U, 1U) : NSMakeRange(0U, whole.arrayLength))];
+}
+
 auto Transients::open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure> {
     const auto device = memory.device;
     auto blocks = requests | std::views::transform([device](const Transient& request) { return describe_heap_block(device, request); }) | std::ranges::to<std::vector>();
@@ -130,7 +141,7 @@ auto Transients::open(const Memory& memory, std::span<const Transient> requests)
     descriptor.resourceOptions = transient_options;
     descriptor.size = length;
     return allocate_within_budget<id<MTLHeap>>(memory, length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
-        Transients made{.heap = heap, .resources = {}};
+        Transients made{.heap = heap, .bytes = length};
         return data::outcomes::each(blocks, [&](const Heap_block& block) {
             return required<id<MTLResource>>(block.place(heap, block.offset), nil, "a heap holds no more resources", Cause::out_of_memory).transform([&](id<MTLResource> placed) {
                 made.resources.push_back(placed);

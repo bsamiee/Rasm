@@ -50,6 +50,7 @@ typedef struct SUBJECT(color) Paper_stock {
     float spread PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Mean distance light travels sideways inside the sheet") USUAL(3.0e-5F, 1.5e-4F);
     float grain PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the machine laid the fibers in, which rips and waves follow");
     paper_tooth tooth MEANING("Height of the bare face, laid along the grain. A picture handed over without a repeat is that height in meters over the whole sheet");
+    float fiber PARAMETER(parameter_unit_meter, 1.0e-6F, 0.01F, "Length by which fibers stand out of a torn edge or a worn fold") USUAL(5.0e-5F, 3.0e-4F);
     float formation PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of the weight from the clumping of fibers, seen against light");
     float formation_size PARAMETER(parameter_unit_meter, 1.0e-4F, 0.1F, "Size of one clump");
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Roughness of the bare sheet");
@@ -122,6 +123,8 @@ typedef struct SUBJECT(age) Paper_age {
     float yellowing PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning of the whole sheet by its own acid");
     float edge PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning added at the edges, where air and light reach first");
     float edge_reach PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Distance over which that fades");
+    float crease PARAMETER(parameter_unit_one, 0.0F, 40.0F, "Browning gathered in the broken face of folds, 0 for fresh ones, which are paler than the sheet") USUAL(0.0F, 10.0F);
+    float grime PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Dirt gathered there, as its absorption over the scattering of the sheet") USUAL(0.0F, 0.3F);
 } Paper_age;
 
 typedef struct SUBJECT(form) Paper_punches {
@@ -174,10 +177,10 @@ typedef struct SUBJECT(relief) Imaging_sheet_light {
 
 typedef enum Sheet_scatter_constant { sheet_scatter_constant_down MEANING("1 to average down the sheet, 0 across it") } Sheet_scatter_constant;
 
-static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 264U && alignof(Paper_stock) == 4U);
+static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 268U && alignof(Paper_stock) == 4U);
 static_assert(sizeof(Paper_curl) == 28U && sizeof(Paper_waves) == 20U && sizeof(Paper_plate_mark) == 36U && sizeof(Paper_rubbing) == 16U);
-static_assert(sizeof(Paper_burn) == 68U && sizeof(Paper_age) == 24U && sizeof(Paper_punches) == 16U);
-static_assert(sizeof(Paper_sheet) == 304U && alignof(Paper_sheet) == 4U && sizeof(Imaging_sheet_light) == 36U);
+static_assert(sizeof(Paper_burn) == 68U && sizeof(Paper_age) == 32U && sizeof(Paper_punches) == 16U);
+static_assert(sizeof(Paper_sheet) == 312U && alignof(Paper_sheet) == 4U && sizeof(Imaging_sheet_light) == 36U);
 
 #ifdef __METAL_VERSION__
 
@@ -286,9 +289,10 @@ static inline auto sheet_body(const Stock& stock) -> Paper_body {
     return {stack.mapped([](const float4 seen) { return kubelka_munk_ratio(metal::clamp(seen, 0.0F, 1.0F)); }) * scattering, scattering};
 }
 
-static inline auto tooth_of(const Paper_stock stock, const metal::texture2d<float> heights, const float2 point, const float texel, const uint field) -> Paper_relief {
+static inline auto tooth_of(const Paper_stock stock, const metal::texture2d<float> heights, const float2 point, const float texel, const metal_seed_parameters draw) -> Paper_relief {
     const metal::float2x2 along = rotation(-stock.grain);
-    const Paper_relief laid = stock.tooth(along * point, along * texel, heights, field);
+    const auto own = with<&paper_tooth::seed>(stock.tooth, stock.tooth.seed + as_type<uint>(draw.seed) + draw.draw + draw.stream);
+    const Paper_relief laid = own(along * point, along * texel, heights);
     return {laid.seen.pulled_back(along), laid.whole.pulled_back(along)};
 }
 
@@ -381,10 +385,9 @@ static inline auto carried_away(const Paper_rows rows, const float2 point, const
 
 template <typename Paths>
 [[gnu::always_inline]] static inline auto sheet_cut(
-    const Paper_rows rows, const Paths paths, const float2 grain, const float2 point, const float fibers, const float strands, const float tooth_size, const float texel, const uint field)
-    -> Sheet_cut {
+    const Paper_rows rows, const Paths paths, const float2 grain, const float2 point, const float fibers, const float strands, const float fiber, const float texel, const uint field) -> Sheet_cut {
     const device Paper_sheet& sheet = *rows.sheet;
-    const float fray = tooth_size * (fibers + strands);
+    const float fray = fiber * (fibers + strands);
     const float4 sides = edge_depths(float2(sheet.size), point);
 
     const float4 torn(sheet.tear.sides);
@@ -502,11 +505,11 @@ template <typename Paths>
 [[gnu::always_inline]] static inline auto sheet_form(const Paper_rows rows, const Paths paths, const thread Paper_stock& stock, const float2 pixel, const float texel) -> Sheet_form {
     const device Paper_sheet& sheet = *rows.sheet;
     const uint field = seeded(sheet.seed);
-    const float tooth_size = float2(stock.tooth.size).y;
+    const float fiber = stock.fiber;
     const float2 grain = bearing(stock.grain);
-    const auto fibers_at = [&](const float2 point) { return gradient_noise(branch(field, 0U))(point / tooth_size, texel / tooth_size).value; };
-    const auto strands_at = [&](const float2 point) { return roughened(point, 12.0F * tooth_size, texel, branch(field, 1U)); };
-    const auto cut_at = [&](const float2 point) { return sheet_cut(rows, paths, grain, point, fibers_at(point), strands_at(point), tooth_size, texel, branch(field, 2U)); };
+    const auto fibers_at = [&](const float2 point) { return gradient_noise(branch(field, 0U))(point / fiber, texel / fiber).value; };
+    const auto strands_at = [&](const float2 point) { return roughened(point, 12.0F * fiber, texel, branch(field, 1U)); };
+    const auto cut_at = [&](const float2 point) { return sheet_cut(rows, paths, grain, point, fibers_at(point), strands_at(point), fiber, texel, branch(field, 2U)); };
 
     const Curled_place place = curled(rows, pixel, [&](const float2 point) { return cut_at(point).inside > 0.0F; });
     const float2 point = place.point;
@@ -517,13 +520,13 @@ template <typename Paths>
 
     const Sheet_stiffness stiffness{caliper(stock), stock.relaxation, stock.softness, stock.crossing};
     const Creased_sheet folded = fold(Steps<paper_limit_folds>(sheet.fold_count),
-        Creased_sheet::laid(Dual<2>(point.x, float2(1.0F, 0.0F)), Dual<2>(point.y, float2(0.0F, 1.0F))),
+        Creased_sheet::laid(Dual_vector<2, 2>::variables(point)),
         [&](const uint index, const thread Creased_sheet& held) __attribute__((always_inline)) { return creased(held, rows.folds()[index], stiffness); });
     const Creased_sheet crushed_sheet = crushed(folded, sheet.crushing, stiffness);
     const float crossed = metal::saturate(crushed_sheet.crossing);
     const float broken = 1.0F - metal::powr(1.0F - metal::saturate(crushed_sheet.strain), 1.0F + 3.5F * crossed);
-    const float worn = broken > 0.0F ? share_below(broken, -torn_strands * M_SQRT1_2_F, texel / tooth_size) : 0.0F;
-    const float hole = crossed > 0.0F ? (0.85F - crossed * crushed_sheet.strain) * stock.crossing + tooth_size * torn_strands : INFINITY;
+    const float worn = broken > 0.0F ? share_below(broken, -torn_strands * M_SQRT1_2_F, texel / fiber) : 0.0F;
+    const float hole = crossed > 0.0F ? (0.85F - crossed * crushed_sheet.strain) * stock.crossing + fiber * torn_strands : INFINITY;
 
     const float4 plate = plate_marked(sheet.plate_mark, point);
     const float4 rubbing = rubbed(sheet.rubbing, point, texel, branch(field, 3U));
@@ -539,8 +542,8 @@ template <typename Paths>
         const float fallen = burn.charring * metal::exp(-behind / burn.char_reach * (1.0F + 0.3F * strands));
         const auto toothed = [&] {
             const float2 along(metal::dot(point, grain), wedge(grain, point));
-            const float line = burn.plateau_reach + burn.tooth * gradient_noise(along / float2(metal::max(burn.tooth, tooth_size), 2.0F * tooth_size), branch(field, 6U));
-            return burn.plateau * (shape_coverage(behind - line, metal::max(texel, tooth_size)) + 1.2F * tide_mark(behind - line, tooth_size));
+            const float line = burn.plateau_reach + burn.tooth * gradient_noise(along / float2(metal::max(burn.tooth, fiber), 2.0F * fiber), branch(field, 6U));
+            return burn.plateau * (shape_coverage(behind - line, metal::max(texel, fiber)) + 1.2F * tide_mark(behind - line, fiber));
         };
         return float2(fallen, burn.tar * metal::exp(-behind / burn.tar_reach) + (burn.plateau > 0.0F ? toothed() : 0.0F));
     };
@@ -570,9 +573,9 @@ template <typename Paths>
         point + crushed_sheet.drawn - pixel,
         metal::max(worn, cut.bare),
         cut.left * metal::mix(1.0F, 0.6F, worn),
-        sheet.age.yellowing + (sheet.age.edge > 0.0F ? edged() : 0.0F) + marks.browning,
+        sheet.age.yellowing + (sheet.age.edge > 0.0F ? edged() : 0.0F) + sheet.age.crease * crushed_sheet.strain + marks.browning,
         fire.y,
-        fire.x + marks.charred,
+        fire.x + sheet.age.grime * crushed_sheet.strain + marks.charred,
         marks.water,
         place.face < 0.0F ? -1.0F : 1.0F
     };

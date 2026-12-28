@@ -45,7 +45,7 @@ static inline auto pixel_moved(const metal::texture2d<float, metal::access::writ
     constant motion_field& path [[buffer(0)]],
     constant imaging_sort_frame& frame [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const float2 extent(uint2(frame.width, frame.height));
+    const float2 extent = float2(uint2(frame.width, frame.height));
     const float2 cell = extent / float2(texture_extent(headings));
     const auto field = shading::Motion_reader::over(motion, path, extent);
     const float2 seen = 0.25F * fold(Steps<4U>(), float2(0.0F), [&](const uint tap, const float2 held) {

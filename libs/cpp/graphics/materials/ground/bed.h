@@ -24,7 +24,6 @@ typedef struct SUBJECT(pattern) material_stones {
     material_exposure exposure MEANING("Depth of open gaps down to what holds or bears the stones, and which fell out of it");
     material_roughness face MEANING("Relief of a stone's own broken or worn face");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a stone's face, low where tires or water polished it") USUAL(0.35F, 0.9F);
-    float dusting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a stone's face the matter around it clings to, which a wheel or a foot clears") USUAL(0.0F, 0.6F);
     float dip PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Lean of flat stones against the water that laid them, each resting on the next one downstream") USUAL(0.0F, 0.67F);
     float current PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way that water ran");
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Median thickness of the bitumen or resin over a stone, which weather and wheels take from its highest faces first, 0 for loose stones")
@@ -53,7 +52,6 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
     const thread Surface_state& held = bed.state;
     const auto laid = [&] {
         const float worn = metal::max(held.surroundings.worn.value, 0.0F);
-        const float bare = 1.0F - dusting * (1.0F - bed.compaction.value);
         const auto finished = [&](const Particle_mineral& mineral, const Aggregate_sample& found) {
             const metal_surface_properties fresh = mineral.surface;
             const float spread = metal::length(float2(fresh.roughness * fresh.roughness, roughness * roughness));
@@ -62,7 +60,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
             const float2 draw = unit_draws(found.element, aggregate.packing.seed, 8U).xy;
             const float coat = metal::max(film * (distinct ? lognormal(adhesion, normal_quantile(draw.x)) : 1.0F) - worn, 0.0F) * float(!distinct || draw.y >= stripping);
             const float shown = 1.0F + expm1(-coat / translucent) * (distinct ? 1.0F : 1.0F - stripping);
-            return Particle_finish{phase_mixed(dry, held.surface, 1.0F - bare * shown), found.textured(face) + coat, film > 0.0F ? shown : 0.0F};
+            return Particle_finish{phase_mixed(dry, held.surface, 1.0F - shown), found.textured(face) + coat, film > 0.0F ? shown : 0.0F};
         };
         const metal::float3x3 leaning = dip > 0.0F ? turned(metal::cross(held.stock.normal(), float3(bearing(current), 0.0F)), dip) : metal::float3x3(1.0F);
         return aggregate(with<&Particle_bed::state>(bed, held.with<&Surface_state::stock>(leaning * held.stock)), {exposure, depth, hold}, finished);

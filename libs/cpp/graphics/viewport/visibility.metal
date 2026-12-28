@@ -59,6 +59,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const float2 toward = metal::select(float2(-INFINITY), float2(INFINITY), direction >= 0.0F);
     const auto march = [&](const uint, const March held) {
         const float4 clip = clip_start + held.distance * clip_travel;
+        const float ahead = start_depth + held.distance * depth_travel;
         const float2 projected = shading::on_screen(clip, size).xy;
         const float2 pixel = metal::select(projected, metal::nextafter(projected, toward), direction != 0.0F);
         const auto advanced = [&] {
@@ -69,9 +70,8 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
             const float2 wall = shading::clip_to_ndc(float2(metal::select(bounds.xy, bounds.zw, direction > 0.0F)), float2(size));
             const float2 delta = safe_div(wall * clip.w - clip.xy, clip_travel.xy - wall * clip_travel.w, float2(INFINITY));
             const float2 forward = metal::select(float2(INFINITY), delta, direction != 0.0F && delta >= 0.0F);
-            const float near_exit = clip_travel.z < 0.0F ? -clip.z / clip_travel.z : INFINITY;
-            const float far_exit = clip_travel.z > clip_travel.w ? (clip.w - clip.z) / (clip_travel.z - clip_travel.w) : INFINITY;
-            const float exit = metal::min(farthest, held.distance + metal::min(metal::min(forward.x, forward.y), metal::min(near_exit, far_exit)));
+            const float past_eye = depth_travel < 0.0F ? -ahead / depth_travel : INFINITY;
+            const float exit = metal::min(farthest, held.distance + metal::min3(forward.x, forward.y, past_eye));
             const float2 path = metal::fma(float2(depth_travel), float2(held.distance, exit), float2(start_depth));
             const bool behind = metal::max(path.x, path.y) >= nearest;
             const bool hit = behind && held.mip == 0U && metal::any(cell != source) && metal::min(path.x, path.y) <= nearest + thickness;
@@ -80,7 +80,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
                    : behind && held.mip > 0U ? March{held.distance, held.mip - 1U, false}
                                              : March{metal::nextafter(exit, INFINITY), metal::min(held.mip + 1U, coarsest), false};
         };
-        const bool visible = clip.w > 0.0F && clip.z >= 0.0F && clip.z <= clip.w && shading::inside_extent(pixel, size);
+        const bool visible = ahead > 0.0F && shading::inside_extent(pixel, size);
         return visible ? advanced() : March{INFINITY, 0U, false};
     };
     const March last = fold(Steps<metal_shadow_most_steps>(2.0F * steps), March{0.0F, 0U, false}, march, [&](const March held) { return !held.hit && held.distance < farthest; });
@@ -124,16 +124,13 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
 }
 
 [[kernel]] void viewport_occlusion_filtered(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> occlusion [[texture(5)]],
     const metal::texture2d<float, metal::access::read> source [[texture(6)]],
     const constant viewport_occlusion& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(settings.camera);
-    const viewport::Surfaces surfaces{positions, normals, identities, depths, settings.camera.depth};
+    const viewport::Surfaces surfaces = given.surfaces(settings.camera);
     const auto place = surfaces.placed(view);
     const auto read = [&](const uint2 at) {
         const float4 stored = occlusion.read(at);
@@ -146,15 +143,12 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
 // --- [SHADOW]
 
 [[kernel]] void viewport_shadowed(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> source [[texture(5)]],
     const constant viewport_shadow& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(settings.camera);
-    const viewport::Surfaces surfaces{positions, normals, identities, depths, settings.camera.depth};
+    const viewport::Surfaces surfaces = given.surfaces(settings.camera);
     const viewport::Surface surface = surfaces.at(pixel, view);
     const auto cast = [&] {
         const float3 normal = surface.normal;
@@ -180,23 +174,16 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
 
 // --- [REFLECTION]
 
-[[kernel]] void viewport_distances(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
-    const constant shading_camera_view& camera [[buffer(0)]]) {
+[[kernel]] void viewport_distances(
+    const metal::texture2d<float, metal::access::write> output [[texture(0)]], const viewport::Surface_textures given, const constant shading_camera_view& camera [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(camera);
-    const viewport::Surfaces surfaces{positions, normals, identities, depths, camera.depth};
+    const viewport::Surfaces surfaces = given.surfaces(camera);
     output.write(float4(view.distance(surfaces.placed(view)(int2(pixel)))), pixel);
 }
 
 [[kernel]] void viewport_reflected(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> depth_pyramid [[texture(5)]],
     const metal::texture2d<float, metal::access::sample> color_pyramid [[texture(6)]],
     const constant viewport_reflection& settings [[buffer(0)]]) {
@@ -204,7 +191,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(settings.camera);
     const viewport_plane plane = settings.plane;
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, settings.camera.depth}.at(pixel, view);
+    const viewport::Surface surface = given.surfaces(settings.camera).at(pixel, view);
     const float3 orientation = plane.normal();
     const bool mirrors = surface.coverage > 0.0F && metal::abs(metal::dot(surface.position - float3(plane.origin), orientation)) < settings.tolerance
                          && metal::abs(metal::dot(surface.normal, orientation)) >= settings.alignment;
@@ -243,8 +230,8 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const metal::raytracing::instance_acceleration_structure scene [[buffer(1)]],
     constant viewport_sun* const suns [[buffer(2)]]) {
     const uint2 pixel = grid_position();
-    const viewport::View view = viewport::View::from(settings.camera);
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, settings.camera.depth}.at(pixel, view);
+    const shading_camera_view camera = settings.camera;
+    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, camera.depth}.at(pixel, camera);
     const float3 origin = shading::lifted(surface.position, surface.normal, settings.lift);
     const auto visible = [&](const float3 direction) {
         constexpr auto triangles = metal::raytracing::geometry_type::triangle;
@@ -254,7 +241,9 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
         query.accept_any_intersection(true);
         return float(query.intersect(metal::raytracing::ray(origin, direction, 0.0F, settings.reach), scene, settings.mask & UCHAR_MAX).type == metal::raytracing::intersection_type::none);
     };
-    const float2 sum = viewport::exposed(settings, suns, surface, pixel, before, visible);
+    const bool built = surface.identity.cut == 0U;
+    const float2 sum = built ? viewport::exposed(settings, suns, surface, pixel, before, visible) : float2(0.0F);
+    const float4 texel = viewport::exposure_texel(settings, sum, surface.coverage);
     total.write(float4(sum, 0.0F, 1.0F), pixel);
-    output.write(viewport::exposure_texel(settings, sum, surface.coverage), pixel);
+    output.write(float4(present(texel.x, built), texel.yzw), pixel);
 }

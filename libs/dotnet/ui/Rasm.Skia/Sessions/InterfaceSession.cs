@@ -37,7 +37,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal Presentation Presented { get; init; } = Presentation.Empty;
         private uint Told { get; init; }
 
-        internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden) {
+        internal SessionView View => new(Mount.Stage.Untoned, State.Layout.Panel, State.Layout.Tool, State.Hidden) {
             Spot = State.Spot,
             Hover = from key in State.Hovered
                     from path in Mount.Pointers.Hover.Head
@@ -87,6 +87,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private HashSet<ResourceCache<OutlineKey, Outline>> _outlines;
     private Presentation _shown = Presentation.Empty;
     private Option<NodaTime.Duration> _deadline;
+    private Option<Store<TState>> _store;
     private Held _applied;
     private bool _turning;
     private bool _closed;
@@ -132,11 +133,19 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     // --- [LIFECYCLE]
 
+    internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, StateSource<TState> state, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
+        => host.Invoke(host.Appearance).Bind(appearance => Store.Open(state, appearance.Format)).Transferring(
+            store => Opened(host, store, layout, declared, clock).Bind(session => IO.lift(() => {
+                session._store = store;
+                return session;
+            })),
+            static store => IO.lift(store.Dispose));
+
     internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
         => host.Invoke((from stage in host.Stage
                         from appearance in host.Appearance
                         from snapshot in store.Now
-                        from theme in IO.lift(() => declared.Theme(Theme.Of(appearance)).Solved(appearance))
+                        from theme in IO.lift(() => appearance.Solved(declared.Theme))
                         from kept in layout.Read
                         select new InterfaceSession<TState>(host, store.Now, layout, declared, clock, new Held(
                             Mount.Over(stage, theme, appearance.Fonts), new SessionState(kept.Head.IfNone(() => declared.InitialLayout)), snapshot, 0L)))
@@ -176,7 +185,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             .Iter(static effect => ignore(effect.RunSafe()));
         toSeq(_outlines).Iter(static cache => cache.Dispose());
         _pictures.Close(held.Pictures);
-        return ignore(_changes.Complete().RunSafe());
+        _ = _changes.Complete().RunSafe();
+        return _store.Iter(static store => store.Dispose());
     }
 
     // --- [STEPS]
@@ -208,7 +218,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     public IO<ViewRenderer> Renderer(Option<Key> region = default)
         => from appearance in _host.Appearance
            from held in IO.lift(() => Volatile.Read(ref _applied))
-           from theme in IO.lift(() => (_declared.Theme(Theme.Of(appearance)) with { Motion = MotionLevel.None }).Solved(appearance))
+           from theme in IO.lift(() => appearance.Solved(theme => _declared.Theme(theme) with { Motion = MotionLevel.None }))
            select new ViewRenderer(held.Mount.Measured(held.Mount.Stage, theme, Now).Next, region);
 
     public IO<Option<SKSize>> Preferred(Key pane, SKSize offered) => IO.lift(() => Volatile.Read(ref _applied).Mount.Preferred(pane, offered));
@@ -256,7 +266,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                     : Unheld(settled.Next with { Pending = None }, static _ => true)
                 select (released.Next, settled.Dispatch.Combine(released.Dispatch))).Map(static _ => false),
             HostSignal.Appeared appeared => Stepped(held =>
-                _declared.Theme(Theme.Of(appeared.Appearance)).Solved(appeared.Appearance)
+                appeared.Appearance.Solved(_declared.Theme)
                     .Bind(theme => Settled(held, held.Mount.Measured(held.Mount.Stage, theme, Now)))).Map(static _ => false),
             HostSignal.Pointed pointed => Show(state => state with { Spot = pointed.Spot }).Map(static _ => false),
             HostSignal.Ticked ticked => Stepped(held => ticked.Target - _origin is var at && at < held.Mount.Laid.LastTick ? Unchanged(held)

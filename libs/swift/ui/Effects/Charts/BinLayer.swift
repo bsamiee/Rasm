@@ -6,43 +6,65 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct BinLayer: ChartLayer {
+@MemberwiseInit(.public) public struct ChartCells: Equatable, Sendable {
     public enum Measure: Equatable, Sendable {
         case count
         case value(ChartColumn, chart_statistic)
         case categories(ChartColumn, colors: [SIMD4<Float>])
     }
 
-    public var across: ChartColumn
-    public var up: ChartColumn
-    public var measure: Measure = .count
-    public var colors: ColorScale
     public var size: Double = 12
-    public var cell: chart_cell = .rectangular
-    public var crowding: chart_crowding = chart_crowding()
+    public var shape: chart_cell = .rectangular
+    public var measure: Measure = .count
     public var edge: chart_edge = chart_edge()
     public var sizing: Float = 0
 }
 
+@MemberwiseInit(.public) public struct BinLayer: ChartLayer {
+    public var across: ChartColumn
+    public var up: ChartColumn
+    public var colors: ColorScale
+    public var cells: ChartCells = ChartCells()
+}
+
 extension chart_crowding: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
 
-struct ChartBins {
-    let passes: [Pass]
-    let bins: Pass.Argument
-    let binning: chart_binning
+extension chart_edge: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+
+struct BinnedRows {
+    let lattice: chart_lattice
+    let bins: any MTLBuffer
+    let picture: any MTLTexture
+    let tints: (any MTLTexture)?
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension BinLayer {
-    private func lattice(over geometry: chart_frame) -> chart_lattice { chart_lattice(over: geometry, size: Float(max(size, 1)), cell: cell) }
+    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+        switch page.isNumbered {
+        case true: return []
+        case false:
+            let binned = try cells.binned(across: across, up: up, over: cells.lattice(on: page.geometry), measuredIn: page.frame, graph: &graph)
+            return try binned.map { binned throws(RenderingError) in try page.colored(binned, as: cells, on: colors, graph: &graph) } ?? []
+        }
+    }
 
-    public func row(at values: SIMD2<Double>, on page: ChartPage) -> Int? { lattice(over: page.geometry).row(at: SIMD2(values.x - page.frame.across.origin, values.y - page.frame.up.origin)) }
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? { try await cells.hit(by: pointer, across: across, up: up) }
+}
 
-    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { page.isPicked ? [] : try drawn(on: page, graph: &graph) }
+extension ChartPage {
+    func colored(_ binned: BinnedRows, as cells: ChartCells, on colors: ColorScale, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+        try scaled(binned.picture, over: binned.lattice, colors: colors, tinted: binned.tints, edge: cells.edge, sizing: cells.sizing, in: .x, covering: .y, graph: &graph)
+    }
+}
 
-    private func drawn(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
-        let lattice = lattice(over: page.geometry)
+extension ChartCells {
+    func lattice(on geometry: chart_frame) -> chart_lattice { chart_lattice(over: geometry, size: Float(max(size, 1)), cell: shape) }
+
+    func binned(
+        across: ChartColumn, up: ChartColumn, over lattice: chart_lattice, giving crowding: chart_crowding = chart_crowding(), measuredIn frame: ChartFrame, graph: inout PassGraph
+    ) throws(RenderingError) -> BinnedRows? {
         let (value, statistic): (ChartColumn, chart_statistic) =
             switch measure {
             case .count, .categories: (.number(1), .count)
@@ -53,52 +75,68 @@ extension BinLayer {
             case .count, .value: (.number(0), [])
             case .categories(let column, let colors): (column, colors)
             }
-        let binned = try page.bins(across: across, up: up, value: value, category: category, categories: inks.count, statistic: statistic, over: lattice)
-        let grid = Pass.Grid.threads(MTLSize(width: Int(lattice.columns), height: Int(lattice.rows), depth: 1))
-        let numbers = try graph.plane(.rgba32Float, width: Int(lattice.columns), height: Int(lattice.rows), label: "Chart.Cells")
-        let tints = try inks.isEmpty ? nil : graph.plane(.rgba16Float, width: Int(lattice.columns), height: Int(lattice.rows), label: "Chart.Tints")
-        let measured = EffectLibrary.pass("chart_bins_measured", textures: [numbers], buffers: [binned.bins, .value(binned.binning), .value(crowding)], grid: grid)
-        let mixed = tints.map { tints in
-            let knots = inks.enumerated().map { index, color in field_knot(at: Float(index), value: color) }
-            let answer = unsafe field_response(of: knots, blend: .linear)
-            return unsafe EffectLibrary.pass(
-                "chart_bins_mixed", textures: [tints], buffers: [binned.bins, .value(binned.binning), .value(answer, accesses: []), .array(knots, accesses: [])], grid: grid)
+        let columns = [across.counted(along: up, value, category), up.counted(along: across, value, category), value, category]
+        let rows = columns.compactMap(\.count).min() ?? 0
+        let (width, height) = (Int(lattice.columns), Int(lattice.rows))
+        func plane(_ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+            (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
+            return try graph.texture(descriptor, label: "Chart.Cells")
         }
-        let colored = try page.scaled(numbers, over: lattice, colors: colors, tinted: tints, edge: edge, sizing: sizing, in: .x, covering: .y, graph: &graph)
-        return binned.passes + [measured] + [mixed].compactMap(\.self) + colored
+        try RenderingError.require(max(width, height) <= Int(UInt16.max), .capacity(max(width, height), limit: Int(UInt16.max)))
+        let binning = chart_binning(
+            lattice: lattice, across: columns[0].measured(from: frame.across.origin), up: columns[1].measured(from: frame.up.origin), value: value.measured(from: 0), category: category.measured(from: 0),
+            categories: UInt32(clamping: inks.count), statistic: statistic)
+        switch rows {
+        case 0: return nil
+        default:
+            let binned = BinnedRows(
+                lattice: lattice, bins: try graph.buffer(of: UInt8.self, count: binning.size, label: "Chart.Bins"), picture: try plane(.rgba32Float), tints: try inks.isEmpty ? nil : plane(.rgba16Float))
+            let knots = inks.enumerated().map { index, color in field_knot(at: Float(index), value: color) }
+            let writing: [chart_bins_role: Pass.Plan.Resource?] = [.bins: .buffer(binned.bins), .picture: .texture(binned.picture), .tints: binned.tints.map { tints in .texture(tints) }]
+            try graph.encode(
+                Pass.Plan(size: SIMD2(width, height), writing: writing.compactMapValues(\.self), library: .bundle(EffectLibrary.bundle), reaching: columns.flatMap(\.buffers)) {
+                    request, storage, size, refusal in
+                    unsafe knots.withUnsafeBufferPointer { knots in
+                        let drawing = unsafe chart_bins_drawing(
+                            binning: binning, crowding: crowding, rows: UInt32(rows), colors: field_response(of: Array(knots), blend: .linear), knots: knots.baseAddress, knot_count: knots.count)
+                        return unsafe withUnsafePointer(to: drawing) { drawing in unsafe chart_bins_plan(drawing, request, storage, size, refusal) }
+                    }
+                })
+            return binned
+        }
+    }
+
+    func hit(by pointer: ChartPointer, across: ChartColumn, up: ChartColumn) async throws(RenderingError) -> ChartHit? {
+        let frame = pointer.frame
+        let lattice = lattice(on: frame.record(in: pointer.area)).seen
+        switch lattice.cell(at: pointer.values, in: frame) {
+        case let cell?:
+            let told = try await pointer.texel(at: cell) { _, graph throws(RenderingError) in
+                try binned(across: across, up: up, over: lattice, measuredIn: frame, graph: &graph)?.picture
+            }
+            return told.flatMap { told in told.y > 0 ? lattice.hit(in: cell, rows: Int(told.z), value: told.x.isNaN ? nil : Double(told.x), on: frame) : nil }
+        case nil: return nil
+        }
     }
 }
+
+// --- [CELLS] ---------------------------------------------------------------------------
 
 extension chart_lattice {
-    func row(at values: SIMD2<Double>) -> Int? {
-        let index = index(across: Float(values.x), up: Float(values.y))
-        return index == .max ? nil : Int(index)
+    func cell(at values: SIMD2<Double>, in frame: ChartFrame) -> SIMD2<UInt32>? {
+        let index = index(across: Float(values.x - frame.across.origin), up: Float(values.y - frame.up.origin))
+        return index == .max ? nil : SIMD2(index % columns, index / columns)
     }
-}
 
-extension ChartPage {
-    func bins(
-        across: ChartColumn, up: ChartColumn, value: ChartColumn = .number(1), category: ChartColumn = .number(0), categories: Int = 0, statistic: chart_statistic = .count, over lattice: chart_lattice
-    ) throws(RenderingError) -> ChartBins {
-        let columns = [across, up, value, category]
-        let rows = columns.compactMap(\.count).min() ?? 0
-        let (most, side) = (Int(chart_most_categories), Int(UInt16.max))
-        try RenderingError.require(categories <= most, .capacity(categories, limit: most))
-        try RenderingError.require(1...side ~= Int(lattice.columns) && 1...side ~= Int(lattice.rows), .parameters)
-        let binning = chart_binning(
-            lattice: lattice, across: across.measured(from: frame.across.origin), up: up.measured(from: frame.up.origin), value: value.measured(from: 0), category: category.measured(from: 0),
-            categories: UInt32(categories), statistic: statistic)
-        let bins = Pass.Transient(bytes: binning.size, label: "Chart.Bins")
-        let read = columns.flatMap(\.buffers).map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
-        let added = EffectLibrary.pass("chart_bins_add", buffers: [.transient(bins), .value(binning, accesses: read)], grid: .threads(MTLSize(width: rows, height: 1, depth: 1)))
-        return ChartBins(passes: [.fill(bins, value: 0)] + (rows == 0 ? [] : [added]), bins: .transient(bins), binning: binning)
-    }
-}
-
-extension PassGraph {
-    fileprivate mutating func plane(_ format: MTLPixelFormat, width: Int, height: Int, label: String) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-        (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
-        return try texture(descriptor, label: label)
+    func hit(in cell: SIMD2<UInt32>, rows count: Int, value: Double?, on frame: ChartFrame) -> ChartHit {
+        func interval(_ scale: value_scale, of place: Double, in count: UInt32, from origin: Double) -> ClosedRange<Double> {
+            let (one, other) = (Double(scale.value(at: Float(place / Double(count)))) + origin, Double(scale.value(at: Float((place + 1) / Double(count)))) + origin)
+            return min(one, other)...max(one, other)
+        }
+        let shift = self.cell == .hexagonal && cell.y % 2 == 1 ? 0.5 : 0
+        return ChartHit(
+            row: Int(cell.y * columns + cell.x), rows: count, across: interval(across, of: Double(cell.x) + shift, in: columns, from: frame.across.origin),
+            up: interval(up, of: Double(cell.y), in: rows, from: frame.up.origin), value: value)
     }
 }

@@ -31,7 +31,7 @@ public sealed record MaterialX : MaterialFormat {
         => from composition in Composed(maps, "")
            from rows in FidelityTable.OpenPbr.Of(maps)
            select rows.Map(row => (row.Rule.Fidelity, composition.Carries(row.Property)) switch {
-               (_, true) when Profile.Joins && TextureProfile.Haze.Contains(row.Property) => row with { Rule = TextureProfile.OneHighlight(row.Rule.As) },
+               (_, true) when Profile.Joins && TextureProfile.Haze.Contains(row.Property) => row with { Rule = TextureProfile.OneHighlight(row.Property, row.Rule.As) },
                (Interchange.Fidelity.Dropped, _) => row,
                (_, false) => row with { Rule = new FidelityRule(Interchange.Fidelity.Dropped) { Reason = $"The {Profile.Name} packing has no channel for this" } },
                _ => row,
@@ -68,7 +68,7 @@ public sealed record MaterialX : MaterialFormat {
             metal_surface_properties surface = texel.surface;
             float metal = surface.conductor[3];
             Vector4 reflecting = new(surface.conductor.AsVector3() * (Merged ? surface.conductor_weight : 1f), 1f);
-            Vector4 matte = new(surface.@base.AsVector3() * (Joined ? surface.Returned : Vector3.One), surface.@base[3]);
+            Vector4 matte = new(surface.@base.AsVector3() * surface.Returned, surface.@base[3]);
             Vector4 body = metal switch {
                 <= 0f => matte,
                 >= 1f => reflecting,
@@ -90,7 +90,9 @@ public sealed record MaterialX : MaterialFormat {
                     specular = Split ? surface.specular : gloss.AsVector128(),
                     roughness = core.roughness,
                     anisotropy = Vector64.Create(core.moment.X, core.moment.Y),
-                    haze = Joined ? material_texel.Unformed.surface.haze : surface.haze,
+                    haze = Joined ? material_texel.Unformed.surface.haze : surface.haze.WithElement(3, surface.haze[3] * (1f - surface.haze_within)),
+                    haze_within = 0f,
+                    subsurface = new Vector4(surface.subsurface.AsVector3() * surface.Returned, surface.subsurface[3]).AsVector128(),
                     haze_roughness = wide.roughness,
                     haze_anisotropy = Vector64.Create(wide.moment.X, wide.moment.Y),
                     transmission = new Vector4(color, surface.transmission[3]).AsVector128(),
@@ -140,7 +142,11 @@ public sealed record MaterialX : MaterialFormat {
         }
 
         private static readonly FrozenDictionary<material_property, Fold> s_folds = new Fold[] {
-            new(material_property.@base, [material_property.conductor, material_property.conductor_weight]) { Adds = [material_property.conductor] },
+            new(material_property.@base, [material_property.conductor, material_property.conductor_weight, material_property.haze, material_property.haze_within]) {
+                Adds = [material_property.conductor, material_property.haze_within],
+            },
+            new(material_property.subsurface, [material_property.haze, material_property.haze_within]),
+            new(material_property.haze, [material_property.haze_within]),
             new(material_property.specular, [material_property.edge_tint, material_property.conductor_weight, material_property.conductor]) {
                 Adds = [material_property.edge_tint, material_property.conductor_weight],
             },
@@ -161,7 +167,6 @@ public sealed record MaterialX : MaterialFormat {
         }.ToFrozenDictionary(static fold => fold.Property);
 
         private static readonly FrozenDictionary<material_property, Fold> s_joined = s_folds.Values.Where(static fold => !TextureProfile.Haze.Contains(fold.Property)).Select(static fold => fold.Property switch {
-            material_property.@base => fold with { Reads = fold.Reads + Seq(material_property.haze, material_property.haze_within), Adds = fold.Adds.Add(material_property.haze_within) },
             material_property.specular_roughness => Around(fold, material_property.joined_roughness),
             material_property.anisotropy => Around(fold, material_property.joined_direction),
             _ => fold,
@@ -219,7 +224,7 @@ public sealed record MaterialX : MaterialFormat {
 
         private bool Held(material_property property) => property switch {
             material_property.conductor or material_property.edge_tint or material_property.conductor_weight => _folding.Split && _maps.Matters(property),
-            _ when _folding.Joined && TextureProfile.Haze.Contains(property) => false,
+            _ when TextureProfile.Haze.Contains(property) && (_folding.Joined || property is material_property.haze_within) => false,
             material_property.height or material_property.coat_height => property == Displaced && (_maps.Varies(property) || _maps.Reaches(property)),
             material_property.geometry_normal or material_property.geometry_coat_normal => property.Sources.Exists(_maps.Matters),
             _ => Optional(_folds.GetValueOrDefault(property)).Match(
@@ -241,7 +246,13 @@ public sealed record MaterialX : MaterialFormat {
             material_property.coat_slope => [material_property.geometry_coat_normal],
             material_property.height => [Displaced],
             _ => property.Cons(toSeq(_folds.Values).Filter(fold => fold.Reads.Exists(read => read == property)
-                && !(_folding.Split && fold.Property is material_property.@base or material_property.specular)).Map(static fold => fold.Property)).Strict(),
+                && !(Colors(property) && fold.Property is material_property.@base or material_property.specular or material_property.subsurface)).Map(static fold => fold.Property)).Strict(),
+        };
+
+        private bool Colors(material_property property) => property switch {
+            material_property.conductor or material_property.edge_tint or material_property.conductor_weight => _folding.Split,
+            material_property.haze => true,
+            _ => false,
         };
 
         private Seq<LevelRange> Ranges(TextureFile file) => file.Channels.Map((lane, index) => {
@@ -403,8 +414,7 @@ public sealed record MaterialX : MaterialFormat {
         private static MaterialExpression Tinted(string name, Option<MaterialExpression> own, MaterialExpression tint)
             => own.Match(Some: held => Apply("ND_multiply_color3", $"haze_{name}", held, tint), None: () => tint);
 
-        private string Statement => JsonSerializer.Serialize(MaterialExr.Fields(_maps, _maps.Values.Omitted([]).Filter(row => !FidelityTable.OpenPbr.States(row.Channel.Property)
-            && !(_folding.Joined && TextureProfile.Haze.Contains(row.Channel.Property))))
+        private string Statement => JsonSerializer.Serialize(MaterialExr.Fields(_maps, _maps.Values.Omitted([]).Filter(static row => !FidelityTable.OpenPbr.States(row.Channel.Property)))
             .ToSeq().ToImmutableSortedDictionary(static row => row.Key, static row => row.Value, StringComparer.Ordinal), JsonSerializerOptions.Strict);
 
         internal Seq<(string Name, BlobSource Source)> Images

@@ -30,7 +30,7 @@
     const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]]) {
     const Bake_pixel texel{region};
     const float2 step(region.domain.texel_size);
-    const auto stated = [&] { return surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel)); };
+    const auto stated = [&] { return surface_steps(positions, charts, texel.pixel); };
     const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * step, 0.0F), step); };
     const auto listed = [&] { return place_of(points[texel.index]).shifted(float3(float2(uint2(region.continued.x, region.continued.y)) * size_of(region), 0.0F)); };
     const auto shown = [&] { return placed(material_has_points ? listed() : metal::is_null_texture(positions) ? flat() : stated(), region); };
@@ -38,8 +38,8 @@
     const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
     const uint2 raster = seat.texel(region.domain, extent_of(region));
     const auto rise = [&] { return spanning_duals(relief, seat, region)[0]; };
-    const auto nearest = [&] { return mesh.read(Raster_place{seat.at * float2(texture_extent(mesh)) / float2(extent_of(region))}.texel(region.domain, texture_extent(mesh))); };
-    const float3 shape = metal::is_null_texture(mesh) ? float3(0.0F, 0.0F, 1.0F) : (material_has_points ? values_of(spanning_duals(mesh, seat, region)) : nearest()).xyz;
+    const bool spans = material_has_points || metal::any(texture_extent(mesh) != extent_of(region));
+    const float3 shape = metal::is_null_texture(mesh) ? float3(0.0F, 0.0F, 1.0F) : (spans ? values_of(spanning_duals(mesh, seat, region)) : mesh.read(raster)).xyz;
     const Surface_surroundings around{.sky = float3(0.0F, 0.0F, 1.0F), .visibility = Dual<2>(shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
     const Pattern_period period = period_of(region);
     const auto owner = [&] {
@@ -70,7 +70,10 @@
         const auto laid = [&] {
             const material_set_unit row = rows[edge.unit];
             const Drawn_unit unit = Drawn_unit::of(row, *stock, own, edge.copy);
-            return risen.with<&Surface_state::stock, &Surface_state::element>(pictured ? placed(unit.stock, region) : unit.stock, uint(row.element)).raised(unit.lift);
+            return risen
+                .with<&Surface_state::stock, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(
+                    pictured ? placed(unit.stock, region) : unit.stock, uint(row.element), uint(row.lot), with<&Surface_unit::period>(unit.laid, period.length))
+                .raised(unit.lift);
         };
         return (edge.unit != field_none ? laid() : risen).with<&Surface_state::edge>(edge.distance);
     };

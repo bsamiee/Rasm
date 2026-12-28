@@ -3,7 +3,6 @@ using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
@@ -75,14 +74,14 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
             };
 
         View Overflowed(Seq<View> items)
-            => new Overflowing(Axis, items, hidden => Overflow(hidden, choice with { Keys = hidden.Filter(selectable.Contains) }, key => Faced(byKey[key].Face), context.Format.Culture)) {
+            => new Overflowing(Axis, items, hidden => Overflow(hidden, choice with { Keys = hidden.Filter(selectable.Contains) }, key => byKey[key].Face.Lined(TypeRole.Label, sectioned: true), context.Format.Culture)) {
                 Kept = toHashSet((active || shown.Head.Map(static destination => destination.Key)).ToSeq()),
             };
 
         Flex Tab(Destination destination, int index, bool compact) {
             (Key key, Item<Key> face) = destination;
             bool selected = active == Some(key);
-            return new(PhysicalAxis.Horizontal, Faced(face, compact).Cons(destination.Actions + Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
+            return new(PhysicalAxis.Horizontal, face.Lined(TypeRole.Label, compact, sectioned: true).Cons(destination.Actions + Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
                 .Map(order => Buttons.Dismiss(new Key.Named(nameof(Removable)).Under(key), Readout.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
                     order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = shown.Map(static held => held.Key).Strict() }))).ToSeq())) {
                 Style = StyleRole.Tab,
@@ -96,13 +95,6 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
             };
         }
     }
-
-    internal static Flex Faced(Item<Key> face, bool compact = false)
-        => new(PhysicalAxis.Horizontal, face.Icon.Map<View>(static icon => new Glyph(icon)).ToSeq()
-            + (compact ? [] : face.Section.Map<View>(static section => new Text(section) { Role = TypeRole.Note }).ToSeq())
-            + (compact && face.Icon.IsSome ? [] : Seq<View>(new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 }))
-            + face.Progress.Map<View>(static progress => new ProgressIndicator(progress) { Track = ValueTrack.Ring }).ToSeq()
-            + (compact ? [] : face.Note.Map<View>(static note => new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq())) { Align = UnitPoint.Center };
 
     internal static View Overflow(Seq<Key> hidden, Interaction.Choose choose, Func<Key, View> row, CultureInfo culture)
         => Overflow(() => choose.Drawn(member =>

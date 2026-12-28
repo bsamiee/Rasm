@@ -42,7 +42,7 @@ public sealed class ConvolutionTests {
     }
 
     public static TheoryData<PointSpread> OpticalSpreads { get; } = [
-        new PointSpread.Veiling(0.05d),
+        new PointSpread.Bokeh(LensPupil.SevenBlades, new Vector4(3f, 2f, 3f, 3f)),
         new PointSpread.Diffraction(new Iris { Blades = 6, Roundness = 0.2f }, 2d, Gamut.StandardRgb),
     ];
 

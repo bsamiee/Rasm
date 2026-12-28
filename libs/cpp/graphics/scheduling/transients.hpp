@@ -7,6 +7,7 @@
 
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -17,7 +18,7 @@
 #include <vector>
 
 #include "outcome.hpp"
-#include "status.h"
+#include "queue.h"
 
 #pragma clang assume_nonnull begin
 
@@ -52,8 +53,9 @@ struct Transient {
 };
 
 struct Transients {
-    id<MTLHeap> heap;
-    std::vector<id<MTLResource>> resources;
+    id<MTLHeap> _Nullable heap{};
+    std::vector<id<MTLResource>> resources{};
+    std::uint64_t bytes{};
 
     static auto open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure>;
 
@@ -69,6 +71,12 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
 auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLBuffer>, Failure>;
 
 auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure>;
+
+auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable;
+
+auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable;
+
+auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable;
 
 struct Storing {
     Memory memory;

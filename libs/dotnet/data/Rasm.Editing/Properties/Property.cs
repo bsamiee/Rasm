@@ -88,10 +88,8 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
         Option<T> sharedDefault = state.Default.Bind(Read);
         Option<T> DefaultAt(TState target) => sharedDefault || Default.Bind(read => read(target));
         Edit<TState> Lifted(Edit<T> edit) => edit.In(Read, (target, next) => Written(target, next, state.Targets, edit.Phase));
-        Fin<TState> Clamped(TState target, T next) {
-            Domain<T> domain = Domain(target);
-            return Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(write => domain.Admitted(domain.Nearest(next).At).Bind(held => write(target, held)));
-        }
+        Fin<TState> Clamped(TState target, T next)
+            => Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(write => Domain(target).Clamped(next).Bind(held => write(target, held)));
 
         return new(Key, Name, mixed && !primary ? None : value, edit => {
             Edit<TState> lifted = Lifted(edit);

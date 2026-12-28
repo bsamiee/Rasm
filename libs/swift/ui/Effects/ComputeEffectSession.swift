@@ -113,7 +113,11 @@ public final class ComputeEffectSession: Sendable {
         public func texture(
             width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
         ) throws(RenderingError) -> any MTLTexture {
-            let built = try ComputeEffectSession.texture(on: device, width: width, height: height, pixelFormat: pixelFormat, label: label, depth: depth, slices: slices, levels: levels, usage: usage)
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+            descriptor.textureType = depth != nil ? .type3D : slices != nil ? .type2DArray : .type2D
+            (descriptor.depth, descriptor.arrayLength, descriptor.mipmapLevelCount) = (depth ?? 1, slices ?? 1, levels)
+            (descriptor.usage, descriptor.storageMode) = (usage, .private)
+            let built = try device.texture(descriptor, label: label)
             track(built)
             return built
         }
@@ -141,22 +145,6 @@ public final class ComputeEffectSession: Sendable {
             let built = try device.buffer(copying: values, label: label)
             track(built)
             return built
-        }
-
-        public func seedArguments(_ grids: MTLSize..., label: String, threadsPerThreadgroup: MTLSize? = nil) throws(RenderingError) -> any MTLBuffer {
-            try RenderingError.require(!grids.isEmpty, .parameters)
-            let limit = device.maxThreadsPerThreadgroup
-            let records = try grids.map { grid throws(RenderingError) -> MTLDispatchThreadsIndirectArguments in
-                let group = threadsPerThreadgroup ?? MTLSize(width: min(grid.width, 32, limit.width), height: min(grid.height, 8, limit.height), depth: 1)
-                try RenderingError.require(
-                    group.width > 0 && group.height > 0 && group.depth > 0 && group.width <= limit.width && group.height <= limit.height && group.depth <= limit.depth, .parameters)
-                return switch (UInt32(exactly: grid.width), UInt32(exactly: grid.height), UInt32(exactly: grid.depth)) {
-                case (let width?, let height?, let depth?) where width > 0 && height > 0 && depth > 0:
-                    MTLDispatchThreadsIndirectArguments(threadsPerGrid: (width, height, depth), threadsPerThreadgroup: (UInt32(group.width), UInt32(group.height), UInt32(group.depth)))
-                default: throw .unmet(.parameters)
-                }
-            }
-            return try buffer(copying: records.span, label: label)
         }
 
         fileprivate var memory: [any MTLAllocation] { recorded.withLock { $0?.allocations ?? [] } }
@@ -187,6 +175,7 @@ public final class ComputeEffectSession: Sendable {
         var history = 0
         var resources: [ResourceSlot: CachedEntry] = [:]
         var evolved: [(scope: [ConcurrencyExtras.AnyHashableSendable], progress: Progress)] = []
+        var needsFrame = false
         var frame: Double?
         var missesInput = false
 
@@ -249,6 +238,11 @@ public final class ComputeEffectSession: Sendable {
     public var isResident: Bool {
         get { storage.held.withLock(\.isResident) }
         set { storage.held.withLock { state in storage.change(&state) { $0.isResident = newValue } } }
+    }
+
+    public var needsFrame: Bool {
+        get { storage.held.withLock(\.needsFrame) }
+        set { storage.held.withLock { state in state.needsFrame = newValue } }
     }
 
     public var history: Int {
@@ -317,6 +311,14 @@ public final class ComputeEffectSession: Sendable {
         try resources(of: effect, for: (width, height, pixelFormat, min(max(levels, 1), MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
             try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: levels)
         }
+    }
+
+    public func pyramid(
+        of picture: any MTLTexture, levels: Int = .max, reduction: PyramidReduction = .average, pixelFormat: MTLPixelFormat = .rgba16Float, into graph: inout PassGraph
+    ) throws(RenderingError) -> any MTLTexture {
+        let pyramid = try pyramid(of: ImagePyramid.self, width: picture.width, height: picture.height, pixelFormat: pixelFormat, levels: levels, in: graph)
+        try EffectLibrary.encode(try ImagePyramid.passes(of: picture, into: pyramid.levels, reduction: reduction), into: &graph)
+        return pyramid.texture
     }
 
     // --- [TIME]
@@ -417,7 +419,7 @@ public final class ComputeEffectSession: Sendable {
 
     private var evolved: [Progress] { storage.held.withLock { state in state.evolved.compactMap { entry in entry.scope.starts(with: scope) ? entry.progress : nil } } }
 
-    public var isBehind: Bool { evolved.contains(where: \.isBehind) }
+    public var isBehind: Bool { needsFrame || evolved.contains(where: \.isBehind) }
 
     public func nextStep(before time: Double) -> Double? { evolved.compactMap { progress in progress.next(before: time) }.min() }
 
@@ -442,26 +444,5 @@ public final class ComputeEffectSession: Sendable {
             storage.change(&state) { $0.evict(scope: scope) }
             (state.queue, state.revision) = scope.isEmpty ? (storage.ring?.commandQueue, 0) : (state.queue, state.revision)
         }
-    }
-
-    // --- [ALLOCATION]
-
-    public func makeTexture(
-        width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
-    ) throws(RenderingError) -> any MTLTexture {
-        try Self.texture(on: device, width: width, height: height, pixelFormat: pixelFormat, label: label, depth: depth, slices: slices, levels: levels, usage: usage)
-    }
-
-    private static func texture(
-        on device: any MTLDevice, width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int?, slices: Int?, levels: Int, usage: MTLTextureUsage
-    ) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
-        descriptor.textureType = depth != nil ? .type3D : slices != nil ? .type2DArray : .type2D
-        descriptor.depth = depth ?? 1
-        descriptor.arrayLength = slices ?? 1
-        descriptor.mipmapLevelCount = levels
-        descriptor.usage = usage
-        descriptor.storageMode = .private
-        return try device.texture(descriptor, label: label)
     }
 }

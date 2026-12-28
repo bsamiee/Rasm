@@ -86,9 +86,9 @@ struct Chains {
     }
 };
 
-auto content_of(const uint plane) -> Warp_content { return static_cast<Warp_content>(warp_contents >> 4U * plane & 0xFU); }
+auto content_of(const uint plane) -> warp_content { return static_cast<warp_content>(warp_contents >> 4U * plane & 0xFU); }
 
-auto holds(const Warp_content content) -> bool {
+auto holds(const warp_content content) -> bool {
     return fold(Steps<uint(warp_most_planes)>(), false, [&](const uint plane, const bool held) { return held || content_of(plane) == content; });
 }
 

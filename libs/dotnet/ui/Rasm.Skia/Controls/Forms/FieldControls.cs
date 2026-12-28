@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -39,9 +40,9 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
 
     public override (View Control, Option<View> Link) Read<T>(Field<TState, T> field) {
         Option<ValueSamples<T>> samples = from held in field.Samples
-                                          from steps in held is FieldSamples<TState> typed ? Some(typed) : None
+                                          from picture in held.Picture is StateProjection<TState, ItemPicture> { Read: var read } ? Some(read) : None
                                           from state in State.Committed.Head
-                                          select new ValueSamples<T>(steps.Count, field.Member.Read(state), trial => field.Member.Written(state, trial).Map(steps.Picture));
+                                          select new ValueSamples<T>(held.Count, field.Member.Read(state), trial => field.Member.Written(state, trial).Map(picture));
         return new FieldControls {
             Layout = Layout,
             Actions = Actions,
@@ -166,9 +167,7 @@ internal sealed record FieldControls {
             Key = bound.Key,
             Behavior = control.Behavior with {
                 Lift = masked ? None : control.Behavior.Lift || Some(Lift.Text(_ => bound.Text)),
-                Drop = control.Behavior.Drop || (bound.Settable
-                    ? Some(Drop.Of<string>((pasted, _, _) => Dropped(bound, pasted.Trim())))
-                    : None),
+                Drop = control.Behavior.Drop || (bound.Settable ? Some(new Drop((transfer, _, _) => Dropped(bound, transfer))) : None),
             },
             Accessibility = control.Accessibility with {
                 Value = masked ? None : control.Accessibility.Value || bound.Text,
@@ -182,14 +181,27 @@ internal sealed record FieldControls {
         }));
     }
 
-    private static Fin<IO<Unit>> Dropped<T>(Bound<T> bound, string typed) where T : notnull
-        => ((typed is T text ? Some(text) : None)
-                || (bound.Domain switch {
-                    Domain<T>.Offered { Items: var items } => items,
-                    Domain<T>.Any or Domain<T>.Measured or Domain<T>.Text or Domain<T>.File
-                        => StateShape.Of<T>() is StateShape.Choice { Items: var items } ? toSeq(items.Map(static item => item.Item).OfType<T>()) : [],
-                }).Find(item => string.Equals(bound.Domain.Written(bound.Format, item), typed, StringComparison.OrdinalIgnoreCase)))
-            .Match<Fin<IO<Unit>>>(
+    [Description("Takes an item it offers by the key of that item, a value of its own kind, or text it can read")]
+    private static Fin<IO<Unit>> Dropped<T>(Bound<T> bound, DataTransfer transfer) where T : notnull {
+        Func<T, Key> identity = Item.Identifier<T>().IfNone(static () => static item => Item.KeyOf(item));
+        Seq<T> offered = bound.Domain switch {
+            Domain<T>.Offered { Items: var items } => items,
+            Domain<T>.Any or Domain<T>.Measured or Domain<T>.Text or Domain<T>.File
+                => StateShape.Of<T>() is StateShape.Choice { Items: var items } ? toSeq(items.Map(static item => item.Item).OfType<T>()) : [],
+        };
+        return transfer switch {
+            Seq<Seq<Key>> paths => Held(paths.Head.Bind(static path => path.Last).Bind(key => offered.Find(item => identity(item) == key) || Own(key).Filter(_ => offered.IsEmpty))),
+            string text => Read(text.Trim()),
+            Unicolour color => Held(Own(color)),
+            null or Seq<FileSystemInfo> => Fault.Of(SkiaReason.Unfit, transfer),
+        };
+
+        static Option<T> Own<TValue>(TValue value) where TValue : notnull => value is T held ? Some(held) : None;
+
+        Fin<IO<Unit>> Held(Option<T> found) => found.Map(value => bound.Write(EditPhase.Commit, value)).ToFin(Fault.Of(SkiaReason.Unfit, transfer));
+
+        Fin<IO<Unit>> Read(string typed)
+            => (Own(typed) || offered.Find(item => string.Equals(bound.Domain.Written(bound.Format, item), typed, StringComparison.OrdinalIgnoreCase))).Match<Fin<IO<Unit>>>(
                 Some: value => bound.Write(EditPhase.Commit, value),
                 None: () => from measured in bound.Measured().ToFin(Fault.Of(SkiaReason.Unreadable, typed))
                             from basis in (bound.Value || bound.Reference).ToFin(Fault.Of(SkiaReason.Missing, bound.Key))
@@ -197,6 +209,7 @@ internal sealed record FieldControls {
                             select bound.Mixed
                                 ? bound.Edited(new Edit<T>(EditPhase.Commit, current => measured.Parsed(current, typed)))
                                 : bound.Write(EditPhase.Commit, accepted));
+    }
 
     // --- [CHOICE]
 

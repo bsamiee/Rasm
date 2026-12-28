@@ -30,8 +30,8 @@ function(compile_metal units includes)
         endif()
         add_custom_command(
             OUTPUT "${air}"
-            COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" "${arguments}"
-            DEPENDS "${unit}" "${metal_config}" ${driver_sources} "${nx}/cpp/includes.ts" "${nx}/metal/textures/module.modulemap" "${nx}/metal/textures/textures.h"
+            COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${textures}" "${unit}" "${air}" "${arguments}"
+            DEPENDS "${unit}" "${metal_config}" ${driver_sources} ${texture_sources}
             DEPFILE "${air}.d"
             COMMAND_EXPAND_LISTS
             VERBATIM
@@ -58,15 +58,12 @@ endfunction()
 
 function(target_metallib target)
     cmake_parse_arguments(PARSE_ARGN library "" "LISTING" "SOURCES;INCLUDE_TARGETS;OPTIONS;LINK_OPTIONS;LINK_LIBRARIES;EMBEDDED_IN;INTERFACE")
-    set(nx "${CMAKE_SOURCE_DIR}/products/developer/nx")
-    set(driver "${nx}/metal/compile.node.ts")
-    set(driver_sources
-        "${driver}"
-        "${nx}/metal/compiler.ts"
-        "${nx}/cpp/content-store.ts"
-        "${CMAKE_SOURCE_DIR}/libs/typescript/system/files/clone-file.ts"
-        "${CMAKE_SOURCE_DIR}/libs/typescript/observability/errors/system-error.ts"
-    )
+    set(compilation "${CMAKE_SOURCE_DIR}/libs/typescript/developer/compilation")
+    set(driver "${compilation}/metal/compile.ts")
+    set(textures "${CMAKE_SOURCE_DIR}/.config/metal-textures")
+    file(GLOB driver_sources CONFIGURE_DEPENDS "${compilation}/*.ts" "${compilation}/metal/*.ts")
+    list(APPEND driver_sources "${CMAKE_SOURCE_DIR}/libs/typescript/system/files/clone-file.ts" "${CMAKE_SOURCE_DIR}/libs/typescript/observability/errors/system-error.ts")
+    file(GLOB texture_sources CONFIGURE_DEPENDS "${textures}/*")
     if(CMAKE_CXX_CLANG_TIDY)
         set(stripped "1")
     else()

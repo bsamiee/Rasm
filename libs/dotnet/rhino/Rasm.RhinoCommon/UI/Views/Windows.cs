@@ -64,24 +64,23 @@ internal static class Windows {
     internal static IO<Unit> Asked(HostView.Dialog dialog, RhinoDoc doc)
         => StockDialog.Suppressing(dialog.Suppression, unit, box =>
             IO.lift(static () => new Settlements()).Bind(held => {
-                CommitMode mode = dialog.Commit(held);
-                CommandDialog.ShowButtons buttons = mode is CommitMode.Deferred or CommitMode.Revertible ? CommandDialog.ShowButtons.OKCancel : CommandDialog.ShowButtons.Close;
+                CommandDialog.ShowButtons buttons = dialog.Commit is CommitMode.Immediate ? CommandDialog.ShowButtons.Close : CommandDialog.ShowButtons.OKCancel;
                 IO<Unit> apply = dialog.Redraw.Match(
                     Some: redraw => Commits.Commit(doc, dialog.Title.Local, held.Accept, redraw).Map(unit),
                     None: () => held.Accept);
-                return (StockDialog.Attended >> Commanded(Some(doc), dialog.Title.Local, dialog.Open(new RowScope(dialog.Identity, Some(doc), mode)),
+                return (StockDialog.Attended >> Commanded(Some(doc), dialog.Title.Local, dialog.Open(new RowScope(dialog.Identity, Some(doc)) { Mode = dialog.Commit, Held = held }),
                         box, buttons, shown => Configure(dialog, shown)) >> apply)
                     .Ensuring(outcome => outcome.IsFail ? held.Discard : unitIO);
             })).OnMainThread;
 
     private static IO<Unit> Configure(HostView.Dialog dialog, CommandDialog shown)
-        => from help in IO.lift(() => HelpTopic.Of(dialog.Help))
+        => from help in IO.lift(() => ViewCatalog.Topic(dialog.Help))
            from configured in IO.lift(() => {
                shown.ShowHelpButton = help.IsSome;
                dialog.Configure.Iter(configure => configure(shown));
                shown.LocalizeAndRestore(dialog.Identity);
            })
-           from requested in help.Traverse(topic => HostEvent.Of<EventArgs>(h => shown.HelpButtonClick += h, h => shown.HelpButtonClick -= h).Within(_ => topic.Show)).As()
+           from requested in help.Traverse(_ => HostEvent.Of<EventArgs>(h => shown.HelpButtonClick += h, h => shown.HelpButtonClick -= h).Within(_ => dialog.ShowHelp)).As()
            select unit;
 
     internal static IO<Unit> Commanded(Option<RhinoDoc> owner, string title, IO<Mounted> mounting, Option<CheckBox> box = default,

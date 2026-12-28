@@ -4,6 +4,7 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -170,7 +171,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
         Unit Layered(Func<Unit> body, Seq<Departure> leaving, Func<Seq<Key>, bool> shows) {
             _ = body();
             pass.Painting.Overlays.Values.ToSeq().Filter(held => shows(held.Plot.Layout.Path)).Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
-            leaving.Iter(left => Standing(left.Place, left.At, left.Last, Some(left.Opacity)));
+            leaving.Iter(left => Standing(left.Place, left.At, left.Last, Some((float)left.Opacity.At(pass.Painting.Now))));
             return pass.Painting.Ring.Filter(ring => shows(ring.Node.Layout.Path)).Iter(ring => FocusRing(canvas, pass, ring.Node, ring.Weight));
         }
 

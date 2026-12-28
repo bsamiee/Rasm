@@ -30,7 +30,7 @@
         "polish_lines": { "length": 0.03, "length_spread": 1.5, "width": 3e-5, "width_spread": 1.0, "depth": -2.5e-7, "depth_spread": 1.2, "orientation_spread": 0.03, "density": 0.4, "density_spread": 0.5, "taper": 0.7, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
         "scuffs_light": { "length": 0.018, "length_spread": 2.0, "width": 9e-5, "width_spread": 1.5, "depth": -2e-6, "depth_spread": 1.5, "curvature_spread": 20.0, "orientation_spread": 3.1416, "density": 0.05, "density_spread": 2.0, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 },
         "hair": { "length": 0.007, "length_spread": 1.0, "width": 4.5e-5, "width_spread": 0.8, "depth": -5e-7, "depth_spread": 0.9, "curvature_spread": 15.0, "orientation_spread": 0.12, "density": 0.12, "density_spread": 0.5, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 },
-        "rubbed": { "length": 0.05, "length_spread": 1.0, "width": 7e-5, "width_spread": 1.0, "depth": -1.1e-6, "depth_spread": 0.9, "curvature_spread": 1.0, "orientation_spread": 0.05, "density": 0.06, "density_spread": 0.5, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 }
+        "rubbed": { "length": 0.05, "length_spread": 1.0, "width": 7e-5, "width_spread": 1.5, "depth": -1.1e-6, "depth_spread": 0.9, "curvature_spread": 1.0, "orientation_spread": 0.05, "density": 0.06, "density_spread": 0.5, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 }
     },
     "material_metal_finish": {
         "roll_ground": {

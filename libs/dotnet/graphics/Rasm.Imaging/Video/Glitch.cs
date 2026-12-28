@@ -6,6 +6,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -39,7 +40,7 @@ public sealed record Glitch(
                 }),
                 Least = 0.2f,
             },
-            Evenness = 0.75f, Sizes = Distribution.PerLevel(1f, 3), Levels = 3,
+            Evenness = 0.75f, Sizes = Patterns.Distribution.PerLevel(1f, 3), Levels = 3,
         },
         Factor.Unit, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, VideoStandard.Rec601, 0f, 0f, WrapMode.Periodic, 0) {
         BlockShift = ShortSideLength.Create(0.02f),
@@ -110,6 +111,15 @@ public sealed record Glitch(
     [Range(0f, 1f)]
     public float Grain { get; init; }
 
+    [Description("Clip whose motion carries blocks and strips along")]
+    public Option<Clip> Clip { get; init; }
+
+    [Description("Time of the clip's motion by which a block is carried and a strip slides. Below 0 they run against it")]
+    public NodaTime.Duration Carried { get; init; } = NodaTime.Duration.FromMilliseconds(250);
+
+    [Description("How far the clip moves in a second where every block breaks, down to none at a tenth of it. Omit to break blocks wherever they fall")]
+    public Option<ShortSideLength> Waking { get; init; }
+
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 12d)) };
 
     public static EffectLook<Glitch> Corruption
@@ -125,19 +135,21 @@ public sealed record Glitch(
             Split = ShortSideLength.Create(0.06f),
         }) { Motions = Corruption.Motions.Add(new Motion(Property.Of(static (Glitch state) => state.Split).Key, MotionCurve.Bursts.Default)) };
 
-    private bool Moves => (!Blocks.IsEmpty && (BlockShift.IsSome || BlockLift.IsSome || Freeze != Vector2.Zero)) || Tear.IsSome || Drift.IsSome || Torn > 0f;
+    private bool Moves => (!Blocks.IsEmpty && (BlockShift.IsSome || BlockLift.IsSome || Freeze != Vector2.Zero || Clip.IsSome)) || Tear.IsSome || Drift.IsSome || Torn > 0f;
     private bool Corrupts => !Blocks.IsEmpty && (Wraps > 0f || (CorruptionStops is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f)));
 
     public bool Idle => !Moves && !Corrupts && Split <= 0f;
 
-    public EffectNeeds Needs => !Moves && !Corrupts && SplitJitter is 0f ? Blocks.Needs : Blocks.Timed(Clock) + Clock.Needs;
+    public EffectNeeds Needs => (!Moves && !Corrupts && SplitJitter is 0f ? Blocks.Needs : Blocks.Timed(Clock) + Clock.Needs) + Clip.Map(static clip => EffectNeeds.FromSettings(clip)).IfNone(EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from blocks in context.Scattered(input, Blocks with { Seed = Seed ^ Blocks.Seed }, Clock.At(context).Time, draw: Clock.At(context).Period)
+           from motion in Clip.Traverse(clip => context.Clip(clip).Map(held => clip.Motion(context, held))).As()
            let transfer = VideoStandard.Encoding(context)
            let codes = transfer is Transfer.Linear ? input : new Picture.Point(context.Decoded(input), transfer.Encode)
            let damaged = context.Field(new ProceduralField.DamagedSignal(
                codes, blocks, (float)Aspect, TearPeriod, Strip, Wrap, Matrix.Luminance) {
+               Motion = motion.Flatten().Map(held => (held.Vectors, held.Field, (float)Carried.TotalSeconds * held.Pace)), Speeds = new Vector2(0.1f, 1f) * Waking.Share,
                Divided = Divided, Shift = new Vector2(BlockShift.Share, BlockLift.Share), Freeze = Freeze,
                Heading = Vector2.TransformNormal(Vector2.UnitX, Matrix3x2.CreateRotation((float)Heading.Radians)),
                Split = Vector2.TransformNormal(new Vector2(-(float)Split, 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)),

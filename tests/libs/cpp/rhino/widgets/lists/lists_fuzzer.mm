@@ -20,12 +20,11 @@
 #include "rhino/errors.hpp"
 #include "rhino/text.hpp"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/readers.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
+#include "rhino/widgets/lists/scalars.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 
 namespace rhino::widgets {

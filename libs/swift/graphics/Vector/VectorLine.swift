@@ -1,0 +1,115 @@
+internal import Algorithms
+internal import CoreGraphics
+internal import MemberwiseInit
+@unsafe @preconcurrency public import Metal
+public import Rendering
+internal import ShadingLayout
+public import VectorLayout
+internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct VectorLine: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Point: Equatable, Sendable {
+        @Init(label: "_") public var place: SIMD2<Float>
+        public var width: Float = 1
+    }
+
+    @MemberwiseInit(.public) public struct Pulses: Equatable, Sendable {
+        public var color: SIMD4<Float>
+        public var spacing: Float
+        public var length: Float
+        public var passed: Double = 0
+        public var fade: Float = 1
+    }
+
+    @Init(label: "_") public var points: [Point]
+    public var stroke: VectorStroke
+    public var color: SIMD4<Float>
+    public var medium: vector_medium? = nil
+    public var lean: SIMD2<Float> = .zero
+    public var shown: Float = 1
+    public var pulses: Pulses? = nil
+}
+
+private struct Pen {
+    let path: Int
+    let stroke: VectorRibbons.Stroke
+    let color: SIMD4<Float>
+    let lean: SIMD2<Float>
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension VectorLine {
+    public static func points(along segment: VectorSegment, from first: Float = 1, to last: Float = 1, tolerance: Float = 0.25) -> [Point] {
+        func placed(_ point: SIMD2<Float>) -> CGPoint { CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)) }
+        let path = CGMutablePath()
+        path.move(to: placed(segment.endpoints.start))
+        switch segment {
+        case .line(_, let end): path.addLine(to: placed(end))
+        case .quadratic(_, let control, let end): path.addQuadCurve(to: placed(end), control: placed(control))
+        case .cubic(_, let one, let other, let end): path.addCurve(to: placed(end), control1: placed(one), control2: placed(other))
+        }
+        let pieces = VectorSegment.contours(of: path.flattened(threshold: CGFloat(tolerance))).joined().map(\.endpoints)
+        let places = pieces.prefix(1).map(\.start) + pieces.map(\.end)
+        let lengths = places.adjacentPairs().map { one, other in simd_distance(one, other) }.reductions(0, +)
+        let whole = max(lengths.last ?? 0, .leastNormalMagnitude)
+        return zip(places, lengths).map { place, length in Point(place, width: max(0, first + (last - first) * length / whole)) }
+    }
+
+    var stations: [(point: Point, distance: Float)] {
+        let held = points.filter { point in point.place.x.isFinite && point.place.y.isFinite && point.width.isFinite }.chunked { one, other in one.place == other.place }.compactMap(\.last)
+        let distances = held.adjacentPairs().map { one, other in simd_distance(one.place, other.place) }.reductions(0, +)
+        let all = zip(held, distances).map { point, distance in (point: point, distance: distance) }
+        let end = shown * (distances.last ?? 0)
+        let beyond = all.partitioningIndex { station in station.distance >= end }
+        switch (shown > 0, shown < 1 && beyond > 0 && beyond < all.count) {
+        case (false, _): return []
+        case (true, false): return all
+        case (true, true):
+            let (from, to) = (all[beyond - 1], all[beyond])
+            let share = (end - from.distance) / (to.distance - from.distance)
+            let cut = Point(simd_mix(from.point.place, to.point.place, SIMD2(repeating: share)), width: from.point.width + share * (to.point.width - from.point.width))
+            return all[..<beyond] + [(point: cut, distance: end)]
+        }
+    }
+
+    private func pens(on path: Int) -> [Pen] {
+        let line = Pen(path: path, stroke: VectorRibbons.Stroke(width: stroke.width, style: stroke.style, medium: medium), color: color, lean: lean)
+        let running = pulses.flatMap { pulses -> Pen? in
+            let spacing = max(pulses.spacing, 1)
+            let length = min(max(pulses.length, 0), spacing)
+            let passed = Float(pulses.passed.truncatingRemainder(dividingBy: Double(spacing)))
+            let style = VectorStrokeStyle(startCap: .butt, endCap: .butt, dashes: [length, spacing - length], dashPhase: length / 2 - passed, dashFade: max(0, pulses.fade))
+            return length > 0 ? Pen(path: path, stroke: VectorRibbons.Stroke(width: stroke.width, style: style), color: pulses.color, lean: .zero) : nil
+        }
+        return [line] + [running].compactMap(\.self)
+    }
+
+    public static func pass(
+        _ lines: [Self], into target: any MTLTexture, page: vector_page = vector_page(), heights: (any MTLTexture)? = nil, load: MTLLoadAction = .load, graph: inout PassGraph
+    ) throws(RenderingError) -> Pass {
+        let drawn = lines.map { line in (line: line, stations: line.stations) }.filter { line in !line.stations.isEmpty }
+        let firsts = drawn.map(\.stations.count).reductions(0, +)
+        let paths = zip(drawn, firsts).map { line, first in vector_ribbon_path(first_joint: UInt32(first), joint_count: UInt32(line.stations.count), closed: 0) }
+        let stations = drawn.flatMap(\.stations)
+        let joints = stations.map { station in vector_joint(position: packed_float3(x: station.point.place.x, y: station.point.place.y, z: 0), width: station.point.width, values: .zero) }
+        let pens = drawn.enumerated().flatMap { path, line in line.line.pens(on: path) }
+        let ribbons = pens.enumerated().map { index, pen in
+            var ribbon = vector_ribbon()
+            (ribbon.path, ribbon.stroke, ribbon.paint, ribbon.lean) = (UInt32(pen.path), UInt32(index), UInt32(index), pen.lean)
+            ribbon.end = vector_ribbon_end(piece: max(paths[pen.path].joint_count, 2) - 2, share: 1, values: .zero)
+            (ribbon.beneath, ribbon.beneath_paint) = (UInt32(vector_shape.absentIndex), UInt32(vector_shape.absentIndex))
+            return ribbon
+        }
+        let extent = SIMD2(Float(target.width), Float(target.height))
+        let view = vector_ribbon_view(
+            transform: metal_packed_float4x4(rows: (SIMD4(2 / extent.x, 0, 0, 0), SIMD4(0, -2 / extent.y, 0, 0), .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: 1, nearest: 0x1p-20, moving: 0)
+        let drawing = VectorRibbons(
+            strokes: pens.map(\.stroke), paints: pens.map(\.color), joined: VectorRibbons.Joined(paths: .array(paths), joints: .array(joints), distances: .array(stations.map(\.distance))), view: view,
+            page: page, heights: heights, gathers: pens.contains { pen in pen.color.w < 1 || pen.stroke.medium != nil })
+        let runs: [(ribbons: Pass.Argument, grid: Pass.MeshGrid)] = pens.isEmpty ? [] : [(ribbons: .array(ribbons), grid: .threadgroups(MTLSize(width: pens.count, height: 1, depth: 1)))]
+        return try drawing.pass(runs, into: target, load: load, label: "Lines", graph: &graph)
+    }
+}

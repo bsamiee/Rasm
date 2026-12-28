@@ -4,6 +4,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/attitude.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
@@ -48,7 +49,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_ice_candling {
     float parting PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width thaw opened between crystals, 0 for sound ice") USUAL(0.0001F, 0.003F);
     float groove PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the groove along that opening") USUAL(0.0001F, 0.01F);
     float standing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the height a loosened crystal stands at") USUAL(0.0F, 0.01F);
-    float whitening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light frost at the mouth of an opening turns back, half of it the roughness of the walls below, clear air at 0");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness thaw left on the walls of an opening, 0 for ones that mirror as clear air does") USUAL(0.0F, 0.4F);
     uint32_t seed SEED("Draw of the crystals");
     STAGE
 } material_ice_candling;
@@ -96,7 +97,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
     const auto risen = [&] {
         const float pixel = at.footprint();
         const metal::float3x3 frame = growth_frame(growth);
-        const float3 pole = at.normal();
+        const float3 pole = -at.normal();
         const float3 way = pole * frame;
         const float turned = metal::length(way.xy);
         const float3 heading = turned > level ? (frame[2] - way.z * pole) / turned : frame[0];
@@ -114,7 +115,10 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const uint field = branch(seed, held.element);
         const float front = grown_past(held, frame[2]).value;
         const float seen = frequency_clamp(pixel / diameter);
-        const Wander outline = raggedness > 0.0F && seen > 0.0F ? wander(at.point, 0.5F * diameter, brownian, 1.0F, pixel, branch(field, 1U)) : Wander{};
+        const auto strayed = [&](const uint lane) {
+            return raggedness > 0.0F && seen > 0.0F ? rough(at, diameter, brownian, branch(field, lane + 1U)) * (raggedness / farthest_deviation) : Dual<2>();
+        };
+        const Dual<2> strays[lanes / 2U]{strayed(0U), strayed(1U)};
 
         const auto train = [&](const uint place, const Embedded_body before) {
             const int2 step = window[place];
@@ -129,8 +133,8 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
                 const float below = metal::dot(middle, pole);
                 const auto offset = [&](const float3 side) { return with<&Dual<2>::value>(at.along(side), -metal::dot(middle, side)); };
                 const auto rim_of = [&] {
-                    const Dual<2> round = length(offset(heading) / (radius * across_view), offset(across) / radius);
-                    return raggedness > 0.0F ? round + along(outline.relief(int((words.z + layer) % lanes)), at) * (raggedness / (farthest_deviation * outline.deviation)) : round;
+                    const uint lane = (words.z + layer) % lanes;
+                    return length(offset(heading) / (radius * across_view), offset(across) / radius) + strays[lane / 2U] * (lane % 2U == 0U ? 1.0F : -1.0F);
                 };
                 const auto lit = [&] {
                     const Dual<2> rim = rim_of();
@@ -166,7 +170,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const float window = smootherstep(from, metal::mix(from, to, eased), passed.value) * (1.0F - smootherstep(metal::mix(to, from, eased), to, passed.value));
         const auto drawn = [&] {
             const Strand_guide path{passed, plane_axis(at, float2(-inward.y, inward.x)), false};
-            const float share = window * frosting * strands.contact(path).coverage();
+            const float share = window * frosting * strands.sampled(path).coverage();
             return Embedded_body{}.behind(float3(1.0F), share, metal::min(from, held.surface.thickness)).seen_in(held, uint(material_solid_constituent_inclusion));
         };
         return window > 0.0F ? drawn() : held;
@@ -185,15 +189,11 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const auto crystal = Cells<>{{}, disorder, 0.0F}(place);
         const uint key = crystal.identity();
         const float2 parted_by = crystal.nearest_wall().gap.slope;
-        const float closing = metal::clamp(-metal::dot(frame[0] * parted_by.x + frame[1] * parted_by.y, at.normal()), -steepest, steepest);
+        const float closing = metal::clamp(metal::dot(frame[0] * parted_by.x + frame[1] * parted_by.y, at.normal()), -steepest, steepest);
         const Dual<2> wall = crystal.border() * (breadth * metal::rsqrt(1.0F - closing * closing));
         const float seen = frequency_clamp(at.footprint() / breadth);
-        const Dual<2> mouth = mix(Dual<2>(metal::min(2.0F * parting / breadth, 1.0F)), shape_coverage(wall - 0.5F * parting), seen);
         const Dual<2> relief = (standing * normal_quantile(unit_draws(key, 4U).x) - exp(-squared(wall / parting)) * groove) * seen;
-        const auto frosted = with<&metal_surface_properties::roughness>(beneath(held.surface, float3(1.0F)), 1.0F);
-        return held.replaced(frosted, mouth * whitening, held.constituent)
-            .with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F).cracked({wall, -metal::asin(closing), 0.5F * whitening}, held.surface.thickness))
-            .raised(relief);
+        return held.with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F).cracked({wall, -metal::asin(closing), roughness, held.surface.thickness})).raised(relief);
     };
     return metal::min(breadth, parting) > 0.0F ? loosened() : held;
 }

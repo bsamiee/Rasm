@@ -23,6 +23,7 @@ MATERIAL_STAGE(material_crests);
 MATERIAL_LOSS(material_engraving, &material_engraving::figure, &material_engraving::chips);
 MATERIAL_STAGE(material_filling);
 MATERIAL_STAGE(material_folding);
+MATERIAL_STAGE(material_tearing);
 MATERIAL_STAGE(material_flow);
 MATERIAL_LOSS(material_fractures, &material_fractures::star);
 MATERIAL_STAGE(material_imprints, &material_imprints::breaking);

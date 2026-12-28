@@ -1,3 +1,4 @@
+internal import Color
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
@@ -35,13 +36,14 @@ internal import Testing
     }
 
     @Test func aStepLimitedToAFieldMixesItsOwnResultInLightAndLeavesTheOthersWhole() async throws {
-        let grade = Grade([.exposure(stops: 1).limited(to: Self.across), .exposure(stops: 1)])
+        let grade = Grade([.exposure(stops: 1).limited(to: Following(Self.across)), .exposure(stops: 1)])
         try await expect(grade, of: Array(repeating: SIMD3(repeating: 0.25), count: 2), shows: [SIMD3(repeating: 0.5 * 1.25), SIMD3(repeating: 0.5 * 1.75)])
     }
 
     @Test func aStepKeyedByColorActsOnThatColorAlone() async throws {
         let (red, blue) = (SIMD3<Float>(0.5, 0.05, 0.05), SIMD3<Float>(0.05, 0.05, 0.5))
-        let grade = Grade([.exposure(stops: 1).limited(to: .canvas.keyed(near: blue, hue: 0.2))])
+        let picked = PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(blue))
+        let grade = Grade([.exposure(stops: 1).limited(to: Following(.canvas.keyed(near: picked, hue: 0.2)))])
         try await expect(grade, of: [red, blue], shows: [red, 2 * blue])
     }
 

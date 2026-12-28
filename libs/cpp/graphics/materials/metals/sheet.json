@@ -23,15 +23,6 @@
         "rollover": { "corners": [{ "height": -0.12 }, { "place": 0.3, "radius": 0.8 }] },
         "burr": { "corners": [{ "height": 0.03 }, { "place": 0.03, "height": 0.06, "radius": 0.02 }, { "place": 0.1, "radius": 0.08 }] },
         "lug": { "corners": [{ "place": -1.0, "height": 1.0, "radius": 1.2 }, { "radius": 0.35 }] },
-        "washer_head": {
-            "corners": [
-                { "place": 0.5, "height": 0.62, "radius": 0.06 },
-                { "place": 0.53, "height": 0.17, "radius": 0.04 },
-                { "place": 0.9, "height": 0.13, "radius": 0.08 },
-                { "place": 1.0, "height": -0.04, "radius": 0.05 },
-                { "place": 1.7, "radius": 1.0 }
-            ]
-        },
         "crown": {
             "corners": [
                 { "height": 0.42, "radius": 0.64 },
@@ -50,23 +41,50 @@
         },
         "scallop": { "corners": [{}, { "place": 0.5, "height": 0.3, "radius": 1.5 }] },
         "low_scallop": { "corners": [{}, { "place": 0.5, "height": 0.16, "radius": 3.0 }] },
-        "rivet": { "corners": [{ "height": 0.62, "radius": 1.1 }, { "place": 0.92, "height": 0.05, "radius": 0.12 }, { "place": 1.0 }, { "place": 1.4 }], "mirrored": 1 },
-        "bar": { "corners": [{ "place": -0.35, "height": 1.0, "radius": 0.25 }, { "radius": 0.2 }] }
+        "bar": { "corners": [{ "place": -0.35, "height": 1.0, "radius": 0.25 }, { "radius": 0.2 }] },
+        "washer": { "corners": [{ "place": -2.7, "height": 1.0 }, { "place": -0.58, "height": 0.77, "radius": 0.4 }, { "height": -0.23, "radius": 0.3 }, { "place": 4.0 }] },
+        "head": { "corners": [{ "place": -0.12, "height": 1.0, "radius": 0.15 }, {}] },
+        "button": { "corners": [{ "place": -1.2, "height": 1.0, "radius": 1.1 }, { "place": -0.1, "height": 0.08, "radius": 0.15 }, {}] },
+        "countersunk": { "corners": [{ "place": -3.5, "height": 1.0, "radius": 6.0 }, { "place": -0.44, "height": 0.62, "radius": 0.6 }, { "radius": 0.1 }] },
+        "slot": { "corners": [{ "place": -0.1, "height": -1.0 }, {}] }
     },
-    "material_fasteners": {
-        "rivets": { "head": "rivet", "radius": 0.022, "spacing": 0.31, "stride": 2.0, "place": 0.5, "wander": 0.012 },
-        "crest_screws": { "head": "washer_head", "radius": 0.0075, "spacing": 1.2192, "stride": 3.0, "place": 0.5, "wander": 0.003, "grip": 0.53, "sides": 6 },
-        "pan_screws": { "head": "washer_head", "radius": 0.0075, "spacing": 1.524, "stride": 1.0, "place": 0.22, "wander": 0.004, "grip": 0.53, "sides": 6 },
-        "panel_screws": {
-            "source": "Countersunk trim with slotted heads, each stopped at its own angle. Sizes are estimates",
-            "head": { "corners": [{ "height": 0.16, "radius": 2.0 }, { "place": 0.93, "height": 0.1, "radius": 0.1 }, { "place": 1.0, "radius": 0.02 }, { "place": 1.3 }] },
-            "radius": 0.009,
-            "spacing": 0.5,
-            "stride": 1.0,
-            "place": 0.04444,
-            "wander": 0.0012,
-            "grip": 0.93,
-            "slot": 0.0016
+    "material_fixings": {
+        "crest_rows": { "spacing": [1.2192, 0.2032], "margin": [0.6096, 0.033867], "stray": 0.005, "angle": 1.5708, "seed": 21 },
+        "pan_rows": { "spacing": [1.524, 0.3048], "margin": [0.762, 0.2377], "stray": 0.007, "angle": 1.5708, "seed": 22 },
+        "plate_rows": { "spacing": [0.497, 0.0], "margin": [0.25, 0.0345], "stray": 0.002, "seed": 23 },
+        "band_rows": { "spacing": [0.31, 0.56], "margin": [0.155, 0.14], "stray": 0.02, "angle": 3.1416, "seed": 24 }
+    },
+    "material_units": {
+        "armor_scales": {
+            "source": "Scales in rows that each cover the gaps of the row below, their lower ends round. Sizes are estimates after Roman scale armor",
+            "cell": "scale",
+            "size": [0.0152, 0.028],
+            "joint": [0.0004, 0.0],
+            "depth": 0.0006,
+            "crown": { "rise": [0.0009, 0.0], "fullness": 1.5, "share": 1.0, "rolls": 1 },
+            "tolerance": { "shift": [0.0002, 0.0], "tilt": [0.012, 0.012], "turn": 0.01 },
+            "edge": { "width": 0.0003, "depth": 0.0002, "fullness": 2.0 },
+            "lap": [0.0, 0.12],
+            "cut": [6.0, 6.0, 0.0],
+            "seed": 11
+        },
+        "sheets": { "source": "Sheets laid edge to edge. How far each leans and turns is an estimate", "cell": "stack", "size": [1.0, 2.0], "tolerance": { "tilt": [0.0004, 0.0002], "turn": 0.0003, "wander": 0.0003, "reach": 0.3, "raggedness": 0.5 }, "cut": [8.0, 8.0, 0.0], "seed": 31 },
+        "corrugated_sheets": { "source": "32 in. of cover, 12 ft. long, lapped by their gauge", "base": "sheets", "size": [0.8128, 3.6576], "lap": [0.00074, 0.000164] }
+    },
+    "material_adjustment": {
+        "open_joint": {
+            "source": "Lets what lies behind show through the joints of any units",
+            "property": "geometry_opacity",
+            "operation": "over",
+            "value": [0.0, 0.0, 0.0, 0.0],
+            "share": {
+                "field": { "stage": "material_edge", "base": "rim" },
+                "knots": [
+                    [-1e-5, 1.0],
+                    [1e-5, 0.0]
+                ],
+                "blend": "linear"
+            }
         }
     },
     "material_profile": {
@@ -77,15 +95,9 @@
                     { "place": 0.0338667, "height": 0.0282, "radius": 0.0143 }
                 ]
             },
-            "fasteners": "crest_screws",
-            "sheet_length": 3.6576,
-            "sheet_width": 0.8128,
-            "end_lap": 0.1524,
-            "side_lap": 0.06,
             "pitch": 0.0677333,
             "gauge": 0.0006,
-            "tolerance": 0.001,
-            "coil": 8.0
+            "support": 1.2192
         },
         "shallow_corrugated": {
             "base": "corrugated",
@@ -98,7 +110,7 @@
             "gauge": 0.00046
         },
         "broad_corrugated": {
-            "source": "Lysaght Custom Orb: 762 mm cover over 10 corrugations 16 mm deep, 0.42 mm steel before its zinc, side laps of 1.5 corrugations, end laps of at least 150 mm, screws through the crests. Bends and the 1.2 m between supports are estimates",
+            "source": "Lysaght Custom Orb: corrugations 16 mm deep in 0.42 mm steel before its zinc. Bends are estimates",
             "base": "corrugated",
             "section": {
                 "corners": [
@@ -106,14 +118,10 @@
                     { "place": 0.0381, "height": 0.0192, "radius": 0.02 }
                 ]
             },
-            "sheet_length": 6.0,
-            "sheet_width": 0.762,
-            "end_lap": 0.15,
-            "side_lap": 0.1143,
             "pitch": 0.0762,
             "gauge": 0.00047,
-            "fasteners": { "base": "crest_screws", "spacing": 1.2 },
-            "seed": 13
+            "seed": 13,
+            "support": 1.2
         },
         "trapezoidal": {
             "section": {
@@ -127,17 +135,11 @@
                 ],
                 "mirrored": 1
             },
-            "fasteners": "pan_screws",
-            "sheet_length": 6.096,
-            "sheet_width": 0.9144,
-            "end_lap": 0.1524,
-            "side_lap": 0.0381,
             "pitch": 0.3048,
             "gauge": 0.00046,
-            "tolerance": 0.0015,
             "canning": 0.006,
             "buckle": 1.2,
-            "coil": 8.0
+            "support": 1.524
         },
         "standing_seam": {
             "section": {
@@ -147,13 +149,10 @@
                 ],
                 "mirrored": 1
             },
-            "sheet_width": 0.43,
             "pitch": 0.43,
             "gauge": 0.0007,
-            "tolerance": 0.0015,
             "canning": 0.007,
-            "buckle": 0.9,
-            "coil": 8.0
+            "buckle": 0.9
         },
         "tall_seam": {
             "section": {
@@ -163,15 +162,11 @@
                 ],
                 "mirrored": 1
             },
-            "sheet_width": 0.4064,
             "pitch": 0.4064,
             "gauge": 0.0006,
-            "tolerance": 0.0015,
             "canning": 0.005,
-            "buckle": 1.1,
-            "coil": 8.0
+            "buckle": 1.1
         },
-        "lapped_plates": { "section": { "corners": [{ "place": 0.2 }, { "place": 0.6 }] }, "sheet_length": 3.1, "sheet_width": 1.2, "end_lap": 0.05, "side_lap": 0.06, "pitch": 1.2, "gauge": 0.004, "tolerance": 0.003, "canning": 0.002, "buckle": 1.4, "coil": 8.0 },
         "riveted_bands": {
             "section": {
                 "corners": [
@@ -182,26 +177,19 @@
                     { "place": 0.266, "height": 0.014, "radius": 0.003 }
                 ]
             },
-            "fasteners": "rivets",
-            "sheet_width": 1.12,
             "pitch": 0.28,
             "gauge": 0.006,
-            "angle": 1.5708,
-            "tolerance": 0.003,
-            "coil": 8.0
+            "angle": 1.5708
         },
         "double_lock": {
             "source": "Double lock standing seam 25 mm high in 0.7 mm zinc, trays 530 mm apart. The outline folds over itself and hides the inner welt. Fold widths are estimates",
             "section": { "corners": [{ "radius": 0.0015 }, { "height": 0.0245, "radius": 0.0008 }, { "place": 0.0065, "height": 0.0245, "radius": 0.0008 }, { "place": 0.0065, "height": 0.0125, "radius": 0.0006 }, { "place": 0.0022, "height": 0.0125, "radius": 0.0006 }, { "place": 0.0022, "radius": 0.0015 }] },
-            "sheet_width": 0.53,
             "pitch": 0.53,
             "gauge": 0.0007,
-            "tolerance": 0.0015,
             "canning": 0.006,
             "buckle": 0.8,
-            "coil": 8.0,
-            "fasteners": { "spacing": 0.4 },
-            "seed": 8
+            "seed": 8,
+            "support": 0.4
         },
         "dovetail_deck": {
             "source": "Re-entrant deck, ribs 51 mm deep every 150 mm. Widths of the rib are estimates",
@@ -212,16 +200,10 @@
                 ],
                 "mirrored": 1
             },
-            "sheet_length": 4.0,
-            "sheet_width": 0.6,
-            "end_lap": 0.05,
-            "side_lap": 0.02,
             "pitch": 0.15,
             "gauge": 0.0009,
-            "tolerance": 0.001,
             "canning": 0.002,
             "buckle": 1.0,
-            "coil": 8.0,
             "seed": 9
         },
         "batten_seam": {
@@ -233,17 +215,12 @@
                 ],
                 "mirrored": 1
             },
-            "sheet_length": 1.8,
-            "sheet_width": 0.52,
-            "end_lap": 0.012,
             "pitch": 0.52,
             "gauge": 0.0006,
-            "tolerance": 0.002,
             "canning": 0.009,
             "buckle": 0.7,
-            "coil": 4.0,
-            "fasteners": { "spacing": 0.45 },
-            "seed": 10
+            "seed": 10,
+            "support": 0.45
         },
         "fluted_cladding": {
             "source": "Narrow box ribs drawn as the die shapes them, sprung back by a yield strain of 0.0027 for full hard steel. Sizes are estimates",
@@ -254,33 +231,13 @@
                 ],
                 "mirrored": 1
             },
-            "fasteners": { "base": "pan_screws", "stride": 6.0, "place": 0.5 },
-            "sheet_length": 6.0,
-            "sheet_width": 1.0,
-            "end_lap": 0.1,
-            "side_lap": 0.02,
             "pitch": 0.05,
             "gauge": 0.0006,
-            "tolerance": 0.001,
             "strain": 0.0027,
-            "coil": 8.0,
-            "seed": 11
+            "seed": 11,
+            "support": 1.524
         },
-        "open_joint_plates": {
-            "source": "Weathering steel plates hung clear of each other, as photographed for the metal study. Sizes are estimates",
-            "section": { "corners": [{ "place": 0.04 }, { "place": 0.9395 }] },
-            "fasteners": "panel_screws",
-            "sheet_length": 3.0,
-            "sheet_width": 0.98,
-            "gap": [0.011, 0.011],
-            "pitch": 0.9,
-            "gauge": 0.004,
-            "tolerance": 0.0012,
-            "canning": 0.0015,
-            "buckle": 2.0,
-            "coil": 8.0,
-            "seed": 12
-        }
+        "flat_plate": { "source": "Buckles are estimates", "section": { "corners": [{ "place": 0.04 }, { "place": 0.9395 }] }, "pitch": 0.9, "gauge": 0.004, "canning": 0.0015, "buckle": 2.0, "support": 0.5, "seed": 12 }
     },
     "material_stamping": {
         "five_bar": { "rows": { "spacing": [0.0565685, 0.0282843], "stagger": 0.5 }, "section": "lug", "gauge": 0.001, "extent": [0.034, 0.0045], "taper": 0.35, "turn": 0.785398, "alternate": [0.0, 1.570796], "gap": 0.0075, "worn": 0.00015, "traffic": 0.6, "bars": 5 },
@@ -290,9 +247,21 @@
         "hexagons": { "rows": { "spacing": [0.01031875, 0.0089363], "stray": 5.2e-5, "stagger": 0.5 }, "section": "burr", "gauge": 0.0015, "extent": [0.00714375, 0.00714375], "corner": 0.0002, "turn": 1.570796, "open": 1.0, "sides": 6 },
         "tread_grate": { "rows": { "spacing": [0.0417, 0.0417] }, "section": "bar", "gauge": 0.0028, "extent": [0.034, 0.0085], "corner": 0.0012, "alternate": [1.570796, 1.570796], "worn": 0.0002, "traffic": 0.6, "sides": 4 },
         "engraved_lozenges": { "rows": { "spacing": [0.006, 0.0052], "stagger": 0.5 }, "section": { "base": "lug", "corners": [{ "place": -0.55, "height": -0.55 }, {}] }, "gauge": 0.0003, "extent": [0.0056, 0.0011], "taper": 1.0, "turn": 0.785398, "alternate": [1.570796, 1.570796] },
-        "teardrop": { "rows": { "spacing": [0.0385, 0.0385] }, "section": "lug", "gauge": 0.0024, "extent": [0.031, 0.0085], "taper": 0.95, "turn": 0.785398, "alternate": [1.570796, 1.570796], "worn": 0.0003, "traffic": 0.5 }
+        "teardrop": { "rows": { "spacing": [0.0385, 0.0385] }, "section": "lug", "gauge": 0.0024, "extent": [0.031, 0.0085], "taper": 0.95, "turn": 0.785398, "alternate": [1.570796, 1.570796], "worn": 0.0003, "traffic": 0.5 },
+        "washers": { "source": "Bonded washers 15 mm across, whose load dishes the sheet. Heights are estimates", "rows": "crest_rows", "section": "washer", "gauge": 0.0013, "extent": [0.015, 0.015], "attached": 1, "ground": "wall" },
+        "hex_heads": { "source": "Heads 8 mm across flats. The height is an estimate", "rows": "crest_rows", "section": "head", "gauge": 0.0034, "extent": [0.008, 0.008], "corner": 0.0002, "spin": 1.0, "sides": 6, "attached": 1, "ground": "wall" },
+        "countersunk_heads": { "source": "Trim heads 18 mm across. Sizes are estimates", "rows": "plate_rows", "section": "countersunk", "gauge": 0.00144, "extent": [0.018, 0.018], "attached": 1, "ground": "unit" },
+        "head_slots": { "source": "Slots of those heads, each stopped at its own angle", "rows": "plate_rows", "section": "slot", "gauge": 0.0016, "extent": [0.0167, 0.0016], "spin": 1.0, "ground": "unit" },
+        "rivets": { "source": "Button heads 44 mm across. Sizes are estimates", "rows": "band_rows", "section": "button", "gauge": 0.0136, "extent": [0.044, 0.044], "attached": 1, "ground": "wall" }
     },
     "material_interlacing": {
+        "wire_cloth": {
+            "ways": [
+                { "name": "warp", "section": "wire", "direction": 1.5708, "crimp": 0.5 },
+                { "name": "weft", "section": "wire", "crimp": 0.5 }
+            ],
+            "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }]
+        },
         "hexagonal_netting": {
             "ways": [
                 {
@@ -323,24 +292,14 @@
     "material_mesh": {
         "crimped": {
             "source": "Wire cloth of 1/2 in. openings in 0.120 in. wire, ASTM E2016",
-            "strands": {
-                "ways": [
-                    { "name": "warp", "section": "wire", "width": 0.003048, "thickness": 0.003048, "pitch": 0.015748, "direction": 1.5708, "crimp": 0.5, "tolerance": 0.0002 },
-                    { "name": "weft", "section": "wire", "width": 0.003048, "thickness": 0.003048, "pitch": 0.015748, "crimp": 0.5, "tolerance": 0.0002 }
-                ],
-                "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
-                "level": 0.2,
-                "seed": 1
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.003048, "thickness": 0.003048, "pitch": 0.015748, "tolerance": 0.0002 }, "weft": { "width": 0.003048, "thickness": 0.003048, "pitch": 0.015748, "tolerance": 0.0002 } }, "level": 0.2, "seed": 1 },
             "coil": 4.0
         },
         "twilled": {
             "source": "10 mesh in 0.025 in. wire, ASTM E2016. Every wire over two and under two",
             "strands": {
-                "ways": [
-                    { "name": "warp", "section": "wire", "width": 0.000635, "thickness": 0.000635, "pitch": 0.00254, "direction": 1.5708, "crimp": 0.5, "tolerance": 2e-5 },
-                    { "name": "weft", "section": "wire", "width": 0.000635, "thickness": 0.000635, "pitch": 0.00254, "crimp": 0.5, "tolerance": 3e-5 }
-                ],
+                "base": "wire_cloth",
+                "ways": { "warp": { "width": 0.000635, "thickness": 0.000635, "pitch": 0.00254, "tolerance": 2e-5 }, "weft": { "width": 0.000635, "thickness": 0.000635, "pitch": 0.00254, "tolerance": 3e-5 } },
                 "crossings": [{ "first": "warp", "second": "weft", "over": 2, "under": 2, "step": 1 }],
                 "level": 0.1,
                 "seed": 2
@@ -349,51 +308,22 @@
         },
         "dutch": {
             "source": "Plain Dutch filter cloth 24 x 110 mesh in 0.015 and 0.010 in. wire. The heavy warp stays straight and the weft closes up on it",
-            "strands": {
-                "ways": [
-                    { "name": "warp", "section": "wire", "width": 0.000381, "thickness": 0.000381, "pitch": 0.00105833, "direction": 1.5708, "crimp": 0.0, "tolerance": 1e-5 },
-                    { "name": "weft", "section": "wire", "width": 0.000254, "thickness": 0.000254, "pitch": 0.00023091, "crimp": 1.0, "tolerance": 6e-6 }
-                ],
-                "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
-                "seed": 3
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.000381, "thickness": 0.000381, "pitch": 0.00105833, "crimp": 0.0, "tolerance": 1e-5 }, "weft": { "width": 0.000254, "thickness": 0.000254, "pitch": 0.00023091, "crimp": 1.0, "tolerance": 6e-6 } }, "seed": 3 },
             "coil": 4.0
         },
         "lock_crimped": {
             "source": "1 in. mesh in 0.135 in. wire, crimped before weaving so each wire is locked at a crossing and runs level between",
-            "strands": {
-                "ways": [
-                    { "name": "warp", "section": "wire", "width": 0.003429, "thickness": 0.003429, "pitch": 0.0254, "direction": 1.5708, "crimp": 0.5, "tolerance": 0.0001 },
-                    { "name": "weft", "section": "wire", "width": 0.003429, "thickness": 0.003429, "pitch": 0.0254, "crimp": 0.5, "tolerance": 0.0001 }
-                ],
-                "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
-                "level": 0.65,
-                "seed": 4
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.003429, "thickness": 0.003429, "pitch": 0.0254, "tolerance": 0.0001 }, "weft": { "width": 0.003429, "thickness": 0.003429, "pitch": 0.0254, "tolerance": 0.0001 } }, "level": 0.65, "seed": 4 },
             "coil": 4.0
         },
         "rod_and_cable": {
             "source": "Facade fabric of stiff rods held by flat groups of four cables. Sizes are estimates",
-            "strands": {
-                "ways": [
-                    { "name": "cables", "section": "wire", "width": 0.00075, "thickness": 0.00075, "pitch": 0.0264, "direction": 1.5708, "crimp": 1.0, "grouped": 4, "spacing": 0.0008 },
-                    { "name": "rods", "section": "wire", "width": 0.0015, "thickness": 0.0015, "pitch": 0.003, "crimp": 0.0, "tolerance": 5e-5 }
-                ],
-                "crossings": [{ "first": "cables", "second": "rods", "over": 1, "under": 1, "step": 1 }],
-                "seed": 5
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.00075, "thickness": 0.00075, "pitch": 0.0264, "crimp": 1.0, "grouped": 4, "spacing": 0.0008 }, "weft": { "width": 0.0015, "thickness": 0.0015, "pitch": 0.003, "crimp": 0.0, "tolerance": 5e-5 } }, "seed": 5 },
             "coil": 4.0
         },
         "welded": {
             "source": "50 mm squares in 3 mm wire, the cross wires sunk into the line wires, ASTM A1064",
-            "strands": {
-                "ways": [
-                    { "name": "line", "section": "wire", "width": 0.003, "thickness": 0.003, "pitch": 0.05, "direction": 1.5708, "crimp": 0.5, "tolerance": 0.0003 },
-                    { "name": "cross", "section": "wire", "width": 0.003, "thickness": 0.003, "pitch": 0.05, "crimp": 0.5, "tolerance": 0.0003 }
-                ],
-                "sunk": 0.25,
-                "seed": 6
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.003, "thickness": 0.003, "pitch": 0.05, "tolerance": 0.0003 }, "weft": { "width": 0.003, "thickness": 0.003, "pitch": 0.05, "tolerance": 0.0003 } }, "crossings": [], "sunk": 0.25, "seed": 6 },
             "coil": 4.0
         },
         "bar_grating": {
@@ -501,7 +431,9 @@
             "stop": 0.18
         },
         "weaved": { "source": "A stick run swung from side to side to fill a wide joint. Sizes are estimates", "base": "stick", "width": 0.012, "hand": 0.6, "weave": 0.0035, "beat": 0.0065, "stop": 0.12, "seed": 4 },
-        "machine": { "source": "Submerged arc: a smooth broad bead with no drops. Sizes are estimates", "crown": "flat_crown", "ripple": "low_scallop", "tint": "steel_weld", "width": 0.018, "origin": 0.05, "pitch": 0.002, "hand": 0.03, "bow": 1.3, "wander": 5e-5, "swelling": 0.006, "reach": 0.3, "seed": 5 }
+        "machine": { "source": "Submerged arc: a smooth broad bead with no drops. Sizes are estimates", "crown": "flat_crown", "ripple": "low_scallop", "tint": "steel_weld", "width": 0.018, "origin": 0.05, "pitch": 0.002, "hand": 0.03, "bow": 1.3, "wander": 5e-5, "swelling": 0.006, "reach": 0.3, "seed": 5 },
+        "soft_solder": { "source": "Lead and tin run into a seam with an iron and wiped, smooth and low. Sizes are estimates", "synonyms": ["soldered seam"], "crown": "flat_crown", "filler": { "metal": "conductor_lead" }, "width": 0.006, "origin": 0.05, "wander": 0.0004, "swelling": 0.18, "reach": 0.03, "seed": 6 },
+        "hard_solder": { "source": "A narrow line of silver solder, filed nearly flush. Sizes are estimates", "synonyms": ["brazed seam", "silver solder"], "base": "soft_solder", "filler": { "metal": "conductor_silver" }, "width": 0.0012, "wander": 0.0001, "swelling": 0.3, "reach": 0.012, "seed": 7 }
     },
     "material_marks": { "battered": { "share": 0.6, "size": 0.03, "least": 0.3, "depth": 0.006, "spread": 0.8, "seed": 3, "easing": 2.0 } }
 }

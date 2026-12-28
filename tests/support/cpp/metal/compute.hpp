@@ -195,7 +195,6 @@ struct Render_draw {
     MTLPrimitiveType primitive{MTLPrimitiveTypeTriangle};
     NSUInteger vertex_count{3U};
     NSUInteger instance_count{1U};
-    NSUInteger base_instance{0U};
     std::vector<Texture_binding> vertex_textures{};
     std::vector<id<MTLAllocation>> indirect_resources{};
     id<MTLDepthStencilState> _Nullable depth_stencil_state{};
@@ -250,7 +249,7 @@ struct Step : std::variant<Dispatch, Fill, Render_pass> {
 
 // --- [COMMITS]
 
-enum class Commit_mode : std::uint8_t { unmeasured, pass_timestamps, stage_timestamps_precise };
+enum class Commit_mode : std::uint8_t { unmeasured, pass_timestamps };
 
 struct Gpu_interval {
     double start;

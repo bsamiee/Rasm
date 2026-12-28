@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/session/session.h"
@@ -70,7 +71,7 @@ auto stated_passes(const Spans_parameters& settings, const scheduling_request& r
     std::vector<std::byte> storage(imaging_sort_plan(&sort, &request, nullptr, 0U, nullptr));
     REQUIRE(imaging_sort_plan(&sort, &request, storage.data(), storage.size(), nullptr) == storage.size());
     const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
-    return graphics::scheduling::listed(plan.passes, plan.pass_count)
+    return data::outcomes::borrowed(plan.passes, plan.pass_count)
            | std::views::transform([](const scheduling_pass& pass) static { return Stated_pass{.function = pass.function, .grid = {pass.grid[0], pass.grid[1]}}; })
            | std::ranges::to<std::vector>();
 }

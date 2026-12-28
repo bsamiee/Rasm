@@ -101,6 +101,7 @@ struct PlanStatement: Sendable {
         let group: MTLSize?
         let counted: (place: Int, offset: Int)?
         let weight: Double
+        let cut: scheduling_axis_flags
 
         fileprivate var touches: [(place: Int, access: scheduling_access, usage: MTLTextureUsage)] {
             let bound = arguments.compactMap { argument in argument.place.map { ($0, argument.access, argument.access.usage) } }
@@ -274,6 +275,7 @@ extension PlanStatement.Step {
         origin = unsafe SIMD3(stated.origin.0, stated.origin.1, stated.origin.2)
         unit = unsafe stated.unit
         group = unsafe stated.group.0 == 0 ? nil : MTLSize(width: Int(stated.group.0), height: max(Int(stated.group.1), 1), depth: max(Int(stated.group.2), 1))
+        cut = unsafe stated.cut
         weight = unsafe stated.weight > 0 ? Double(stated.weight) : 1
         counted = unsafe index(counted: stated.counted).map { unsafe ($0, Int(clamping: stated.counted_offset)) }
     }

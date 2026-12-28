@@ -116,6 +116,8 @@ Arguments apply left to right, `--python-exit-code` and the `.blend` before `--p
 blender --python-use-system-env --background <file.blend> -o <absolute path> -E <engine> --python-exit-code 1 --python <absolute script.py> -- <args>
 ```
 
+From the checkout, run heavy portable probes with `navgan run --scratch <dir> blender --background --python-exit-code 1 --python probe.py`. Keep scene inputs beside the script. For committed inputs, use `navgan run --commit HEAD blender --background <args>`.
+
 Background runs follow host rules:
 - Run tests on a fresh profile, with extension archives installed into that profile
 - Background mode keeps Blender out of the macOS Dock. `--command` selects background mode

@@ -9,6 +9,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 
 namespace graphics::imaging {
 
@@ -24,8 +25,6 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
 
-constexpr auto widest = 16384.0;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto rows_of(const imaging_sensor_capture& capture, std::uint32_t height) -> double {
@@ -40,13 +39,13 @@ auto carried(const imaging_sensor_capture& capture) -> std::expected<void, sched
         within("sensor.efficiency", capture.sensor.efficiency, least_normal, 1.0),
         within("sensor.speed", capture.sensor.speed, least_normal, greatest_finite),
         within("exposure.sensitivity", capture.exposure.sensitivity, least_normal, greatest_finite),
-        within("rows", capture.rows, 0.0, widest));
+        within("rows", capture.rows, 0.0, grid_longest_side));
 }
 
 auto planned(const imaging_sensor_capture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto whole = stated.whole.y > 0U ? stated.whole : metal_grid_origin{request.width, request.height};
     const auto sensels = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::round(rows_of(stated, whole.y) * pixels / whole.y)); };
-    return carried(stated).and_then([&] { return within("rows", sensels(whole.x), 1.0, widest); }).transform([&] {
+    return carried(stated).and_then([&] { return within("rows", sensels(whole.x), 1.0, grid_longest_side); }).transform([&] {
         Plan plan{request, imaging_sensor_role_picture};
         auto capture = stated;
         capture.rows = sensels(whole.y);
@@ -57,8 +56,10 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
         const auto layered = capture.sensor.filter == imaging_sensor_filter_layered;
         const auto picture = as_role(imaging_sensor_role_picture, plan.picture(scheduling_format_any));
         const auto scene = plan.supplied(imaging_sensor_role_scene);
-        const auto smear =
-            capture.sensor.smear > 0.0F ? plan.run({.function = "imaging_sensor_columns"}, plane(scheduling_format_rgba32_float, request.width, 1U), {.resources = {scene}}) : Resource::none;
+        const auto columns = [&] {
+            return plan.run({.function = "imaging_area_mean", .weight = static_cast<float>(request.height)}, plane(scheduling_format_rgba32_float, request.width, 1U), {.resources = {scene}});
+        };
+        const auto smear = capture.sensor.smear > 0.0F ? columns() : Resource::none;
         const auto raw = plan.run({.function = "imaging_sensor_expose"},
             as_role(imaging_sensor_role_raw, plane(layered ? scheduling_format_rgba32_float : scheduling_format_r32_float, width, height)),
             {.resources = {scene, plan.supplied(imaging_sensor_role_infrared), plan.supplied(imaging_sensor_role_lamp), smear}, .records = {Record{capture}}});

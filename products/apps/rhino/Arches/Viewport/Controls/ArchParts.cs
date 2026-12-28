@@ -483,7 +483,7 @@ internal static class ArchParts {
             .ToSeq().Map(static handle => (handle with { Appearance = new HandlePaint.Paint(GuideDrawing.Ink) })
                 .Gripped(static grip => grip with { Rank = 2, Style = grip.Style with { PickboxRadius = 12d, Reveal = WidgetReveal.Near(90d) } })))
             with { Offered = static state => state.Bays > 1, Follows = static state => string.Create(CultureInfo.CurrentCulture, $"{state.Bays} bays") },
-        s_stones, Typed(ArchParameters.Type),
+        s_stones, Typed(ArchParameters.Type), Typed(ArchParameters.Name),
         Typed(ArchParameters.Heading) with { Offered = static state => state.Arch.Row.Rail.IsNone && state.Arch.Wall.IsNone },
         Typed(ArchParameters.Crown) with { Offered = static state => state.Type.Crowns.Count > 1 },
         Typed(ArchParameters.Lobes) with { Offered = static state => state.Type.Lobes.IsSome },

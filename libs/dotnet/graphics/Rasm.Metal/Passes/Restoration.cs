@@ -137,7 +137,7 @@ internal static class Restoration {
                 let donors = Slots(pictures.Map(Some)) + Slots(motions)
                 from known in held.Scratch
                 from parted in held.Scope.Dispatch(record.Called(ShaderFunction.ImagingRepairDifferences), known, [Some(held.Source), Some(marks), .. donors])
-                from pyramid in Resampling.Pyramid(held.Extent, (MPSImage)known, levels, levels, Reduced)
+                from pyramid in toSeq(Range(0, levels)).FoldM(Seq((held.Extent, Image: (MPSImage)known)), (finer, _) => Reduced(held.Scope, finer[^1]).Map(next => finer.Add(next))).As()
                 from spread in toSeq(Range(0, levels)).Rev().FoldM(pyramid[^1].Image, (coarse, level) => Joined(pyramid[level], coarse))
                 from repaired in held.Scope.Dispatch(record.Called(ShaderFunction.ImagingRepaired), held.Destination,
                     [evidence, Some(held.Source), Some(marks), .. donors, Some(spread), before])
@@ -160,10 +160,11 @@ internal static class Restoration {
             }).Settings;
         }
 
-        IO<MPSImage> Reduced(MPSImage finer, PixelExtent extent, int level)
-            => from coarse in target.Scope.Scratch(extent)
-               from reduced in target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingSpreadReduced), coarse, [finer])
-               select (MPSImage)coarse;
+        static IO<(PixelExtent Extent, MPSImage Image)> Reduced(CommandScope scope, (PixelExtent Extent, MPSImage Image) finer)
+            => from extent in IO.lift(PixelExtent.Validated((finer.Extent.Width + 1) / 2, (finer.Extent.Height + 1) / 2))
+               from coarse in scope.Scratch(extent)
+               from reduced in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingSpreadReduced), coarse, [finer.Image])
+               select (extent, (MPSImage)coarse);
 
         IO<MPSImage> Joined((PixelExtent Extent, MPSImage Image) fine, MPSImage coarse)
             => from output in target.Scope.Scratch(fine.Extent)

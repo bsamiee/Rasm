@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "forces.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
@@ -237,7 +238,7 @@ auto lowered(const simulation_particle_step& step) -> std::expected<Lowered, sch
             .sources = {}
         }
     };
-    return each_of(each_of(std::move(blank), scheduling::listed(design.forces, design.force_count), moves), scheduling::listed(design.sources, design.source_count), gives)
+    return each_of(each_of(std::move(blank), data::outcomes::borrowed(design.forces, design.force_count), moves), data::outcomes::borrowed(design.sources, design.source_count), gives)
         .transform([&](Lowered made) {
             made.frame.company = made.flocks ? company_of(step.domain, made.frame.company.reach, step.capacity) : neighbor_grid{};
             made.frame.batches = static_cast<std::uint32_t>(made.batches.size());
@@ -347,7 +348,7 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
 
 auto row_of(Rows& rows, const field_graph& graph, const field_node& entry, std::size_t bytes, const char* control, std::size_t index) -> std::expected<std::size_t, scheduling_refusal> {
     std::array<std::byte, simulation_particle_record_bytes> record{};
-    std::ranges::copy(scheduling::listed(static_cast<const std::byte*>(entry.record), bytes), record.begin());
+    std::ranges::copy(data::outcomes::borrowed(static_cast<const std::byte*>(entry.record), bytes), record.begin());
     return rows.add(graph, record, entry.type).or_else([&](const field_lowered& lowered) -> std::expected<std::size_t, scheduling_refusal> { return refused(control, index, lowered.field); });
 }
 

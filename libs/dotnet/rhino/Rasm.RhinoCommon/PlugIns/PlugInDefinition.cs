@@ -42,7 +42,7 @@ public sealed record PlugInDefinition : IPlugInDefinition {
     public Seq<IO<Unit>> Load { get; init; }
     public Option<Func<RenderTexture, bool>> IsTextureSupported { get; init; }
     public Seq<DocumentData> Stored { get; init; }
-    public Option<HelpTopic> Help { get; init; }
+    public Option<string> Help { get; init; }
     public Option<Func<nint, IO<Unit>>> HelpWindow { get; init; }
     public Option<object> Published { get; init; }
 

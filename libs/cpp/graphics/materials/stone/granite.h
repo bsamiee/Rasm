@@ -209,7 +209,7 @@ inline auto material_granite::operator()(const Surface_state held) const -> Surf
         const Constituent_stack above = place.above;
         const Dual<2> shown = above.exposed;
         const float veiled = 1.0F - above.shown();
-        const auto walls = metal::any(above.stain < 1.0F) ? recolored(rock.surface, rock.surface.base.rgb * above.stain) : rock.surface;
+        const auto walls = metal::any(above.stain != 1.0F) ? recolored(rock.surface, rock.surface.base.rgb * above.stain) : rock.surface;
         const auto surface = veiled > 0.0F ? phase_mixed(walls, above.constituent().surface(sawn.surface), veiled) : walls;
         const bool vein = veiled > 0.5F;
         const Dual<2> resistance(rock.hardness.x, 0.0F, metal::float2x2(0.0F), metal::fdim(rock.hardness.y, rock.hardness.x * rock.hardness.x));

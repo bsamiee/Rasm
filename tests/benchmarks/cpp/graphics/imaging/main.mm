@@ -15,10 +15,8 @@ auto bench::register_benchmarks() -> void {
         const auto context = open_context(std::chrono::steady_clock::now, std::filesystem::temp_directory_path);
         std::ranges::for_each(
             std::array{
-                imaging::register_optics,
                 imaging::register_camera,
                 imaging::register_film,
-                imaging::register_focus,
                 imaging::register_video,
                 imaging::register_warping,
                 imaging::register_painting,

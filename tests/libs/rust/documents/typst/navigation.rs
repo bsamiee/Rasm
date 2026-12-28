@@ -36,13 +36,16 @@ fn reference_edits_follow_bound_imports_through_shadowing_and_preserve_the_previ
     references.rename(&mut editor, "duty-rate")?;
     let after = editor.compile::<PagedDocument>()?;
     assert_eq!(after.world.source(price)?.text(), "#let duty-rate = 3\n#let total = duty-rate + 1");
-    assert_eq!(after.world.source(editor.main)?.text(), r#"🧭 #import "price.typ" as costs: duty-rate, duty-rate as fee
+    assert_eq!(
+        after.world.source(editor.main)?.text(),
+        r#"🧭 #import "price.typ" as costs: duty-rate, duty-rate as fee
 #let charge(tax) = tax + 1
 #let options = (tax: duty-rate)
 #if false [#duty-rate #costs.duty-rate] else [#costs.duty-rate]
 #metadata((options.tax, charge(duty-rate), fee)) <results>
 #let tax = duty-rate + 9
-#tax"#);
+#tax"#
+    );
     assert_eq!(before.world.source(price)?.text(), sheet);
     assert_eq!(before.world.source(editor.main)?.text(), text);
     Ok(())
@@ -64,11 +67,14 @@ fn named_arguments_follow_a_closure_through_an_alias_but_leave_the_default_and_o
     let mut editor = before.world.editor();
     references.rename(&mut editor, "factor")?;
     let after = editor.compile::<PagedDocument>()?;
-    assert_eq!(after.world.source(main)?.text(), "#let scale = 3
+    assert_eq!(
+        after.world.source(main)?.text(),
+        "#let scale = 3
 #let price(factor: scale) = factor * 2
 #let other(scale: 1) = scale
 #let apply = price
-#metadata((apply(factor: scale), other(scale: scale))) <totals>");
+#metadata((apply(factor: scale), other(scale: scale))) <totals>"
+    );
     Ok(())
 }
 
@@ -77,12 +83,8 @@ fn switching_a_transitive_import_invalidates_every_edit_even_when_the_selected_n
     let text = "#import \"table.typ\": *\n#tax";
     let mut editor = project(text)?.into_editor();
     let [table, price, rates] = ["table.typ", "price.typ", "rates.typ"].try_map(file_id)?;
-    let write = |file, text: &'static str| Change::Write { file, bytes: Some(Bytes::from_string(text)) };
-    editor.revise([
-        write(table, "#import \"price.typ\": *"),
-        write(price, "#let tax = 1"),
-        write(rates, "#let tax = 2"),
-    ])?;
+    let write = |file, content: &'static str| Change::Write { file, bytes: Some(Bytes::from_string(content)) };
+    editor.revise([write(table, "#import \"price.typ\": *"), write(price, "#let tax = 1"), write(rates, "#let tax = 2")])?;
     let before = editor.compile::<PagedDocument>()?;
     let selected = before.world.source(editor.main)?;
     let span = LinkedNode::new(selected.root()).rightmost_leaf().ok_or(Location::caller())?.span();

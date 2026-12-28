@@ -181,14 +181,14 @@ extension CrashReport {
             }
             let data = try input.descriptor.readData(fromAbsoluteOffset: 0, length: length)
             let current = try WrittenFile(file, input.descriptor.stat())
-            switch kind {
+            switch (kind, data.first == UInt8(ascii: "{")) {
             case _ where current != opened: return nil
             case _ where data.count != length: throw Errno.ioError
-            case .crash:
+            case (.crash, _), (.diag, true):
                 let lines = data.split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false)
                 let header = try decoder.decode(AnalyticsReport.Header.self, from: lines[0])
                 return try header.bugType == "309" ? Self(header, decoder.decode(AnalyticsReport.Body.self, from: lines.dropFirst().first ?? Data()), from: file) : nil
-            case .hang, .diag, .spin: return try Self(kind, text: String(decoding: data, as: UTF8.self), from: file)
+            case (.hang, _), (.diag, false), (.spin, _): return try Self(kind, text: String(decoding: data, as: UTF8.self), from: file)
             }
         }.flatMap(\.self)
     }

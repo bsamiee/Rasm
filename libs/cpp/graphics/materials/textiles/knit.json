@@ -1,18 +1,221 @@
 {
     "material_knit": {
-        "jersey": {"source": "Single jersey of 14 wales and 21 courses per cm in 19.7 tex cotton: athletic wear study, table 1 (scitechnol.com, article 11418). Loop shape after Leaf and Glaskin 1955", "yarn": {"fiber": "cotton", "color": [0.36, 0.37, 0.38], "melange": [{"name": "blend", "color": [0.11, 0.115, 0.12], "share": 0.35}], "diameter": 0.00021, "twist": 800.0, "unevenness": 0.065, "reach": 0.012, "drift": 5.3, "looseness": 0.2, "shade": 0.04, "wander": 0.06}, "loop": {"gauge": [0.000714, 0.000476], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "skew": 0.03, "tension": 0.45}, "chart": {"wales": 1}, "hairs": "cotton", "easing": 1.0, "seed": 3},
-        "jersey_back": {"base": "jersey", "source": "The jersey above from behind", "loop": {"skew": 0.0}, "reverse": 1},
-        "slub_jersey": {"base": "jersey", "source": "The jersey above in a two-ply indigo slub yarn", "yarn": "indigo_slub", "loop": {"gauge": [0.0018, 0.00125], "unevenness": 0.05, "skew": 0.015}, "hairs": {"base": "brushed_cotton", "strands": {"orientation": 1.5708}}},
-        "striped_jersey": {"base": "jersey", "source": "The jersey above with 20 courses of white to 10 of navy, as a Breton shirt", "yarn": {"color": [0.74, 0.72, 0.66], "melange": {"blend": {"share": 0.0}}}, "dyes": [{"color": [0.012, 0.02, 0.055]}], "stripes": {"runs": [{"count": 20}, {"dye": 1, "count": 10}]}},
-        "laddered_jersey": {"base": "jersey", "source": "The jersey above with two stitches let go. The runs are an example", "yarn": {"color": [0.045, 0.045, 0.05], "melange": {"blend": {"color": [0.09, 0.09, 0.095]}}}, "loop": {"gauge": [0.0011, 0.00078]}, "chart": {"stitches": [{}, {}, {}, {}, {}, {}, {}, {}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 2097664}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {"dropped": 512}, {}, {}, {}, {}, {}, {}, {}, {}], "wales": 32}},
-        "rib": {"source": "Courses of 1.65 mm, knit wales of 2.7 mm and pale and charcoal hairs that stay apart, read from a flatbed scan at 1,200 dpi", "yarn": {"fiber": "wool", "color": [0.17, 0.17, 0.175], "melange": [{"name": "pale", "color": [0.52, 0.5, 0.47], "share": 0.3}], "streaks": 0.3, "streak_length": 0.03, "diameter": 0.0009, "plies": 2, "ply_press": 0.4, "ply_twist": -180.0, "twist": 300.0, "unevenness": 0.08, "reach": 0.02, "drift": 5.3, "looseness": 0.5, "shade": 0.05, "wander": 0.06}, "loop": {"gauge": [0.0025, 0.00165], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.4}, "chart": {"stitches": [{"purled": 12}], "wales": 4}, "hairs": {"base": "wool", "strands": {"density": 0.09}}, "ribbing": 1.2, "drawn_in": 0.45, "easing": 1.0, "seed": 3},
-        "purl": {"source": "Aran weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system)", "yarn": "aran", "loop": {"gauge": [0.0056, 0.0043], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03}, "chart": {"stitches": [{"purled": 1}], "wales": 1}, "hairs": "wool", "easing": 1.0, "seed": 3},
-        "cable": {"source": "Aran weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). Crossing every 14 courses is an example", "yarn": "aran", "loop": {"gauge": [0.0056, 0.0043], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.38}, "chart": {"stitches": [{"purled": 3591}], "wales": 12}, "cable": {"wales": 3, "first": 3, "courses": 14.0, "lift": 1.1}, "hairs": "wool", "ribbing": 0.7, "easing": 1.0, "seed": 3},
-        "fishermans_rib": {"source": "Aran weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). A tuck on every second stitch, changing sides each course", "yarn": {"base": "aran", "color": [0.09, 0.13, 0.17]}, "loop": {"gauge": [0.0062, 0.0036], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.3}, "chart": {"stitches": [{"purled": 2, "tucked": 1}, {"purled": 2, "tucked": 2}], "wales": 2}, "hairs": {"base": "wool", "strands": {"density": 0.08}}, "ribbing": 1.4, "drawn_in": 0.25, "easing": 1.0, "seed": 3},
-        "linen_stitch": {"source": "Worsted weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). Every second stitch slipped with its yarn in front, one course to a color", "yarn": {"fiber": "wool", "color": [0.42, 0.36, 0.26], "diameter": 0.0021, "plies": 2, "ply_press": 0.35, "ply_twist": -90.0, "twist": 135.0, "unevenness": 0.07, "reach": 0.03, "drift": 5.3, "looseness": 0.4, "shade": 0.05, "wander": 0.06}, "dyes": [{"color": [0.05, 0.12, 0.13]}, {"color": [0.36, 0.1, 0.04]}], "stripes": {"runs": [{"count": 1}, {"dye": 1, "count": 1}, {"dye": 2, "count": 1}]}, "loop": {"gauge": [0.005, 0.0032], "bulge": 0.12, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.3}, "chart": {"stitches": [{"purled": 1, "slipped": 1}, {"purled": 2, "slipped": 2}], "wales": 2}, "hairs": "wool", "easing": 1.0, "seed": 3},
-        "fair_isle": {"source": "Worsted weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). The drawing is an example", "yarn": {"fiber": "wool", "color": [0.035, 0.055, 0.1], "diameter": 0.0021, "plies": 2, "ply_press": 0.35, "ply_twist": -90.0, "twist": 135.0, "unevenness": 0.07, "reach": 0.03, "drift": 5.3, "looseness": 0.4, "shade": 0.05, "wander": 0.06}, "dyes": [{"color": [0.62, 0.58, 0.48]}, {"color": [0.42, 0.08, 0.035]}], "loop": {"gauge": [0.0056, 0.005], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03}, "chart": {"stitches": [{}, {"dyes": 2730}, {}, {"dyes": 1092}, {"dyes_second": 584}, {"dyes_second": 336}, {"dyes_second": 224}, {"dyes_second": 585}, {"dyes_second": 224}, {"dyes_second": 336}, {"dyes_second": 584}, {"dyes": 1092}, {}, {}, {"dyes": 2730}, {}], "wales": 12}, "floats": {"carried": 1, "slack": 0.25}, "hairs": "wool", "easing": 1.0, "seed": 3},
-        "fair_isle_back": {"base": "fair_isle", "source": "The Fair Isle above from behind, where the yarn not in use runs from stitch to stitch", "reverse": 1},
-        "lace": {"source": "Lace weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). Each yarn over is paired with a decrease in the course below", "yarn": {"fiber": "cotton", "color": [0.76, 0.73, 0.66], "diameter": 0.0007, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.05, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.03, "wander": 0.06}, "loop": {"gauge": [0.0028, 0.0021], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.66}, "chart": {"stitches": [{"opened": 1, "left": 2}, {"opened": 2, "left": 4, "right": 64}, {"opened": 68, "left": 8, "right": 32}, {"opened": 40, "right": 16}, {"opened": 16, "left": 8, "right": 32}, {"opened": 40, "left": 4, "right": 64}, {"opened": 68, "left": 2, "right": 128}, {"opened": 130, "left": 1}], "wales": 8}, "opening": 0.45, "easing": 1.4, "seed": 3},
-        "net": {"source": "Mesh of 0.2 to 1.8 mm holes in polyester filament after US 8051684. Its chart is an example", "yarn": {"fiber": "polyester", "color": [0.04, 0.04, 0.042], "diameter": 0.00012, "twist": 100.0, "reach": 0.012, "drift": 5.3, "shade": 0.02, "wander": 0.06}, "loop": {"gauge": [0.0011, 0.0011], "bulge": 0.05, "height": 0.75, "depth": 0.58, "compression": 0.25, "unevenness": 0.01}, "chart": {"stitches": [{"opened": 1, "left": 2}, {"opened": 2, "left": 1}], "wales": 2}, "opening": 0.5, "easing": 0.9, "seed": 3}
+        "jersey": {
+            "source": "Single jersey of 14 wales and 21 courses per cm in 19.7 tex cotton: athletic wear study, table 1 (scitechnol.com, article 11418). Loop shape after Leaf and Glaskin 1955",
+            "yarn": { "fiber": "cotton", "color": [0.36, 0.37, 0.38], "melange": [{ "name": "blend", "color": [0.11, 0.115, 0.12], "share": 0.35 }], "diameter": 0.00021, "twist": 800.0, "unevenness": 0.065, "reach": 0.012, "drift": 5.3, "looseness": 0.2, "shade": 0.04, "wander": 0.06 },
+            "loop": { "gauge": [0.000714, 0.000476], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "skew": 0.03, "tension": 0.45 },
+            "chart": { "wales": 1 },
+            "hairs": "cotton",
+            "easing": 1.0,
+            "seed": 3
+        },
+        "jersey_back": { "base": "jersey", "source": "The jersey above from behind", "loop": { "skew": 0.0 }, "reverse": 1 },
+        "slub_jersey": { "base": "jersey", "source": "The jersey above in a two-ply indigo slub yarn", "yarn": "indigo_slub", "loop": { "gauge": [0.0018, 0.00125], "unevenness": 0.05, "skew": 0.015 }, "hairs": { "base": "brushed_cotton", "strands": { "orientation": 1.5708 } } },
+        "striped_jersey": {
+            "base": "jersey",
+            "source": "The jersey above with 20 courses of white to 10 of navy, as a Breton shirt",
+            "yarn": { "color": [0.74, 0.72, 0.66], "melange": { "blend": { "share": 0.0 } } },
+            "dyes": [{ "color": [0.012, 0.02, 0.055] }],
+            "stripes": { "runs": [{ "count": 20 }, { "dye": 1, "count": 10 }] }
+        },
+        "laddered_jersey": {
+            "base": "jersey",
+            "source": "The jersey above with two stitches let go. The runs are an example",
+            "yarn": { "color": [0.045, 0.045, 0.05], "melange": { "blend": { "color": [0.09, 0.09, 0.095] } } },
+            "loop": { "gauge": [0.0011, 0.00078] },
+            "chart": {
+                "stitches": [
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 2097664 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    { "dropped": 512 },
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {}
+                ],
+                "wales": 32
+            }
+        },
+        "rib": {
+            "source": "Courses of 1.65 mm, knit wales of 2.7 mm and pale and charcoal hairs that stay apart, read from a flatbed scan at 1,200 dpi",
+            "yarn": {
+                "fiber": "wool",
+                "color": [0.17, 0.17, 0.175],
+                "melange": [{ "name": "pale", "color": [0.52, 0.5, 0.47], "share": 0.3 }],
+                "streaks": 0.3,
+                "streak_length": 0.03,
+                "diameter": 0.0009,
+                "plies": 2,
+                "ply_press": 0.4,
+                "ply_twist": -180.0,
+                "twist": 300.0,
+                "unevenness": 0.08,
+                "reach": 0.02,
+                "drift": 5.3,
+                "looseness": 0.5,
+                "shade": 0.05,
+                "wander": 0.06
+            },
+            "loop": { "gauge": [0.0025, 0.00165], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.4 },
+            "chart": { "stitches": [{ "purled": 12 }], "wales": 4 },
+            "hairs": { "base": "wool", "strands": { "density": 0.09 } },
+            "ribbing": 1.2,
+            "drawn_in": 0.62,
+            "easing": 1.0,
+            "seed": 3
+        },
+        "purl": {
+            "source": "Aran weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system)",
+            "yarn": "aran",
+            "loop": { "gauge": [0.0056, 0.0043], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03 },
+            "chart": { "stitches": [{ "purled": 1 }], "wales": 1 },
+            "hairs": "wool",
+            "easing": 1.0,
+            "seed": 3
+        },
+        "cable": {
+            "source": "Aran weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). Crossing every 14 courses is an example",
+            "yarn": "aran",
+            "loop": { "gauge": [0.0056, 0.0043], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.38 },
+            "chart": { "stitches": [{ "purled": 3591 }], "wales": 12 },
+            "cables": [{ "wales": 3, "first": 3, "courses": 14, "lift": 1.1 }],
+            "hairs": "wool",
+            "ribbing": 0.7,
+            "easing": 1.0,
+            "seed": 3
+        },
+        "cardigan": {
+            "base": "cable",
+            "source": "The aran above in the panel of a cardigan: seed stitch between two ropes that turn against each other, purl on either side of each. The panel is an example",
+            "chart": { "stitches": [{ "purled": 12637955 }, { "purled": 12643075 }], "wales": 24 },
+            "cables": [
+                { "wales": 3, "first": 2, "courses": 8, "lift": 1.1 },
+                { "wales": 3, "first": 16, "courses": 8, "lift": -1.1 }
+            ],
+            "drawn_in": 0.2
+        },
+        "fishermans_rib": {
+            "source": "Aran weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). A tuck on every second stitch, changing sides each course",
+            "yarn": { "base": "aran", "color": [0.09, 0.13, 0.17] },
+            "loop": { "gauge": [0.0062, 0.0036], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.3 },
+            "chart": {
+                "stitches": [
+                    { "purled": 2, "tucked": 1 },
+                    { "purled": 2, "tucked": 2 }
+                ],
+                "wales": 2
+            },
+            "hairs": { "base": "wool", "strands": { "density": 0.08 } },
+            "ribbing": 1.4,
+            "drawn_in": 0.4,
+            "easing": 1.0,
+            "seed": 3
+        },
+        "linen_stitch": {
+            "source": "Worsted weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). Every second stitch slipped with its yarn in front, one course to a color",
+            "yarn": { "fiber": "wool", "color": [0.42, 0.36, 0.26], "diameter": 0.0021, "plies": 2, "ply_press": 0.35, "ply_twist": -90.0, "twist": 135.0, "unevenness": 0.07, "reach": 0.03, "drift": 5.3, "looseness": 0.4, "shade": 0.05, "wander": 0.06 },
+            "dyes": [{ "color": [0.05, 0.12, 0.13] }, { "color": [0.36, 0.1, 0.04] }],
+            "stripes": { "runs": [{ "count": 1 }, { "dye": 1, "count": 1 }, { "dye": 2, "count": 1 }] },
+            "loop": { "gauge": [0.005, 0.0032], "bulge": 0.12, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.3 },
+            "chart": {
+                "stitches": [
+                    { "purled": 1, "slipped": 1 },
+                    { "purled": 2, "slipped": 2 }
+                ],
+                "wales": 2
+            },
+            "hairs": "wool",
+            "easing": 1.0,
+            "seed": 3
+        },
+        "fair_isle": {
+            "source": "Worsted weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). The drawing is an example",
+            "yarn": { "fiber": "wool", "color": [0.035, 0.055, 0.1], "diameter": 0.0021, "plies": 2, "ply_press": 0.35, "ply_twist": -90.0, "twist": 135.0, "unevenness": 0.07, "reach": 0.03, "drift": 5.3, "looseness": 0.4, "shade": 0.05, "wander": 0.06 },
+            "dyes": [{ "color": [0.62, 0.58, 0.48] }, { "color": [0.42, 0.08, 0.035] }],
+            "loop": { "gauge": [0.0056, 0.005], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03 },
+            "chart": { "stitches": [{}, { "dyes": 2730 }, {}, { "dyes": 1092 }, { "dyes_second": 584 }, { "dyes_second": 336 }, { "dyes_second": 224 }, { "dyes_second": 585 }, { "dyes_second": 224 }, { "dyes_second": 336 }, { "dyes_second": 584 }, { "dyes": 1092 }, {}, {}, { "dyes": 2730 }, {}], "wales": 12 },
+            "floats": { "carried": 1, "slack": 0.25 },
+            "hairs": "wool",
+            "easing": 1.0,
+            "seed": 3
+        },
+        "fair_isle_back": { "base": "fair_isle", "source": "The Fair Isle above from behind, where the yarn not in use runs from stitch to stitch", "reverse": 1 },
+        "lace": {
+            "source": "Lace weight: Craft Yarn Council yarn weights (craftyarncouncil.com/standards/yarn-weight-system). Each yarn over is paired with a decrease in the course below",
+            "yarn": { "fiber": "cotton", "color": [0.76, 0.73, 0.66], "diameter": 0.0007, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.05, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.03, "wander": 0.06 },
+            "loop": { "gauge": [0.0028, 0.0021], "bulge": 0.21, "height": 0.94, "depth": 0.58, "compression": 0.25, "unevenness": 0.03, "tension": 0.66 },
+            "chart": {
+                "stitches": [
+                    { "opened": 1, "left": 2 },
+                    { "opened": 2, "left": 4, "right": 64 },
+                    { "opened": 68, "left": 8, "right": 32 },
+                    { "opened": 40, "right": 16 },
+                    { "opened": 16, "left": 8, "right": 32 },
+                    { "opened": 40, "left": 4, "right": 64 },
+                    { "opened": 68, "left": 2, "right": 128 },
+                    { "opened": 130, "left": 1 }
+                ],
+                "wales": 8
+            },
+            "opening": 0.45,
+            "easing": 1.4,
+            "seed": 3
+        },
+        "net": {
+            "source": "Mesh of 0.2 to 1.8 mm holes in polyester filament after US 8051684. Its chart is an example",
+            "yarn": { "fiber": "polyester", "color": [0.04, 0.04, 0.042], "diameter": 0.00012, "twist": 100.0, "reach": 0.012, "drift": 5.3, "shade": 0.02, "wander": 0.06 },
+            "loop": { "gauge": [0.0011, 0.0011], "bulge": 0.05, "height": 0.75, "depth": 0.58, "compression": 0.25, "unevenness": 0.01 },
+            "chart": {
+                "stitches": [
+                    { "opened": 1, "left": 2 },
+                    { "opened": 2, "left": 1 }
+                ],
+                "wales": 2
+            },
+            "opening": 0.5,
+            "easing": 0.9,
+            "seed": 3
+        }
     }
 }

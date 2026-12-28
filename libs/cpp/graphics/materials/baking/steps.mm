@@ -13,7 +13,6 @@ using graphics::scheduling::Argument;
 using graphics::scheduling::Bound;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
-using graphics::scheduling::Executor;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Kernel;
@@ -28,10 +27,6 @@ using graphics::scheduling::stopped;
 namespace graphics::materials {
 
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto idle_bytes = std::uint64_t{1U};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,11 +58,9 @@ auto Recorder::enqueue(const Pass& pass) -> void {
     storing.outcome = storing.outcome.and_then([&] { return send(std::span{&step, 1UZ}); });
 }
 
-auto Recorder::run(scheduling_planner planner,
-    const void* asked,
-    MTLSize extent,
-    const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
-    const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> Planned {
+auto Recorder::run(
+    scheduling_planner planner, const void* asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted)
+    -> Planned {
     constexpr auto most_roles = std::numeric_limits<std::uint64_t>::digits;
     const auto roles = [](std::uint64_t held, const auto& entry) static { return held | std::uint64_t{1U} << entry.first; };
     Planned made{.bound = std::vector<Bound>(most_roles)};
@@ -82,8 +75,7 @@ auto Recorder::run(scheduling_planner planner,
                 .wanted = std::ranges::fold_left(wanted, std::uint64_t{}, roles)},
         .resources = made.bound
     };
-    storing.outcome =
-        storing.outcome.and_then([&] { return Executor{queue, idle_bytes}.steps(std::span{&operation, 1UZ}); }).and_then([&](const Recording& recording) { return send(recording.steps); });
+    storing.outcome = storing.outcome.and_then([&] { return queue->steps(std::span{&operation, 1UZ}); }).and_then([&](const Recording& recording) { return send(recording.steps); });
     return made;
 }
 

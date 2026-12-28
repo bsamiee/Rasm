@@ -9,11 +9,13 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/sorting.hpp"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
@@ -22,6 +24,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/kernel.h"
 #include "halftones.h"
 #include "inks.h"
 #include "paper.h"
@@ -32,29 +35,32 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
+using scheduling::includes;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto inch = 0.0254F;
-constexpr auto longest_side = 16384.0F;
+constexpr auto longest_side = static_cast<float>(grid_longest_side);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Shop {
     const Print_proof& proof;
     Print_process process;
-    std::span<const Print_plate> plates;
+    std::vector<Print_plate> plates;
     Paper_sheet sheet;
     std::uint32_t groups;
 
@@ -87,18 +93,29 @@ struct Margin {
 
 // --- [JOB]
 
-auto asks(std::uint64_t among, print_role role) -> bool { return (among >> std::to_underlying(role) & 1U) != 0U; }
-
-auto laid(const auto& rows) { return listed(rows.first, rows.count); }
+auto laid(const auto& rows) { return borrowed(rows.first, rows.count); }
 
 auto counted(const auto& rows) -> std::uint32_t { return rows.first != nullptr ? rows.count : 0U; }
 
 auto shop_of(const Print_proof& proof, const scheduling_request& request) -> Shop {
+    constexpr float wearing_sheets = 1000.0F;
+    const auto after = [&](metal_seed_parameters seed) {
+        seed.draw += proof.impression;
+        return seed;
+    };
+    const auto worn = [&](Print_plate plate) {
+        plate.press.wear *= static_cast<float>(proof.impression) / wearing_sheets;
+        return plate;
+    };
     auto process = proof.process;
+    process.paper = after(proof.sheet.paper.seed);
+    process.registration = after(process.registration);
+    process.press = after(process.press);
     process.count = counted(proof.plates);
     process.size = std::min(process.size.x, process.size.y) > 0.0F ? process.size : proof.sheet.paper.size;
     process.texel_size = process.texel_size > 0.0F ? process.texel_size : process.size.x / static_cast<float>(request.width);
     auto sheet = proof.sheet.paper;
+    sheet.seed = process.paper;
     sheet.fold_count = counted(proof.sheet.folds);
     sheet.curl_count = counted(proof.sheet.curls);
     sheet.rip_count = counted(proof.sheet.rips);
@@ -106,12 +123,16 @@ auto shop_of(const Print_proof& proof, const scheduling_request& request) -> Sho
     sheet.fastener_count = counted(proof.sheet.fasteners);
     sheet.wave_count = counted(proof.sheet.waves);
     sheet.mark_count = counted(proof.sheet.marks);
-    return {.proof = proof, .process = process, .plates = laid(proof.plates), .sheet = sheet, .groups = (process.count + 3U) / 4U};
+    return {.proof = proof, .process = process, .plates = laid(proof.plates) | std::views::transform(worn) | std::ranges::to<std::vector>(), .sheet = sheet, .groups = (process.count + 3U) / 4U};
+}
+
+auto job_of(const Shop& shop, Print_process process, auto kept) -> Record {
+    process.count = shop.process.count;
+    return Record{process, shop.plates | std::views::transform(kept) | std::ranges::to<std::vector>()};
 }
 
 auto solved_job(const Shop& shop) -> Record {
-    const Print_process process{.count = shop.process.count, .separation = shop.process.separation, .stock = shop.process.stock};
-    const auto plates = shop.plates | std::views::transform([](const Print_plate& plate) static {
+    return job_of(shop, {.separation = shop.process.separation, .stock = shop.process.stock}, [](const Print_plate& plate) static {
         return Print_plate{
             .ink = plate.ink,
             .screen = {.ruling = plate.screen.ruling},
@@ -122,8 +143,13 @@ auto solved_job(const Shop& shop) -> Record {
             .neutral = plate.neutral,
             .curve = plate.curve
         };
-    }) | std::ranges::to<std::vector>();
-    return Record{process, plates};
+    });
+}
+
+auto separated_job(const Shop& shop) -> Record {
+    return job_of(shop, {.size = shop.process.size, .separation = {.trap = shop.process.separation.trap}}, [](const Print_plate& plate) static {
+        return Print_plate{.tones = plate.tones, .channel = plate.channel, .curve = plate.curve, .growth = plate.growth};
+    });
 }
 
 auto stacked(scheduling_format format, std::uint32_t width, std::uint32_t height, std::uint32_t count) -> scheduling_resource {
@@ -167,7 +193,8 @@ auto creased(const Shop& shop) -> std::expected<void, scheduling_refusal> {
         within("wave_count", shop.sheet.wave_count, 0.0, double{paper_limit_waves}),
         within("mark_count", shop.sheet.mark_count, 0.0, double{paper_limit_marks}),
         within("sheet.size", std::min(shop.sheet.size.x, shop.sheet.size.y), least_normal, greatest_finite),
-        within("process.stock.density", shop.process.stock.density, least_normal, greatest_finite))
+        within("process.stock.density", shop.process.stock.density, least_normal, greatest_finite),
+        within("process.stock.fiber", shop.process.stock.fiber, least_normal, greatest_finite))
         .and_then(drawn);
 }
 
@@ -180,26 +207,27 @@ auto stays_bare(const scheduling_request& request) -> bool {
 auto carried(const Print_proof& proof, const scheduling_request& request, const Shop& shop) -> std::expected<void, scheduling_refusal> {
     constexpr double most_charted = 20.0;
     const auto accepted = std::expected<void, scheduling_refusal>{};
-    return every(within("plate_count", static_cast<double>(shop.plates.size()), 1.0, asks(request.wanted, print_role_chart) ? most_charted : double{plate_limit_count}),
-        within("columns", proof.columns, 1.0, double{longest_side}),
-        within("rows", proof.rows, 1.0, double{longest_side}),
+    return every(within("plate_count", static_cast<double>(shop.plates.size()), 1.0, includes(request.wanted, print_role_chart) ? most_charted : double{plate_limit_count}),
+        within("columns", proof.columns, 1.0, grid_longest_side),
+        within("rows", proof.rows, 1.0, grid_longest_side),
         within("process.size", std::min(shop.process.size.x, shop.process.size.y), least_normal, greatest_finite),
         within("slack", proof.slack, 0.0, 1.0),
-        within("motion.span", asks(request.held, print_role_motion) ? std::abs(double{proof.motion.span}) : 1.0, least_normal, greatest_finite))
+        within("motion.span", includes(request.held, print_role_motion) ? std::abs(double{proof.motion.span}) : 1.0, least_normal, greatest_finite))
         .and_then([&] { return printable(shop.plates, std::max(shop.process.size.x, shop.process.size.y)); })
-        .and_then([&] { return asks(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });
+        .and_then([&] { return includes(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });
 }
 
 // --- [TABLES]
 
-auto ink_content(const Shop& shop) -> scheduling_resource { return plane(scheduling_format_rgba32_float, ink_table_width, shop.process.count); }
-
-auto ink_table(Plan& plan, const Shop& shop, const scheduling_resource& content) -> Resource { return plan.run({.function = "imaging_ink_table"}, content, {.records = {solved_job(shop)}}); }
+auto ink_table(Plan& plan, const Shop& shop) -> Resource {
+    const auto content = plane(scheduling_format_rgba32_float, ink_table_width, shop.process.count);
+    return plan.prepared(print_role_inks, content, [&](Plan& made) { return made.run({.function = "imaging_ink_table"}, as_role(print_role_inks, content), {.records = {solved_job(shop)}}); });
+}
 
 auto film_table(Plan& plan, const Shop& shop) -> Resource {
     const auto content = [&](std::uint32_t side) { return plane(scheduling_format_rgba32_float, side * side, side * shop.groups); };
     return plan.prepared(print_role_films, content(separation_table_side), [&](Plan& made) {
-        const auto inks = ink_table(made, shop, ink_content(shop));
+        const auto inks = ink_table(made, shop);
         const auto solved = [&](this const auto& self, std::uint32_t side, Resource coarser) -> Resource {
             const auto finished = side >= separation_table_side;
             const auto table =
@@ -217,8 +245,7 @@ auto screen_tile(Plan& plan, const Shop& shop, std::uint32_t index, Resource thr
     const Record record{Print_screen{.lattice = screen.lattice, .mark = screen.mark, .sequence = screen.sequence, .grain = screen.grain}};
     const auto spread = [&](Resource ranks) {
         return std::ranges::fold_left(std::views::indices(2U), ranks, [&](Resource held, std::uint32_t upright) {
-            const scheduling_constant axis{.index = screen_constant_upright, .value = upright, .type = scheduling_constant_type_bool};
-            return plan.run({.function = "imaging_grain_spread", .constants = &axis, .constant_count = 1U}, tile, {.resources = {held}, .records = {record}});
+            return plan.run({.function = "imaging_grain_spread"}, tile, {.resources = {held}, .records = {record}, .constants = {constant(screen_constant_upright, upright != 0U)}});
         });
     };
     const auto apart = [&] {
@@ -308,7 +335,8 @@ auto shadow_margin(const Shop& shop, const scheduling_request& request) -> Margi
     constexpr float lowest = 0.02F;
     constexpr std::uint64_t handed = (std::uint64_t{2} << std::to_underlying(print_role_transmission)) - (std::uint64_t{1} << std::to_underlying(print_role_beneath))
                                      | std::uint64_t{1} << std::to_underlying(print_role_passed)
-                                     | std::uint64_t{1} << std::to_underlying(print_role_back);
+                                     | std::uint64_t{1} << std::to_underlying(print_role_back)
+                                     | std::uint64_t{1} << std::to_underlying(print_role_emission);
     const auto& toward = shop.sheet.light.toward;
     const float level = std::hypot(toward.x, toward.y);
     const float cast = highest(shop) * level / std::max(toward.z, lowest * std::hypot(level, toward.z));
@@ -359,6 +387,7 @@ auto rows_along_form(Plan& plan, const Shop& shop, Resource picture, Resource to
             {.deviation = 0.5F * closest, .faint = imaging_structure_faint},
             outlines);
     };
+    const bool lasts = proof.slack > 0.0F && proof.interval > 0.0F;
     const auto held = plan.supplied(print_role_form, content);
     const auto directions = held == Resource::none && std::isfinite(closest) ? measured() : held;
     const auto toned = [&](std::size_t index) {
@@ -373,13 +402,15 @@ auto rows_along_form(Plan& plan, const Shop& shop, Resource picture, Resource to
             const auto index = static_cast<std::size_t>(std::ranges::distance(shop.plates.begin(), plate));
             const auto rows = stated(index);
             const bool crowded = std::abs(rows.crowding.x) + std::abs(rows.crowding.y) > 0.0F;
-            const auto pairs = std::to_underlying(print_role_rows) + (2U * field);
-            return stripes(plan,
+            const auto first = std::to_underlying(print_role_rows) + (2U * field);
+            const auto pairs = lasts ? std::optional{Stripe_pairs{.stripes = first, .waves = first + 1U}} : std::nullopt;
+            const auto solved = stripes(plan,
                 rows,
                 Stripe_grid::over(proof.columns, proof.rows, rows),
                 directions,
                 crowded ? toned(index) : Resource::none,
-                {.outlines = outlines, .motion = motion, .field = proof.motion, .pairs = Stripe_pairs{.stripes = pairs, .waves = pairs + 1U}});
+                {.outlines = outlines, .motion = motion, .field = proof.motion, .pairs = pairs});
+            return Solved_stripes{.stripes = plan.delivered(first, solved.stripes), .waves = plan.delivered(first + 1U, solved.waves)};
         };
         return plate != shop.plates.end() ? laid() : Solved_stripes{};
     }) | std::ranges::to<std::vector>();
@@ -394,16 +425,20 @@ auto with_rows(std::vector<Resource> reads, std::span<const Resource> rows) -> s
     return reads;
 }
 
-auto separated(Plan& plan, const Shop& shop, Resource picture, Resource inks) -> Resource {
+auto separated(Plan& plan, const Shop& shop) -> Resource {
     const auto& proof = shop.proof;
     const auto content = stacked(scheduling_format_rgba16_float, proof.columns, proof.rows, shop.groups);
     const auto over_planes = [&](const char* function) { return scheduling_pass{.function = function, .grid = {0U, 0U, shop.groups}}; };
     const auto channels = std::ranges::max(shop.plates | std::views::transform([](const Print_plate& plate) static { return plate.tones == plate_source_artwork ? plate.channel / 4U + 1U : 1U; }));
-    const auto artwork = plan.supplied(print_role_artwork, stacked(scheduling_format_any, proof.columns, proof.rows, channels));
     const bool altered = shop.process.separation.trap > 0.0F || std::ranges::any_of(shop.plates, [](const Print_plate& plate) static { return std::abs(plate.growth) > 0.0F; });
-    const auto finished = as_role(print_role_separations, content);
-    const auto tones = plan.run(over_planes("imaging_plate_separations"), altered ? content : finished, {.resources = {picture, film_table(plan, shop), artwork}, .records = {shop.job()}});
-    return altered ? plan.run(over_planes("imaging_plate_traps"), finished, {.resources = {tones, inks}, .records = {shop.job()}}) : tones;
+    return plan.prepared(print_role_separations, content, [&](Plan& made) {
+        const auto finished = as_role(print_role_separations, content);
+        const auto picture = made.supplied(print_role_picture, plane(scheduling_format_any, proof.columns, proof.rows));
+        const auto artwork = made.supplied(print_role_artwork, stacked(scheduling_format_any, proof.columns, proof.rows, channels));
+        const auto tones =
+            made.run(over_planes("imaging_plate_separations"), altered ? content : finished, {.resources = {picture, film_table(made, shop), artwork}, .records = {separated_job(shop)}});
+        return altered ? made.run(over_planes("imaging_plate_traps"), finished, {.resources = {tones, ink_table(made, shop)}, .records = {separated_job(shop)}}) : tones;
+    });
 }
 
 auto dots_of_head(Plan& plan, const Shop& shop, Resource tones) -> std::vector<Resource> {
@@ -427,26 +462,27 @@ auto dots_of_head(Plan& plan, const Shop& shop, Resource tones) -> std::vector<R
 
 auto exposed(Plan& plan, const Shop& shop, const Exposing& from, const scheduling_resource& content, Plate_exposure exposure) -> Resource {
     const auto own = exposure == plate_exposure_own;
-    const scheduling_constant placed{.index = plate_constant_exposure, .value = std::to_underlying(exposure), .type = scheduling_constant_type_uint};
+    const auto placed = constant(plate_constant_exposure, exposure);
     const auto screened = [&] {
-        return plan.run({.function = "imaging_plate_screens", .constants = &placed, .constant_count = 1U, .grid = {0U, 0U, shop.groups}},
+        return plan.run({.function = "imaging_plate_screens", .grid = {0U, 0U, shop.groups}},
             own ? as_role(print_role_edges, content) : content,
-            {.resources = with_rows({from.tones, from.thresholds, from.bends}, from.rows), .records = {shop.job()}});
+            {.resources = with_rows({from.tones, from.thresholds, from.bends}, from.rows), .records = {shop.job()}, .constants = {placed}});
     };
     const auto marked = [&] {
         const auto edges = own ? plan.result(print_role_edges, content) : plan.scratch(content);
         std::ranges::for_each(std::views::zip(std::views::iota(0U), from.dots), [&](const auto& row) {
             const auto& [group, raised] = row;
-            plan.add({.function = "imaging_raster_marks", .constants = &placed, .constant_count = 1U, .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all},
+            plan.add({.function = "imaging_raster_marks", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all},
                 one_plane(plan, edges, group + 1U, raised, 0U),
-                {.records = {Record{shop.proof.head.marks}, shop.job(), Record{group}}});
+                {.records = {Record{shop.proof.head.marks}, shop.job(), Record{group}}, .constants = {placed}});
         });
         return edges;
     };
     return from.dots.empty() || (own && plan.holds(print_role_edges)) ? screened() : marked();
 }
 
-auto expose_bits(Plan& plan, const Shop& shop, const Plate_setter& setter, Resource tones, Resource thresholds, Resource bends, std::span<const Resource> followed) -> void {
+auto expose_bits(Plan& plan, const Shop& shop, Plate_setter setter, Resource tones, Resource thresholds, Resource bends, std::span<const Resource> followed) -> void {
+    setter.trim = std::min(setter.trim.x, setter.trim.y) > 0.0F ? setter.trim : shop.sheet.size;
     const auto whole = plate_extent(setter);
     const auto left = whole.rows - std::min(setter.first_row, whole.rows);
     const auto rows = shop.proof.exposed_rows > 0U ? std::min(shop.proof.exposed_rows, left) : left;
@@ -495,8 +531,9 @@ auto formed(Plan& plan, const Shop& shop, const scheduling_resource& image) -> s
 
 auto scattered(Plan& plan, const Shop& shop, const scheduling_resource& films, Resource impressions) -> Resource {
     return std::ranges::fold_left(std::views::indices(2U), impressions, [&](Resource held, std::uint32_t down) {
-        const scheduling_constant axis{.index = sheet_scatter_constant_down, .value = down, .type = scheduling_constant_type_uint};
-        return plan.run({.function = "imaging_sheet_scatter", .constants = &axis, .constant_count = 1U, .grid = {0U, 0U, films.extent[2]}}, films, {.resources = {held}, .records = {shop.job()}});
+        return plan.run({.function = "imaging_sheet_scatter", .grid = {0U, 0U, films.extent[2]}},
+            films,
+            {.resources = {held}, .records = {shop.job()}, .constants = {constant(sheet_scatter_constant_down, down)}});
     });
 }
 
@@ -510,13 +547,14 @@ auto surfaced(Plan& plan, const Shop& shop, const scheduling_resource& image, co
         as_role(print_role_surface, plane(scheduling_format_rgba32_float, image.extent[0], image.extent[1])),
         as_role(print_role_specular, image),
         as_role(print_role_transmission, image),
-        plan.wants(print_role_passed) ? as_role(print_role_passed, image) : scheduling_resource{}
+        plan.wants(print_role_passed) ? as_role(print_role_passed, image) : scheduling_resource{},
+        plan.wants(print_role_emission) ? as_role(print_role_emission, image) : scheduling_resource{}
     };
     auto surface = plan.run({.function = "imaging_sheet_surface", .weight = static_cast<float>(shop.process.count)},
         planes,
         {.resources = {form[0], form[1], form[2], inked.impressions, spread, inked.inks, inked.tooth, inked.relief, inked.lamp, beneath, beneath_relief, plan.supplied(print_role_back, image)},
             .records = {shop.job(), Record{}, sheet_record(shop)}});
-    surface.pop_back();
+    surface.resize(std::to_underlying(print_role_transmission) - std::to_underlying(print_role_reflectance) + 1U);
     return surface;
 }
 
@@ -531,10 +569,11 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const auto& proof = shop.proof;
     Plan plan{request, print_role_sheet};
     const auto image = widened(plan.picture(scheduling_format_rgba16_float), shadow_margin(shop, request));
-    const auto inks = ink_table(plan, shop, as_role(print_role_inks, ink_content(shop)));
+    const auto inks = ink_table(plan, shop);
+    film_table(plan, shop);
     const auto bends = plan.supplied(print_role_bends, plane(scheduling_format_any, proof.columns, proof.rows));
     const auto picture = plan.supplied(print_role_picture, plane(scheduling_format_any, proof.columns, proof.rows));
-    const auto tones = separated(plan, shop, picture, inks);
+    const auto tones = separated(plan, shop);
     const auto rows = rows_along_form(plan, shop, picture, tones);
     const auto thresholds = threshold_tiles(plan, shop);
     const auto shown = widened(image, light_margin(shop, image));
@@ -558,9 +597,9 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const auto relief = plan.run(
         {.function = "imaging_print_relief"}, as_role(print_role_relief, plane(scheduling_format_r32_float, shown.extent[0], shown.extent[1])), {.resources = {impressions}, .records = {shop.job()}});
     const auto lamp = plan.run(
-        {.function = "imaging_lamp_table"}, plane(scheduling_format_rgba32_float, metal_spectral_bands, shop.process.count + 1U), {.records = {solved_job(shop), Record{}, Record{proof.lamp}}});
+        {.function = "imaging_lamp_table"}, plane(scheduling_format_rgba32_float, metal_spectral_bands, (2U * shop.process.count) + 1U), {.records = {solved_job(shop), Record{}, Record{proof.lamp}}});
     light_sheet(plan, shop, surfaced(plan, shop, image, {.films = films, .impressions = impressions, .relief = relief, .inks = inks, .tooth = tooth, .lamp = lamp}));
-    std::ranges::for_each(listed(proof.setter, 1UZ), [&](const Plate_setter& setter) { expose_bits(plan, shop, setter, tones, thresholds, bends, rows); });
+    std::ranges::for_each(borrowed(proof.setter, 1UZ), [&](const Plate_setter& setter) { expose_bits(plan, shop, setter, tones, thresholds, bends, rows); });
     chart_overprints(plan, shop, inks);
     return plan;
 }
@@ -575,9 +614,7 @@ auto planned(const Print_proof& proof, const scheduling_request& request) -> std
     const auto shop = shop_of(proof, request);
     const auto bare = stays_bare(request);
     const auto accepted = std::expected<void, scheduling_refusal>{};
-    return every(within("width", request.width, 1.0, double{longest_side}),
-        within("height", request.height, 1.0, double{longest_side}),
-        within("process.texel_size", shop.process.texel_size, least_normal, greatest_finite))
+    return every(sized(request), within("process.texel_size", shop.process.texel_size, least_normal, greatest_finite))
         .and_then([&] { return creased(shop); })
         .and_then([&] { return bare ? accepted : carried(proof, request, shop); })
         .transform([&] { return bare ? laid_bare(shop, request) : printed(shop, request); });

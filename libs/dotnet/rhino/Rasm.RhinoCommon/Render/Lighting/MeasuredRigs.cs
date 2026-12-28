@@ -21,7 +21,7 @@ public static class MeasuredRigs {
                from bound in IO.lift(PixelExtent.Validated(256, 256))
                from renderer in MetalRenderer.Default
                from reading in renderer.Measured(Picture.Of(pixels, ColorEncoding.Linear(Gamut.StandardRgb))
-                   .Read(new Measurement.Lighting(Gamut.StandardRgb, pixels.Size.Fitted(bound), match.Lamps)))
+                   .Read(new Measurement.Lighting(pixels.Size.Fitted(bound), match.Lamps)))
                from lights in IO.lift(match.Arranged(reading))
                select lights;
 

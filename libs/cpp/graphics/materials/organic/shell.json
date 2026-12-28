@@ -26,39 +26,11 @@
         "pearl_tablets": { "attitude": "along_face" }
     },
     "material_nacre": {
-        "akoya": {
-            "layers": "pearl_tablets",
-            "evenness": { "clouds": { "size": 0.01, "stretch": 1.0, "contrast": 0.09, "hurst": 0.9 } },
-            "weight": 0.9,
-            "tablet": 0.324,
-            "disorder": 0.03,
-            "ior": 1.63,
-            "tablets": 200.0,
-            "organic": 0.015,
-            "organic_ior": 1.43,
-            "mosaic": 0.2,
-            "source": "Pinctada fucata: 324 nm in August, PeerJ 9:e11527"
-        },
+        "akoya": { "layers": "pearl_tablets", "evenness": { "clouds": { "size": 0.01, "stretch": 1.0, "contrast": 0.09, "hurst": 0.9 } }, "weight": 0.9, "tablet": 0.324, "disorder": 0.03, "ior": 1.63, "tablets": 200.0, "organic": 0.015, "organic_ior": 1.43, "mosaic": 0.2, "source": "Pinctada fucata, PeerJ 9:e11527" },
         "akoya_winter": { "base": "akoya", "tablet": 0.224, "disorder": 0.018, "source": "Pinctada fucata: tablets of 224 nm laid in December, Muhammad et al. through PeerJ 9:e11527" },
         "tahitian": { "base": "akoya", "evenness": { "clouds": { "contrast": 0.115 } }, "tablet": 0.305, "disorder": 0.016, "tablets": 260.0, "source": "Tablets near 305 nm fitted to the spectra of a Tahitian pearl, arXiv 2010.08170" },
-        "abalone": {
-            "base": "akoya",
-            "layers": "abalone_tablets",
-            "evenness": { "grading": { "contrast": 0.034 }, "clouds": { "size": 0.0006, "stretch": 60.0, "contrast": 0.155 } },
-            "tablet": 0.385,
-            "disorder": 0.028,
-            "organic": 0.025,
-            "mosaic": 0.16,
-            "source": "Haliotis rufescens: tablets of 250 to 500 nm, protein of 20 to 30 nm"
-        },
-        "black_lip": {
-            "base": "akoya",
-            "layers": { "base": "abalone_tablets", "beds": { "thickness": 0.00018 } },
-            "evenness": { "grading": { "contrast": 0.034 }, "clouds": { "size": 0.0012, "stretch": 50.0, "contrast": 0.12 } },
-            "tablet": 0.42,
-            "disorder": 0.045,
-            "source": "Pinctada margaritifera: near 500 nm, 16 to 30 % less at another depth, Minerals 2(1):55"
-        },
+        "abalone": { "base": "akoya", "layers": "abalone_tablets", "evenness": { "grading": { "contrast": 0.034 }, "clouds": { "size": 0.0006, "stretch": 60.0, "contrast": 0.155 } }, "tablet": 0.385, "disorder": 0.028, "organic": 0.025, "mosaic": 0.16, "source": "Haliotis rufescens, studies/evidence/organic.md" },
+        "black_lip": { "base": "akoya", "layers": { "base": "abalone_tablets", "beds": { "thickness": 0.00018 } }, "evenness": { "grading": { "contrast": 0.034 }, "clouds": { "size": 0.0012, "stretch": 50.0, "contrast": 0.12 } }, "tablet": 0.42, "disorder": 0.045, "source": "Pinctada margaritifera, Minerals 2(1):55" },
         "winged_oyster": { "base": "black_lip", "layers": { "beds": { "thickness": 0.00012 } }, "evenness": { "clouds": { "size": 0.0007, "stretch": 60.0, "contrast": 0.145 } }, "tablet": 0.385, "disorder": 0.04, "source": "Pteria colymbus: 385 nm with a deviation of 69 nm, PeerJ 9:e11527" }
     },
     "material_shell": {

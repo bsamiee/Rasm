@@ -1,4 +1,3 @@
-internal import ImagingLayout
 @unsafe @preconcurrency package import Metal
 package import Rendering
 internal import SchedulingLayout
@@ -12,10 +11,5 @@ package enum ImageSorting: Sendable {
             let place = Pass.Plan.Resource.buffer(keys, offset: start)
             return .plan(Pass.Plan(scheduling_sort_plan, sort, reading: [scheduling_sort_role.pairs: place], writing: [.sorted: place], library: .rendering))
         }
-    }
-
-    package static func rows(of input: any MTLTexture, by keys: any MTLTexture, into output: any MTLTexture, channel: Int32) -> [Pass] {
-        let reading: [imaging_row_sort_role: Pass.Plan.Resource?] = [.table: .texture(input), .keys: .texture(keys)]
-        return [.plan(Pass.Plan(imaging_row_sort_plan, imaging_row_sort(channel: channel), reading: reading, writing: [.sorted: .texture(output)], library: .imaging))]
     }
 }

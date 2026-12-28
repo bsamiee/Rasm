@@ -6,6 +6,9 @@ use typst::introspection::PagedPosition;
 use typst::layout::{Abs, Axes, Axis, Dir, Point, Ratio, Rect, Sides, Size, Transform};
 use typst::utils::Numeric as _;
 use typst_layout::{Page, PagedDocument};
+use typst_pdf::PdfOptions;
+
+use crate::layout::frame::intersect;
 
 mod layout;
 mod render;
@@ -70,7 +73,7 @@ pub struct Imposition<'source> {
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
-pub enum ImpositionError {
+pub enum LayoutError {
     #[error("sheet size {0:?} must be positive and finite")]
     Stock(Size),
     #[error("trim {trim:?} and clip {clip:?} cannot be placed on this side")]
@@ -86,22 +89,18 @@ pub enum ImpositionError {
 }
 
 impl<'source> Imposition<'source> {
-    pub fn new(source: &'source PagedDocument, sheets: impl IntoIterator<Item = Sheet<Slot>>) -> Result<Self, ImpositionError> {
-        Self::plan(source, sheets.into_iter().map(Ok))
-    }
+    pub fn new(source: &'source PagedDocument, sheets: impl IntoIterator<Item = Sheet<Slot>>) -> Result<Self, LayoutError> { Self::plan(source, sheets.into_iter().map(Ok)) }
 
-    fn plan(source: &'source PagedDocument, sheets: impl Iterator<Item = Result<Sheet<Slot>, ImpositionError>>) -> Result<Self, ImpositionError> {
-        let sheets = sheets.map(|sheet| {
-            let Sheet { size, front, back } = sheet?;
-            (size.is_finite() && size.all(|side| *side > Abs::zero())).then_some(()).ok_or(ImpositionError::Stock(size))?;
-            let stock = Rect::from_pos_size(Point::zero(), size);
-            let place = |slots: Box<[Slot]>| slots.into_iter().map(|slot| slot.place(stock, source.pages())).collect::<Result<_, _>>();
-            Ok(Sheet {
-                size,
-                front: place(front)?,
-                back: back.map(|(flip, slots)| place(slots).map(|placements| (flip, placements))).transpose()?,
+    fn plan(source: &'source PagedDocument, sheets: impl Iterator<Item = Result<Sheet<Slot>, LayoutError>>) -> Result<Self, LayoutError> {
+        let sheets = sheets
+            .map(|sheet| {
+                let Sheet { size, front, back } = sheet?;
+                (size.is_finite() && size.all(|&side| side > Abs::zero())).ok_or(LayoutError::Stock(size))?;
+                let stock = Rect::from_pos_size(Point::zero(), size);
+                let place = |slots: Box<[Slot]>| slots.into_iter().map(|slot| slot.place(stock, source.pages())).collect::<Result<_, _>>();
+                Ok(Sheet { size, front: place(front)?, back: back.map(|(flip, slots)| place(slots).map(|placements| (flip, placements))).transpose()? })
             })
-        }).collect::<Result<_, _>>()?;
+            .collect::<Result<_, _>>()?;
         Ok(Self { sheets, source, document: OnceLock::new() })
     }
 
@@ -128,30 +127,33 @@ impl<'source> Imposition<'source> {
     }
 }
 
+pub(super) fn press_options(options: PdfOptions) -> PdfOptions { PdfOptions { tagged: false, ..options } }
+
 // --- [GEOMETRY] -----------------------------------------------------------------------
 
 impl Slot {
-    fn place(self, stock: Rect, pages: &[Page]) -> Result<Placement, ImpositionError> {
+    fn place(self, stock: Rect, pages: &[Page]) -> Result<Placement, LayoutError> {
         let Self { page, trim, clip, rotation, scale, offset } = self;
-        let invalid = ImpositionError::Slot { trim, clip };
-        (positive(trim) && positive(clip) && contains_rect(stock, trim) && contains_rect(stock, clip) && contains_rect(clip, trim))
-            .then_some(()).ok_or(invalid)?;
+        let invalid = LayoutError::Slot { trim, clip };
+        (positive(trim) && positive(clip) && contains_rect(stock, trim) && contains_rect(stock, clip) && contains_rect(clip, trim)).then_some(()).ok_or(invalid)?;
         match page {
             None => Ok(Placement { page: None, trim, clip }),
             Some(page) => {
-                let source = pages.get(page.get() - 1).ok_or(ImpositionError::Page { page, count: pages.len() })?;
+                let source = pages.get(page.get() - 1).ok_or(LayoutError::Page { page, count: pages.len() })?;
                 let rotation = rotation.transform();
-                let turned = bounds(Rect::from_pos_size(Point::zero(), source.frame.size()), rotation);
+                let frame = Rect::from_pos_size(Point::zero(), source.frame.size());
+                let turned = bounds(frame, rotation);
                 let scale = scale.unwrap_or_else(|| {
                     let fit = trim.size().zip_map(turned.size(), |target, given| target / given);
                     Ratio::new(fit.x.min(fit.y).min(1.0))
                 });
-                (scale.get().is_finite() && scale > Ratio::zero()).then_some(()).ok_or(ImpositionError::Scale { page, scale })?;
+                (scale.get().is_finite() && scale > Ratio::zero()).then_some(()).ok_or(LayoutError::Scale { page, scale })?;
                 let origin = trim.min + ((trim.size() - turned.size() * scale.get()) / 2.0).to_point() + offset - turned.min * scale.get();
                 let transform = Transform::translate(origin.x, origin.y).pre_concat(Transform::scale(scale, scale)).pre_concat(rotation);
-                let media = bounds(pad(Rect::from_pos_size(Point::zero(), source.frame.size()), source.bleed), transform);
-                let clip = intersection(clip, media);
-                positive(clip).then_some(Placement { page: Some((page, transform)), trim, clip }).ok_or(ImpositionError::Slot { trim, clip })
+                let media = pad(frame, source.bleed);
+                ((source.frame.size() + source.bleed.sum_by_axis()).is_finite() && origin.is_finite() && transform.invert().is_some()).then_some(()).ok_or(LayoutError::Scale { page, scale })?;
+                let clip = intersect(clip, bounds(media, transform)).ok_or(LayoutError::Slot { trim, clip })?;
+                Ok(Placement { page: Some((page, transform)), trim, clip })
             }
         }
     }
@@ -171,22 +173,16 @@ impl Rotation {
     }
 }
 
-fn positive(rect: Rect) -> bool { rect.min.is_finite() && rect.max.is_finite() && rect.size().all(|side| *side > Abs::zero()) }
+fn positive(rect: Rect) -> bool { rect.min.is_finite() && rect.max.is_finite() && rect.size().all(|&side| side > Abs::zero()) }
 
 fn contains(rect: Rect, point: Point) -> bool { rect.min.min(point) == rect.min && rect.max.max(point) == rect.max }
 
-fn intersection(left: Rect, right: Rect) -> Rect { Rect::new(left.min.max(right.min), left.max.min(right.max)) }
+fn contains_rect(outer: Rect, inner: Rect) -> bool { inner.min.x.fits(outer.min.x) && inner.min.y.fits(outer.min.y) && outer.max.x.fits(inner.max.x) && outer.max.y.fits(inner.max.y) }
 
-fn contains_rect(outer: Rect, inner: Rect) -> bool {
-    inner.min.x.fits(outer.min.x) && inner.min.y.fits(outer.min.y) && outer.max.x.fits(inner.max.x) && outer.max.y.fits(inner.max.y)
-}
-
-fn pad(rect: Rect, sides: Sides<Abs>) -> Rect {
-    Rect::new(rect.min - Point::new(sides.left, sides.top), rect.max + Point::new(sides.right, sides.bottom))
-}
+fn pad(rect: Rect, sides: Sides<Abs>) -> Rect { Rect::new(rect.min - Point::new(sides.left, sides.top), rect.max + Point::new(sides.right, sides.bottom)) }
 
 fn bounds(rect: Rect, rotation: Transform) -> Rect {
-    let a = rect.min.transform(rotation);
-    let b = rect.max.transform(rotation);
-    Rect::new(a.min(b), a.max(b))
+    let first = rect.min.transform(rotation);
+    let opposite = rect.max.transform(rotation);
+    Rect::new(first.min(opposite), first.max(opposite))
 }

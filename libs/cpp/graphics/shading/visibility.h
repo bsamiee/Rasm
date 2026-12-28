@@ -50,7 +50,7 @@ typedef struct SUBJECT(light) metal_contact_parameters {
     float bias PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth behind a surface where its shadow starts");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth behind a surface where its shadow ends");
     float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over the steps. 1 keeps them even") USUAL(1.0F, 3.0F);
-    packed_float2 soft MEANING("Shares of that depth over which a shadow grows in and dies out. 0 gives a sharp edge");
+    packed_float2 soft LANES("in", "out") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shares of that depth over which a shadow grows in and dies out. 0 gives a sharp edge");
     float clearance PARAMETER(parameter_unit_pixel, 0.0F, 64.0F, "Pixels around the surface where nothing casts a shadow on it") USUAL(0.0F, 2.0F);
     float fade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ray over which its shadow fades out at the far end");
     uint32_t steps PARAMETER(parameter_unit_one, 1, metal_shadow_most_steps, "Samples along the ray") USUAL(8, 64);

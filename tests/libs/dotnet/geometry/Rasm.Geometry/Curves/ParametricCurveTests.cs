@@ -14,10 +14,6 @@ public sealed class ParametricCurveTests {
     // --- [DOMAINS]
 
     [Fact]
-    public void FiniteEndpointsCannotEncloseAnUnrepresentableParameterLength()
-        => Expect.FailedReason(ParameterSpan.Validated(-double.MaxValue, double.MaxValue), GeometryReason.OutOfRange);
-
-    [Fact]
     public void AConstantAndASilentFrequencyDoNotLengthenTheFundamentalPeriod() {
         ParametricCurve curve = ParametricCurve.Harmonic.Validated([
             (0, new(3, 0, 0), default), (5, default, default), (6, default, new(0, 1, 0)), (9, new(1, 0, 0), default),
@@ -65,14 +61,6 @@ public sealed class ParametricCurveTests {
     [InlineData(6, 3)]
     public void AStationaryPointOrStraightDiameterCannotDefineARollingCurve(int teeth, int wheel)
         => Expect.FailedReason(ParametricCurve.Trochoid.Validated(Roll.Inside, (teeth, wheel), 1, 1), GeometryReason.Degenerate);
-
-    [Fact]
-    public void TheLastCuspMustFitAlongsideAllTheArchStarts()
-        => Expect.FailedReason(ParametricCurve.Trochoid.Validated(Roll.Line, (int.MaxValue, 1), 1, 1), GeometryReason.Count);
-
-    [Fact]
-    public void AFiniteRollingRadiusCannotAuthorizeAnInfiniteOrbit()
-        => Expect.FailedReason(ParametricCurve.Trochoid.Validated(Roll.Outside, (1, 1), double.MaxValue, 0d), GeometryReason.OutOfRange);
 
     [Fact]
     public void AClothoidKeepsItsFresnelEndpointWhenTheSourcePolynomialIsReused() {

@@ -1,35 +1,29 @@
-use core::fmt;
-use core::iter;
+use core::{fmt, iter};
 use std::error::Report;
-use std::sync::LazyLock;
-use std::sync::nonpoison::Mutex;
 
 use ecow::{EcoString, eco_format};
 use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, OTEL_STATUS_CODE};
-use rustc_hash::FxHashMap;
 use serde_core::Serialize;
 use serde_core::de::DeserializeOwned;
 use tracing::field::{self, Empty};
+use typst::World;
 use typst::comemo::{Track as _, Tracked};
 use typst::engine::{Engine, Sink};
-use typst::foundations::{Args, Bytes, Content, Context, ContextElem, Dict, Func, IntoArgs, LocatableSelector, NativeElement as _, NativeFunc as _, Output, Scope, Selector, Str, StyleChain, Target, TargetElem, Value, func};
-use typst::introspection::{DocumentPosition, EmptyIntrospector, Introspector, MetadataElem};
+use typst::foundations::{Args, Content, Context, ContextElem, Dict, Func, IntoArgs, LocatableSelector, NativeElement as _, NativeFunc as _, Output, Scope, Selector, Str, Value, func};
+use typst::introspection::{EmptyIntrospector, Introspector, MetadataElem};
 use typst::routines::SpanMode;
-use typst::World;
 use typst_kit::diagnostics::DiagnosticWorld;
 use typst_library::diag::{At as _, SourceResult, Warned};
-use typst_syntax::{FileId, RangeMapper, RootedPath, Span, SyntaxMode};
+use typst_syntax::{FileId, RootedPath, Span, SyntaxMode};
 
-use crate::diagnostics::{Diagnostic, locations, typst_error};
-use crate::{Change, Match, Project, Sources, TypstError};
+use crate::diagnostics::{Diagnostic, typst_error};
+use crate::{Match, TypstError};
 
 mod transfer;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const TYPST_WARNINGS: &str = "typst.warnings";
-
-static VIRTUAL_FILES: LazyLock<Mutex<FxHashMap<RootedPath, FileId>>> = LazyLock::new(Mutex::default);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,17 +37,18 @@ pub struct Expression<'text> {
     pub text: &'text str,
     pub mode: SyntaxMode = SyntaxMode::Code,
     pub scope: Option<Scope> = None,
+    pub context: Context<'text> = Context { location: None, styles: None },
     pub spans: Option<SpanMode<'text>> = None,
 }
 
 impl fmt::Debug for Expression<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("Expression").field("text", &self.text).field("mode", &self.mode).field("scope", &self.scope).finish_non_exhaustive()
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Expression").field("text", &self.text).field("mode", &self.mode).field("scope", &self.scope).field("context", &self.context).finish_non_exhaustive()
     }
 }
 
 impl<'text> From<&'text str> for Expression<'text> {
-    fn from(text: &'text str) -> Self { Self { text, .. } }
+    fn from(value: &'text str) -> Self { Self { text: value, .. } }
 }
 
 // --- [COMPILATION] ---------------------------------------------------------------------
@@ -86,12 +81,14 @@ pub fn call(module: impl Into<Str>, name: impl Into<Str>, arguments: impl IntoAr
 }
 
 #[func(contextual)]
-fn invoke(engine: &mut Engine<'_>, context: Tracked<'_, Context<'_>>, args: &mut Args, module: Str, name: Str) -> SourceResult<Value> {
+fn invoke(engine: &mut Engine<'_>, context: Tracked<'_, Context<'_>>, args: &mut Args) -> SourceResult<Value> {
     let span = match args.span.id() {
         Some(_) => args.span,
         None => engine.world.source(engine.world.main()).at(args.span)?.root().span(),
     };
-    let module = typst_eval::import(engine, &module, span)?;
+    let path = args.expect::<Str>("module")?;
+    let name = args.expect::<Str>("function")?;
+    let module = typst_eval::import(engine, &path, span)?;
     let function = module.field(&name, (&mut *engine, span)).at(span)?.clone().cast::<Func>().at(span)?;
     function.call(engine, context, args.take())
 }
@@ -102,50 +99,16 @@ pub fn selector(world: &dyn DiagnosticWorld, text: &str) -> Result<Selector, Typ
     Ok(selector)
 }
 
-pub fn evaluate<'text>(world: &dyn DiagnosticWorld, expression: impl Into<Expression<'text>>) -> Result<Warned<Value>, TypstError> {
-    run(world, expression.into(), &Context::none(), &EmptyIntrospector)
-}
-
-pub(crate) fn evaluate_layout<T>(world: &Project<Sources>, output: &T, expression: Expression<'_>, context: Context<'_>) -> Result<Evaluation, TypstError>
-where T: Output {
-    let introspector = output.introspector();
-    let target = match T::target() {
-        Target::Bundle => match context.location.and_then(|location| introspector.position(location)) {
-            Some(DocumentPosition::Paged(_)) => Target::Paged,
-            Some(DocumentPosition::Html(_)) => Target::Html,
-            None => Target::Bundle,
-        },
-        target => target,
-    };
-    let target_style = TargetElem::target.set(target).wrap();
-    let base = context.styles.unwrap_or_else(|| StyleChain::new(&world.library().styles));
-    let context = Context { styles: Some(base.chain(&target_style)), ..context };
-    let evaluate = |world: &dyn DiagnosticWorld, expression: Expression<'_>| {
-        run(world, expression, &context, introspector)
-            .map(|Warned { output: value, warnings }| Evaluation { value, warnings: locations(world, &warnings).collect() })
-    };
-    match expression.spans {
-        Some(_) => evaluate(world, expression),
-        None => {
-            let mapper = RangeMapper::new(iter::once(0..expression.text.len()));
-            let mapped = virtual_file(world.main, "<expression>").and_then(|id| mapper.map(|mapper| (id, mapper)));
-            let (id, mapper) = mapped.at(Span::detached()).map_err(|errors| typst_error(Some(world), &errors))?;
-            let mut world = world.editor();
-            world.revise([Change::Write { file: id, bytes: Some(Bytes::from_string(expression.text.to_owned())) }])?;
-            evaluate(&world, Expression { spans: Some(SpanMode::Mapped { id, mapper: &mapper, mapper_error_span: Span::detached() }), ..expression })
-        }
-    }
-}
+pub fn evaluate<'text>(world: &dyn DiagnosticWorld, expression: impl Into<Expression<'text>>) -> Result<Warned<Value>, TypstError> { run(world, expression.into(), &EmptyIntrospector) }
 
 pub(crate) fn virtual_file(main: FileId, name: &str) -> Result<FileId, EcoString> {
     let path = main.vpath();
     let base = path.parent().unwrap_or_else(|| path.clone());
-    let path = base.join(name).map_err(|error| eco_format!("{error}"))?;
-    let path = RootedPath::new(main.root().clone(), path);
-    Ok(*VIRTUAL_FILES.lock().entry(path).or_insert_with_key(|path| FileId::unique(path.clone())))
+    let sibling = base.join(name).map_err(|error| eco_format!("{error}"))?;
+    Ok(RootedPath::new(main.root().clone(), sibling).intern())
 }
 
-fn run(world: &dyn DiagnosticWorld, expression: Expression<'_>, context: &Context<'_>, introspector: &dyn Introspector) -> Result<Warned<Value>, TypstError> {
+pub(crate) fn run(world: &dyn DiagnosticWorld, expression: Expression<'_>, introspector: &dyn Introspector) -> Result<Warned<Value>, TypstError> {
     let mut sink = Sink::new();
     let compiler_world: &dyn World = world;
     let library = world.library();
@@ -154,7 +117,7 @@ fn run(world: &dyn DiagnosticWorld, expression: Expression<'_>, context: &Contex
         library,
         sink.track_mut(),
         introspector.track(),
-        context.track(),
+        expression.context.track(),
         expression.text,
         expression.spans.unwrap_or(SpanMode::Uniform(Span::detached())),
         expression.mode,
@@ -189,7 +152,5 @@ where R: DeserializeOwned {
 
 pub fn inputs<I>(record: &I) -> Result<Dict, TypstError>
 where I: Serialize + ?Sized {
-    serde_path_to_error::serialize(record, serde_content::Serializer::new())
-        .map_err(|source| TypstError::Serialize { source })
-        .and_then(transfer::input)
+    serde_path_to_error::serialize(record, serde_content::Serializer::new()).map_err(|source| TypstError::Serialize { source }).and_then(transfer::input)
 }

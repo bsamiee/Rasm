@@ -223,7 +223,7 @@ auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, val
 auto make_loft(std::span<const rhino_loft_section> sections, CArgsRhinoLoftEx arguments, std::int32_t& refused) -> std::expected<std::vector<std::unique_ptr<ON_Geometry>>, values::Rhino_error> {
     Geometry_output<ON_Geometry> made;
     return values::require(sections.size() >= 2U, values::Rhino_error::out_of_range)
-        .and_then([&] { return traverse(sections, naming(refused, loft_curve_of)); })
+        .and_then([&] { return traverse(sections, values::naming(refused, loft_curve_of)); })
         .and_then([&](const std::vector<std::unique_ptr<const CRhinoLoftCurve>>& curves) {
             const bool start_edge = curves.front()->m_trim != nullptr;
             const bool end_edge = curves.back()->m_trim != nullptr;
@@ -252,7 +252,7 @@ extern "C" rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_lo
         },
         borrowed(loft),
         values::receiver_of(breps),
-        cleared(refused, -1));
+        values::cleared(refused, -1));
 }
 
 // --- [BLENDS]
@@ -320,7 +320,8 @@ auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rhino_multi_
 extern "C" rhino_status rhino_multi_blend_create(const ON_Geometry* _Nonnull const* _Nullable boundaries, size_t count, const rhino_multi_blend* blend, rhino_rows surfaces) noexcept {
     return values::boundary(
         [boundaries, count](const rhino_multi_blend& options, const rhino_rows& receiver) {
-            return pieces_of<ON_Curve>(boundaries, count)
+            return values::elements_of(boundaries, count)
+                .and_then(pieces_of<ON_Curve>)
                 .and_then([&options](const ON_SimpleArray<const ON_Curve*>& loop) { return modeling::blend(loop, options); })
                 .and_then([&receiver](std::vector<std::unique_ptr<ON_NurbsSurface>> made) { return values::deliver(receiver, std::span{made}); });
         },
@@ -382,7 +383,7 @@ auto unroll_marks(std::span<const ON_Geometry* const> marked, std::int32_t& refu
                 });
         });
     };
-    return values::bounded_count<int>(marked.size()).and_then([&](int count) { return each(std::views::indices(count), naming(refused, append)); }).transform([&] { return std::move(marks); });
+    return values::bounded_count<int>(marked.size()).and_then([&](int count) { return each(std::views::indices(count), values::naming(refused, append)); }).transform([&] { return std::move(marks); });
 }
 
 auto unroll(const ON_Geometry& source, double absolute, double relative, const Unroll_marks& marks, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
@@ -423,7 +424,7 @@ extern "C" rhino_status rhino_unroll_create(const ON_Geometry* source,
                 values::elements_of(marks, mark_count));
         },
         values::receiver_of(results),
-        cleared(refused, -1));
+        values::cleared(refused, -1));
 }
 
 // --- [CROSSINGS]

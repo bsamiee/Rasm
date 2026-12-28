@@ -138,11 +138,22 @@ typedef struct SUBJECT(form) viewport_drawing {
     uint32_t notched PARAMETER(parameter_unit_one, 0U, 1U, "1 takes away only what lies beyond every plane, as a cutaway does");
     uint32_t reserved;
 } viewport_drawing;
+
+typedef struct viewport_mesh {
+    const packed_float3* positions;
+    const uint32_t* _Nullable triangles MEANING("Three vertices for each triangle");
+    const uint32_t* _Nullable lines MEANING("Two vertices for each line an author drew. One that runs along an edge of the surface marks it, and any other is an edge without a triangle");
+    uint32_t vertex_count;
+    uint32_t triangle_count;
+    uint32_t line_count;
+    uint32_t reserved;
+} viewport_mesh;
 #endif
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_drawing_role : uint32_t {
     viewport_drawing_role_bodies
-    MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation. The surfaces bound before it hide lines, and without any every line is "
+    MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation. A cut takes the part of the triangle it crosses, and its material too where "
+            "the body states viewport_none. The surfaces bound before it hide lines, and without any every line is "
             "in view. With identities a cut is left out where another solid covers its own, and drawn once where two solids touch") = viewport_surface_roles,
     viewport_drawing_role_topologies MEANING("One viewport_topology for each body, in the same order. Their buffers are reached too"),
     viewport_drawing_role_segments MEANING("viewport_segment rows, those of one chain in its order"),
@@ -209,6 +220,17 @@ typedef struct viewport_line_sample {
     viewport_line_state state;
     uint32_t entered MEANING("1 where the line comes into the picture");
 } viewport_line_sample;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+[[gnu::nothrow]]
+MEANING("Finds the edges of a mesh, each with the first two triangles beside it, in the order of their vertices. Vertices at one place count as one, so a seam of normals is no free edge. Takes "
+        "room for three edges for each triangle and one for each line. Returns how many it wrote, 0 where memory ran out") uint32_t viewport_edges_write(const viewport_mesh* mesh,
+    viewport_edge* edges,
+    uint32_t* _Nullable sides MEANING("Three edges for each triangle, from each corner to the next"),
+    uint32_t* _Nullable marks MEANING("One number for each edge, 1 where a line runs along it"));
+#endif
 
 static_assert(sizeof(viewport_pen) == 64U && alignof(viewport_pen) == 4U);
 static_assert(sizeof(viewport_edge) == 16U && alignof(viewport_edge) == 4U);

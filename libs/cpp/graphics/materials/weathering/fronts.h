@@ -58,9 +58,9 @@ typedef struct SUBJECT(age) material_fronts {
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return line.stated() || metal::min(sites.spacing, sites.speed) > 0.0F; }
 
-    auto operator()(const Surface_state held, const Dual<2> dose, const float edge_delay = 0.0F) const -> Front;
+    auto operator()(const Surface_state held, const Dual<2> dose, const float edge_delay = 0.0F, const Dual<2> vigor = 1.0F) const -> Front;
     auto within(const nucleation_sites others, const uint index) const -> material_fronts;
-    auto drawn(const Surface_state held) const -> struct Front_ground;
+    auto drawn(const Surface_state held, const Dual<2> vigor = 1.0F) const -> struct Front_ground;
 #endif
 } material_fronts;
 
@@ -77,7 +77,7 @@ static inline auto along_gravity(const float2 gravity, const float2 way) -> floa
 static inline auto lies_flat(const Surface_location at) -> bool { return metal::all(float2(at.dx.z, at.dy.z) == 0.0F); }
 
 struct Ground_frame {
-    metal::float3x3 axes MEANING("Right, down and out of the face, those of the material where it lies in its plane");
+    metal::float3x3 axes MEANING("Across, down and out of the face, the same on every chart of an object, and those of the material where it lies in its plane");
     float2 gravity MEANING("Its pull along the first two, shorter the flatter the face lies");
     bool flat;
 
@@ -145,11 +145,6 @@ inline auto Front_ground::strayed(const int size) const -> Dual<2> {
     return field.sites.raggedness > 0.0F ? noise() * (field.sites.raggedness * span * scale) : Dual<2>();
 }
 
-template <uint Octaves = wander_octaves>
-static inline auto unit_fields(const Surface_location at, const float reach, const float hurst, const uint seed) -> Self_affine_fields {
-    return self_affine_fields<Octaves>(at, reach, hurst, 1.0F, seed);
-}
-
 // --- [GROWTH_RATE]
 
 static inline auto slope_field(const Surface_location at, const Dual<2> relief) -> Dual_vector<2, 2> {
@@ -158,7 +153,12 @@ static inline auto slope_field(const Surface_location at, const Dual<2> relief) 
     return Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(metric.slope[axis], at.differential(frame * float3(metric.curvature[axis], 0.0F))); });
 }
 
-[[gnu::always_inline]] static inline auto growth_rate(const material_preference preference, const Surface_state held, const uint seed) -> Dual<2> {
+[[gnu::always_inline]] static inline auto soaked_share(const Surface_state held, const float reach) -> Dual<2> {
+    const auto& around = held.surroundings;
+    return max(max(-expm1(around.water * -safe_div(1.0F, reach)), held.moisture.field()), metal::min(around.splash, 1.0F));
+}
+
+[[gnu::always_inline]] static inline auto growth_rate(const material_preference preference, const Surface_state held, const uint seed, const Dual<2> vigor = 1.0F) -> Dual<2> {
     constexpr float strongest = 0.25F * float(FLT_MAX_EXP) * M_LN2_F;
     const auto around = held.surroundings;
     const float closeness = safe_div(1.0F, preference.reach);
@@ -178,11 +178,10 @@ static inline auto slope_field(const Surface_location at, const Dual<2> relief) 
     const float cornered = metal::exp(-safe_div(held.corner_distance, preference.reach, INFINITY));
     const Dual<2> exposure = metal::dot(float2(bend.x, metal::max(bend.y, cornered)), float2(preference.edge, preference.pit)) + preference.shade * shade
                              + preference.runoff * (metal::min(around.rain, 2.0F) - 1.0F - expm1(runoff * -closeness));
-    const Dual<2> soaked = max(max(-expm1(around.water * -closeness), held.moisture.field()), metal::min(around.splash, 1.0F));
     const Dual<2> fed = max(-expm1(around.loose * -closeness), held.deposit);
-    const Dual<2> pull = border.mapped(near, near * closeness, near * closeness * closeness) + soaked * preference.moisture + fed * preference.soil + exposure
+    const Dual<2> pull = border.mapped(near, near * closeness, near * closeness * closeness) + soaked_share(held, preference.reach) * preference.moisture + fed * preference.soil + exposure
                          + (metal::any(float3(preference.facing) != 0.0F) ? facing() : Dual<2>());
-    const Dual<2> thriving = exp(max(min(pull, strongest), -strongest));
+    const Dual<2> thriving = exp(max(min(pull, strongest), -strongest)) * vigor;
     const Dual<2> rate = preference.least > 0.0F ? max(thriving - preference.least, thriving * FLT_EPSILON) : thriving;
     const auto clustered = [&] { return exp(ground_noise(held.site, held.period.length, preference.cluster, growth_hurst, seed).without_unresolved_variance() * preference.clustering); };
     return preference.clustering * preference.cluster > 0.0F ? rate * clustered() : rate;
@@ -194,7 +193,7 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
     return {.sites = others, .grain = grain, .wander = wander, .seed = branch(seed, index)};
 }
 
-[[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state held) const -> Front_ground {
+[[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state held, const Dual<2> vigor) const -> Front_ground {
     const float2 period = held.period.length;
     const Ground_frame frame = Ground_frame::of(held);
     const Nucleation field = Nucleation::laid(sites, seed, along_gravity(frame.gravity, drift), scoring, period, frame.flat);
@@ -211,7 +210,7 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
     return {
         with<&Nucleation::axes, &Nucleation::point, &Nucleation::along, &Nucleation::across>(
             field, axes, held.site.point + axes[0] * along.value + axes[1] * across.value, held.site.along(axes[0]) + along, held.site.along(axes[1]) + across),
-        growth_rate(preference, held, branch(seed, 1U)),
+        growth_rate(preference, held, branch(seed, 1U), vigor),
         starts,
         held.site,
         waves,
@@ -220,10 +219,10 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
     };
 }
 
-[[gnu::always_inline]] inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose, const float edge_delay) const -> Front {
+[[gnu::always_inline]] inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose, const float edge_delay, const Dual<2> vigor) const -> Front {
     const bool bordered = edge_delay > 0.0F && sites.speed > 0.0F && held.edge.value > -FLT_MAX;
     const auto spread = [&] {
-        const Front_ground ground = drawn(held);
+        const Front_ground ground = drawn(held, vigor);
         const auto entered = [&](const bool open, const Dual<2> path, const Dual<2> opened) {
             return open ? Front_entry{path * safe_div(1.0F, sites.speed) + opened, path, opened.value, held.element, true} : Front_entry{};
         };
@@ -243,7 +242,7 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
             ground.started(),
             first.open && metal::min3(first.path.value, sites.speed, ground.span) > 0.0F ? strayed() : first);
     };
-    return dose.value > 0.0F && (bordered || active()) ? spread() : Front{};
+    return metal::min(dose.value, vigor.value) > 0.0F && (bordered || active()) ? spread() : Front{};
 }
 
 #endif

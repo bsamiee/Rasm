@@ -99,6 +99,7 @@
     "Warning": "هشدار",
     "Informational": "اطلاعات",
     "Verbose": "تفصیلی",
+    "Log": "گزارش رویدادها",
     "Log.Repeated": "{count, plural, =0 {ثبت نشده است} other {\u2068{count, number, integer}\u2069 بار ثبت شده است}}",
     "Log.LevelCount": "\u2068{level}\u2069، {count, plural, =0 {بدون رویداد} other {\u2068{count, number, integer}\u2069 رویداد}}",
     "Chart.Points": "{count, plural, =0 {بدون نقطهٔ داده} other {\u2068{count, number, integer}\u2069 نقطهٔ داده}}",

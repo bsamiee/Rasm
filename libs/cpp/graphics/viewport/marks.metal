@@ -3,14 +3,12 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 #include "marks.h"
+#include "view.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void viewport_marked(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> tone [[texture(5)]],
     const constant viewport_marks& settings [[buffer(0)]],
     constant viewport_mark* const rows [[buffer(1)]],
@@ -19,7 +17,7 @@
     const uint2 pixel = grid_position();
     const viewport_marks marks = settings;
     const viewport::View view = viewport::View::from(marks.camera);
-    const viewport::Surfaces surfaces{positions, normals, identities, depths, marks.camera.depth};
+    const viewport::Surfaces surfaces = given.surfaces(marks.camera);
     const auto place = surfaces.placed(view);
     const bool grounded = marks.paper == viewport_paper_ground;
     const auto ground = [&] {

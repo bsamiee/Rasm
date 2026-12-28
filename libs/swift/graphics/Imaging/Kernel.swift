@@ -28,6 +28,13 @@ extension Pass.Library { public static var imaging: Self { .bundle(.imaging) } }
 
 extension ImageKernel { public static var library: Pass.Library { .imaging } }
 
+extension RawRepresentable<UInt32> where Self: Hashable {
+    package func numbering<Value>(_ values: [Value], limit: Int) throws(RenderingError) -> [Self: Value] {
+        try RenderingError.require(values.count <= limit, .capacity(values.count, limit: limit))
+        return Dictionary(uniqueKeysWithValues: zip(rawValue..., values).compactMap { number, value in Self(rawValue: number).map { role in (role, value) } })
+    }
+}
+
 extension SingleImageKernel where Self: BitwiseCopyable {
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source])] }
 }
@@ -60,6 +67,14 @@ package enum ImageGPU {
             write(tail.span, at: rows)
         }
         return target
+    }
+
+    static func texels(of picture: any MTLTexture) -> [SIMD4<Float>] {
+        let (width, height) = (picture.width, picture.height)
+        return unsafe Array(unsafeUninitializedCapacity: width * height) { texels, count in
+            unsafe picture.getBytes(texels.baseAddress.unsafelyUnwrapped, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            count = width * height
+        }
     }
 
     static func texture(

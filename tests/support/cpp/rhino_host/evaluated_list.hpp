@@ -4,9 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <expected>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -14,27 +12,26 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/hosts/hosts.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 
 namespace test {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr rhino_display_callbacks display_callbacks{
-    .on = [](void*, const rhino_display_event*) static noexcept { return rhino_status_done; }, .released = [](void*) static noexcept {}, .context = nullptr, .paint = nullptr
+    .on = [](void*, const rhino_display_event*) static noexcept { return rhino_status_done; }, .released = [](void*) static noexcept {}, .context = nullptr, .paint = nullptr, .picture = nullptr
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -111,29 +108,12 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
         .serial = viewport.RuntimeSerialNumber()
     };
     const auto transform = [&camera](ON::coordinate_system from, ON::coordinate_system to, ON_Xform& matrix) { return camera.GetXform(from, to, matrix) && matrix.IsValid(); };
-    const auto usable = [](int from, int to) static {
-        const auto extent = std::abs(std::int64_t{to} - from);
-        return extent > 0 && extent <= std::numeric_limits<int>::max();
-    };
     auto& port = view.port;
     const bool projected = transform(ON::world_cs, ON::camera_cs, view.projection.camera) && transform(ON::world_cs, ON::clip_cs, view.projection.clip.emplace())
                            && transform(ON::world_cs, ON::screen_cs, view.device) && transform(ON::screen_cs, ON::world_cs, view.local)
-                           && camera.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) && usable(port.left, port.right) && usable(port.top, port.bottom);
-    const bool scaled = ON_IsValidPositiveNumber(view.dpi) && ON_IsValidPositiveNumber(1.0 / view.dpi) && ON_IsValid(pickbox_radius) && pickbox_radius >= 0.0 && ON_IsValid(pickbox_radius * view.dpi);
-    const std::array pools{
-        std::pair{rhino_display_pool_parts, placed.size()},
-        std::pair{rhino_display_pool_components, options.components.size()},
-        std::pair{rhino_display_pool_values, options.values.size()},
-        std::pair{rhino_display_pool_scalars, options.scalars.size()},
-        std::pair{rhino_display_pool_rails, options.rails.size()}
-    };
-    const auto part_at = [placed](std::uint32_t index) {
-        const auto& item = placed[index];
-        return rhino::values::require(item.origin.IsValid() && item.offset.IsValid() && ON_IsValid(item.rotation), rhino::values::Rhino_error::invalid)
-            .transform_error(rhino::widgets::refused_in(rhino_display_pool_parts, index))
-            .transform([&item, index] { return item.part(index); });
-    };
-    const auto rows_of = [&](const std::vector<rhino_part>& parts) {
+                           && camera.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
+    const auto rows = [&] {
+        const auto parts = rhino::widgets::indices_of(placed) | std::views::transform([placed](std::uint32_t index) { return placed[index].part(index); }) | std::ranges::to<std::vector>();
         const std::vector<double> defaults(options.values.empty() ? options.components.size() : 0U);
         const auto primitives = placed | std::views::transform(&Placed_primitive::primitive) | std::ranges::to<std::vector>();
         auto styles = std::array{rhino_style{}};
@@ -169,20 +149,13 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
     };
     return rhino::values::require(projected, rhino::values::Rhino_error::invalid)
         .transform_error(rhino::widgets::refused_in(rhino_display_pool_parts))
-        .and_then([scaled] { return rhino::values::require(scaled, rhino::values::Rhino_error::invalid).transform_error(rhino::widgets::refused_in(rhino_display_pool_styles)); })
-        .and_then([&pools] {
-            return data::outcomes::each(pools, [](const auto& pool) static {
-                return rhino::values::require(std::in_range<std::uint32_t>(pool.second), rhino::values::Rhino_error::out_of_range).transform_error(rhino::widgets::refused_in(pool.first));
-            });
-        })
-        .and_then([&] { return data::outcomes::traverse(rhino::widgets::indices_of(placed), part_at); })
-        .and_then(rows_of)
+        .and_then(rows)
         .and_then(rhino::widgets::prepare_list_parts)
-        .transform([&view](rhino::widgets::Rows rows) {
+        .transform([&view](rhino::widgets::Rows prepared) {
             auto list = std::make_shared<rhino::widgets::List>(
                 rhino::values::Registration{display_callbacks}, std::weak_ptr<rhino::widgets::Scene>{}, rhino_handle{}, std::make_shared<const rhino::widgets::Rows>());
             constexpr rhino::widgets::Clock::time_point at{};
-            rhino::widgets::define(*list, std::move(rows), at);
+            rhino::widgets::define(*list, std::move(prepared), at);
             rhino::widgets::prepare(*list, view, at);
             return list;
         });

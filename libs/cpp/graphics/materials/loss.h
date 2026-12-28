@@ -46,6 +46,7 @@ typedef struct Material_history {
     const device uchar* reached;
     device float* risen;
     const device Surface_state* level;
+    const device Surface_state* second_level;
 #else
     uint64_t kept MEANING("GPU address this step keeps the height it leaves at, 0 where nobody asks");
     uint64_t top MEANING("Of the height the stage left before, 0 in the first forming");
@@ -55,7 +56,8 @@ typedef struct Material_history {
     uint64_t found MEANING("Of the surface a break was found on");
     uint64_t reached MEANING("Of 1 for each texel an event took something from");
     uint64_t risen MEANING("Of how far its height at that depth strays from the one before, 0 where nobody asks");
-    uint64_t level MEANING("Of the surface under it, formed at a footprint that evens it out, 0 where nothing flows over it");
+    uint64_t level MEANING("Of the surface under it, formed at a footprint that evens it out, 0 where nothing asks for that");
+    uint64_t second_level MEANING("Of the second surface of a join, formed at the same footprint");
 #endif
     float sunk MEANING("Depth the first forming takes the stage at, where every texel is known to lose about that");
     float spanned MEANING("Meters of relief that surface evens out");
@@ -74,7 +76,7 @@ typedef struct Sampled_depth {
 } Sampled_depth;
 
 static_assert(sizeof(Sampled_depth) == 8U && sizeof(Stored_loss) == 28U && alignof(Stored_loss) == 4U);
-static_assert(sizeof(Material_history) == 80U && alignof(Material_history) == 8U);
+static_assert(sizeof(Material_history) == 88U && alignof(Material_history) == 8U);
 static_assert(sizeof(Material_reading) == 16U && alignof(Material_reading) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -103,21 +105,6 @@ static inline auto depth_through(const Dual<2> worn, const Dual<2> laid, const D
     const auto body = with<&Dual<2>::variance, &Dual<2>::slope_covariance>(cut, cut.variance * bare, cut.slope_covariance * bare);
     return held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pieces, &Surface_state::taken>(
         held.height + body, held.coat + cut, held.pieces.lowered(loss.value), held.taken.field() + loss);
-}
-
-template <typename Event>
-[[gnu::always_inline]] static inline auto finished(const Event event, const Surface_state found, const Dual<2> taken) -> Surface_state {
-    return event(lowered(found, taken), taken);
-}
-
-template <typename Event>
-[[gnu::always_inline]] static inline auto finished(const Event event, const Surface_state found, const Surface_loss loss) -> Surface_state {
-    return event(lowered(found, loss.depth), found);
-}
-
-template <typename Event>
-[[gnu::always_inline]] static inline auto worn_by(const Surface_state held, const Event event) -> Surface_state {
-    return finished(event, held, event.lost(held));
 }
 
 static inline auto bury(const Dual<2> ground, const Dual<2> loose, device Surface_state& after) -> void {
@@ -189,23 +176,23 @@ struct Stage_history {
     }
 };
 
-template <typename Event, typename Past>
-[[gnu::always_inline]] static inline auto finished_after(const Event& event, const Surface_state held, const Past past, const thread Dual<2>* const) -> Surface_state {
-    return event(held, past().taken());
+template <typename Event>
+static constexpr auto displaces() -> bool {
+    return metal::is_same_v<decltype(metal::declval<Event>().lost(metal::declval<Surface_state>())), Surface_loss>;
 }
 
-template <typename Event, typename Past>
-[[gnu::always_inline]] static inline auto finished_after(const Event& event, const Surface_state held, const Past past, const thread Surface_loss* const) -> Surface_state {
-    return event(held, past().found());
-}
-
-template <bool Loses, typename Stage, typename Past, typename... Second>
-[[gnu::always_inline]] static inline auto formed_after(const Stage& stage, const Surface_state held, const Past past, const Second... second) -> Surface_state {
-    if constexpr (Loses) {
-        return finished_after(stage, held, past, static_cast<const thread decltype(stage.lost(held))*>(nullptr));
+template <typename Event>
+[[gnu::always_inline]] static inline auto finished(const Event& event, const Surface_state held, const Stage_history past) -> Surface_state {
+    if constexpr (displaces<Event>()) {
+        return event(held, past.found());
     } else {
-        return stage(held, second...);
+        return event(held, past.taken());
     }
+}
+
+template <typename Join>
+[[gnu::always_inline]] static inline auto broadened(const Join&, const Surface_state, const Surface_state second, const Surface_state, const Surface_state, const long) -> Surface_state {
+    return second;
 }
 
 #endif

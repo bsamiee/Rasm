@@ -98,7 +98,7 @@ public unsafe class MaterialLibrary : IDisposable {
 
     // --- [MATERIALS]
 
-    [Description("Reads the text a design is saved as. Its relative paths start from the origin")]
+    [Description("Reads the text a design is saved as, or a Weaving Information File as a cotton cloth. Its relative paths start from the origin")]
     public Fin<MaterialDesign> Design(string text, Option<string> origin = default) => MaterialDesign.Of(this, text, origin);
 
     // --- [USAGE]

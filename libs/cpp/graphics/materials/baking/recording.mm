@@ -6,9 +6,9 @@
 #include <vector>
 
 #include "bake.hpp"
-#include "graphics/scheduling/commands.h"
+#include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/timing.h"
 
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;

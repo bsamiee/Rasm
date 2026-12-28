@@ -69,7 +69,7 @@ public sealed class CatalogTests(RasterFixture raster) {
             new ComparisonMode.SideBySide(), new ComparisonMode.Wipe(Held(nameof(ComparisonMode.Wipe), Fraction.Half)), new ComparisonMode.Difference(), new ComparisonMode.Slices(),
         ];
         Seq<Arrangement> arrangements = [
-            new Arrangement.List(), new Arrangement.Outline(), new Arrangement.Gallery(), new Arrangement.Icons(), new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs(),
+            new Arrangement.List(), new Arrangement.Gallery(), new Arrangement.Icons(), new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs(),
             new Arrangement.Frames(), new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Limits.Open) { Callout = Side.Trailing },
         ];
         return [
@@ -97,7 +97,7 @@ public sealed class CatalogTests(RasterFixture raster) {
                 Held("Pen", new CellPen<bool>(Kind: true) { Tool = tool }), Ground: false) { Kinds = Seq(true, false), Alone = CellLine.Column })),
             new("Collapsed search", new TextField(Bind(static held => held.Text)) { Kind = ControlKind.Search, Collapses = true }),
             new("Disclosure", new Disclosure("Grain", Held("Grain", value: true), static () => new View.Text("Rings"))),
-            new("Accordion", new Accordion(pages, Held("Sections", HashSet(keys[0])))),
+            new("Accordion", new Accordion(pages, chosen)),
             new("Tabs", new Tabs(pages, opened)),
             new("Steps", new Steps(pages, opened, unitIO)),
             new("Breadcrumbs", new Breadcrumbs(pages, static _ => unitIO)),

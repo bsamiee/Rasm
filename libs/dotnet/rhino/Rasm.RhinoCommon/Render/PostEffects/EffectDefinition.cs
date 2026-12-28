@@ -43,7 +43,7 @@ public record EffectDefinition<TState>(TState Default) where TState : notnull {
     public Func<TState, bool> Runs { get; init; } = static _ => true;
     public Func<TState, bool> CanSynchronize { get; init; } = static _ => true;
     public Seq<Func<RhinoDoc, StateSource<TState>, HostView.Section>> Sections { get; init; }
-    public Option<HelpTopic> Help { get; init; }
+    public Option<string> Help { get; init; }
     [field: MaybeNull]
     public JsonTypeInfo<TState> Codec {
         get => field ?? DictionaryCodec.Info<TState>();

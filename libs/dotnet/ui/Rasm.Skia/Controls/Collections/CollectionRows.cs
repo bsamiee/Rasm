@@ -1,13 +1,13 @@
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Editing.Values;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Styling;
+using Rasm.Skia.Interactions;
 
 namespace Rasm.Skia.Controls.Collections;
 
@@ -15,93 +15,89 @@ namespace Rasm.Skia.Controls.Collections;
 
 internal sealed class CollectionItem<T> where T : notnull {
     private readonly CollectionContents<T> _contents;
+    private readonly Seq<Func<T, CellValue>> _cells;
 
     internal T Item { get; }
     internal Option<SearchMatch> Match { get; }
-    internal Item<T> Face => field ??= _contents.Face(Item).In(_contents.Culture);
-    internal IndexEntry Index => field ??= _contents.Indexed.Map(read => read(Item)).IfNone(() => Face.Index);
+    internal Item<T> Face => field ??= _contents.Face(Item).In(_contents.Format.Culture);
+    internal IndexEntry Index => field ??= (_contents.Indexed.Map(read => read(Item)), _cells.Choose(read => read(Item).Text).Strict()) switch {
+        (var stated, { IsEmpty: true }) => stated.IfNone(() => Face.Index),
+        (var stated, var written) => new IndexEntry(written + stated.Map(static entry => entry.Texts).IfNone([])) {
+            Section = stated.Bind(static entry => entry.Section),
+            Pinned = stated.Exists(static entry => entry.Pinned),
+        },
+    };
 
-    internal CollectionItem(T item, CollectionContents<T> contents) => (Item, _contents, Match) = (item, contents, contents.Matched.Bind(read => read(item)));
+    internal CollectionItem(T item, CollectionContents<T> contents, Seq<Func<T, CellValue>> cells)
+        => (Item, _contents, _cells, Match) = (item, contents, cells, contents.Matched.Bind(read => read(item)));
 
-    internal bool Answers => _contents.Asked.Terms.IsEmpty || Match.IsSome || _contents.Asked.Matches(Index.Texts, _contents.Culture);
+    internal bool Answers => _contents.Asked.Terms.IsEmpty || Match.IsSome || _contents.Asked.Matches(Index.Texts, _contents.Format.Culture);
 }
 
-internal sealed record CollectionContents<T>(Func<T, Item<T>> Face, Func<T, Key> Identity, Func<T, bool> Holds, Search Asked, CultureInfo Culture) where T : notnull {
+internal sealed record CollectionContents<T>(Func<T, Item<T>> Face, Func<T, Key> Identity, Func<T, bool> Holds, Search Asked, QuantityFormat Format) where T : notnull {
     internal Option<Func<T, IndexEntry>> Indexed { get; init; }
     internal Option<Func<T, Option<SearchMatch>>> Matched { get; init; }
     internal Option<Func<T, Seq<T>>> Children { get; init; }
     internal bool ScopeDescendants { get; init; }
-    internal bool Sectioned { get; init; }
-    internal HashSet<Key> Unfolded { get; init; }
-    internal Option<Key> Owner { get; init; }
+    internal Option<Func<T, Key>> Grouped { get; init; }
+    internal Option<(HashSet<Key> Keys, Option<Key> Owner)> Unfolded { get; init; }
+    internal Seq<Column<T>> Columns { get; init; }
+    internal Seq<(Column<T> Column, ListSortDirection Direction)> Sorts { get; init; }
     internal Seq<T> Items { get; init; }
 
-    private Seq<CollectionItem<T>> Held => Items.Filter(Holds).Map(Paired);
+    internal CollectionRows<T> Rowed() {
+        Seq<Func<T, CellValue>> cells = Columns.Choose(column => column.Values(Format)).Strict();
+        Seq<Func<System.Collections.Generic.IEnumerable<CollectionItem<T>>, IOrderedEnumerable<CollectionItem<T>>>> orders = Sorts.Choose(sort =>
+            sort.Column.Order.Map(order => By<T>(static held => held.Item, sort.Direction is ListSortDirection.Descending ? (left, right) => order(right, left) : order))
+                || sort.Column.Values(Format).Map(read => By(held => read(held.Item), CellValue.By(sort.Direction, Format.Culture.CompareInfo)))).Strict();
+        Seq<OutlineRow<CollectionItem<T>>> rows = Children.Match(
+            Some: children => toSeq(OutlineRow<CollectionItem<T>>.Flatten(Ordered(Paired(Items.Filter(Holds))), held => Ordered(Paired(children(held.Item))), held => Identity(held.Item),
+                (_, key) => Opens(key), Asked.Terms.IsEmpty ? None : Some<Func<CollectionItem<T>, bool>>(static held => held.Answers), ScopeDescendants)
+                .DistinctBy(static row => row.Key)).Strict(),
+            None: () => OutlineRow<CollectionItem<T>>.Listed(Ordered(Paired(Items.Filter(Holds)).Filter(static held => held.Answers).Strict()), held => Identity(held.Item)));
+        bool ranked = !orders.IsEmpty || rows.Exists(static row => row.Item.Match.IsSome);
+        return new CollectionRows<T>(toSeq(rows.GroupBy(row => Headed(row.Above.Head.IfNone(row.Item)), static (heading, held) => (Heading: heading, Rows: toSeq(held).Strict()))).Map(section => {
+            bool open = section.Heading.Bind(static heading => heading.Group).ForAll(Opens);
+            return new CollectionSection<T>(section.Heading, open, section.Rows.Filter(static row => row.Depth is 0).Map(static row => row.Item.Item), open ? section.Rows : []);
+        }).Strict()) { Ranked = ranked };
 
-    private CollectionItem<T> Paired(T item) => new(item, this);
+        Seq<CollectionItem<T>> Paired(Seq<T> items) => items.Map(item => new CollectionItem<T>(item, this, cells)).Strict();
 
-    internal CollectionRows<T> Rowed()
-        => Children.Match(
-            Some: children => new CollectionRows<T>(OutlineRow<CollectionItem<T>>.Flatten(Held, held => children(held.Item).Map(Paired), held => Identity(held.Item),
-                (_, key) => !Asked.Terms.IsEmpty || Unfolded.Contains(Owner.Map(key.Under).IfNone(key)),
-                Asked.Terms.IsEmpty ? None : Some<Func<CollectionItem<T>, bool>>(static held => held.Answers),
-                ScopeDescendants ? Some<Func<CollectionItem<T>, Seq<Key>, Key>>(static (_, path) => Keyed.Address(path, scopeDescendants: true)) : None)),
-            None: () => {
-                Seq<CollectionItem<T>> found = Held.Filter(static held => held.Answers).Strict();
-                bool ranked = found.Exists(static held => held.Match.IsSome);
-                return new CollectionRows<T>(OutlineRow<CollectionItem<T>>.Listed(ranked ? found.Ranked(static held => held.Match) : found, held => Identity(held.Item)),
-                    sectioned: Sectioned && !ranked) { Ranked = ranked };
-            });
+        Seq<CollectionItem<T>> Ordered(Seq<CollectionItem<T>> items)
+            => !orders.IsEmpty ? toSeq(orders.Tail.Fold(orders[0](items), static (held, order) => order(held))).Strict()
+                : items.Exists(static held => held.Match.IsSome) ? items.Ranked(static held => held.Match) : items;
+
+        Option<(Option<Key> Group, string Name)> Headed(CollectionItem<T> root)
+            => Grouped.Map(of => of(root.Item)).Map<(Option<Key> Group, string Name)>(static key => (Some(key), key.Identifier))
+                || (ranked || Children.IsSome ? None : root.Index.Section).Map<(Option<Key> Group, string Name)>(static name => (None, name));
+
+        static Func<System.Collections.Generic.IEnumerable<CollectionItem<T>>, IOrderedEnumerable<CollectionItem<T>>> By<TOrder>(Func<CollectionItem<T>, TOrder> key, Comparison<TOrder> compare) {
+            System.Collections.Generic.Comparer<TOrder> comparer = System.Collections.Generic.Comparer<TOrder>.Create(compare);
+            return items => items is IOrderedEnumerable<CollectionItem<T>> sorted ? sorted.CreateOrderedEnumerable(key, comparer, descending: false) : items.OrderBy(key, comparer);
+        }
+    }
+
+    [Description("Folds stay open where nothing keeps which of them a person opened")]
+    private bool Opens(Key key) => !Asked.Terms.IsEmpty || Unfolded.ForAll(held => held.Keys.Contains(held.Owner.Map(key.Under).IfNone(key)));
 }
 
-internal sealed class CollectionRows<T> where T : notnull {
-    internal Seq<OutlineRow<CollectionItem<T>>> Rows { get; }
+internal sealed record CollectionSection<T>(Option<(Option<Key> Group, string Name)> Heading, bool Open, Seq<T> Found, Seq<OutlineRow<CollectionItem<T>>> Rows) where T : notnull;
+
+internal sealed class CollectionRows<T>(Seq<CollectionSection<T>> sections) where T : notnull {
+    internal Seq<CollectionSection<T>> Sections { get; } = sections;
+    internal Seq<OutlineRow<CollectionItem<T>>> Rows { get; } = sections.Bind(static section => section.Rows).Strict();
     internal Seq<Key> Keys => field = field.IsEmpty ? Rows.Map(static row => row.Key).Strict() : field;
+    [Description("The choice every build starts from, which keeps the set of its keys")]
+    internal Interaction.Choose Choice => field ??= new(Keys);
+    [Description("Whether a search or a column decides the order, so that a drag cannot")]
     internal bool Ranked { get; init; }
-    internal Seq<(Option<string> Name, Seq<OutlineRow<CollectionItem<T>>> Rows)> Sections { get; }
     internal HashMap<Key, (OutlineRow<CollectionItem<T>> Row, int Index)> ByKey
         => field = field.IsEmpty ? Keyed.Index(Rows.Map(static (row, index) => (row.Key, (row, index)))) : field;
 
-    internal CollectionRows(Seq<OutlineRow<CollectionItem<T>>> rows, bool sectioned = false) {
-        Seq<OutlineRow<CollectionItem<T>>> held = toSeq(rows.DistinctBy(static row => row.Key)).Strict();
-        Sections = held.IsEmpty ? [] : !sectioned ? [(None, held)]
-            : toSeq(held.GroupBy(static row => row.Item.Index.Section, static (name, section) => (name, toSeq(section).Strict()))).Strict();
-        Rows = sectioned ? Sections.Bind(static section => section.Rows).Strict() : held;
-    }
-
     internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
 
-    internal static View Heading(string name, Key first, int count, CultureInfo culture)
-        => new View.Flex(PhysicalAxis.Horizontal, new View.Text(name) { Role = TypeRole.Label, MaxLines = 1 }, CommandAppearance.Badge(culture.Figure(count, "N0"))) {
-            Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
-            Align = UnitPoint.Leading,
-            Style = StyleRole.Header,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
-            Accessibility = new() {
-                Role = AccessibilityRole.Heading,
-                Label = name,
-                Help = Readout.Words.Write(culture, "Item.Count", ("count", count)),
-            },
-        };
-
-    internal View.List Windowed(Option<View> addition, CultureInfo culture, Func<OutlineRow<CollectionItem<T>>, bool, View> draw,
-        Func<OutlineRow<CollectionItem<T>>, bool, float> estimate, float fallback) {
-        HashSet<Key> ends = toHashSet(Sections.Choose(static section => section.Rows.Last).Map(static row => row.Key));
-        return Lined(Sections.Map(section => (section.Name.Map(name => Heading(name, section.Rows[0].Key, section.Rows.Count, culture)), section.Rows.Map(static row => row.Key))), addition,
-            key => ByKey.Find(key).Map(entry => draw(entry.Row, ends.Contains(key))), key => ByKey.Find(key).Map(entry => estimate(entry.Row, ends.Contains(key))), fallback);
-    }
-
-    internal static View.List Lined(Seq<(Option<View> Heading, Seq<Key> Lines)> sections, Option<View> addition,
-        Func<Key, Option<View>> draw, Func<Key, Option<float>> estimate, float fallback) {
-        Seq<(Option<View> Heading, Seq<Key> Lines)> headed = sections.Strict();
-        HashMap<Key, View> extras = Keyed.Index((headed.Choose(static section => section.Heading) + addition.ToSeq()).Choose(static view => view.Key.Map(key => (key, view))));
-        return new View.List(PhysicalAxis.Vertical,
-            (headed.Bind(static section => section.Heading.Bind(static view => view.Key).ToSeq() + section.Lines) + addition.Bind(static view => view.Key).ToSeq()).Strict(),
-            key => (draw(key) || extras.Find(key)).IfNone(View.Empty)) {
-            Estimate = Some<Func<Key, float>>(key => estimate(key).IfNone(fallback)),
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-        };
-    }
+    internal CollectionRows<T> Only(Func<T, bool> kept)
+        => new(Sections.Map(section => section with { Rows = section.Rows.Filter(row => kept(row.Item.Item)).Strict() }).Strict()) { Ranked = Ranked };
 }
 
 internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure) where T : notnull {
@@ -129,13 +125,28 @@ internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure
     internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle, Option<string> label = default)
         => toSeq(Enumerable.Repeat(DisclosureState.Spacer, Depth)).Add(Disclosure.Drawn(toggle(Key), Key, label));
 
+    [Description("Changes or drops the items the paths lead to, and hands their parents the children that are left")]
+    internal static Fin<Seq<T>> Rewritten(Seq<T> items, Seq<Seq<Key>> paths, Func<T, Key> key, Option<(Func<T, Seq<T>> Read, Func<T, Seq<T>, Fin<T>> Write)> children, Func<T, Fin<Option<T>>> change) {
+        ILookup<Key, Seq<Key>> branches = paths.Choose(static path => path.Head.Map(head => (head, path.Tail))).ToLookup(static branch => branch.head, static branch => branch.Tail);
+        return items.Traverse(item => {
+            Seq<Seq<Key>> tails = toSeq(branches[key(item)]).Strict();
+            Fin<Option<T>> next = tails.Exists(static path => path.IsEmpty) ? change(item) : Some(item);
+            return next.Bind(held =>
+                (from value in held
+                 from nested in children
+                 where tails.Exists(static path => !path.IsEmpty)
+                 let old = nested.Read(value).Strict()
+                 select Rewritten(old, tails, key, children, change).Bind(updated => updated == old ? value : nested.Write(value, updated)).Map(Some)).IfNone(held));
+        }).As().Map(static rewritten => rewritten.Somes().Strict());
+    }
+
     internal static Seq<OutlineRow<T>> Listed(Seq<T> items, Func<T, Key> identity) {
         Seq<(T Item, Key Key)> keyed = toSeq(items.Map(item => (Item: item, Key: identity(item))).DistinctBy(static entry => entry.Key)).Strict();
         return keyed.Map((entry, index) => new OutlineRow<T>(entry.Item, entry.Key, DisclosureState.Leaf) { Position = index + 1, SetSize = keyed.Count }).Strict();
     }
 
     internal static Seq<OutlineRow<T>> Flatten(Seq<T> roots, Func<T, Seq<T>> children, Func<T, Key> key,
-        Func<T, Key, bool> open, Option<Func<T, bool>> kept = default, Option<Func<T, Seq<Key>, Key>> address = default) {
+        Func<T, Key, bool> open, Option<Func<T, bool>> kept = default, bool scoped = false) {
         return Level(roots, [], [], []);
 
         Seq<OutlineRow<T>> Level(Seq<T> items, Seq<T> above, Seq<Key> prefix, HashSet<Key> ancestors) {
@@ -146,7 +157,7 @@ internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure
         }
 
         Option<(OutlineRow<T> Head, Seq<OutlineRow<T>> Tail)> Visit(T item, Seq<T> above, Seq<Key> path, HashSet<Key> seen) {
-            Key at = address.Map(scoped => scoped(item, path)).IfNone(() => path[^1]);
+            Key at = Keyed.Address(path, scoped);
             bool expanded = open(item, at);
             Seq<T> kids = children(item).Filter(child => !seen.Contains(key(child))).Strict();
             Seq<OutlineRow<T>> descendants = expanded ? Level(kids, above.Add(item), path, seen) : [];

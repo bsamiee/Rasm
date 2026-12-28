@@ -76,12 +76,12 @@ public actor ClipDecoder {
 
     public init(_ url: URL, ending: Ending = .loop, longestSide: Int? = nil, using queue: ImagingQueue, within memory: PixelBudget = .memory) async throws(RenderingError) {
         let asset = AVURLAsset(url: url)
-        let refusal: (NSError) -> RenderingError = { _ in Task.isCancelled ? .cancelled : .unreadableImage(url) }
+        let refusal: (NSError) -> RenderingError = { _ in Task.isCancelled ? .cancelled : .unreadable(url, as: "a clip") }
         let (track, range, size, turn, description) = try await RenderingError.bridging(as: refusal) {
             let track =
                 switch try await asset.shownVideoTrack() {
                 case let track?: track
-                case nil: throw RenderingError.unreadableImage(url)
+                case nil: throw RenderingError.unreadable(url, as: "a clip")
                 }
             let (range, size, turn, descriptions) = try await track.load(.timeRange, .naturalSize, .preferredTransform, .formatDescriptions)
             return (track, range, size, turn, descriptions.first)
@@ -164,7 +164,7 @@ public actor ClipDecoder {
         }
         return switch try await read(samples) {
         case let first?: Run(reader: reader, samples: samples, start: start, shown: first, next: try await read(samples))
-        case nil: throw .unreadableImage(asset.url)
+        case nil: throw .unreadable(asset.url, as: "a clip")
         }
     }
 
@@ -177,7 +177,7 @@ public actor ClipDecoder {
         }
     }
 
-    private func refusal(_: NSError) -> RenderingError { Task.isCancelled ? .cancelled : .unreadableImage(asset.url) }
+    private func refusal(_: NSError) -> RenderingError { Task.isCancelled ? .cancelled : .unreadable(asset.url, as: "a clip") }
 
     // --- [DRAWING]
 

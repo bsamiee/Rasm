@@ -1,6 +1,7 @@
 public import Color
 public import CoreGraphics
 public import EffectsLayout
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,9 +11,10 @@ public struct RegionLine: Equatable, Sendable {
     public var colors: ColorGradient?
     public var cyclesPerSecond: Double
 
-    public init(_ line: effect_layer_line = .solid, thickness: CGFloat = 1, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0) {
+    public init(_ line: effect_layer_line = .solid, thickness: CGFloat = 1, side: Float? = nil, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0) {
         self.line = line
         self.line.width = line.width * Float(thickness)
+        self.line.side = side ?? line.side
         self.colors = colors
         self.cyclesPerSecond = cyclesPerSecond
     }
@@ -36,6 +38,59 @@ public struct RegionLine: Equatable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LOOKS]
+
+extension RegionLine {
+    public static func wash(toward angle: Angle, opacity: ClosedRange<Float> = 0...1, colors: ColorGradient? = nil) -> Self {
+        let heading = angle.direction
+        var wave = effect_layer_wave()
+        (wave.turns, wave.heading, wave.offset) = (SIMD4(0, 0, 0.5 / (abs(heading.x) + abs(heading.y)), 0), heading, 0.25)
+        wave.pulse = periodic_pulse(rise: 0.5, hold: 0, fall: 0.5)
+        return Self(covering: wave, opacity: opacity, colors: colors)
+    }
+
+    public static func waves(
+        _ count: Double, toward angle: Angle, softness: Float = 0.5, opacity: ClosedRange<Float> = 0...1, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0
+    ) -> Self {
+        let slope = min(max(softness, 0), 0.5)
+        var wave = effect_layer_wave()
+        (wave.turns, wave.heading, wave.drift) = (SIMD4(0, 0, Float(count), 0), angle.direction, -1)
+        wave.pulse = periodic_pulse(rise: slope, hold: 0, fall: slope)
+        return Self(covering: wave, opacity: opacity, colors: colors, cyclesPerSecond: cyclesPerSecond)
+    }
+
+    public static func lit(from angle: Angle, shade: Float = 0, thickness: CGFloat = 1, side: Float = 0) -> Self {
+        var line = effect_layer_line.solid
+        (line.wave.turns, line.wave.offset) = (SIMD4(1, 0, 0, 0), Float(angle.degrees / 360))
+        line.wave.pulse = periodic_pulse(rise: 0.25, hold: 0, fall: 0.25)
+        line.opacity = SIMD2(min(max(shade, 0), 1), 1)
+        return Self(line, thickness: thickness, side: side)
+    }
+
+    private init(covering wave: effect_layer_wave, opacity: ClosedRange<Float>, colors: ColorGradient?, cyclesPerSecond: Double = 0) {
+        let widest: CGFloat = 0x1p15
+        var line = effect_layer_line.solid
+        (line.wave, line.opacity) = (wave, SIMD2(opacity.lowerBound, opacity.upperBound))
+        self.init(line, thickness: widest, side: -1, colors: colors, cyclesPerSecond: cyclesPerSecond)
+    }
+}
+
+extension LayerStyle {
+    public var cutOut: Self {
+        var style = self
+        style.style.side = effect_layer_style_side_around
+        return style
+    }
+
+    public func colored(_ color: LayerColor) -> Self {
+        var style = self
+        style.ink = .even(color)
+        return style
+    }
+}
+
+// --- [WAVES]
 
 extension effect_layer_line {
     public static let solid = effect_layer_line_solid

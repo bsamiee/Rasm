@@ -80,6 +80,7 @@
     },
     "material_indenter": {
         "boot": { "outline": "boot", "tread": "sole_bars", "length": 0.3, "pressure": 58000.0, "source": "studies/evidence/masonry/ground.md [01]: a walker of 700 N on a sole of 0.012 m2 presses with 58 kPa" },
+        "lugged_boot": { "base": "boot", "rim": "rim_lugs", "rim_width": 0.014, "source": "The boot above with blocks around its rim, assumed" },
         "bare_foot": { "base": "boot", "outline": "bare_foot", "tread": { "depth": 0.0 }, "length": 0.25 },
         "cow_hoof": { "outline": "cloven_hoof", "length": 0.115, "pressure": 220000.0, "source": "studies/evidence/masonry/ground.md [02]: a walking cow presses with 220 kPa on 90 cm2" },
         "shod_hoof": { "outline": "horseshoe", "length": 0.13, "pressure": 260000.0, "source": "studies/evidence/masonry/ground.md [02]: a sole 115 to 132 mm long" },

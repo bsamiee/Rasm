@@ -24,7 +24,7 @@ namespace Rasm.Metal.Pictures;
 
 // --- [ARGUMENTS]
 
-internal readonly union KernelSource(Picture, MPSImage, PixelTable, Fin<PixelTable>, Lut3D, Lut1D, KernelVolume);
+internal readonly union KernelSource(Picture, MPSImage, PixelFrame, Fin<PixelFrame>, Lut3D, Lut1D, KernelVolume);
 
 internal readonly record struct BufferRange(IMTLBuffer Buffer, nuint Offset = 0);
 
@@ -82,7 +82,6 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     internal static Fin<BoundRecord<KernelSource>> Sources(BoundRecord<KernelResource> record)
         => record.Handles.Traverse(static handle => (handle.Source switch {
             Picture picture => Fin.Succ<KernelSource>(picture),
-            PixelTable table => Fin.Succ<KernelSource>(table),
             KernelVolume volume => Fin.Succ<KernelSource>(volume),
             var other => Fault.Of(ImagingReason.Unsupported, other.GetType()),
         }).Map(source => (handle.Offset, Source: source))).As().Map(handles => new BoundRecord<KernelSource>(record.Bytes, handles.Strict()));

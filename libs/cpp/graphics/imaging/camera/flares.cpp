@@ -1,32 +1,31 @@
 #include "flares.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <ranges>
-#include <span>
-#include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "lens.h"
+#include "lens.hpp"
 
 namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -37,14 +36,14 @@ constexpr auto widest_lamp = 16.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto elements_of(const imaging_flare_scene& scene) -> std::span<const imaging_flare_element> { return listed(scene.elements, scene.flare.elements); }
+auto rows_of(const auto& rows) { return borrowed(rows.first, rows.count); }
 
 // --- [REFUSALS]
 
 auto accepted(const imaging_flare_scene& scene) -> std::expected<void, scheduling_refusal> {
     const auto element = [&](const imaging_flare_element& stated, std::uint32_t row) {
         return every(within("elements.copies", stated.copies, 1.0, imaging_flare_copy_limit, row), within("elements.spacing", stated.spacing, least_normal, greatest_finite, row)).and_then([&] {
-            return within("elements.colors", static_cast<double>(stated.colors.first) + static_cast<double>(stated.colors.count), 0.0, scene.color_count, row);
+            return within("elements.colors", static_cast<double>(stated.colors.first) + static_cast<double>(stated.colors.count), 0.0, scene.colors.count, row);
         });
     };
     const auto traced = [&](const Lens_prescription& glass, std::uint32_t) {
@@ -59,16 +58,14 @@ auto accepted(const imaging_flare_scene& scene) -> std::expected<void, schedulin
             return within("shafts.lamp.radius", shafts.lamp.radius, 0.0, widest_lamp);
         });
     };
-    return every(within("lamp_count", scene.lamp_count, scene.ghosts != nullptr || scene.shafts != nullptr ? 0.0 : 1.0, imaging_lamp_limit),
-        within("flare.elements", scene.flare.elements, 0.0, scene.elements != nullptr ? static_cast<double>(imaging_flare_element_limit) : 0.0))
+    return every(within("lamps.count", scene.lamps.count, scene.ghosts != nullptr || scene.shafts != nullptr ? 0.0 : 1.0, imaging_lamp_limit),
+        within("elements.count", scene.elements.count, 0.0, imaging_flare_element_limit))
+        .and_then([&] { return each_row(rows_of(scene.lamps), [](const imaging_lamp& lamp, std::uint32_t row) static { return within("lamps.radius", lamp.radius, 0.0, greatest_finite, row); }); })
+        .and_then([&] { return each_row(rows_of(scene.elements), element); })
+        .and_then([&] { return each_row(borrowed(scene.glass, 1UZ), traced); })
+        .and_then([&] { return each_row(borrowed(scene.shafts, 1UZ), shaded); })
         .and_then([&] {
-            return each_row(listed(scene.lamps, scene.lamp_count), [](const imaging_lamp& lamp, std::uint32_t row) static { return within("lamps.radius", lamp.radius, 0.0, greatest_finite, row); });
-        })
-        .and_then([&] { return each_row(elements_of(scene), element); })
-        .and_then([&] { return each_row(listed(scene.glass, 1UZ), traced); })
-        .and_then([&] { return each_row(listed(scene.shafts, 1UZ), shaded); })
-        .and_then([&] {
-            return each_row(listed(scene.ghosts, 1UZ), [](const imaging_ghost_copies& ghosts, std::uint32_t) static { return within("ghosts.count", ghosts.count, 1.0, imaging_ghost_limit); });
+            return each_row(borrowed(scene.ghosts, 1UZ), [](const imaging_ghost_copies& ghosts, std::uint32_t) static { return within("ghosts.count", ghosts.count, 1.0, imaging_ghost_limit); });
         });
 }
 
@@ -83,7 +80,7 @@ auto reflections_of(Plan& plan, const Lens_prescription& glass) -> Resource {
 }
 
 auto work_of(const imaging_flare_scene& scene) -> float {
-    const auto copies = std::ranges::fold_left(elements_of(scene) | std::views::transform(&imaging_flare_element::copies), 0U, std::plus{});
+    const auto copies = std::ranges::fold_left(rows_of(scene.elements) | std::views::transform(&imaging_flare_element::copies), 0U, std::plus{});
     return static_cast<float>(1U + copies + (scene.glass != nullptr ? scene.glass->count : 0U));
 }
 
@@ -105,19 +102,24 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto source = plan.supplied(imaging_flare_role_source, picture);
         const auto depth = plan.supplied(imaging_flare_role_depth, picture);
         const auto seen = plan.supplied(imaging_flare_role_scene, picture);
-        const auto count = scene.lamp_count;
+        const auto drawn = rows_of(scene.elements);
+        auto flare = scene.flare;
+        flare.elements = static_cast<std::uint32_t>(drawn.size());
+        flare.lens.pupil.iris = opened(flare.lens.pupil.iris);
+        const auto count = scene.lamps.count;
         const auto strip = as_role(imaging_flare_role_lamps, plane(scheduling_format_rgba32_float, count, 1U));
-        const void* const tints = scene.colors;
-        const Record lamps{listed(scene.lamps, scene.lamp_count)};
-        const auto elements = scene.flare.elements > 0U ? Record{elements_of(scene)} : Record{imaging_flare_element{}};
-        const auto colors = scene.color_count > 0U ? Record{listed(static_cast<const std::byte*>(tints), scene.color_count * sizeof(packed_float4))} : Record{std::array<float, 4>{}};
+        const Record lamps{rows_of(scene.lamps)};
+        const auto elements = drawn.empty() ? Record{imaging_flare_element{}} : Record{drawn};
+        const auto colors = scene.colors.count > 0U ? Record{rows_of(scene.colors)} : Record{imaging_flare_color{}};
         const auto measured =
             seen == Resource::none && depth == Resource::none ? Resource::none : plan.run({.function = "imaging_lamp_measure"}, strip, {.resources = {seen, depth}, .records = {lamps}});
         const auto reflections = scene.glass != nullptr ? reflections_of(plan, *scene.glass) : Resource::none;
+        const auto opening =
+            scene.glass != nullptr || !drawn.empty() ? prepared_opening(plan, flare.lens.pupil.iris, flare.lens.glass, imaging_flare_role_aperture, imaging_flare_role_opening) : Resource::none;
         const auto lit = [&](Resource before, std::uint32_t lamp, const scheduling_resource& output) {
             return plan.run({.function = "imaging_flare_draw", .weight = work_of(scene)},
                 output,
-                {.resources = {before, measured, reflections}, .records = {Record{scene.flare}, lamps, Record{lamp}, elements, colors}});
+                {.resources = {before, measured, reflections, opening}, .records = {Record{flare}, lamps, Record{lamp}, elements, colors}});
         };
         const auto parts = count + (scene.shafts != nullptr ? 1U : 0U) + (scene.ghosts != nullptr ? 1U : 0U);
         const auto imaged = [&](Resource before, const scheduling_resource& output) {

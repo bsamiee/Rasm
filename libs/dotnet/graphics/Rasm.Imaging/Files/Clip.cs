@@ -4,6 +4,7 @@ using System.IO.Hashing;
 using System.Runtime.Versioning;
 using System.Text.RegularExpressions;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
@@ -71,16 +72,15 @@ public sealed partial record Clip([property: Description("The movie, or any one 
         => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(System.IO.Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
             ? AppleMovies.Open(path)
             : from files in IO.lift(() => Numbered(path))
-              from first in ImageFile.Read(files[0])
-              select Sequenced(first.Extent, PicturesPerSecond, files.Length, index => files[index], index => ImageFile.Read(files[index]));
+              from extent in ImageFile.Open(files[0], static image => image.Pixels(new()).Map(static pixels => pixels.Extent))
+              select Sequenced(extent, PicturesPerSecond, files.Length, index => files[index], index => ImageFile.Streamed(files[index], new()));
 
-    internal static PictureSequence Sequenced(PixelExtent extent, double rate, int count, Func<int, string> file, Func<int, IO<PixelFrame>> read)
+    internal static PictureSequence Sequenced(PixelExtent extent, double rate, int count, Func<int, string> file, Func<int, IO<PixelStream>> opened)
         => new(extent, rate, index => new Picture.Image(new ImageSource.Deferred(
-            new XxHash128().Text(file(index)).Integer(index).Optional(FileGeneration.At(file(index)), static (digest, stamp) =>
-                digest.Integer(stamp.Length).Integer(stamp.Created.Ticks).Integer(stamp.Written.Ticks)).GetCurrentHashAsUInt128(),
-            new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(Gamut.StandardRgb)),
-            read(index).Bind(frame => IO.lift(Fault.Unless(frame.Extent == extent, ImagingReason.Mismatch, (file(index), frame.Extent, extent))
-                .Bind(_ => frame.Converted(ColorEncoding.Linear(Gamut.StandardRgb)))))))) { Count = count };
+            new XxHash128().Integer(new ImageLocation(file(index)).Digest(new())).Integer(index).GetCurrentHashAsUInt128(),
+            new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb),
+            opened(index).Bind(pixels => IO.lift(Fault.Unless(pixels.Extent == extent, ImagingReason.Mismatch, (file(index), pixels.Extent, extent))
+                .Map(_ => pixels.Converted(ColorEncoding.LinearSrgb))))))) { Count = count };
 
     [Description("Files of one numbering from its first number to its last. A number left out shows the picture before it")]
     private static ImmutableArray<string> Numbered(string path) {

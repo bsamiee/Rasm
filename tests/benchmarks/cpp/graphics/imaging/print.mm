@@ -22,6 +22,7 @@
 extern "C" {
 #include "graphics/imaging/print/inks.h"
 #include "graphics/imaging/print/paper.h"
+#include "graphics/imaging/print/presets.h"
 #include "graphics/imaging/print/processes.h"
 }
 
@@ -43,11 +44,12 @@ constexpr std::array sides{3U, 5U, 9U, 17U, 33U};
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto job_bytes(std::uint32_t count, float compensation) -> std::vector<std::byte> {
-    auto process = print_process_offset;
+    auto process = print_proof_offset.process;
     process.count = count;
+    process.texel_size = 5.0e-5F;
     process.separation.gain_compensation = compensation;
     const auto plates = std::views::indices(std::size_t{count})
-                        | std::views::transform([](std::size_t index) static { return print_plates_offset[index % std::size(print_plates_offset)]; })
+                        | std::views::transform([](std::size_t index) static { return print_proof_offset_plates[index % std::size(print_proof_offset_plates)]; })
                         | std::ranges::to<std::vector>();
     auto bytes = std::as_bytes(std::span{&process, 1U}) | std::ranges::to<std::vector>();
     bytes.append_range(std::as_bytes(std::span{plates}));

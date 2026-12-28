@@ -16,10 +16,11 @@
         "scanner": { "source": "Estimated", "marking": { "amount": 1.0, "defocus": 0.12 }, "opening": 1.0, "weave": [1.5, 1.5], "pace": 3.0, "jump": 1.0, "focal_length": 100000.0 }
     },
     "Film_damage": {
-        "print": { "source": "Estimated, a clean print", "marking": { "amount": 1.0, "lamp": [0.6, 0.4], "defocus": 0.3 }, "unevenness_size": 5000.0, "stock": "vision_2383" },
+        "print": { "source": "Estimated, a clean print", "marking": { "amount": 1.0, "lamp": [0.6, 0.4], "defocus": 0.3 }, "unevenness_size": 5000.0 },
         "scanned": { "base": "print", "source": "Both edges of a scratch are equally dark in an archive scan of 16 mm prints, so its light comes from no side. Focus estimated", "marking": { "amount": 1.0, "lamp": [0.0, 0.0], "defocus": 0.12 } },
         "aged": { "base": "print", "source": "Estimated, dyes that faded in the dark", "fading": [0.28, 0.06, 0.14], "stain": 0.06, "unevenness": 0.02, "unevenness_size": 9000.0 }
     },
+    "Film_event": { "reel_end": { "title": "End of a reel", "source": "Estimated", "span": { "count": 48, "fade": 24.0 }, "lift": 5.0 } },
     "Film_marks": {
         "dust": { "source": "Estimated", "shape": "particle", "density": 15.0, "gathering": 0.3, "burst": 9000.0, "size": 14.0, "size_spread": 0.9, "roughness": 0.23, "angle_spread": 3.1415927, "opacity": 1.6, "thinning": 0.4, "height": 14.0, "shadow": 0.25 },
         "lint": { "source": "Estimated", "shape": "fiber", "density": 0.35, "gathering": 0.2, "burst": 9000.0, "size": 700.0, "size_spread": 0.6, "width": 9.0, "angle_spread": 3.1415927, "curl": 4.5, "opacity": 1.7, "height": 28.0, "shadow": 0.3, "clearness": 0.5 },

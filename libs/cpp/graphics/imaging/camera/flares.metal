@@ -243,7 +243,8 @@ struct Lens_reflections {
         });
     }
 
-    auto light(const float2 at, const uint (&rows)[words]) const -> float3 {
+    template <typename Glass>
+    auto light(const float2 at, const uint (&rows)[words], const Glass glass) const -> float3 {
         const float2 place = pixel * (at - axis);
         const metal::float2x4 point(float4(place.x), float4(place.y));
         const float arriving = M_PI_F * lamp * lamp / (iris_area(iris) * entrance * entrance);
@@ -265,9 +266,9 @@ struct Lens_reflections {
             const float4 blur = ghost.shift * spread;
             const float4 area = metal::max(metal::max(metal::abs(slope[0] * slope[3] - slope[1] * slope[2]), narrow), blur * blur);
             const float4 grain = pixel * metal::rsqrt(area);
+            const auto softness = [&](const metal::float2x4 clip) { return metal::abs(clip[0]) * grain + 2.0F * spread * metal::abs(clip[1] - clip[0] * ghost.shift / ghost.size); };
             const auto inside = [&](const float edge, const float4 distance, const metal::float2x4 clip) {
-                const float4 band = metal::abs(clip[0]) * grain + 2.0F * spread * metal::abs(clip[1] - clip[0] * ghost.shift / ghost.size);
-                return metal::saturate(0.5F + safe_div(edge - distance, band, metal::copysign(float4(1.0F), edge - distance)));
+                return metal::saturate(0.5F + safe_div(edge - distance, softness(clip), metal::copysign(float4(1.0F), edge - distance)));
             };
             const auto placed = [&](const metal::float2x4 clip) { return scaled(clip[0], pupil) + scaled(clip[1], angle); };
             const auto disc = [&](const metal::float2x4 clip) {
@@ -279,7 +280,9 @@ struct Lens_reflections {
                 const metal::float2x4 spot = placed(stop);
                 const float4 rim = lanes_of<4, float>([&](const int lane) { return outline(float2(spot[0][lane], spot[1][lane])).x; });
                 const float4 open = inside(1.0F, rim, stop) - metal::select(float4(0.0F), inside(obstruction, rim, stop), obstruction > 0.0F && stop[0] != 0.0F);
-                return colors(ghost.lane(Row::light) * entered * disc({ghost.lane(Row::rim), ghost.lane(Row::rim_slope)}) * open * arriving / area);
+                const float4 grown = softness(stop);
+                const float4 through = lanes_of<4, float>([&](const int lane) { return glass(float2(iris.squeeze * spot[0][lane], spot[1][lane]), grown[lane]).a; });
+                return colors(ghost.lane(Row::light) * entered * disc({ghost.lane(Row::rim), ghost.lane(Row::rim_slope)}) * open * through * arriving / area);
             };
             const float4 entered = metal::select(float4(0.0F), disc({float4(1.0F), float4(0.0F)}), dotted(missed, missed) <= 4.0F * narrow);
             return metal::any(entered > 0.0F) ? passed(entered) : float3(0.0F);
@@ -338,6 +341,7 @@ struct Lens_reflections {
     metal::texture2d<float, metal::access::read> before [[texture(1)]],
     metal::texture2d<float, metal::access::read> measured [[texture(2)]],
     metal_table_texture table [[texture(3)]],
+    metal::texture2d<float, metal::access::sample> opening [[texture(4)]],
     constant imaging_flare& parameters [[buffer(0)]],
     constant imaging_lamp* lamps [[buffer(1)]],
     constant uint& place [[buffer(2)]],
@@ -356,6 +360,7 @@ struct Lens_reflections {
     const float4 stated = metal::isnan(source.z) ? float4(0.0F) : float4(float3(lamp.light), 1.0F);
     const float4 shown = read_or(measured, uint2(place, 0U), stated);
     const bool lit = metal::any(shown.rgb > 0.0F);
+    const auto glass = opening_glass(opening, flare.lens.pupil.iris.circumradius);
     const auto reflected = [&] {
         const Lens_reflections reflections = Lens_reflections::of(flare.lens, table, source.xy, lamp.radius, extent);
         const float2 half_size = 0.5F * float2(size);
@@ -365,13 +370,13 @@ struct Lens_reflections {
             rows[word] = reflections.near(word, float2(position - local) + half_size, half_size);
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return flare.reflected * reflections.light(at, rows);
+        return flare.reflected * reflections.light(at, rows, glass);
     };
     const auto drawn = [&] {
         const Flare_view view = Flare_view::of(flare, lamp.radius, source.xy, shown.a, at, extent);
         const auto element = [&](const uint index) { return imaging_flare_element(elements[index]); };
         const auto color = [&](const imaging_flare_ramp ramp, const float share) { return ramp.count > 0U ? ramp_sample(colors, ramp.first, ramp.count, ramp.offset, share) : float4(1.0F); };
-        return flare_elements(view, flare.elements, element, color);
+        return flare_elements(view, flare.elements, glass, element, color);
     };
     const float3 traced = lit && flare.reflected > 0.0F && lamp.radius > 0.0F && !metal::is_null_texture(table) ? reflected() : float3(0.0F);
     output.write(read_or(before, position, float4(0.0F)) + float4(lit ? shown.rgb * (traced + drawn()) : float3(0.0F), 0.0F), position);

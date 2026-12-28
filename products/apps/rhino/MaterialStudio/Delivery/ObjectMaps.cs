@@ -113,7 +113,7 @@ internal static class ObjectMaps {
     // --- [MAPS]
 
     private static Fin<PixelFrame> Measured(PixelFrame picture)
-        => picture.Content.Encoding.IsSome ? picture.Converted(ColorMetadata.LinearSrgb.Encoding) : picture;
+        => picture.Content.Encoding.IsSome ? picture.Converted(ColorEncoding.LinearSrgb) : picture;
 
     internal static Fin<MaterialMaps> Joined(Seq<MaterialSlot> slots, HashMap<TextureType, PixelFrame> pictures, double emission, double relief) {
         Slots held = new(toHashMap(slots.Choose(slot => (pictures.Find(slot.Role).Map<Func<int, Vector4>>(static picture => index => picture[index]) || Even(slot)).Map(read => (slot.Role, read)))));

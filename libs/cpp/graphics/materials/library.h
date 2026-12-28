@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -77,7 +78,8 @@ typedef enum __attribute__((flag_enum)) material_parameter_flags : uint32_t {
     material_parameter_flags_seed MEANING("Draw of a population, any number as good as another") = 1U << 1U,
     material_parameter_flags_piece MEANING("Read once for a whole piece") = 1U << 2U,
     material_parameter_flags_supplied MEANING("Filled by the operation, no control") = 1U << 3U,
-    material_parameter_flags_combined MEANING("Cases that add up, any number of them at once") = 1U << 4U
+    material_parameter_flags_combined MEANING("Cases that add up, any number of them at once") = 1U << 4U,
+    material_parameter_flags_surface MEANING("Read once for the whole surface, as it lays a pattern across every piece. On a part, so is each number of it that is read once for a piece") = 1U << 5U
 } material_parameter_flags;
 
 typedef struct material_case {
@@ -181,12 +183,6 @@ typedef struct material_shaders {
     size_t listing_size;
 } material_shaders;
 
-typedef struct material_usage {
-    double longest MEANING("Seconds of the longest command since the library opened");
-    double seconds MEANING("Seconds of all commands");
-    uint64_t peak MEANING("Bytes the largest command kept resident");
-} material_usage;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] uint64_t material_interface_digest();
@@ -199,7 +195,7 @@ typedef struct material_usage {
             void* _Nullable queue MEANING("MTL4CommandQueue of the caller, whose order and share of the GPU every library on it keeps to. Null to read and edit designs without compiling them"), \
             const material_shaders* _Nullable shaders MEANING("Shader libraries with their listings. A library that forms on the processor holds its own and takes more here"), \
             size_t count, \
-            const char* _Nullable archives MEANING("Folder of compiled pipelines, null to compile each time"), \
+            const scheduling_opening* _Nullable opening MEANING("Null for no folder of pipelines and the memory the device recommends. It usually keeps nothing between calls"), \
             material_library* _Nullable* _Nonnull library, \
             const material_error* _Nullable* _Nullable error), \
         MEANING("Opens shader libraries built from this package with their listings")) \
@@ -210,7 +206,7 @@ typedef struct material_usage {
     OPERATION( \
         library_chains_read, size_t, (const material_library* library, const material_chain* _Nullable* _Nonnull chains), MEANING("Materials and histories of several stages the listings ship")) \
     OPERATION(library_channels_read, size_t, (const material_library* library, const material_channel* _Nullable* _Nonnull channels)) \
-    OPERATION(library_usage_read, material_usage, (const material_library* library)) \
+    OPERATION(library_usage_read, scheduling_usage, (const material_library* library)) \
     OPERATION(library_destroy, void, (material_library* _Nullable library))
 
 #define MATERIAL_DECLARATION(name, result, parameters, ...) [[gnu::nothrow]] __VA_ARGS__ result material_##name parameters;

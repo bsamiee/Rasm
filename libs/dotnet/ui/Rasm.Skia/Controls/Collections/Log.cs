@@ -25,17 +25,13 @@ public sealed record LogEntry(Key Key, Instant At, EventLevel Level, string Mess
     public Map<string, string> Fields { get; init; }
 }
 
-file sealed record LogContents(Option<HashSet<EventLevel>> Levels, Search Asked, bool Grouped, CultureInfo Culture, Seq<LogEntry> Entries);
-
-file sealed record LogRows(HashMap<Key, (LogEntry Entry, int Count)> ByKey, Seq<Key> Keys, Seq<(EventLevel Level, int Count)> Counts) {
-    internal static LogRows Of(LogContents contents) {
-        Seq<LogEntry> found = contents.Entries.Filter(entry => contents.Levels.ForAll(shown => shown.Contains(entry.Level))
-            && contents.Asked.Matches(entry.Message.Cons(entry.Source.ToSeq()) + entry.Fields.ToSeq().Bind(static field => Seq(field.Key, field.Value)), contents.Culture)).Strict();
-        Seq<(LogEntry Entry, int Count)> runs = toSeq((contents.Grouped
-            ? toSeq(found.AsEnumerable().GroupAdjacent(static entry => (entry.Level, entry.Source, entry.Message, entry.Fields))
-                .Select(static run => (Entry: run.First(), Count: run.Count())))
-            : found.Map(static entry => (Entry: entry, Count: 1))).DistinctBy(static run => run.Entry.Key)).Strict();
-        return new(Keyed.Index(runs.Map(static run => (run.Entry.Key, run))), runs.Map(static run => run.Entry.Key).Strict(),
+file sealed record LogContents(Option<HashSet<EventLevel>> Levels, bool Grouped, Seq<LogEntry> Entries) {
+    internal static (Seq<(LogEntry Entry, int Count)> Runs, Seq<(EventLevel Level, int Count)> Counts) Read(LogContents contents) {
+        Seq<LogEntry> found = contents.Entries.Filter(entry => contents.Levels.ForAll(shown => shown.Contains(entry.Level))).Strict();
+        return ((contents.Grouped
+                ? toSeq(found.AsEnumerable().GroupAdjacent(static entry => (entry.Level, entry.Source, entry.Message, entry.Fields))
+                    .Select(static run => (Entry: run.First(), Count: run.Count())))
+                : found.Map(static entry => (Entry: entry, Count: 1))).Strict(),
             toSeq(contents.Entries.CountBy(static entry => entry.Level).OrderBy(static level => level.Key).Select(static level => (level.Key, level.Value))).Strict());
     }
 }
@@ -55,25 +51,27 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         CultureInfo culture = context.Format.Culture;
         Search asked = Find.With(Query);
         Option<LocalTimePattern> stamp = Stamp.Map(pattern => pattern.WithCulture(culture));
-        LogRows rows = context.Remembered(new LogContents(Levels.Bind(static levels => levels.Value), asked, Grouped, culture, Entries), LogRows.Of);
+        (Seq<(LogEntry Entry, int Count)> runs, Seq<(EventLevel Level, int Count)> counts)
+            = context.Remembered(new LogContents(Levels.Bind(static levels => levels.Value), Grouped, Entries), LogContents.Read);
         Option<LineGeometry> measure = Wrap ? Some(LineGeometry.Measure(context, TypeRole.Body, padding: context.Theme.Points(Gap.Row))) : None;
-        Lift text = Lift.Text(key => rows.ByKey.Find(key).Map(held => string.Join(' ',
-            Stamped(stamp, held.Entry).ToSeq() + held.Entry.Source.ToSeq() + Seq(held.Entry.Message)
-            + held.Entry.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"))));
-        Interaction.Choose choose = new(rows.Keys, Chosen);
-        List listed = choose.Listed(PhysicalAxis.Vertical, key =>
-            rows.ByKey.Find(key).Map(run => (View)Line(culture, asked, stamp, run)).IfNone(static () => new Layers())) with {
-            VariableExtent = Wrap,
-            Estimate = measure.Map<Func<Key, float>>(geometry => key => rows.ByKey.Find(key)
-                .Map(run => run.Entry.Message.Split('\n').Sum(line => geometry.Height(line.Length) - geometry.Padding) + geometry.Padding)
-                .IfNone(geometry.LineHeight + geometry.Padding)),
-            Anchor = Selection.Of(Chosen).Lead,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Accessibility = new() { Role = AccessibilityRole.List },
-        };
-        return new Flex(PhysicalAxis.Vertical,
-            Bar(culture, rows.Counts).ToSeq().Add((rows.Keys.IsEmpty ? Query.Unfound(culture) : None)
-                .IfNone(() => new Scroll(PhysicalAxis.Vertical, listed) { KeepsEnd = Follows, Behavior = Behavior.None with { Lift = text } }.Grown()))).Grown();
+        View listed = new CollectionView<(LogEntry Entry, int Count)>(Bound.ReadOnly(Key.IfNone(static () => new Key.Named(nameof(Log))), Readout.Words.Write(culture, nameof(Log)), runs),
+            run => new Item<(LogEntry Entry, int Count)>(run.Entry.Message).Styled(presentation: Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(
+                _ => Line(culture, asked, stamp, run))),
+            static run => run.Entry.Key) {
+            Arrangement = new Arrangement.List { Height = Sizing.Fill },
+            Find = Find,
+            Query = Query,
+            Chosen = Chosen,
+            Follows = Follows,
+            Indexed = Some<Func<(LogEntry Entry, int Count), IndexEntry>>(static run => new IndexEntry(
+                run.Entry.Message.Cons(run.Entry.Source.ToSeq()) + run.Entry.Fields.ToSeq().Bind(static field => Seq(field.Key, field.Value)))),
+            Lifted = Some<Func<Seq<Seq<(LogEntry Entry, int Count)>>, DataTransfer>>(moving => string.Join('\n', moving.Flatten().Map(run => string.Join(' ',
+                Stamped(stamp, run.Entry).ToSeq() + run.Entry.Source.ToSeq() + Seq(run.Entry.Message)
+                + run.Entry.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"))))),
+            Estimate = measure.Map<Func<(LogEntry Entry, int Count), float>>(static geometry => run =>
+                run.Entry.Message.Split('\n').Sum(line => geometry.Height(line.Length) - geometry.Padding) + geometry.Padding),
+        }.Grown();
+        return Levels.Map<View>(levels => new Flex(PhysicalAxis.Vertical, Bar(levels, counts, culture), listed).Grown()).IfNone(listed);
     }
 
     private Option<string> Stamped(Option<LocalTimePattern> stamp, LogEntry entry) => stamp.Map(pattern => pattern.Format(entry.At.InZone(Zone).TimeOfDay));
@@ -92,34 +90,30 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 Accessibility = new() { Label = Readout.Words.Write(culture, "Log.Repeated", ("count", run.Count)) },
             }) : [])) {
             Style = ElementStyle.None with { States = signal },
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Accessibility = new() { Role = AccessibilityRole.ListItem, Label = run.Entry.Message },
+            Width = Sizing.Fill,
         };
     }
 
-    private Option<View> Bar(CultureInfo culture, Seq<(EventLevel Level, int Count)> counts) {
-        Seq<View> entries = Levels.Map(levels => counts.Map(group => {
-            EventLevel level = group.Level;
-            string name = level.ToString();
+    private static Flex Bar(Bound<HashSet<EventLevel>> levels, Seq<(EventLevel Level, int Count)> counts, CultureInfo culture)
+        => new(PhysicalAxis.Horizontal, counts.Map<View>(group => {
+            string name = group.Level.ToString();
             string label = Readout.Words.Write(culture, name);
             Bound<bool> shown = (levels with { Value = levels.Value.IfNone(() => toHashSet(counts.Map(static entry => entry.Level))) }).Focused<bool>(
-                enabled => enabled.Contains(level), (enabled, on) => on ? enabled.TryAdd(level) : enabled.Remove(level)) with {
+                enabled => enabled.Contains(group.Level), (enabled, on) => on ? enabled.TryAdd(group.Level) : enabled.Remove(group.Level)) with {
                 Key = new Key.Named(name).Under(levels.Key),
                 Name = Readout.Words.Write(culture, "Log.LevelCount", ("level", label), ("count", group.Count)),
             };
-            return (View)new Toggle(shown) {
+            return new Toggle(shown) {
                 Key = shown.Key,
                 Kind = ControlKind.Button,
-                Content = [new Layers { Style = new(StyleRole.Status) { States = Signal(level) } }, new Text(label),
+                Content = [new Layers { Style = new(StyleRole.Status) { States = Signal(group.Level) } }, new Text(label),
                     new Text(culture.Figure(group.Count)) { Role = TypeRole.Note }],
             };
-        })).IfNone([]) + Query.Field.Map<View>(static field => field).ToSeq();
-        return entries.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Horizontal, entries) {
+        })) {
             Style = StyleRole.Toolbar,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Accessibility = new() { Role = AccessibilityRole.Toolbar },
-        });
-    }
+        };
 
     private static HashSet<StyleState> Signal(EventLevel level)
         => level switch {

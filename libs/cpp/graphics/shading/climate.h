@@ -36,7 +36,7 @@ typedef struct SUBJECT(age) shading_climate {
     float roughness PARAMETER(parameter_unit_meter, 0.00001F, 10.0F, "Height at which the mean wind ends. 0.0002 over open water, 0.03 over grass, 1 in a town") USUAL(0.0002F, 1.0F);
     float dust PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "Dust that settles in a day on a level face") USUAL(1.0F, 400.0F);
     float sulfur PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 300.0F, "Sulfur dioxide that settles, mean over the life of what stands there") USUAL(0.7F, 150.4F);
-    float sulfide PARAMETER(parameter_unit_one, 0.0F, 0.000001F, "Hydrogen sulfide in the air as a share of its volume, which tarnishes silver and copper indoors") USUAL(5.0e-11F, 6.0e-10F);
+    float sulfide PARAMETER(parameter_unit_one, 0.0F, 0.000001F, "Hydrogen sulfide in the air as a share of its volume, which tarnishes silver and copper") USUAL(5.0e-11F, 6.0e-10F);
     float chloride PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 1500.0F, "Sea salt chloride that settles") USUAL(0.4F, 760.5F);
 } shading_climate;
 

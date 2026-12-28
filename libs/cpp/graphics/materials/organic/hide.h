@@ -6,6 +6,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/nap.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -36,6 +37,7 @@ enum { material_follicle_kinds = 2, material_follicle_members = 8, material_grai
 typedef struct SUBJECT(relief) material_grain_pattern {
     material_rows rows MEANING("Rows the cells between creases stand in");
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the rows against the lie of the skin, as a board rolls them across it");
+    float crossing PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of each finer net against the one before, so that long creases of one cross those of the next") USUAL(0.0F, 1.2F);
     float bend PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Bow of a crease between two junctions, over the size of a cell") USUAL(0.0F, 0.3F);
     packed_float2 joined PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Cells that run together along the lie and across it because the creases between them stayed shut, up to 1 where every one opened")
         USUAL(1.0F, 6.0F);
@@ -100,7 +102,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(relief) material_hide {
 
 typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_buffing {
     material_nap nap MEANING("How the raised fibers lie");
-    material_strands fibers MEANING("Bundles of fiber thick enough to see one by one");
+    material_strands fibers MEANING("Bundles of fiber thick enough to see one by one, each lying as the nap does at its place");
     float matting PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance bundles stray from the lie of the nap over one clump") USUAL(0.0F, 0.0003F);
     float gap PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light lost between bundles and on the ones that lie lowest");
     float sanding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain ground away before the fibers rise, all of it on a split");
@@ -176,15 +178,11 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
         Dual<2> depth = 0.0F;
     };
 
-    const auto axes = rotation(grain.turn);
     const float2 joined = metal::max(float2(grain.joined), 1.0F);
     const bool lengthwise = joined.x >= joined.y;
     const float falling = metal::exp2(3.0F - 2.0F * grain.rounding);
     const float2 moments = crease_moments(grain.fullness);
-    const auto patched = [&] {
-        return wander<3U>(skin.at.point, grain.patch, brownian, 1.0F, skin.pixel.value, branch(grain.seed, material_grain_pattern_sets)).uneven(0, skin.at).standard.without_unresolved_variance()
-               * grain.patching;
-    };
+    const auto patched = [&] { return rough<3U>(skin.at, patch_wavelength * grain.patch, brownian, branch(grain.seed, material_grain_pattern_sets)).without_unresolved_variance() * grain.patching; };
     const Dual<2> loosened = M_LN2_F * (grain.regions.belly * skin.belly + grain.regions.neck * skin.neck) + (grain.patch * grain.patching > 0.0F ? patched() : Dual<2>());
     return fold(Steps<material_grain_pattern_sets>(grain.sets), Crease_relief{}, [&](const uint order, const Crease_relief held) {
         const float scale = metal::powr(grain.ratio, float(order));
@@ -199,16 +197,14 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
             const auto bowed = [&](const Dual<2>& place, const uint axis) { return place + undulation(skin.at, float3(1.5F * narrow), branch(seed, 2U + axis)) * (grain.bend * narrow); };
             const Skin_place bent = grain.bend > 0.0F ? skin.drawn(bowed(skin.along, 0U), bowed(skin.across, 1U)) : skin;
             const Dual_vector<2, 2> place{{{bent.along, bent.counted}}};
-            const auto members =
-                grain.rows.around(with<&Skin_place::along, &Skin_place::counted, &Skin_place::frame>(bent, dot(place, axes[0]), dot(place, axes[1]), metal::transpose(axes) * bent.frame), seed, scale);
+            const auto members = grain.rows.around(bent, seed, scale, grain.turn + grain.crossing * float(order));
             const float2 metric(1.0F, skin.width.value * skin.width.value);
             const auto cells = collected<row_neighbors>([&](const uint index) {
                 const Row_member own = members[index];
-                const float2 offset = axes * own.offset;
                 const float2 lines(float(own.site.y), metal::floor(float(own.site.x) + grain.rows.stagger * float(own.site.y)));
                 const float2 runs = lengthwise ? (lines / joined).yx : lines / joined;
                 const int beside = int(metal::floor(runs.x));
-                return Cell{offset, 0.5F * metal::dot(offset * metric, offset), int2(beside, int(metal::floor(runs.y + unit_draws(int2(beside, 0), seed).x)))};
+                return Cell{own.offset, 0.5F * metal::dot(own.offset * metric, own.offset), int2(beside, int(metal::floor(runs.y + unit_draws(int2(beside, 0), seed).x)))};
             });
             const Cell home = unrolled<1, int(row_neighbors)>(cells[0], [&](const int index, const Cell held) { return cells[uint(index)].level < held.level ? cells[uint(index)] : held; });
             const Dual<2> pixel = 0.5F * skin.pixel / narrow;
@@ -260,7 +256,10 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
 // --- [FOLLICLES]
 
 static inline auto sample_follicles(const material_follicles& set, const Skin_place& skin, const Follicle_relief before, const uint seed) -> Follicle_relief {
-    const auto thinned = [&] { return smoothstep(0.0F, metal::max(set.thinning, FLT_EPSILON), skin.region - normal_quantile(set.bald)); };
+    const auto thinned = [&] {
+        const Dual<2> grown = rough<3U>(skin.at, patch_wavelength * skin.body.region, skin.body.softness, branch(seed, 1U)).without_unresolved_variance();
+        return smoothstep(0.0F, metal::max(set.thinning, FLT_EPSILON), grown - normal_quantile(set.bald));
+    };
     const Dual<2> living = (set.bald >= 1.0F ? Dual<2>() : set.bald > 0.0F ? thinned() : Dual<2>(1.0F)) * set.regions(skin);
     const float2 radii(set.radius, set.nodule);
     const float2 stretch = 1.0F + float2(set.slant, set.oval);
@@ -334,7 +333,7 @@ inline auto material_hide::operator()(const Surface_state held) const -> Surface
     const Crease_relief cells = grain.formed() ? sample_grain_pattern(grain, turned) : Crease_relief{};
     const Crease_relief bent = folds.formed() ? sample_creases(folds, turned.at) : Crease_relief{};
     const Crease_relief vessels = veins.formed() ? sample_creases(veins, skin.at) : Crease_relief{};
-    const Strand_sample healed = scars.sampled<4U * material_strand_visits>(Strand_guide{skin.along, skin.across, false, 1.0F, metal::float2x2(skin.at.sides[0].xy, skin.at.sides[1].xy)});
+    const Strand_sample healed = scars.sampled<4U * material_strand_visits>(Strand_guide{skin.along, skin.across, false, 1.0F, skin.at.tile()});
     const Dual<2> deepened = folding(skin);
     const Dual<2> folded = bent.openness * min(deepened, 1.0F);
     const Dual<2> creased = max(folded, cells.openness);
@@ -360,9 +359,13 @@ inline auto material_buffing::operator()(const Surface_state held) const -> Surf
     const Surface_state napped = nap(
         held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::wear>(held.height * kept, held.coat * kept, mix(held.pores, 1.0F, sanding), held.wear * kept));
     const auto raised = [&] {
-        const Strand_guide lie = straight_guide(held.stock, nap.direction, held.period);
+        constexpr float returning = 1.0F;
+        const Strand_guide laid = straight_guide(held.stock, nap.direction, held.period);
+        const float2 toward = nap.closing(held.period).lying(held.stock, Nap_ground::flat(held.stock)).lean * rotation(nap.direction);
+        const auto swung = with<&material_strands::orientation, &material_strands::repeat>(
+            fibers, fibers.orientation + (metal::any(toward != 0.0F) ? metal::precise::atan2(toward.y, toward.x) : 0.0F), fibers.repeat > 0.0F ? fibers.repeat : returning);
         const Strand_sample found =
-            fibers.sampled<4U * material_strand_visits>(matting * nap.clump > 0.0F ? lie.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : lie);
+            swung.sampled<4U * material_strand_visits>(matting * nap.clump > 0.0F ? laid.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : laid);
         const float lit = 1.0F - gap * (1.0F - found.coverage() * (found.order > 0.0F ? found.order : 0.5F));
         return napped.raised(found.height).with<&Surface_state::local_visibility>(napped.local_visibility * lit);
     };
@@ -381,14 +384,13 @@ inline auto material_currying::operator()(const Surface_state held) const -> Sur
 inline auto material_scuffing::operator()(const Surface_state held) const -> Surface_state {
     const auto torn = [&] {
         const Surface_location at = held.stock;
-        const auto places = wander(at.point, patch, brownian, 1.0F, at.footprint(), branch(seed, 0U)).uneven(0, at);
-        const Dual<2> standing = with<&Dual<2>::variance>(places.standard.without_unresolved_variance(), metal::saturate(1.0F - places.seen));
-        const Dual<2> loaded = standing + bending * held.wear + crests * (1.0F - held.pores.without_unresolved_variance());
+        const Dual<2> loaded = rough(at, patch_wavelength * patch, brownian, branch(seed, 0U)) + bending * held.wear + crests * (1.0F - held.pores.without_unresolved_variance());
         const Dual<2> gone = patches(loaded, share, fraying);
         const auto frayed = [&] {
             const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(at, 0.0F, held.period));
             const float3 color(corium);
-            const auto fiber = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz>(dielectric_surface(color, 1.0F), 1.0F, float4(metal::sqrt(color), fuzz));
+            const auto fiber = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz, &metal_surface_properties::fuzz_lean>(
+                dielectric_surface(color, 1.0F), 1.0F, float4(metal::sqrt(color), fuzz), held.surface.fuzz_lean);
             const float lit = metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value);
             return held.replaced(fiber, gone, held.constituent)
                 .raised((bundles.height - thickness) * gone)

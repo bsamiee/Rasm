@@ -107,22 +107,30 @@ public sealed record Scale(Notation Notation) {
     public Scale Below(Limit high) => this with { High = high };
 
     public Option<string> Extent(QuantityFormat format) {
-        return (double.IsFinite(Low), double.IsFinite(High)) switch {
-            (true, true) => Said("Extent.Between", ("low", format.Write(Notation, Low)), ("high", format.Write(Notation, High))),
-            (true, false) => Said("Extent.Above", ("low", format.Write(Notation, Low))),
-            (false, true) => Said("Extent.Below", ("high", format.Write(Notation, High))),
-            (false, false) => None,
+        Seq<(string Name, Limit End)> ends = [("low", Low), ("high", High)];
+        return ((double.IsFinite(Low), Low.Excluded), (double.IsFinite(High), High.Excluded)) switch {
+            ((true, false), (true, false)) => Said("Extent.Between"),
+            ((true, true), (true, false)) => Said("Extent.OverUpTo"),
+            ((true, false), (true, true)) => Said("Extent.FromUnder"),
+            ((true, true), (true, true)) => Said("Extent.Inside"),
+            ((true, false), (false, _)) => Said("Extent.Above"),
+            ((true, true), (false, _)) => Said("Extent.Over"),
+            ((false, _), (true, false)) => Said("Extent.Below"),
+            ((false, _), (true, true)) => Said("Extent.Under"),
+            ((false, _), (false, _)) => None,
         };
 
-        Option<string> Said(string key, params Seq<(string Name, MessageValue Value)> limits)
-            => Messages.Of(typeof(Scale).Assembly).Write(format.Culture, key, limits);
+        Option<string> Said(string key)
+            => Messages.Of(typeof(Scale).Assembly).Write(format.Culture, key,
+                ends.Filter(static limit => double.IsFinite(limit.End)).Map(limit => (limit.Name, (MessageValue)format.Write(Notation, limit.End))));
     }
 
+    [Description("A refused number stops at the limit it passed, or one step inside a limit that is itself refused. With no step such a limit stays refused")]
     public Limit Nearest(double value)
         => !double.IsFinite(value)
             ? new(double.IsNegative(value) ? Stated.Low : Stated.High, Some<Error>(Fault.Of(EditingReason.Range, value)))
             : Passed(value).Match<Limit>(
-                Some: limit => new(Held(value, limit), limit.Refusal || Some<Error>(Fault.Of(EditingReason.Range, value))),
+                Some: limit => new(Held(value, Stopped(limit)), limit.Refusal || Some<Error>(Fault.Of(EditingReason.Range, value))),
                 None: () => Bounded(value));
 
     private Option<Limit> Passed(double value)
@@ -131,6 +139,9 @@ public sealed record Scale(Notation Notation) {
             (false, var size) when (High.Excluded ? size >= High : size > High && !Near(size, High)) => High,
             _ => None,
         };
+
+    private double Stopped(Limit limit)
+        => Pitch.Filter(_ => limit.Excluded).Map(step => Settled(limit, step, limit.At.Equals(High.At) ? -1d : 1d)).IfNone(limit);
 
     private bool Near(double value, double at)
         => double.IsFinite(at) && double.Abs(value - at) <= Tolerance.IfNone(() => Precision.SinglePrecision
