@@ -51,7 +51,7 @@ def added(members: Members, source: bpy.types.Scene, name: str, scope: Option[Ex
     return OWNERSHIP.acquire(members.addon.manifest.id, copied, filled=lambda scene: assigned(scene, {("name",): name}).map(lambda _: scene), scope=scope, source=Some(source))
 
 
-def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> Outcome[Finished]:
+def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
     """Shows source in place of copied members, then removes them, noting each removal."""
     shown(source, scenes)
     edits = tuple(removed(scene).map(lambda _: name) for scene in scenes for name in (scene.name,))
