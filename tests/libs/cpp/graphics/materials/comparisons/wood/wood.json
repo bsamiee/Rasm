@@ -175,14 +175,8 @@
         "name": "pear-tirano",
         "reference": "Pear Tirano_Flying Arch",
         "width": 1,
-        "source": "Width estimated in the reference study",
-        "missing": "Cherry approximates the fine grain of pear until the log has pear vessel and ray measurements",
-        "formed": [
-            { "stage": "material_sawing", "base": "quarter", "direction": 1.5708 },
-            { "stage": "material_log", "base": "cherry" },
-            { "stage": "material_tooling", "base": "sanded" },
-            { "stage": "material_oiling", "base": "honey", "roughness": 0.17 }
-        ]
+        "source": "Estimated width. Quartered Pyrus communis with a honey oil stain, through the fine rays along the stem.",
+        "formed": [{ "chain": "stained_pear_veneer" }]
     },
     {
         "name": "pine-avola-white",

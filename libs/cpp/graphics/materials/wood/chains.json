@@ -206,6 +206,16 @@
                 { "stage": "material_tooling", "base": "hand_planed" }
             ]
         },
+        "stained_pear_veneer": {
+            "source": "Quarter cut along the panel. A one meter sheet with a polished honey stain, direction and sheen chosen for the design.",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_sawing", "base": "quarter", "direction": 1.5707963 },
+                { "stage": "material_log", "base": "pear" },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "honey", "roughness": 0.17 }
+            ]
+        },
         "cherry_floor": { "synonyms": ["black cherry boards"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "plank_floor" }, { "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "cherry", "drying": 0.04 }, { "chain": "oiled_floor_finish" }] },
         "rotary_birch_veneer": {
             "synonyms": ["plywood face"],
