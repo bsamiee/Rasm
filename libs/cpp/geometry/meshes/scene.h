@@ -95,6 +95,11 @@ mesh_shapes_create(const mesh_body* _Nullable bodies, size_t count, const uint32
 [[gnu::nothrow]] MEANING("Edges between places, and the three edges of each triangle, from each corner to the next. Both live as long as the shape") mesh_status mesh_shape_edges_read(
     const mesh_shape* shape, const uint32_t* _Nullable cancelled, double* _Nullable share, const mesh_edge* _Nullable* _Nonnull edges, size_t* count, const uint32_t* _Nullable* _Nonnull sides);
 
+[[gnu::nothrow]]
+MEANING("Areas in m² of the parts of each triangle nearest its first, second and third corner, one row for each triangle. Summed over the corners at a vertex, or at all that share a place, they are "
+        "the area around it") mesh_status
+mesh_shape_areas_read(const mesh_shape* shape, const uint32_t* _Nullable cancelled, double* _Nullable share, packed_float3* _Nullable areas);
+
 [[gnu::nothrow]] MEANING("Once for each shape given. Scenes and atlases keep what they use of it") void mesh_shape_destroy(mesh_shape* _Nullable shape);
 
 // --- [SCENES]
