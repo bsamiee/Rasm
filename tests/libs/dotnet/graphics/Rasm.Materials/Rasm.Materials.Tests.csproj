@@ -9,6 +9,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="UnitsNet" />
     </ItemGroup>
 

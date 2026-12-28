@@ -5,16 +5,41 @@ using System.Runtime.Intrinsics;
 using Rasm.Imaging;
 using Rasm.Imaging.Shading;
 using UnitsNet;
+using static Rasm.Imaging.Shading.ShadingTypes;
+using static Rasm.Materials.MaterialTypes;
 
 namespace Rasm.Materials.Maps;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct RoughnessLobe(float Roughness, float Anisotropy, Option<Angle> Tangent) {
-    internal static RoughnessLobe Of(float roughness, Vector64<float> moment) {
-        float strength = float.Min(float.Hypot(moment[0], moment[1]), 1f);
-        return new(roughness, 1f - float.Sqrt((1f - strength) / (1f + strength)), strength > 0f ? Some(Angle.FromRadians(0.5f * float.Atan2(moment[1], moment[0]))) : None);
+    internal static RoughnessLobe Of(material_highlight highlight) {
+        Vector2 direction = material_moment_direction(highlight.moment);
+        return new(highlight.roughness, direction.X, direction.X > 0f ? Some(Angle.FromRadians(-direction.Y)) : None);
     }
+}
+
+internal sealed record Derivation(Func<material_texel, Vector4> Value, Seq<(material_property Property, Func<material_texel, Vector4, Vector4> Value)> Inverse) {
+    internal static Derivation Color { get; } = new(
+        static texel => new Vector4(texel.surface.WeightedBase, texel.surface.opacity), [
+            (material_property.@base, static (_, color) => color with { W = 1f }),
+            (material_property.conductor, static (texel, color) => color with { W = texel.surface.conductor[3] }),
+            (material_property.geometry_opacity, static (_, color) => new Vector4(color.W, 0f, 0f, 0f)),
+        ]);
+
+    internal static Derivation Normal(material_property slope) => new(
+        texel => new Vector4(material_slope_normal(texel.Values(slope).AsVector2()), 0f),
+        [(slope, static (_, normal) => new Vector4(-normal.X, normal.Y, 0f, 0f) / float.Max(normal.Z, 1e-3f))]);
+
+    internal static Derivation Roughness(Func<metal_surface_properties, material_highlight> highlight, material_property stored, material_property variance) => new(
+        texel => new Vector4(material_highlight_resolved(highlight(texel.surface), texel.Values(variance).X, Vector2.Zero).roughness, 0f, 0f, 0f),
+        [(stored, (texel, seen) => new Vector4(float.RootN(float.Max(float.Pow(seen.X, 4f) - texel.Values(variance).X, 0f), 4), 0f, 0f, 0f))]);
+
+    internal static Derivation Direction(
+        Func<metal_surface_properties, material_highlight> highlight, material_property stored, material_property variance, material_property covariance) => new(
+        texel => new Vector4(material_moment_direction(
+            material_highlight_resolved(highlight(texel.surface), texel.Values(variance).X, texel.Values(covariance).AsVector2()).moment), 0f, 0f),
+        [(stored, static (_, seen) => metal_surface_properties.SlopeMoment(seen.X, Angle.FromRadians(-seen.Y)).ToVector128().AsVector4())]);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -22,80 +47,83 @@ public readonly record struct RoughnessLobe(float Roughness, float Anisotropy, O
 public static class MaterialTexels {
     private static readonly FrozenDictionary<material_property, MaterialChannel> s_channels = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Property);
 
-    private static readonly FrozenDictionary<material_property, (Seq<material_property> Sources, Func<material_texel, Vector4> Project)> s_projections
-        = new Dictionary<material_property, (Seq<material_property>, Func<material_texel, Vector4>)> {
-            [material_property.color] = ([material_property.@base, material_property.conductor, material_property.conductor_weight, material_property.opacity],
-                static texel => new Vector4(texel.surface.WeightedBase, texel.surface.opacity)),
-            [material_property.normal] = ([material_property.slope], static texel => Normal(texel.slope)),
-            [material_property.coat_normal] = ([material_property.coat_slope], static texel => Normal(texel.coat_slope)),
-            [material_property.resolved_roughness] = ([material_property.roughness, material_property.slope_variance],
-                static texel => Resolved(texel.surface.roughness, texel.slope_variance)),
-            [material_property.coat_resolved_roughness] = ([material_property.coat_roughness, material_property.coat_slope_variance],
-                static texel => Resolved(texel.surface.coat_roughness, texel.coat_slope_variance)),
-            [material_property.direction] = ([material_property.anisotropy], static texel => {
-                RoughnessLobe lobe = RoughnessLobe.Of(texel.surface.roughness, texel.surface.anisotropy);
-                return new Vector4(lobe.Anisotropy, lobe.Tangent.Map(static tangent => -(float)tangent.Radians).IfNone(0f), 0f, 0f);
-            }
-            ),
-        }.ToFrozenDictionary();
-
-    private static Vector4 Normal(Vector2 slope) => new(Vector3.Normalize(new Vector3(-slope.X, slope.Y, 1f)), 0f);
-
-    private static Vector4 Resolved(float roughness, float variance) => new(float.Sqrt(float.Sqrt(float.Clamp(float.Pow(roughness, 4f) + variance, 0f, 1f))), 0f, 0f, 0f);
+    internal static FrozenDictionary<material_property, Derivation> Derivations { get; } = new Dictionary<material_property, Derivation> {
+        [material_property.color] = Derivation.Color,
+        [material_property.geometry_normal] = Derivation.Normal(material_property.slope),
+        [material_property.geometry_coat_normal] = Derivation.Normal(material_property.coat_slope),
+        [material_property.resolved_roughness] = Derivation.Roughness(static surface => surface.Core, material_property.specular_roughness, material_property.slope_variance),
+        [material_property.coat_resolved_roughness] = Derivation.Roughness(static surface => surface.Coat, material_property.coat_roughness, material_property.coat_slope_variance),
+        [material_property.haze_resolved_roughness] = Derivation.Roughness(static surface => surface.Haze, material_property.haze_roughness, material_property.slope_variance),
+        [material_property.joined_roughness] = Derivation.Roughness(static surface => surface.Highlight, material_property.specular_roughness, material_property.slope_variance),
+        [material_property.direction] = Derivation.Direction(
+            static surface => surface.Core, material_property.anisotropy, material_property.slope_variance, material_property.slope_covariance),
+        [material_property.coat_direction] = Derivation.Direction(
+            static surface => surface.Coat, material_property.coat_anisotropy, material_property.coat_slope_variance, material_property.coat_slope_covariance),
+        [material_property.haze_direction] = Derivation.Direction(
+            static surface => surface.Haze, material_property.haze_anisotropy, material_property.slope_variance, material_property.slope_covariance),
+        [material_property.joined_direction] = Derivation.Direction(
+            static surface => surface.Highlight, material_property.anisotropy, material_property.slope_variance, material_property.slope_covariance),
+    }.ToFrozenDictionary();
 
     private static readonly Seq<MaterialChannel> s_stored
         = toSeq(MaterialListing.Current.Channels).Filter(static channel => !channel.Derived && !MaterialListing.Current.Channels.Any(wider => wider.Covers(channel))).Strict();
 
     private static readonly material_texel s_unformed = s_stored.Fold(default(material_texel), static (texel, channel) => texel.With(channel.Property, channel.Unformed.AsSpan()));
 
-    extension(material_scalar scalar) {
-        public int Size => scalar switch {
-            material_scalar.float32 => sizeof(float),
-            material_scalar.uint32 => sizeof(uint),
-            material_scalar.int32 => sizeof(int),
-            material_scalar.uint16 => sizeof(ushort),
-            material_scalar.uint8 => sizeof(byte),
-        };
+    extension(parameter_scalar scalar) {
+        public int Size => (int)parameter_scalar_size(scalar);
     }
+
+    extension(material_scalar scalar) {
+        public int Size => (int)material_scalar_size(scalar);
+    }
+
+    // --- [PROPERTIES]
 
     extension(material_property property) {
         public MaterialChannel Channel => s_channels[property];
 
-        public Seq<material_property> Sources => property.Channel.Derived ? s_projections[property].Sources : [property];
+        public Seq<material_property> Sources => property.Channel is { Derived: true } derived ? derived.Sources : [property];
+
+        internal IEnumerable<int> Lanes => Enumerable.Range((int)property, property.Channel.Lanes);
     }
+
+    // --- [SURFACES]
 
     extension(metal_surface_properties) {
         public static Vector64<float> SlopeMoment(float anisotropy, Angle tangent) {
-            float narrowing = (1f - anisotropy) * (1f - anisotropy);
             (float sin, float cos) = float.SinCos(2f * (float)tangent.Radians);
-            return (1f - narrowing) / (1f + narrowing) * Vector64.Create(cos, sin);
+            return surface_anisotropy_stretch(anisotropy) * Vector64.Create(cos, sin);
         }
     }
 
     extension(metal_surface_properties surface) {
-        public Vector3 WeightedBase => Vector3.Lerp(surface.@base.AsVector3() * surface.@base[3], surface.conductor.AsVector3() * surface.conductor_weight, surface.conductor[3]);
+        public Vector3 WeightedBase => surface_color(surface.@base.AsVector4(), surface.conductor.AsVector4(), surface.conductor_weight);
 
-        private Seq<(float Roughness, Vector64<float> Moment, float Share)> Highlights
-            => [
-                (surface.roughness, surface.anisotropy, 1f - surface.haze),
-                (float.Lerp(surface.roughness, 1f, surface.haze_spread), (1f - 2f * surface.haze_crossing) * surface.anisotropy, surface.haze),
-            ];
+        public material_highlight Core => Stated(surface.roughness, surface.anisotropy);
 
-        public Seq<(RoughnessLobe Lobe, float Share)> SpecularLobes
-            => surface.Highlights.Filter(static lobe => lobe.Share > 0f).Map(static lobe => (RoughnessLobe.Of(lobe.Roughness, lobe.Moment), lobe.Share)).Strict();
+        public material_highlight Haze => Stated(surface.haze_roughness, surface.haze_anisotropy);
 
-        public RoughnessLobe SpecularLobe {
+        public material_highlight Coat => Stated(surface.coat_roughness, surface.coat_anisotropy);
+
+        public material_highlight Highlight => material_highlight_joined(surface.Core, surface.Haze, (surface.haze[0] + surface.haze[1] + surface.haze[2]) / 3f * surface.haze[3]);
+
+        public RoughnessLobe SpecularLobe => RoughnessLobe.Of(surface.Highlight);
+
+        public RoughnessLobe CoatLobe => RoughnessLobe.Of(surface.Coat);
+
+        public Seq<(RoughnessLobe Lobe, Vector3 Share)> SpecularLobes {
             get {
-                (float spread, Vector64<float> moment) = surface.Highlights.Fold((Spread: 0f, Moment: Vector64<float>.Zero), static (sum, lobe) => {
-                    float share = lobe.Share * float.Pow(lobe.Roughness, 4f);
-                    return (sum.Spread + share, sum.Moment + share * lobe.Moment);
-                });
-                return RoughnessLobe.Of(float.RootN(spread, 4), spread > 0f ? moment / spread : surface.anisotropy);
+                Vector3 haze = surface.haze.AsVector3() * surface.haze[3];
+                return Seq<(RoughnessLobe Lobe, Vector3 Share)>((RoughnessLobe.Of(surface.Core), Vector3.One - haze), (RoughnessLobe.Of(surface.Haze), haze))
+                    .Filter(static lobe => lobe.Share != Vector3.Zero).Strict();
             }
         }
-
-        public RoughnessLobe CoatLobe => RoughnessLobe.Of(surface.coat_roughness, surface.coat_anisotropy);
     }
+
+    private static material_highlight Stated(float roughness, Vector64<float> moment) => new() { roughness = roughness, moment = new Vector2(moment[0], moment[1]) };
+
+    // --- [TEXELS]
 
     extension(material_texel) {
         public static Seq<MaterialChannel> Stored => s_stored;
@@ -105,23 +133,27 @@ public static class MaterialTexels {
 
     extension(material_texel texel) {
         public Vector4 Values(material_property property)
-            => property.Channel.Derived ? s_projections[property].Project(texel) : Padded(At(ref texel, property.Channel));
+            => Derivations.TryGetValue(property, out Derivation? derived) ? derived.Value(texel) : Padded(At(ref texel, property.Channel));
 
         public material_texel With(material_property property, ReadOnlySpan<float> values) {
             values.CopyTo(At(ref texel, property.Channel));
             return texel;
         }
 
-        public Fin<material_texel> Validated()
-            => toSeq(s_channels.Values).Filter(channel => !channel.Derived && Enumerable.Range(0, channel.Lanes)
-                .Any(lane => !(texel.Values(channel.Property)[lane] >= channel.Least && texel.Values(channel.Property)[lane] <= channel.Most))).Strict() switch {
-                    [] => texel,
-                    var outside => Fault.Of(ImagingReason.Range, outside.Map(channel => (channel.Name, texel.Values(channel.Property)))),
-                };
+        internal material_texel With(material_property property, Vector4 values) => texel.With(property, MemoryMarshal.CreateReadOnlySpan(in values.X, 4)[..property.Channel.Lanes]);
+
+        public Fin<material_texel> Validated() {
+            float[] lanes = Floats(ref texel).ToArray();
+            return s_stored.Filter(channel => !channel.Property.Lanes.All(lane => lanes[lane] >= channel.Least && lanes[lane] <= channel.Most)).Strict() switch {
+                [] => texel,
+                var outside => Fault.Of(ImagingReason.Range, outside.Map(channel => (channel.Name, string.Join(", ", channel.Property.Lanes.Select(lane => lanes[lane]))))),
+            };
+        }
     }
 
-    internal static Span<float> At(ref material_texel texel, MaterialChannel channel)
-        => MemoryMarshal.Cast<material_texel, float>(new Span<material_texel>(ref texel)).Slice((int)channel.Property, channel.Lanes);
+    internal static Span<float> Floats(ref material_texel texel) => MemoryMarshal.Cast<material_texel, float>(new Span<material_texel>(ref texel));
+
+    internal static Span<float> At(ref material_texel texel, MaterialChannel channel) => Floats(ref texel).Slice((int)channel.Property, channel.Lanes);
 
     internal static Vector4 Padded(ReadOnlySpan<float> lanes) {
         Vector4 padded = default;
