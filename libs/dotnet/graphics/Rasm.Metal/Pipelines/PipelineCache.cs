@@ -87,15 +87,15 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     // --- [PIPELINES]
 
-    internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record, bool compiles = true)
-        => IO.lift(() => Cached(_kernels, ProgramKey.Of(record), key => Compiled(key, (_, archive, function, linked) => {
+    internal Fin<Lifetime<ComputeProgram>> Kernel(ProgramKey program, bool compiles)
+        => Cached(_kernels, program, key => Compiled(key, (_, archive, function, linked) => {
             using MTL4PipelineOptions reflected = new() { ShaderReflection = MTL4ShaderReflection.BindingInfo };
             using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
             linked.Iter(steps => descriptor.StaticLinkingDescriptor = steps);
             return archive.Built(
                 found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out NSError? _), key.Entry),
                 compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error), key.Entry), error), key);
-        }), compiles));
+        }), compiles);
 
     internal Fin<Lifetime<IMTLRenderPipelineState>> Drawing(RenderKey drawn, bool compiles = true)
         => Cached(_draws, drawn, key => key.Pass.Metal4 ? DrawnByMetal4(key) : DrawnByMetal3(key), compiles);
