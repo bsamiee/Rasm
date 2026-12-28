@@ -3,6 +3,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "chain.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -603,9 +604,9 @@ struct Shape_program {
 
     template <typename Slots, typename Number>
     [[gnu::always_inline]] auto walked(const Number x, const Number y) const -> Shape_sample<Number> {
-        const Shape_walk<Shape_stack<Number, Slots>> start{instructions};
-        const auto step = [&](const uint, const Shape_walk<Shape_stack<Number, Slots>> held) __attribute__((always_inline)) { return held.stepped(x, y, pictures); };
-        return fold(Steps<metal_field_limit_instructions>(extent.count), start, step).stack.samples[0];
+        const auto step = [&](const device uchar* const record, const Shape_stack<Number, Slots> held)
+                              __attribute__((always_inline)) { return held.after(parameters_of<metal_field_instruction_parameters>(record), x, y, pictures); };
+        return fold_chain<metal_field_limit_instructions>(instructions, extent.count, Shape_stack<Number, Slots>{}, step).samples[0];
     }
 
     template <typename Number>
