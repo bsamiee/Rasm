@@ -3,7 +3,7 @@ using System.Text.Json;
 using MaterialStudio.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Materials.Exchange;
+using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Commands;

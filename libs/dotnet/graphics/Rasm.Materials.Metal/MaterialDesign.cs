@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using LanguageExt.Traits.Domain;
 using Rasm.Imaging.Pixels;
-using Rasm.Materials.Exchange;
+using Rasm.Materials.Interchange;
 using Rasm.Metal;
 using Rasm.Traversals;
 

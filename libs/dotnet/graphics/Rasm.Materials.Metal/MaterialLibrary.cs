@@ -5,7 +5,7 @@ using System.Text;
 using Metal;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Materials.Exchange;
+using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
 using Rasm.Metal.Textures;

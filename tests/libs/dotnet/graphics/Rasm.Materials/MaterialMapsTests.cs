@@ -8,7 +8,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
-using Rasm.Materials.Exchange;
+using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Testing;
 using UnitsNet;

@@ -10,7 +10,7 @@ using Rasm.Imaging.Quantization;
 using Rasm.Materials.Maps;
 using Rasm.Traversals;
 
-namespace Rasm.Materials.Exchange;
+namespace Rasm.Materials.Interchange;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Files;
-using Rasm.Materials.Exchange;
+using Rasm.Materials.Interchange;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;

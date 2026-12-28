@@ -5,7 +5,7 @@ using CommunityToolkit.HighPerformance;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Materials.Exchange;
+using Rasm.Materials.Interchange;
 
 namespace Rasm.Materials.Maps;
 

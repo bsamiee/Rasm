@@ -8,9 +8,9 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
-using static Rasm.Materials.Exchange.MaterialExpression;
+using static Rasm.Materials.Interchange.MaterialExpression;
 
-namespace Rasm.Materials.Exchange;
+namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -13,7 +13,7 @@ using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 
-namespace Rasm.Materials.Exchange;
+namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

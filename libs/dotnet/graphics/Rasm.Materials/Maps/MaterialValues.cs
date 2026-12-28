@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
-using Rasm.Materials.Exchange;
+using Rasm.Materials.Interchange;
 
 namespace Rasm.Materials.Maps;
 
