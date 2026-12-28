@@ -12,7 +12,7 @@
         "type": "Direct",
         "requested": "[5.0.0-beta-78.p1adbc611, )",
         "resolved": "5.0.0-beta-78.p1adbc611",
-        "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE+imGIalgSdXyrPqm9wLg1Cw=="
+        "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE\u002BimGIalgSdXyrPqm9wLg1Cw=="
       },
       "MathNet.Numerics": {
         "type": "Direct",
@@ -107,6 +107,30 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
+      "rasm.unicode": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "Meziantou.Framework.Unicode": "[2.0.21, )",
+          "Meziantou.Framework.Unicode.Dictionaries": "[1.0.10, )",
+          "SuperLinq": "[6.5.0, )"
+        }
+      },
+      "Meziantou.Framework.Unicode": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.21, )",
+        "resolved": "2.0.21",
+        "contentHash": "cswy/Dcg6h2\u002B1CpkKHJl4zvkTkW\u002BkCgw1XyE5uCzFZgkqzUy4KZcjVpqxJTHKLxqhRTJrTE\u002BXMOosvT1aio\u002BPg=="
+      },
+      "Meziantou.Framework.Unicode.Dictionaries": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.10, )",
+        "resolved": "1.0.10",
+        "contentHash": "FWEJMFoWbpKqpv/OthHsOMVMpo\u002BYBJufK\u002BlJd5DIboxIuP3zf8AuDG3l4VpA2KTaU4ANVdintDe0HOoFDnxnbA==",
+        "dependencies": {
+          "Meziantou.Framework.Unicode": "2.0.21"
+        }
+      },
       "Microsoft.Extensions.Compliance.Abstractions": {
         "type": "CentralTransitive",
         "requested": "[11.1.0, )",
@@ -165,6 +189,12 @@
           "Microsoft.Extensions.ObjectPool": "10.0.16",
           "Microsoft.Extensions.Options": "10.0.16"
         }
+      },
+      "SuperLinq": {
+        "type": "CentralTransitive",
+        "requested": "[6.5.0, )",
+        "resolved": "6.5.0",
+        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA\u002BhOE\u002BzJkFHA=="
       },
       "Thinktecture.Runtime.Extensions.SourceGenerator": {
         "type": "CentralTransitive",
