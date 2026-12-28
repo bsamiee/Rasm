@@ -493,6 +493,7 @@ const plugin = Plugin({
                 const { builds = [], pure = false, compiles = false } = manifests[member.id] ?? {};
                 const buildable = builds.filter(({ platform }) => platform === undefined || platform === `${process.platform}-${process.arch}`);
                 const wheelBuild = Array.make('uv', 'build', '--project', '.', '--package', member.name, '--no-sources', '--no-create-gitignore', ...flag('--python', range), '--out-dir', posix.relative(root, folder));
+                const released = Array.dedupe(Array.getSomes(builds.flatMap(({ platform }) => Array.fromNullishOr(platform)).map(NxWorkspace.platform)));
                 const packed = buildable.map((build) => {
                     const configuration = Predicate.isString(build.configuration) ? build.configuration : build.configuration?.[process.platform];
                     return { ...(configuration !== undefined && { configuration }), projects: [...build.projects], target: context.targetName('build') };
@@ -502,11 +503,13 @@ const plugin = Plugin({
                           {
                               verb: 'build',
                               release: versioned,
+                              ...(released.length > 0 && { configurations: { release: released } }),
                               target: {
                                   ...(buildable.some(({ platform }) => platform !== undefined)
                                       ? { executor: context.nxExecutor('run'), options: { commands: [wheelBuild, { command: [...wheelBuild, '--wheel'], env: { WHEEL_PLATFORM: 'any' } }], cwd: root } }
                                       : { executor: 'nx:run-commands', options: { command: wheelBuild, cwd: root } }),
                                   cache: true,
+                                  ...(released.length > 0 && { configurations: { release: {} } }),
                                   ...(packed.length > 0 && { dependsOn: packed }),
                                   inputs: [
                                       ...projectFiles,
