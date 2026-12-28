@@ -138,17 +138,34 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         Returns:
             Nothing, or a fault for each value it does not take, before it is called, and for what it answers.
         """
-        return self.records.arguments(name, given, first=len(arguments)).bind(lambda values: self._called(name, subject, *arguments, *values))
+
+        def called(values: tuple[object, ...], /) -> Outcome[None]:
+            signature = self.records.listing.interface.functions[name]
+            last, described = signature.parameters[-1], self.functions.get(f"{signature.result.type}_describe")
+            cases = self.records.listing.interface.cases[signature.result.type]
+            error = self.records.types.native(NativeType(type=last.type, pointer=last.pointer - 1))() if last.name == "error" else None
+            with self.pool():
+                answer = self.functions[name](*arguments, *values, *(() if error is None else (ctypes.byref(error),)))
+                if answer == cases["done"]:
+                    return Ok(None)
+                status = next((case for case, code in cases.items() if code == answer), str(answer))
+                left = error is not None and bool(error)
+                message = f"It answered {status.replace('_', ' ')}" if described is None else msgspec.convert(described(answer), bytes).decode()
+                stated = {"function": name, "status": status, "message": message, **(self.failure(error) if left else {})}
+                failure = msgspec.convert(stated, NativeFailure, strict=False)
+                if left and (release := self._release(last.type)) is not None:
+                    release(error)
+            reasons: Mapping[str, StrEnum] = {**Reason.__members__, **NativeReason.__members__}
+            return Error(Fault.of(reasons.get(failure.status.upper(), Reason.FAILED), subject, failure, member=failure.control))
+
+        return self.records.arguments(name, given, first=len(arguments)).bind(called)
 
     def create(self, name: str, subject: object, /, *arguments: object, **given: object) -> Outcome[Handle]:
         """Calls a function as `call` does that ends in a new object, before its error, released once nothing refers to the handle."""
-
-        def made(values: tuple[object, ...], /) -> Outcome[Handle]:
-            *_, kind = (argument.type for argument in self.records.listing.interface.functions[name].parameters if argument.name != "error")
-            handle: Handle = ctypes.POINTER(self.records.types.structure(kind))()
-            return self._called(name, subject, *arguments, *values, ctypes.byref(handle)).map(lambda _: self.own(kind, handle))
-
-        return self.records.arguments(name, given, first=len(arguments)).bind(made)
+        parameters = {parameter.name: parameter.type for parameter in self.records.listing.interface.functions[name].parameters if parameter.name != "error"}
+        output, kind = parameters.popitem()
+        handle: Handle = ctypes.POINTER(self.records.types.structure(kind))()
+        return self.call(name, subject, *arguments, **{**given, output: handle}).map(lambda _: self.own(kind, handle))
 
     def take(self, name: str, /, *arguments: object) -> Handle | None:
         """Calls a function that returns an object the caller owns, released as those of `create`, or `None` where it has none to give."""
@@ -173,25 +190,6 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         if (release := self._release(kind)) is not None:
             finalize(handle, _released, self.pool, release, ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(handle))
         return handle
-
-    def _called(self, name: str, subject: object, /, *arguments: object) -> Outcome[None]:
-        signature = self.records.listing.interface.functions[name]
-        last, described = signature.parameters[-1], self.functions.get(f"{signature.result.type}_describe")
-        error = self.records.types.native(NativeType(type=last.type, pointer=last.pointer - 1))() if last.name == "error" else None
-        cases = self.records.listing.interface.cases[signature.result.type]
-        with self.pool():
-            answer = self.functions[name](*arguments, *(() if error is None else (ctypes.byref(error),)))
-            if answer == cases["done"]:
-                return Ok(None)
-            status = next((case for case, code in cases.items() if code == answer), str(answer))
-            left = error is not None and bool(error)
-            message = f"It answered {status.replace('_', ' ')}" if described is None else msgspec.convert(described(answer), bytes).decode()
-            stated = {"function": name, "status": status, "message": message, **(self.failure(error) if left else {})}
-            failure = msgspec.convert(stated, NativeFailure, strict=False)
-            if left and (release := self._release(last.type)) is not None:
-                release(error)
-        reasons: Mapping[str, StrEnum] = {**Reason.__members__, **NativeReason.__members__}
-        return Error(Fault.of(reasons.get(failure.status.upper(), Reason.FAILED), subject, failure, member=failure.control))
 
     def _release(self, kind: str, /) -> Callable[..., object] | None:
         """Finds the function that ends an object, as `simulation_fluid_destroy` a `simulation_fluid` and `graphics_session_close` a `graphics_session`."""

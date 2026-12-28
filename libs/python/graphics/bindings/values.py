@@ -4,7 +4,7 @@ from collections.abc import Buffer, Callable, Mapping, Sequence
 import ctypes
 from dataclasses import dataclass, field
 from functools import cache, cached_property, partial, reduce
-from itertools import batched, chain, groupby, starmap, takewhile
+from itertools import batched, chain, count, groupby, starmap, takewhile
 import math
 from pathlib import Path
 from types import MappingProxyType
@@ -14,7 +14,7 @@ from expression import Error, Ok
 import msgspec
 import numpy
 
-from rasm.bindings.listing import Control, Description, Entry, Field, Listing, named, NativeType, Preset, Record, Signature
+from rasm.bindings.listing import Control, Description, Field, Listing, named, NativeType, Preset, Record, Signature
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -152,7 +152,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def _standing(self, kind: str, values: object, at: _Place, /) -> Outcome[Mapping[str, object]]:
         """States every value of a record: those the caller wrote, over the preset it starts from or over what its controls start at."""
-        if isinstance(values, Preset | Entry):
+        if isinstance(values, Preset):
             return Ok(values.stated)
         described = self._described(kind)
         stated = {"base": values} if isinstance(values, str) else _members(values)
@@ -205,9 +205,14 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             stored = _within(control, held, inside.text).bind(lambda _: self._stored(member, getattr(record, name), held, inside))
             return stored.bind(partial(_assigned, record, name, member, inside.text))
 
-        known = {name: (value,) if member.type == "field_node" and not isinstance(value, list | tuple) else value for name, value in values.items() if (member := layout.members.get(name)) is not None}
+        lanes = dict(zip(map(str, count()), layout.members, strict=False))
+        known = {
+            name: (value,) if member.type == "field_node" and not isinstance(value, list | tuple) else value
+            for step, value in values.items()
+            if (member := layout.members.get(name := lanes.get(step, step))) is not None
+        }
         counts = {counter: len(self._entries(layout.members[name].type, value)) for name, value in known.items() if isinstance(value, list | tuple) and (counter := layout.counters.get(name))}
-        unknown = (named(layout.members, name, at.text or kind) for name in values.keys() - known.keys())
+        unknown = (named(layout.members, name, at.text or kind) for name in values if name not in layout.members and name not in lanes)
         return accumulated(chain(unknown, starmap(filled, {**counts, **known}.items()))).map(lambda _: record)
 
     def _stored(self, member: Field, present: object, value: object, at: _Place, /) -> Outcome[object]:
@@ -223,11 +228,15 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             case int() | float() | None:
                 return Ok(value)
             case list() | tuple() if listed:
-                return self._rows(member, value, at)
+                return self._rows(member, dict(enumerate(self._entries(member.type, value))), at)
+            case Mapping() if member.count > 1 and isinstance(present, ctypes.Array) and all(map(str.isdecimal, _members(value))):
+                return self._rows(member, {int(index): row for index, row in _members(value).items()}, at, present).map(lambda _: None)
             case list() | tuple() if cases is not None:
                 return accumulated(self._stored(member, None, name, at.entry(index, 0)) for index, name in enumerate(value)).map(lambda bits: sum({bit for bit in bits if isinstance(bit, int)}))
             case list() | tuple() if layout is not None and (pointer := layout.entries) is not None:
-                return self._rows(pointer, value, at).map(lambda entries: self.types.structure(member.type)(**{pointer.name: entries, "count": len(entries)}))
+                return self._rows(pointer, dict(enumerate(self._entries(pointer.type, value))), at).map(
+                    lambda entries: self.types.structure(member.type)(**{pointer.name: entries, "count": len(entries)})
+                )
             case list() | tuple() if layout is not None and len(value) <= len(layout.fields):
                 made, places = self.types.structure(member.type)(), ((lane, held, at.entry(index, lane.offset)) for index, (lane, held) in enumerate(zip(layout.fields, value, strict=False)))
                 return accumulated(self._stored(lane, None, held, place).bind(partial(_assigned, made, lane.name, lane, place.text)) for lane, held, place in places).map(lambda _: made)
@@ -245,7 +254,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return named(cases, value, at.text)
             case str() if member.type == "char" and member.pointer:
                 return Ok(value.encode())
-            case str() | Mapping() | Preset() | Entry() if layout is not None and member.count <= 1:
+            case str() | Mapping() | Preset() if layout is not None and member.count <= 1:
                 if isinstance(present, ctypes.Structure) and isinstance(value, Mapping) and "base" not in value:
                     return self._filled(present, _members(value), at).map(lambda _: None)
                 return self._record(member.type, value, _Place(at.text) if member.pointer else at).map(lambda record: ctypes.pointer(record) if member.pointer else record)
@@ -269,20 +278,19 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         layout = self.listing.interface.records.get(kind)
         return tuple(batched(rows, len(layout.fields))) if layout is not None and layout.fields and rows and isinstance(rows[0], int | float) else tuple(rows)
 
-    def _rows(self, member: Field, rows: Sequence[object], at: _Place, /) -> "Outcome[ctypes.Array[ctypes._CDataType]]":
-        """Builds the entries of a list as one array."""
-        entries = self._entries(member.type, rows)
-        if not member.pointer and len(entries) > member.count:
+    def _rows(self, member: Field, entries: Mapping[int, object], at: _Place, present: "ctypes.Array[ctypes._CDataType] | None" = None, /) -> "Outcome[ctypes.Array[ctypes._CDataType]]":
+        """Builds the entries of a list as one array, or fills those of a preset where they stand."""
+        if not member.pointer and max(entries, default=-1) >= member.count:
             return Error(Fault.of(Reason.OUTSIDE, at.text, len(entries), member=f"{member.count} entries"))
         single = msgspec.structs.replace(member, pointer=max(member.pointer - 1, 0), count=1)
         kind = self.types.native(single)
-        held = (kind * (len(entries) if member.pointer else member.count))()
+        held = (kind * (len(entries) if member.pointer else member.count))() if present is None else present
 
         def placed(index: int, row: object, /) -> Outcome[None]:
             inside = at.entry(index, None if member.pointer else index * ctypes.sizeof(kind))
-            return self._stored(single, None, row, inside).bind(partial(_assigned, held, index, single, inside.text))
+            return self._stored(single, None if present is None else present[index], row, inside).bind(partial(_assigned, held, index, single, inside.text))
 
-        return accumulated(starmap(placed, enumerate(entries))).map(lambda _: held)
+        return accumulated(starmap(placed, entries.items())).map(lambda _: held)
 
     def _fits(self, value: "numpy.typing.NDArray[numpy.generic]", kind: str, /) -> bool:
         """Whether the rows of an array are the entries a pointer reads, member by member or lane by lane."""

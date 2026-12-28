@@ -97,7 +97,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Opens a queue on the GPU of this Mac.
 
         Args:
-            memory: Bytes of the GPU this process may hold, what it made itself included. The libraries on the queue give up what they keep to stay within it, and a texture made here comes first. Left out, it is what the device recommends.
+            memory: Bytes of the GPU this process may hold, what it made itself included. The libraries on the queue allocate nothing past it and count what each keeps between calls, which `kept` bounds as one opens. A texture made here is not held to it. Left out, it is what the device recommends.
 
         Returns:
             Queue, or a fault for a Python without PyObjC or a machine without Metal 4.

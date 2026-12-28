@@ -139,12 +139,6 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
         return nearest(end for end in ends if end is not None)
 
 
-class Entry(msgspec.Struct, frozen=True):
-    """Members of an array's entry as a preset gives them, those at 0 left out."""
-
-    stated: Mapping[str, object]
-
-
 class Preset(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """A named setting of a record, or an entry of a list in one, by path in the record.
 
@@ -162,10 +156,9 @@ class Preset(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def stated(self) -> Mapping[str, object]:
-        """The setting as a caller states it, member by member."""
+        """The setting as a caller states it, member by member, the entries of an array under their numbers."""
         numbers = {path: tuple(math.inf if lane is None else lane for lane in lanes) for path, lanes in self.values.items()}
-        held = _nested((tuple(_STEP.findall(path)), value) for path, value in chain(numbers.items(), self.rows.items(), self.responses.items(), self.follows.items()))
-        return {name: value for name, value in held.items() if isinstance(name, str)} if isinstance(held, Mapping) else {}
+        return _nested((tuple(_STEP.findall(path)), value) for path, value in chain(numbers.items(), self.rows.items(), self.responses.items(), self.follows.items()))
 
 
 class Description(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -225,18 +218,16 @@ def installed(path: Path, /) -> Path:
     return next(filter(Path.is_file, (path, *places)), path)
 
 
-def _nested(rows: Iterable[tuple[tuple[str, ...], object]], /) -> object:
-    """Builds what stands at each path, the entries of an array or the lanes of a vector as a list with `None` for one nothing states."""
-    held = tuple(rows)
-    whole = next((value for steps, value in held if not steps), None)
-    inner = {step: _nested(parts) for step, parts in grouped((steps[0], (steps[1:], value)) for steps, value in held if steps).items()}
-    if not all(map(str.isdecimal, inner)) or not inner:
-        return inner or whole
-    entries = {
-        **dict(enumerate(whole if isinstance(whole, tuple) else ())),
-        **{int(step): Entry(value) if isinstance(value, dict) and "field" not in value else value for step, value in inner.items()},
-    }
-    return tuple(map(entries.get, range(max(entries) + 1)))
+def _nested(rows: Iterable[tuple[tuple[str, ...], object]], /) -> dict[str, object]:
+    """Builds the record that holds a value at each path, a vector lane by lane where one of its lanes stands apart."""
+
+    def joined(parts: tuple[tuple[tuple[str, ...], object], ...], /) -> object:
+        *_, whole = (None, *(value for steps, value in parts if not steps))
+        within = tuple(part for part in parts if part[0])
+        lanes = (((str(index),), lane) for index, lane in enumerate(whole if isinstance(whole, tuple) else ()))
+        return _nested((*lanes, *within)) if within else whole
+
+    return {step: joined(parts) for step, parts in grouped((steps[0], (steps[1:], value)) for steps, value in rows).items()}
 
 
 def named[T](held: Mapping[str, T], name: str, subject: object, /) -> Outcome[T]:
