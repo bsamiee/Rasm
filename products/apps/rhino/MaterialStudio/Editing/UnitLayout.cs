@@ -1,3 +1,4 @@
+using System.Numerics;
 using MaterialStudio.Library;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -42,12 +43,10 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_u
 
     // --- [SIZES]
 
+    private Option<material_division> Outer => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);
+
     private Option<int> Bed
-        => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row)
-            .Bind(outer => outer.drawing > 0u
-                ? _bond.Rows(static (ref material_bond bond) => ref bond.drawings).In<material_bond_drawing>(Design).At((int)outer.drawing - 1).Map(static drawn => drawn.Row.bed)
-                : outer.joint)
-            .Map(static joint => int.Max(0, (int)joint - 1));
+        => Outer.Bind(outer => Drawing.Match(Some: drawing => drawing.In(Design).Map(static drawn => drawn.bed), None: () => outer.joint)).Map(static joint => int.Max(0, (int)joint - 1));
 
     internal Field<MaterialDesign, double> Length => Sized("Length", static (ref material_units units) => ref units.size.X);
 
@@ -93,6 +92,18 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_u
             Some(new Key.Named(name).Under(Units.Property.Key))) with {
             Help = listed.Bind(static field => field.Help),
         };
+    }
+
+    // --- [DRAWINGS]
+
+    internal Option<MaterialPart<material_bond_drawing>> Drawing
+        => Outer.Filter(static outer => outer.drawing > 0u).Map(outer => _bond.Rows(static (ref material_bond bond) => ref bond.drawings).Row<material_bond_drawing>($"[{outer.drawing - 1u}]"));
+
+    internal float Proportion(material_bond_drawing drawing) {
+        (double length, double height, double beside, double above) = Numbers;
+        double breadth = Units.In(Design).Map(static held => (double)held.breadth).Filter(static depth => depth > 0d).IfNone((length - beside) / 2d);
+        Vector3 unit = new((float)length, (float)height, (float)breadth);
+        return (Vector3.Dot(drawing.across, unit) + (float)beside) / (Vector3.Dot(drawing.rise, unit) + (float)above);
     }
 
     // --- [BONDS]

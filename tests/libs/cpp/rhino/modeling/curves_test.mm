@@ -76,8 +76,8 @@ auto surface_nodes(const std::array<ON_2dPoint, Count>& coordinates, std::array<
     return nodes;
 }
 
-constexpr auto curve_options(const double* tolerances, int levels) -> rhino_surface_curve_options {
-    return {.tolerances = tolerances, .max_samples = 0U, .fitting_tolerance = 0.0, .levels = levels, .periodic = false, .reserved = {}};
+constexpr auto curve_options(std::span<const double> tolerances, int levels) -> rhino_surface_curve_options {
+    return {.tolerances = tolerances.data(), .max_samples = 0U, .fitting_tolerance = 0.0, .levels = levels, .periodic = false, .reserved = {}};
 }
 
 }
@@ -148,7 +148,7 @@ TEST_CASE("Refining a path on a curved surface samples every fixed node in place
     const auto [levels, refined] = GENERATE(table<int, std::size_t>({{1, 5UZ}, {2, 9UZ}, {3, 17UZ}}));
     const auto surface = arched_sheet();
     const auto nodes = surface_nodes(std::array{ON_2dPoint{0.1, 0.1}, ON_2dPoint{0.3, 0.45}, ON_2dPoint{0.5, 0.8}, ON_2dPoint{0.7, 0.5}, ON_2dPoint{0.9, 0.2}}, std::array{0UZ, 2UZ, 4UZ});
-    const auto options = curve_options(nullptr, levels);
+    const auto options = curve_options({}, levels);
     std::vector<rhino_surface_sample> path;
     path.reserve(refined);
     REQUIRE(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), &options, test::collecting_rows<rhino_surface_sample>(path), nullptr) == rhino_status_done);
@@ -157,7 +157,7 @@ TEST_CASE("Refining a path on a curved surface samples every fixed node in place
     auto fixed = path | std::views::filter([](const rhino_surface_sample& sample) static { return sample.node >= 0; });
     CHECK(std::ranges::equal(fixed, std::array{0, 2, 4}, {}, &rhino_surface_sample::node));
     CHECK(std::ranges::all_of(fixed, [&](const rhino_surface_sample& sample) {
-        const auto& given = nodes.at(static_cast<std::size_t>(sample.node));
+        const auto& given = nodes[static_cast<std::size_t>(sample.node)];
         return surface.PointAt(sample.uv.x, sample.uv.y).DistanceTo(surface.PointAt(given.uv.x, given.uv.y)) <= ON_ZERO_TOLERANCE;
     }));
 }
@@ -176,7 +176,7 @@ TEST_CASE("A surface solve refuses an unordered parameter, an unset tolerance, a
     nodes[nodes.size() / 2U].parameter = middle;
     unsigned publications{};
     const std::array<double, std::numeric_limits<int>::digits> tolerances{accuracy};
-    const auto options = curve_options(tolerances.data(), levels);
+    const auto options = curve_options(tolerances, levels);
     CHECK(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), &options, test::counting_rows(publications), nullptr) == reason);
     CHECK(publications == 0U);
 }

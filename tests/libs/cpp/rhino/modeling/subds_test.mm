@@ -108,10 +108,10 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         ON_SubD open{subd};
         const auto& lid = *open.FirstFace();
         const auto& corner = *lid.Vertex(0U);
-        const auto edges = std::views::indices(corner.EdgeCount()) | std::views::transform([&corner](unsigned index) { return corner.Edge(index); });
-        const auto upright = std::ranges::find(edges, ON_UNSET_UINT_INDEX, [&lid](const ON_SubDEdge* edge) { return edge->FaceArrayIndex(&lid); });
+        const auto edges = std::views::indices(corner.EdgeCount()) | std::views::transform([&corner](unsigned index) -> const ON_SubDEdge& { return *corner.Edge(index); });
+        const auto upright = std::ranges::find(edges, ON_UNSET_UINT_INDEX, [&lid](const ON_SubDEdge& edge) { return edge.FaceArrayIndex(&lid); });
         REQUIRE(upright != edges.end());
-        const std::array rows{component_of(*lid.Edge(0U)), component_of(*lid.Edge(1U)), component_of(**upright), component_of(*lid.Edge(2U))};
+        const std::array rows{component_of(*lid.Edge(0U)), component_of(*lid.Edge(1U)), component_of(*upright), component_of(*lid.Edge(2U))};
         const auto doomed = ON_SubDComponentPtr::Create(&lid);
         REQUIRE(open.DeleteComponents(&doomed, 1U, false));
         const rhino_subd_edit edit{

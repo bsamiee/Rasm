@@ -69,11 +69,19 @@ internal static class PixelKernels {
                     })),
             },
             PositionalOperation.Matte matte => KernelRecord.Of(bind => new Matte_parameters { table = bind(matte.Table) }),
-            PositionalOperation.ChromaKey key => KernelRecord.Of(new Chroma_key {
-                screen = key.Screen.Linear.AsVector3(), strength = key.Screen.Linear.W, width = key.Width, softness = key.Softness,
-                chroma_onset = key.Chroma.Low, chroma_full = key.Chroma.High, spill = key.Spill, spill_width = key.SpillWidth, spill_softness = key.SpillSoftness,
-                luminance = key.Working.Luminance,
-            }),
+            PositionalOperation.ChromaKey key => Fault.Unless(
+                    (key.Plate.IsSome || !key.Backings.IsEmpty) && key.Backings.Count <= (int)imaging_screen_key_limit.backings
+                    && key.Balance is >= 0f and <= 1f && key.Spill is >= 0f and <= 1f && key.Bounds.Low >= 0f && key.Bounds.Low <= key.Bounds.High && key.Bounds.High <= 1f,
+                    ImagingReason.Range, key)
+                .Map(_ => KernelRecord.Of(bind => {
+                    return new imaging_screen_key {
+                        plate = Held(key.Plate), ground = Held(key.Ground), core = Held(key.Core), holdout = Held(key.Holdout),
+                        backings = key.Backings.ToArray(), count = (uint)key.Backings.Count, light = key.Light,
+                        balance = key.Balance, subject = key.Bounds.Low, backing = key.Bounds.High, spill = key.Spill,
+                    };
+
+                    metal_table_texture Held(Option<Picture> picture) => picture.Map(held => bind(held)).IfNone(default(metal_table_texture));
+                })),
             PositionalOperation.ThresholdMatte matte => KernelRecord.Of(new Threshold_matte {
                 foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
             }),
