@@ -32,7 +32,6 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier, NonNegative, Unit
 from rasm.render.compositor_effects import Enabled
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -58,8 +57,6 @@ class Flicker(CompositorRecord, frozen=True, kw_only=True):
     amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Largest change in stops, brighter or darker", extra={"usual": (0.02, 0.3)})] = 0.05
     seed: Input[Seed] = 0
     clock: Clock = Clock(speed=60.0)
-
-    requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
