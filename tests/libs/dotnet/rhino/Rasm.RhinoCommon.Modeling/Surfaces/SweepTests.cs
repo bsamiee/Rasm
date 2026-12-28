@@ -203,14 +203,6 @@ public sealed class SweepTests {
             _ = await Expect.FailReasonAsync(row.Request.Run(ModelGrid.Model, row.Sections), RhinoReason.Unsupported);
         });
     }
-
-    [Fact]
-    public async Task ASubDSweepRefusesFrenetFrames() {
-        using ArcCurve path = new(new Arc(Plane.WorldXY, 8d, double.Pi));
-        using LineCurve profile = new(path.PointAtStart, path.PointAtStart + Vector3d.ZAxis);
-        Sweep.OnRail sweep = new(new Rail.Frenet(path));
-        _ = await Expect.FailReasonAsync(sweep.Run<SubD>(ModelGrid.Model, [profile]), RhinoReason.Unsupported);
-    }
 }
 
 public sealed class PipeTests {

@@ -2,7 +2,6 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
-using Rasm.RhinoCommon.Modeling.SubDs;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 
@@ -78,12 +77,11 @@ public sealed record BoundaryCurve(Curve Curve) {
 }
 
 public readonly union SurfaceSection(
-    Curve, Point3d, SubDChain, BoundaryCurve, (BoundaryCurve Curve, Plane Plane), (Curve Shape, GeometryAddress At), (Curve Shape, GeometryAddress First, GeometryAddress Second),
+    Curve, Point3d, BoundaryCurve, (BoundaryCurve Curve, Plane Plane), (Curve Shape, GeometryAddress At), (Curve Shape, GeometryAddress First, GeometryAddress Second),
     (Curve Shape, Plane Basis, Spacing Spacing, LawPlacement Placement)) {
     internal Seq<GeometryBase> Held
         => this switch {
             Curve shape => [shape],
-            SubDChain chain => [.. chain.Owner.ToSeq()],
             BoundaryCurve curve => curve.Held,
             ValueTuple<BoundaryCurve, Plane>(var curve, _) => curve.Held,
             ValueTuple<Curve, GeometryAddress>(var shape, _) => [shape],
@@ -92,33 +90,16 @@ public readonly union SurfaceSection(
             Point3d or null => [],
         };
 
-    internal static IO<Seq<SurfaceSection>> Repeated(Conditions conditions, Rail rail, Seq<SurfaceSection> sections, bool stationed = true)
+    internal static IO<Seq<SurfaceSection>> Repeated(Conditions conditions, Rail rail, Seq<SurfaceSection> sections)
         => sections is [ValueTuple<Curve, Plane, Spacing, LawPlacement>(var shape, var basis, var spacing, var placement)]
             ? from placed in IO.lift(() => new FrameArray.Along(rail, spacing).Placements(conditions.Tolerances, basis, placement))
               from present in IO.lift(Fault.Unless(!placed.IsEmpty, RhinoReason.Missing, spacing))
               from copies in Scopes.Acquired(Transformed.Copies([shape], placed.Map(static row => row.Xform)))
-              select copies.Values.Zip(placed, (copy, row) => stationed ? new SurfaceSection((copy, new GeometryAddress(row.Station.Parameter))) : new SurfaceSection(copy)).Strict()
+              select copies.Values.Zip(placed, static (copy, row) => new SurfaceSection((copy, new GeometryAddress(row.Station.Parameter)))).Strict()
             : IO.pure(sections);
 }
 
 internal sealed record SectionOrder(Option<Point3d> Start, Seq<(BoundaryCurve Curve, Option<Plane> Plane, Seq<double> At, int Index)> Between, Option<Point3d> End) {
-    internal static IO<Shapes<T>> Made<T>(Func<IO<Shapes<Brep>>> breps, Func<IO<SubD>> subdivision) where T : GeometryBase
-        => (breps, subdivision) switch {
-            (Func<IO<Shapes<T>>> many, _) => many(),
-            (_, Func<IO<T>> one) => one().Map(static made => new Shapes<T>(made)),
-            _ => IO.fail<Shapes<T>>(Fault.Of(RhinoReason.Unsupported, nameof(SurfaceSection))),
-        };
-
-    internal static IO<Seq<NurbsCurve>> Profiles(Seq<SurfaceSection> sections)
-        => from resolved in sections.MapM(static section => section is SubDChain chain
-               ? Scopes.Acquired(chain.Curve(forLoft: true)).Map(static SurfaceSection (curve) => curve)
-               : IO.pure(section))
-           from order in IO.lift(() => Of(resolved))
-           from drawn in IO.lift(Fault.Unless(order.Start.IsNone && order.End.IsNone, RhinoReason.Unsupported, (order.Start, order.End)))
-           from curves in order.Plain
-           from lowered in curves.MapM(static curve => curve.Nurbs)
-           select lowered;
-
     internal IO<Seq<Curve>> Plain
         => IO.lift(() => Calls.Each(Between, static (row, _) =>
                 Fault.Unless(!row.Curve.Continues && row.Plane.IsNone, RhinoReason.Unsupported, (row.Curve.Continuity, row.Plane), row.Index)))

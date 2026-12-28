@@ -19,9 +19,6 @@ public closed record Loft : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
         public Option<CurveRebuild> Fit { get; init; }
         public bool Solid { get; init; }
         public bool SplitsAtTangents { get; init; } = true;
-        public Option<int> Divisions { get; init; }
-        public bool Creases { get; init; }
-        public bool Corners { get; init; }
     }
 
     public sealed record Ruled : Loft;
@@ -45,45 +42,29 @@ public closed record Loft : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
         (LoftType.Tight, rhino_loft_condition.tight),
         (LoftType.Straight, rhino_loft_condition.straight));
 
-    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<SurfaceSection> sections) => Run<Brep>(conditions, sections);
-
-    public IO<Shapes<T>> Run<T>(Conditions conditions, Seq<SurfaceSection> sections) where T : GeometryBase {
-        return Calls.OnGeometry(sections.Bind(static section => section.Held), SectionOrder.Made<T>(Breps, Subdivision).Bracket());
-
-        IO<SubD> Subdivision()
-            => this switch {
-                Sections loft when loft == new Sections { Divisions = loft.Divisions, Closed = loft.Closed, Corners = loft.Corners, Creases = loft.Creases } =>
-                    from valid in IO.lift(Fault.Unless(loft.Divisions.ForAll(static value => value > 0), RhinoReason.OutOfRange, loft.Divisions))
-                    from profiles in SectionOrder.Profiles(sections)
-                    from made in Calls.Of(() => SubD.CreateFromLoft(profiles, loft.Closed, loft.Corners, loft.Creases, loft.Divisions.IfNone(1)))
-                    select made,
-                _ => IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, this)),
-            };
-
-        IO<Shapes<Brep>> Breps()
-            => this is Sections { Divisions.IsSome: true } or Sections { Creases: true } or Sections { Corners: true }
-                ? IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, this))
-                : from order in IO.lift(() => SectionOrder.Of(sections))
-                  from curves in this is Sections ? IO.pure(Seq<Curve>()) : order.Plain
-                  from made in (this, curves, order.Start | order.End) switch {
-                      (Sections loft, _, _) => Lofted(conditions, loft, order),
-                      (Ruled, [var first, var second], { IsNone: true }) => Sweep.Faced(() => NurbsSurface.CreateRuledSurface(first, second)),
-                      (Ruled, [var only], { IsSome: true } apex) when sections.Count is 2 => Sweep.Faced(() => Surface.CreateExtrusionToPoint(only, Conversions.Unset(apex))),
-                      (Developable { Rulings.IsEmpty: true, Untwisted: false, Density: { IsSome: true } density }, [var first, var second], { IsNone: true }) =>
-                          Calls.Many(() => Brep.CreateDevelopableLoft(first, second, reverse0: false, reverse1: false, density.IfNone(0))),
-                      (Developable { Rulings: { IsEmpty: false } stated, Untwisted: var untwisted, Density.IsNone: true }, [var first, var second], { IsNone: true }) =>
-                          from rail0 in first.Nurbs
-                          from rail1 in second.Nurbs
-                          from parameters in IO.lift(() => {
-                              IEnumerable<Point2d> rulings = stated;
-                              return Fault.Unless(!untwisted || DevelopableSrf.UntwistRulings(rail0, rail1, ref rulings), RhinoReason.Declined, stated).Map(_ => rulings);
-                          })
-                          from developed in Calls.Many(() => Brep.CreateDevelopableLoft(rail0, rail1, parameters))
-                          select developed,
-                      (Ruled or Developable, _, _) => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Mismatched, (this, sections.Count))),
-                  }
-                  select new Shapes<Brep>(made);
-    }
+    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<SurfaceSection> sections)
+        => Calls.OnGeometry(sections.Bind(static section => section.Held), (
+                from order in IO.lift(() => SectionOrder.Of(sections))
+                from curves in this is Sections ? IO.pure(Seq<Curve>()) : order.Plain
+                from made in (this, curves, order.Start | order.End) switch {
+                    (Sections loft, _, _) => Lofted(conditions, loft, order),
+                    (Ruled, [var first, var second], { IsNone: true }) => Sweep.Faced(() => NurbsSurface.CreateRuledSurface(first, second)),
+                    (Ruled, [var only], { IsSome: true } apex) when sections.Count is 2 => Sweep.Faced(() => Surface.CreateExtrusionToPoint(only, Conversions.Unset(apex))),
+                    (Developable { Rulings.IsEmpty: true, Untwisted: false, Density: { IsSome: true } density }, [var first, var second], { IsNone: true }) =>
+                        Calls.Many(() => Brep.CreateDevelopableLoft(first, second, reverse0: false, reverse1: false, density.IfNone(0))),
+                    (Developable { Rulings: { IsEmpty: false } stated, Untwisted: var untwisted, Density.IsNone: true }, [var first, var second], { IsNone: true }) =>
+                        from rail0 in first.Nurbs
+                        from rail1 in second.Nurbs
+                        from parameters in IO.lift(() => {
+                            IEnumerable<Point2d> rulings = stated;
+                            return Fault.Unless(!untwisted || DevelopableSrf.UntwistRulings(rail0, rail1, ref rulings), RhinoReason.Declined, stated).Map(_ => rulings);
+                        })
+                        from developed in Calls.Many(() => Brep.CreateDevelopableLoft(rail0, rail1, parameters))
+                        select developed,
+                    (Ruled or Developable, _, _) => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Mismatched, (this, sections.Count))),
+                }
+                select made).Bracket())
+            .Map(static made => new Shapes<Brep>(made));
 
     private static IO<Seq<Brep>> Lofted(Conditions conditions, Sections loft, SectionOrder order) {
         (double tolerance, double angle, bool tangent) = (conditions.Tolerances.Absolute, conditions.Tolerances.Angle, order.Between.Exists(static row => row.Curve.Continues));

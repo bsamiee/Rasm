@@ -40,40 +40,16 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
 
     public bool Cap { get; init; }
     public bool Closed { get; init; }
-    public bool Corners { get; init; }
     public Option<CurveRebuild> Fit { get; init; }
 
-    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<SurfaceSection> sections) => Run<Brep>(conditions, sections);
-
-    public IO<Shapes<T>> Run<T>(Conditions conditions, Seq<SurfaceSection> sections) where T : GeometryBase {
+    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<SurfaceSection> sections) {
         Option<double> cap = Conversions.Present(Cap && this is not Revolved { Rail.IsNone: true }, conditions.Tolerances.Absolute);
         Seq<GeometryBase> guides = this switch {
             Revolved revolution => [.. revolution.Rail.ToSeq()],
             OnRail one => one.Rail.Guides,
             OnRails two => two.First.Held + two.Second.Held,
         };
-        return Calls.OnGeometry(guides + sections.Bind(static section => section.Held), SectionOrder.Made<T>(Breps, Subdivision).Bracket());
-
-        IO<SubD> Subdivision() => this switch {
-            OnRail { Cap: false, Fit.IsNone: true, Blend: SweepBlend.Local, Miter: SweepMiter.None, RefitRail: true, Rail: var rail } =>
-                from frame in IO.lift(() => rail.ForSweep)
-                from supported in IO.lift(Fault.Unless(frame.Frame is not SweepFrame.AlignWithSurface, RhinoReason.Unsupported, frame.Frame))
-                from path in rail.Path.Nurbs
-                from laid in SurfaceSection.Repeated(conditions, rail, sections, stationed: false)
-                from profiles in SectionOrder.Profiles(laid)
-                from made in Calls.Of(() => SubD.CreateFromSweep(path, profiles, Closed, Corners, frame.Frame is SweepFrame.Roadlike, frame.Up))
-                select made,
-            OnRails two when two == new OnRails(two.First.Curve, two.Second.Curve) { Closed = Closed, Corners = Corners } =>
-                from first in two.First.Curve.Nurbs
-                from second in two.Second.Curve.Nurbs
-                from profiles in SectionOrder.Profiles(sections)
-                from made in Calls.Of(() => SubD.CreateFromSweep(first, second, profiles, Closed, Corners))
-                select made,
-            _ => IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, this)),
-        };
-
-        IO<Shapes<Brep>> Breps() => this switch {
-            _ when Corners => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, nameof(Corners))),
+        return Calls.OnGeometry(guides + sections.Bind(static section => section.Held), (this switch {
             OnRail one => BrepEdit.Outward(Swept(conditions, one, sections), cap).Map(static made => new Shapes<Brep>(made)),
             OnRails two => BrepEdit.Outward(Swept(conditions, two, sections), cap).Map(static made => new Shapes<Brep>(made)),
             Revolved revolved =>
@@ -83,7 +59,7 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                 from profiles in order.Plain
                 from pieces in Scopes.Transfer(profiles.Map(profile => BrepEdit.Outward(Turned(revolved, profile), cap)))
                 select Shapes<Brep>.Sourced(pieces, static made => new Shapes<Brep>(made)),
-        };
+        }).Bracket());
     }
 
     // --- [PROFILES]
