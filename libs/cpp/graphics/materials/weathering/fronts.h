@@ -385,13 +385,13 @@ inline auto Nucleation::front(const Dual<2> dose, const thread Front_ground& gro
                 return colony.near > 0.0F ? ranked() : best;
             });
         });
-        const Front_arrival point = again(race.winner);
-        const bool from_entry = entry.open && entry.arrival.value < point.arrival.value;
-        const Front_arrival first = from_entry ? Front_arrival{entry.arrival, {}, {}, entry.path, sites.speed, entry.wait} : point;
-        const Front_arrival deepest = metal::all(race.deepest == race.winner) ? point : again(race.deepest);
+        const Front_arrival nearest = again(race.winner);
+        const bool from_entry = entry.open && entry.arrival.value < nearest.arrival.value;
+        const Front_arrival first = from_entry ? Front_arrival{entry.arrival, {}, {}, entry.path, sites.speed, entry.wait} : nearest;
+        const Front_arrival deepest = metal::all(race.deepest == race.winner) ? nearest : again(race.deepest);
         const Dual<2> interior = deepest.depth(exposure);
         const Dual<2> depth = entry.open ? max(interior, (exposure - entry.arrival) * sites.speed) : interior;
-        const Dual<2> following = from_entry ? point.arrival : again(race.second).arrival;
+        const Dual<2> following = from_entry ? nearest.arrival : again(race.second).arrival;
         const Dual<2> second = entry.open && !from_entry ? min(entry.arrival, following) : following;
 
         const Dual<2> lost = fold(sizes, Dual<2>(), [&](const uint generation, const Dual<2> sum) { return sum + (1.0F - resolved(int(generation))); });

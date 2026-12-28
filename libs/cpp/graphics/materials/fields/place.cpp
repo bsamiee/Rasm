@@ -63,11 +63,11 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     case material_setting_quantity_years:
         return {1.0F, 0.0F, climate.rain_days, 0.0F};
     case material_setting_quantity_light:
-        return material_standing_light(stood, upright(place.bearing));
+        return material_standing_light(year.light, climate.filtered, upright(place.bearing));
     case material_setting_quantity_drying:
-        return material_standing_drying(stood, upright(place.bearing), season);
+        return material_standing_drying(year, upright(place.bearing), season);
     case material_setting_quantity_rain:
-        return material_standing_rain(stood, upright(place.bearing));
+        return material_standing_rain(climate, place.shelter, upright(place.bearing));
     case material_setting_quantity_storm:
         return stands(place) ? open(std::ranges::fold_left(std::views::indices(around), packed_float4{}, on)) : storm_on(stood, place.bearing);
     case material_setting_quantity_frost:
@@ -98,14 +98,14 @@ auto material_setting_made(const void* const setting, void* _Nullable const byte
 auto material_setting_constant(const void* const setting, const packed_float4* _Nullable, const std::size_t, packed_float4* const value) noexcept -> std::uint32_t {
     const auto held = stated(setting);
     const auto places = places_of(held);
-    const auto years = std::ranges::fold_left(places, 0.0F, [&](float sum, const material_place& place) { return sum + material_place_years(place, held.span); });
+    const auto years = std::ranges::fold_left(places, 0.0F, [&](float sum, const material_place& place) { return sum + material_place_years(place.since, place.until, held.span); });
     const bool counts = held.quantity == material_setting_quantity_years;
     const auto share = counts ? 1.0F : years > 0.0F ? 1.0F / years : 0.0F;
     const packed_float4 ended{0.0F, counts && !places.empty() && held.span.y != 0.0F ? std::max(places.back().until - held.span.y, 0.0F) : 0.0F, 0.0F, 0.0F};
     const bool faces = held.quantity == material_setting_quantity_drying || held.quantity == material_setting_quantity_rain;
     const bool even = held.quantity != material_setting_quantity_light && !(faces && std::ranges::any_of(places, stands));
     *value = !even ? packed_float4{} : std::ranges::fold_left(places, ended, [&](const packed_float4& sum, const material_place& place) {
-        return sum_of(sum, brought(standing(place), held.quantity, held.season), share * material_place_years(place, held.span));
+        return sum_of(sum, brought(standing(place), held.quantity, held.season), share * material_place_years(place.since, place.until, held.span));
     });
     return even ? 1U : 0U;
 }

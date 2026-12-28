@@ -172,10 +172,10 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         };
 
         const Dual<2> stray = raggedness > 0.0F ? raggedness * rough(held.stock, breadth, brownian, branch(seed, 1U)) : Dual<2>();
-        const auto broken = [&](const Scaled held, const Boolean_element<2> scale) {
+        const auto broken = [&](const Scaled before, const Boolean_element<2> scale) {
             const Dual<2> inside = (1.0F + stray - length(scale.local)) * scale.radius;
-            const auto lifted = [&]() -> Scaled { return {held.depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F), metal::max(held.struck, shape_coverage(-inside).value)}; };
-            return scale.draw.z < open ? lifted() : held;
+            const auto lifted = [&]() -> Scaled { return {before.depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F), metal::max(before.struck, shape_coverage(-inside).value)}; };
+            return scale.draw.z < open ? lifted() : before;
         };
         const Scaled found = boolean_fold<2>(Boolean_model{.share = scaled, .size = breadth, .least = least, .stray = raggedness},
             held.stock,
