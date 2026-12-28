@@ -9,6 +9,8 @@
 #include "graphics/shading/textures.h"
 #include "shapes.h"
 
+namespace {
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint bolt_threads = 256U;
@@ -31,6 +33,7 @@ struct Bolt_chain {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto box_distance_squared(const float2 point, const float4 box) -> float { return metal::length_squared(metal::max(metal::max(box.xy - point, point - box.zw), 0.0F)); }
+
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
