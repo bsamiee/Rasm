@@ -92,6 +92,12 @@ auto edge_width(const effect_layer_drawing& drawing) -> double {
     return std::ranges::fold_left(std::views::indices(side), 0.0, [&](double sum, std::uint32_t column) { return sum + std::abs(level(column) / whole - (column < side / 2U ? 0.0 : 1.0)); });
 }
 
+auto beaded(std::uint32_t grades) -> effect_layer_drawing {
+    auto drawing = body_of(metal_surface_properties_dielectric);
+    drawing.layer.body.front.beading = {.size = 8, .share = 0.3F, .grades = grades, .contact = 1.2F, .evenness = 1, .bare = 1, .seed = 5};
+    return drawing;
+}
+
 auto foiled(effect_layer_drawing drawing, const metal_light& lamp, float strength) -> std::vector<std::array<float, 4>> {
     const effect_layer_finish finish{.foil = {.grating = {.period = 1.5F, .depth = 0.1373F, .duty = 0.5F}, .hues = {0, 1}, .span = float{side}, .strength = strength, .roughness = 0.15F}};
     drawing.layer.lamps = &lamp;
@@ -221,6 +227,37 @@ TEST_CASE("The side wall of a thick pane that leans mirrors the page beneath it"
     const double shift = seen(24) - 24.5;
     REQUIRE(shift > 5.0);
     CHECK_THAT(seen(45), WithinAbs(96 - (45.5 + shift), 0.1));
+}
+
+// --- [DROPS]
+
+TEST_CASE("Drops alone cover the share of a layer stated for them, whether a pixel shows each or holds many", "[gpu][layers]") {
+    const auto grades = GENERATE(1U, 3U, 6U);
+    CAPTURE(grades);
+    const auto drawing = beaded(grades);
+    const auto picture = drawn(drawing, even({}));
+    const double covered = std::ranges::fold_left(picture, 0.0, [](double sum, const std::array<float, 4>& texel) static { return sum + double{texel[3]}; }) / double{side * side};
+    const double each = double{drawing.layer.body.front.beading.share} / static_cast<double>(grades);
+    CHECK_THAT(covered, WithinAbs(1.0 - std::pow(1.0 - each, static_cast<double>(grades)), 0.04));
+}
+
+TEST_CASE("Drops grow and dry up without a jump from one life to the next, and a loop of lives closes", "[gpu][layers]") {
+    const auto living = [](float age, std::uint32_t lives) {
+        auto drawing = beaded(1);
+        auto& drops = drawing.layer.body.front.beading;
+        drops.passing = {0.25F, 0.1F};
+        drops.age = age;
+        drops.lives = lives;
+        drops.round = 7;
+        return drawn(drawing, even({}));
+    };
+    const auto apart = [](const auto& first, const auto& second) {
+        return std::ranges::max(std::views::zip_transform([](const auto& one, const auto& other) { return double{std::abs(one[3] - other[3])}; }, first, second));
+    };
+    const auto next = living(0, 5);
+    CHECK_THAT(apart(living(1, 4), next), WithinAbs(0.0, 0.001));
+    CHECK_THAT(apart(living(1, 6), living(0, 0)), WithinAbs(0.0, 0.001));
+    CHECK(apart(living(0, 4), next) > 0.5);
 }
 
 // --- [LIGHT]

@@ -99,9 +99,9 @@ extension SurfaceEffect where Self == LayerBody {
 
     public static var droplets: Self {
         Self(
-            outline: .figures([.beads(LayerBeads())], flow: 1.5),
             surface: LayerSurface(
-                profile: LayerProfile(rise: 3, cornerShare: 1, section: .round), material: .glass(dielectric_water, dispersion: 0), backing: LayerBacking(thickness: 3, distance: 6)))
+                front: .beaded(18, share: 0.2, grades: 4, contact: .degrees(75), flow: 1.5, bare: 1, life: 6), material: .glass(dielectric_water, dispersion: 0),
+                backing: LayerBacking(thickness: 0, distance: 6)))
     }
 
     public static var volumetricJelly: Self {

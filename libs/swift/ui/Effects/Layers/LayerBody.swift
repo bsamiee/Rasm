@@ -44,7 +44,7 @@ public import SwiftUI
     }
     public var degradesOnReduceTransparency: Bool { surface?.passes ?? false }
 
-    public var withoutTransparency: Self { degradesOnReduceTransparency ? with { body in body.surface = surface?.solid(showing: outline.liesOverPart ? .beneath : .color) } : self }
+    public var withoutTransparency: Self { degradesOnReduceTransparency ? with { body in body.surface = surface.flatMap { surface in surface.front.beading.bare < 1 ? surface.solid(showing: outline.liesOverPart ? .beneath : .color) : nil } } : self }
 
     @unsafe private func finish(over body: effect_layer_body, in frame: EffectFrame) -> effect_layer_finish? {
         unsafe foil == nil && flakes == nil

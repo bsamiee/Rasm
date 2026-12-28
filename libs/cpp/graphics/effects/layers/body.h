@@ -389,20 +389,22 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
         const Layer_edge edge = edge_of(body.outline, site, rows.regions, body.regions);
         const float cover = own ? under.a : edge.contour.area(float2(metal::max(body.outline.feather, site.pixel)));
         const float share = opacity * cover;
-        const float4 beneath = (1.0F - opacity) * (own ? under : cover * under);
+        const float4 below = own ? under : cover * under;
+        const float4 beneath = (1.0F - opacity) * below;
         const auto made = [&]() __attribute__((always_inline)) -> Lit_layer {
             const effect_layer_backing backing = body.backing;
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
             const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, edge.plate, layer_place(point, site.pixel), read, site.payload);
             const Dual<2> lean(0.0F, float2(body.lean));
-            const Layer_form form{flattened(raised.front, plain) + lean, flattened(raised.back, plain) - lean};
+            const Layer_form form{flattened(raised.front, plain) + lean, flattened(raised.back, plain) - lean, raised.shown};
             const auto bodied = [&]() __attribute__((always_inline)) {
                 return lit_body(body, rows.lamps, form, edge.contour, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
             };
-            const Lit_layer seen = Bodied && share > 0.0F ? bodied() : Lit_layer{};
+            const Lit_layer seen = Bodied && share * form.shown > 0.0F ? bodied() : Lit_layer{};
             const float2 corner = float2(body.light.origin) + point;
             const Layer_finished finished = finish.shows() ? finish(form, rows.lamps, float3(corner.x, -corner.y, form.depth() + backing.distance)) : Layer_finished{};
-            return {float4(finished.kept, 1.0F) * (beneath + share * seen.matter), share * finished.kept * seen.light + cover * finished.light};
+            const float kept = share * form.shown;
+            return {float4(finished.kept, 1.0F) * ((1.0F - opacity * form.shown) * below + kept * seen.matter), kept * finished.kept * seen.light + cover * finished.light};
         };
         const Lit_layer seen = (Bodied && share > 0.0F) || (finish.shows() && cover > 0.0F) ? made() : Lit_layer{beneath, float3(0.0F)};
         const Layer_stack start{own ? float4(0.0F) : under, seen.matter, cover, seen.light};
