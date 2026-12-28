@@ -1,5 +1,6 @@
 #pragma once
 
+#include "forming.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/rows.h"
@@ -9,21 +10,40 @@
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_motif_frame : uint32_t {
+typedef struct material_piece_selection {
+    uint32_t kind WORD("Kind of piece, every kind where none is stated");
+    uint32_t lot WORD("Lot of pieces, every lot where none is stated");
+    uint32_t sides PARAMETER(parameter_unit_one, 0, 7, "Sides of such a piece, 1 the laid face, 2 the ends and 4 the beds added together, 0 for all");
+    float missed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of such pieces passed over") USUAL(0.0F, 0.5F);
+#ifdef __METAL_VERSION__
+    auto holds(const Surface_unit unit, const uint seed) const -> bool {
+        const auto drawn = [&] { return unit_draws(int4(as_type<int>(unit.own.element), 0, 0, 1), seed).x >= missed; };
+        return (kind == 0U || kind == unit.own.kind) && (lot == 0U || lot == unit.own.lot) && on_side(unit, sides) && (missed <= 0.0F || drawn());
+    }
+#endif
+} material_piece_selection;
+
+typedef struct material_cut_tile {
+    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length and height of the tile pieces were cut from after its fire, 0 for pieces fired in their own shape") USUAL(0.0F, 0.3F);
+    uint32_t rejoined PARAMETER(
+        parameter_unit_one, 0, 1, "1 where the pieces of one tile lie side by side again, its glaze and its drawing running on across their joints, 0 where each comes from a tile of its own");
+} material_cut_tile;
+
+typedef enum __attribute__((enum_extensibility(closed))) material_motif_frame : uint32_t {
     material_motif_frame_tile MEANING("Drawn again on each tile, stretched to it from the extent of its field"),
     material_motif_frame_panel MEANING("Drawn once over the panel at its own size, each tile holding its part")
 } material_motif_frame;
 
 typedef struct material_motif {
     material_guide shape PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of its drawing, below 0 inside. The whole face where it follows no field");
-    uint32_t kind WORD("Kind of piece it is on, every kind where none is stated");
-    uint32_t lot WORD("Lot of pieces it is on, every lot where none is stated");
+    material_piece_selection pieces MEANING("Pieces it is on");
     material_motif_frame frame;
     shading_symmetry symmetry MEANING("Turns and mirrors its drawn part is repeated by about the middle, the part lying clockwise from the mirror line");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Standard deviation of its edge from the drawing, by another hand on each tile") USUAL(0.0F, 0.0006F);
@@ -36,41 +56,65 @@ typedef struct material_motif {
 #endif
 } material_motif;
 
+static_assert(sizeof(material_piece_selection) == 16U && sizeof(material_cut_tile) == 12U);
+
 #ifdef __METAL_VERSION__
 
 struct Tile_frame {
     static constexpr constant float3 down = float3(1.0F, -1.0F, 1.0F);
-    float2 half_extent;
-    float2 cut_from;
+    float2 half_extent MEANING("Of the whole tile a piece was fired as");
+    metal::float2x2 turned MEANING("Takes a length of the piece to the tile");
+    float2 middle MEANING("Where the middle of the piece lies on the tile");
+    metal::float2x2 laid MEANING("Takes a length of the piece to the panel");
     float3 center;
-    float2 along;
-    Unit_identity own;
+    uint key MEANING("Draw of the tile, which every piece cut from it shares");
     bool cut;
+    bool rejoined MEANING("Its pieces lie side by side again");
 
-    static auto of(const Surface_unit unit, const float2 slab = 0.0F, const uint seed = 0U) -> Tile_frame {
+    static auto of(const Surface_unit unit, const material_cut_tile source = {}, const uint seed = 0U) -> Tile_frame {
         const float2 finished = float3(unit.half_extent).xy;
-        const float2 whole = metal::max(0.5F * slab, finished);
-        const float2 place = 2.0F * unit_draws(int2(as_type<int>(unit.own.element), 0), seed).xy - 1.0F;
-        const bool sawn = metal::any(slab > 0.0F) && metal::all(metal::isfinite(finished));
-        return {whole, sawn ? place * (whole - finished) : float2(0.0F), float3(unit.center), float3(unit.along).xy, unit.own, sawn};
+        const float2 whole = 0.5F * float2(source.size);
+        const float3 center(unit.center);
+        const auto along = rotation(float3(unit.along).xy);
+        const auto fired_alone = [&] { return Tile_frame{finished, metal::float2x2(1.0F), 0.0F, along, center, unit.own.element, false, false}; };
+        const auto drawn = [&] {
+            const float2 place = 2.0F * unit_draws(int4(as_type<int>(unit.own.element), 0, 0, 2), seed).xy - 1.0F;
+            const float2 least = metal::max(whole, finished);
+            return Tile_frame{least, metal::float2x2(1.0F), place * (least - finished), along, center, unit.own.element, true, false};
+        };
+        const auto matched = [&] {
+            const float2 cell = metal::floor(center.xy / (2.0F * whole));
+            return Tile_frame{whole, along, center.xy - (2.0F * cell + 1.0F) * whole, along, center, hashed(int4(int2(cell), 0, 3), seed).x, true, true};
+        };
+        const bool sawn = metal::all(whole > 0.0F) && metal::all(metal::isfinite(finished));
+        return !sawn ? fired_alone() : source.rejoined != 0U ? matched() : drawn();
     }
 
-    auto holds(const uint kind, const uint lot) const -> bool { return (kind == 0U || kind == own.kind) && (lot == 0U || lot == own.lot); }
-
-    auto on_tile(const Surface_state held) const -> Surface_location {
-        const Surface_location within = held.unit.within;
-        return Surface_location{within.point + float3(cut_from, 0.0F), within.dx, within.dy} * down;
+    static auto placed(const Surface_location within, const metal::float2x2 turn, const float3 middle) -> Surface_location {
+        const metal::float3x3 frame(float3(turn[0], 0.0F), float3(turn[1], 0.0F), float3(0.0F, 0.0F, 1.0F));
+        return (frame * within).shifted(middle) * down;
     }
 
-    auto on_panel(const Surface_state held) const -> Surface_location {
-        const Surface_location within = held.unit.within;
-        const auto turned = [&](const float3 step) { return float3(rotation(along) * step.xy, step.z); };
-        return Surface_location{turned(within.point) + center, turned(within.dx), turned(within.dy)} * down;
+    auto on_tile(const Surface_state held) const -> Surface_location { return placed(held.unit.within, turned, float3(middle, 0.0F)); }
+
+    auto on_panel(const Surface_state held) const -> Surface_location { return placed(held.unit.within, laid, center); }
+
+    auto fired_at(const Surface_state held) const -> Surface_location {
+        constexpr float apart = 64.0F;
+        const auto shared = [&] {
+            const Surface_location at = on_tile(held);
+            return at.shifted(apart * unit_draws(int4(as_type<int>(key), 0, 0, 4), 0U).xyz);
+        };
+        return rejoined ? shared() : held.stock;
     }
 
     auto rim(const Surface_state held) const -> Dual<2> {
-        const Surface_location at = on_tile(held);
-        return cut ? max(abs(plane_axis(at, float2(1.0F, 0.0F))) - half_extent.x, abs(plane_axis(at, float2(0.0F, 1.0F))) - half_extent.y) : held.edge;
+        const auto measured = [&] {
+            const Surface_location at = on_tile(held);
+            const Dual<2> inside = max(abs(plane_axis(at, float2(1.0F, 0.0F))) - half_extent.x, abs(plane_axis(at, float2(0.0F, 1.0F))) - half_extent.y);
+            return min(inside, held.edge);
+        };
+        return cut ? measured() : held.edge;
     }
 };
 
@@ -95,10 +139,10 @@ static inline auto unfolded(const Surface_location at, const shading_symmetry sy
     const bool single = frame == material_motif_frame_tile;
     const float2 extent(shape.extent);
     const float2 fit = single && metal::all(extent > 0.0F && metal::isfinite(tile.half_extent)) ? 0.5F * extent / tile.half_extent : float2(1.0F);
-    const float2 placed = shift > 0.0F ? shift * normal_quantile(unit_draws(int2(as_type<int>(tile.own.element), 0), seed)).xy : float2(0.0F);
+    const float2 placed = shift > 0.0F ? shift * normal_quantile(unit_draws(int2(as_type<int>(tile.key), 0), seed)).xy : float2(0.0F);
     const Surface_location at = single ? tile.on_tile(held) : tile.on_panel(held);
     const Surface_location place = unfolded(at.shifted(-float3(placed, 0.0F)) * float3(fit, 1.0F), symmetry);
-    const Dual<2> strayed = wander > 0.0F ? rough(held.stock, reach, hurst, branch(seed, tile.own.element)) * wander : Dual<2>();
+    const Dual<2> strayed = wander > 0.0F ? rough(at, reach, hurst, branch(seed, tile.key)) * wander : Dual<2>();
     return {shape.field > 0U ? shape(place) * metal::rsqrt(fit.x * fit.y) + strayed : Dual<2>(inside), place};
 }
 

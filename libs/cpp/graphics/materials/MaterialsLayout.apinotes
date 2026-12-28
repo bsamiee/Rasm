@@ -14,8 +14,6 @@ Tags:
     - { Name: material_property, EnumKind: CFClosedEnum }
     - { Name: material_status, EnumKind: CFClosedEnum }
     - { Name: material_tessellation, EnumKind: CFClosedEnum }
-    - { Name: material_decoration_layer, EnumKind: CFClosedEnum }
-    - { Name: material_decoration_symmetry, EnumKind: CFClosedEnum }
     - { Name: material_solid_constituent, EnumKind: CFClosedEnum }
     - { Name: material_glass_constituent, EnumKind: CFClosedEnum }
     - { Name: material_photovoltaic_constituent, EnumKind: CFClosedEnum }
