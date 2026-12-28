@@ -21,6 +21,7 @@ add_custom_command(
     COMMAND "${jq}" -r -f "${CMAKE_CURRENT_SOURCE_DIR}/cases.jq" "${listing}" > "${cases}"
     DEPENDS cases.jq "${listing}"
     CODEGEN
+    DEPENDS_EXPLICIT_ONLY
     VERBATIM
 )
 add_executable(

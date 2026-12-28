@@ -607,7 +607,7 @@ Cases that cost sessions time:
 - Custom check missing from the editor -> run `nx check <project>`, since clangd loads no custom check
 - Missing editor command -> list the header in the owning target’s file set. For a standalone file use the flags of its actual consumer
 - Editor misses every header, `interface_digest.h`, a `.metallib` or generated cases -> run `dev-setup clangd`, which prepares the lint tree
-- New `add_custom_command` whose output a source includes -> mark it `CODEGEN`, so configuring a lint preset writes it
+- New `add_custom_command` whose output a source includes -> mark it `CODEGEN` and `DEPENDS_EXPLICIT_ONLY`, so configuring a lint preset writes it and compiles no library the target links
 - Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y declarations in `math.metal` and `noise.metal`
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
 - Moved native outputs or ports -> update `NativeOutputRoot` or `NativeTreeRoot` in `Directory.Build.props` and the affected `NativeAsset` rows

@@ -318,6 +318,7 @@ function(digest_headers folder root includes headers)
         DEPENDS "${headers}" "${script}"
         DEPFILE "${folder}/dependencies"
         CODEGEN
+        DEPENDS_EXPLICIT_ONLY
         VERBATIM
     )
 endfunction()

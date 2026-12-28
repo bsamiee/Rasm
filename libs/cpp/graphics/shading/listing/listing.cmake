@@ -40,6 +40,7 @@ function(package_listing output)
         DEPENDS ${declarations} ${inputs} ${listing_DEPENDS} ${listing_INTERFACE_DIGEST} ${listing_DIGEST}
         DEPFILE "${output}.d"
         CODEGEN
+        DEPENDS_EXPLICIT_ONLY
         VERBATIM
     )
 endfunction()
