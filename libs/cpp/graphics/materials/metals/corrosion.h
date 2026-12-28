@@ -7,7 +7,6 @@
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/climate.h"
-#include "graphics/shading/fields/nucleation.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
