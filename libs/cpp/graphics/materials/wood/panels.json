@@ -4,7 +4,17 @@
         "hot_melt": { "source": "Color estimated", "color": [0.62, 0.55, 0.42], "roughness": 0.6, "ior": 1.5, "hardness": 0.25 }
     },
     "material_lathe_checks": {
-        "birch": { "source": "Fitted to beech: no cracks at 0.7 mm, 46 % of the sheet every 1.7 mm at 2.1 mm, about 70 % at 3 mm. Width and lean estimated", "spacing": 0.0017, "depth": 0.8, "thinnest": 0.0007, "width": 5e-5, "lean": 0.6, "run": 0.06, "outward": 0.5 },
+        "birch": {
+            "source": "Birch: 0.34 to 0.56 mm apart at 3.5 mm, 16 to 24 % deep at 0.8 mm, half at 2 mm and 40 to 78 % at 3.5 mm, studies/evidence/wood/anatomy.md. Width and lean estimated",
+            "spacing": 0.0005,
+            "depth": 0.75,
+            "thinnest": 0.00058,
+            "width": 5e-5,
+            "lean": 0.6,
+            "run": 0.06,
+            "outward": 0.5
+        },
+        "beech": { "base": "birch", "source": "Beech: 1.7 mm apart and 46 % deep at 2.1 mm, 2.5 and 64 at 3 mm, studies/evidence/wood/anatomy.md", "spacing": 0.0017, "depth": 0.8, "thinnest": 0.0009 },
         "pine": { "source": "Fitted to radiata pine: 40 % of the sheet at 1.5 mm, 65 % at 6 mm. Spacing, width and lean estimated", "spacing": 0.003, "depth": 0.73, "thinnest": 0.00068, "width": 0.00012, "lean": 0.6, "run": 0.06, "outward": 0.5 }
     },
     "material_flaking": {
