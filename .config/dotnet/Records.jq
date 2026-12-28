@@ -233,7 +233,7 @@ def valued: . as $member | .path as $path | (.path | pascal) as $name
             if optional then "pins.Of<\(.part)>(source.\($name).Map(held => (ReadOnlyMemory<\(.part)>)new[] { \(read("held")) }).IfNone(default(ReadOnlyMemory<\(.part)>)))"
             elif $shape.form == "rows" then "new() { first = pins.Of<\(.part)>(source.\($name).Map(held => \(read("held"))).ToArray()), count = (uint)source.\($name).Count }"
             elif .count != null then read("held") as $read | if $read == "held" then "source.\($name).ToArray()" else "source.\($name).Map(held => \($read)).ToArray()" end
-            elif (.lanes // 1) > 1 and ($shape.form | IN("color", "vector") | not) then "new(\([lanes[] | read("source.\($name)\(pascal)")] | join(", ")))"
+            elif (.lanes // 1) > 1 and ($shape.form | IN("color", "vector") | not) then "new\(if (.type // "") | startswith("simd_") then " Vector\(.lanes)" else "" end)(\([lanes[] | read("source.\($name)\(pascal)")] | join(", ")))"
             else read("source.\($name)") end end;
 
 def filled: valued as $value | if (.type // "") | startswith("simd_") then "\($value).AsVector128()\(if .lanes == 2 then ".GetLower()" else "" end)" else $value end;
