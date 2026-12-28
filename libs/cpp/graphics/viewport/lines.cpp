@@ -19,7 +19,9 @@
 #include "graphics/vector/chains.hpp"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
+#include "graphics/vector/ribbons.hpp"
 #include "sections.h"
+#include "view.h"
 
 namespace graphics::viewport {
 
@@ -152,7 +154,7 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
 
         // --- [SAMPLES]
 
-        const auto picture = [&](viewport_drawing_role role, scheduling_format format) { return plan.supplied(role, scheduling::plane(format, request.width, request.height)); };
+        const auto surface = [&](viewport_surface_role role, scheduling_format format) { return plan.supplied(role, scheduling::plane(format, request.width, request.height)); };
         const auto lengths = plan.run(
             over(plan, "viewport_line_sample_counts", lines.segments, segments), scheduling::counts(lines.segments), counting(lines.segments, segments, {model.segments}, {section, settings}));
         const auto sampled = roomed(plan, lengths, lines.segments, segments, lines.samples);
@@ -160,7 +162,12 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
             rows<viewport_line_sample>(lines.samples),
             counting(lines.samples,
                 sampled.used,
-                {model.segments, sampled.starts, segments, picture(viewport_drawing_role_depth, scheduling_format_any), picture(viewport_drawing_role_identities, scheduling_format_rg32_uint)},
+                {model.segments,
+                    sampled.starts,
+                    segments,
+                    surface(viewport_surface_role_positions, scheduling_format_any),
+                    surface(viewport_surface_role_identities, scheduling_format_rg32_uint),
+                    surface(viewport_surface_role_depths, scheduling_format_any)},
                 {section, settings}));
 
         // --- [JOINTS]
@@ -169,12 +176,16 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
             scheduling::counts(lines.segments),
             counting(lines.segments, segments, {model.segments, sampled.starts, model.chains, sampled.used}, {settings}));
         const auto joined = roomed(plan, pieces, lines.segments, segments, lines.joints);
-        plan.run(over(plan, "viewport_line_joint_rows", lines.joints, joined.used),
+        const auto joints = plan.run(over(plan, "viewport_line_joint_rows", lines.joints, joined.used),
             as_role(viewport_drawing_role_joints, rows<vector_joint>(lines.joints)),
             counting(lines.joints, joined.used, {model.segments, sampled.starts, joined.starts, samples, segments}, {section, settings}));
-        plan.run(over(plan, "viewport_line_paths", lines.segments, model.chain_count),
+        const auto paths = plan.run(over(plan, "viewport_line_paths", lines.segments, model.chain_count),
             as_role(viewport_drawing_role_paths, rows<vector_ribbon_path>(lines.segments)),
             counting(lines.segments, model.chain_count, {model.chains, joined.starts}));
+
+        vector::measured(plan,
+            {.joints = joints, .paths = paths, .joint_count = joined.used, .path_count = model.chain_count, .joint_capacity = lines.joints, .path_capacity = lines.segments},
+            as_role(viewport_drawing_role_distances, rows<float>(lines.joints)));
 
         // --- [RUNS]
 

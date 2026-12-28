@@ -138,15 +138,16 @@ static inline auto station_values(const float distance, const viewport_line_samp
     constant uint& count [[buffer(4)]],
     constant viewport_section& section [[buffer(5)]],
     constant viewport_lines& lines [[buffer(6)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> positions [[texture(0)]],
     const metal::texture2d<uint, metal::access::read> identities [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(2)]],
     const uint index [[thread_position_in_grid]]) {
     const auto taken = [&] {
         constexpr float farthest = 0x1p20F;
         const uint row = row_holding(starts, rows, index);
         const device viewport_segment& segment = segments[row];
         const viewport::View view = viewport::View::from(section.camera);
-        const metal_depth_coding coding = section.camera.depth;
+        const bool bare = metal::is_null_texture(positions) && metal::is_null_texture(depths);
         const Drawn_part part = Drawn_part::of(view, segment, lines);
         const uint place = index - starts[row];
         const float share = part.share(place, 0.5F);
@@ -155,9 +156,12 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const float2 across = metal::any(along != 0.0F) ? float2(-along.y, along.x) : float2(1.0F, 0.0F);
         const float2 middle = metal::mix(part.from, part.to, (float(place) + 0.5F) / float(part.count));
         const auto beside = [&](const float side) { return uint2(metal::clamp(metal::floor(middle + side * across), float2(0.0F), view.extent - 1.0F)); };
-        const auto reached = [&] { return metal::max(coding(depths.read(beside(-1.0F)).r), coding(depths.read(beside(1.0F)).r)); };
+        const auto reached = [&] {
+            const auto place = viewport::Surfaces{positions, {}, identities, depths, section.camera.depth}.placed(view);
+            return metal::max(view.distance(place(int2(beside(-1.0F)))), view.distance(place(int2(beside(1.0F)))));
+        };
         const auto named = [&](const float side) { return viewport_identity_unpacked(identities.read(beside(side)).xy); };
-        const float behind = metal::min((metal::is_null_texture(depths) ? INFINITY : reached()) - distance, farthest);
+        const float behind = metal::min((bare ? INFINITY : reached()) - distance, farthest);
         const float4 kept(segment.kept);
         const bool left = part.seen() && ((share >= kept.x && share < kept.y) || (share >= kept.z && share < kept.w));
         const bool bounds = segment.kinds == viewport_line_flags_cut && !metal::is_null_texture(identities);
