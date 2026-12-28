@@ -3,10 +3,19 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <functional>
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "image.hpp"
+
+#ifdef _WIN32
+#define EMULATION_EXPORTED [[gnu::dllexport]]
+#else
+#define EMULATION_EXPORTED [[gnu::visibility("default")]]
+#endif
 
 namespace graphics::emulation {
 
@@ -45,11 +54,23 @@ struct Kernel {
     bool grouped;
     std::array<std::uint32_t, 3U> group;
     void (*run)(const Bindings& bindings, const Threads& threads);
-    const Kernel* next;
+    bool (*dispatch)(const Kernel& kernel, const Bindings& bindings, std::uint32_t workers);
+    const Kernel* _Nullable next;
 };
 
+constexpr std::uint64_t kernel_layout = sizeof(Kernel) | sizeof(Threads) << 16U | sizeof(Bindings) << 32U | sizeof(Image) << 48U;
+
+struct Kernel_list {
+    std::uint64_t layout;
+    const Kernel* _Nullable first;
+};
+
+extern "C" {
+EMULATION_EXPORTED extern Kernel_list emulation_kernels;
+}
+
 struct Registration {
-    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads));
+    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*_Nonnull run)(const Bindings& bindings, const Threads& threads));
 
     Registration(Registration&&) = delete;
 
@@ -58,7 +79,10 @@ struct Registration {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto kernels_in(const std::string& library) -> std::expected<std::reference_wrapper<const Kernel>, std::string>;
+
 auto kernel_named(std::string_view name) -> std::optional<const Kernel&>;
+auto kernel_named(std::string_view name, std::optional<const Kernel&> first) -> std::optional<const Kernel&>;
 
 auto run(const Kernel& kernel, const Bindings& bindings) -> bool;
 
