@@ -29,15 +29,15 @@ typedef struct material_set_unit {
     uint32_t lot ENTRY("lots", "Lot it came from");
     uint32_t sawn MEANING("Bit of each side, from its first corner on, 1 where it was cut and 0 where it was molded");
     uint32_t region MEANING("Region it was found in, counted from 0");
-    int32_t address[3] MEANING("Place along its course, course from the bed datum up, and leaf into the wall");
+    int32_t address MEANING("Place along its course, course from the bed datum up, and leaf into the wall")[3];
     float projection PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance its face stands proud of the wall line");
 } material_set_unit;
 
 MATERIAL_ROWS(material_set_unit);
 
 typedef struct material_unit_choice {
-    int32_t address[3] MEANING("Place the unit lies in: along its course, course, and leaf into the wall");
-    int32_t drawn[3] MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places");
+    int32_t address MEANING("Place the unit lies in: along its course, course, and leaf into the wall")[3];
+    int32_t drawn MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places")[3];
     uint32_t object MEANING("Object that draw was made for");
     uint32_t lot ENTRY("lots", "Lot it takes, none where the draw decides");
 } material_unit_choice;
