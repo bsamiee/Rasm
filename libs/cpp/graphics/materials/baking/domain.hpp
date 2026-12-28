@@ -49,6 +49,8 @@ struct Domain {
 
     auto all() const -> Window { return {.size = extent}; }
 
+    auto texel() const -> float { return footprint > 0.0F ? footprint : bounds.placement.texel; }
+
     auto over(const Window& window) const -> Relief_domain;
 
     auto origin_of(const Window& window) const -> metal_grid_origin;

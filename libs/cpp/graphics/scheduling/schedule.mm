@@ -412,7 +412,7 @@ auto demand(Pipelines& pipelines, std::span<const Pass> passes) -> std::expected
                     own.add(storage);
                     held.together.add(storage);
                 });
-                const auto cost = pass.timing_for(pipeline)->read();
+                const auto cost = pipeline.timing(pass.workload)->read();
                 const auto extent = extent_of(pass);
                 const auto least = divisible_axes(pass, pipeline) == 0U ? extent : simd_min(extent, group);
                 const auto estimate = [&](simd_ulong3 part) { return cost.known() ? cost.estimate(dispatch_work(pipeline.state(), group, part, pass.weight)) : 0.0; };
@@ -705,7 +705,7 @@ auto Schedule::run(std::span<const Pass> passes) -> std::expected<void, Failure>
         const auto encode = [&](const Pass& pass) {
             const auto& pipeline = *pipelines.known(pass.kernel);
             return threadgroup_size(pass, pipeline).and_then([&](simd_ulong3 group) {
-                return encode_partition(step(accesses_of(pass, pipeline), pass.timing_for(pipeline)), pass, pipeline, group, grid_dimensions(pass.origin), extent_of(pass));
+                return encode_partition(step(accesses_of(pass, pipeline), pipeline.timing(pass.workload)), pass, pipeline, group, grid_dimensions(pass.origin), extent_of(pass));
             });
         };
         const auto report = [&](std::ptrdiff_t index) {
