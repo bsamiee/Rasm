@@ -92,6 +92,11 @@ static inline float effect_layer_roughness(const float radius, const float dista
     return sqrtf(alpha < 1.0F ? alpha : 1.0F);
 }
 
+static inline bool effect_layer_body_passes(const effect_layer_body* const body) {
+    const float clear = body->material.transmission.w * (1.0F - body->material.conductor.w) + body->material.subsurface.w;
+    return body->content == effect_layer_content_beneath && clear > 0.0F;
+}
+
 static inline float effect_layer_body_reach(const effect_layer_body* const body) {
     const metal_surface_properties* const material = &body->material;
     const effect_layer_backing* const backing = &body->backing;
@@ -105,7 +110,7 @@ static inline float effect_layer_body_reach(const effect_layer_body* const body)
     const float back = backing->roughness * backing->roughness;
     const float rough = 0.85440037F * (index - 1.0F) * sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
     const bool spreads = material->haze.w + material->subsurface.w + material->scattering.x + material->scattering.y + material->scattering.z > 0.0F;
-    const float passed = material->transmission.w + material->subsurface.w > 0.0F ? shift + 3.0F * fmaxf(rough, spreads ? 0.70710678F * way : 0.0F) : 0.0F;
+    const float passed = effect_layer_body_passes(body) ? shift + 3.0F * fmaxf(rough, spreads ? 0.70710678F * way : 0.0F) : 0.0F;
     const float beside = body->light.surroundings.x > 0.0F ? body->light.surroundings.y * (1.0F + 4.2426407F * front) : 0.0F;
     return fmaxf(fmaxf(passed, beside), fmaxf(body->front.relief.softness, body->back.relief.softness));
 }

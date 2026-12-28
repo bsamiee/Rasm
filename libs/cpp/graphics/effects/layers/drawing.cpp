@@ -134,7 +134,9 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
     const auto blurred = [](const effect_layer_style& style) static {
         return style.measure == effect_layer_style_measure_blurred && style.line == 0U && (style.radius > 0.0F || style.height > 0.0F || style.spread != 0.0F);
     };
-    return (covers(drawing) && effect_layer_body_reach(&drawing.layer.body) > 0.0F) || (by_opacity(drawing) && std::ranges::any_of(rows.shown(), blurred));
+    const auto& body = drawing.layer.body;
+    const auto seen = covers(drawing) && (effect_layer_body_passes(&body) || body.light.surroundings.x > 0.0F) && effect_layer_body_reach(&body) > 0.0F;
+    return seen || (by_opacity(drawing) && std::ranges::any_of(rows.shown(), blurred));
 }
 
 // --- [PICTURES]
