@@ -485,7 +485,7 @@ template <typename Body, typename Top>
         const auto bent = [&] {
             const material_fracture_motion motion = dry.set.motion;
             const Dual<2> radius = crack.bend * (0.5F * safe_div(motion.curl_reach * motion.curl_reach, motion.curl));
-            return Sheet_roll::arc(gone.inside, radius, gone.inside + gone.standing * gone.pace);
+            return Sheet_roll::arc(gone.inside, radius, min(motion.curl_reach, gone.inside + gone.standing * gone.pace));
         };
         const Sheet_roll rolled = laying.turning.active() ? laying.turning.turned(bare.site, gone.inside, whole.value, elapsed, crack.bend) : bent();
 
