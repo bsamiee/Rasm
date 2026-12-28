@@ -1,17 +1,24 @@
 internal import CoreGraphics
 internal import CoreImage
+internal import CoreVideo
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
-internal import Imaging
 internal import Rendering
 internal import TestSupport
 internal import Testing
+
+@testable internal import Imaging
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ImageUpscalerTests {
     @Test func aFactorTheSystemDoesNotOfferIsRefused() { #expect(throws: RenderingError.unmet(.parameters)) { _ = try ImageUpscaler(factor: 1) } }
+
+    @Test(arguments: [
+        ([kCVPixelFormatType_32BGRA, kCVPixelFormatType_64RGBAHalf, kCVPixelFormatType_32RGBA], kCVPixelFormatType_64RGBAHalf),
+        ([kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange], kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
+    ]) func aPictureIsEnlargedInTheDeepestFormatTheSystemTakes(offered: [OSType], taken: OSType) { expectNoDifference(ImageUpscaler.deepest(of: offered), taken) }
 
     @Test(.gpu, .enabled(if: !ImageUpscaler.factors.isEmpty)) func aWidePictureIsEnlargedInTilesWithoutASeam() async throws {
         let factor = try #require(ImageUpscaler.factors.min())
