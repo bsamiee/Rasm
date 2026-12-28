@@ -450,7 +450,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return load_image(path, ImageSettings(use_view_as_render=version.light)).bind(partial(show_image, context))
                 case PackedPicture(image=image):
                     return image.resolve().bind(partial(show_image, context))
-                case int() as number:
+                case int(number):
                     return _open_slot(addon, context, number)
                 case key:
                     render = present("Render history", "that render", history.stored.get(key))

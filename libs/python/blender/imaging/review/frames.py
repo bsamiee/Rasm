@@ -333,7 +333,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case PackedPicture(image=image, space=space):
                 pixels = image.resolve().bind(lambda held: read_image(held, config, working=source.working))
                 return pixels.bind(lambda plane: framed(plane, None, light=scene_referred(config, space)))
-            case int() as number:
+            case int(number):
                 with RENDERS[addon].read(number) as slot:
                     written = Ok(_written_codes(addon, number).codes.to_optional())
                     return slot.map(lambda completed: msgspec.structs.replace(completed, codes=written)).bind(rendered)

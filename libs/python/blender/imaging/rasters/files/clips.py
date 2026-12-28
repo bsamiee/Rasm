@@ -66,7 +66,7 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
                 fields, pictures = _presented(container)
                 rate = float(fields * stream.average_rate) or None
                 shape = float(stream.sample_aspect_ratio)
-                rows = tuple((frame.time or 0.0, float((frame.duration or 0) * frame.time_base), _extent(frame, shape), round(frame.rotation / 90) % 2, _cicp(frame)) for frame in pictures)
+                rows = tuple((frame.time or 0.0, float(frame.duration * frame.time_base), _extent(frame, shape), round(frame.rotation / 90) % 2, _cicp(frame)) for frame in pictures)
             if not rows:
                 return Error(Fault.of(Reason.ABSENT, path, member="video pictures"))
             (_, _, (across, down), turned, cicp), stamps = rows[0], sorted(time for time, *_ in rows)
@@ -179,7 +179,7 @@ def write_clips(
         stream = container.add_stream("ffv1", rate=exact, options={"level": "3", "coder": "range_tab", "context": "1", "slices": "24", "slicecrc": "1"})
         codec = stream.cctx
         codec.width, codec.height, codec.pix_fmt, codec.gop_size, codec.thread_type, codec.sample_aspect_ratio = width, height, "bgr0", 1, "AUTO", shape
-        codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = primaries, transfer, matrix, int(ColorRange.JPEG)
+        codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = primaries, transfer, matrix, ColorRange.JPEG
         return container, stream
 
     def appended(clip: tuple[av.container.OutputContainer, av.VideoStream], codes: NDArray[numpy.uint8], /) -> None:
@@ -269,7 +269,7 @@ def _fields(stream: av.VideoStream, stored: Iterable[av.VideoFrame], /) -> Gener
 
 
 def _cicp(frame: av.VideoFrame, /) -> CicpCode:
-    return int(frame.color_primaries), int(frame.color_trc), int(frame.colorspace), int(frame.color_range == ColorRange.JPEG)
+    return frame.color_primaries, frame.color_trc, frame.colorspace, int(frame.color_range == ColorRange.JPEG)
 
 
 def _extent(frame: av.VideoFrame, pixel_shape: float, /) -> tuple[int, int]:
