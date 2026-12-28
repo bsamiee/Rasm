@@ -50,12 +50,7 @@ typedef struct ROLE(finish, 1.0F) material_shrinkage {
     auto split(const thread material_fractures& set, const thread Fracture_ground& ground, const Dual<2>& reached, const float beyond = 0.0F) const -> Fractured;
 
     template <typename Older>
-    auto parted(const thread Surface_state& held, const Dual<2>& reached, const Older older, const float layer) const -> Surface_state;
-
-    template <typename Older>
-    auto parted(const thread Surface_state& held, const Dual<2>& reached, const Older older) const -> Surface_state {
-        return parted(held, reached, older, depth);
-    }
+    auto parted(const thread Surface_state& held, const Dual<2>& reached, const Older older) const -> Surface_state;
 
     template <typename Older>
     auto broken(const thread Surface_state& held, const Dual<2>& pressed, const Older older) const -> Surface_state;
@@ -111,20 +106,20 @@ inline auto material_shrinkage::breadth(const float layer) const -> float {
 }
 
 template <typename Older>
-[[gnu::always_inline]] inline auto material_shrinkage::parted(const thread Surface_state& held, const Dual<2>& reached, const Older older, const float layer) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_shrinkage::parted(const thread Surface_state& held, const Dual<2>& reached, const Older older) const -> Surface_state {
     const auto plated = [&] {
-        const material_fractures set = cracks(layer);
+        const material_fractures set = cracks();
         const Fractured found = split(set, held, reached);
         return bordered(set, found, fractured(set, found, held, [&](const Surface_state plate) { return older(plate, found); }, reached));
     };
-    return reached.value > 0.0F && active(layer) ? plated() : older(held, Fractured{.edge = INFINITY, .stock = held.stock});
+    return reached.value > 0.0F && active() ? plated() : older(held, Fractured{.edge = INFINITY, .stock = held.stock});
 }
 
 template <typename Older>
 [[gnu::always_inline]] inline auto material_shrinkage::broken(const thread Surface_state& held, const Dual<2>& pressed, const Older older) const -> Surface_state {
     const Surface_piece plate = held.pieces.finest();
     const Dual<2> brittle = saturate(pressed * (1.0F - drying * held.moisture.field()));
-    return parted(held, brittle, older, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth);
+    return with<&material_shrinkage::depth>(*this, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth).parted(held, brittle, older);
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::lost(const Surface_state held) const -> Surface_loss {
