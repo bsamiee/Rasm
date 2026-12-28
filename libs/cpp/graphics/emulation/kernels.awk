@@ -192,6 +192,8 @@ function follows_pass(text, words, count_of, at) {
     $0 = stage substr($0, RLENGTH + 1)
 }
 
+!system_header && /^ *template +\[\[/ { gsub(/\]\] +kernel +/, "]] [[kernel]] ") }
+
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 /^constant_space .*\[\[function_constant\(/ {

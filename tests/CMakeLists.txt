@@ -21,6 +21,7 @@ endif()
 
 add_subdirectory(libs/cpp/data/outcomes)
 add_subdirectory(libs/cpp/geometry/meshes)
+add_subdirectory(libs/cpp/graphics/emulation)
 add_subdirectory(libs/cpp/graphics/materials/limits)
 add_subdirectory(libs/cpp/graphics/materials/listing)
 add_subdirectory(libs/cpp/graphics/materials/sampling)
