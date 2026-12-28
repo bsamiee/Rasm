@@ -240,7 +240,7 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
             const auto closed = [&]() __attribute__((always_inline)) {
                 const Dual<2> crumbled = saturate(0.5F + 0.5F * rough(held.site, metal::max(leakage, finest_relief), brownian, branch(seed, crumbs)));
                 const Dual<2> standing = joint.recess < 0.0F ? parted * crumbled : parted;
-                return pointed(wall, joint.bedded(wall).raised((1.0F - standing) * joint.recess));
+                return pointed(wall, joint.bedded(wall).raised((1.0F - standing) * joint.recess), joint);
             };
             const shading_surface_properties& sheet = lining.surface;
             const float shine = 1.0F - metal::mix(sheet.roughness, sheet.coat_roughness, sheet.coat.a);
