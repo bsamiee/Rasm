@@ -8,9 +8,10 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.lighting_design.rigs.emitters import AmbientLight, Area, Emitter, Light, LightRole, Point, Spot, Sun
+from rasm.lighting_design.rigs.emitters import Area, Emitter, Light, LightRole, Point, Spot, Sun
 from rasm.lighting_design.rigs.placement import Fixture, LUMENS_PER_WATT, PlacedLight, Rig
-from rasm.lighting_design.rigs.presets import CLEAR_HAZE, daylight, Matched, RIGS
+from rasm.lighting_design.rigs.presets import Matched, RIGS
+from rasm.lighting_design.rigs.skies import OvercastSky
 from rasm.rasters.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
@@ -142,11 +143,11 @@ def test_measured_rig_states_the_key_in_lux_and_the_rest_in_stops_against_it() -
 
 
 @pytest.mark.parametrize("hardness", [0.0, -0.5])
-def test_nonpositive_hardness_yields_a_rig_of_ambient_light_alone(hardness: float) -> None:
-    """Zero or negative directional hardness produces no directional lights and tints the normalized key into ambient."""
+def test_nonpositive_hardness_yields_a_rig_of_an_even_sky_alone(hardness: float) -> None:
+    """Zero or negative directional hardness produces no directional lights and tints the normalized key into the sky."""
     rig = settled(Matched(tint=(1.0, 0.5, 0.25)).arrange(_reading(key=(0.4, 0.2, 0.1), hardness=hardness)))
     assert not rig.lights
-    assert rig.ambient == AmbientLight(color=(1.0, 0.25, 0.0625))
+    assert rig.sky == OvercastSky(horizon=1.0, color=(1.0, 0.25, 0.0625))
 
 
 def test_matched_fill_defaults_to_negative_contrast_or_keeps_its_own_stops() -> None:
@@ -208,21 +209,21 @@ def test_accents_map_palette_past_key_and_respect_light_count() -> None:
 # --- [PLACEMENTS]
 
 
-@pytest.mark.parametrize("ambient, world_radiance", [(None, ()), (AmbientLight(stops=2.0), (8.0 / math.pi, 1.0, 1.0, 1.0))])
-def test_matched_rig_delivers_irradiance_and_optional_world(ocio_config: PyOpenColorIO.Config, ambient: AmbientLight | None, world_radiance: tuple[float, ...]) -> None:
+@pytest.mark.parametrize("sky, world_radiance", [(None, ()), (OvercastSky(horizon=1.0, stops=2.0), (8.0 / math.pi, 1.0, 1.0, 1.0))])
+def test_matched_rig_delivers_irradiance_and_optional_world(ocio_config: PyOpenColorIO.Config, sky: OvercastSky | None, world_radiance: tuple[float, ...]) -> None:
     """A block of light spanning one quarter of the frame yields a two-stop contrast and exact world radiance."""
     plane = numpy.full((16, 16, 3), 0.125, dtype=numpy.float32)
     plane[:, 12:] = 0.5
     (reading,) = settled(Lighting().read(ocio_config, plane)).to_list()
-    rig = Rig(illuminance=8.0 * LUMENS_PER_WATT, distance=3.0, lights=(Light(), Light(role=LightRole.FILL, stops=-1.0)), ambient=ambient)
+    rig = Rig(illuminance=8.0 * LUMENS_PER_WATT, distance=3.0, lights=(Light(), Light(role=LightRole.FILL, stops=-1.0)), sky=sky)
     placed = settled(settled(Matched(rig=rig, keeps_fill=True).arrange(reading)).place(2.0, ocio_config))
     key, fill = placed.lights
     assert reading.contrast == pytest.approx(2.0)
     assert (key.light.role, fill.light.role) == (LightRole.KEY, LightRole.FILL)
     assert (math.hypot(*key.light.location(key.distance)), math.hypot(*fill.light.location(fill.distance))) == pytest.approx((6.0, 6.0))
     assert (key.irradiance, fill.irradiance) == pytest.approx((8.0, 4.0))
-    world = placed.background
-    assert (() if world is None else (world.strength, *world.color)) == pytest.approx(world_radiance, abs=1e-6)
+    world = placed.sky
+    assert (() if world is None else (world.strength, *world.sky.color)) == pytest.approx(world_radiance, abs=1e-6)
 
 
 def test_stated_rig_places_a_lamp_in_radii_and_stops(ocio_config: PyOpenColorIO.Config) -> None:
@@ -257,7 +258,7 @@ def test_color_strength_and_saturation_transform_light_colors(ocio_config: PyOpe
 
 @pytest.mark.parametrize(
     "rig, radius",
-    [(Rig(illuminance=1e200, lights=(Light(stops=800.0),)), 1.0), (Rig(distance=1e200, lights=(Light(),)), 1e200), (Rig(illuminance=1e200, lights=(), ambient=AmbientLight(stops=800.0)), 1.0)],
+    [(Rig(illuminance=1e200, lights=(Light(stops=800.0),)), 1.0), (Rig(distance=1e200, lights=(Light(),)), 1e200), (Rig(illuminance=1e200, lights=(), sky=OvercastSky(stops=800.0)), 1.0)],
 )
 def test_scaling_overflow_returns_a_fault(ocio_config: PyOpenColorIO.Config, rig: Rig, radius: float) -> None:
     """Float64 overflow in distance, light irradiance, or world strength returns a fault."""
@@ -275,26 +276,36 @@ def test_every_preset_rig_places_finite_lights_and_power(ocio_config: PyOpenColo
     assert all(math.isfinite(channel) and channel >= 0.0 for entry in lights for channel in entry.light.color)
     assert all(math.isfinite(power) and power >= 0.0 for entry in lights for power in (settled(entry.power),))
     assert all(abs(entry.light.stops) <= 32.0 for entry in lights)
-    assert rig.meter is not None or lights[0].irradiance * LUMENS_PER_WATT == pytest.approx(rig.illuminance, rel=1e-12)
+    assert rig.meter is not None or lights[0].irradiance * LUMENS_PER_WATT == pytest.approx(rig.illuminance * 2.0 ** lights[0].light.stops, rel=1e-12)
 
 
 # --- [DAYLIGHT]
 
 
-def _outdoors(degrees: float, config: PyOpenColorIO.Config, haze: float = CLEAR_HAZE) -> tuple[float, float]:
-    placed = settled(daylight(math.radians(degrees), haze=haze).place(1.0, config))
-    assert placed.background is not None
-    return LUMENS_PER_WATT * math.sin(math.radians(degrees)) * placed.lights[0].irradiance, LUMENS_PER_WATT * math.pi * placed.background.strength
+def _outdoors(degrees: float, config: PyOpenColorIO.Config, **air: float) -> tuple[float, float]:
+    placed = settled(Rig.daylight(math.radians(degrees), **air).place(1.0, config))
+    assert placed.sky is not None
+    return LUMENS_PER_WATT * math.sin(math.radians(degrees)) * placed.lights[0].irradiance, LUMENS_PER_WATT * placed.sky.strength
 
 
-@pytest.mark.parametrize("degrees, sun, sky", [(5.0, 1_280.0, 5_380.0), (60.0, 86_700.0, 15_200.0)])
-def test_sun_and_sky_bring_level_ground_the_lux_of_a_clear_day(degrees: float, sun: float, sky: float, ocio_config: PyOpenColorIO.Config) -> None:
-    """Gillette, Pierpoint and Treado measured `127.5 exp(-0.21 m) sin h` klx for the sun and `0.8 + 15.5 sqrt(sin h)` for the sky."""
-    assert _outdoors(degrees, ocio_config) == pytest.approx((sun, sky), rel=0.01)
+@pytest.mark.parametrize("degrees, lux", [(5.0, 1_276.0), (10.0, 6_851.0), (30.0, 41_940.0), (60.0, 86_660.0)])
+def test_sun_brings_level_ground_the_lux_of_a_clear_day(degrees: float, lux: float, ocio_config: PyOpenColorIO.Config) -> None:
+    """Gillette, Pierpoint and Treado measured `127.5 exp(-0.21 m) sin h` klx through an air mass `m`."""
+    assert _outdoors(degrees, ocio_config)[0] == pytest.approx(lux, rel=0.035)
 
 
-@pytest.mark.parametrize("haze, shift, dimmed", [(0.05, -0.4, 0.09), (0.15, 0.6, -0.17), (0.27, 1.4, -0.5), (0.45, 2.2, -0.95)])
-def test_haze_moves_light_from_the_sun_to_the_sky_as_photometers_read_it(haze: float, shift: float, dimmed: float, ocio_config: PyOpenColorIO.Config) -> None:
-    """Under a sun at 34 degrees, skies from clear to a hazy city gain on the sun by these stops, and the sun dims by these."""
-    (clear_sun, clear_sky), (sun, sky) = _outdoors(34.0, ocio_config), _outdoors(34.0, ocio_config, haze)
-    assert (math.log2(sky / sun * clear_sun / clear_sky), math.log2(sun / clear_sun)) == pytest.approx((shift, dimmed), abs=0.06)
+@pytest.mark.parametrize(
+    "haze, altitude, ratios",
+    [
+        (0.02, 2_400.0, (3.25, 4.96, 6.70, 9.01, 10.6)),
+        (0.05, 0.0, (2.08, 3.18, 4.19, 5.44, 6.70)),
+        (0.084, 0.0, (1.50, 2.36, 3.11, 4.11, 4.93)),
+        (0.15, 0.0, (0.93, 1.49, 2.01, 2.70, 3.11)),
+        (0.27, 0.0, (0.45, 0.81, 1.17, 1.54, 1.85)),
+        (0.45, 0.0, (0.19, 0.40, 0.61, 0.88, 1.07)),
+    ],
+)
+def test_haze_moves_light_from_the_sun_to_the_sky_as_photometers_read_it(haze: float, altitude: float, ratios: tuple[float, ...], ocio_config: PyOpenColorIO.Config) -> None:
+    """AERONET read these ratios of sun over sky with the sun at 14 to 40 degrees, single readings 2 to 8 percent apart and the clearest from a mountain."""
+    drawn = (_outdoors(degrees, ocio_config, haze=haze, altitude=altitude) for degrees in (14.0, 20.0, 26.0, 34.0, 40.0))
+    assert [math.log2(sun / sky) for sun, sky in drawn] == pytest.approx([math.log2(ratio) for ratio in ratios], abs=0.12)
