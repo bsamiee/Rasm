@@ -292,7 +292,7 @@ public sealed record LaidZone(
     On the wall itself x runs right and y up. On a return the first axis runs into the wall, on a sill or a head the second does
     """)]
 public sealed record MaterialPiece {
-    [Description("Shared by every part and every face of one unit")]
+    [Description("Shared by every part and every face of one unit. Units given one and the same draw share it too, and differ by their place")]
     public required uint Element { get; init; }
 
     [Description("Number of the part where a cut divided the unit, 0 for the first")]
