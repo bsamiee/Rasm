@@ -111,9 +111,7 @@ public struct Capture: Encodable, Sendable {
     }
 
     static func granted<Value>(_ work: () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
-        do throws(WindowServerError) {
-            try await CaptureTurns.shared.requireAccess()
-        } catch {
+        do throws(WindowServerError) { try await CaptureTurns.shared.requireAccess() } catch {
             switch error {
             case .privacy(.notDetermined):
                 switch await Permission.request([.screenCapture]).first {

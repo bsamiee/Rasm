@@ -55,8 +55,8 @@ extension Render_occlusion: ImageKernel {
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         let lengths: [Float] = [occlusion.radius, occlusion.thickness, occlusion.power]
         try RenderingError.require(
-            lengths.allSatisfy { $0.isFinite && $0 >= 0 } && (1...UInt32(metal_occlusion_most_slices)).contains(occlusion.slices)
-                && (1...UInt32(metal_occlusion_most_steps)).contains(occlusion.steps), .parameters)
+            lengths.allSatisfy { $0.isFinite && $0 >= 0 } && (1...UInt32(metal_occlusion_most_slices)).contains(occlusion.slices) && (1...UInt32(metal_occlusion_most_steps)).contains(occlusion.steps),
+            .parameters)
     }
 
     public func passes(

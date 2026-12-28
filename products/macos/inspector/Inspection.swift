@@ -60,10 +60,7 @@ internal import Processes
         get { tracking != nil }
         set {
             (pendingFocus, focusIssue) = (nil, nil)
-            switch newValue {
-            case true: (tracking, notice) = (UUID(), nil)
-            case false: tracking = nil
-            }
+            (tracking, notice) = newValue ? (UUID(), nil) : (nil, notice)
             endHover()
         }
     }
@@ -82,18 +79,13 @@ internal import Processes
     var pickInterval: ClosedRange<Date>? { work?.pick }
     var unrestricted: Bool { grants.contains(.accessibility) }
     var allowed: Bool { unrestricted || grants.contains(permission) }
-    var pointerScope: ProcessInstance? {
-        switch host {
-        case let process? where !unrestricted: process
-        default: nil
-        }
-    }
+    var pointerScope: ProcessInstance? { unrestricted ? nil : host }
     var observation: String? {
         let messages = [change.map { "Latest change · " + $0.rawValue }, containingWindow.issue].compactMap(\.self) + registrations.values.sorted()
         return switch row {
         case let item? where destroyed.contains(item.element): "Element removed. Live reads are unavailable."
         case .some where removed: "Containing window closed. Live reads are unavailable."
-        default: messages.first.map { _ in messages.joined(separator: "\n") }
+        default: messages.isEmpty ? nil : messages.joined(separator: "\n")
         }
     }
     var application: RunningApplication? { applications.first { $0.process == host } }
@@ -104,7 +96,8 @@ internal import Processes
     var limitReached: Bool { outline.rows.count >= HierarchyCapture.rowLimit }
     var removed: Bool { row.map { destroyed.contains($0.element) } == true || containingWindow.element.map(destroyed.contains) == true }
     var canRead: Bool { allowed && !removed && sample != nil }
-    var canReload: Bool { allowed && row != nil && !busy && !removed }
+    private var reloadable: Row? { allowed && !busy && !removed ? row : nil }
+    var canReload: Bool { reloadable != nil }
 
     private func present(_ notice: Notice) {
         self.notice = notice
@@ -117,9 +110,7 @@ internal import Processes
 
     @concurrent private nonisolated static func runningApplications() async throws(ApplicationError) -> [RunningApplication] {
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let running = try await RunningApplication.all { candidate in
-            candidate.processIdentifier != ownPID && (candidate.activationPolicy == .regular || candidate.activationPolicy == .accessory)
-        }
+        let running = try await RunningApplication.all { candidate in candidate.processIdentifier != ownPID && (candidate.activationPolicy == .regular || candidate.activationPolicy == .accessory) }
         return running.sorted { left, right in left.displayName.localizedStandardCompare(right.displayName) == .orderedAscending }
     }
 
@@ -129,11 +120,12 @@ internal import Processes
         let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial, .new]) { _, _ in update.yield() }
         defer { observation.invalidate() }
         await changes.forEach { _ in
-            do {
-                let running = try await Self.runningApplications()
-                guard self.client === owner, !Task.isCancelled else { return }
-                applications = running
-            } catch where !Task.isCancelled && self.client === owner { notice = .failure(String(describing: error)) } catch { return }
+            let running = await Result(catching: Self.runningApplications)
+            switch running {
+            case _ where client !== owner || Task.isCancelled: return
+            case .success(let current): applications = current
+            case .failure(let error): notice = .failure(String(describing: error))
+            }
         }
     }
 
@@ -144,21 +136,22 @@ internal import Processes
 
     @concurrent nonisolated func followAccess(_ token: UUID) async {
         let permissions: Set<Permission> = [.accessibility, await permission]
-        do throws(PrivacyError) {
-            try await Permission.changes(of: permissions).forEach { statuses in await self.applyAccess(statuses, for: token) }
-        } catch { await applyAccess(Dictionary(uniqueKeysWithValues: permissions.map { ($0, $0.status()) }), for: token) }
+        do throws(PrivacyError) { try await Permission.changes(of: permissions).forEach { statuses in await self.applyAccess(statuses, for: token) } } catch {
+            await applyAccess(Dictionary(uniqueKeysWithValues: permissions.map { ($0, $0.status()) }), for: token)
+        }
     }
 
     private func applyAccess(_ statuses: [Permission: Permission.Status], for token: UUID) {
-        guard token == access, client != nil, !Task.isCancelled else { return }
-        let prior = (allowed: allowed, unrestricted: unrestricted)
-        grants = Set(statuses.filter { $0.value == .granted }.keys)
-        switch (allowed, host, root) {
-        case (false, _, _) where prior.allowed || root != nil || busy: reset(to: nil, host: host)
-        case (true, let process?, nil) where !busy: open(process)
-        case (true, let process?, _) where prior.unrestricted && !unrestricted: open(process)
-        default: break
+        let next = Set(statuses.filter { $0.value == .granted }.keys)
+        let update: (() -> Void)?
+        switch host {
+        case _ where token != access || client == nil || Task.isCancelled: return
+        case let process where !next.contains(.accessibility) && !next.contains(permission): update = allowed || root != nil || busy ? { self.reset(to: nil, host: process) } : nil
+        case let process? where root == nil && !busy || unrestricted && !next.contains(.accessibility): update = { self.open(process) }
+        default: update = nil
         }
+        grants = next
+        update?()
     }
 
     func open(_ process: ProcessInstance?) {
@@ -175,28 +168,31 @@ internal import Processes
     // --- [SELECTION]
 
     func focus() {
-        guard allowed, let host, let client else { return }
-        find(host: host) { () async throws(AccessibilityError) in try await client.application(host).focusedUIElement(priority: .high, timeout: Self.timeout) }
+        switch (host, client) {
+        case (let host?, let client?) where allowed:
+            find(host: host) { () async throws(AccessibilityError) in try await client.application(host).focusedUIElement(priority: .high, timeout: Self.timeout) }
+        default: return
+        }
     }
 
     func pick() {
-        guard allowed, let client else { return }
-        let scope = pointerScope
-        let delay: Duration = .seconds(3)
-        let start = Date.now
-        AccessibilityNotification.Announcement("Move the pointer over the element to inspect. Sampling in \(Int(delay / .seconds(1))) seconds.").post()
-        find(host: scope, pick: start...start.addingTimeInterval(delay / .seconds(1))) { () async throws(AccessibilityError) -> Element? in
-            do { try await Task.sleep(for: delay) } catch { throw .cancelled }
-            switch CGEvent(source: nil)?.location {
-            case let point?:
-                let origin = try scope.map { process throws(AccessibilityError) in try client.application(process) } ?? client.systemWide
-                let hit = try await origin.withMessagingTimeout(Self.timeout).element(at: point, priority: .high)
-                return switch hit?.process?.pid {
-                case ProcessInfo.processInfo.processIdentifier: nil
-                default: hit
+        switch client {
+        case let client? where allowed:
+            let scope = pointerScope
+            let delay: Duration = .seconds(3)
+            let start = Date.now
+            AccessibilityNotification.Announcement("Move the pointer over the element to inspect. Sampling in \(Int(delay / .seconds(1))) seconds.").post()
+            find(host: scope, pick: start...start.addingTimeInterval(delay / .seconds(1))) { () async throws(AccessibilityError) -> Element? in
+                do { try await Task.sleep(for: delay) } catch { throw .cancelled }
+                switch CGEvent(source: nil)?.location {
+                case let point?:
+                    let origin = try scope.map { process throws(AccessibilityError) in try client.application(process) } ?? client.systemWide
+                    let hit = try await origin.withMessagingTimeout(Self.timeout).element(at: point, priority: .high)
+                    return hit?.process?.pid == ProcessInfo.processInfo.processIdentifier ? nil : hit
+                case nil: return nil
                 }
-            case nil: return nil
             }
+        default: return
         }
     }
 
@@ -210,33 +206,24 @@ internal import Processes
         }
     }
 
-    func select(_ id: Row.ID?) {
+    func select(_ id: Row.ID?, directed: Bool = false) {
         switch id {
         case let id? where outline[id] == nil: return
         default:
             followsFocus = false
             notice = nil
             choose(id)
+            directedSelection = directed ? selection : nil
         }
     }
 
-    func direct(_ id: Row.ID) {
-        guard outline[id] != nil else { return }
-        select(id)
-        directedSelection = selection
-    }
+    func direct(_ id: Row.ID) { select(id, directed: true) }
 
-    func takeDirection(_ token: UUID?) -> Row.ID? {
-        guard token == selection, token == directedSelection, !Task.isCancelled else { return nil }
-        directedSelection = nil
-        return selected
-    }
+    func takeDirection(_ token: UUID?) -> Row.ID? { token == selection && token == directedSelection && !Task.isCancelled ? directedSelection.take().flatMap { _ in selected } : nil }
 
     private func choose(_ id: Row.ID?) {
         activate(id)
-        guard let row, row.capture == nil, !row.withheld, !removed else { return }
-        let children: Range<Int>? = switch root?.id { case row.id?: firstPage(for: row); default: nil }
-        capture(row, children: children, explicit: false)
+        capture(row.flatMap { $0.capture == nil && !$0.withheld && !removed ? $0 : nil }, explicit: false)
     }
 
     private func activate(_ id: Row.ID?, owner: WindowOwner = .unresolved) {
@@ -290,16 +277,25 @@ internal import Processes
     }
 
     func cancelRequest() {
-        guard let request = work.take() else { return }
-        request.task.cancel()
-        AccessibilityNotification.Announcement("Request canceled.").post()
-        visibilityChanged()
-        applyPendingFocus()
+        finishRequest(work?.id) { task in
+            task.cancel()
+            AccessibilityNotification.Announcement("Request canceled.").post()
+        }
+    }
+
+    private func finishRequest(_ id: UUID?, _ apply: (Task<Void, Never>) -> Void) {
+        switch work {
+        case let pending? where pending.id == id:
+            work = nil
+            apply(pending.task)
+            visibilityChanged()
+            applyPendingFocus()
+        default: return
+        }
     }
 
     private func request<Value: Sendable>(
-        pick: ClosedRange<Date>? = nil, explicit: Bool = true, _ read: @escaping @MainActor () async throws(AccessibilityError) -> Value,
-        apply: @escaping @MainActor (Value) -> Void
+        pick: ClosedRange<Date>? = nil, explicit: Bool = true, _ read: @escaping @MainActor () async throws(AccessibilityError) -> Value, apply: @escaping @MainActor (Value) -> Void
     ) {
         work?.task.cancel()
         endHover()
@@ -313,15 +309,13 @@ internal import Processes
                 try AccessibilityError.checkCancellation()
                 return try await read()
             }
-            guard self.work?.id == id, !Task.isCancelled else { return }
-            self.work = nil
-            switch outcome {
-            case .success(let value): apply(value)
-            case .failure(let failure) where explicit: self.present(.failure(String(describing: failure.cause)))
-            case .failure(let failure): self.notice = .failure(String(describing: failure.cause))
+            self.finishRequest(Task.isCancelled ? nil : id) { _ in
+                switch outcome {
+                case .success(let value): apply(value)
+                case .failure(let failure) where explicit: self.present(.failure(String(describing: failure.cause)))
+                case .failure(let failure): self.notice = .failure(String(describing: failure.cause))
+                }
             }
-            self.visibilityChanged()
-            self.applyPendingFocus()
         }
         work = (id, task, pick)
     }
@@ -329,57 +323,55 @@ internal import Processes
     // --- [HIERARCHY]
 
     func toggle(_ id: Row.ID) {
-        guard !busy, let entry = outline[id], entry.isBranch else { return }
-        switch expanded.remove(id) {
-        case .some where selected?.starts(with: id) == true && selected != id: select(id)
-        case .some: return
-        case nil where destroyed.contains(entry.item.element): return
-        case nil where entry.item.capture?.page == nil && limitReached: present(.failure("Hierarchy full. Open a branch as the root to continue."))
-        case nil where entry.item.capture?.page == nil: capture(entry.item, children: firstPage(for: entry.item))
-        case nil: expanded.insert(id)
+        let branch = outline[id].flatMap { !busy && $0.isBranch ? $0.item : nil }
+        switch (branch, branch.flatMap { expanded.remove($0.id) }) {
+        case (_, .some) where selected?.starts(with: id) == true && selected != id: select(id)
+        case (nil, _), (_, .some): return
+        case (let item?, nil) where destroyed.contains(item.element): return
+        case (let item?, nil) where item.capture?.page != nil: expanded.insert(id)
+        case (.some, nil) where limitReached: present(.failure("Hierarchy full. Open a branch as the root to continue."))
+        case (let item?, nil): capture(item)
         }
     }
 
     func more(_ id: Row.ID, from offset: Int) {
-        guard !busy, expanded.contains(id), let item = outline[id]?.item, !destroyed.contains(item.element) else { return }
+        let item = !busy && expanded.contains(id) ? outline[id]?.item : nil
         let capacity = min(HierarchyCapture.pageSize, HierarchyCapture.rowLimit - outline.rows.count)
-        guard let range = item.capture?.page?.nextRange(limit: capacity), offset == range.lowerBound else { return }
-        capture(item, children: range)
+        switch (item, item?.capture?.page?.nextRange(limit: capacity)) {
+        case (let item?, let range?) where !destroyed.contains(item.element) && offset == range.lowerBound: capture(item, children: range)
+        default: return
+        }
     }
 
-    func reload() {
-        guard canReload, let row else { return }
-        capture(row, children: firstPage(for: row), reloading: true)
-    }
+    func reload() { capture(reloadable, reloading: true) }
 
     func openBranch(for token: UUID) {
-        guard selection == token, canReload, let row else { return }
-        reset(to: row.element, host: host)
-        directedSelection = selection
+        switch reloadable {
+        case let row? where selection == token:
+            reset(to: row.element, host: host)
+            directedSelection = selection
+        default: return
+        }
     }
 
     private func firstPage(for row: Row) -> Range<Int>? {
         let page = row.capture?.page
         let capacity = HierarchyCapture.rowLimit - outline.rows.count + (page?.rows.count ?? 0)
-        guard !row.isLink, capacity > 0 else { return nil }
-        return 0..<min(capacity, max(HierarchyCapture.pageSize, page?.next ?? 0))
+        return !row.isLink && capacity > 0 ? 0..<min(capacity, max(HierarchyCapture.pageSize, page?.next ?? 0)) : nil
     }
 
-    private func capture(_ row: Row, children: Range<Int>?, reloading: Bool = false, explicit: Bool = true) {
-        guard let client else { return }
-        let cached: HierarchyCapture? =
-            switch reloading {
-            case true: nil
-            case false: row.capture
+    private func capture(_ target: Row?, children: Range<Int>? = nil, reloading: Bool = false, explicit: Bool = true) {
+        switch (target, client) {
+        case (let row?, let client?):
+            let page = children ?? (explicit || row.id == root?.id ? firstPage(for: row) : nil)
+            request(explicit: explicit) { [destroyed] () async throws(AccessibilityError) in
+                try await HierarchyCapture.read(row.element, client: client, reusing: reloading ? nil : row.capture, children: page, excluding: destroyed, timeout: Self.timeout)
+            } apply: { reading in
+                self.reconcile(reading.previews, replacing: (row.id, reading.capture), reloading: reloading)
+                let announcement = explicit ? AccessibilityNotification.Announcement(self.notice?.text ?? "Hierarchy updated.") : nil
+                announcement?.post()
             }
-        request(explicit: explicit) { [destroyed] () async throws(AccessibilityError) in
-            try await HierarchyCapture.read(row.element, client: client, reusing: cached, children: children, excluding: destroyed, timeout: Self.timeout)
-        } apply: { reading in
-            self.reconcile(reading.previews, replacing: (row.id, reading.capture), reloading: reloading)
-            switch explicit {
-            case true: AccessibilityNotification.Announcement(self.notice?.text ?? "Hierarchy updated.").post()
-            case false: break
-            }
+        default: return
         }
     }
 
@@ -391,13 +383,15 @@ internal import Processes
         let opened = replacement.flatMap { reading in reading.capture.page.map { _ in reading.id } }
         expanded = expanded.union(opened.map { [$0] } ?? []).filter { next[$0]?.isBranch == true }
         outline = next
-        guard retained != selected || reloading || invalidated else { return }
-        activate(retained)
-        switch row?.preview {
-        case .failure(let error)?: notice = .failure(String(describing: error.cause))
-        case .success(let snapshot)? where !snapshot.canDisclose: notice = .failure("Content is protected or protection could not be determined.")
-        default: return
+        let feedback: Notice?
+        switch retained.flatMap({ next[$0]?.item.preview }) {
+        case _ where retained == selected && !reloading && !invalidated: return
+        case .failure(let error)?: feedback = .failure(String(describing: error.cause))
+        case .success(let snapshot)? where !snapshot.canDisclose: feedback = .failure("Content is protected or protection could not be determined.")
+        default: feedback = notice
         }
+        activate(retained)
+        notice = feedback
     }
 
     // --- [DETAILS]
@@ -425,82 +419,86 @@ internal import Processes
     }
 
     func reveal(_ element: Element, for token: UUID) {
-        guard token == selection, canRead, !busy else { return }
-        reveal(element, host: host)
+        let show = token == selection && canRead && !busy ? reveal(_:host:) : nil
+        show?(element, host)
     }
 
     // --- [EXPORT]
 
     func copy(_ kind: HierarchyCapture.Export, for token: UUID) {
-        guard selection == token, !busy, allowed, canRead || kind == .metadata, let graph = sample else { return }
-        let revision = NSPasteboard.general.changeCount
-        request { [destroyed] () async throws(AccessibilityError) in
-            try await graph.export(kind, excluding: destroyed, timeout: Self.timeout)
-        } apply: { withheld, payload, summary in
-            switch withheld.isEmpty {
-            case false where self.outline.rows.contains(where: { withheld[$0.item.element] != nil }): self.reconcile(withheld)
-            default: break
-            }
-            switch payload {
-            case _ where self.selection != token:
-                AccessibilityNotification.Announcement(self.notice?.text ?? "Content withheld.").post()
-            case .failure(let error)?: self.present(.failure(String(describing: error.cause)))
-            case nil: self.present(.failure(summary))
-            case .success? where NSPasteboard.general.changeCount != revision: self.present(.failure("The clipboard changed during export. Copy again to replace it."))
-            case .success(let text)?:
-                let pasteboard = NSPasteboard.general
-                pasteboard.prepareForNewContents(with: .currentHostOnly)
-                switch pasteboard.setString(text, forType: .string) {
-                case true: self.present(.copied(summary))
-                case false: self.present(.failure("Could not write to the clipboard."))
+        switch sample {
+        case let graph? where selection == token && !busy && allowed && (!removed || kind == .metadata):
+            let revision = NSPasteboard.general.changeCount
+            request { [destroyed] () async throws(AccessibilityError) in
+                try await graph.export(kind, excluding: destroyed, timeout: Self.timeout)
+            } apply: { withheld, payload, summary in
+                switch withheld.isEmpty {
+                case false where self.outline.rows.contains(where: { withheld[$0.item.element] != nil }): self.reconcile(withheld)
+                default: break
+                }
+                switch payload {
+                case _ where self.selection != token: AccessibilityNotification.Announcement(self.notice?.text ?? "Content withheld.").post()
+                case .failure(let error)?: self.present(.failure(String(describing: error.cause)))
+                case nil: self.present(.failure(summary))
+                case .success? where NSPasteboard.general.changeCount != revision: self.present(.failure("The clipboard changed during export. Copy again to replace it."))
+                case .success(let text)?:
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.prepareForNewContents(with: .currentHostOnly)
+                    self.present(pasteboard.setString(text, forType: .string) ? .copied(summary) : .failure("Could not write to the clipboard."))
                 }
             }
+        default: return
         }
     }
 
     // --- [OBSERVATION]
 
     func followFocus(_ token: UUID?) async {
-        guard let id = token, id == tracking, allowed, !Task.isCancelled, let process = host, let client else { return }
-        do throws(AccessibilityError) {
-            let application = try client.application(process).withMessagingTimeout(Self.observationTimeout)
-            func locate() async throws(AccessibilityError) {
-                let focused = await Result { () async throws(AccessibilityError) in try await application.focusedUIElement(priority: .high, timeout: Self.observationTimeout) }
-                try AccessibilityError.checkCancellation()
-                switch focused {
-                case _ where id != tracking: throw .cancelled
-                case .success(let target) where target == row?.element && !removed: (pendingFocus, focusIssue) = (nil, nil)
-                case .success(let target):
-                    (pendingFocus, focusIssue) = (target, nil)
-                    applyPendingFocus()
-                case .failure(let failure) where failure.isAbsent: (pendingFocus, focusIssue) = (nil, "Waiting for a focused element")
-                case .failure(let failure): (pendingFocus, focusIssue) = (nil, "Unable to read focus · \(failure.cause)")
+        switch (token, host, client) {
+        case (let id?, let process?, let client?) where id == tracking && allowed && !Task.isCancelled:
+            do throws(AccessibilityError) {
+                let application = try client.application(process).withMessagingTimeout(Self.observationTimeout)
+                func locate() async throws(AccessibilityError) {
+                    let focused = await Result { () async throws(AccessibilityError) in try await application.focusedUIElement(priority: .high, timeout: Self.observationTimeout) }
+                    try AccessibilityError.checkCancellation()
+                    switch focused {
+                    case _ where id != tracking: throw .cancelled
+                    case .success(let target) where target == row?.element && !removed: (pendingFocus, focusIssue) = (nil, nil)
+                    case .success(let target):
+                        (pendingFocus, focusIssue) = (target, nil)
+                        applyPendingFocus()
+                    case .failure(let failure) where failure.isAbsent: (pendingFocus, focusIssue) = (nil, "Waiting for a focused element")
+                    case .failure(let failure): (pendingFocus, focusIssue) = (nil, "Unable to read focus · \(failure.cause)")
+                    }
                 }
-            }
-            try await application.withNotifications([.focusedUIElementChanged], bufferingPolicy: .bufferingNewest(1)) { updates async throws(AccessibilityError) in
-                switch updates.registrations[.focusedUIElementChanged] ?? .failure {
-                case let status where status.isRegistrationAccepted:
-                    try await locate()
-                    try await updates.forEach { _ async throws(AccessibilityError) in try await locate() }
-                case let status: throw .init(status, process: process.pid)
+                try await application.withNotifications([.focusedUIElementChanged], bufferingPolicy: .bufferingNewest(1)) { updates async throws(AccessibilityError) in
+                    switch updates.registrations[.focusedUIElementChanged] ?? .failure {
+                    case let status where status.isRegistrationAccepted:
+                        try await locate()
+                        try await updates.forEach { _ async throws(AccessibilityError) in try await locate() }
+                    case let status: throw .init(status, process: process.pid)
+                    }
                 }
-            }
-        } catch where !Task.isCancelled && id == tracking {
-            followsFocus = false
-            notice = .failure("Focus tracking unavailable · \(error.cause)")
-        } catch { return }
+            } catch where !Task.isCancelled && id == tracking {
+                followsFocus = false
+                notice = .failure("Focus tracking unavailable · \(error.cause)")
+            } catch { return }
+        default: return
+        }
     }
 
     private func applyPendingFocus() {
-        guard followsFocus, !busy, let target = pendingFocus.take() else { return }
-        switch outline.rows.first(where: { !$0.item.isLink && $0.item.element == target }) {
-        case _ where destroyed.contains(target): focusIssue = "Waiting for a live focused element"
-        case let entry?: choose(entry.id)
-        case nil where !limitReached || outline.children(of: nil).count > 1:
+        let target = followsFocus && !busy ? pendingFocus.take() : nil
+        let existing = target.flatMap { element in outline.rows.first { !$0.item.isLink && $0.item.element == element } }
+        switch (target, existing) {
+        case (nil, _): return
+        case (let target?, _) where destroyed.contains(target): focusIssue = "Waiting for a live focused element"
+        case (_, let entry?): choose(entry.id)
+        case (let target?, nil) where !limitReached || outline.children(of: nil).count > 1:
             outline = outline.updating([:], focus: target)
             expanded = expanded.filter { outline[$0] != nil }
             choose(outline.children(of: nil).last)
-        case nil: focusIssue = "Hierarchy full. Use Pick Focus to open the focused element."
+        case (.some, nil): focusIssue = "Hierarchy full. Use Pick Focus to open the focused element."
         }
     }
 
@@ -518,31 +516,28 @@ internal import Processes
             var exits = group.compactMap { $0 }.makeAsyncIterator()
             return await exits.next(isolation: #isolation)
         }
-        guard let exited, !Task.isCancelled, source == target.source, exitTarget.processes.contains(exited) else { return }
-        reset(to: nil, host: nil)
-        notice = .failure("The inspected process exited.")
-    }
-
-    func followSelection(_ token: UUID) async {
-        guard token == selection, let row, !row.withheld, !removed, !Task.isCancelled else { return }
-        let selected = row.element
-        let owner = await WindowOwner.read(for: selected, timeout: Self.observationTimeout)
-        guard token == selection, !removed, !Task.isCancelled else { return }
-        containingWindow = owner
-        visibilityChanged()
-        let window = owner.element
-        let subjects = Set([selected, window].compactMap(\.self))
-        await withTaskGroup(of: Void.self) { group in
-            subjects.forEach { subject in group.addTask { await self.observe(subject, selected: selected, window: subject == window, token: token) } }
+        switch exited {
+        case let process? where !Task.isCancelled && source == target.source && exitTarget.processes.contains(process):
+            reset(to: nil, host: nil)
+            notice = .failure("The inspected process exited.")
+        default: return
         }
     }
 
+    func followSelection(_ token: UUID) async {
+        do throws(AccessibilityError) {
+            let selected = try requireSelection(token)
+            let owner = await WindowOwner.read(for: selected, timeout: Self.observationTimeout)
+            try requireSelection(token)
+            containingWindow = owner
+            visibilityChanged()
+            let subjects = Set([selected, owner.element].compactMap(\.self))
+            await withDiscardingTaskGroup { group in subjects.forEach { subject in group.addTask { await self.observe(subject, selected: selected, window: subject == owner.element, token: token) } } }
+        } catch { return }
+    }
+
     private func observe(_ subject: Element, selected: Element, window: Bool, token: UUID) async {
-        let geometry: [NSAccessibility.Notification] =
-            switch window {
-            case true: [.windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized]
-            case false: [.moved, .resized]
-            }
+        let geometry: [NSAccessibility.Notification] = window ? [.windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized] : [.moved, .resized]
         let names = geometry + [.uiElementDestroyed] + [NSAccessibility.Notification.titleChanged, .valueChanged].filter { _ in subject == selected }
         do throws(AccessibilityError) {
             try requireSelection(token)
@@ -563,9 +558,8 @@ internal import Processes
                     visibilityChanged()
                 case false: break
                 }
-                guard refused.count < updates.registrations.count else { return }
-                let changes = updates.filter { (try? $0.element) == $0.target }.coalesced(by: \.name, limit: 0)
-                try await changes.forEach { event async throws(AccessibilityError) in
+                let changes = refused.count < updates.registrations.count ? updates.filter { (try? $0.element) == $0.target }.coalesced(by: \.name, limit: 0) : nil
+                try await changes?.forEach { event async throws(AccessibilityError) in
                     try requireSelection(token)
                     switch event.name {
                     case .uiElementDestroyed:
@@ -586,14 +580,17 @@ internal import Processes
                 }
             }
         } catch where token == selection && !removed && !Task.isCancelled && error.cause != .cancelled {
-            let label = switch window { case true: "window"; case false: "element" }
+            let label = window ? "window" : "element"
             registrations[subject] = "Unable to observe \(label) · \(error.cause)"
         } catch { return }
     }
 
-    private func requireSelection(_ token: UUID) throws(AccessibilityError) {
-        guard token == selection, !removed else { throw .cancelled }
+    @discardableResult private func requireSelection(_ token: UUID) throws(AccessibilityError) -> Element {
         try AccessibilityError.checkCancellation()
+        return switch row {
+        case let item? where token == selection && !item.withheld && !removed: item.element
+        default: throw .cancelled
+        }
     }
 
     // --- [HIGHLIGHT]
@@ -616,10 +613,7 @@ internal import Processes
         }
     }
 
-    func endHover() {
-        guard hovered.take() != nil else { return }
-        displayChanged()
-    }
+    func endHover() { (hovered.take() == nil ? nil : displayChanged)?() }
 
     func displayChanged() {
         highlight.hide()
@@ -642,26 +636,24 @@ internal import Processes
     }
 
     func updateHighlight(_ token: UUID?) async {
-        guard let id = token, id == highlight.id, let item = highlighted else { return }
-        defer { highlight.finish(id) }
-        let owner: WindowOwner? =
-            switch hovered {
-            case item.id?: nil
-            default: containingWindow
+        switch (token, highlighted) {
+        case (let id?, let item?) where id == highlight.id:
+            defer { highlight.finish(id) }
+            let owner = item.id == hovered ? nil : containingWindow
+            let evidence = await highlight.draw(id, for: item.element, owner: owner, host: host, applications: applications, timeout: Self.observationTimeout)
+            switch evidence {
+            case _ where id != highlight.id || Task.isCancelled: return
+            case let snapshot? where !snapshot.canDisclose:
+                highlight.hide()
+                reconcile([snapshot.id: .success(snapshot)])
+                endHover()
+            case .some where item.id == hovered:
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                (id == highlight.id ? endHover : nil)?()
+            case nil where item.id == hovered: endHover()
+            default: break
             }
-        let evidence = await highlight.draw(id, for: item.element, owner: owner, host: host, applications: applications, timeout: Self.observationTimeout)
-        switch evidence {
-        case _ where id != highlight.id || Task.isCancelled: return
-        case let snapshot? where !snapshot.canDisclose:
-            highlight.hide()
-            reconcile([snapshot.id: .success(snapshot)])
-            endHover()
-        case .some where item.id == hovered:
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            guard id == highlight.id else { return }
-            endHover()
-        case nil where item.id == hovered: endHover()
-        default: break
+        default: return
         }
     }
 
@@ -669,12 +661,15 @@ internal import Processes
 
     func run() async {
         await AccessibilityClient.withClient { client in
-            guard self.client == nil, !Task.isCancelled else { return }
-            self.client = client
-            access = UUID()
-            await followApplications(ownedBy: client)
-            guard self.client === client else { return }
-            close()
+            switch self.client {
+            case nil where !Task.isCancelled:
+                self.client = client
+                access = UUID()
+                await followApplications(ownedBy: client)
+                let finish = self.client === client ? close : nil
+                finish?()
+            default: return
+            }
         }
     }
 

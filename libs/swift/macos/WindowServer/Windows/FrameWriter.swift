@@ -490,16 +490,15 @@ package struct ApplicationAssistance: Hashable, Sendable {
 
     private func place(_ request: FrameWriteRequest, asideIn batch: Batch) async throws(WindowServerError) -> CGRect {
         let (target, offset) = (request.targetFrame, -batch.policy.dockRetryOffset)
-        let refusal: WindowServerError?
-        do throws(WindowServerError) {
-            refusal = try await batch.accessor.perform(pid: request.pid, call: .action) { [self] () throws(WindowServerError) -> WindowServerError? in
-                try send(.position(target.offsetBy(dx: offset, dy: offset).origin), to: request, in: batch)
-                do throws(WindowServerError) {
-                    try send(.size(target.size), to: request, in: batch)
-                    return nil
-                } catch where error.cause != .unansweredMayHaveRun { return error }
-            }
-        } catch where error.cause == .unansweredMayHaveRun { throw .recoveryPending([error]) }
+        @Sendable func resize() throws(WindowServerError) -> WindowServerError? {
+            try send(.position(target.offsetBy(dx: offset, dy: offset).origin), to: request, in: batch)
+            do throws(WindowServerError) {
+                try send(.size(target.size), to: request, in: batch)
+                return nil
+            } catch where error.cause != .unansweredMayHaveRun { return error }
+        }
+        let resized = await Result { () async throws(WindowServerError) in try await batch.accessor.perform(pid: request.pid, call: .action, operation: resize) }
+        let refusal = try resized.mapError { error in error.cause == .unansweredMayHaveRun ? .recoveryPending([error]) : error }.get()
         let restored: Result<CGRect, WindowServerError> = await withTaskCancellationShield { [self] in
             do throws(WindowServerError) {
                 return try await batch.accessor.perform(pid: request.pid, ignoringCircuit: true, call: .action) { [self] () throws(WindowServerError) in

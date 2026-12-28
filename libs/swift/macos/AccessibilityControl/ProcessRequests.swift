@@ -278,17 +278,27 @@ package final class ProcessRequests: Sendable {
             case .failure(let reason): return Result<Value, Failure>.failure(mapping(reason))
             case .success: break
             }
+            let cancellationRegistered = Deferred<Void, Never>()
             let run: @Sendable () -> Void = {
                 let start = Self.schedule.withLock { $0.active[ObjectIdentifier(admission)]?.pending.take() }
                 start?(.success(()))
             }
             let job: Task<Void, Never> =
                 switch (executor, pid) {
-                case (nil, getpid()): Task { @MainActor in run() }
-                default: Task(executorPreference: executor ?? priority.executor) { run() }
+                case (nil, getpid()):
+                    Task { @MainActor in
+                        _ = await cancellationRegistered.outcome()
+                        run()
+                    }
+                default:
+                    Task(executorPreference: executor ?? priority.executor) {
+                        _ = await cancellationRegistered.outcome()
+                        run()
+                    }
                 }
             return await withTaskCancellationHandler {
-                await withTaskCancellationShield { await response.outcome() ?? .failure(mapping(.cancelled)) }
+                cancellationRegistered.resolve()
+                return await response.wait()
             } onCancel: {
                 job.cancel()
             }

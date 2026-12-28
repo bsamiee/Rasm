@@ -10,8 +10,6 @@ internal import MemberwiseInit
 internal import OTelSemanticConventions
 internal import Processes
 public import ServiceLifecycle
-internal import ServiceManagement
-internal import System
 public import UnixSignals
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -74,12 +72,21 @@ public import UnixSignals
     public enum Observability: Sendable {
         case process(identity: AppIdentity = .current, logging: LoggingConfiguration = .init(), watchdog: MainThreadWatchdog.Configuration? = .init())
         case inherited
+
+        package func startupLogger(label: String) -> Logger {
+            switch self {
+            case .process(let identity, let logging, _):
+                let (records, _) = Telemetry.makeRecordFactory(identity: identity, filter: LogFilter(roots: []), consoleLevel: .critical, logging: logging)
+                return Logger(label: label) { name in records(name, nil, nil) }
+            case .inherited: return Logger(label: label)
+            }
+        }
     }
 
     private static var processObservabilityInstalled = false
 
     public let scopes: [Any.Type]
-    public var loginItems: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }
+    public var loginItems: (@MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService])? = { _ in [] }
     public var observability: Observability = .process()
     public var updates: SoftwareUpdate? = .automatic
     public var disclaimsResponsibility = false
@@ -90,13 +97,13 @@ public import UnixSignals
 
     public init(scopes: [Any.Type], services: @escaping @MainActor () throws(any Error) -> [any Service]) { (self.scopes, self.services) = (scopes, services) }
 
-    private var logger: Logger { Logger(label: String(reflecting: scopes.first ?? Self.self)) }
+    private var scope: String { String(reflecting: scopes.first ?? Self.self) }
 
     // --- [RUNNING]
 
     public func main() -> Never {
         do throws(HostingError) { try disclaim() } catch {
-            _ = try? FileDescriptor.standardError.writeAll(Data("\(error)\n".utf8))
+            observability.startupLogger(label: scope).critical("Application startup failed", error: error)
             exit(EXIT_FAILURE)
         }
         let app = NSApplication.shared
@@ -105,7 +112,7 @@ public import UnixSignals
                 try await host(quitting: delegate.quitting)
                 delegate.finish(in: app)
             } catch {
-                logger.critical("Application service failed", error: error)
+                Logger(label: scope).critical("Application service failed", error: error)
                 exit(EXIT_FAILURE)
             }
         }
@@ -128,30 +135,30 @@ public import UnixSignals
 
     private func host(quitting: AsyncStream<Void>?) async throws(HostingError) {
         let installed = try Self.installTelemetry(observability: observability, scopes: scopes)
-        let logger = logger
-        let declared = try LaunchdService.declared()
-        let registration = try HostingError.catching { try loginItems(declared) }
+        let logger = Logger(label: scope)
+        let declared = try loginItems == nil ? [] : LaunchdService.declared()
+        let registration = try HostingError.catching { try loginItems?(declared) ?? [] }
         let application = try HostingError.catching { try services() }
-        let installation = ClosureService { try await Self.register(registration, to: logger) }
-        let (companions, background, primary): ([any Service], [any Service], [any Service]) =
-            switch application.isEmpty {
-            case true: ([], [], [installation])
-            case false:
-                (
-                    (installed.map { installed in [MetricKitReports(to: logger), Self.diagnostics(to: logger, watchdog: installed.watchdog)] } ?? []) + [updates].compactMap(\.self), [installation],
-                    application
-                )
-            }
+        func companions() -> [any Service] {
+            let diagnostics: [any Service] = installed.map { [$0.telemetry.reloader, MetricKitReports(to: logger), Self.diagnostics(to: logger, watchdog: $0.watchdog)] } ?? []
+            let installation =
+                registration.isEmpty
+                ? nil
+                : ClosureService {
+                    do throws(HostingError) { try await Self.register(registration, to: logger) } catch { logger.error("Launchd service registration failed", error: error) }
+                    try await gracefulShutdown()
+                }
+            let background: [(any Service)?] = [updates, installation]
+            return diagnostics + background.compactMap(\.self)
+        }
+        let (background, primary): ([any Service], [any Service]) = application.isEmpty ? ([], [ClosureService { try await Self.register(registration, to: logger) }]) : (companions(), application)
         let stop = quitting.map { notifications in ClosureService { _ = await notifications.cancelOnGracefulShutdown().first { _ in true } } }
-        let held: [ServiceGroupConfiguration.ServiceConfiguration] = ([installed?.telemetry].compactMap(\.self) + companions).map { service in .init(service: service) }
-        let ignored: [ServiceGroupConfiguration.ServiceConfiguration] = background.map { service in .init(service: service, successTerminationBehavior: .ignore, failureTerminationBehavior: .ignore) }
+        let held: [ServiceGroupConfiguration.ServiceConfiguration] = ((installed?.telemetry.services ?? []) + background).map { service in .init(service: service) }
         let managed: [ServiceGroupConfiguration.ServiceConfiguration] = (primary + [stop].compactMap(\.self)).map { service in
             .init(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
         }
-        var configuration = ServiceGroupConfiguration(services: held + ignored + managed, gracefulShutdownSignals: shutdownSignals, logger: logger)
-        let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
-        let ownLimits = declared.filter { service in service.starts(executable) }.compactMap { service in service.declaration?.plist.exitTimeout }
-        configuration.maximumGracefulShutdownDuration = (ownLimits + [shutdownLimit].compactMap(\.self)).min()
+        var configuration = ServiceGroupConfiguration(services: held + managed, gracefulShutdownSignals: shutdownSignals, logger: logger)
+        configuration.maximumGracefulShutdownDuration = (declared.map(\.shutdownLimit) + [shutdownLimit]).compactMap(\.self).min()
         let context: InstrumentationContext =
             InstrumentationContext.current
             ?? {
@@ -162,7 +169,7 @@ public import UnixSignals
         try await HostingError.catching { try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() } }
     }
 
-    private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: any Service, watchdog: MainThreadWatchdog.Configuration?)? {
+    private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: Telemetry, watchdog: MainThreadWatchdog.Configuration?)? {
         switch observability {
         case .process where processObservabilityInstalled: throw HostingError.observabilityInstalled
         case .process(let identity, let logging, let watchdog):
@@ -176,20 +183,23 @@ public import UnixSignals
     private static func register(_ services: [LaunchdService], to logger: Logger) async throws(HostingError) {
         let result = await services.concurrentMap { service in await Result { () async throws(HostingError) in try await service.register() } }
         let approvals = result.count { outcome in outcome[case: \.success] == .requestedApproval }
-        let notifyApproval: (() -> Void)? =
-            approvals > 0
-            ? {
-                LaunchdService.openSettings()
-                logger.notice("Login item approval required", metadata: ["registrations": .stringConvertible(approvals)])
-            } : nil
-        notifyApproval?()
-        let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
-        let startsAtLogin = services.contains { service in service.starts(executable) && service.status == .enabled }
-        let relaunched: NSApplication? = startsAtLogin ? NSApp : nil
-        relaunched?.disableRelaunchOnLogin()
-        let failures = result.compactMap { outcome in outcome[case: \.failure] }
-        failures.forEach { logger.error("Launchd service registration failed", error: $0) }
-        _ = try result.mapCollectingErrors { outcome throws(HostingError) in try outcome.get() }
+        switch approvals {
+        case 0: break
+        default:
+            LaunchdService.openSettings()
+            logger.notice("Login item approval required", metadata: ["registrations": .stringConvertible(approvals)])
+        }
+        let startsAtLogin = zip(services, result).contains { service, outcome in
+            switch outcome {
+            case .success(.registered), .success(.unchanged): service.startsCurrentProcess
+            case .success(.requestedApproval), .success(.awaitingApproval), .failure: false
+            }
+        }
+        (startsAtLogin ? NSApp : nil)?.disableRelaunchOnLogin()
+        switch HostingError(result.map { $0[case: \.failure] }) {
+        case let failure?: throw failure
+        case nil: break
+        }
     }
 
     private static func diagnostics(to logger: Logger, watchdog configuration: MainThreadWatchdog.Configuration?) -> ClosureService {

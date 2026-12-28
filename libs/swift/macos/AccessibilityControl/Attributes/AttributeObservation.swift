@@ -69,11 +69,14 @@ package final class AttributeRecovery: Sendable {
     fileprivate func recover(
         _ name: NSAccessibility.Attribute, using read: (NSAccessibility.Attribute) throws(AccessibilityError) -> Result<AttributeObservation<AXElementHandle>, AccessibilityError>
     ) throws(AccessibilityError) -> Result<AttributeObservation<AXElementHandle>, AccessibilityError>? {
-        let attempts: Int? = limit == .max ? nil : remaining.withLock { ledger in
-            let available = ledger[name, default: limit]
-            ledger.updateValue(available.map { max(0, $0 - 1) }, forKey: name)
-            return available
-        }
+        let attempts: Int? =
+            limit == .max
+            ? nil
+            : remaining.withLock { ledger in
+                let available = ledger[name, default: limit]
+                ledger.updateValue(available.map { max(0, $0 - 1) }, forKey: name)
+                return available
+            }
         switch attempts {
         case 0?: return nil
         case nil: return try read(name)
@@ -228,15 +231,11 @@ extension AXUIElement {
             }
         }
 
-        package func value(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeValue<AXElementHandle>? {
-            try observation(for: attribute).value(process: process)
-        }
+        package func value(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeValue<AXElementHandle>? { try observation(for: attribute).value(process: process) }
 
         package func error(for attribute: NSAccessibility.Attribute) -> AccessibilityError? { slotErrors[attribute] ?? Result(catching: answered)[case: \.failure] }
 
-        func requiredValue(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeValue<AXElementHandle> {
-            try observation(for: attribute).requiredValue(process: process)
-        }
+        func requiredValue(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeValue<AXElementHandle> { try observation(for: attribute).requiredValue(process: process) }
 
         private func observation(for attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AttributeObservation<AXElementHandle> {
             _ = try answered()
@@ -315,8 +314,7 @@ extension AXUIElement {
             let narrowed = discovery?[case: \.success].map { offered in names.filter(offered.contains) } ?? []
             let narrowing: Result<Attributes, AccessibilityError>? =
                 switch narrowed.count {
-                case 1..<names.count:
-                    try supplement { () throws(AccessibilityError) in try copyAttributes(narrowed, process: pid, until: deadline, decoding: decoding).answered() }
+                case 1..<names.count: try supplement { () throws(AccessibilityError) in try copyAttributes(narrowed, process: pid, until: deadline, decoding: decoding).answered() }
                 default: nil
                 }
             let received = narrowing?[case: \.success] ?? initial
@@ -341,9 +339,7 @@ extension AXUIElement {
                 }
                 let replies = Dictionary(uniqueKeysWithValues: answers)
                 let indexed = replies.compactMapValues { $0[case: \.success] }
-                let narrowingErrors = narrowing?[case: \.failure].map { error in
-                    Dictionary(uniqueKeysWithValues: narrowed.filter { replies[$0] == nil }.map { ($0, error) })
-                } ?? [:]
+                let narrowingErrors = narrowing?[case: \.failure].map { error in Dictionary(uniqueKeysWithValues: narrowed.filter { replies[$0] == nil }.map { ($0, error) }) } ?? [:]
                 let failures = narrowingErrors.merging(replies.compactMapValues { $0[case: \.failure] }) { _, latest in latest }
                 let ordered = requested.map { name in (name, indexed[name] ?? received.observations[name] ?? initial.observations[name] ?? .missing) }
                 return Attributes(answer: received.answer, ordered: ordered, process: pid, failure: received.failure, recovered: !indexed.isEmpty, slotErrors: failures)
@@ -360,16 +356,16 @@ extension AXUIElement {
             default: break
             }
             let demanded = try details.map { name throws(AccessibilityError) in (name, try retry(name)) }
-            let offered: Result<Set<NSAccessibility.Attribute>, AccessibilityError>
-            switch (omitted.isEmpty, discovery) {
-            case (true, _): return assembled(evidence + demanded)
-            case (false, let known?): offered = known
-            case (false, nil): offered = try discover()
-            }
+            let offered: Result<Set<NSAccessibility.Attribute>, AccessibilityError>? =
+                switch (omitted.isEmpty, discovery) {
+                case (true, _): nil
+                case (false, let known?): known
+                case (false, nil): try discover()
+                }
             let supplemental = try omitted.map { name throws(AccessibilityError) -> (NSAccessibility.Attribute, Result<AttributeObservation<AXElementHandle>, AccessibilityError>)? in
                 switch offered {
-                case .success(let names) where names.contains(name): try recovery?.recover(name, using: retry).map { (name, $0) }
-                case .failure(let error): (name, .failure(error))
+                case .success(let names)? where names.contains(name): try recovery?.recover(name, using: retry).map { (name, $0) }
+                case .failure(let error)?: (name, .failure(error))
                 default: nil
                 }
             }

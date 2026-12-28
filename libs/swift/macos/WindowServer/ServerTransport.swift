@@ -67,8 +67,8 @@ extension ServerTransport {
         hardwareButtonHeld: { button in CGEventSource.buttonState(.hidSystemState, button: button) }, setWindowCaptureIgnored: ServerTransport.ignoreCapture(_:of:on:),
         windows: { connection, selection, excludesDesktop, fields in ServerTransport.windows(selection, excludingDesktopElements: excludesDesktop, reading: fields, on: connection) },
         managedDisplays: ServerTransport.queryManagedDisplays(on:), windowAt: ServerTransport.window(at:on:),
-        windowSpaces: { connection, window, options in SpaceRecord.membership(of: window, on: connection, options: options) },
-        spaceIDs: ServerTransport.querySpaceIDs(on:in:), spaceRecord: { connection, id, fields in SpaceRecord(confirmed: id, on: connection, reading: fields) },
+        windowSpaces: { connection, window, options in SpaceRecord.membership(of: window, on: connection, options: options) }, spaceIDs: ServerTransport.querySpaceIDs(on:in:),
+        spaceRecord: { connection, id, fields in SpaceRecord(confirmed: id, on: connection, reading: fields) },
         activeSpace: { connection throws(WindowServerError) in
             switch SLSGetActiveSpace?(connection) {
             case 0?: nil

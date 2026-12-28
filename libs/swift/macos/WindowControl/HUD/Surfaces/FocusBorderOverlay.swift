@@ -247,12 +247,11 @@ internal import os
             let screen = NSScreen.screens.first { $0.cgDirectDisplayID == window.displayID.rawValue }
             let scale = screen?.backingScaleFactor ?? 1
             let tint = configuration.primaryColor ?? accent ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor)
-            let level: Int32?
-            switch connection {
-            case let connection?:
-                guard let current = try connection.window(id: window.id.rawValue, reading: []), window.matches(current), window.process?.hasExited != true else { throw .absent }
-                level = current.level
-            case nil: level = nil
+            let level = try connection.map { connection throws(WindowServerError) in
+                switch try connection.window(id: window.id.rawValue, reading: []) {
+                case let current? where window.matches(current) && window.process?.hasExited != true: current.level
+                default: throw WindowServerError.absent
+                }
             }
             let drawsAsLayer = configuration.fitsLayer && capabilities.contains(.layerContext)
             let previous = surfaceDisplay == window.displayID ? surface : nil
@@ -318,10 +317,7 @@ internal import os
 
     func hide(animated: Bool = true) {
         (target, ordered) = (nil, nil)
-        switch animated {
-        case true: surface.take()?.fade(to: 0, lasting: configuration.fadeDuration)
-        case false: surface = nil
-        }
+        surface.take().flatMap { animated ? $0 : nil }?.fade(to: 0, lasting: configuration.fadeDuration)
         surfaceDisplay = nil
         panel?.dismiss(animated: animated)
     }

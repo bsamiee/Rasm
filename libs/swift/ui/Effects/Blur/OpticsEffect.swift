@@ -90,7 +90,8 @@ public enum OpticsEffect: Sendable {
             let record = shader_bokeh_blur(
                 radius: circleOfConfusion.record(at: context.time, scale: size.shortSide), pupil: pupil, highlights: Float(min(max(0, highlightBoost), 16)),
                 taps: Float(min(budget.maxBlurTaps + 5, Int(shader_blur_most_taps))))
-            return EffectDraw(OpticsFunction.bokeh, record, images: [circleOfConfusion.modulation?.picture(in: size)?.image], reach: .square(abs(record.radius.value) * record.pupil.iris.maximumRadius))
+            return EffectDraw(
+                OpticsFunction.bokeh, record, images: [circleOfConfusion.modulation?.picture(in: size)?.image], reach: .square(abs(record.radius.value) * record.pupil.iris.maximumRadius))
         }
 
         public func encode(

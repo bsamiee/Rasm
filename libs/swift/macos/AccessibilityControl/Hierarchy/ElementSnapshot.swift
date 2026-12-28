@@ -32,8 +32,8 @@ public struct ElementSnapshotRequest: Hashable, Sendable {
     private let rolesByDetail: [Details: Set<NSAccessibility.Role>]
 
     public init(
-        attributes: [NSAccessibility.Attribute], details: Details = [], counting: [NSAccessibility.Attribute] = [], checkingSettable: [NSAccessibility.Attribute] = [],
-        retryingOmissions: Bool = false, excludingProtectedContent: Bool = false
+        attributes: [NSAccessibility.Attribute], details: Details = [], counting: [NSAccessibility.Attribute] = [], checkingSettable: [NSAccessibility.Attribute] = [], retryingOmissions: Bool = false,
+        excludingProtectedContent: Bool = false
     ) {
         self.init(attributes: attributes, details: details, rolesByAttribute: [:], rolesByDetail: [:], retryingOmissions: retryingOmissions)
         self.counting = counting
@@ -118,8 +118,7 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
             id: id, observations: Self.fields(values),
             metadata: .init(
                 actions: actions.map { .success($0) }, descriptions: descriptions?.mapValues { .success($0) }, window: window.map { .success($0) },
-                writability: settable.map { [.value: .success($0)] } ?? [:],
-                rowCount: rows.map { .success($0) }))
+                writability: settable.map { [.value: .success($0)] } ?? [:], rowCount: rows.map { .success($0) }))
     }
 
     // --- [METADATA]
@@ -181,9 +180,7 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
     fileprivate func projecting<Other: Hashable & Sendable>(
         id: Other, failures: [Int: [AccessibilityError]], _ project: (AttributeObservation<Reference>) -> AttributeObservation<Other>
     ) -> ElementSnapshot<Other> {
-        ElementSnapshot<Other>(
-            id: id, observations: observations.map { field in field.projecting(project(field.observation)) }, metadata: metadata,
-            referenceFailures: failures)
+        ElementSnapshot<Other>(id: id, observations: observations.map { field in field.projecting(project(field.observation)) }, metadata: metadata, referenceFailures: failures)
     }
 
     package func merging(_ patch: [NSAccessibility.Attribute: AttributeValue<Reference>]) -> Self {

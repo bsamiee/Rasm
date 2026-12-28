@@ -335,9 +335,7 @@ private struct HierarchyReader: Sendable {
             case let probe? where ordinary.allSatisfy(protectionAttributes.contains): probe
             default:
                 try ProcessRequests.sample(until: deadline) { () throws(AccessibilityError) in
-                    element.attributes(
-                        ordinary, recovery: recovery, required: demanded, until: deadline, decoding: decoding,
-                        advertised: request.attributes == nil ? discovered : nil)
+                    element.attributes(ordinary, recovery: recovery, required: demanded, until: deadline, decoding: decoding, advertised: request.attributes == nil ? discovered : nil)
                 }
             }
         switch try withheld(batch) {
@@ -382,21 +380,16 @@ private struct HierarchyReader: Sendable {
             return fetched[name] ?? observation.map { .init(name: name, observation: $0, count: decoding.counts[name], error: error) }
         }
         let retained = prior.filter { name, field in
-            !recovering.contains(name) || observed(name)?.failure(process: process, relationship: relationships.contains(name), childLimit: childLimit) != nil
-                && field.observation.projected != nil
+            !recovering.contains(name) || observed(name)?.failure(process: process, relationship: relationships.contains(name), childLimit: childLimit) != nil && field.observation.projected != nil
         }
-        let fields = (projection.fields + relationships.elements).compactMap { name in
-            retained[name] ?? observed(name)
-        }
+        let fields = (projection.fields + relationships.elements).compactMap { name in retained[name] ?? observed(name) }
         let source: Hierarchy<Element>.Source =
             switch previous?.source {
             case .bulk?: .recovered
             default: .element
             }
         let overflow = max(parameters?[case: \.success]?.count ?? 0, actions?[case: \.success]?.count ?? 0) > arrayLimit
-        let pageError: AccessibilityError? = pages.firstNonNil { page in
-            [page.error, page.countError].compactMap(\.self).first { !$0.isAbsent || retained[page.name] != nil }
-        }
+        let pageError: AccessibilityError? = pages.firstNonNil { page in [page.error, page.countError].compactMap(\.self).first { !$0.isAbsent || retained[page.name] != nil } }
         let retainedError: AccessibilityError? = projection.fields.firstNonNil { name in
             switch retained[name] {
             case .some where recovering.contains(name): observed(name)?.failure(process: process, relationship: relationships.contains(name), childLimit: childLimit)
@@ -502,8 +495,8 @@ private struct HierarchyReader: Sendable {
                         }
                     }
                     sample = Sample(
-                        fields: values, source: .bulk, error: incomplete ? .missing : nil, hasOmittedAttributes: omitted,
-                        hasOmittedDetails: decoding.truncated, stringTruncationRequested: Set(truncating.map(\.name)))
+                        fields: values, source: .bulk, error: incomplete ? .missing : nil, hasOmittedAttributes: omitted, hasOmittedDetails: decoding.truncated,
+                        stringTruncationRequested: Set(truncating.map(\.name)))
                 }
                 return (AXElementHandle(raw), sample)
             }

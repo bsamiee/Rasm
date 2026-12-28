@@ -265,8 +265,8 @@ extension AppleEventValue {
             return descriptor.atIndex(index).map { value in (names.contains(name) ? keyword.codeString : name, Self(value, in: dictionary, depth: depth + 1)) }
         }
         let fields = keyed + labelled
-        guard labelled.count * 2 == labels, keyed.count == keywords.count, Set(fields.map(\.0)).count == fields.count else { return nil }
-        return .record(type: descriptor.descriptorType, fields: Dictionary(uniqueKeysWithValues: fields))
+        let complete = labelled.count * 2 == labels && keyed.count == keywords.count && Set(fields.map(\.0)).count == fields.count
+        return complete ? .record(type: descriptor.descriptorType, fields: Dictionary(uniqueKeysWithValues: fields)) : nil
     }
 
     // --- [ENCODING]
@@ -276,6 +276,7 @@ extension AppleEventValue {
         case .null: .null()
         case .bool(let value): NSAppleEventDescriptor(boolean: value)
         case .number(let value): try Self.numberDescriptor(value, whole: types.contains(.primitive(.integer))).get()
+        case .text(let text) where types.isSubset(of: [.primitive(.text), .primitive(.any)]): NSAppleEventDescriptor(string: text)
         case .text(let text): try Self.textDescriptor(text, as: types, in: dictionary)
         case .list(let items): try NSAppleEventDescriptor.list(items.mapCollectingErrors { item throws(ApplicationError) in try item.descriptor(as: types, in: dictionary) })
         case .record(let type, let fields): try Self.recordDescriptor(type, fields, in: dictionary)
@@ -299,9 +300,9 @@ extension AppleEventValue {
     }
 
     private static func textDescriptor(_ text: String, as types: Set<ScriptingDictionary.TypeName>, in dictionary: ScriptingDictionary) throws(ApplicationError) -> NSAppleEventDescriptor {
-        guard !types.isSubset(of: [.primitive(.text), .primitive(.any)]) else { return NSAppleEventDescriptor(string: text) }
         let enumerators = dictionary.enumerators(of: types)
-        let file = types.isDisjoint(with: [.primitive(.file), .primitive(.alias), .primitive(.fileSpecification)])
+        let file =
+            types.isDisjoint(with: [.primitive(.file), .primitive(.alias), .primitive(.fileSpecification)])
             ? nil : URL(string: text).flatMap { url in url.isFileURL ? url : nil } ?? (text.hasPrefix("/") ? URL(filePath: text) : nil)
         let candidates: [Result<NSAppleEventDescriptor, ApplicationError>?] = [
             enumerators.matches(text) != nil ? ScriptingDictionary.resolve(text, in: [enumerators]).map { term in NSAppleEventDescriptor(enumCode: term.code) } : nil,

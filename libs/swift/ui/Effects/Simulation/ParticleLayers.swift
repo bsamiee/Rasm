@@ -350,7 +350,8 @@ public enum ParticleLayers: Sendable {
         try RenderingError.require(startGuide != nil || !(starts.readsPicture || starts.needsLight), .requiredInput)
         try RenderingError.require(starts.spacing.isFinite && starts.spacing * side >= 1 && starts.size.value.isFinite && starts.size.value > 0, .parameters)
         let request = RenderRequest(
-            .mesh("curl_ribbons"), fragment: "curl_ribbons_ink", attachments: [.init(destination.pixelFormat, blend: .additive)], geometryConstants: [1: .bool(volume)], sampleCount: destination.sampleCount)
+            .mesh("curl_ribbons"), fragment: "curl_ribbons_ink", attachments: [.init(destination.pixelFormat, blend: .additive)], geometryConstants: [1: .bool(volume)],
+            sampleCount: destination.sampleCount)
         let pipeline = try EffectLibrary.pipelineLibrary(on: device).prepared(request)
         let shape = (domain.minimum, domain.extent, count, length, seed)
         let cache: RibbonHistory = try session.resources(of: RibbonHistory.self, for: shape, in: graph) { allocator throws(RenderingError) in

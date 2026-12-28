@@ -21,9 +21,10 @@ private let launches: [(prohibited: Bool, running: Bool, creating: Bool, configu
 
 struct InstallationLaunchTests {
     @Test func countsAnApplicationThatIsStillStartingAsRunning() throws {
-        let running = try Installation.applications(listed: ["Other", "Ended"], starting: { ["Starting"] }) { name in name == "Running" ? name : nil }
+        let resolve = { (name: String) in name == "Running" ? name : nil }
+        let running = try Installation.applications(listed: ["Other", "Ended"], starting: { ["Starting"] }, resolving: resolve)
         expectNoDifference(running, ["Starting"])
-        let listed = try Installation.applications(listed: ["Ended", "Running"], starting: { () throws(ApplicationError) in throw .refused }) { name in name == "Running" ? name : nil }
+        let listed = try Installation.applications(listed: ["Ended", "Running"], starting: { () throws(ApplicationError) in throw .refused }, resolving: resolve)
         expectNoDifference(listed, ["Running"])
     }
 

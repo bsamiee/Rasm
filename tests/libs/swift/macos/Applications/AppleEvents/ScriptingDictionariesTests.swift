@@ -31,9 +31,7 @@ private func emptyApplication(in directory: URL, stating extra: [String: String]
     return try Installation(at: bundle)
 }
 
-private let commandDiscovery: [(String, Bool, [Bool], String?)] = [
-    ("alpha", true, [false], "alpha"), ("beta", true, [false, true], "beta"), ("beta", false, [false], nil)
-]
+private let commandDiscovery: [(String, Bool, [Bool], String?)] = [("alpha", true, [false], "alpha"), ("beta", true, [false, true], "beta"), ("beta", false, [false], nil)]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -85,9 +83,7 @@ private let commandDiscovery: [(String, Bool, [Bool], String?)] = [
 }
 
 struct ScriptingCommandTests {
-    @Test(arguments: commandDiscovery) func retriesOnlyAMissingCommandInADynamicDictionary(
-        name: String, isDynamic: Bool, reads: [Bool], selected: String?
-    ) async throws {
+    @Test(arguments: commandDiscovery) func retriesOnlyAMissingCommandInADynamicDictionary(name: String, isDynamic: Bool, reads: [Bool], selected: String?) async throws {
         var asked: [Bool] = []
         let found = await Result { () async throws(ApplicationError) in
             try await ScriptingDictionaries.command(.name(name), taking: []) { refreshing throws(ApplicationError) in

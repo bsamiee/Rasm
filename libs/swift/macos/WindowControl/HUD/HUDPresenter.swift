@@ -271,7 +271,8 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case .switcher(let state): present(state, policy: policy, on: connection, accent: accent)
         case .zoneEditor(let edit):
             let editor = edit.layout.map { layout in
-                EditorPanel(source: ZoneEditorModel(layout: layout, referenceSize: edit.displayBounds.size), title: LocalizedStringResource("Apply", bundle: .module), accent: accent) { [send] edited in
+                EditorPanel(source: ZoneEditorModel(layout: layout, referenceSize: edit.displayBounds.size), title: LocalizedStringResource("Apply", bundle: .module), accent: accent) {
+                    [send] edited in
                     send(.execute(command: .zones(.assign(layout: edited.layout, surface: edit.surface))))
                 } cancel: { [send] in
                     send(.interactionCancelled)
@@ -320,55 +321,24 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
     }
 
-    func animate(
-        _ moves: [WindowMove], owners: [CGWindowID: pid_t], motion: FrameMotion, mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection,
-        present: @MainActor (_ progress: Double, _ pictured: Set<CGWindowID>) throws(WindowServerError) -> Set<CGWindowID>,
-        apply: @MainActor (_ retire: @MainActor (_ settled: Set<CGWindowID>, _ gone: Set<CGWindowID>) -> Void) async -> (report: FrameWriteReport, failures: [WindowServerError])
-    ) async -> (report: FrameWriteReport, failures: [WindowServerError]) {
-        let border = shown.border
-        let captures = rendering == .native ? [:] : await ProxyAnimatorOverlay.capture(moves, owners: owners, on: connection, pixelBudget: settings.proxyPixelBudget)
-        let ordered = captures.isEmpty ? moves : backToFront(moves)
-        var live = Set(moves.map(\.id))
-        var pictures: ProxyAnimatorOverlay?
-        defer { pictures?.dismiss() }
+    func proxy(_ moves: [WindowMove], mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection) async -> ProxyAnimatorOverlay? {
+        switch rendering {
+        case .native: return nil
+        case .shader, .combined:
+            let captures = await ProxyAnimatorOverlay.capture(moves, on: connection, pixelBudget: settings.proxyPixelBudget)
+            let pictured = mode == .edgePeek ? moves : moves.filter { captures[$0.id] != nil }
+            return pictured.isEmpty
+                ? nil : ProxyAnimatorOverlay(captures.isEmpty ? pictured : backToFront(pictured), mode: mode, rendering: rendering, style: settings.proxy, captures: captures, host: host)
+        }
+    }
 
-        func removeBorder(for gone: Set<CGWindowID>) {
-            guard let border, shown.border == border, gone.contains(border.id.rawValue) else { return }
+    func removeBorder(for departed: Set<CGWindowID>, in desktop: DesktopState) {
+        let target = shown.border.flatMap { border in departed.contains(border.id.rawValue) ? desktop.windows[border.id] : nil }
+        switch (shown.border, target) {
+        case (let border?, let window?) where window.creationRank == border.creationRank && window.instance == border.instance:
             shown.border = nil
             focusBorder.hide(animated: false)
-        }
-        func step(_ progress: Double) throws(WindowServerError) {
-            let remaining = try present(progress, pictures?.presented ?? [])
-            removeBorder(for: live.subtracting(remaining))
-            live = remaining
-            pictures?.advance(to: progress, keeping: live)
-        }
-
-        let motionFailure = await WindowServerError.failure { () async throws(WindowServerError) in
-            try WindowServerError.checkCancellation()
-            try step(0)
-            guard !live.isEmpty else { return }
-            pictures = ProxyAnimatorOverlay(ordered.filter { live.contains($0.id) }, mode: mode, rendering: rendering, style: settings.proxy, captures: captures, host: host)
-            _ = try await WindowServerError.catching {
-                try await motion.steps(clock: self.clock).first { progress in
-                    try WindowServerError.checkCancellation()
-                    try step(progress)
-                    return live.isEmpty
-                }
-            }
-            try WindowServerError.checkCancellation()
-        }
-        return await withTaskCancellationShield {
-            let lastFailure = WindowServerError.failure { () throws(WindowServerError) in
-                guard !live.isEmpty else { return }
-                try step(1)
-            }
-            let written = await apply { settled, gone in
-                removeBorder(for: gone)
-                live.subtract(settled)
-                pictures?.advance(to: 1, keeping: live)
-            }
-            return (written.report, [motionFailure, lastFailure].compactMap(\.self) + written.failures)
+        default: ()
         }
     }
 

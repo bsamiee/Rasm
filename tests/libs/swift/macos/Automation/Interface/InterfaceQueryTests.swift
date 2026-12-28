@@ -28,8 +28,19 @@ struct InterfaceQueryTests {
         #expect(requested.contains(.anyTypeSearchKey) || !keys.isDisjoint(with: requested), "\(reported)")
     }
 
-    @Test(arguments: [
-        #"{"candidates":{"_tag":"siblings"}}"#, #"{"candidates":"children"}"#, #"{"candidates":{"_tag":"descendants","order":"native"}}"#,
-        #"{"candidates":{"_tag":"search","keys":"AXButtonSearchKey"}}"#
-    ]) func refusesCandidatesOfNoKnownForm(text: String) { #expect(throws: DecodingError.self) { try JSONDecoder().decode(InterfaceQuery.self, from: Data(text.utf8)) } }
+    @Test func decodesTextQueriesIndependentlyOfCandidateSelection() throws {
+        func query(_ text: String) throws -> InterfaceQuery { try JSONDecoder().decode(InterfaceQuery.self, from: Data(text.utf8)) }
+        let position = #""parameterized":{"_tag":"rangeForPosition","at":[-123.5,324]}"#
+        let root = #""root":{"_tag":"point","at":[-150,245],"window":7}"#
+        switch try query("{\(root),\(position)}") {
+        case .parameterized(.point(let hit, 7?), .rangeForPosition(let point)):
+            #expect(hit == CGPoint(x: -150, y: 245))
+            #expect(point == CGPoint(x: -123.5, y: 324))
+        default: Issue.record("Expected a text position on the hit element")
+        }
+        #expect(throws: DecodingError.self) { try query(#"{\#(position),"candidates":{"_tag":"children"}}"#) }
+        [#"{"_tag":"siblings"}"#, #""children""#, #"{"_tag":"descendants","order":"native"}"#, #"{"_tag":"search","keys":"AXButtonSearchKey"}"#].forEach { candidates in
+            #expect(throws: DecodingError.self) { try query(#"{"candidates":\#(candidates)}"#) }
+        }
+    }
 }

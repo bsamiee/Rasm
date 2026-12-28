@@ -31,10 +31,11 @@ public import Pointer
     public init?(_ event: CGEvent) { self.init(event, senderID: HIDEventReference.isAvailable() ? copyHIDEvent(of: event)?.senderID : nil) }
 
     init?(_ event: CGEvent, senderID: @autoclosure () -> UInt64?) {
-        let isHardwareSwipe = event.type == Self.eventType && Field.hidType.value(in: event) == Self.hidType && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
-        let phase = Field.phase.value(in: event).flatMap(UInt32.init(exactly:)).flatMap(CGGesturePhase.init(rawValue:))
-        switch (isHardwareSwipe ? senderID() : nil, Field.motion.value(in: event).flatMap(Motion.init(rawValue:)), phase.flatMap { Self.phases[$0] }) {
-        case (let sender?, let motion?, let phase?) where sender != 0: self.init(senderID: sender, motion: motion, phase: phase)
+        let hardware = event.type == Self.eventType && Field.hidType.value(in: event) == Self.hidType && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+        let motion = hardware ? Field.motion.value(in: event).flatMap(Motion.init(rawValue:)) : nil
+        let phase = motion == nil ? nil : Field.phase.value(in: event).flatMap(UInt32.init(exactly:)).flatMap(CGGesturePhase.init(rawValue:)).flatMap { Self.phases[$0] }
+        switch (motion, phase, phase == nil ? nil : senderID()) {
+        case (let motion?, let phase?, let sender?) where sender != 0: self.init(senderID: sender, motion: motion, phase: phase)
         default: return nil
         }
     }

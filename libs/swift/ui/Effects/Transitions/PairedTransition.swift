@@ -153,10 +153,11 @@ extension PairedTransition {
             let picture = destination == nil ? CGSize.zero : CGSize(width: CGFloat(extent.x.rounded(.up)), height: CGFloat(extent.y.rounded(.up)))
             let field: CGSize? = packed ? picture : grid
             let source = mask ?? EffectDraw.blank
-            let image = field.map { area -> Image in
-                let layout = Shader.Argument.float3(extent.x, extent.y, Float(context.pixelLength))
-                return transitionImage(field: area, picture: picture, destination: destination, function: "\(name)_field_view", arguments: arguments + [layout, .image(source)])
-            } ?? (destination ?? source)
+            let image =
+                field.map { area -> Image in
+                    let layout = Shader.Argument.float3(extent.x, extent.y, Float(context.pixelLength))
+                    return transitionImage(field: area, picture: picture, destination: destination, function: "\(name)_field_view", arguments: arguments + [layout, .image(source)])
+                } ?? (destination ?? source)
             let pictured: Float = destination.map { _ in packed ? 2 : 1 } ?? share.pictured
             return Shader(
                 function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "\(name)_view"),

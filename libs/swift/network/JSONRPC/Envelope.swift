@@ -22,7 +22,7 @@ struct Envelope: Decodable {
     enum Kind {
         case call(id: JSONValue?, method: String)
         case result(id: JSONValue, isChunk: Bool)
-        case failure(id: JSONValue?)
+        case failure(id: JSONValue)
     }
 
     let kind: Kind
@@ -41,11 +41,13 @@ struct Envelope: Decodable {
             case (.bool, _, _, _), (.array, _, _, _), (.object, _, _, _): throw invalid
             case (_, let method?, [], nil), (_, let method?, [.params], nil): .call(id: id, method: method)
             case (let id?, nil, [.result], _): .result(id: id, isChunk: chunk == true)
-            case (_, nil, [.error], nil), (_, nil, [.error], false): .failure(id: id)
+            case (let id?, nil, [.error], nil), (let id?, nil, [.error], false): .failure(id: id)
             default: throw invalid
             }
         (self.version, self.fields, userInfo) = (version, fields, decoder.userInfo)
     }
+
+    var hasParams: Bool { get throws(any Error) { try fields.contains(.params) && !fields.decodeNil(forKey: .params) } }
 
     var frame: JSONRPCError.Frame {
         switch kind {
@@ -105,13 +107,9 @@ enum Message<Payload: Encodable & Sendable>: Encodable, Sendable {
 extension Wire {
     func encoded(_ value: some Encodable) throws(JSONRPCError) -> Data { try admitted(JSONRPCError.catching { try encoder.encode(value) }) }
 
-    func result(_ id: JSONValue, _ value: some Encodable & Sendable, isChunk: Bool = false) throws(Defect) -> Data {
-        try response(Message.result(id: id, value: value, isChunk: isChunk))
-    }
+    func result(_ id: JSONValue, _ value: some Encodable & Sendable, isChunk: Bool = false) throws(Defect) -> Data { try response(Message.result(id: id, value: value, isChunk: isChunk)) }
 
-    func response(_ value: some Encodable) throws(Defect) -> Data {
-        do throws(JSONRPCError) { return try encoded(value) } catch { throw Defect(error: error) }
-    }
+    func response(_ value: some Encodable) throws(Defect) -> Data { do throws(JSONRPCError) { return try encoded(value) } catch { throw Defect(error: error) } }
 }
 
 extension JSONDecoder { static var wire: JSONDecoder { JSONDecoder(dateDecodingStrategy: .iso8601) } }

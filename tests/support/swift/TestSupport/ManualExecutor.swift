@@ -7,6 +7,8 @@ public final class ManualExecutor: TaskExecutor {
 
     public init() {}
 
+    package var pending: Int? { held.withLock { $0?.count } }
+
     public func enqueue(_ job: consuming ExecutorJob) {
         let job = UnownedJob(job)
         held.withLock { jobs in jobs?.append(job) } ?? globalConcurrentExecutor.enqueue(job)

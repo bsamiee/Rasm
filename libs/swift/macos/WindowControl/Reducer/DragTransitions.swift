@@ -36,7 +36,9 @@ struct DragSession: Equatable, Sendable {
     }
 
     fileprivate func accepts(_ next: DragGrip) -> Bool {
-        grip == next || grip.creationRank == nil && next.creationRank == nil && grip.window == next.window && grip.kind == next.kind && grip.isModifierDrag == next.isModifierDrag
+        grip == next
+            || grip.beganAt == nil && next.beganAt == nil && grip.creationRank == nil && next.creationRank == nil && grip.window == next.window && grip.kind == next.kind
+                && grip.isModifierDrag == next.isModifierDrag
     }
 
     consuming func retargeted(to event: DragHoverEvent, in state: DesktopState) -> Self {

@@ -6,8 +6,8 @@ internal import Encoding
 internal import Foundation
 public import Keyboard
 internal import MemberwiseInit
-internal import Processes
 public import Pointer
+internal import Processes
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -340,8 +340,8 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let beforeValue: AttributeScalar?
     }
 
-    @CasePathable @dynamicMemberLookup enum ExecutionPlan: Sendable {
-        case proven(StepOutcome.Proof)
+    enum ExecutionPlan: Sendable {
+        case proven(StepOutcome.Proof, route: InputRoute? = .accessibility)
         case answered(ReadBack)
         case uncertain(ReadBack)
         case pressing(element: Element, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation)

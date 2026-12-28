@@ -66,8 +66,7 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
         let declared = try installation.appIntents
         let facts = Facts(
             identifier: installation.identifier, name: installation.name, version: installation.version, build: installation.build, policy: installation.activationPolicy,
-            schemes: installation.urlSchemes, extensions: installation.documentTypes?.map(\.extensions), intents: declared.map(\.identifier), title: declared.first?.title
-        )
+            schemes: installation.urlSchemes, extensions: installation.documentTypes?.map(\.extensions), intents: declared.map(\.identifier), title: declared.first?.title)
         expectNoDifference(declared.map(\.openAppWhenRun), [true, false])
         expectNoDifference(declared.compactMap(\.supportedModes), [])
         expectNoDifference(

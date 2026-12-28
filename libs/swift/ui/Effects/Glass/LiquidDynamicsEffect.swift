@@ -112,8 +112,8 @@ public enum LiquidDynamicsEffect: Sendable {
             let spread: Float = (1 - scatter.evenness) * scatter.spacing * exp2(Float(scatter.levels) - 1) * side
             let siteReach = drops.needsLight ? (radius + spread) * Float(2).squareRoot() : 0
             return body.draw(
-                LiquidFunction.droplets, record, rim: context.resolveColor(rimColor, fallback: \.border), images: drops.pictures(in: size),
-                reach: body.reach(height: deep * radius, minimum: siteReach))
+                LiquidFunction.droplets, record, rim: context.resolveColor(rimColor, fallback: \.border), images: drops.pictures(in: size), reach: body.reach(height: deep * radius, minimum: siteReach)
+            )
         }
     }
 

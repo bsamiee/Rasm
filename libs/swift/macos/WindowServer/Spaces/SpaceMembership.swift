@@ -118,8 +118,7 @@ extension ServerConnection {
     ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
         let removals = sources?.subtracting([destination])
         return try await changeSpaceMembership(
-            of: windows, including: destination, settlingWithin: timeout, clock: clock,
-            thenRemoving: { members in removals ?? Set(members.flatMap(\.observed)).subtracting([destination]) },
+            of: windows, including: destination, settlingWithin: timeout, clock: clock, thenRemoving: { members in removals ?? Set(members.flatMap(\.observed)).subtracting([destination]) },
             expecting: { member, spaces throws(WindowServerError) in
                 switch member.current {
                 case _ where spaces[destination]?.kind != .unmanaged || sources?.contains(0) == true: throw .refused
@@ -151,14 +150,14 @@ extension ServerConnection {
     @discardableResult public func remove(
         _ windows: [WindowRecord], fromSpaces spaces: Set<SpaceRecord.ID>, retaining required: SpaceRecord.ID? = nil, settlingWithin timeout: Duration, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
-        try await changeSpaceMembership(
-            of: windows, settlingWithin: timeout, clock: clock, expecting: { member, _ throws(WindowServerError) in try member.removing(spaces, retaining: required) })
+        try await changeSpaceMembership(of: windows, settlingWithin: timeout, clock: clock, expecting: { member, _ throws(WindowServerError) in try member.removing(spaces, retaining: required) })
     }
 
     private func changeSpaceMembership(
         of windows: [WindowRecord], including destination: SpaceRecord.ID? = nil, settlingWithin timeout: Duration, clock: some Clock<Duration>,
         thenRemoving sources: ([PendingSpaceMembership.Window]) -> Set<SpaceRecord.ID> = { _ in [] },
-        expecting target: (PendingSpaceMembership.Window, [SpaceRecord.ID: SpaceRecord]) throws(WindowServerError) -> Set<SpaceRecord.ID>, submit: (([CGWindowID], skylight_space_backend) -> CGError)? = nil
+        expecting target: (PendingSpaceMembership.Window, [SpaceRecord.ID: SpaceRecord]) throws(WindowServerError) -> Set<SpaceRecord.ID>,
+        submit: (([CGWindowID], skylight_space_backend) -> CGError)? = nil
     ) async throws(WindowServerError) -> [CGWindowID: [SpaceRecord.ID]] {
         try WindowServerError.checkCancellation()
         let request = UUID()
@@ -187,8 +186,7 @@ extension ServerConnection {
                 case let observed? where !observed.contains(0):
                     let member = PendingSpaceMembership.Window(record: record, process: owners[record.ownerPID], observed: observed)
                     switch prior[id] {
-                    case .submitted(_, let old, let goal)? where !old.wasReplaced(by: member) && (!old.record.sameOwner(as: record) || goal != member.current):
-                        throw .unansweredMayHaveRun
+                    case .submitted(_, let old, let goal)? where !old.wasReplaced(by: member) && (!old.record.sameOwner(as: record) || goal != member.current): throw .unansweredMayHaveRun
                     default: return member
                     }
                 default: throw .unanswered
@@ -256,16 +254,17 @@ extension ServerConnection {
         }
         let observed = try await apply(members, expecting: { member throws(WindowServerError) in try target(member, spaces) }, submit: submit)
         let removals = sources(members).intersection(spaceIDs)
-        let settled: [PendingSpaceMembership.Window]
-        switch removals {
-        case []: settled = observed
-        default:
-            do throws(WindowServerError) {
-                settled = try await apply(observed, expecting: { member throws(WindowServerError) in try member.removing(removals, retaining: destination) })
-            } catch where zip(members, observed).contains(where: { before, after in before.current != after.current }) {
-                throw error.afterSubmission
+        let settled =
+            switch removals {
+            case []: observed
+            default:
+                try await Result { () async throws(WindowServerError) in
+                    try await apply(observed, expecting: { member throws(WindowServerError) in try member.removing(removals, retaining: destination) })
+                }.mapError { error in
+                    let submitted = zip(members, observed).contains { before, after in before.current != after.current }
+                    return submitted ? error.afterSubmission : error
+                }.get()
             }
-        }
         return Dictionary(uniqueKeysWithValues: settled.map { ($0.record.id, $0.observed) })
     }
 }

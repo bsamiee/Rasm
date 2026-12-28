@@ -59,10 +59,11 @@ private struct DefinitionSources: Hashable, Sendable {
     init(of installation: Installation, running: RunningApplication?, cacheDirectory: URL?) {
         let bundle = Bundle(url: installation.url)
         self.installation = installation
-        resources = Array([
-            installation.scriptingDefinitionFile.flatMap { name in bundle?.url(forResource: name, withExtension: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil) },
-            installation.executableName.flatMap { name in bundle?.url(forResource: name, withExtension: "sdef") }
-        ].compactMap(\.self).uniqued())
+        resources = Array(
+            [
+                installation.scriptingDefinitionFile.flatMap { name in bundle?.url(forResource: name, withExtension: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil) },
+                installation.executableName.flatMap { name in bundle?.url(forResource: name, withExtension: "sdef") }
+            ].compactMap(\.self).uniqued())
         cache = cacheDirectory.flatMap { directory in
             installation.build.map { build in
                 let fingerprint = SHA256.hash(bytes: "\(installation.url.absoluteString)\n\(build)".utf8Span.span.bytes)
@@ -113,9 +114,7 @@ private struct DefinitionSources: Hashable, Sendable {
         }
     }
 
-    private static func read(
-        _ sources: ArraySlice<Source>, by deadline: ContinuousClock.Instant?, refused: ApplicationError? = nil
-    ) async throws(ApplicationError) -> ScriptingDictionary {
+    private static func read(_ sources: ArraySlice<Source>, by deadline: ContinuousClock.Instant?, refused: ApplicationError? = nil) async throws(ApplicationError) -> ScriptingDictionary {
         switch sources.first {
         case nil: throw refused ?? ApplicationError.undeclared
         case let source?:
@@ -125,8 +124,7 @@ private struct DefinitionSources: Hashable, Sendable {
             case .failure(.cancelled): throw .cancelled
             case .failure(.deadlineExpired): throw .deadlineExpired
             case .failure(let failure) where failure[case: \.osa] == AppleEventStatus(OSStatus(resNotFound)): try await read(sources.dropFirst(), by: deadline, refused: refused)
-            case .failure(.notPermitted(let status)) where status.code == OSStatus(errAEEventWouldRequireUserConsent):
-                try await read(sources.dropFirst(), by: deadline, refused: .notPermitted(status))
+            case .failure(.notPermitted(let status)) where status.code == OSStatus(errAEEventWouldRequireUserConsent): try await read(sources.dropFirst(), by: deadline, refused: .notPermitted(status))
             case .failure(let failure): try await read(sources.dropFirst(), by: deadline, refused: refused ?? failure)
             }
         }
@@ -160,18 +158,16 @@ public final class ScriptingDictionaries: Sendable {
 
     // --- [DICTIONARIES]
 
-    private func cutoff(_ deadline: ContinuousClock.Instant?) -> ContinuousClock.Instant? {
-        [deadline, discovery.replyDeadline.map { ContinuousClock.now.advanced(by: $0) }].compactMap(\.self).min()
-    }
+    private func cutoff(_ deadline: ContinuousClock.Instant?) -> ContinuousClock.Instant? { [deadline, discovery.replyDeadline.map { ContinuousClock.now.advanced(by: $0) }].compactMap(\.self).min() }
 
     @concurrent public func dictionary(of installation: Installation, by deadline: ContinuousClock.Instant? = nil) async throws(ApplicationError) -> ScriptingDictionary {
         let deadline = cutoff(deadline)
         return try await NSAppleEventDescriptor.withDeadline(deadline) { [self] () async throws(ApplicationError) in
             let running = try await installation.runningInstances
             let ambiguous = running.count > 1
-            let sources = DefinitionSources(of: installation, running: ambiguous ? nil : running.first, cacheDirectory: ambiguous && installation.scriptingDefinitionIsDynamic ? nil : discovery.cacheDirectory)
-            do throws(ApplicationError) { return try await self.dictionary(for: Request(key: .installation(sources), deadline: deadline)) { sources } }
-            catch .undeclared where ambiguous {
+            let sources = DefinitionSources(
+                of: installation, running: ambiguous ? nil : running.first, cacheDirectory: ambiguous && installation.scriptingDefinitionIsDynamic ? nil : discovery.cacheDirectory)
+            do throws(ApplicationError) { return try await dictionary(for: Request(key: .installation(sources), deadline: deadline)) { sources } } catch .undeclared where ambiguous {
                 throw .unmatched(SearchError(subject: "running process", reason: .ambiguous, query: installation.identifier, candidates: running.map(\.process.rawValue).sorted()))
             }
         }
@@ -180,23 +176,26 @@ public final class ScriptingDictionaries: Sendable {
     @concurrent public func dictionary(
         of application: RunningApplication, in installation: Installation? = nil, refreshing: Bool = false, prompting: Bool = false, by deadline: ContinuousClock.Instant? = nil
     ) async throws(ApplicationError) -> ScriptingDictionary {
-        let request = Request(key: .process(application.process), refreshing: refreshing, prompting: prompting, deadline: cutoff(deadline))
+        let limit = cutoff(deadline)
         try application.requireLive()
-        guard installation.map({ $0.runs(application.application) }) != false else { throw .absent }
-        let dictionary = try await dictionary(for: request) { [discovery] () throws(ApplicationError) in
-            let installed = switch installation {
-            case let known?: known
-            case nil: try application.installation
+        let request =
+            switch installation {
+            case let installed? where !installed.runs(application.application): throw ApplicationError.absent
+            default: Request(key: .process(application.process), refreshing: refreshing, prompting: prompting, deadline: limit)
             }
+        let dictionary = try await dictionary(for: request) { [discovery] () throws(ApplicationError) in
+            let installed =
+                switch installation {
+                case let known?: known
+                case nil: try application.installation
+                }
             return DefinitionSources(of: installed, running: application, cacheDirectory: installed.scriptingDefinitionIsDynamic ? nil : discovery.cacheDirectory)
         }
         try application.requireLive()
         return dictionary
     }
 
-    private func dictionary(
-        for request: Request, _ resolve: @escaping @Sendable () throws(ApplicationError) -> DefinitionSources
-    ) async throws(ApplicationError) -> ScriptingDictionary {
+    private func dictionary(for request: Request, _ resolve: @escaping @Sendable () throws(ApplicationError) -> DefinitionSources) async throws(ApplicationError) -> ScriptingDictionary {
         try ApplicationError.checkCancellation()
         return try await NSAppleEventDescriptor.withDeadline(request.deadline) { [self] () async throws(ApplicationError) in
             switch cached(request.key, refreshing: request.refreshing) {
@@ -220,23 +219,21 @@ public final class ScriptingDictionaries: Sendable {
     private func cached(_ key: Key, refreshing: Bool) -> ScriptingDictionary? {
         kept.withLock { held in
             switch refreshing {
-            case true: held[key] = nil
-            case false: return held[key]
+            case true: held.removeValue(forKey: key)
+            case false: ()
             }
-            return nil
+            return held[key]
         }
     }
 
     private func fallback(of installation: Installation, refreshing: Bool) async throws(ApplicationError) -> ScriptingDictionary? {
         try await blocking { [self] () throws(ApplicationError) in
-            let files = self.discovery.fallbackDefinition(installation)
-            return try self.readFallback(files[...], caching: !installation.scriptingDefinitionIsDynamic, refreshing: refreshing)
+            let files = discovery.fallbackDefinition(installation)
+            return try readFallback(files[...], caching: !installation.scriptingDefinitionIsDynamic, refreshing: refreshing)
         }
     }
 
-    private func readFallback(
-        _ files: ArraySlice<URL>, caching: Bool, refreshing: Bool, refused: ApplicationError? = nil
-    ) throws(ApplicationError) -> ScriptingDictionary? {
+    private func readFallback(_ files: ArraySlice<URL>, caching: Bool, refreshing: Bool, refused: ApplicationError? = nil) throws(ApplicationError) -> ScriptingDictionary? {
         try ApplicationError.checkCancellation()
         switch files.first {
         case nil:
@@ -297,10 +294,13 @@ extension RunningApplication {
         private let standard: ScriptingDictionary?
 
         package init(_ documents: [URL], with parameters: [String: AppleEventValue]) throws(ApplicationError) {
-            guard parameters.isEmpty || !documents.isEmpty && documents.allSatisfy(\.isFileURL)
-                && !parameters.keys.contains(where: { $0 == "direct" || AEKeyword(codeString: $0) == AEKeyword(keyDirectObject) })
-            else { throw .unsupportedOpenParameters }
-            standard = parameters.isEmpty ? try ScriptingDictionary.undeclared.get() : nil
+            standard =
+                switch parameters.isEmpty {
+                case true: try ScriptingDictionary.undeclared.get()
+                case false
+                where !documents.isEmpty && documents.allSatisfy(\.isFileURL) && !parameters.keys.contains(where: { $0 == "direct" || AEKeyword(codeString: $0) == AEKeyword(keyDirectObject) }): nil
+                case false: throw .unsupportedOpenParameters
+                }
             let open = ScriptingDictionary.Command.Query.event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenDocuments))
             let openURL = ScriptingDictionary.Command.Query.event(class: AEEventClass(kAEInternetSuite), id: AEEventID(kAEISGetURL))
             requests =
@@ -317,20 +317,23 @@ extension RunningApplication {
             to application: RunningApplication, by deadline: ContinuousClock.Instant?, dictionaries: ScriptingDictionaries, delivered: @escaping @Sendable ([URL]) async -> Void = { _ in }
         ) async throws(ApplicationError) -> AppleEventValue {
             let replies = try await ApplicationError.catching {
-                try await Array(requests.async.map { request -> AppleEventValue in
-                    let keys = Set(request.arguments.keys)
-                    let (dictionary, command): (ScriptingDictionary, ScriptingDictionary.Command) =
-                        switch standard {
-                        case let dictionary?: (dictionary, try dictionary.command(request.query, taking: keys))
-                        case nil: try await dictionaries.command(request.query, taking: keys, of: application, by: deadline)
-                        }
-                    let reply = try await dictionary.send(command, request.arguments, to: application, by: deadline)
-                    await delivered(request.documents)
-                    return reply
-                })
+                try await Array(
+                    requests.async.map { request -> AppleEventValue in
+                        let keys = Set(request.arguments.keys)
+                        let (dictionary, command): (ScriptingDictionary, ScriptingDictionary.Command) =
+                            switch standard {
+                            case let dictionary?: (dictionary, try dictionary.command(request.query, taking: keys))
+                            case nil: try await dictionaries.command(request.query, taking: keys, of: application, by: deadline)
+                            }
+                        let reply = try await dictionary.send(command, request.arguments, to: application, by: deadline)
+                        await delivered(request.documents)
+                        return reply
+                    })
             }
-            guard replies.count == requests.count else { throw .cancelled }
-            return replies.count == 1 ? replies[0] : .list(replies)
+            return switch replies.count {
+            case requests.count: replies.count == 1 ? replies[0] : .list(replies)
+            default: throw .cancelled
+            }
         }
     }
 

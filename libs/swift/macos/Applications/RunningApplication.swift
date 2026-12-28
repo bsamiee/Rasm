@@ -37,21 +37,29 @@ extension RunningApplication {
             case let pid where pid > 0 && !application.isTerminated: try ApplicationError.catching(ProcessInstance(of: pid)) { code in code == .noSuchProcess ? .notRunning : .system(code) }
             default: throw .notRunning
             }
-        try self.init(process)
-        guard self.application.isEqual(application) else { throw .notRunning }
+        self =
+            switch try Self(process) {
+            case let instance where instance.application.isEqual(application): instance
+            default: throw .notRunning
+            }
     }
 
     public init(_ process: ProcessInstance) throws(ApplicationError) {
-        guard let application = NSRunningApplication(processIdentifier: process.pid) else { throw .notRunning }
-        self.application = application
+        application =
+            switch NSRunningApplication(processIdentifier: process.pid) {
+            case let running?: running
+            case nil: throw .notRunning
+            }
         self.process = process
         try requireLive()
     }
 
     package func requireLive() throws(ApplicationError) {
-        guard !application.isTerminated, application.processIdentifier == process.pid,
-            try ApplicationError.catching(process.presence(), as: ApplicationError.system) == .living
-        else { throw .notRunning }
+        let matches = !application.isTerminated && application.processIdentifier == process.pid
+        switch matches ? try ApplicationError.catching(process.presence(), as: ApplicationError.system) : .gone {
+        case .living: ()
+        default: throw .notRunning
+        }
     }
 
     @MainActor public static var frontmost: Self? { get throws(ApplicationError) { try NSWorkspace.shared.frontmostApplication.flatMap(live) } }
@@ -113,14 +121,18 @@ extension RunningApplication {
     private func quit(by deadline: ContinuousClock.Instant) async throws(ApplicationError) {
         try ApplicationError.checkCancellation()
         do throws(ApplicationError) { try requireLive() } catch .notRunning { return }
-        guard ContinuousClock.now < deadline else { throw .deadlineExpired }
-        guard application.terminate() else {
-            guard application.isTerminated || process.hasExited else { throw .refused }
-            return
+        let terminated: Bool
+        switch ContinuousClock.now {
+        case deadline...: throw .deadlineExpired
+        case _ where application.terminate():
+            terminated = await Task.withDeadline(in: ContinuousClock.now.duration(to: deadline), clock: ContinuousClock()) { await wait(for: \.isTerminated, equals: true) } == true
+            try ApplicationError.checkCancellation()
+        default: terminated = application.isTerminated
         }
-        let terminated = await Task.withDeadline(in: ContinuousClock.now.duration(to: deadline), clock: ContinuousClock()) { await wait(for: \.isTerminated, equals: true) }
-        try ApplicationError.checkCancellation()
-        guard terminated == true || process.hasExited else { throw .refused }
+        switch terminated || process.hasExited {
+        case true: ()
+        case false: throw .refused
+        }
     }
 
     public static func relaunching<Value>(
@@ -132,7 +144,10 @@ extension RunningApplication {
             (instance: instance, installation: try instance.installation, activates: instance.isActive, hides: instance.isHidden)
         }
         try ApplicationError.checkCancellation()
-        guard !running.isEmpty else { return (await work(), [], nil) }
+        switch running.first {
+        case nil: return (await work(), [], nil)
+        case .some: ()
+        }
         let foreground = { @MainActor in
             let active = NSWorkspace.shared.frontmostApplication
             return active?.activationPolicy == .regular ? active : NSWorkspace.shared.menuBarOwningApplication
@@ -148,10 +163,11 @@ extension RunningApplication {
             return (value: await work(), before: before)
         }
         let previous = await foreground()
-        let unchanged = switch outcome {
-        case .success(let completed): completed.before == previous
-        case .failure: false
-        }
+        let unchanged =
+            switch outcome {
+            case .success(let completed): completed.before == previous
+            case .failure: false
+            }
         let restoreBy = ContinuousClock.now.advanced(by: limit)
         let installations = running.lazy.map { entry -> (URL, Int) in (entry.installation.url, 1) }
         let counts = Dictionary(installations, uniquingKeysWith: +)
@@ -160,13 +176,17 @@ extension RunningApplication {
                 running.filter { entry in entry.instance.isTerminated || entry.instance.process.hasExited }.async.map { entry in
                     await Result { () async throws(ApplicationError) -> (instance: Self, activated: Bool)? in
                         let existing = try await entry.installation.runningInstances
-                        guard existing.count < counts[entry.installation.url, default: 0] else { return nil }
-                        let activate = entry.activates && unchanged ? await foreground() == previous : false
-                        let instance = try await entry.installation.open(documents: [], existing: existing, by: restoreBy, stateRestoration: .restore) { configuration in
-                            (configuration.activates, configuration.hides) = (activate, entry.hides)
-                            configuration.createsNewApplicationInstance = counts[entry.installation.url, default: 0] > 1
+                        let desired = counts[entry.installation.url, default: 0]
+                        switch existing.count {
+                        case desired...: return nil
+                        default:
+                            let activate = entry.activates && unchanged ? await foreground() == previous : false
+                            let instance = try await entry.installation.open(documents: [], existing: existing, by: restoreBy, stateRestoration: .restore) { configuration in
+                                (configuration.activates, configuration.hides) = (activate, entry.hides)
+                                configuration.createsNewApplicationInstance = desired > 1
+                            }
+                            return (instance, activate)
                         }
-                        return (instance, activate)
                     }
                 })
         }
@@ -186,20 +206,22 @@ extension RunningApplication {
                         await reopened.async.forEach { application in _ = await application.wait(for: \.isFinishedLaunching, equals: true) }
                     }
                     return await MainActor.run { () -> ApplicationError? in
-                        guard let current = NSWorkspace.shared.frontmostApplication, !wanted.isEqual(current), !wanted.isTerminated,
-                            reopened.contains(where: { $0.application.isEqual(current) && $0.isAlive })
-                        else { return nil }
-                        return wanted.activate() ? nil : .refused
+                        switch NSWorkspace.shared.frontmostApplication {
+                        case let current? where !wanted.isEqual(current) && !wanted.isTerminated && reopened.contains(where: { $0.application.isEqual(current) && $0.isAlive }):
+                            wanted.activate() ? nil : .refused
+                        default: nil
+                        }
                     }
                 }
             default: nil
             }
-        let failures = replacements.map { result -> ApplicationError? in
-            switch result {
-            case .success: nil
-            case .failure(let failure): failure
-            }
-        } + [frontFailure]
+        let failures =
+            replacements.map { result -> ApplicationError? in
+                switch result {
+                case .success: nil
+                case .failure(let failure): failure
+                }
+            } + [frontFailure]
         return (try outcome.mapError { $0.adding(failures) }.get().value, reopened, ApplicationError(failures))
     }
 }

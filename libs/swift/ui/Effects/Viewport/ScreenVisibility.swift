@@ -22,10 +22,7 @@ extension shader_occlusion: CameraRecord {
         try target.requireExtent(of: [intermediate] + illumination.compactMap(\.self))
         let record = try seen(from: camera, in: target)
         let filtered: [(any MTLTexture)?] = [target, intermediate] + surface.textures
-        return [
-            try record.pass(into: intermediate, reading: surface.textures, tables: illumination),
-            EffectLibrary.pass("viewport_occlusion_filter", textures: filtered, buffers: [.value(filter)])
-        ]
+        return [try record.pass(into: intermediate, reading: surface.textures, tables: illumination), EffectLibrary.pass("viewport_occlusion_filter", textures: filtered, buffers: [.value(filter)])]
     }
 }
 

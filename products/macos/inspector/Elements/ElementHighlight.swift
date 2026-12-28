@@ -76,42 +76,49 @@ nonisolated enum WindowOwner: Equatable, Sendable {
         }
     }
 
-    func draw(
-        _ token: UUID, for element: Element, owner knownOwner: WindowOwner?, host: ProcessInstance?, applications: [RunningApplication], timeout: Duration
-    ) async -> ElementSnapshot<Element>? {
-        do { try await Task.sleep(for: .milliseconds(90)) } catch { return nil }
-        guard id == token, !Task.isCancelled else { return nil }
-        pending = false
-        let deadline = ContinuousClock.now + timeout
-        let owner =
-            switch knownOwner {
-            case let current?: current
-            case nil: await WindowOwner.read(for: element, timeout: timeout)
+    func draw(_ token: UUID, for element: Element, owner knownOwner: WindowOwner?, host: ProcessInstance?, applications: [RunningApplication], timeout: Duration) async -> ElementSnapshot<Element>? {
+        func requireCurrent() throws(CancellationError) {
+            switch id {
+            case token? where !Task.isCancelled: ()
+            default: throw CancellationError()
             }
-        let processes = Set([host, element.process, owner.element?.process].compactMap(\.self))
-        guard id == token, !Task.isCancelled else { return nil }
-        guard !processes.contains(where: { process in
-            (applications.first { $0.process == process } ?? (try? RunningApplication(process)))?.isHidden == true
-        }) else {
-            show(nil)
-            return nil
         }
-        let request = ElementSnapshotRequest(attributes: [.position, .size], details: .window, excludingProtectedContent: true)
-        let snapshot = try? await element.snapshot(request, priority: .high, timeout: HierarchyCapture.remaining(until: deadline))
-        switch (id, snapshot) {
-        case (token?, let sample?) where !Task.isCancelled && sample.canDisclose:
-            let window: CGWindowID? =
-                switch (sample.window, owner.element) {
-                case (nil, let window?) where window != element:
-                    try? await window.snapshot(.init(attributes: [], details: .window, excludingProtectedContent: true), priority: .high, timeout: HierarchyCapture.remaining(until: deadline)).window
-                default: sample.window
+        do {
+            try await Task.sleep(for: .milliseconds(90))
+            try requireCurrent()
+            pending = false
+            let deadline = ContinuousClock.now + timeout
+            let owner =
+                switch knownOwner {
+                case let current?: current
+                case nil: await WindowOwner.read(for: element, timeout: timeout)
                 }
-            guard id == token, !Task.isCancelled else { return nil }
-            show(sample.frame, window: window, outsideWindow: owner == .independent)
-        case (token?, nil): show(nil)
-        default: break
-        }
-        return snapshot
+            try requireCurrent()
+            let processes = Set([host, element.process, owner.element?.process].compactMap(\.self))
+            let hidden = processes.contains { process in (applications.first { $0.process == process } ?? (try? RunningApplication(process)))?.isHidden == true }
+            let request = ElementSnapshotRequest(attributes: [.position, .size], details: .window, excludingProtectedContent: true)
+            let snapshot: ElementSnapshot<Element>? =
+                switch hidden {
+                case true: nil
+                case false: try? await element.snapshot(request, priority: .high, timeout: HierarchyCapture.remaining(until: deadline))
+                }
+            try requireCurrent()
+            switch snapshot {
+            case let sample? where sample.canDisclose:
+                let window: CGWindowID? =
+                    switch (sample.window, owner.element) {
+                    case (nil, let window?) where window != element:
+                        try? await window.snapshot(.init(attributes: [], details: .window, excludingProtectedContent: true), priority: .high, timeout: HierarchyCapture.remaining(until: deadline))
+                            .window
+                    default: sample.window
+                    }
+                try requireCurrent()
+                show(sample.frame, window: window, outsideWindow: owner == .independent)
+            case nil: show(nil)
+            default: break
+            }
+            return snapshot
+        } catch { return nil }
     }
 
     private func show(_ quartzBounds: CGRect?, window: CGWindowID? = nil, outsideWindow: Bool = false) {

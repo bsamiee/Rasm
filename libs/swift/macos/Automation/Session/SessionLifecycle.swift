@@ -55,7 +55,7 @@ extension ApplicationSession {
                     case (.exited(let termination), _): !termination.reportPending
                     case (.failed, .forcing): false
                     case (.failed, _): true
-                    case (.running, .asking), (.running, .saving), (.running, .discarding): watch.prompted
+                    case (.running(let activity), .asking), (.running(let activity), .saving), (.running(let activity), .discarding): watch.prompted || activity.prompting
                     case (.running, .forcing), (nil, _): false
                     }
                 }
@@ -90,7 +90,12 @@ extension ApplicationSession {
             let clock = SuspendingClock()
             let process = instance.process
             let exit = Deferred<ProcessExit, Errno>()
-            group.addImmediateTask { exit.resolve(with: await Result(catching: process.waitForExit)) }
+            group.addImmediateTask {
+                switch await Result(catching: process.waitForExit) {
+                case .failure(let error) where !Task.isCancelled && !process.hasExited: self.send(.failure(.system(error)))
+                case let ended: _ = exit.resolve(with: ended)
+                }
+            }
             let lifetime = InstanceState.lifetime(
                 exits: [exit].async.compactMap { await $0.outcome() }, terminated: [instance].async.map { await $0.wait(for: \.isTerminated, equals: true) },
                 reportLookup: { CrashReport.reports(since: process.startDate, limit: 1) { $0.kind == .crash && $0.isWritten(by: process) }.reports.first }, clock: clock,
@@ -162,9 +167,10 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
         let limit = limit ?? policy.foregroundHoldLimit
         let expiryForSettlement = clock.now.advanced(by: limit)
+        let expiry = ContinuousClock.now.advanced(by: limit)
         let remaining = { @Sendable () throws(AutomationError) -> Duration in
             try AutomationError.checkCancellation()
-            let left = clock.now.duration(to: expiryForSettlement)
+            let left = min(clock.now.duration(to: expiryForSettlement), ContinuousClock.now.duration(to: expiry))
             return switch left {
             case ...Duration.zero: throw .pastReplyDeadline(limit)
             default: left
@@ -172,29 +178,27 @@ extension ApplicationSession {
         }
         try requireOpen()
         _ = try remaining()
-        switch mode != .forcing && open.values.contains(where: \.prompting) {
-        case true: return (state, nil)
-        case false: ()
+        switch mode {
+        case .forcing: ()
+        case _ where isPrompting: return (state, nil)
+        default: ()
         }
         let options = mode.saveOptions
-        let scripted = try AutomationError.catching {
-            switch (options, instance.bundleURL) {
-            case (.some, let url?): try Installation(at: url).isScriptable
-            default: false
+        let commands: [ScriptingDictionary.Command] = try await AutomationError.catching {
+            let installed = try (options == nil ? nil : instance.bundleURL).map { try Installation(at: $0) }
+            switch installed {
+            case let app? where try app.isScriptable:
+                do throws(ApplicationError) { return try await dictionaries.dictionary(of: instance, in: app, by: expiry).commands } catch
+                    where mode == .asking && (error.is(\.notPermitted) || error.is(\.undeclared))
+                { return [] }
+            default: return []
             }
         }
-        let commands: [ScriptingDictionary.Command] =
-            switch scripted {
-            case true:
-                try await AutomationError.catching {
-                    let deadline = ContinuousClock.now.advanced(by: try remaining())
-                    do throws(ApplicationError) { return try await dictionaries.dictionary(of: instance, by: deadline).commands }
-                    catch where mode == .asking && (error.is(\.notPermitted) || error.is(\.undeclared)) { return [] }
-                }
-            case false: []
-            }
         let accepts = { (eventClass: AEEventClass, eventID: AEEventID) in
-            commands.contains { command in command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
+            let supplied: Set<AEKeyword> = eventID == AEEventID(kAEClose) ? [AEKeyword(keyAESaveOptions), AEKeyword(keyDirectObject)] : [AEKeyword(keyAESaveOptions)]
+            return commands.contains { command in
+                command.eventClass == eventClass && command.eventID == eventID && supplied.isSubset(of: command.parameters.map(\.code))
+                    && command.parameters.allSatisfy { $0.isOptional || supplied.contains($0.code) }
             }
         }
         let (quitting, closing): (OSType?, OSType?) =
@@ -205,22 +209,21 @@ extension ApplicationSession {
             default: (nil, nil)
             }
         let pid = instance.process.pid
-        let excluding: @Sendable (NSRunningApplication) -> Bool = { [instance] application in instance.isAlive && instance.application.isEqual(application) }
+        let excluding: @Sendable (NSRunningApplication) -> Bool = { [instance] application in instance.application.isEqual(application) && instance.isAlive }
         let hold = try await foregroundGrant.holding(excluding: excluding) { () async throws(AutomationError) -> InstanceState in
             try requireOpen()
-            let left = try remaining()
-            let expiry = ContinuousClock.now.advanced(by: left)
+            _ = try remaining()
             let stream = messages()
             let delivery = Deferred<Void, AutomationError>()
             quitSent = true
             demanded.yield(())
             defer { quitSent = false }
-            return switch (mode, open.values.first(where: \.prompting)) {
-            case (.asking, _?), (.saving, _?), (.discarding, _?): state
-            case (.forcing, _), (_, nil):
+            return switch mode != .forcing && isPrompting {
+            case true: state
+            case false:
                 try await Task.race(
                     { () async throws(AutomationError) -> InstanceState in
-                        let wait = clock.now.duration(to: expiryForSettlement)
+                        let wait = min(clock.now.duration(to: expiryForSettlement), ContinuousClock.now.duration(to: expiry))
                         switch try await mode.settled(in: stream, within: wait, clock: clock) {
                         case let state?: return state
                         case nil:
@@ -231,9 +234,7 @@ extension ApplicationSession {
                     against: { [instance] () async -> Result<InstanceState, AutomationError>? in
                         let deliver = { (eventClass: AEEventClass, eventID: AEEventID, parameters: sending [(AEKeyword, NSAppleEventDescriptor)]) async -> Result<Void, ApplicationError> in
                             let event = NSAppleEventDescriptor.event(class: eventClass, id: eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters)
-                            do throws(ApplicationError) {
-                                return .success(try await NSAppleEventDescriptor.send(event, to: instance, by: expiry, reading: { _ in }))
-                            } catch { return .failure(error) }
+                            do throws(ApplicationError) { return .success(try await NSAppleEventDescriptor.send(event, to: instance, by: expiry, reading: { _ in })) } catch { return .failure(error) }
                         }
                         let kill = { (signal: Int32) -> AutomationError? in
                             switch Result(catching: { () throws(AutomationError) in
@@ -246,7 +247,7 @@ extension ApplicationSession {
                             }
                         }
                         let closed: Result<Void, ApplicationError> =
-                            switch (closing, AppleEventValue.Ordinal.every.specifier(DescType(cDocument))) {
+                            switch (closing, closing.flatMap { _ in AppleEventValue.Ordinal.every.specifier(DescType(cDocument)) }) {
                             case (let saving?, let every?):
                                 await deliver(
                                     AEEventClass(kAECoreSuite), AEEventID(kAEClose), [(AEKeyword(keyDirectObject), every), (AEKeyword(keyAESaveOptions), NSAppleEventDescriptor(enumCode: saving))])
@@ -267,8 +268,7 @@ extension ApplicationSession {
                             case nil: kill(SIGKILL)
                             case .success: nil
                             case .failure where instance.process.hasExited: nil
-                            case .failure(let error)
-                            where mode == .asking && (error.is(\.notPermitted) || error[case: \.undelivered] == AppleEventStatus(OSStatus(procNotFound))):
+                            case .failure(let error) where mode == .asking && (error.is(\.notPermitted) || error[case: \.undelivered] == AppleEventStatus(OSStatus(procNotFound))):
                                 switch Result(catching: remaining) {
                                 case .success where instance.isAlive && instance.application.terminate(): nil
                                 case .success where instance.process.hasExited: nil
@@ -282,15 +282,19 @@ extension ApplicationSession {
                     })
             }
         }
-        return (try hold.value.get(), hold.released)
+        return (try hold.value.mapError { $0.adding([hold.released]) }.get(), hold.released)
     }
 
     func requireOpen(at revision: Int? = nil, since asked: ContinuousClock.Instant? = nil) throws(AutomationError) {
-        switch (closed || instance.process.hasExited, Task.isCancelled) {
-        case (_, true): throw .cancelled
-        case (true, false): throw .system(.noSuchProcess)
-        case (false, false) where revision.map({ $0 != sequence }) == true || asked.map(hasCurrentElements(since:)) == false: throw .unanswered
-        case (false, false): ()
+        try AutomationError.checkCancellation()
+        switch closed {
+        case true: throw .system(.noSuchProcess)
+        case false: ()
+        }
+        try AutomationError.catching { try instance.requireLive() }
+        switch revision.map({ $0 != sequence }) == true || asked.map(hasCurrentElements(since:)) == false {
+        case true: throw .unanswered
+        case false: ()
         }
     }
 
@@ -522,7 +526,9 @@ extension ApplicationSession {
         let stalled = reconciliation.accessibilityStalled(after: policy.messagingTimeout)
         reconciliation.recordAccessibilityReply(answered, asked: asked, checked: .now)
         let changed = stalled != reconciliation.accessibilityStalled(after: policy.messagingTimeout)
-        switch changed || (answered && reportedInputStall) {
+        let becameReady = answered && !readyForInteraction
+        readyForInteraction = readyForInteraction || answered
+        switch changed || becameReady || (answered && reportedInputStall) {
         case true: updates.continuation.yield()
         case false: ()
         }
@@ -634,10 +640,11 @@ extension ApplicationSession {
             case (false, true): .accessibility
             case (false, false): nil
             }
+        readyForInteraction = readyForInteraction || instance.isFinishedLaunching || reconciliation.rows.contains(where: \.presented) || open.values.contains(where: \.prompting)
         let status: InstanceState.Activity.Status =
             switch source {
             case let source?: .init(stall: source, thread: thread)
-            case nil: .init(ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting))
+            case nil: .init(ready: readyForInteraction)
             }
         let usage = source.map { _ in
             (state.running?.usage?[case: \.success]?.start.map(Result.success) ?? Result { () throws(Errno) in try ResourceUsage(of: instance.process) }).flatMap { start in

@@ -321,9 +321,7 @@ extension AXUIElement {
 
     // --- [CAPABILITIES]
 
-    private func copyNames<Name: RawRepresentable<String>>(
-        until deadline: ContinuousClock.Instant?, by copy: (inout CFArray?) -> AXError
-    ) throws(AccessibilityError) -> [Name] {
+    private func copyNames<Name: RawRepresentable<String>>(until deadline: ContinuousClock.Instant?, by copy: (inout CFArray?) -> AXError) throws(AccessibilityError) -> [Name] {
         let (answer, list) = try readOutcome(nil, until: deadline, by: copy)
         try answer.check(process: process)
         let names = try (list.required(or: .missing) as? [String]).required()
@@ -361,7 +359,9 @@ extension AXUIElement {
 
     // --- [PARAMETERIZED_ATTRIBUTES]
 
-    package func answer(to attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef, call: AccessibilityCall = .read) throws(AccessibilityError) -> (answer: AXError, value: CFTypeRef?) {
+    package func answer(
+        to attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef, call: AccessibilityCall = .read
+    ) throws(AccessibilityError) -> (answer: AXError, value: CFTypeRef?) {
         try readOutcome(nil, call: call) { value in unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value) }
     }
 

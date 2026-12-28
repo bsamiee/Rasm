@@ -676,8 +676,7 @@ extension CoordinateWarp {
                 let white = EffectLimit(least: 1).record(at: context.time)
                 let shape = applies ? varying.coverage : Coverage.whole.record(at: context.time)
                 let fraction = shader_varying(coverage: shape, value: 1, least: varying.least)
-                let prepared = EffectLibrary.pass(
-                    "warp_strength", textures: [field, source, modulation, mask?.texture], buffers: [.value(frame), .value(fraction), .value(mask?.record ?? white)])
+                let prepared = EffectLibrary.pass("warp_strength", textures: [field, source, modulation, mask?.texture], buffers: [.value(frame), .value(fraction), .value(mask?.record ?? white)])
                 try EffectLibrary.encode([prepared], into: &graph)
             case nil: ()
             }

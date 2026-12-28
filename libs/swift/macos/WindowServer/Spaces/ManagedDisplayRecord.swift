@@ -37,8 +37,7 @@ public enum SpaceLayout: Equatable, Sendable {
 
     func spaceID(for target: NativeSpaceTarget) -> SpaceRecord.ID? {
         switch target {
-        case .space(let ordinal) where ordinal > 0:
-            spaces.prefix { $0.id != 0 && $0.isManaged }.lazy.filter { $0.kind == .desktop }.dropFirst(ordinal - 1).first?.id
+        case .space(let ordinal) where ordinal > 0: spaces.prefix { $0.id != 0 && $0.isManaged }.lazy.filter { $0.kind == .desktop }.dropFirst(ordinal - 1).first?.id
         case .spaceID(let id) where id != 0 && spaces[id: id]?.isManaged == true: id
         case .previous: adjacentSpace(offsetBy: -1)
         case .next: adjacentSpace(offsetBy: 1)
@@ -143,8 +142,7 @@ extension ServerConnection {
             case (.separate, nil, .space), (.separate, nil, .previous), (.separate, nil, .next): try unique(displays)
             }
         return switch (display.activation, display.spaceID(for: target)) {
-        case (.current(let current), let spaceID?) where display.spaceID(for: .spaceID(current)) != nil:
-            NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
+        case (.current(let current), let spaceID?) where display.spaceID(for: .spaceID(current)) != nil: NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
         case (.current, _), (.transitioning, _): throw .refused
         case (.unavailable, _): throw .unanswered
         }
@@ -229,8 +227,7 @@ extension ServerTransport {
         let activation: ManagedDisplayRecord.Activation =
             switch SLSManagedDisplayIsAnimating?(connection, identity) {
             case true?: .transitioning
-            case false?, nil:
-                ((SLSManagedDisplayGetCurrentSpace?(connection, identity)).flatMap(SpaceRecord.identifier) ?? current).flatMap { spaces[id: $0] }.map { .current($0.id) } ?? .unavailable
+            case false?, nil: ((SLSManagedDisplayGetCurrentSpace?(connection, identity)).flatMap(SpaceRecord.identifier) ?? current).flatMap { spaces[id: $0] }.map { .current($0.id) } ?? .unavailable
             }
         return ManagedDisplayRecord(displayUUID: uuid, spaces: spaces, activation: activation)
     }

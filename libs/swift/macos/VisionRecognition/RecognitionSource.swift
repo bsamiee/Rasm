@@ -25,8 +25,7 @@ extension RecognitionSource {
             let (handler, size, applied): (ImageRequestHandler, CGSize, CGImagePropertyOrientation) =
                 switch self {
                 case .image(let image): Self.input(image, orientation: orientation)
-                case .pixels(let pixels):
-                    (pixels.withUnsafeBuffer { ImageRequestHandler($0, orientation: orientation) }, CGSize(width: pixels.size.width, height: pixels.size.height), orientation)
+                case .pixels(let pixels): (pixels.withUnsafeBuffer { ImageRequestHandler($0, orientation: orientation) }, CGSize(width: pixels.size.width, height: pixels.size.height), orientation)
                 case .data(let data): try Self.primaryImage(in: CGImageSourceCreateWithData(data as CFData, nil), orientation: stated)
                 case .file(let file): try Self.primaryImage(in: CGImageSourceCreateWithURL(file as CFURL, nil), orientation: stated)
                 }
@@ -44,9 +43,9 @@ extension RecognitionSource {
         let primary = source.flatMap { source in
             let index = CGImageSourceGetPrimaryImageIndex(source)
             return CGImageSourceCreateImageAtIndex(source, index, nil).map { image in
-                let applied = orientation
-                    ?? ((CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init(rawValue:))
-                    ?? .up
+                let applied =
+                    orientation ?? ((CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? UInt32).flatMap(
+                        CGImagePropertyOrientation.init(rawValue:)) ?? .up
                 return input(image, orientation: applied)
             }
         }

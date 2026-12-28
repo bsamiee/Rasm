@@ -191,10 +191,11 @@ internal import simd
             in: context.size(of: destination), pixels: SIMD2(Float(source.width), Float(source.height)), context: context, colors: colors.count, starMasks: starMasks, clusterMasks: clusterMasks)
         let elementFields = try Self.coverages(
             drawn.stars, inputs: starInputs, at: \.stars.population.elements, source: source, context: context, session: session.instance(ObjectIdentifier(Self.self)), graph: &graph)
-        let clusterFields = try drawn.clusters.map { record throws(RenderingError) in
-            try Self.coverages(
-                record, inputs: clusterInputs, at: \.stars.population.clusters, source: source, context: context, session: session.instance(ObjectIdentifier(Clustering.self)), graph: &graph)
-        } ?? []
+        let clusterFields =
+            try drawn.clusters.map { record throws(RenderingError) in
+                try Self.coverages(
+                    record, inputs: clusterInputs, at: \.stars.population.clusters, source: source, context: context, session: session.instance(ObjectIdentifier(Clustering.self)), graph: &graph)
+            } ?? []
         let table = try GeneratedLayer.table(colors, in: context, for: source.pixelFormat, on: graph.commandQueue.device)
         try GeneratedLayer.encode(Self.self, over: source, into: destination, context: context, session: session, graph: &graph, composite: .init(alpha: .sourceAtop)) { layer throws(RenderingError) in
             try drawn.sky.passes(coloring: table, attaching: elementFields + clusterFields, into: layer)

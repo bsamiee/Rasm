@@ -239,9 +239,9 @@ extension WindowRecord {
 
     public func matches(_ record: WindowRecord, processName: String? = nil) -> Bool {
         allowedLevels.contains(record.level) && !excludedPIDs.contains(record.ownerPID) && processName.map(excludedProcessNames.contains) != true && record.alpha >= minimumAlpha
-            && record.bounds.width >= minSize.width && record.bounds.height >= minSize.height
-            && (record.hasPrivateMetadata || excludedTags.isEmpty && anyOfTags.isEmpty) && record.tags.isDisjoint(with: excludedTags)
-            && (anyOfTags.isEmpty || !record.tags.isDisjoint(with: anyOfTags)) && (!excludeChildren || (record.hasParentInformation && record.parentID == nil))
+            && record.bounds.width >= minSize.width && record.bounds.height >= minSize.height && (record.hasPrivateMetadata || excludedTags.isEmpty && anyOfTags.isEmpty)
+            && record.tags.isDisjoint(with: excludedTags) && (anyOfTags.isEmpty || !record.tags.isDisjoint(with: anyOfTags))
+            && (!excludeChildren || (record.hasParentInformation && record.parentID == nil))
     }
 }
 
@@ -258,9 +258,7 @@ extension OptionSet where Element == Self {
     }
 }
 
-extension Sequence where Element == WindowRecord {
-    var ownerProcesses: [pid_t: ProcessInstance] { Set(map(\.ownerPID)).keyed(by: \.self).compactMapValues { try? ProcessInstance(of: $0) } }
-}
+extension Sequence where Element == WindowRecord { var ownerProcesses: [pid_t: ProcessInstance] { Set(map(\.ownerPID)).keyed(by: \.self).compactMapValues { try? ProcessInstance(of: $0) } } }
 
 extension ServerConnection {
     public static var stackedWindowIDs: [CGWindowID] { ServerTransport.windowIDs(.onscreen) ?? [] }

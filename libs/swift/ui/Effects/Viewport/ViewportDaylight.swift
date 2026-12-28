@@ -114,18 +114,18 @@ extension shader_daylight_ramp: ViewportRecord { public static let function = "v
         return try await ring.submit(units: rays, within: budget, label: label) { graph, range throws(RenderingError) in
             let source: (any MTLTexture)?
             switch (range.lowerBound, range.count) {
-            case (0, ...Self.raysPerPass) where previous.map({ StorageIdentity.overlaps($0, target) }) != true:
-                return try graph.encode(pass(range, previous, target), label: label)
+            case (0, ...Self.raysPerPass) where previous.map({ StorageIdentity.overlaps($0, target) }) != true: return try graph.encode(pass(range, previous, target), label: label)
             case (0, _): source = previous
             default: source = target
             }
             let partial = try graph.effectTexture(like: target, label: label)
             let middle = range.upperBound - range.count / 2
             let first = try pass(range.lowerBound..<middle, source, partial)
-            let remaining = switch middle {
-            case range.upperBound: try ImagePresentation.copy(partial, into: target)
-            default: [try pass(middle..<range.upperBound, partial, target)]
-            }
+            let remaining =
+                switch middle {
+                case range.upperBound: try ImagePresentation.copy(partial, into: target)
+                default: [try pass(middle..<range.upperBound, partial, target)]
+                }
             try graph.encode([first] + remaining, label: label)
         }
     }

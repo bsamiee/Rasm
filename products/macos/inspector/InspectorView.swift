@@ -52,28 +52,31 @@ private struct InspectorView: View {
                 Button("Pick Pointer", systemImage: "cursorarrow.rays") {
                     treeQuery = ""
                     inspection.pick()
-                }.disabled(!inspection.allowed || inspection.busy).help(inspection.pointerScope.map { _ in "Pick within the chosen app after three seconds" } ?? "Pick under the pointer after three seconds")
+                }.disabled(!inspection.allowed || inspection.busy).help(
+                    inspection.pointerScope.map { _ in "Pick within the chosen app after three seconds" } ?? "Pick under the pointer after three seconds")
                 Toggle(isOn: $inspection.highlights) { Label("Highlight", systemImage: "rectangle.dashed") }.toggleStyle(.button).disabled(inspection.selected == nil).help(
                     "Show the selected element. Hover over a row for a preview while Follow Focus is off.")
-                Button("Copy Branch Metadata XML", systemImage: "doc.on.doc") { [token = inspection.selection] in inspection.copy(.branch, for: token) }
-                    .disabled(!inspection.canRead || inspection.busy).help("Read two levels of descendants and copy structural XML without labels or values to this Mac")
+                Button("Copy Branch Metadata XML", systemImage: "doc.on.doc") { [token = inspection.selection] in inspection.copy(.branch, for: token) }.disabled(
+                    !inspection.canRead || inspection.busy
+                ).help("Read two levels of descendants and copy structural XML without labels or values to this Mac")
                 Button("Details", systemImage: "sidebar.right") { showsDetails.toggle() }.help("Show or hide element details")
             }
-        }.task { await inspection.run() }.task(id: inspection.access) { [token = inspection.access] in await inspection.followAccess(token) }
-            .task(id: inspection.tracking) { [token = inspection.tracking] in await inspection.followFocus(token) }
-            .task(id: inspection.selection) { [token = inspection.selection] in await inspection.followSelection(token) }.task(id: inspection.exitTarget) {
-            [target = inspection.exitTarget] in await inspection.followExit(target)
+        }.task { await inspection.run() }.task(id: inspection.access) { [token = inspection.access] in await inspection.followAccess(token) }.task(id: inspection.tracking) {
+            [token = inspection.tracking] in await inspection.followFocus(token)
+        }.task(id: inspection.selection) { [token = inspection.selection] in await inspection.followSelection(token) }.task(id: inspection.exitTarget) { [target = inspection.exitTarget] in
+            await inspection.followExit(target)
         }.task(id: inspection.highlight.id) { [token = inspection.highlight.id] in await inspection.updateHighlight(token) }.onDisappear(perform: inspection.close).onChange(of: phase) { _, phase in
             switch phase {
             case .active: inspection.foreground()
             default: inspection.endHover()
             }
-        }.onChange(of: inspection.source) { _, _ in treeQuery = "" }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in inspection.displayChanged() }.onReceive(
-            NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
-        ) { _ in inspection.displayChanged() }.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didHideApplicationNotification), perform: inspection.applicationVisibilityChanged)
-            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnhideApplicationNotification), perform: inspection.applicationVisibilityChanged)
-            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in inspection.displayChanged() }
+        }.onChange(of: inspection.source) { _, _ in treeQuery = "" }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            inspection.displayChanged()
+        }.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)) { _ in inspection.displayChanged() }.onReceive(
+            NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didHideApplicationNotification), perform: inspection.applicationVisibilityChanged
+        ).onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnhideApplicationNotification), perform: inspection.applicationVisibilityChanged).onReceive(
+            NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+        ) { _ in inspection.displayChanged() }
     }
 
     // --- [APPLICATIONS]
@@ -115,7 +118,8 @@ private struct InspectorView: View {
                 Spacer()
                 switch inspection.pointerScope {
                 case .some where inspection.allowed:
-                    Button("Use All Applications", systemImage: "macwindow.on.rectangle") { inspection.open(nil) }.buttonStyle(.borderless).labelStyle(.iconOnly).help("Request access to all applications")
+                    Button("Use All Applications", systemImage: "macwindow.on.rectangle") { inspection.open(nil) }.buttonStyle(.borderless).labelStyle(.iconOnly).help(
+                        "Request access to all applications")
                 default: EmptyView()
                 }
                 Button("Refresh Applications", systemImage: "arrow.clockwise", action: inspection.reloadApplications).buttonStyle(.borderless).labelStyle(.iconOnly).help(

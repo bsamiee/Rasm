@@ -34,8 +34,8 @@ public final class EventTap: Sendable {
     private let live = Mutex<Live?>(nil)
 
     public init(
-        _ origin: Source, eventsOfInterest: CGEventMask, placement: CGEventTapPlacement = .headInsertEventTap, options: CGEventTapOptions = .defaultTap, enabled: Bool = true, thread: DedicatedRunLoopThread? = nil,
-        handler: @escaping @Sendable (EventTap, CGEventType, CGEvent) -> CGEvent?
+        _ origin: Source, eventsOfInterest: CGEventMask, placement: CGEventTapPlacement = .headInsertEventTap, options: CGEventTapOptions = .defaultTap, enabled: Bool = true,
+        thread: DedicatedRunLoopThread? = nil, handler: @escaping @Sendable (EventTap, CGEventType, CGEvent) -> CGEvent?
     ) throws(WindowServerError) {
         let thread = thread ?? Self.eventThread
         let registration = tapHandlers.register { [weak self] type, event in

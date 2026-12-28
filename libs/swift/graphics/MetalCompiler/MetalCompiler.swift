@@ -69,9 +69,7 @@ private struct SharedObject: Codable, Sendable {
         let hit = folder.versions.lazy.compactMap { url -> (URL, Self)? in
             let record = try? PropertyListDecoder().decode(Self.self, from: Data(contentsOf: url, options: .mappedIfSafe))
             return record.map { (url, $0) }
-        }.first { _, stored in
-            stored.files[source] != nil && stored.files.allSatisfy { inputs[$0.key] == $0.value }
-        }
+        }.first { _, stored in stored.files[source] != nil && stored.files.allSatisfy { inputs[$0.key] == $0.value } }
         return hit.flatMap { url, record in
             try? {
                 try record.air.write(to: file)

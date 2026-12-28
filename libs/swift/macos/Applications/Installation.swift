@@ -123,9 +123,7 @@ private struct BundleInfo: Decodable {
     private let plist: Data
 
     private var quarantineInfo: Result<Quarantine?, ApplicationError> {
-        Result { () throws(ApplicationError) in
-            try ApplicationError.catching { try url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties.map(Quarantine.init) }
-        }
+        Result { () throws(ApplicationError) in try ApplicationError.catching { try url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties.map(Quarantine.init) } }
     }
 
     public var quarantine: Quarantine? { quarantineInfo[case: \.success].flatMap(\.self) }

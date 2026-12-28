@@ -6,7 +6,6 @@ internal import CryptoKit
 internal import Encoding
 internal import Files
 public import Foundation
-internal import Logging
 public import ServiceManagement
 internal import System
 internal import UniformTypeIdentifiers
@@ -39,12 +38,12 @@ public struct LaunchdService: Sendable {
 
     public static let mainApp = Self(kind: .mainApp, label: AppIdentity.current.identifier, declaration: nil)
 
-    private static let logger = Logger(label: String(reflecting: Self.self))
+    private static let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
     private static let locks = AsyncLock(keyedBy: Kind.self)
 
     public let kind: Kind
     public let label: String
-    let declaration: (file: URL, plist: LaunchdPlist, executable: FilePath)?
+    private let declaration: (file: URL, plist: LaunchdPlist, executable: FilePath)?
 
     public static func loginItem(identifier: String) -> Self { Self(kind: .loginItem(identifier: identifier), label: identifier, declaration: nil) }
 
@@ -75,10 +74,12 @@ public struct LaunchdService: Sendable {
 
     private var fingerprintKey: String { "launchd.registered.\(label)" }
 
-    func starts(_ executable: URL?) -> Bool {
+    var shutdownLimit: Duration? { declaration?.plist.exitTimeout.flatMap { limit in startsCurrentProcess ? limit : nil } }
+
+    var startsCurrentProcess: Bool {
         switch (kind, declaration) {
         case (.mainApp, _): true
-        case (_, let declared?): declared.executable.url.resolvingSymlinksInPath().standardizedFileURL == executable
+        case (_, let declared?): declared.executable.url.resolvingSymlinksInPath().standardizedFileURL == Self.executable
         case (_, nil): false
         }
     }
@@ -120,25 +121,26 @@ public struct LaunchdService: Sendable {
                 }
             @unknown default: throw refusal(initial)
             }
-        let stored = defaults.data(forKey: fingerprintKey)
         let result: Registration =
             switch initial {
             case .requiresApproval: .awaitingApproval
-            case .enabled where fingerprint == nil || fingerprint == stored: .unchanged
+            case .enabled where fingerprint == nil || fingerprint == defaults.data(forKey: fingerprintKey): .unchanged
             case .enabled, .notRegistered, .notFound: try await reconcileRegistration(of: service, replacing: initial == .enabled)
             @unknown default: throw refusal(initial)
             }
-        let persist: (() -> Void)? = ([.registered, .requestedApproval].contains(result) ? fingerprint : nil).map { fingerprint in { defaults.set(fingerprint, forKey: fingerprintKey) } }
-        persist?()
+        switch (result, fingerprint) {
+        case (.registered, let data?), (.requestedApproval, let data?): defaults.set(data, forKey: fingerprintKey)
+        default: break
+        }
         return result
     }
 
     private func unregister(_ service: SMAppService) async throws(HostingError) {
-        Self.logger.info("Unregistering launchd service", metadata: ["label": .string(label)])
         do { try await service.unregister() } catch {
-            switch service.status {
-            case .notRegistered, .notFound: ()
-            case let status: throw refusal(status, error)
+            let status = service.status
+            switch (error as NSError).code {
+            case kSMErrorJobNotFound where (error as NSError).domain == SMAppServiceErrorDomain && (status == .notRegistered || status == .notFound): break
+            default: throw refusal(status, error)
             }
         }
         UserDefaults.standard.removeObject(forKey: fingerprintKey)
@@ -155,12 +157,15 @@ public struct LaunchdService: Sendable {
 
     private func reconcileRegistration(of service: SMAppService, replacing: Bool) async throws(HostingError) -> Registration {
         try Self.requirePermanentPlace(of: Bundle.main.bundleURL)
-        let removePrevious: (() async throws(HostingError) -> Void)? = replacing ? { () async throws(HostingError) in try await unregister(service) } : nil
-        try await removePrevious?()
+        switch replacing {
+        case true: try await unregister(service)
+        case false: break
+        }
         let attempted = Result(catching: service.register)
         return switch (attempted, service.status) {
         case (.success, .enabled): .registered
-        case (_, .requiresApproval): .requestedApproval
+        case (.success, .requiresApproval): .requestedApproval
+        case (.failure(let error), .requiresApproval) where (error as NSError).domain == SMAppServiceErrorDomain && (error as NSError).code == kSMErrorLaunchDeniedByUser: .requestedApproval
         case (.failure(let error), let status): throw refusal(status, error)
         case (.success, let status): throw refusal(status)
         }

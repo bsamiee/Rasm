@@ -37,7 +37,7 @@ extension DesktopState {
         case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
         case .stripCentered(let key, let columnID): isWorkspaceVisible(key) ? cancelStripSwipe() + centerStripColumn(columnID, in: key) : []
         case .tabSelected(let key, let member): selectTab(member, in: key)
-        case .interactionCancelled: exitInteractionMode()
+        case .interactionCancelled: interruptInput()
         case .stashRevealDue(let windowID): revealDueStash(windowID)
         case .hoverFocusDue(let windowID, let isReachable): focusHovered(windowID, isReachable: isReachable)
         case .workspacePlacementExpired(let revision): expireWorkspacePlacement(revision: revision)
@@ -54,8 +54,10 @@ extension DesktopState {
             || previous.zones != zones
         let steering: [DesktopEffect] =
             switch interactionMode {
-            case .radial where prior.radialSlotCount != policy.radialSlotCount || prior.radialMetrics != policy.radialMetrics || prior.radialSlotCommands != policy.radialSlotCommands
-                || prior.radialCenterCommand != policy.radialCenterCommand || prior.lockRadialMenuToCenter != policy.lockRadialMenuToCenter: cancelRadial()
+            case .radial
+            where prior.radialSlotCount != policy.radialSlotCount || prior.radialMetrics != policy.radialMetrics || prior.radialSlotCommands != policy.radialSlotCommands
+                || prior.radialCenterCommand != policy.radialCenterCommand || prior.lockRadialMenuToCenter != policy.lockRadialMenuToCenter:
+                cancelRadial()
             case .swiping where layoutChanged: cancelStripSwipe()
             case .dragging(let session) where layoutChanged || previous.input.eventTap.drag != next.input.eventTap.drag: cancelDrag(session)
             default: []

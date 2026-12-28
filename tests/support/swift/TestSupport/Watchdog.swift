@@ -8,7 +8,8 @@ public import Testing
 public final class Watchdog: Sendable {
     private struct Work: Equatable {
         let id: UInt64
-        let report: Comment
+        let name: String
+        let entered: Duration
         let sourceLocation: SourceLocation
     }
 
@@ -42,45 +43,50 @@ public final class Watchdog: Sendable {
     public func run<Value, Failure: Error>(
         _ work: String = "The body", sourceLocation: SourceLocation = #Testing::sourceLocation, _ body: () async throws(Failure) -> Value
     ) async throws(Failure) -> Value {
-        let work = enter(Test.current.map { test in "\(work) of \(test.name)" } ?? work, sourceLocation)
         Self.unfinished.add(1, ordering: .releasing)
+        let work = enter(Test.current.map { test in "\(work) of \(test.name)" } ?? work, sourceLocation)
         defer {
+            _ = rest(completing: work)
             Self.unfinished.subtract(1, ordering: .releasing)
-            watch.withLock { watch in watch.deadline.completed(work, at: Self.now) }
         }
         return try await body()
     }
 
     private func enter(_ name: String, _ sourceLocation: SourceLocation) -> Work {
         let (work, isPatrolled) = watch.withLock { watch in
-            let work = Work(id: watch.nextID, report: "\(name) ran past its limit of \(watch.deadline.limit), and its process ended", sourceLocation: sourceLocation)
+            let work = Work(id: watch.nextID, name: name, entered: Self.now, sourceLocation: sourceLocation)
             watch.nextID += 1
-            watch.deadline.added(work, at: Self.now)
+            watch.deadline.added(work, at: work.entered)
             return (work, exchange(&watch.isPatrolled, with: true))
         }
         switch isPatrolled {
         case true: ()
-        case false: Thread.detachNewThread { [self] in AnyIterator(rest).forEach { delay in Thread.sleep(forTimeInterval: delay / .seconds(1)) } }
+        case false: Thread.detachNewThread { [self] in AnyIterator { self.rest() }.forEach { delay in Thread.sleep(forTimeInterval: delay / .seconds(1)) } }
         }
         return work
     }
 
-    private func rest() -> Duration? {
-        let verdict = watch.withLock { watch in
-            let verdict = watch.deadline.verdict(at: Self.now)
-            watch.isPatrolled = verdict != .idle
-            return verdict
-        }
-        return switch verdict {
-        case .idle: nil
-        case .waiting(let rest): rest
-        case .overdue(let work): expire(work)
+    private func rest(completing work: Work? = nil) -> Duration? {
+        watch.withLock { watch in
+            let now = Self.now
+            switch watch.deadline.verdict(at: now) {
+            case .idle:
+                watch.isPatrolled = false
+                return nil
+            case .waiting(let delay):
+                work.map { watch.deadline.completed($0, at: now) }
+                return delay
+            case .overdue(let oldest): expire(oldest, limit: watch.deadline.limit, elapsed: now - oldest.entered)
+            }
         }
     }
 
-    private func expire(_ work: Work) -> Never {
+    private func expire(_ work: Work, limit: Duration, elapsed: Duration) -> Never {
         alarm(1)
-        Issue.record(work.report, sourceLocation: work.sourceLocation)
+        let location = work.sourceLocation
+        let report: Comment = "\(work.name) spent \(limit) at the head of the queue without completing, \(elapsed) since entry"
+        try? FileHandle.standardError.write(contentsOf: Data("\(location.fileID):\(location.line):\(location.column): \(report.rawValue)\n".utf8))
+        Issue.record(report, sourceLocation: location)
         _exit(EXIT_FAILURE)
     }
 }

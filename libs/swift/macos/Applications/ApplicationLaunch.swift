@@ -65,8 +65,7 @@ extension Installation {
     }
 
     package func open(
-        documents: [URL], existing: [RunningApplication], by deadline: ContinuousClock.Instant?, stateRestoration: StateRestoration = .discard,
-        configure: (NSWorkspace.OpenConfiguration) -> Void
+        documents: [URL], existing: [RunningApplication], by deadline: ContinuousClock.Instant?, stateRestoration: StateRestoration = .discard, configure: (NSWorkspace.OpenConfiguration) -> Void
     ) async throws(ApplicationError) -> RunningApplication {
         try ApplicationError.checkCancellation()
         try ApplicationError.catching { try documents.lazy.filter(\.isFileURL).forEach { _ = try $0.checkResourceIsReachable() } }
@@ -74,8 +73,7 @@ extension Installation {
         configure(configuration)
         configuration.allowsRunningApplicationSubstitution = false
         let configured = !configuration.arguments.isEmpty || !configuration.environment.isEmpty || configuration.architecture != CPU_TYPE_ANY
-        let reusesInstance = try reusesInstance(
-            of: existing.map(\.process), creating: configuration.createsNewApplicationInstance, configured: configured)
+        let reusesInstance = try reusesInstance(of: existing.map(\.process), creating: configuration.createsNewApplicationInstance, configured: configured)
         configuration.createsNewApplicationInstance = configuration.createsNewApplicationInstance || configured
         let restoration: OSType? =
             switch !reusesInstance && documents.isEmpty && configuration.appleEvent == nil ? stateRestoration : .system {
@@ -94,8 +92,8 @@ extension Installation {
         case true:
             await MainActor.run { [identifier] in
                 let current = NSRunningApplication.current
-                guard current.isActive, !Task.isCancelled, deadline.map({ ContinuousClock.now < $0 }) ?? true else { return }
                 switch existing.count == 1 && reusesInstance ? existing.first : nil {
+                case _ where !current.isActive || Task.isCancelled || deadline.map({ ContinuousClock.now >= $0 }) == true: ()
                 case let running? where running.isAlive && !running.application.isEqual(current): NSApp?.yieldActivation(to: running.application)
                 case nil where !reusesInstance && current.bundleIdentifier != identifier: NSApp?.yieldActivation(toApplicationWithBundleIdentifier: identifier)
                 default: ()
@@ -107,9 +105,12 @@ extension Installation {
                 ? NSWorkspace.shared.openApplication(at: url, configuration: configuration, completionHandler: answer)
                 : NSWorkspace.shared.open(documents, withApplicationAt: url, configuration: configuration, completionHandler: answer)
         }
-        let launched = try RunningApplication(opened)
-        guard runs(opened) else { throw .absent }
-        guard !configuration.createsNewApplicationInstance || !existing.contains(launched) else { throw .alreadyRunning }
+        let launched =
+            switch try RunningApplication(opened) {
+            case _ where !runs(opened): throw ApplicationError.absent
+            case let instance where configuration.createsNewApplicationInstance && existing.contains(instance): throw ApplicationError.alreadyRunning
+            case let instance: instance
+            }
         _ = activates && !Task.isCancelled && (deadline.map { ContinuousClock.now < $0 } ?? true) && launched.isHidden && launched.application.unhide()
         return launched
     }
@@ -118,8 +119,11 @@ extension Installation {
         until deadline: ContinuousClock.Instant? = nil, by open: (@escaping @Sendable (Application?, (any Error)?) -> Void) -> Void
     ) async throws(ApplicationError) -> Application {
         try ApplicationError.checkCancellation()
-        guard deadline.map({ ContinuousClock.now < $0 }) ?? true else { throw .deadlineExpired }
-        let opened = Deferred<Application, ApplicationError>()
+        let opened =
+            switch deadline {
+            case let limit? where ContinuousClock.now >= limit: throw ApplicationError.deadlineExpired
+            default: Deferred<Application, ApplicationError>()
+            }
         open { application, error in opened.resolve(with: application.map(Result.success) ?? .failure(error.map { failure in ApplicationError(failure) } ?? .refused)) }
         return switch deadline {
         case nil: try await opened.value()

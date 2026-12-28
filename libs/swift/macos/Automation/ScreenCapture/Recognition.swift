@@ -79,20 +79,18 @@ extension Recognition {
         request.barcodeDetectionOptions.enabled = capture
         let unsupported = request.preferLanguages([language])
         request.textRecognitionOptions.automaticallyDetectLanguage = !unsupported.isEmpty
-        let observations: [DocumentObservation]
-        do throws(RecognitionError) { observations = try await request.observations(in: .image(image)) } catch {
-            throw switch error {
-            case .cancelled: AutomationError.cancelled
-            case .vision(let cause): AutomationError.foundation(cause)
+        let observations = try await Result { () async throws(RecognitionError) in try await request.observations(in: .image(image)) }.mapError { error -> AutomationError in
+            switch error {
+            case .cancelled: .cancelled
+            case .vision(let cause): .foundation(cause)
             }
-        }
+        }.get()
         let documents = observations.map(\.document)
         func placed(_ box: NormalizedRect) -> CGRect { box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let reach = labels.lazy.map { $0.split(whereSeparator: \.isWhitespace).count }.max() ?? 0
         let lines: [(text: String, box: NormalizedRect, trailing: Bool)] = documents.flatMap { document in
-            let shortcuts: [RecognizedTextObservation] = capture ? [] : document.tables.flatMap { table in
-                table.cellRows.joined().filter { $0.columnRange.lowerBound > 0 }.flatMap(\.content.text.lines)
-            }
+            let shortcuts: [RecognizedTextObservation] =
+                capture ? [] : document.tables.flatMap { table in table.cellRows.joined().filter { $0.columnRange.lowerBound > 0 }.flatMap(\.content.text.lines) }
             let regions = Dictionary(grouping: shortcuts, by: \.transcript)
             return document.text.lines.flatMap { line in
                 let trailing = regions[line.transcript]?.contains { $0.uuid == line.uuid || $0.boundingBox.cgRect.contains(line.boundingBox.cgRect) } == true
@@ -107,16 +105,15 @@ extension Recognition {
                 RecognizedText(
                     text: line.text, frame: placed(line.box), imageFrame: line.box.toImageCoordinates(delivered, origin: .upperLeft), enabled: contrast >= threshold, trailing: line.trailing)
             }, barcodes: capture ? documents.flatMap(\.barcodes).map { code in RecognizedBarcode(payload: code.payloadString, symbology: code.symbology, frame: placed(code.boundingBox)) } : [],
-            tables: capture ? documents.flatMap(\.tables).map { table in
-                RecognizedTable(
-                    rows: table.cellRows.map { row in
-                        row.map { cell in
-                            RecognizedTable.Cell(
-                                text: cell.content.text.transcript, frame: placed(cell.content.boundingRegion.boundingBox), rowRange: cell.rowRange, columnRange: cell.columnRange)
-                        }
-                    },
-                    frame: placed(table.boundingRegion.boundingBox))
-            } : [])
+            tables: capture
+                ? documents.flatMap(\.tables).map { table in
+                    RecognizedTable(
+                        rows: table.cellRows.map { row in
+                            row.map { cell in
+                                RecognizedTable.Cell(text: cell.content.text.transcript, frame: placed(cell.content.boundingRegion.boundingBox), rowRange: cell.rowRange, columnRange: cell.columnRange)
+                            }
+                        }, frame: placed(table.boundingRegion.boundingBox))
+                } : [])
     }
 }
 
@@ -132,12 +129,14 @@ extension RecognizedTextObservation {
             return topCandidates(candidates).firstNonNil { candidate -> [(text: String, box: NormalizedRect)]? in
                 let text = candidate.string
                 let words = text.split(whereSeparator: \.isWhitespace)
-                let named = words.indices.flatMap { first in
-                    words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex }
-                }.filter { labels.contains(String(text[$0])) }
-                return named.isEmpty ? nil : named.filter { span in !named.contains { $0 != span && $0.contains(span) } }.compactMap { span in
-                    candidate.boundingBox(for: span).flatMap { $0.boundingBox.cgRect.isEmpty ? nil : (text: String(text[span]), box: $0.boundingBox) }
+                let named = words.indices.flatMap { first in words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex } }.filter { span in
+                    labels.contains(String(text[span]))
                 }
+                return named.isEmpty
+                    ? nil
+                    : named.filter { span in !named.contains { $0 != span && $0.contains(span) } }.compactMap { span in
+                        candidate.boundingBox(for: span).flatMap { $0.boundingBox.cgRect.isEmpty ? nil : (text: String(text[span]), box: $0.boundingBox) }
+                    }
             } ?? [original]
         }
     }

@@ -30,17 +30,22 @@ internal import NIOCore
 
     func message(_ method: String?, about id: JSONValue) -> Message<[String: JSONValue]>? { method.map { method in .call(id: nil, method: method, params: [idKey: id]) } }
 
-    func target(of envelope: Envelope) throws(any Error) -> JSONValue? { try envelope.fields.decodeIfPresent([String: JSONValue].self, forKey: .params)?[idKey] }
+    func target(of envelope: Envelope) throws(any Error) -> JSONValue? {
+        switch try envelope.hasParams {
+        case true: try envelope.fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .params).stated(JSONValue.self, at: StringCodingKey(stringValue: idKey))
+        case false: nil
+        }
+    }
 }
 
 struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
     private let framing: Dialect.Framing
     private let limit: Int
-    private let splitsAtLimit: Bool
+    private let diagnostics: Bool
     private var scanned = 0
     private var announced: Int?
 
-    init(_ framing: Dialect.Framing, limit: Int, splitsAtLimit: Bool = false) { (self.framing, self.limit, self.splitsAtLimit) = (framing, limit, splitsAtLimit) }
+    init(_ framing: Dialect.Framing, limit: Int, diagnostics: Bool = false) { (self.framing, self.limit, self.diagnostics) = (framing, limit, diagnostics) }
 
     mutating func decode(buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
         switch (framing, announced) {
@@ -62,18 +67,26 @@ struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
     }
 
     private mutating func line(in buffer: inout ByteBuffer) throws(JSONRPCError) -> ByteBuffer? {
-        let scan = limit < buffer.readableBytes ? max(0, limit + 1) : buffer.readableBytes
-        let end = buffer.readableBytesView.prefix(scan).dropFirst(scanned).firstIndex(of: UInt8(ascii: "\n")).map { index in index - buffer.readerIndex }
-        let length = min(end ?? buffer.readableBytes, splitsAtLimit ? limit : .max)
-        try admit(length)
-        switch (end, length == limit && splitsAtLimit) {
-        case (nil, false):
-            scanned = buffer.readableBytes
-            return nil
-        case (let end, _):
+        let bytes = buffer.readableBytesView
+        let newline = UInt8(ascii: "\n")
+        let prefix = bytes.prefix(limit < bytes.count ? max(0, limit + 1) : bytes.count)
+        switch prefix.dropFirst(scanned).firstIndex(of: newline) {
+        case let end?:
             scanned = 0
-            defer { buffer.moveReaderIndex(forwardBy: end == length ? 1 : 0) }
-            return buffer.readSlice(length: length)
+            defer { buffer.moveReaderIndex(forwardBy: diagnostics ? 0 : 1) }
+            return buffer.readSlice(length: end - bytes.startIndex + (diagnostics ? 1 : 0))
+        case nil where diagnostics && bytes.count > limit:
+            scanned = 0
+            let scalarLimit = 4
+            let boundary = prefix.dropFirst().lastIndex { !UTF8.isContinuation($0) } ?? bytes.dropFirst().prefix(scalarLimit).firstIndex { !UTF8.isContinuation($0) }
+            switch boundary {
+            case let end?: return buffer.readSlice(length: end - bytes.startIndex + (bytes[end] == newline ? 1 : 0))
+            case nil: return bytes.count > scalarLimit ? buffer.readSlice(length: scalarLimit) : nil
+            }
+        case nil:
+            try admit(bytes.count)
+            scanned = bytes.count
+            return nil
         }
     }
 

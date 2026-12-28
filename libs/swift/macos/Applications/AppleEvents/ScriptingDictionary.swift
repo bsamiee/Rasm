@@ -140,8 +140,10 @@ public struct ScriptingDictionary: Encodable, Sendable {
             case script
 
             public init?(eventCode: String) {
-                guard let code = UInt64(codeString: eventCode) else { return nil }
-                self = .event(class: AEEventClass(truncatingIfNeeded: code >> 32), id: AEEventID(truncatingIfNeeded: code))
+                switch UInt64(codeString: eventCode) {
+                case let code?: self = .event(class: AEEventClass(truncatingIfNeeded: code >> 32), id: AEEventID(truncatingIfNeeded: code))
+                case nil: return nil
+                }
             }
 
             public var description: String {
@@ -233,10 +235,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         func matches(_ text: String) -> [Term]? { byName[text] ?? FourCharCode(codeString: text).flatMap { code in byCode[code] } }
 
         func accepts(_ arguments: Set<String>) -> Bool {
-            let supplied = Set(arguments.compactMap { name -> FourCharCode? in
-                guard let choices = matches(name), let code = choices.first?.code, choices.allSatisfy({ $0.code == code }) else { return nil }
-                return code
-            })
+            let supplied = Set(arguments.compactMap { name in matches(name).flatMap { choices in choices.first.flatMap { first in choices.allSatisfy { $0.code == first.code } ? first.code : nil } } })
             return supplied.count == arguments.count && terms.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
         }
 
@@ -364,8 +363,7 @@ extension ScriptingDictionary {
         case false: ()
         }
         let target = NSAppleEventDescriptor(processIdentifier: application.process.pid)
-        return try await NSAppleEventDescriptor.send(.event(class: eventClass, id: eventID, target: target), to: application, by: deadline) {
-            reply throws(ApplicationError) in
+        return try await NSAppleEventDescriptor.send(.event(class: eventClass, id: eventID, target: target), to: application, by: deadline) { reply throws(ApplicationError) in
             switch reply.coerce(toDescriptorType: DescType(typeUTF8Text)) {
             case let text? where !text.data.isEmpty: text.data
             case .some, nil: throw .invalidDefinition
@@ -442,8 +440,7 @@ extension ScriptingDictionary {
             found, subject: subject, query: text,
             candidates: named.joined().isEmpty
                 ? OrderedSet((Command.language + commands + Command.required).filter { command in takes(command) && !command.isHidden }.map(\.name)).elements
-                : Scope(named.joined().flatMap(\.parameters)).visibleNames,
-            named: \.code.codeString
+                : Scope(named.joined().flatMap(\.parameters)).visibleNames, named: \.code.codeString
         ).mapError(ApplicationError.unmatched).get()
     }
 
@@ -466,10 +463,14 @@ extension ScriptingDictionary {
             let term = try Self.resolve(key, in: scopes).get()
             return (term.code, try value.descriptor(as: term.types, in: self))
         }
-        guard !resolved.parameters.contains(where: { $0.isDirect && !$0.isOptional }) || parameters.contains(where: { $0.0 == AEKeyword(keyDirectObject) }) else { throw .encodingFailed }
-        let event = try NSAppleEventDescriptor.event(
-            class: resolved.eventClass, id: resolved.eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters.requiringUniqueKeywords(),
-            attributes: [(AEKeyword(keySubjectAttr), .null())])
+        let event =
+            switch resolved.parameters.contains(where: { $0.isDirect && !$0.isOptional }) {
+            case true where !parameters.contains(where: { $0.0 == AEKeyword(keyDirectObject) }): throw ApplicationError.encodingFailed
+            default:
+                try NSAppleEventDescriptor.event(
+                    class: resolved.eventClass, id: resolved.eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters.requiringUniqueKeywords(),
+                    attributes: [(AEKeyword(keySubjectAttr), .null())])
+            }
         let direct = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))
         return switch (activation, resolved.eventClass, resolved.eventID, direct?.forKeyword(AEKeyword(keyAEKeyForm))?.enumCodeValue, direct?.forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue) {
         case (.preserveForeground, AEEventClass(kAEMiscStandards), AEEventID(kAEActivate), _, _),

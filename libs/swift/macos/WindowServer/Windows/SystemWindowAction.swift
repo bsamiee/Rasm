@@ -165,7 +165,7 @@ extension WindowAccess {
                             (isEnabled: try button.value(.enabled)?.requiredFlag(), isFullScreen: try read.value(.fullScreen)?.requiredFlag() == true)
                         }
                     }
-                    return state ?? nil
+                    return state.flatMap(\.self)
                 }
             case (nil, _), (_, nil): nil
             }

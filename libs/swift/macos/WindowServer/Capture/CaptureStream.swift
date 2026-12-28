@@ -180,8 +180,8 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
 
 extension CaptureService {
     public static func stream<Value>(
-        _ windowID: CGWindowID, configuration: SCStreamConfiguration? = nil, recording: CaptureStream.Recording? = nil, turns: CaptureTurns = .shared,
-        ownerPID: pid_t? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil, prepare: (SCStream) throws(any Error) -> Void = { _ in },
+        _ windowID: CGWindowID, configuration: SCStreamConfiguration? = nil, recording: CaptureStream.Recording? = nil, turns: CaptureTurns = .shared, ownerPID: pid_t? = nil,
+        sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil, prepare: (SCStream) throws(any Error) -> Void = { _ in },
         consume: (CaptureStream) async throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
         let owner = try ownerPID.map { pid throws(WindowServerError) in try WindowServerError.catching { try ProcessInstance(of: pid) } }

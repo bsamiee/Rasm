@@ -38,10 +38,15 @@ private struct ClaimedInstallation: Encodable, Sendable {
     let installation: Installation
     let claim: ServerClaim?
 
-    init(_ installation: Installation) throws(ApplicationError) { (self.installation, claim) = try (installation, ServerClaim.declared(by: installation)) }
+    private let includingAppIntents: Bool
+
+    init(_ installation: Installation, includingAppIntents: Bool = false) throws(ApplicationError) {
+        (self.installation, claim) = try (installation, ServerClaim.declared(by: installation))
+        self.includingAppIntents = includingAppIntents
+    }
 
     func encode(to encoder: any Encoder) throws(any Error) {
-        try installation.encode(to: encoder)
+        try installation.encode(to: encoder, includingAppIntents: includingAppIntents)
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encodeIfPresent(claim, forKey: .claim)
     }
@@ -50,10 +55,12 @@ private struct ClaimedInstallation: Encodable, Sendable {
 private struct ClaimedListing: Encodable, Sendable {
     let installations: [ClaimedInstallation]
     let unreadable: [ApplicationError]
+    let `default`: URL?
 
-    init(_ listing: Installation.Listing) {
+    init(_ listing: Installation.Listing, defaultURL: URL? = nil) {
         let reads = listing.installations.map { installation in Result { () throws(ApplicationError) in try ClaimedInstallation(installation) } }
         (installations, unreadable) = (reads.compactMap { read in read[case: \.success] }, listing.unreadable.map(\.failure) + reads.compactMap { read in read[case: \.failure] })
+        self.default = installations.first { $0.installation.url == defaultURL }?.installation.url
     }
 }
 
@@ -75,12 +82,14 @@ enum AutomationRequest: Decodable, Sendable {
     case query(instance: ProcessInstance, query: InterfaceQuery)
     case intern(instance: ProcessInstance, locators: [Locator])
     case installationsOpening(document: URL)
-    case launch(url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, openParameters: [String: AppleEventValue])
+    case launch(
+        url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, openParameters: [String: AppleEventValue], instance: ProcessInstance?, activate: Bool?,
+        within: Capture.Milliseconds?)
     case act(instance: ProcessInstance, steps: [ActionStep], record: Recording.Options?, observe: Set<ActionPolicy.Observation>?, through: InputRoute.Kind?, batch: ActionPolicy.Batch?)
     case activate(instance: ProcessInstance)
     case quit(instance: ProcessInstance, mode: ApplicationSession.QuitMode, within: Capture.Milliseconds?)
-    case dictionary(url: URL)
-    case execute(instance: ProcessInstance, arguments: [String: AppleEventValue])
+    case dictionary(url: URL, instance: ProcessInstance?, prompting: Bool?, within: Capture.Milliseconds?)
+    case execute(instance: ProcessInstance, command: String?, arguments: [String: AppleEventValue], within: Capture.Milliseconds?)
     case capture(instance: ProcessInstance, source: Capture.Source, longestSide: Capture.LongestSide?, mode: Capture.Mode)
     case screen(longestSide: Capture.LongestSide?)
     case scale(image: Data, longestSide: Capture.LongestSide)
@@ -109,7 +118,7 @@ extension AutomationRequest {
             case let found?: .value(ClaimedListing(found.filter(isClaimed)))
             case nil: throw AutomationError.refused
             }
-        case .installation(let url): return try .value(AutomationError.catching { try ClaimedInstallation(claimed(url)) })
+        case .installation(let url): return try .value(AutomationError.catching { try ClaimedInstallation(claimed(url), includingAppIntents: true) })
         case .pasteboard(let content): return try await .value(Pasteboard(reading: content))
         case .watch(let process, let mode):
             func snapshot() async throws(AutomationError) -> RunningApplication.Snapshot {
@@ -134,39 +143,53 @@ extension AutomationRequest {
         case .release(let process):
             try await watching.withLock(for: process) { () async throws(AutomationError) in await withTaskCancellationShield { await sessions.release(process) } }
             return .value(nil)
-        case .interface(let process, let scope, let known): return try await .value(sessions.resolve(process, matching: matching).interface(scope, known: known))
-        case .query(let process, let query): return try await .value(sessions.resolve(process, matching: matching).query(query))
-        case .intern(let process, let locators): return try await .value(sessions.resolve(process, matching: matching).intern(locators))
-        case .installationsOpening(let document):
-            let listing = try await AutomationError.catching { try await Installation.opening(document) }
-            let opening = listing.filter(isClaimed)
-            return switch opening.installations.isEmpty {
-            case false: .value(ClaimedListing(opening))
-            case true:
-                throw .unmatched(
-                    SearchError(subject: "application opening \(document.isFileURL ? document.path(percentEncoded: false) : document.absoluteString)", candidates: listing.installations.map(\.name)))
+        case .interface(let process, let scope, let known):
+            return try await sessions.withSession(for: process, matching: matching, retaining: true) { session async throws(AutomationError) in try await .value(session.interface(scope, known: known))
             }
-        case .launch(let url, let documents, let arguments, let environment, let new, let openParameters):
-            return try .stream(sessions.launch(claimed(url), opening: documents, with: openParameters, arguments: arguments, environment: environment, newInstance: new))
+        case .query(let process, let query):
+            return try await sessions.withSession(for: process, matching: matching, retaining: true) { session async throws(AutomationError) in try await .value(session.query(query)) }
+        case .intern(let process, let locators):
+            return try await sessions.withSession(for: process, matching: matching, retaining: true) { session async throws(AutomationError) in await .value(session.intern(locators)) }
+        case .installationsOpening(let document):
+            let openers = try await AutomationError.catching { try await Installation.opening(document) }
+            let opening = ClaimedListing(openers.listing.filter(isClaimed), defaultURL: openers.defaultURL)
+            return switch opening.installations.isEmpty {
+            case false: .value(opening)
+            case true: throw .unmatched(SearchError(subject: "application opening \(document.absoluteString)", candidates: openers.listing.installations.map(\.name)))
+            }
+        case .launch(let url, let documents, let arguments, let environment, let new, let openParameters, let instance, let activate, let within):
+            return try .stream(
+                sessions.launch(
+                    claimed(url), instance: instance, within: within?.duration, opening: documents, with: openParameters, arguments: arguments, environment: environment, newInstance: new,
+                    activate: activate))
         case .act(let process, let steps, let record, let observe, let through, let batch):
             var policy = configuration.actionPolicy
             (policy.observations, policy.through, policy.batch) = (observe ?? policy.observations, through ?? policy.through, batch ?? policy.batch)
-            return try await .value(sessions.resolve(process, matching: matching).perform(steps, record: record, policy: policy, clock: clock))
-        case .activate(let process): return try await .value(sessions.resolve(process, matching: matching).activate())
-        case .quit(let process, let mode, let limit): return try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode, within: limit?.duration)))
-        case .dictionary(let url): return try await .value(sessions.scriptingDictionary(of: claimed(url)))
-        case .execute(let process, let arguments): return try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
+            return try await sessions.withSession(for: process, matching: matching, retaining: true) { session async throws(AutomationError) in
+                try await .value(session.perform(steps, record: record, policy: policy, clock: clock))
+            }
+        case .activate(let process): return try await sessions.withSession(for: process, matching: matching) { session async throws(AutomationError) in try await .value(session.activate()) }
+        case .quit(let process, let mode, let limit):
+            return try await sessions.withSession(for: process, matching: matching) { session async throws(AutomationError) in try await .value(QuitResult(session.quit(mode, within: limit?.duration)))
+            }
+        case .dictionary(let url, let instance, let prompting, let within):
+            return try await .value(sessions.scriptingDictionary(of: claimed(url), instance: instance, prompting: prompting ?? false, within: within?.duration))
+        case .execute(let process, let command, let arguments, let within):
+            return try await sessions.withSession(for: process, matching: matching) { session async throws(AutomationError) in
+                try await .value(ExecuteResult(session.execute(command: command, arguments: arguments, within: within?.duration)))
+            }
         case .capture(let process, let source, let longestSide, let mode):
-            let session = try await sessions.resolve(process, matching: matching)
-            return switch mode {
-            case .still(let annotations, let text, let names):
-                try await .value(CaptureResult(session.capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false, nameControls: names ?? false)))
-            case .recording(let keyFrameLimit, let duration, let movie):
-                try await .value(
-                    CaptureResult(
-                        session.record(.init(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
-                            (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in try await AutomationError.catching { try await clock.sleep(for: duration.duration) }
-                        }))
+            return try await sessions.withSession(for: process, matching: matching) { session async throws(AutomationError) -> JSONRPC::Server.Response in
+                switch mode {
+                case .still(let annotations, let text, let names):
+                    try await .value(CaptureResult(session.capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false, nameControls: names ?? false)))
+                case .recording(let keyFrameLimit, let duration, let movie):
+                    try await .value(
+                        CaptureResult(
+                            session.record(.init(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
+                                (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in try await AutomationError.catching { try await clock.sleep(for: duration.duration) }
+                            }))
+                }
             }
         case .screen(let longestSide): return try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
         case .scale(let image, let longestSide): return try await .value(ScaledImage(Capture.scale(image, longestSide: longestSide)))
@@ -341,10 +364,10 @@ public enum AutomationServer: Sendable {
                         try await request.perform(claim: claim, sessions: sessions, watching: watching, configuration: configuration)
                     }.run()
                 }
-            } catch .cancelled { logger.info("canceled") }
+            } catch .cancelled { return }
         }
         var app = AppLifecycle(scopes: [AutomationRequest.self]) { serving ? [service] : [] }
-        app.loginItems = { declared in serving ? [] : declared }
+        app.loginItems = serving ? nil : { $0 }
         app.disclaimsResponsibility = serving
         app.main()
     }

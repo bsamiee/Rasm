@@ -92,8 +92,7 @@ struct FocusDriver: Sendable {
                     }
                     do throws(WindowServerError) { try focusKeyWindow(serial, windowID, options, clicking) } catch where handoff != nil { throw error.afterSubmission }
                     switch raises {
-                    case true:
-                        do throws(WindowServerError) { try access.send(.raise, windowID, pid) } catch { throw error.afterSubmission }
+                    case true: do throws(WindowServerError) { try access.send(.raise, windowID, pid) } catch { throw error.afterSubmission }
                     case false: ()
                     }
                 }
@@ -221,7 +220,8 @@ extension ServerConnection {
                 case nil: nil
                 }
             let options = ProcessSerial.FrontOptions(raisingAllWindows: raisingAllWindows)
-            try await FocusDriver.skyLight.focus(id, of: pid, through: access, raises: raises, replacing: previous, handoff: handoffDelay, options: options, clicking: !isUnclicked, clock: clock) { candidate throws(WindowServerError) in
+            try await FocusDriver.skyLight.focus(id, of: pid, through: access, raises: raises, replacing: previous, handoff: handoffDelay, options: options, clicking: !isUnclicked, clock: clock) {
+                candidate throws(WindowServerError) in
                 switch candidate {
                 case id: _ = try self.currentWindow(matching: target)
                 case _ where try self.window(id: candidate, reading: [])?.ownerPID == pid: ()

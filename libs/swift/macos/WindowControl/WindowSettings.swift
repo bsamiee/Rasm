@@ -18,6 +18,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var multitouch = MultitouchPolicy.default
         public var windows = WindowFilterPolicy(excludedTags: [], minimumAlpha: .zero)
         public var hyperKey: HyperKeyPolicy?
+        public var eventBufferCapacity = 256
         @Seconds public var reservedShortcutCacheTTL: Duration = .seconds(30)
         @Seconds public var windowNotificationRetryInterval: Duration = .milliseconds(100)
 
@@ -26,6 +27,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         fileprivate mutating func clamp() {
             eventTap.clamp()
             multitouch.clamp()
+            eventBufferCapacity = max(1, eventBufferCapacity)
             reservedShortcutCacheTTL = max(.zero, reservedShortcutCacheTTL)
             windowNotificationRetryInterval = windowNotificationRetryInterval > .zero ? windowNotificationRetryInterval : Self().windowNotificationRetryInterval
         }

@@ -31,9 +31,11 @@ private struct Peer: Sendable {
         let transport = LineTransport()
         defer { transport.finishWriting() }
         let connection = Connection(to: .messages(transport.lines, write: transport.write), dialect: dialect, options: options)
-        async let _ = Result(catching: connection.run)
-        defer { connection.close() }
-        return try await body(connection, Self(incoming: transport.input, outgoing: transport.written))
+        async let running: Void = connection.run()
+        let outcome = await Result { try await body(connection, Self(incoming: transport.input, outgoing: transport.written)) }
+        connection.close()
+        try await running
+        return try outcome.get()
     }
 
     func sent() async throws -> [String: JSONValue] {
@@ -137,9 +139,12 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
         arguments: [(Dialect.effect, "@effect/rpc/Interrupt", "requestId"), (.languageServer, "$/cancelRequest", "id"), (.modelContext, "notifications/cancelled", "requestId"), (.standard, nil, nil)]
             as [(Dialect, String?, String?)]) func tellsThePeerOfACancelledRequestInItsOwnProtocol(dialect: Dialect, method: String?, key: String?) async throws
     {
-        let (failure, interrupt, id, total) = try await Peer.connect(dialect: dialect) { connection, peer in
+        let (failure, interrupt, id, total) = try await Peer.connect(dialect: dialect, options: .init(timeout: .seconds(5), maxConcurrentCalls: 1)) { connection, peer in
             let request = Task { await Result { () async throws(JSONRPCError) in try await connection.request(.sum, [1]) } }
+            defer { request.cancel() }
             let id = try #require(try await peer.sent()["id"])
+            let refused = try await #require(throws: JSONRPCError.self) { try await connection.request(.sum, [0]) }
+            #expect(refused.is(\.atCapacity))
             request.cancel()
             let failure = await request.value[case: \.failure]
             let interrupt = try await method == nil ? nil : peer.sent()
@@ -163,6 +168,44 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
         }
         expectNoDifference(failure?[case: \.timedOut], limit)
         expectNoDifference(interrupt, control("Interrupt", id))
+    }
+
+    @Test func aTimedOutCallKeepsItsSlotUntilTheWriterTakesItsInterrupt() async throws {
+        let transport = LineTransport()
+        let peer = Peer(incoming: transport.input, outgoing: transport.written)
+        let writing = Deferred<Void, Never>()
+        let resume = Deferred<Void, Never>()
+        let limit = Duration.seconds(1)
+        let clock = HeldClock { duration in
+            switch duration {
+            case limit: try await writing.value()
+            default: try await Task.waitForCancellation()
+            }
+        }
+        let connection = Connection(
+            to: .messages(transport.lines) { message in
+                try transport.write(message)
+                writing.resolve()
+                try await resume.value()
+            }, options: .init(maxConcurrentCalls: 1, clock: clock))
+        async let running: Void = connection.run()
+        defer { resume.resolve() }
+        let expired = await #expect(throws: JSONRPCError.self) { try await connection.request(.sum, [1], within: limit) }
+        let id = try #require(try await peer.sent()["id"])
+        let refused = await #expect(throws: JSONRPCError.self) { try await connection.request(.sum, [2]) }
+        resume.resolve()
+        let interrupt = try await peer.sent()
+        async let next = connection.request(.sum, [3])
+        let sent = try await peer.sent()
+        try peer.reply(["id": try #require(sent["id"]), "result": .integer(3)])
+        let total = try await next
+        connection.close()
+        try await running
+        expectNoDifference(expired?[case: \.timedOut], limit)
+        #expect(refused?.is(\.atCapacity) == true)
+        expectNoDifference(interrupt, control("Interrupt", id))
+        expectNoDifference(sent["params"], .array([.integer(3)]))
+        expectNoDifference(total, 3)
     }
 
     @Test func aReplyPastItsLimitLeavesTheNextRequestAlone() async throws {
@@ -198,19 +241,22 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
             async let chunks = connection.stream(.sum, [3]) { (replies: ResponseStream<Int, JSONRPCError>) async throws(JSONRPCError) in
                 var chunks = replies.makeAsyncIterator()
                 let first = try await chunks.next()
+                try await connection.notify(.progress, ["done": 2])
                 var second = replies.makeAsyncIterator()
                 return [first, try await second.next(), try await chunks.next(), try await chunks.next()]
             }
             let id = try #require(try await peer.sent()["id"])
             try peer.reply(["id": id, "chunk": .bool(true), "result": .array([.integer(1), .integer(2)])])
+            let progress = try await peer.sent()
             let first = try await peer.sent()
             try peer.reply(["id": id, "chunk": .bool(true), "result": .array([.integer(3)])])
             let second = try await peer.sent()
             try peer.reply(["id": id, "result": .null])
-            return (try await chunks, [first, second], id)
+            return (try await chunks, [progress, first, second], id)
         }
         expectNoDifference(chunks, [[1, 2], [3], nil, nil])
-        expectNoDifference(sent, [control("Ack", id), control("Ack", id)])
+        let progress: [String: JSONValue] = ["jsonrpc": .string("2.0"), "method": .string("progress"), "params": .object(["done": .integer(2)])]
+        expectNoDifference(sent, [progress, control("Ack", id), control("Ack", id)])
     }
 
     @Test func aStreamEndsWithTheRefusalOfItsPeerAfterTheChunksBeforeIt() async throws {
@@ -233,11 +279,14 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
     @Test func aStreamWithNoIdleLimitStaysOpenPastTheTimeoutOfTheConnection() async throws {
         let clock = TestClock()
         let chunk = try await Peer.connect(options: .init(timeout: .seconds(1), clock: clock)) { connection, peer in
+            let consuming = Deferred<Void, Never>()
             async let chunk = connection.stream(.sum, idleLimit: nil) { (replies: ResponseStream<Int, JSONRPCError>) async throws(JSONRPCError) in
                 var chunks = replies.makeAsyncIterator()
+                consuming.resolve()
                 return try await chunks.next()
             }
             let id = try #require(try await peer.sent()["id"])
+            try await consuming.value()
             await clock.advance(by: .seconds(3_600))
             try peer.reply(["id": id, "chunk": .bool(true), "result": .array([.integer(4)])])
             return try await chunk
@@ -286,7 +335,7 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
     }
 
     @Test(arguments: [nil, POSIXError(.ECONNRESET)]) func deliversOrderedNotificationsThenEndsCurrentAndFutureListeners(reset: POSIXError?) async throws {
-        try await Peer.connect { connection, peer in
+        let receive = { (connection: Connection<JSONRPCError>, peer: Peer) async throws in
             let progress = connection.subscribe(to: .progress)
             let total = connection.subscribe(to: .total)
             [#"{"jsonrpc":"2.0","method":"progress","params":{"done":4}}"#, #"{"jsonrpc":"2.0","method":"total","params":{"total":17}}"#, #"{"jsonrpc":"2.0","method":"progress","params":{"done":9}}"#]
@@ -305,6 +354,12 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
                 case nil: #expect(ending.is(\.closed))
                 }
             }
+        }
+        switch reset {
+        case nil: try await Peer.connect(receive)
+        case let reset?:
+            let failure = try await #require(throws: JSONRPCError.self) { try await Peer.connect(receive) }
+            #expect((failure[case: \.transport] as? POSIXError)?.code == reset.code)
         }
     }
 
@@ -347,13 +402,18 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
 
     // --- [CHILD_PROCESS]
 
-    @Test func theChildItNamesAnswersThroughItsStandardStreams() async throws {
-        let script = #"IFS= read -r line; printf '%s\n' "$line" | sed "s/\"method\":\"[^\"]*\"/\"result\":$$/""#
-        let connection = Connection(to: .process(Configuration(executable: .path("/bin/sh"), arguments: ["-c", script])), options: .init(timeout: .seconds(5)))
-        async let _ = Result(catching: connection.run)
-        let child = try #require(try await connection.processIdentifier)
+    @Test func theChildItNamesAnswersAndReceivesEOFAfterTheLastWrite() async throws {
+        let script = #"IFS= read -r line; printf '%s\n' "$line" | sed "s/\"method\":\"[^\"]*\"/\"result\":$$/"; cat >/dev/null && echo eof >&2"#
+        let lines = Mutex<[String]>([])
+        let child = Configuration(executable: .path("/bin/sh"), arguments: ["-c", script])
+        let connection = Connection(to: .process(child, standardError: { line in lines.withLock { $0.append(line) } }), options: .init(timeout: .seconds(5)))
+        async let running: Void = connection.run()
+        let identifier = try #require(try await connection.processIdentifier)
         let answer = try await connection.request(.sum)
-        expectNoDifference(answer, Int(child.value))
+        connection.close()
+        try await running
+        expectNoDifference(answer, Int(identifier.value))
+        expectNoDifference(lines.withLock(\.self), ["eof"])
     }
 
     @Test func endsWithTheStatusOfItsChildAndEachLineOfItsErrors() async throws {

@@ -6,7 +6,7 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryFolder) struct MachineLockTests {
+@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct MachineLockTests {
     private struct Refusal: Error {}
 
     private let refuse = { @Sendable (_: String) async throws in throw Refusal() }
@@ -42,9 +42,19 @@ internal import Testing
         #expect(await steps.reduce(into: []) { names, name in names.append(name) } == ["recovered from A child process", "ran", "ran again"])
     }
 
-    @Test func aHolderThatThrowsHasEnded() async throws {
+    @Test func aCancelledHolderThatThrowsHasEnded() async throws {
         let lock = MachineLock(try TemporaryFolder.current.url.appending(component: "turn.lock"))
-        await #expect(throws: Refusal.self) { try await lock.withLock { throw Refusal() } }
+        let result = await Result {
+            async let holder: Void = lock.withLock {
+                let waiter = Task.immediate { try await lock.withLock { Issue.record("A cancelled waiter ran") } }
+                waiter.cancel()
+                await #expect(throws: CancellationError.self) { try await waiter.value }
+                unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
+                throw Refusal()
+            }
+            try await holder
+        }
+        #expect(throws: Refusal.self) { try result.get() }
         try await lock.withLock(recover: refuse) {}
     }
 
@@ -67,14 +77,35 @@ internal import Testing
         await #expect(throws: Refusal.self) { try await lock.withLock(recover: refuse) {} }
     }
 
-    @Test func aHolderLendsItsTurnToEachOfItsChildrenThoughOneDied() async throws {
+    @Test func aSiblingWaitsForTheBorrowerAndRecoversAfterItsDeath() async throws {
         let file = try TemporaryFolder.current.url.appending(component: "turn.lock")
         try await MachineLock(file).withLock {
-            await #expect(processExitsWith: .success) { [file = file as URL] in try await Watchdog(limit: .seconds(10)).run("The first child") { try await MachineLock(file).withLock {} } }
-            await #expect(processExitsWith: .exitCode(7)) { [file = file as URL] in
-                try await Watchdog(limit: .seconds(10)).run("The second child") { try await MachineLock(file).withLock { _exit(7) } }
+            let first = Task {
+                await #expect(processExitsWith: .exitCode(7)) { [file = file as URL] in
+                    try await Watchdog(limit: .seconds(10)).run("The first child") {
+                        try await MachineLock(file).withLock {
+                            try Data().write(to: file.appendingPathExtension("entered"))
+                            try await TemporaryFolder.waitForFile(at: file.appendingPathExtension("waiting"))
+                            try Data().write(to: file.appendingPathExtension("leaving"))
+                            _exit(7)
+                        }
+                    }
+                }
             }
-            await #expect(processExitsWith: .success) { [file = file as URL] in try await Watchdog(limit: .seconds(10)).run("The third child") { try await MachineLock(file).withLock {} } }
+            await #expect(processExitsWith: .success) { [file = file as URL] in
+                try await Watchdog(limit: .seconds(10)).run("The second child") {
+                    try await TemporaryFolder.waitForFile(at: file.appendingPathExtension("entered"))
+                    let recovered = file.appendingPathExtension("recovered")
+                    let next = Task.immediate {
+                        try await MachineLock(file).withLock(recover: { _ in try Data(contentsOf: file.appendingPathExtension("leaving")).write(to: recovered) }) {
+                            _ = try Data(contentsOf: recovered)
+                        }
+                    }
+                    try Data().write(to: file.appendingPathExtension("waiting"))
+                    try await next.value
+                }
+            }
+            _ = await first.value
         }
         try await MachineLock(file).withLock(recover: refuse) {}
     }

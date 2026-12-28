@@ -118,15 +118,17 @@ struct HierarchyView: View {
                 case nil: return
                 }
             }.task(id: inspection.directedSelection) { [token = inspection.directedSelection] in
-                guard let token, token == inspection.selection, let id = inspection.selected else { return }
-                scroll.scrollTo(id)
-                await Task.yield()
-                switch inspection.takeDirection(token) {
-                case let id?: spokenRow = id
-                case nil: break
+                switch (token, inspection.selected) {
+                case (let token?, let id?) where token == inspection.selection:
+                    scroll.scrollTo(id)
+                    await Task.yield()
+                    switch inspection.takeDirection(token) {
+                    case let target?: spokenRow = target
+                    case nil: break
+                    }
+                default: break
                 }
-            }.onChange(of: query) { inspection.endHover() }
-                .onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down, action: navigate).accessibilityLabel("Accessibility hierarchy")
+            }.onChange(of: query) { inspection.endHover() }.onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down, action: navigate).accessibilityLabel("Accessibility hierarchy")
         }
     }
 
@@ -185,10 +187,8 @@ struct HierarchyView: View {
                 ).help(help)
             default: EmptyView()
             }
-        }.padding(.leading, min(CGFloat(entry.depth) * 14, 84)).padding(.vertical, 2).contentShape(.rect).help(tooltip)
-            .accessibilityElement(children: .contain).accessibilityLabel(spoken).accessibilityValue(disclosureState).accessibilityFocused($spokenRow, equals: entry.id)
-            .onHover { inside in inspection.hover(entry.id, inside: inside && phase == .active) }
-            .onDisappear { inspection.hover(entry.id, inside: false) }
+        }.padding(.leading, min(CGFloat(entry.depth) * 14, 84)).padding(.vertical, 2).contentShape(.rect).help(tooltip).accessibilityElement(children: .contain).accessibilityLabel(spoken)
+            .accessibilityValue(disclosureState).accessibilityFocused($spokenRow, equals: entry.id).onHoverIntent(isPaused: phase != .active) { inside in inspection.hover(entry.id, inside: inside) }
     }
 
     @ViewBuilder private func disclosure(_ entry: Outline<Inspection.Row>.Row, opened: Bool, canExpand: Bool) -> some View {

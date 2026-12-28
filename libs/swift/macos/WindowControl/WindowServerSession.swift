@@ -29,12 +29,15 @@ struct HiddenWindow: Codable, Equatable, Sendable {
     var process: ProcessInstance?
     var connection: Int32?
 
-    func matches(_ window: WindowRecord?) throws(WindowServerError) -> Bool {
-        guard let window, id == window.id, pid == window.ownerPID, process?.hasExited != true else { return false }
-        return switch (connection, window.ownerConnectionID) {
-        case (nil, _): true
-        case (.some, nil): throw .unanswered
-        case (let expected?, let observed?): expected == observed
+    func conflict(with window: WindowRecord?) -> WindowServerError? {
+        switch window {
+        case let window? where id == window.id && pid == window.ownerPID && (connection == nil || window.ownerConnectionID == nil || connection == window.ownerConnectionID):
+            switch Result(catching: { try process?.presence() }) {
+            case .success(.gone), .success(.replaced), .success(.zombie): .noSuchProcess
+            case .success(.living), .success(nil): connection == nil || window.ownerConnectionID != nil ? nil : .unanswered
+            case .failure: .unanswered
+            }
+        default: .noSuchProcess
         }
     }
 }
@@ -97,31 +100,35 @@ struct WindowServerSession: Sendable {
     }
 
     private func restoreHiddenWindows() throws(WindowServerError) {
-        let recorded = try WindowServerError.catching { try hidden?.read() ?? [] }
-        guard !recorded.isEmpty else { return }
-        let restored = restore(recorded)
-        let saved = WindowServerError.failure { () throws(WindowServerError) in try record(restored.pending) }
-        switch WindowServerError([restored.failure, saved].compactMap(\.self)) {
-        case let failure?: throw failure
-        case nil: ()
+        switch try WindowServerError.catching({ try hidden?.read() ?? [] }) {
+        case []: return
+        case let recorded:
+            let restored = restore(recorded)
+            let saved = WindowServerError.failure { () throws(WindowServerError) in try record(restored.pending) }
+            switch WindowServerError([restored.failure, saved].compactMap(\.self)) {
+            case let failure?: throw failure
+            case nil: return
+            }
         }
     }
 
     private func restore(_ windows: [HiddenWindow]) -> (pending: [HiddenWindow], gone: Set<CGWindowID>, failure: WindowServerError?) {
-        guard !windows.isEmpty else { return ([], [], nil) }
-        let listed: IdentifiedArrayOf<WindowRecord>
-        do throws(WindowServerError) { listed = try connection.windows(.ids(windows.map(\.id)), reading: []) } catch { return (windows, [], error) }
-        var gone: Set<CGWindowID> = []
-        let failures = windows.compactMap { window -> (window: HiddenWindow, error: WindowServerError)? in
-            let failure = WindowServerError.failure { () throws(WindowServerError) in
-                switch try window.matches(listed[id: window.id]) {
-                case true: try connection.performTransaction([.transform(window.id, .identity), .alpha(window.id, window.alpha)], synchronous: true)
-                case false: gone.insert(window.id)
-                }
+        let listing = Result { () throws(WindowServerError) -> IdentifiedArrayOf<WindowRecord> in try windows.isEmpty ? [] : connection.windows(.ids(windows.map(\.id)), reading: []) }
+        switch listing {
+        case .failure(let error): return (windows, [], error)
+        case .success(let listed):
+            let unresolved = windows.compactMap { window -> (window: HiddenWindow, error: WindowServerError, gone: Bool)? in
+                let conflict = window.conflict(with: listed[id: window.id])
+                let failure =
+                    conflict
+                    ?? WindowServerError.failure { () throws(WindowServerError) in
+                        try connection.performTransaction([.transform(window.id, .identity), .alpha(window.id, window.alpha)], synchronous: true)
+                    }
+                return failure.map { (window, $0, conflict == .noSuchProcess) }
             }
-            return failure.map { (window, $0) }
+            let (pending, gone) = unresolved.partitioned(by: \.gone)
+            return (pending.map(\.window), Set(gone.map(\.window.id)), pending.isEmpty ? nil : .recoveryPending(pending.map(\.error)))
         }
-        return (failures.map(\.window), gone, failures.isEmpty ? nil : .recoveryPending(failures.map(\.error)))
     }
 
     // --- [EFFECTS]
@@ -211,7 +218,7 @@ struct WindowServerSession: Sendable {
 
     func write(_ requests: [FrameWriteRequest], in desktop: DesktopState, motion: WindowMotion, policy: FrameWritePolicy) async -> (report: FrameWriteReport, failures: [WindowServerError]) {
         @Sendable func apply(
-            motion: FrameMotion, excluding gone: Set<CGWindowID> = [], sources: IdentifiedArrayOf<WindowRecord> = [], onSettled: (FrameWriteReport) async -> Void = { _ in }
+            motion: FrameMotion, excluding gone: Set<CGWindowID> = [], sources: IdentifiedArrayOf<WindowRecord> = [], onSettled: @MainActor (FrameWriteReport) -> Void = { _ in }
         ) async -> FrameWriteReport {
             let (retired, live) = requests.partitioned { request in
                 let owner = desktop.windows[.init(rawValue: request.windowID)]
@@ -222,11 +229,19 @@ struct WindowServerSession: Sendable {
             case .some: await onSettled(FrameWriteReport(outcomes: failures))
             case nil: ()
             }
-            guard !live.isEmpty else { return FrameWriteReport(outcomes: failures) }
-            let targets = sources.isEmpty ? live : live.map { request in
-                sources[id: request.windowID].map { FrameWriteRequest($0, to: request.targetFrame, animates: request.animates, mode: request.mode, placement: request.placement) } ?? request
-            }
-            let report = await connection.setFrames(targets, motion: motion, policy: policy, in: desktop.displays, clock: self.clock, onSettled: onSettled)
+            let targets =
+                sources.isEmpty
+                ? live
+                : live.map { request in
+                    switch sources[id: request.windowID] {
+                    case let source? where source.ownerConnectionID != nil:
+                        FrameWriteRequest(source, to: request.targetFrame, animates: request.animates, mode: request.mode, placement: request.placement)
+                    default: request
+                    }
+                }
+            let report =
+                targets.isEmpty
+                ? FrameWriteReport() : await connection.setFrames(targets, motion: motion, policy: policy, in: desktop.displays, clock: self.clock) { report in await onSettled(report) }
             return FrameWriteReport(outcomes: report.outcomes.merging(failures) { _, refusal in refusal }, restorationFailures: report.restorationFailures)
         }
         let eased: FrameMotion =
@@ -234,92 +249,126 @@ struct WindowServerSession: Sendable {
             case .instant: .instant
             case .frame(let timing), .proxy(let timing, _, _): await .system(.eased(over: timing.duration, every: timing.interval))
             }
-        guard case .proxy(_, let mode, let rendering) = motion, case .eased = eased else { return (await apply(motion: eased), []) }
 
         @MainActor func animate(
-            _ moves: [WindowMove], windows: [CGWindowID: HiddenWindow], sources: IdentifiedArrayOf<WindowRecord>, pending: [HiddenWindow], missing: Set<CGWindowID>
+            _ moves: [WindowMove], mode: WindowProxyMode, rendering: WindowMotion.ProxyRendering, sources: IdentifiedArrayOf<WindowRecord>, pending: [HiddenWindow], missing: Set<CGWindowID>
         ) async -> (report: FrameWriteReport, failures: [WindowServerError]) {
-            var active = windows
-            var waiting = pending
+            let pictures = await hud.proxy(moves, mode: mode, rendering: rendering, on: connection)
+            defer { pictures?.dismiss() }
+            var active = moves
             var gone = missing
             var failures: [WindowServerError] = []
 
-            func save() {
-                do throws(WindowServerError) { try record(waiting + active.values) } catch { failures.append(error) }
+            func save() throws(WindowServerError) { try record(pending + active.map(\.window)) }
+
+            func refresh(at progress: Double? = nil) throws(WindowServerError) {
+                let listed = try connection.windows(.ids(active.map(\.id)), reading: [])
+                let conflicts = active.compactMap { move in move.window.conflict(with: listed[id: move.id]).map { (move.id, $0) } }
+                let departed = conflicts.compactMap { id, error in error == .noSuchProcess ? id : nil }
+                gone.formUnion(departed)
+                active.removeAll { move in gone.contains(move.id) || progress == nil && (listed[id: move.id]?.bounds != move.from || listed[id: move.id]?.alpha != move.window.alpha) }
+                hud.removeBorder(for: gone, in: desktop)
+                pictures?.advance(to: progress ?? 0, keeping: Set(active.map(\.id)))
+                switch progress {
+                case .some where !departed.isEmpty: try save()
+                default: ()
+                }
+                switch progress {
+                case _ where conflicts.count != departed.count: throw .unanswered
+                case let progress? where !active.isEmpty:
+                    let pictured = pictures?.presented ?? []
+                    try connection.performTransaction(
+                        active.compactMap { move in
+                            switch move.id {
+                            case let id where pictured.contains(id): listed[id: id]?.alpha == 0 ? nil : .alpha(id, 0)
+                            case let id: .transform(id, move.transform(at: Float(progress)))
+                            }
+                        })
+                default: return
+                }
             }
 
-            @MainActor func present(_ progress: Double, _ pictured: Set<CGWindowID>) throws(WindowServerError) -> Set<CGWindowID> {
-                let listed = try connection.windows(.ids(Array(active.keys)), reading: [])
-                let live: [CGWindowID: HiddenWindow] = try WindowServerError.catching { try active.filter { id, window in try window.matches(listed[id: id]) } }
-                switch live.count {
-                case active.count: ()
-                default:
-                    gone.formUnion(Set(active.keys).subtracting(live.keys))
-                    active = live
-                    save()
+            do throws(WindowServerError) {
+                try WindowServerError.checkCancellation()
+                try refresh()
+                switch active {
+                case []: return (await apply(motion: .instant, excluding: gone, sources: sources), [])
+                default: try save()
                 }
-                let operations = moves.flatMap { move -> [WindowTransactionOperation] in
-                    guard let window = active[move.id] else { return [] }
-                    return pictured.contains(move.id)
-                        ? [.alpha(move.id, 0)]
-                        : [.transform(move.id, move.transform(at: Float(progress))), .alpha(move.id, window.alpha)]
-                }
-                try connection.performTransaction(operations)
-                return Set(active.keys)
-            }
+            } catch { return (await apply(motion: .instant, excluding: gone, sources: sources), [error]) }
 
-            return await hud.animate(moves, owners: windows.mapValues(\.pid), motion: eased, mode: mode, rendering: rendering, on: connection, present: present) { retire in
-                func reveal(_ settled: Set<CGWindowID>) {
-                    let batch = settled.compactMap { active.removeValue(forKey: $0) }
-                    defer { retire(settled, gone.intersection(settled)) }
-                    guard !batch.isEmpty else { return }
-                    let restored = restore(batch.filter { !gone.contains($0.id) })
+            pictures?.show()
+            let stopped = await eased.steps(clock: clock).first { progress in
+                do throws(WindowServerError) {
+                    try WindowServerError.checkCancellation()
+                    try refresh(at: progress)
+                    return active.isEmpty
+                } catch {
+                    failures.append(error)
+                    return true
+                }
+            }
+            let interrupted = stopped == nil ? WindowServerError.failure(of: WindowServerError.checkCancellation) : nil
+            failures += [interrupted].compactMap(\.self)
+
+            func reveal(_ settled: Set<CGWindowID>) {
+                switch active.filter({ settled.contains($0.id) }) {
+                case []: return
+                case let batch:
+                    let restored = restore(batch.compactMap { gone.contains($0.id) ? nil : $0.window })
                     gone.formUnion(restored.gone)
-                    waiting += restored.pending
-                    failures += [restored.failure].compactMap(\.self)
-                    save()
+                    let released = settled.subtracting(restored.pending.map(\.id))
+                    active.removeAll { released.contains($0.id) }
+                    failures += [restored.failure, WindowServerError.failure(of: save)].compactMap(\.self)
+                    hud.removeBorder(for: gone, in: desktop)
+                    pictures?.advance(to: 1, keeping: Set(active.map(\.id)))
                 }
+            }
 
+            return await withTaskCancellationShield {
+                let finalFrame = active.isEmpty ? nil : WindowServerError.failure { () throws(WindowServerError) in try refresh(at: 1) }
+                failures += [finalFrame].compactMap(\.self)
                 let written = await apply(motion: .instant, excluding: gone, sources: sources) { report in
                     gone.formUnion(report.outcomes.compactMap { id, result in result == .failure(.noSuchProcess) ? id : nil })
                     reveal(Set(report.outcomes.keys))
                 }
-                switch active.first {
-                case .some: reveal(Set(active.keys))
-                case nil: ()
-                }
+                reveal(Set(active.map(\.id)))
                 let outcomes = written.outcomes.merging(gone.lazy.map { ($0, FrameWriteOutcome.failure(.noSuchProcess)) }) { _, retired in retired }
                 return (FrameWriteReport(outcomes: outcomes, restorationFailures: written.restorationFailures), failures)
             }
         }
 
-        var missing: Set<CGWindowID> = []
-        do throws(WindowServerError) {
-            let pending = try WindowServerError.catching { try hidden?.read() ?? [] }
-            let unresolved = Set(pending.map(\.id))
-            let candidates = requests.reversed().filter { $0.animates && $0.targetFrame.isFiniteNonEmpty && !unresolved.contains($0.windowID) }
-            let sources = try connection.windows(.ids(candidates.map(\.windowID)), reading: [.cornerRadii])
-            var windows: [CGWindowID: HiddenWindow] = [:]
-            let moves = candidates.compactMap { request -> WindowMove? in
-                let id = request.windowID
-                guard let window = sources[id: id], let owner = desktop.windows[.init(rawValue: id)], window.ownerPID == request.pid, owner.matches(window), owner.process?.hasExited != true else {
-                    missing.insert(id)
-                    return nil
+        switch (motion, eased) {
+        case (.proxy(_, let mode, let rendering), .eased):
+            do throws(WindowServerError) {
+                try WindowServerError.checkCancellation()
+                let pending = try WindowServerError.catching { try hidden?.read() ?? [] }
+                let unresolved = Set(pending.map(\.id))
+                let candidates = requests.reversed().filter { $0.animates && $0.targetFrame.isFiniteNonEmpty && !unresolved.contains($0.windowID) }
+                let sources: IdentifiedArrayOf<WindowRecord> = try candidates.isEmpty ? [] : connection.windows(.ids(candidates.map(\.windowID)), reading: [.cornerRadii])
+                let resolved = candidates.map { request -> (missing: CGWindowID?, move: WindowMove?) in
+                    let id = request.windowID
+                    switch (sources[id: id], desktop.windows[.init(rawValue: id)]) {
+                    case (let window?, let owner?)
+                    where window.ownerPID == request.pid && owner.pid == request.pid && (window.ownerConnectionID == nil || owner.matches(window)) && owner.process?.hasExited != true:
+                        let eligible = owner.matches(window) && window.bounds.isFiniteNonEmpty && window.bounds != request.targetFrame && window.alpha > 0 && window.alpha <= 1
+                        let process = eligible ? owner.process ?? (try? ProcessInstance(of: window.ownerPID)) : nil
+                        let original = HiddenWindow(id: id, pid: window.ownerPID, alpha: window.alpha, process: process, connection: window.ownerConnectionID)
+                        let move =
+                            eligible && (process != nil || original.connection != nil)
+                            ? WindowMove(window: original, from: window.bounds, to: request.targetFrame, cornerRadii: window.cornerRadii ?? desktop.policy.fallbackWindowCornerRadii) : nil
+                        return (nil, move)
+                    default: return (id, nil)
+                    }
                 }
-                guard window.bounds.isFiniteNonEmpty, window.bounds != request.targetFrame else { return nil }
-                let process = owner.process ?? (try? ProcessInstance(of: window.ownerPID))
-                windows[id] = HiddenWindow(id: id, pid: window.ownerPID, alpha: window.alpha, process: process, connection: window.ownerConnectionID)
-                return WindowMove(
-                    id: id, from: window.bounds.applying(.quartzToAppKit), to: request.targetFrame.applying(.quartzToAppKit),
-                    cornerRadii: window.cornerRadii ?? desktop.policy.fallbackWindowCornerRadii, opacity: window.alpha)
-            }
-            switch (moves.isEmpty, missing.isEmpty) {
-            case (true, true): return (await apply(motion: .instant, sources: sources), [])
-            case (false, _): try record(pending + windows.values)
-            case (true, false): ()
-            }
-            return await animate(moves, windows: windows, sources: sources, pending: pending, missing: missing)
-        } catch { return (await apply(motion: .instant, excluding: missing), [error]) }
+                let missing = Set(resolved.compactMap(\.missing))
+                return switch resolved.compactMap(\.move) {
+                case []: (await apply(motion: .instant, excluding: missing, sources: sources), [])
+                case let moves: await animate(moves, mode: mode, rendering: rendering, sources: sources, pending: pending, missing: missing)
+                }
+            } catch { return (await apply(motion: .instant), [error]) }
+        default: return (await apply(motion: eased), [])
+        }
     }
 
     // --- [OVERLAYS]

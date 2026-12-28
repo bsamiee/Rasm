@@ -341,7 +341,7 @@ extension ActionStep.ScrollArea {
             let goal = min(max(position.value - distance[position.axis] / span[position.axis], 0), 1)
             do throws(AccessibilityError) {
                 switch goal {
-                case position.value: return .proven(.scrollLimit)
+                case position.value: return .proven(.scrollLimit, route: nil)
                 case _ where try await position.bar.value.writable():
                     try await position.bar.value(assign: .real(value: goal))
                     return .answered(.position(self))

@@ -6,6 +6,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Encoding
 @unsafe @preconcurrency internal import Metal
+internal import OrderedCollections
 internal import Processes
 internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
@@ -28,6 +29,7 @@ struct CapturePlan: Sendable {
     let frame: CGRect
     let windows: [CGWindowID]
     let connection: ServerConnection
+    let application: RunningApplication
     let ownerPID: pid_t
 
     static func shareable(onScreenWindowsOnly: Bool = true) async throws(AutomationError) -> SCShareableContent {
@@ -48,7 +50,7 @@ struct CapturePlan: Sendable {
             let captured = try await service.captureWindow(number, region: frame, options: options, ownerPID: ownerPID)
             return (captured.image, captured.bounds, true)
         }
-        return try await AutomationError.catching { () async throws(any Error) -> (image: CGImage, frame: CGRect, backingStore: Bool) in
+        let captured = try await AutomationError.catching { () async throws(any Error) -> (image: CGImage, frame: CGRect, backingStore: Bool) in
             switch content {
             case .backingStore(let number):
                 do throws(WindowServerError) { return try await stored(number) } catch where error == .noBackingStore && !Task.isCancelled {
@@ -67,6 +69,8 @@ struct CapturePlan: Sendable {
                 }
             }
         }
+        try AutomationError.catching { try application.requireLive() }
+        return captured
     }
 }
 
@@ -76,7 +80,10 @@ extension ApplicationSession {
     func capturePlan(_ source: Capture.Source, showing menus: Bool, content cached: SCShareableContent? = nil) async -> [Result<CapturePlan, AutomationError>] {
         let pid = instance.process.pid
         let rows: [CGWindowID: InstanceState.Window]
-        switch Result(catching: { () throws(AutomationError) in try InstanceState.Window.listed(in: connection, of: pid) }) {
+        switch Result(catching: { () throws(AutomationError) in
+            try requireOpen()
+            return try InstanceState.Window.listed(in: connection, of: pid)
+        }) {
         case .success(let listed): rows = listed.keyed(by: \.number)
         case .failure(let unread): return Array(repeating: .failure(unread), count: source.windows?.count ?? 1)
         }
@@ -85,12 +92,13 @@ extension ApplicationSession {
             switch menus {
             case false: [:]
             case true:
-                Dictionary(grouping: open.values.filter { $0.kind == .menu && !$0.closed }.flatMap { menu -> [(host: CGWindowID, menu: CGWindowID)] in
-                    let lineage = Swift.sequence(first: menu) { current in
-                        (current.parent ?? openedBy[current.ref]?.container).flatMap { open[$0] ?? bars[$0] }
-                    }.dropFirst().prefix(open.count + bars.count)
-                    return menu.window.map { number in lineage.compactMap(\.window).filter { $0 != number }.map { ($0, number) } } ?? []
-                }, by: \.host).mapValues { Set($0.map(\.menu)) }
+                Dictionary(
+                    grouping: open.values.filter { $0.kind == .menu && !$0.closed }.flatMap { menu -> [(host: CGWindowID, menu: CGWindowID)] in
+                        let lineage = Swift.sequence(first: menu) { current in (current.parent ?? self.openedBy[current.ref]?.container).flatMap { self.open[$0] ?? self.bars[$0] } }.dropFirst()
+                            .prefix(open.count + bars.count)
+                        return menu.window.map { number in lineage.compactMap(\.window).filter { $0 != number }.map { ($0, number) } } ?? []
+                    }, by: \.host
+                ).mapValues { Set($0.map(\.menu)) }
             }
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?), AutomationError>] =
             switch source {
@@ -157,7 +165,7 @@ extension ApplicationSession {
                             )
                         case (let bounds?, let row?, nil, _, _), (let bounds?, let row?, .some, _, nil): (.backingStore(row.number), bounds, [row.number])
                         }
-                    return CapturePlan(content: chosen, frame: frame, windows: shown, connection: connection, ownerPID: owner)
+                    return CapturePlan(content: chosen, frame: frame, windows: shown, connection: connection, application: instance, ownerPID: owner)
                 }
             }
         }

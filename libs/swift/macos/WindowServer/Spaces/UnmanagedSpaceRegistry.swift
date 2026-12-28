@@ -581,7 +581,8 @@ public actor UnmanagedSpaceRegistry {
 
     private func requireMembership(of id: CGWindowID, to destination: SpaceRecord.ID?, excluding source: SpaceRecord.ID?, backend: skylight_space_backend) throws(WindowServerError) {
         try SpaceChange.wait {
-            client.membership(id, backend).map { current in !current.contains(0) && (destination.map { Set(current) == [$0] } ?? !current.isEmpty) && (source.map { !current.contains($0) } ?? true) } == true
+            client.membership(id, backend).map { current in !current.contains(0) && (destination.map { Set(current) == [$0] } ?? !current.isEmpty) && (source.map { !current.contains($0) } ?? true) }
+                == true
         }
     }
 
@@ -655,8 +656,9 @@ public struct LockScreenSpace: ~Copyable, Sendable {
         case let id?:
             let candidate = ServerTransport.windows(.ids([id]), excludingDesktopElements: false, reading: [], on: space.connection)?.first
             switch candidate {
-            case let record? where record.id == id && record.ownerPID == getpid() && record.ownerConnection == space.connection
-                && record.bounds.applying(.quartzToAppKit).integral == window.frame.integral && Int(record.level) == window.level.rawValue:
+            case let record?
+            where record.id == id && record.ownerPID == getpid() && record.ownerConnection == space.connection && record.bounds.applying(.quartzToAppKit).integral == window.frame.integral
+                && Int(record.level) == window.level.rawValue:
                 try bind([id])
             default: throw .absent
             }

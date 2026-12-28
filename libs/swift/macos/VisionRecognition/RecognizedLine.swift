@@ -44,13 +44,11 @@ extension RecognizedLine {
         let candidates = observation.topCandidates(limit)
         let languages = observation.recognitionLanguages
         let text = candidates.first?.string ?? observation.transcript
-        let words = candidates.first.map { candidate in
-            text.words(language: languages.first?.minimalIdentifier).map { Word($0, of: candidate, confidence: nil, in: space) }
-        }
+        let words = candidates.first.map { candidate in text.words(language: languages.first?.minimalIdentifier).map { Word($0, of: candidate, confidence: nil, in: space) } }
         self.init(
             text: text, confidence: (candidates.first?.confidence ?? observation.confidence).finite, quad: space.quad(observation), words: words ?? [],
-            alternatives: candidates.dropFirst().map { candidate in Word(candidate.string[...], of: candidate, confidence: candidate.confidence.finite, in: space) },
-            languages: languages, direction: observation.textDirection, isTitle: observation.isTitle, shouldWrapToNextLine: observation.shouldWrapToNextLine)
+            alternatives: candidates.dropFirst().map { candidate in Word(candidate.string[...], of: candidate, confidence: candidate.confidence.finite, in: space) }, languages: languages,
+            direction: observation.textDirection, isTitle: observation.isTitle, shouldWrapToNextLine: observation.shouldWrapToNextLine)
     }
 }
 
@@ -67,7 +65,7 @@ extension String {
         let words = tokenizer.tokens(for: bounds)
         let gaps = RangeSet(bounds).subtracting(RangeSet(words)).ranges
         let symbols = gaps.flatMap { self[$0].split(whereSeparator: \.isWhitespace) }
-        return (words.map { self[$0] } + symbols).sorted { $0.startIndex < $1.startIndex }
+        return (words.map { self[$0] } + symbols).sorted { left, right in left.startIndex < right.startIndex }
     }
 }
 

@@ -96,9 +96,7 @@ struct Shot: Sendable {
     private func matchesCatalog(_ cached: SCShareableContent) throws(WindowServerError) -> Bool {
         let current = try currentFamily()
         let windows = cached.windows.keyed(by: \.windowID) { _, first, _ in first }
-        return !family.isEmpty && current.allSatisfy { record in
-            windows[record.id].map { $0.frame == record.bounds && $0.owningApplication?.processID == record.ownerPID } == true
-        }
+        return !family.isEmpty && current.allSatisfy { record in windows[record.id].map { $0.frame == record.bounds && $0.owningApplication?.processID == record.ownerPID } == true }
     }
 
     func capture(_ regions: [(filter: SCContentFilter, frame: CGRect)], in frame: CGRect, density: CGFloat? = nil, fallbackDisplays: [SCDisplay] = []) async throws(WindowServerError) -> Screenshot {
@@ -136,9 +134,7 @@ struct Shot: Sendable {
                     screenRegions(of: region, on: fallbackDisplays) { display in SCContentFilter(display: display, including: windows) }
                 default: throw error
                 }
-            do throws(WindowServerError) { return try await capture(fallback, in: region, density: density) } catch let refused {
-                throw refused == .cancelled ? .cancelled : error.adding([refused])
-            }
+            do throws(WindowServerError) { return try await capture(fallback, in: region, density: density) } catch let refused { throw refused == .cancelled ? .cancelled : error.adding([refused]) }
         }
     }
 
@@ -154,8 +150,7 @@ struct Shot: Sendable {
         let screenshot = try await capture(size: size, windows: filter.includedWindows) { config in
             switch filter.style {
             case .window: ()
-            default:
-                config.sourceRect = output == source ? .zero : output.offsetBy(dx: -source.minX, dy: -source.minY)
+            default: config.sourceRect = output == source ? .zero : output.offsetBy(dx: -source.minX, dy: -source.minY)
             }
             return try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: config)
         }
@@ -227,11 +222,7 @@ struct Shot: Sendable {
     }
 }
 
-extension WindowRecord {
-    fileprivate func sameCaptureTarget(as current: Self) -> Bool {
-        sameOwner(as: current) && (parentID == nil || current.hasParentInformation && parentID == current.parentID)
-    }
-}
+extension WindowRecord { fileprivate func sameCaptureTarget(as current: Self) -> Bool { sameOwner(as: current) && (parentID == nil || current.hasParentInformation && parentID == current.parentID) } }
 
 package struct WindowCaptureSource: Sendable {
     package static let live = Self(
@@ -318,7 +309,8 @@ package struct WindowCaptureSource: Sendable {
         let children = family.dropFirst().map(\.id)
         let targets = [windowID] + children
         let owners = catalog?.owners ?? family.ownerProcesses
-        let shot = Shot(options: options, includeChildWindows: includesChildWindows && children.isEmpty, turns: turns, catalog: catalog?.screen, family: family, connection: connection,
+        let shot = Shot(
+            options: options, includeChildWindows: includesChildWindows && children.isEmpty, turns: turns, catalog: catalog?.screen, family: family, connection: connection,
             owners: Set(family.map(\.ownerPID)).compactMap { owners[$0] })
         let captured: (screenshot: Screenshot, bounds: CGRect, children: [CGWindowID]) =
             switch method {

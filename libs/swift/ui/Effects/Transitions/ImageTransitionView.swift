@@ -24,8 +24,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
 
         fileprivate func layer(at progress: Double, in size: CGSize, to destination: Image?, separation: CGFloat, context: EffectContext, budget: EffectBudget) -> InlinePass {
             let phase = reversed ? 1 - progress : progress
-            return transition.layer(
-                at: CGFloat(phase), in: size, to: destination, separation: reversed ? -separation : separation, context: context.withTime(phase * interval), budget: budget)
+            return transition.layer(at: CGFloat(phase), in: size, to: destination, separation: reversed ? -separation : separation, context: context.withTime(phase * interval), budget: budget)
         }
     }
 
@@ -56,9 +55,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
             presentedSource = source
             active = nil
         case nil where key == presentedKey: presentedSource = source
-        case nil:
-            active = Active(
-                fromKey: presentedKey, fromSource: presentedSource, toKey: key, toSource: source, transition: transition, startedAt: timestamp, interval: duration, startProgress: 0)
+        case nil: active = Active(fromKey: presentedKey, fromSource: presentedSource, toKey: key, toSource: source, transition: transition, startedAt: timestamp, interval: duration, startProgress: 0)
         case let flight? where key == flight.toKey: active?.toSource = source
         case let flight? where key == flight.fromKey:
             presentedKey = flight.toKey
@@ -120,9 +117,9 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
 
     public var body: some View {
         let destination = state.active.flatMap { flight in destinationImage?(flight.reversed ? flight.fromSource : flight.toSource) }
-        ImageCrossing(state: state, destination: destination, content: content) { state.settle(at: CACurrentMediaTime()) }
-            .environment(\.surfaceEffectColors, (state.active?.transition ?? transition).authoredColors)
-            .onChange(of: input, initial: true) { present() }.onChange(of: policy.motion.permitsCrossfade) { present() }
+        ImageCrossing(state: state, destination: destination, content: content) { state.settle(at: CACurrentMediaTime()) }.environment(
+            \.surfaceEffectColors, (state.active?.transition ?? transition).authoredColors
+        ).onChange(of: input, initial: true) { present() }.onChange(of: policy.motion.permitsCrossfade) { present() }
     }
 
     private func present() {
@@ -171,13 +168,13 @@ private struct ImageCrossing<Key: Hashable & Sendable, Source: Sendable, Page: V
                     ForEach(pages, id: \.key) { item in
                         let current = item.key == visible
                         let source = item.key == first.key
-                        Color.clear.frame(width: size.width, height: size.height).overlay { item.page }.clipped().compositingGroup()
-                            .opacity(source ? opacity.from : opacity.to).offset(y: current ? 0 : step).blendMode(pass == nil && !source ? .plusLighter : .normal)
-                            .allowsHitTesting(current).accessibilityHidden(!current).transition(.identity)
+                        Color.clear.frame(width: size.width, height: size.height).overlay { item.page }.clipped().compositingGroup().opacity(source ? opacity.from : opacity.to).offset(
+                            y: current ? 0 : step
+                        ).blendMode(pass == nil && !source ? .plusLighter : .normal).allowsHitTesting(current).accessibilityHidden(!current).transition(.identity)
                     }
-                }.frame(height: size.height + step, alignment: .top).compositingGroup().visualEffect { view, _ in
-                    view.applying(pass ?? .disabled, isEnabled: pass != nil)
-                }.frame(height: size.height, alignment: .top).onChange(of: progress >= 1, initial: true) { settle() }
+                }.frame(height: size.height + step, alignment: .top).compositingGroup().visualEffect { view, _ in view.applying(pass ?? .disabled, isEnabled: pass != nil) }.frame(
+                    height: size.height, alignment: .top
+                ).onChange(of: progress >= 1, initial: true) { settle() }
             }
         }.clipped()
     }

@@ -6,8 +6,9 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func endless(_ value: Int, ended: Deferred<Int, Never>) -> @Sendable () async throws(Refusal) -> Int {
+private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended: Deferred<Int, Never>) -> @Sendable () async throws(Refusal) -> Int {
     { () async throws(Refusal) in
+        started?.resolve()
         _ = await Result(catching: Task.waitForCancellation)
         ended.resolve(value)
         return value
@@ -49,8 +50,10 @@ private func endless(_ value: Int, ended: Deferred<Int, Never>) -> @Sendable () 
 
     @Test func expiresAtTheDeadlineAndCancelsTheWork() async throws {
         let clock = TestClock()
+        let started = Deferred<Void, Never>()
         let ended = Deferred<Int, Never>()
-        let bounded = Task.immediate { try await Task.withDeadline(in: .seconds(5), clock: clock, endless(1, ended: ended)) }
+        let bounded = Task.immediate { try await Task.withDeadline(in: .seconds(5), clock: clock, endless(1, started: started, ended: ended)) }
+        _ = await started.outcome()
         await clock.advance(by: .seconds(4))
         #expect(!ended.isResolved)
         await clock.advance(by: .seconds(1))
@@ -59,21 +62,19 @@ private func endless(_ value: Int, ended: Deferred<Int, Never>) -> @Sendable () 
         #expect(ended.isResolved)
     }
 
-    @Test(arguments: [Duration.seconds(4), .seconds(5)], [Result<Int, Refusal>.success(1), .failure(Refusal(field: "work"))])
-    func answersWithWorkFinishedBeforeTheDeadline(spent: Duration, work: Result<Int, Refusal>) async {
+    private static let boundaries: [(Duration, Result<Int, Refusal>, Result<Int?, Refusal>)] = [
+        (.seconds(4), .success(1), .success(1)), (.seconds(4), .failure(Refusal(field: "work")), .failure(Refusal(field: "work"))), (.seconds(5), .success(1), .success(nil)),
+        (.seconds(5), .failure(Refusal(field: "work")), .success(nil))
+    ]
+
+    @Test(arguments: boundaries) func expiresAtEqualityEvenWhenTheTimerHasNotReturned(spent: Duration, work: Result<Int, Refusal>, expected: Result<Int?, Refusal>) async {
         let clock = HeldClock { _ in try await Task.waitForCancellation() }
-        let limit = Duration.seconds(5)
         let outcome = await Result { () async throws(Refusal) in
-            try await Task.withDeadline(in: limit, clock: clock) { () async throws(Refusal) -> Int in
+            try await Task.withDeadline(in: .seconds(5), clock: clock) { () async throws(Refusal) -> Int in
                 clock.advance(by: spent)
                 return try work.get()
             }
         }
-        let expected: Result<Int?, Refusal> =
-            switch spent {
-            case ..<limit: work.map(Optional.some)
-            default: .success(nil)
-            }
         #expect(outcome == expected)
     }
 

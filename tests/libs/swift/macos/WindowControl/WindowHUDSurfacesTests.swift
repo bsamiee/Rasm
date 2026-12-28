@@ -89,16 +89,19 @@ struct WindowHUDSurfacesTests {
     }
 
     private static let move = WindowMove(
-        id: 42, from: CGRect(x: 150, y: 800, width: 300, height: 150), to: CGRect(x: 200, y: 250, width: 100, height: 50), cornerRadii: .uniform(16), opacity: 1)
+        window: HiddenWindow(id: 42, pid: 70, alpha: 0.75, connection: 8), from: CGRect(x: -150, y: 250, width: 300, height: 150), to: CGRect(x: -100, y: 900, width: 150, height: 75),
+        cornerRadii: .uniform(16))
 
-    @Test(arguments: [(overlay_flags.continuous_corners, true), (overlay_flags([.continuous_corners, .reduce_motion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(
-        flags: overlay_flags, moves: Bool
-    ) { expectNoDifference(Self.move.transform(at: 0.5, flags: flags) != .identity, moves) }
+    @Test func aWindowStaysInPlaceUnderReducedMotion() {
+        expectNoDifference(Self.move.transform(at: 0.5, flags: [.continuous_corners, .reduce_motion]), .identity)
+        expectNoDifference(Self.move.transform(at: 0.5), CGAffineTransform(a: 0.75, b: 0, c: 0, d: 0.75, tx: -12.5, ty: 306.25))
+    }
 
     @Test func aMovingWindowIsPlacedFromTheTopLeftOfItsCanvas() {
-        let placed = Self.move.instance(in: CGRect(x: 100, y: 200, width: 1_000, height: 800), at: 0.25, direction: .vanish, style: .standard)
+        let placed = Self.move.instance(in: CGRect(x: -200, y: 200, width: 1_000, height: 800), at: 0.25, direction: .vanish, style: .standard)
         expectNoDifference(placed.bounds, CGRect(x: 50, y: 50, width: 300, height: 150))
-        expectNoDifference(placed.targetBounds, CGRect(x: 100, y: 700, width: 100, height: 50))
+        expectNoDifference(placed.targetBounds, CGRect(x: 100, y: 700, width: 150, height: 75))
+        expectNoDifference(placed.opacity, 0.75)
     }
 
     @Test(arguments: [Float(0), 0.25, 1]) func aWindowAppearsAlongThePathItVanishesBy(progress: Float) {
@@ -151,12 +154,11 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(model, second)
     }
 
-    @Test func aStartShowsTheWindowsThatACrashLeftHiddenAndNoOther() throws {
-        let hidden = HiddenWindow(id: 1, pid: 70, alpha: 0.9, connection: 8)
+    @Test func recoveryDistinguishesAnUnreadableOwnerFromAReplacement() {
         let owners: [WindowRecord?] = [
-            WindowRecord(id: 1, ownerPID: 70, bounds: .zero, ownerConnection: 8), WindowRecord(id: 1, ownerPID: 71, bounds: .zero, ownerConnection: 8),
-            WindowRecord(id: 1, ownerPID: 70, bounds: .zero, ownerConnection: 9), nil
+            WindowRecord(id: 42, ownerPID: 70, bounds: .zero, ownerConnection: 8), WindowRecord(id: 42, ownerPID: 71, bounds: .zero, ownerConnection: 8),
+            WindowRecord(id: 42, ownerPID: 70, bounds: .zero, ownerConnection: 9), WindowRecord(id: 42, ownerPID: 70, bounds: .zero), nil
         ]
-        expectNoDifference(try owners.map(hidden.matches), [true, false, false, false])
+        expectNoDifference(owners.map(Self.move.window.conflict(with:)), [nil, .noSuchProcess, .noSuchProcess, .unanswered, .noSuchProcess])
     }
 }

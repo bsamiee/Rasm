@@ -169,8 +169,7 @@ private final class RecognitionJob: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func startRecognition<Options: Decodable & Sendable, Outcome: Encodable & Sendable>(
-    _ image: CGImage, _ options: UnsafeBufferPointer<UInt8>, completion: UnsafeMutablePointer<CInt>,
-    _ recognize: @escaping @Sendable (CGImage, Options) async throws(DarwinExportsError) -> Outcome
+    _ image: CGImage, _ options: UnsafeBufferPointer<UInt8>, completion: UnsafeMutablePointer<CInt>, _ recognize: @escaping @Sendable (CGImage, Options) async throws(DarwinExportsError) -> Outcome
 ) -> OpaquePointer? {
     do throws(Errno) {
         let (reader, writer) = try FileDescriptor.pipe(options: [.closeOnFork, .closeOnExec])

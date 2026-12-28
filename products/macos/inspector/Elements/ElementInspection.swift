@@ -32,9 +32,7 @@ nonisolated struct ElementInspection: Sendable {
             guidance = input.guidance
             request = { first, second in
                 input.parse(first, second).map { argument, values in
-                    .parameter(attribute.name, values) { element, timeout async throws(AccessibilityError) in
-                        output(try await element.parameterizedAttribute(attribute)(argument, timeout: timeout))
-                    }
+                    .parameter(attribute.name, values) { element, timeout async throws(AccessibilityError) in output(try await element.parameterizedAttribute(attribute)(argument, timeout: timeout)) }
                 }
             }
         }
@@ -61,9 +59,7 @@ nonisolated struct ElementInspection: Sendable {
                 default: nil
                 }
             }
-            func position(_ label: String) -> Input<Int> {
-                Input(labels: (label, nil), guidance: "Enter a whole number starting at zero.") { first, _ in index(first).map { ($0, [String($0)]) } }
-            }
+            func position(_ label: String) -> Input<Int> { Input(labels: (label, nil), guidance: "Enter a whole number starting at zero.") { first, _ in index(first).map { ($0, [String($0)]) } } }
             func coordinates<Value: Sendable>(_ labels: (String, String), _ convert: @escaping @Sendable (CGFloat, CGFloat) -> Value) -> Input<Value> {
                 Input(labels: labels, guidance: "Enter two finite numbers.") { first, second in
                     switch (Double(first.trimmingCharacters(in: .whitespacesAndNewlines)), Double(second.trimmingCharacters(in: .whitespacesAndNewlines))) {
@@ -72,9 +68,9 @@ nonisolated struct ElementInspection: Sendable {
                     }
                 }
             }
-            let screenPoint = coordinates(("Screen X", "Screen Y")) { CGPoint(x: $0, y: $1) }
-            let layoutPoint = coordinates(("Layout X", "Layout Y")) { CGPoint(x: $0, y: $1) }
-            let size = coordinates(("Width", "Height")) { CGSize(width: $0, height: $1) }
+            let screenPoint = coordinates(("Screen X", "Screen Y"), CGPoint.init(x:y:))
+            let layoutPoint = coordinates(("Layout X", "Layout Y"), CGPoint.init(x:y:))
+            let size = coordinates(("Width", "Height"), CGSize.init(width:height:))
             let offset = position("Index (UTF-16)")
             let range: @Sendable (Range<Int>) -> AttributeValue<Element> = AttributeValue<Element>.characterRange(_:)
             return [
@@ -83,8 +79,8 @@ nonisolated struct ElementInspection: Sendable {
                 Self(names.cellForColumnAndRow, cell, output: AttributeValue.element(id:)), Self(names.lineForIndex, offset, output: AttributeValue.integer(value:)),
                 Self(names.rangeForIndex, offset, output: range), Self(names.styleRangeForIndex, offset, output: range), Self(names.rangeForLine, position("Line"), output: range),
                 Self(names.rangeForPosition, screenPoint, output: range), Self(names.layoutPointForScreenPoint, screenPoint, output: AttributeValue.point(value:)),
-                Self(names.screenPointForLayoutPoint, layoutPoint, output: AttributeValue.point(value:)),
-                Self(names.layoutSizeForScreenSize, size, output: AttributeValue.size(value:)), Self(names.screenSizeForLayoutSize, size, output: AttributeValue.size(value:))
+                Self(names.screenPointForLayoutPoint, layoutPoint, output: AttributeValue.point(value:)), Self(names.layoutSizeForScreenSize, size, output: AttributeValue.size(value:)),
+                Self(names.screenSizeForLayoutSize, size, output: AttributeValue.size(value:))
             ]
         }()
     }

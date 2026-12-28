@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CustomDump
 internal import Darwin
 internal import Files
 internal import Foundation
@@ -19,15 +20,25 @@ internal import Testing
         _ = try fileCall { unsafe FilePath(path).withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
         let reading = OwnedFileDescriptor(try FileDescriptor.open(FilePath(path), .readWrite))
         await #expect(processExitsWith: .signal(SIGKILL)) { [path = path as String] in
-            setpgid(0, 0)
+            switch getpgrp() {
+            case getpid(): break
+            default: _ = try fileCall { setpgid(0, 0) }
+            }
             let command = try ExitCommand("/bin/sh", arguments: ["-c", #"echo ran > "$0""#, path])
             kill(0, SIGKILL)
             pause()
             try command.cancel()
         }
         let chunks = reading.descriptor.chunks()
-        let written = await Task.withDeadline(in: .seconds(10)) { await chunks.results().first { _ in true } }
-        #expect(written != nil)
+        let written = try await Task.withDeadline(in: .seconds(10)) {
+            var message = Data()
+            _ = try await chunks.first { chunk in
+                message.append(chunk)
+                return message.contains(UInt8(ascii: "\n"))
+            }
+            return message
+        }
+        expectNoDifference(try #require(written), Data("ran\n".utf8))
     }
 
     @Test func runsNothingOnceCancelled() async throws {

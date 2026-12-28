@@ -221,7 +221,8 @@ extension ApplicationSession {
         _ options: Recording.Options, unrecorded: Recording.Unrecorded = .skip, run: @escaping @Sendable (@escaping @Sendable (Int) -> Void) async throws(AutomationError) -> Value
     ) async -> (value: Result<Value, AutomationError>, frames: Result<[Recording.KeyFrame], AutomationError>, restored: AutomationError?) {
         let ran = Mutex<Result<Value, AutomationError>?>(nil)
-        let pid = instance.process.pid
+        let process = instance.process
+        let pid = process.pid
         let documents = self.documents()
         let recorded = await Result { () async throws(AutomationError) in
             try requireOpen()
@@ -259,11 +260,11 @@ extension ApplicationSession {
                                 }
                             case (let window?, true, .window, _, _): (SCContentFilter(desktopIndependentWindow: window), nil, nil)
                             case (_, true, _, nil, _): throw .outsideDisplays
-                            case (_, true, .application, let display?, 1) where requested != nil:
-                                (
-                                    SCContentFilter(display: display, excludingApplications: content.applications.filter { running in !recorded.contains(running.processID) }, exceptingWindows: []),
-                                    display, nil
-                                )
+                            case (let window?, true, .application, let display?, 1) where requested != nil:
+                                switch window.owningApplication {
+                                case let owner?: (SCContentFilter(display: display, including: [owner], exceptingWindows: []), display, nil)
+                                case nil: throw .absent
+                                }
                             case (_, true, _, let display?, 1): (SCContentFilter(display: display, including: selected), display, nil)
                             case (_, true, _, .some, _): throw .spansDisplays
                             }
@@ -300,7 +301,15 @@ extension ApplicationSession {
                         let bound = policy.recordingTimeout
                         var consumed = Result<KeyFrameSelection, AutomationError>.failure(.cancelled)
                         let streamed = await Result { () async throws(WindowServerError) in
-                            try await CaptureService.stream(filter, configuration: configuration, recording: movie) { stream async throws(WindowServerError) in
+                            try await CaptureService.stream(
+                                filter, configuration: configuration, recording: movie,
+                                prepare: { _ in
+                                    switch try process.presence() {
+                                    case .living: ()
+                                    case .gone, .replaced, .zombie: throw WindowServerError.noSuchProcess
+                                    }
+                                }
+                            ) { stream async throws(WindowServerError) in
                                 consumed = await Result { () async throws(AutomationError) -> KeyFrameSelection in
                                     let opening = try await Task.withDeadline(in: bound) { () async throws(AutomationError) -> (RecordedFrame, CGRect)? in
                                         let shown = try await AutomationError.catching { try await stream.changes.first { change in change.frame != nil }?.frame }
@@ -325,7 +334,7 @@ extension ApplicationSession {
                                     let folded = Deferred<KeyFrameSelection, AutomationError>()
                                     return try await Task.race(
                                         { () async throws(AutomationError) -> KeyFrameSelection in
-                                            try AutomationError.checkCancellation()
+                                            try await self.requireOpen()
                                             let events = self.live.stream().compactMap(\.event)
                                             async let _ = events.forEach { event in marks.withLock { held in held.append(.event(event)) } }
                                             try AutomationError.checkCancellation()
