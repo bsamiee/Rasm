@@ -182,7 +182,7 @@
     const auto turn = rotation(settings.angle + control.x);
     const auto velocity = [&](const float2 at) { return safe_div(turn * domain_sample(flow, domain, at * scale, 0.0F).xy, float2(domain.texel_size)); };
     const auto advanced = [&](const Path path) {
-        const float2 moved = step * velocity(path.at - 0.5F * step * velocity(path.at));
+        const float2 moved = step * midway(path.at, -step, velocity);
         return Path{path.at - moved, path.length + metal::length(moved * float2(domain.texel_size)), span_level(metal::length(moved))};
     };
     const auto weight = [&](const Path path) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };

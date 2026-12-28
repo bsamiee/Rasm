@@ -310,13 +310,6 @@ static inline auto double_difference(const ulong bits, const float2 origin) -> f
     return exponent == -bias ? -origin.x - origin.y : exponent <= bias ? number : digits == implied ? side * INFINITY : NAN;
 }
 
-static inline auto ordered_bits(const float number) -> uint {
-    const uint bits = as_type<uint>(number);
-    return (bits >> 31U) != 0U ? ~bits : bits | (1U << 31U);
-}
-
-static inline auto ordered_number(const uint bits) -> float { return as_type<float>((bits >> 31U) != 0U ? bits & ~(1U << 31U) : ~bits); }
-
 // --- [ROWS]
 
 static inline auto column_value(const chart_column column, const uint row) -> float {
