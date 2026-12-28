@@ -9,7 +9,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal struct PlacedOutline: Codable, FieldDesign {
+struct PlacedOutline: Codable, FieldDesign {
     let center: SIMD2<Float>
     let half: SIMD2<Float>
     let corner: Float
@@ -111,7 +111,7 @@ extension Following {
     public static func drawing(id: some Hashable & Sendable, _ content: @escaping @Sendable (inout GraphicsContext, CGSize) -> Void) -> Self { .picture(.made(DrawnPicture(id: id, content))) }
 }
 
-extension Varying { internal var drivers: EffectDriver { value == 0 ? [] : follows?.field.drivers ?? [] } }
+extension Varying { var drivers: EffectDriver { value == 0 ? [] : follows?.field.drivers ?? [] } }
 
 extension FieldPicture {
     fileprivate var covering: field_lane {
@@ -128,7 +128,7 @@ extension FieldPicture {
 // --- [KNOTS]
 
 extension [FieldResponse.Knot] {
-    internal static func steps(from start: Float, to end: Float, _ value: (Float) -> Float) -> Self {
+    static func steps(from start: Float, to end: Float, _ value: (Float) -> Float) -> Self {
         let steps = end > start ? 8 : 1
         return (0...steps).map { step in
             let share = Float(step) / Float(steps)
@@ -138,7 +138,7 @@ extension [FieldResponse.Knot] {
 }
 
 extension Float {
-    internal var eased: Self {
+    var eased: Self {
         let share = Swift.min(Swift.max(self, 0), 1)
         return share * share * (3 - 2 * share)
     }
@@ -147,14 +147,14 @@ extension Float {
 // --- [FORMATS]
 
 extension MTLPixelFormat {
-    internal var hasAlpha: Bool {
+    var hasAlpha: Bool {
         switch self {
         case .r8Unorm, .r8Unorm_srgb, .r8Snorm, .r16Unorm, .r16Snorm, .r16Float, .r32Float, .rg8Unorm, .rg8Unorm_srgb, .rg8Snorm, .rg16Unorm, .rg16Snorm, .rg16Float, .rg32Float: false
         default: true
         }
     }
 
-    internal var working: Self {
+    var working: Self {
         switch self {
         case .r32Float, .rg32Float, .rgba32Float: .rgba32Float
         default: .rgba16Float

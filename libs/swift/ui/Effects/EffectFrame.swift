@@ -13,19 +13,17 @@ public import ShadingLayout
     public var context: EffectContext = .idle
     public var budget: EffectBudget = .full
     public var canvas: CGRect? = nil
-    @Init(.ignore) internal var window: CGPoint? = nil
-    @Init(.ignore) internal var grids: FieldGrids? = nil
-    @Init(.ignore) internal var survey: EffectSurvey? = nil
+    @Init(.ignore) var window: CGPoint? = nil
+    @Init(.ignore) var grids: FieldGrids? = nil
+    @Init(.ignore) var survey: EffectSurvey? = nil
 }
 
 @MemberwiseInit(.public) public struct EffectTextures: Editable, Sendable {
     public var source: (any MTLTexture)? = nil
     public var destination: any MTLTexture
     public var session: ComputeEffectSession
-    @Init(.ignore) internal var limit: EffectLimit? = nil
+    @Init(.ignore) var limit: EffectLimit? = nil
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EffectFrame {
     public init(size: CGSize, context: EffectContext = .idle, budget: EffectBudget = .full) { self.init(bounds: CGRect(origin: .zero, size: size), context: context, budget: budget) }
@@ -46,7 +44,7 @@ extension EffectFrame {
         return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
     }
 
-    @safe internal func refusal<Record: BitwiseCopyable>(of record: Record, by fits: (UnsafePointer<Record>, UInt32, UInt32, UnsafeMutablePointer<scheduling_refusal>?) -> Bool) -> RenderingError? {
+    @safe func refusal<Record: BitwiseCopyable>(of record: Record, by fits: (UnsafePointer<Record>, UInt32, UInt32, UnsafeMutablePointer<scheduling_refusal>?) -> Bool) -> RenderingError? {
         func pixels(_ points: CGFloat) -> UInt32 { UInt32(min(max((points / context.pixelLength).rounded(.up), 1), CGFloat(UInt32.max))) }
         var refusal = unsafe scheduling_refusal()
         let isDrawable = withUnsafePointer(to: record) { record in unsafe fits(record, pixels(bounds.width), pixels(bounds.height), &refusal) }
@@ -67,7 +65,7 @@ extension EffectFrame {
         return lies && shown != whole ? (shading_kernel_origin(first), shading_kernel_origin(whole)) : nil
     }
 
-    internal var layer: MTLRegion? {
+    var layer: MTLRegion? {
         let drawn = canvas ?? bounds
         let (first, shown, whole) = (texels(bounds.minX - drawn.minX, bounds.minY - drawn.minY), texels(drawn.width, drawn.height), pixels)
         let end: SIMD2<Int> = first &+ whole
@@ -75,7 +73,7 @@ extension EffectFrame {
         return lies && shown != whole ? MTLRegionMake2D(first.x, first.y, whole.x, whole.y) : nil
     }
 
-    internal func part(_ window: PictureWindows.Window) -> Self {
+    func part(_ window: PictureWindows.Window) -> Self {
         let pixel = context.pixelLength
         return with { frame in
             frame.bounds = bounds.offsetBy(dx: -CGFloat(window.origin.x) * pixel, dy: -CGFloat(window.origin.y) * pixel)
@@ -83,14 +81,14 @@ extension EffectFrame {
         }
     }
 
-    internal func size(of picture: any MTLTexture) -> CGSize { part == nil ? context.size(of: picture) : bounds.size }
+    func size(of picture: any MTLTexture) -> CGSize { part == nil ? context.size(of: picture) : bounds.size }
 
-    internal var margin: SIMD4<Float> {
+    var margin: SIMD4<Float> {
         let whole = canvas ?? bounds
         return SIMD4(Float(bounds.minX - whole.minX), Float(bounds.minY - whole.minY), Float(whole.maxX - bounds.maxX), Float(whole.maxY - bounds.maxY))
     }
 
-    internal func viewed(in view: CGRect, showing layer: CGRect?, over canvas: CGRect? = nil, reading grids: FieldGrids? = nil) -> Self {
+    func viewed(in view: CGRect, showing layer: CGRect?, over canvas: CGRect? = nil, reading grids: FieldGrids? = nil) -> Self {
         var frame = self
         (frame.bounds, frame.canvas) = (layer.map { layer in layer.offsetBy(dx: view.minX, dy: view.minY) } ?? view, canvas ?? view)
         (frame.window, frame.grids) = (layer == nil ? nil : view.origin, grids)
@@ -99,21 +97,21 @@ extension EffectFrame {
 
     public func at(_ time: Double) -> Self { with { frame in frame.context.time = time } }
 
-    internal func laid(_ texture: any MTLTexture) -> Field {
+    func laid(_ texture: any MTLTexture) -> Field {
         let margin = margin
         return .laid(texture, over: bounds.size.extent + margin.lowHalf + margin.highHalf, from: -margin.lowHalf)
     }
 }
 
 extension EffectTextures {
-    internal func content() throws(RenderingError) -> any MTLTexture {
+    func content() throws(RenderingError) -> any MTLTexture {
         switch source {
         case let source?: source
         case nil: throw .unmet(.requiredInput)
         }
     }
 
-    internal func lit(
+    func lit(
         in encoding: shading_color_encoding, of frame: EffectFrame, label: String, into graph: inout PassGraph,
         _ draw: (_ light: (any MTLTexture)?, _ picture: any MTLTexture, inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) {
@@ -124,7 +122,7 @@ extension EffectTextures {
     }
 }
 
-// --- [TEXTURES]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLTexture {
     func requireExtent(of textures: [any MTLTexture]) throws(RenderingError) {

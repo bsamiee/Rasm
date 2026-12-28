@@ -37,20 +37,18 @@ internal import simd
     public var surroundings: Surroundings? = nil
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension EffectScene {
-    internal var drivers: EffectDriver { [depth, whole?.light, whole?.depth, surroundings?.radiance].compactMap(\.self).drivers }
+    var drivers: EffectDriver { [depth, whole?.light, whole?.depth, surroundings?.radiance].compactMap(\.self).drivers }
 
-    internal var readsContent: Bool { [depth, whole?.light, whole?.depth, surroundings?.radiance].contains { picture in picture?.source == .content } }
+    var readsContent: Bool { [depth, whole?.light, whole?.depth, surroundings?.radiance].contains { picture in picture?.source == .content } }
 
-    internal func reads(in frame: EffectFrame) -> (depth: Bool, whole: Bool, wholeDepth: Bool, surroundings: Bool) {
+    func reads(in frame: EffectFrame) -> (depth: Bool, whole: Bool, wholeDepth: Bool, surroundings: Bool) {
         (depth: depth != nil, whole: whole != nil || frame.held != nil, wholeDepth: wholeDepth(in: frame) != nil, surroundings: surroundings != nil)
     }
 
     private func wholeDepth(in frame: EffectFrame) -> FieldPicture? { whole == nil && frame.held != nil ? depth : whole?.depth }
 
-    internal func views(of size: SIMD2<Int>, in frame: EffectFrame) throws(RenderingError) -> (seen: shading_camera_view, whole: shading_camera_view) {
+    func views(of size: SIMD2<Int>, in frame: EffectFrame) throws(RenderingError) -> (seen: shading_camera_view, whole: shading_camera_view) {
         let part = frame.part
         switch (whole?.part, part) {
         case (nil, nil): return (try eye.view(width: size.x, height: size.y), shading_camera_view())
@@ -77,7 +75,7 @@ extension EffectScene {
         }
     }
 
-    internal func pictures(
+    func pictures(
         beside light: (any MTLTexture)? = nil, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> (depth: (any MTLTexture)?, whole: (any MTLTexture)?, wholeDepth: (any MTLTexture)?, surroundings: (any MTLTexture)?) {
         let kept = try surveyed(light, of: textures, in: frame, into: &graph)
@@ -88,7 +86,7 @@ extension EffectScene {
         )
     }
 
-    internal var environment: shading_light_environment {
+    var environment: shading_light_environment {
         var environment = shading_light_environment()
         (environment.turn, environment.gain) = (surroundings?.turn ?? .zero, packed_float3(surroundings?.gain ?? .one))
         return environment
@@ -112,8 +110,10 @@ extension EffectScene.Eye {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension EffectTextures {
-    internal func leveled(_ picture: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+    func leveled(_ picture: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
         switch picture {
         case let flat? where flat.textureType == .type2D && flat.mipmapLevelCount < MipPyramid.levelCount(width: flat.width, height: flat.height): try session.pyramid(of: flat, into: &graph)
         default: picture
@@ -122,7 +122,7 @@ extension EffectTextures {
 }
 
 extension Camera {
-    internal func placed(width: Int, height: Int) throws(RenderingError) -> shading_camera_view {
+    func placed(width: Int, height: Int) throws(RenderingError) -> shading_camera_view {
         var view = try view(width: width, height: height)
         view.camera.view_to_world.rows.3 += SIMD4(SIMD3<Float>(origin), 0)
         return view

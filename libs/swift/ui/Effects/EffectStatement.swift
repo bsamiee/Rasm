@@ -19,19 +19,17 @@ public struct UnreadEffect: WarpStep {
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [refusal] }
 }
 
-internal enum EffectLayer {
+enum EffectLayer {
     case limit(EffectLimit)
     case number(AuthoredRecord.Member, String)
 }
 
-internal protocol WrappedEffect: Effect {
+protocol WrappedEffect: Effect {
     associatedtype Base: Effect
 
     var base: Base { get }
     var layer: EffectLayer { get }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension UnkeptEffect {
     public init(from _: any Decoder) throws(any Error) {
@@ -48,18 +46,8 @@ extension UnreadEffect: Codable {
 
     public func encode(to encoder: any Encoder) throws(any Error) { try stated.encode(to: encoder) }
 
-    internal init(_ stated: JSONValue, for error: RenderingError) { self.init(refusal: error.refusal ?? .init(.malformed, stating: "\(error)"), stated: stated) }
+    init(_ stated: JSONValue, for error: RenderingError) { self.init(refusal: error.refusal ?? .init(.malformed, stating: "\(error)"), stated: stated) }
 }
-
-extension DesignParts {
-    internal static func effects(_ info: [CodingUserInfoKey: Any]) -> DesignParts {
-        let parts = of(info)
-        parts.know(.effects)
-        return parts
-    }
-}
-
-// --- [WRAPPERS]
 
 extension WrappedEffect {
     fileprivate static func read(from decoder: any Decoder) throws(any Error) -> Self {
@@ -72,6 +60,18 @@ extension WrappedEffect {
 
     fileprivate func write(to encoder: any Encoder) throws(any Error) { try statement(by: DesignParts.effects(encoder.userInfo)).encode(to: encoder) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DesignParts {
+    static func effects(_ info: [CodingUserInfoKey: Any]) -> DesignParts {
+        let parts = of(info)
+        parts.know(.effects)
+        return parts
+    }
+}
+
+// --- [WRAPPERS]
 
 extension Limited: Codable {
     public init(from decoder: any Decoder) throws(any Error) { self = try Self.read(from: decoder) }
@@ -96,7 +96,7 @@ extension Effect {
         return (self as? any WrappedEffect).map { wrapped in opened(wrapped) } ?? (self, [])
     }
 
-    internal func statement(named name: String? = nil, by parts: DesignParts) throws(RenderingError) -> JSONValue {
+    func statement(named name: String? = nil, by parts: DesignParts) throws(RenderingError) -> JSONValue {
         let (base, layers) = unwrapped
         let own: JSONValue =
             switch base {
@@ -117,14 +117,14 @@ extension Effect {
 // --- [READING]
 
 extension JSONValue {
-    internal func effect(by parts: DesignParts) -> any Effect {
+    func effect(by parts: DesignParts) -> any Effect {
         switch Result(catching: { () throws(RenderingError) in try made(by: parts) }) {
         case .success(let effect): effect
         case .failure(let error): UnreadEffect(self, for: error)
         }
     }
 
-    internal func effect<Kind>(by parts: DesignParts, else reason: String, _ unread: (UnreadEffect) -> Kind) -> Kind {
+    func effect<Kind>(by parts: DesignParts, else reason: String, _ unread: (UnreadEffect) -> Kind) -> Kind {
         let name = self["effect"]?.text
         return effect(by: parts) as? Kind ?? unread(UnreadEffect(self, for: .refused(.init(.unfit, at: name, stating: "\(name ?? "This") \(reason)"))))
     }

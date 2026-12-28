@@ -38,8 +38,6 @@ public indirect enum EffectColor: Hashable, Sendable {
     public static func theme(_ token: KeyPath<ThemeUniforms, SIMD4<Float>>) -> Self { .token(Token(token)) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension EffectColor {
     public func opacity(_ opacity: Double) -> Self { .faded(self, to: Float(opacity)) }
 
@@ -49,7 +47,7 @@ extension EffectColor {
 
     public static func light(_ light: packed_float3, opacity: Float = 1) -> Self { .light(SIMD4(light.x, light.y, light.z, opacity)) }
 
-    internal var stated: [Color] {
+    var stated: [Color] {
         switch self {
         case .stated(let color): [color]
         case .token, .light: []
@@ -114,4 +112,6 @@ extension EffectColor: Codable {
     }
 }
 
-extension BinaryFloatingPoint { internal var unit: Self { Swift.min(Swift.max(self, 0), 1) } }
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension BinaryFloatingPoint { var unit: Self { Swift.min(Swift.max(self, 0), 1) } }

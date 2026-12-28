@@ -8,7 +8,7 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal struct EffectSurvey: Equatable, Sendable {
+struct EffectSurvey: Equatable, Sendable {
     private static let longestSide = 1 << 11
 
     let size: SIMD2<Int>
@@ -20,21 +20,23 @@ internal struct EffectSurvey: Equatable, Sendable {
     var small: SIMD2<Int> { pointwiseMax(size &>> SIMD2(repeating: halvings), .one) }
 }
 
-internal struct EffectSweep: Sendable {
+struct EffectSweep: Sendable {
     let reach: PictureWindows.Reach
     let encode: @Sendable (EffectTextures, EffectFrame, PictureWindows.Window, inout PassGraph) throws(RenderingError) -> Void
 }
 
-internal protocol SweptEffect: ComputeEffect { func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] }
+protocol SweptEffect: ComputeEffect { func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] }
+
+private enum Standing<Owner> {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ComputeEffect { internal func swept(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try (self as? any SweptEffect)?.sweeps(in: frame) ?? [] } }
+extension ComputeEffect { func swept(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try (self as? any SweptEffect)?.sweeps(in: frame) ?? [] } }
 
 extension EffectFrame {
-    internal var held: EffectSurvey? { survey.flatMap { survey in survey.isTaken ? nil : survey } }
+    var held: EffectSurvey? { survey.flatMap { survey in survey.isTaken ? nil : survey } }
 
-    internal func covering(_ size: SIMD2<Int>) -> Self { with { frame in frame.context.pixelLength = bounds.width / CGFloat(size.x) } }
+    func covering(_ size: SIMD2<Int>) -> Self { with { frame in frame.context.pixelLength = bounds.width / CGFloat(size.x) } }
 
     fileprivate func taking(_ survey: EffectSurvey) -> Self {
         covering(survey.small).with { frame in
@@ -46,10 +48,8 @@ extension EffectFrame {
 
 // --- [STANDING]
 
-private enum Standing<Owner> {}
-
 extension EffectTextures {
-    internal func standing<Owner, Role: Hashable & Sendable>(
+    func standing<Owner, Role: Hashable & Sendable>(
         _: Owner.Type, _ formats: [Role: MTLPixelFormat], size: SIMD2<Int>, in graph: borrowing PassGraph
     ) throws(RenderingError) -> [Role: any MTLTexture] {
         try session.resources(of: Standing<Owner>.self, for: (size.x, size.y), in: graph) { allocator throws(RenderingError) in
@@ -61,7 +61,7 @@ extension EffectTextures {
 // --- [DRAWING]
 
 extension ComputeEffectSession {
-    internal func submit(_ effect: some ComputeEffect, over picture: ImageTexture?, into frame: ImageFrame, in whole: EffectFrame) async throws(RenderingError) -> GPUSubmission {
+    func submit(_ effect: some ComputeEffect, over picture: ImageTexture?, into frame: ImageFrame, in whole: EffectFrame) async throws(RenderingError) -> GPUSubmission {
         let (ring, output, size) = (frame.queue.ring, frame.texture, SIMD2(frame.texture.width, frame.texture.height))
         let survey = EffectSurvey(of: size)
         let held = whole.with { frame in frame.survey = survey }

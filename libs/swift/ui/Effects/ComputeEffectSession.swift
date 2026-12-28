@@ -13,9 +13,9 @@ public final class ComputeEffectSession: Sendable {
         private let earlier: [any MTLAllocation]
         private let held = Mutex<[any MTLAllocation]>([])
 
-        internal init(on device: any MTLDevice, continuing earlier: [any MTLAllocation] = []) { (self.device, self.earlier) = (device, earlier) }
+        init(on device: any MTLDevice, continuing earlier: [any MTLAllocation] = []) { (self.device, self.earlier) = (device, earlier) }
 
-        internal var memory: [any MTLAllocation] { held.withLock(\.self) }
+        var memory: [any MTLAllocation] { held.withLock(\.self) }
 
         public func track(_ allocation: any MTLAllocation) { track([allocation]) }
 
@@ -64,7 +64,7 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
-    internal struct Identity: Hashable, Sendable {
+    struct Identity: Hashable, Sendable {
         static let root = Self(parts: [])
 
         private var parts: [ConcurrencyExtras.AnyHashableSendable]
@@ -87,20 +87,20 @@ public final class ComputeEffectSession: Sendable {
         func lies(in scope: Self) -> Bool { parts.starts(with: scope.parts) }
     }
 
-    internal struct Slot: Hashable {
+    struct Slot: Hashable {
         let scope: Identity
         let owner: ObjectIdentifier
     }
 
     private struct LoopSide: Hashable, Sendable { let isOdd: Bool }
 
-    internal struct Entry {
+    struct Entry {
         let key: Identity
         let value: any Sendable
         let memory: [any MTLAllocation]
     }
 
-    internal struct State {
+    struct State {
         fileprivate var queue: (any MTL4CommandQueue)?
         fileprivate var isResident = false
         fileprivate var needsFrame = false
@@ -123,7 +123,7 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
-    internal final class Storage: Sendable {
+    final class Storage: Sendable {
         fileprivate let ring: FrameRing?
         let held: Mutex<State>
 
@@ -148,11 +148,11 @@ public final class ComputeEffectSession: Sendable {
     }
 
     public let device: any MTLDevice
-    internal let storage: Storage
-    internal let stage: StageTime
+    let storage: Storage
+    let stage: StageTime
     private let path: Identity
 
-    internal var scope: Identity { stage.turn.map { turn in path.appending(LoopSide(isOdd: !turn.isMultiple(of: 2))) } ?? path }
+    var scope: Identity { stage.turn.map { turn in path.appending(LoopSide(isOdd: !turn.isMultiple(of: 2))) } ?? path }
 
     public convenience init(device: any MTLDevice) { self.init(device: device, storage: Storage(ring: nil)) }
 
@@ -166,13 +166,13 @@ public final class ComputeEffectSession: Sendable {
 
     public var shared: ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, stage: stage) }
 
-    internal func staged(_ change: (inout StageTime) -> Void) -> ComputeEffectSession {
+    func staged(_ change: (inout StageTime) -> Void) -> ComputeEffectSession {
         var stage = stage
         change(&stage)
         return ComputeEffectSession(device: device, storage: storage, path: path, stage: stage)
     }
 
-    internal func paced(_ pace: @escaping @Sendable (Double) -> Double) -> ComputeEffectSession {
+    func paced(_ pace: @escaping @Sendable (Double) -> Double) -> ComputeEffectSession {
         staged { [stage, path] next in
             next.place = path
             next.paced = { time in pace(stage.shown(at: time)) }
@@ -186,7 +186,7 @@ public final class ComputeEffectSession: Sendable {
 
     public func requestFrame() { storage.held.withLock { state in state.needsFrame = true } }
 
-    internal func takeFrameRequest() -> Bool { storage.held.withLock { state in exchange(&state.needsFrame, with: false) } }
+    func takeFrameRequest() -> Bool { storage.held.withLock { state in exchange(&state.needsFrame, with: false) } }
 
     public var history: Int {
         get { storage.held.withLock(\.history) }
@@ -230,7 +230,7 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
-    internal func prepared<each Key: Hashable & Sendable, Held: Sendable>(
+    func prepared<each Key: Hashable & Sendable, Held: Sendable>(
         of owner: Any.Type, for key: (repeat each Key), into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> Held,
         filling passes: (Held, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Held {

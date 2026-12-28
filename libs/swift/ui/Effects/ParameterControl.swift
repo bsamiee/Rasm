@@ -34,8 +34,6 @@ public struct ParameterControl: View {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ParameterControl {
     public init?<Record: ListedRecord & BitwiseCopyable>(
         _ member: WritableKeyPath<Record, Float>, of record: Binding<Record>, titled title: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }

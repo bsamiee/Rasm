@@ -21,9 +21,9 @@ public enum InlinePass: Sendable {
     case gaussianBlur(radius: CGFloat)
     case unsupported(RenderingError)
 
-    internal static let disabled = EffectDraw.unchanged.inline()
+    static let disabled = EffectDraw.unchanged.inline()
 
-    internal var configuration: (shader: Shader, reach: CGSize, usage: Shader.UsageType)? {
+    var configuration: (shader: Shader, reach: CGSize, usage: Shader.UsageType)? {
         switch self {
         case .color(let shader): (shader, .zero, .colorEffect)
         case .distortion(let shader, let reach, _): (shader, reach, .distortionEffect)
@@ -32,14 +32,14 @@ public enum InlinePass: Sendable {
         }
     }
 
-    internal var refusal: RenderingError? {
+    var refusal: RenderingError? {
         switch self {
         case .unsupported(let refusal): refusal
         case .color, .distortion, .layer, .gaussianBlur: nil
         }
     }
 
-    internal var spread: CGSize {
+    var spread: CGSize {
         switch self {
         case .distortion(_, let reach, let spread), .layer(_, let reach, let spread): spread ?? reach
         case .gaussianBlur(let radius): .square(Float(radius) * 3)
@@ -69,12 +69,12 @@ public enum EffectPass: Sendable {
 }
 
 extension EffectPass {
-    internal static func drawn(by effect: some ComputeEffect) -> Self {
+    static func drawn(by effect: some ComputeEffect) -> Self {
         .surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try graph.encode(effect, textures, in: frame) }
     }
 }
 
-internal struct ResolvedEffectPass: Identifiable, Sendable {
+struct ResolvedEffectPass: Identifiable, Sendable {
     struct EffectKey: Hashable, Sendable {
         let type: ObjectIdentifier
         let scope: [ConcurrencyExtras.AnyHashableSendable]
@@ -126,11 +126,11 @@ public protocol ComputeEffect: Effect {
     func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
 }
 
-internal protocol LayerEffect: ComputeEffect {}
+protocol LayerEffect: ComputeEffect {}
 
 public protocol EffectGroup: Effect { var parts: [any Effect] { get } }
 
-internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in frame: EffectFrame) -> [Range<Double>]? }
+protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in frame: EffectFrame) -> [Range<Double>]? }
 
 extension Effect {
     public var drivers: EffectDriver { [] }
@@ -141,9 +141,9 @@ extension Effect {
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
 
-    internal func settled(in context: EffectContext) -> Self { context.reduceTransparency ? withoutTransparency : self }
+    func settled(in context: EffectContext) -> Self { context.reduceTransparency ? withoutTransparency : self }
 
-    internal func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { !(self is UnreadEffect) && budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
+    func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { !(self is UnreadEffect) && budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
 }
 
 extension ComputeEffect {
@@ -165,10 +165,6 @@ extension EffectGroup {
 extension EffectGroup where Self: SurfaceEffect { public var resolvesOverTime: Bool { parts.contains { part in (part as? any SurfaceEffect)?.resolvesOverTime == true } } }
 
 extension EffectGroup where Self: ComputeEffect { public func sourceTime(at time: Double) -> Double { parts.compactMap { part in part as? any ComputeEffect }.sourceTime(at: time) } }
-
-extension BidirectionalCollection where Element == any ComputeEffect {
-    fileprivate func sourceTime(at time: Double) -> Double { reversed().reduce(time) { time, effect in effect.sourceTime(at: time) } }
-}
 
 extension SurfaceEffect {
     public var resolvesOverTime: Bool { false }
@@ -204,9 +200,9 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
 
     private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
-    internal func drivers(context: EffectContext, budget: EffectBudget) -> EffectDriver { EffectDriver(active(in: context, budget: budget).map(\.drivers)) }
+    func drivers(context: EffectContext, budget: EffectBudget) -> EffectDriver { EffectDriver(active(in: context, budget: budget).map(\.drivers)) }
 
-    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? {
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? {
         let animated = active(in: frame.context, budget: frame.budget).filter { effect in effect.drivers.contains(.clock) }
         let windows = animated.compactMap { effect in (effect as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
         return windows.count == animated.count ? windows.flatMap(\.self) : nil
@@ -214,7 +210,7 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { active(in: context, budget: budget).flatMap { $0.passes(context: context, budget: budget) } }
 
-    internal func resolvedPasses(context: EffectContext, budget: EffectBudget) -> [ResolvedEffectPass] {
+    func resolvedPasses(context: EffectContext, budget: EffectBudget) -> [ResolvedEffectPass] {
         entries.flatMap { effect, key, occurrence in
             let enabled = effect.isEnabled(context: context, budget: budget)
             let clocked = effect.drivers.contains(.clock)
@@ -225,7 +221,7 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
         }
     }
 
-    internal func inlinePasses(in frame: EffectFrame) -> [InlinePass] {
+    func inlinePasses(in frame: EffectFrame) -> [InlinePass] {
         resolvedPasses(context: frame.context, budget: frame.budget).compactMap { resolved in
             switch resolved.pass {
             case .inline(let draw): draw(frame)
@@ -368,7 +364,7 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
 }
 
 extension ImageEffectChain: SweptEffect {
-    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
+    func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
         let stages = stages(in: frame)
         let reaches = try stages.map { stage throws(RenderingError) in try stage.effect.reach(in: stage.frame(frame)) }
         return try zip(stages, reaches.reductions(PictureWindows.Reach.zero, +)).map { stage, before throws(RenderingError) in
@@ -414,28 +410,9 @@ extension EffectChain: ComputeEffect, SweptEffect {
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try drawn().reach(in: frame) }
 
-    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try drawn().sweeps(in: frame) }
+    func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try drawn().sweeps(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try drawn().encode(textures, in: frame, into: &graph) }
-}
-
-extension PassGraph {
-    public mutating func encode(_ stated: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
-        let effect = stated.settled(in: frame.context)
-        switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.source) {
-        case (true, _): try looped(effect, textures, in: frame)
-        case (false, let source?): try transferEffect(source, into: textures.destination, context: frame.context)
-        case (false, nil): try renderPass(descriptor: .color(textures.destination, load: .clear), label: "Effects.Clear") { _ in }
-        }
-    }
-}
-
-// --- [REFUSALS]
-
-extension RenderingError {
-    public static let samplingExtent = Self.refused(.init(.unsupported, stating: "This effect reads farther than a layer of a view reaches. A texture has no such limit"))
-    public static let distinctImages = Self.refused(.init(.unsupported, stating: "A view hands an effect one image, and this effect states several"))
-    public static let textureInputs = Self.refused(.init(.unsupported, stating: "A view hands an effect no textures. State the picture as an image, or draw this effect into a texture"))
 }
 
 // --- [EFFECTS]
@@ -541,7 +518,7 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
         return solid
     }
 
-    internal func animationWindows(in _: EffectFrame) -> [Range<Double>]? {
+    func animationWindows(in _: EffectFrame) -> [Range<Double>]? {
         let end = start + duration * plays
         return end.isFinite && end >= start && !initialHasClockDriver ? [start..<end] : nil
     }
@@ -562,7 +539,7 @@ extension SurfaceKeyframeEffect: ComputeEffect, SweptEffect {
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try shown(at: frame.context.time).reach(in: frame) }
 
-    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try shown(at: frame.context.time).sweeps(in: frame) }
+    func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] { try shown(at: frame.context.time).sweeps(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try graph.encode(shown(at: frame.context.time), textures, in: frame) }
 }
@@ -572,4 +549,29 @@ extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
         initialValue: Value, start: Double = 0, plays: Double = .infinity, @EffectChain effects: @escaping @Sendable (Value) -> EffectChain,
         @KeyframesBuilder<Value> keyframes: @escaping @Sendable () -> some Keyframes<Value> & SendableMetatype
     ) { self.init(input: EmptyAnimatableData(), initialValue: initialValue, start: start, plays: plays, effects: effects) { _ in keyframes() } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension BidirectionalCollection where Element == any ComputeEffect {
+    fileprivate func sourceTime(at time: Double) -> Double { reversed().reduce(time) { time, effect in effect.sourceTime(at: time) } }
+}
+
+extension PassGraph {
+    public mutating func encode(_ stated: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
+        let effect = stated.settled(in: frame.context)
+        switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.source) {
+        case (true, _): try looped(effect, textures, in: frame)
+        case (false, let source?): try transferEffect(source, into: textures.destination, context: frame.context)
+        case (false, nil): try renderPass(descriptor: .color(textures.destination, load: .clear), label: "Effects.Clear") { _ in }
+        }
+    }
+}
+
+// --- [REFUSALS]
+
+extension RenderingError {
+    public static let samplingExtent = Self.refused(.init(.unsupported, stating: "This effect reads farther than a layer of a view reaches. A texture has no such limit"))
+    public static let distinctImages = Self.refused(.init(.unsupported, stating: "A view hands an effect one image, and this effect states several"))
+    public static let textureInputs = Self.refused(.init(.unsupported, stating: "A view hands an effect no textures. State the picture as an image, or draw this effect into a texture"))
 }

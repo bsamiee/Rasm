@@ -8,7 +8,7 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
     private let record: String
     private let layout: RecordLayout
 
-    internal init(base: Base, member: AuthoredRecord.Member, of record: String, in layout: RecordLayout) { (self.base, self.member, self.record, self.layout) = (base, member, record, layout) }
+    init(base: Base, member: AuthoredRecord.Member, of record: String, in layout: RecordLayout) { (self.base, self.member, self.record, self.layout) = (base, member, record, layout) }
 
     private func warp(in frame: EffectFrame) -> Warp? {
         let isDrawn = base.draws(in: frame).contains { draw in draw.holds(record) && !draw.needsTextures }
@@ -49,14 +49,6 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension DrawnEffect {
-    public func varying<Record: BitwiseCopyable>(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> DrivenEffect<Self> {
-        DrivenEffect(base: self, member: FieldMember.varying(member, following: following).part, of: String(describing: Record.self), in: RecordLayout(of: Record.self))
-    }
-}
-
 extension DrivenEffect: WarpStep where Base: WarpStep {
     public var share: Varying { base.share }
     public var border: Warp.Border { base.border }
@@ -71,8 +63,16 @@ extension DrivenEffect: WarpStep where Base: WarpStep {
     }
 }
 
-extension DrivenEffect: WrappedEffect { internal var layer: EffectLayer { .number(member, "\(record).\(layout.path(of: member) ?? "")") } }
+extension DrivenEffect: WrappedEffect { var layer: EffectLayer { .number(member, "\(record).\(layout.path(of: member) ?? "")") } }
 
 extension DrivenEffect: FiniteSurfaceEffect {
-    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { member.isMoving ? nil : (base as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { member.isMoving ? nil : (base as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DrawnEffect {
+    public func varying<Record: BitwiseCopyable>(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> DrivenEffect<Self> {
+        DrivenEffect(base: self, member: FieldMember.varying(member, following: following).part, of: String(describing: Record.self), in: RecordLayout(of: Record.self))
+    }
 }

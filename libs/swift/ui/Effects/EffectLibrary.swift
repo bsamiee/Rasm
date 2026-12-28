@@ -19,7 +19,7 @@ public enum EffectLibrary: Sendable {
     private enum Filter<Owner> {}
 
     public static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
-    internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
+    static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
 
     // --- [PIPELINES]
 
@@ -41,7 +41,7 @@ public enum EffectLibrary: Sendable {
         return failures.compactMap(\.self) + (Task.isCancelled ? [RenderingError.cancelled] : [])
     }
 
-    @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> Renderer {
+    @concurrent static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> Renderer {
         let renderer = try Renderer.shared(for: device)
         let library = try pipelines.isEmpty ? nil : renderer.pipelineLibrary(bundle: bundle)
         _ = try await pipelines.concurrentMap(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { pipeline async throws(RenderingError) in
@@ -56,17 +56,17 @@ public enum EffectLibrary: Sendable {
         return renderer
     }
 
-    internal static func computePipeline(_ kernel: String, device: any MTLDevice, constants: [Int: FunctionConstantValue] = [:]) throws(RenderingError) -> any MTLComputePipelineState {
+    static func computePipeline(_ kernel: String, device: any MTLDevice, constants: [Int: FunctionConstantValue] = [:]) throws(RenderingError) -> any MTLComputePipelineState {
         try pipelineLibrary(on: device).prepared(ComputeRequest(kernel, constants: constants))
     }
 
     // --- [ENCODING]
 
-    internal static func pass(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], constants: [Int: FunctionConstantValue] = [:], grid: Pass.Grid? = nil) -> Pass {
+    static func pass(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], constants: [Int: FunctionConstantValue] = [:], grid: Pass.Grid? = nil) -> Pass {
         Pass(function, bindings: Pass.bindings(textures, buffers: buffers), library: .bundle(bundle), constants: constants, grid: grid)
     }
 
-    internal static func filter<Owner>(
+    static func filter<Owner>(
         _: Owner.Type, source: any MTLTexture, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
         destinationSpace: PixelColorSpace? = nil, _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) {
@@ -91,5 +91,5 @@ public enum EffectLibrary: Sendable {
         try encode(imported + passes(linear.input ?? source, linear.output ?? destination, &graph) + presented, into: &graph)
     }
 
-    internal static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) { try graph.encode(passes, bundle: bundle, label: label) }
+    static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) { try graph.encode(passes, bundle: bundle, label: label) }
 }

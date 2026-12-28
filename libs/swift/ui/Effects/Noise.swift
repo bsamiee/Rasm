@@ -15,7 +15,7 @@ public import SwiftUI
     public var advection: Float = 0
     public var turn: Angle = .zero
 
-    internal var layout: shading_octaves { shading_octaves(detail: detail, roughness: roughness, lacunarity: lacunarity, damping: damping, advection: advection, turn: Float(turn.radians)) }
+    var layout: shading_octaves { shading_octaves(detail: detail, roughness: roughness, lacunarity: lacunarity, damping: damping, advection: advection, turn: Float(turn.radians)) }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Noise: Equatable, Sendable {
@@ -54,9 +54,9 @@ public import SwiftUI
     public var changesPerSecond: Double = 0
     public var period: Double = 0
 
-    internal var isMoving: Bool { drift != .zero || changesPerSecond != 0 }
+    var isMoving: Bool { drift != .zero || changesPerSecond != 0 }
 
-    internal func layout(cell: CGSize, time: Double, seed: shading_random_seed = .init()) -> field_noise {
+    func layout(cell: CGSize, time: Double, seed: shading_random_seed = .init()) -> field_noise {
         let turned = period > 0 ? 0 : changesPerSecond * time
         let travel = period > 0 ? 0 : time
         let length = SIMD2(max(.leastNormalMagnitude, Float(cell.width)), max(.leastNormalMagnitude, Float(cell.height)))

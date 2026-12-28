@@ -25,9 +25,9 @@ extension DrawnEffect {
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(of: draws(in: frame)) }
 
-    internal func refusals(of draws: [EffectDraw]) -> [RenderingError.Refusal] { draws.flatMap(\.refusals).uniqued(on: \.place) }
+    func refusals(of draws: [EffectDraw]) -> [RenderingError.Refusal] { draws.flatMap(\.refusals).uniqued(on: \.place) }
 
-    internal func inlinePasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
+    func inlinePasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let count = draws(in: EffectFrame(size: CGSize(width: 1, height: 1), context: context, budget: budget)).count
         return (0..<count).map { index in .inline { frame in count == 1 ? inlinePass(in: frame) : (draws(in: frame).dropFirst(index).first ?? .unchanged).inline(in: frame, passes: count) } }
     }
@@ -40,11 +40,11 @@ extension DrawnEffect {
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) }
 
-    internal func reach(of draws: [EffectDraw], in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+    func reach(of draws: [EffectDraw], in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         try draws.map { draw throws(RenderingError) in try draw.reach(in: frame, passes: draws.count) }.reduce(PictureWindows.Reach.zero, +)
     }
 
-    internal func encode(_ stated: [EffectDraw], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    func encode(_ stated: [EffectDraw], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let draws = stated.isEmpty ? [.unchanged] : stated
         let limit = try draws.count > 1 ? textures.settledLimit(in: frame, into: &graph) : textures.limit
@@ -62,7 +62,7 @@ extension RenderedEffect {
 }
 
 public struct EffectDraw: Sendable {
-    internal struct Function: Hashable, Sendable {
+    struct Function: Hashable, Sendable {
         let view: String
         let kernel: String
         let bundle: ShaderBundle
@@ -70,28 +70,28 @@ public struct EffectDraw: Sendable {
         let dithers: Bool
     }
 
-    internal static let unchanged = Self(effect_image())
-    internal static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: unchanged.function.view), arguments: [])
-    internal static let blank =
+    static let unchanged = Self(effect_image())
+    static let plain = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: unchanged.function.view), arguments: [])
+    static let blank =
         unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?.makeImage()
         .map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")
-    internal static let destinationColorProbes = [Color(.sRGBLinear, white: 0.25), Color(.sRGBLinear, red: 1, green: 0, blue: 0)]
+    static let destinationColorProbes = [Color(.sRGBLinear, white: 0.25), Color(.sRGBLinear, red: 1, green: 0, blue: 0)]
 
-    internal let function: Function
+    let function: Function
     private var authored: AuthoredRecord
     private let colors: [SIMD4<Float>]
     private let picture: FieldPicture?
     private let reach: CGSize
     private let spread: CGSize
     private let reads: [any MTLTexture]
-    internal let needsTextures: Bool
+    let needsTextures: Bool
     private let time: Double?
     private var limit: EffectLimit?
     private var refusal: RenderingError?
     private var stated: [RenderingError.Refusal] = []
-    internal var edges: (across: shading_texture_wrap, down: shading_texture_wrap) = (.clamp, .clamp)
+    var edges: (across: shading_texture_wrap, down: shading_texture_wrap) = (.clamp, .clamp)
 
-    internal var record: Data { authored.bytes }
+    var record: Data { authored.bytes }
 }
 
 extension EffectDraw {
@@ -106,7 +106,7 @@ extension EffectDraw {
         stated = refusals
     }
 
-    internal init(
+    init(
         authored: AuthoredRecord, in bundle: ShaderBundle = EffectLibrary.bundle, colors: [SIMD4<Float>] = [], picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil,
         reads: [any MTLTexture] = [], needsTextures: Bool = false, time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil
     ) {
@@ -116,19 +116,19 @@ extension EffectDraw {
             refusal: refusal)
     }
 
-    internal func limited(by outer: EffectLimit) -> Self {
+    func limited(by outer: EffectLimit) -> Self {
         var copy = self
         copy.limit = limit?.within(outer) ?? outer
         return copy.limit?.mix.value == 0 ? .unchanged : copy
     }
 
-    internal var refusals: [RenderingError.Refusal] { [refusal?.refusal].compactMap(\.self) + stated + authored.refusals }
+    var refusals: [RenderingError.Refusal] { [refusal?.refusal].compactMap(\.self) + stated + authored.refusals }
 
-    internal func holds(_ record: String) -> Bool { authored.name == record }
+    func holds(_ record: String) -> Bool { authored.name == record }
 
-    internal func layout(of record: String) -> RecordLayout? { holds(record) ? authored.layout : nil }
+    func layout(of record: String) -> RecordLayout? { holds(record) ? authored.layout : nil }
 
-    internal func driven(by member: AuthoredRecord.Member, of record: String) -> Self {
+    func driven(by member: AuthoredRecord.Member, of record: String) -> Self {
         var copy = self
         switch (holds(record), function == Self.unchanged.function) {
         case (true, _): copy.authored = authored.adding(member)
@@ -217,7 +217,7 @@ extension EffectDraw {
         }
     }
 
-    internal func image(in frame: EffectFrame) throws(RenderingError) -> Image {
+    func image(in frame: EffectFrame) throws(RenderingError) -> Image {
         let size = frame.bounds.size
         let shader = try shader(placed(viewing: frame, passes: 1), in: frame, from: frame.bounds.origin)
         return Image(size: size, colorMode: .extendedLinear) { context in
@@ -228,7 +228,7 @@ extension EffectDraw {
 
     // --- [ENCODING]
 
-    internal func reach(in frame: EffectFrame, passes: Int = 1) throws(RenderingError) -> PictureWindows.Reach {
+    func reach(in frame: EffectFrame, passes: Int = 1) throws(RenderingError) -> PictureWindows.Reach {
         var isUnbounded = false
         let placed = try placed(in: frame, passes: passes, on: true, isSketched: true) { field throws(RenderingError) in
             isUnbounded = isUnbounded || field.readsContent
@@ -238,12 +238,12 @@ extension EffectDraw {
         return isUnbounded || !(texels.max() < Double(Int32.max)) ? .whole : PictureWindows.Reach(margin: SIMD2<Int>(texels.rounded(.up)))
     }
 
-    internal static func stored(_ color: SIMD4<Float>, in context: EffectContext, for format: MTLPixelFormat) -> SIMD4<Float> {
+    static func stored(_ color: SIMD4<Float>, in context: EffectContext, for format: MTLPixelFormat) -> SIMD4<Float> {
         let converted = EffectContext.convertLinearDisplayP3(color, to: context.destination.stored(in: format))
         return converted * SIMD4(converted.w, converted.w, converted.w, 1)
     }
 
-    internal func encode(_ textures: EffectTextures, in frame: EffectFrame, passes: Int = 1, into graph: inout PassGraph) throws(RenderingError) {
+    func encode(_ textures: EffectTextures, in frame: EffectFrame, passes: Int = 1, into graph: inout PassGraph) throws(RenderingError) {
         let (source, destination) = (textures.source, textures.destination)
         try destination.requireExtent(of: [source].compactMap(\.self))
         switch refusal {
@@ -277,6 +277,6 @@ extension EffectDraw {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Angle { internal var direction: SIMD2<Float> { SIMD2(Float(cos(radians)), Float(sin(radians))) } }
+extension Angle { var direction: SIMD2<Float> { SIMD2(Float(cos(radians)), Float(sin(radians))) } }
 
-extension CGSize { internal static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) } }
+extension CGSize { static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) } }

@@ -10,8 +10,6 @@ public import SwiftUI
     public var share: Double = 0
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension EffectLength: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
     public init(floatLiteral points: Double) { self.init(points: points) }
 

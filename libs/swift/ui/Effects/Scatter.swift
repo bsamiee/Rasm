@@ -77,7 +77,7 @@ internal import SwiftUI
         hasher.combine(seed)
     }
 
-    internal var followed: [Field] { [density, size, brightness].compactMap { number in number.follows?.field } + [attractor?.field].compactMap(\.self) }
+    var followed: [Field] { [density, size, brightness].compactMap { number in number.follows?.field } + [attractor?.field].compactMap(\.self) }
 
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(life > 0 || motion.wander > 0 || attitude.rate != .zero ? .clock : []) }
 
@@ -90,17 +90,17 @@ internal import SwiftUI
         return (density: density, size: Varying(min(size.value, largest), follows: size.follows), gain: Varying(exp2(brightness.value), follows: brightness.follows))
     }
 
-    internal func members<Record: BitwiseCopyable>(at path: KeyPath<Record, shading_scatter_settings>) -> [FieldMember<Record>] {
+    func members<Record: BitwiseCopyable>(at path: KeyPath<Record, shading_scatter_settings>) -> [FieldMember<Record>] {
         let (density, size, gain) = numbers
         let followers: [(number: Varying, place: KeyPath<shading_scatter_settings, Float>)] = [(density, \.density), (size, \.size), (gain, \.gain), (Varying(1, follows: attractor), \.attractor)]
         return followers.flatMap { number, place in number.members(at: path.appending(path: place), reach: .element) }
     }
 
-    internal func covered(at place: field_placement, softness: Float, stream: String) -> Field {
+    func covered(at place: field_placement, softness: Float, stream: String) -> Field {
         Field(AuthoredRecord(field_scatter(elements: record(at: 0, stream: stream), place: place, clock: 0, drift: .zero, softness: softness, reading: .covered), members(at: \.elements)))
     }
 
-    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: String, use: UInt32 = 1) -> shading_scatter_settings {
+    func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: String, use: UInt32 = 1) -> shading_scatter_settings {
         let (levels, cell, numbers) = (effectiveLevels, effectiveSpacing, numbers)
         func graded(_ stops: Float) -> shading_random_distribution {
             let span = exp2(stops * Float(levels))
@@ -128,8 +128,10 @@ internal import SwiftUI
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension Scatter? {
-    internal func lowered(
+    func lowered(
         at time: Double, over extent: SIMD2<Float>, reading content: FieldPicture?, stream: String, on device: any MTLDevice, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> (LoweredRecord, [any MTLTexture]) {
         let stated = AuthoredRecord(map { starts in starts.record(at: time, stream: stream) } ?? shading_scatter_settings(), map { starts in starts.members(at: \.self) } ?? [])
@@ -140,7 +142,7 @@ extension Scatter? {
         return (lowered, pictures)
     }
 
-    internal func arguments(
+    func arguments(
         at time: Double, over extent: SIMD2<Float>, reading content: FieldPicture? = nil, stream: String, on device: any MTLDevice,
         made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> [Pass.Argument] {
@@ -152,9 +154,9 @@ extension Scatter? {
 }
 
 extension shading_random_distribution {
-    internal static let fixed = Self(law: .fixed, least: 0, most: 1)
+    static let fixed = Self(law: .fixed, least: 0, most: 1)
 
-    internal init(law: shading_random_law, location: Float = 0, spread: Float = 0, least: Float, most: Float) {
+    init(law: shading_random_law, location: Float = 0, spread: Float = 0, least: Float, most: Float) {
         self.init(table: .init(), law: law, location: location, spread: spread, least: least, most: most, reserved: 0)
     }
 
