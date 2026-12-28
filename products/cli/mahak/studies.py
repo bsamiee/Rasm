@@ -1,4 +1,4 @@
-"""CLI `compare` command: study persistence, resumption, parallel rendering/judging, and grade recording."""
+"""Resume a study and report each comparison as it finishes."""
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping
 from contextlib import AsyncExitStack
@@ -59,7 +59,7 @@ class _StudyOptions(Selection):
             consume_multiple=True,
             show_default=False,
             converter=lambda _, tokens: (_CliJudges if any(token.source == "cli" for token in tokens) else tuple)(token.value for token in tokens),
-            help="Judges to ask, each `NAME` or `NAME:MODEL`, and nobody when omitted. `claude`, `gpt` and `gemini` are paid models, and any other name is a person or an agent who answers in a folder.",
+            help="One or more judges as `NAME` or `NAME:MODEL`. `claude`, `gpt` and `gemini` use paid services. Other judges answer in folders. Defaults to the saved panel or `MAHAK_JUDGE`.",
         ),
     ] = ()
 
@@ -122,8 +122,8 @@ class _PlanSummary(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True
 
 class _StudyItem(msgspec.Struct, frozen=True, kw_only=True):
     plan: _PlanSummary
-    shown: Comparison
-    pending: ComparisonPlan | None = None
+    source: Comparison | ComparisonPlan
+    sessions: tuple[Session, ...]
 
 
 class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
@@ -179,9 +179,14 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
 
         stored = (plan.resume_from(earlier) for earlier in self.accounts if earlier.digest == current.digest)
         held = next(filter(reusable, stored), None)
-        return self.item(held or current, plan.descriptions, captured=sum(len(own.frames) for own in plan.captured.values()), pending=None if held else plan)
+        return self.item(held or plan, plan.descriptions, captured=sum(len(own.frames) for own in plan.captured.values()))
 
-    def item(self, shown: Comparison, described: Mapping[Side, str], /, *, captured: int = 0, pending: ComparisonPlan | None = None) -> _StudyItem:
+    def item(self, source: Comparison | ComparisonPlan, described: Mapping[Side, str], /, *, captured: int = 0) -> _StudyItem:
+        match source:
+            case ComparisonPlan(comparison=shown, drawings=drawings):
+                drawn = sum(len(region.frames) for _, _, regions in drawings for region in regions)
+            case Comparison():
+                shown, drawn = source, 0
         asked, independent = questions(shown), len({judge.model.casefold() for judge in self.judges})
         left, unable = self.pending_usage(asked)
         few = 0 < independent < shown.medium.judges, f"{shown.medium.judges} judges, each a person or a model of its own, and {independent} named"
@@ -191,21 +196,21 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
             candidate=described[Side.CANDIDATE],
             reference=described.get(Side.REFERENCE, ""),
             captured=captured,
-            drawn=sum(len(region.frames) for _, _, regions in pending.drawings for region in regions) if pending else 0,
+            drawn=drawn,
             pairs=shown.pair_labels,
             judges=left,
             each=Usage.from_sessions(asked),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
             lacking=(*active_messages((few,)), *unable, *shown.missing_requirements),
         )
-        return _StudyItem(plan=plan, shown=shown, pending=pending)
+        return _StudyItem(plan=plan, source=source, sessions=asked)
 
     def pending_usage(self, asked: Collection[Session], /) -> tuple[Mapping[str, Usage], tuple[str, ...]]:
         left = {judge.name: Usage.from_sessions(judge.unanswered(asked)) for judge in self.judges}
         return left, tuple(fault.message for judge in self.judges if left[judge.name].questions for faults in judge.closed for fault in faults)
 
     def summary_lines(self, steps: tuple[_StudyItem, ...], /) -> tuple[str, ...]:
-        drawn, asked = sum(step.plan.drawn for step in steps), tuple(chain.from_iterable(questions(step.shown) for step in steps))
+        drawn, asked = sum(step.plan.drawn for step in steps), tuple(chain.from_iterable(step.sessions for step in steps))
         left, unable = self.pending_usage(asked)
         nobody = f"nobody is asked without --judge: {' or '.join((*(provider for provider in Provider if provider.auth_header), 'anyone you name'))} would get {Usage.from_sessions(asked)}"
         return (
@@ -217,11 +222,16 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
     # --- [GRADES]
 
     async def grade(self, step: _StudyItem, /) -> Outcome[Grade]:
-        async def judge_and_record(own: Comparison, /) -> Outcome[Grade]:
-            return await to_thread.run_sync(self.record_grade, own, await consult_judges(own, self.judges))
+        async def judge_and_record(own: Comparison, sessions: tuple[Session, ...] = (), /) -> Outcome[Grade]:
+            judgments = await consult_judges(own, self.judges, sessions)
+            return await to_thread.run_sync(self.record_grade, own, judgments)
 
-        ready = Ok(step.shown) if step.pending is None else await step.pending.render(self.machine)
-        return await ready.abind(judge_and_record)
+        match step.source:
+            case Comparison() as saved:
+                return await judge_and_record(saved, step.sessions)
+            case ComparisonPlan() as plan:
+                ready = await plan.render(self.machine)
+                return await ready.abind(judge_and_record)
 
     def record_grade(self, comparison: Comparison, judges: Mapping[str, Judgment], /) -> Outcome[Grade]:
         own = Decision(comparison=comparison, judges=judges, history=self.history).grade(datetime.now(UTC))
@@ -247,21 +257,20 @@ async def compare(
     machines: Machines | None = None,
     folders: Folders,
 ) -> AsyncGenerator[Outcome[Grade | Calibration | _PlanSummary]]:
-    """Compare a candidate with a reference, have judges grade both without their names, and record each grade.
+    """Compare candidates with a reference in a blind study.
 
-    Nobody is asked without `--judge`. A run then prints how far the numbers of both stand apart and what each judge would get.
-    The same command, or `--study` with the name it printed, goes on where a run stopped. `mahak` alone lists the latest
-    grade of each subject and what each judge's scale is worth.
+    With no judges configured, report texture differences and the number of questions. Repeat the command or use
+    `--study NAME` to resume. Run `mahak` alone for the latest grades and judge calibrations.
 
     Args:
         candidates: Pictures, clips, folders holding the pictures or maps of one thing, capture manifests, comparison lists, titles of the library, presets or design JSON.
             `stone#granite` is one row of a list, and `oak.jpg#80cm,photograph,raking` says what a person knows of a picture: its length across, what it is, its light, its view, and `pieces` where each picture of a folder shows another piece.
-        settings: What the study compares by.
-        sources: Where a word is looked up.
-        study: Name of the study, or its folder where somebody sent it. A name already used goes on with what it compares and with its judges, and each option typed beside it takes the place of its own.
-        plan: Say what each candidate is read as, what will be drawn and what a complete grade lacks, and stop there.
+        settings: Views, physical dimensions and judges.
+        sources: Reference folders, material library and print sources.
+        study: Study name or folder. Supplied options override saved settings.
+        plan: Show recognized sources, planned views and missing evidence without drawing or judging.
         record: File each grade is added to and read from, beside `grades.jsonl` in the state folder.
-        machines: What draws.
+        machines: Local Blender or remote workers.
         folders: Folders the grades, the studies and drawn views lie in.
 
     Yields:
@@ -354,7 +363,9 @@ async def _isolate_comparison[T](name: str, step: Callable[[], Awaitable[Outcome
 
 
 def _append_advice(advice: str, faults: Faults, /) -> Faults:
-    first, *rest = (*faults[:-1], copy.replace(faults[-1], cause=". ".join(filter(None, (str(faults[-1].cause or "").rstrip(". "), advice)))))
+    last = faults[-1]
+    cause = ". ".join(filter(None, (str(last.cause or "").rstrip(". "), advice)))
+    first, *rest = (*faults[:-1], copy.replace(last, cause=cause))
     return first, *rest
 
 

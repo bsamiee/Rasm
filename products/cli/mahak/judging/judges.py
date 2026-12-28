@@ -67,7 +67,7 @@ class Usage(msgspec.Struct, frozen=True, omit_defaults=True):
 
     @classmethod
     def from_sessions(cls, sessions: Iterable[Session], /) -> Self:
-        """Counts unique sessions and their total pictures across shared comparisons."""
+        """The judge sees identical prompts and pictures only once."""
         asked = {session.identity(): len(session.pictures) for session in sessions}
         return cls(len(asked), sum(asked.values()))
 
@@ -140,7 +140,7 @@ class _ResponseBody(msgspec.Struct, frozen=True):
 
 
 class Provider(FieldEnum):
-    """Supported remote model APIs with default model, credential env vars, base URL, and API headers."""
+    """The chosen model also names its folder in the study."""
 
     model: str
     credentials: Mapping[str, tuple[str, str]]
@@ -169,7 +169,7 @@ class Provider(FieldEnum):
         return next(({header: f"{scheme}{value}"} for name, (header, scheme) in self.credentials.items() if (value := os.environ.get(name, ""))), {})
 
     def request(self, model: str, question: str, pictures: Mapping[str, bytes], schema: Mapping[str, object], /) -> Mapping[str, object]:
-        """Builds a provider-specific structured-output request carrying full-resolution WebP pictures."""
+        """Images stay at the resolution named in the question."""
 
         def content(kind: str, image: Callable[[bytes], Mapping[str, object]], /) -> tuple[Mapping[str, object], ...]:
             return *(part for name, picture in pictures.items() for part in ({"type": kind, "text": name}, image(picture))), {"type": kind, "text": question}
@@ -472,9 +472,9 @@ def panel(names: Iterable[str], study: Path, scope: AsyncExitStack, /) -> Outcom
     ))
 
 
-async def consult_judges(comparison: Comparison, judges: tuple[Judge, ...], /) -> Mapping[str, Judgment]:
+async def consult_judges(comparison: Comparison, judges: tuple[Judge, ...], prepared: tuple[Session, ...], /) -> Mapping[str, Judgment]:
     """A comparison with surface faults goes to no judge."""
-    if comparison.faults or not judges or not (asked := questions(comparison)):
+    if comparison.faults or not judges or not (asked := prepared or questions(comparison)):
         return {}
 
     await to_thread.run_sync(write_session_images, comparison, tuple(chain.from_iterable(judge.unanswered(asked) for judge in judges)))
