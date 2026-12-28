@@ -216,7 +216,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "polyethylene" },
                 { "stage": "material_stamping", "base": "bubbles" },
-                { "stage": "material_tire_face", "tread": { "depth": 0.0012, "draft": 0.0016, "spacing": 0.0273, "width": [0.0006, 0.0006] } }
+                { "stage": "material_tread_face", "base": "film_seals" }
             ]
         },
         "printed_polylactide": {
@@ -284,7 +284,9 @@
             "stages": [
                 { "stage": "material_compound", "base": "styrene_butadiene" },
                 { "stage": "material_marks", "base": "vdi_30" },
-                { "stage": "material_tire_face", "base": "road" },
+                { "stage": "material_stamping", "base": "vent_hairs" },
+                { "stage": "material_tread_face", "base": "road" },
+                { "stage": "material_tread_face", "base": "sipes", "name": "sipes" },
                 { "stage": "material_bloom", "base": "wax", "name": "wax" }
             ]
         },
@@ -294,7 +296,9 @@
             "stages": [
                 { "stage": "material_compound", "base": "styrene_butadiene" },
                 { "stage": "material_marks", "base": "vdi_30" },
-                { "stage": "material_tire_face", "base": "worn_road" },
+                { "stage": "material_tread_face", "base": "road" },
+                { "stage": "material_tread_face", "base": "sipes", "name": "sipes" },
+                { "stage": "material_abrasion", "base": "worn_tread" },
                 { "stage": "material_photoaging", "base": "sidewalk" },
                 { "stage": "material_bloom", "base": "antiozonant", "name": "antiozonant" }
             ]

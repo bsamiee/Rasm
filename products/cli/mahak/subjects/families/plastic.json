@@ -59,7 +59,7 @@
         "formed": [
             { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.537, 0.513, 0.526] } },
             { "stage": "material_stamping", "base": "bubbles" },
-            { "stage": "material_tire_face", "tread": { "depth": 0.0012, "draft": 0.0016, "spacing": 0.0273, "width": [0.0006, 0.0006] } }
+            { "stage": "material_tread_face", "base": "film_seals" }
         ]
     },
     {

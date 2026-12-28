@@ -12,6 +12,7 @@
 #include "nap.h"
 #include "shrinkage.h"
 #include "solids.h"
+#include "treads.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -33,4 +34,5 @@ MATERIAL_STAGE(material_inclusions);
 MATERIAL_STAGE(material_clefts);
 MATERIAL_STAGE(material_backing);
 MATERIAL_STAGE(material_solid);
+MATERIAL_STAGE(material_tread_face);
 MATERIAL_SPACINGS(material_application);
