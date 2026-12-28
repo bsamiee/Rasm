@@ -1,8 +1,8 @@
 import { constants, type Dirent } from 'node:fs';
-import { chmod, cp, lstat, readdir } from 'node:fs/promises';
-import { type } from 'node:os';
-import process, { pid } from 'node:process';
+import { readdir } from 'node:fs/promises';
+import process, { pid, platform } from 'node:process';
 import { systemError } from '@rasm/errors/system-error';
+import { cloneFile } from '@rasm/files/clone-file';
 import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Result, Struct } from 'effect';
 import { NxRuntime } from '#/runtime';
@@ -15,22 +15,21 @@ const STAGING = /^\.nx-install-(?<owner>\d+)-/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const tryFile = <A>(method: string, pathOrDescriptor: string, operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: systemError({ module: 'FileSystem', method, pathOrDescriptor }) });
-
 const makeWritable = Effect.fnUntraced(function* (folder: string, covers: (entry: Dirent) => boolean) {
-    const { join } = yield* Path.Path;
-    const entries = yield* tryFile('readdir', folder, () => readdir(folder, { recursive: true, withFileTypes: true }));
+    const [fs, { join }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const entries = yield* Effect.tryPromise({ try: () => readdir(folder, { recursive: true, withFileTypes: true }), catch: systemError({ module: 'FileSystem', method: 'readdir', pathOrDescriptor: folder }) });
     yield* Effect.forEach(
         entries.filter(covers).map(({ parentPath, name }) => join(parentPath, name)),
-        (path) => tryFile('chmod', path, () => lstat(path).then(({ mode }) => chmod(path, (mode & 0o7777) | constants.S_IWUSR))),
+        (path) => Effect.flatMap(fs.lstat(path), ({ mode }) => Effect.uninterruptible(fs.chmod(path, (mode & 0o7777) | constants.S_IWUSR))),
         { concurrency: 'unbounded', discard: true },
     );
 });
 const makeFoldersWritable = (folder: string) => makeWritable(folder, (entry) => entry.isDirectory());
 
 const discard = Effect.fnUntraced(function* (folder: string) {
-    const [fs, { join }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    yield* Effect.when(Effect.andThen(makeFoldersWritable(folder), fs.remove(folder, { recursive: true, force: true })), fs.exists(join(folder, 'next')));
+    const fs = yield* FileSystem.FileSystem;
+    const entries = yield* fs.readDirectory(folder);
+    yield* entries.length === 0 || entries.includes('next') ? Effect.andThen(makeFoldersWritable(folder), fs.remove(folder, { recursive: true, force: true })) : Effect.void;
 });
 
 const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string, to: string) => Effect.Effect<unknown, E, R>) {
@@ -68,14 +67,14 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         Effect.fnUntraced(function* ({ from, to: { path, directory }, destination }) {
             const folder = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: `.nx-install-${pid}-` }), (staging) => Effect.orDie(discard(staging)));
             const artifact = join(folder, 'next', basename(path));
-            yield* fs.makeDirectory(dirname(artifact));
+            yield* Effect.uninterruptible(fs.makeDirectory(dirname(artifact)));
             const copied = Option.map(
                 from,
                 Effect.fnUntraced(function* (origin) {
-                    yield* Effect.uninterruptible(type() === 'Darwin' ? runProcess(['/bin/cp', '-cpR', origin, artifact]) : tryFile('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
+                    yield* platform === 'darwin' ? Effect.uninterruptible(runProcess(['/bin/cp', '-cpR', origin, artifact])) : cloneFile(origin, artifact, { recursive: true, preserveTimestamps: true });
                     yield* makeFoldersWritable(folder);
                     yield* prepare?.(artifact, destination) ?? Effect.void;
-                    return yield* tryFile('lstat', artifact, () => lstat(artifact));
+                    return yield* fs.lstat(artifact);
                 }),
             );
             return { path, folder, artifact, previous: join(folder, 'previous'), artifactStats: yield* Effect.transposeOption(copied) };
@@ -86,14 +85,23 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     yield* Effect.forEach(
         staged,
         Effect.fnUntraced(function* ({ path, folder, artifact, previous, artifactStats }) {
-            const restore = fs.remove(path, { recursive: true, force: true }).pipe(
-                Effect.andThen(Effect.when(fs.rename(previous, path), fs.exists(previous))),
-                Effect.catch((error) => fs.rename(dirname(artifact), join(folder, 'failed')).pipe(Effect.andThen(Effect.die(new Error(`Could not restore ${path}. Previous installation remains at ${previous}`, { cause: error }))))),
-                Effect.orDie,
-            );
             const moveAside = fs.rename(path, previous);
-            yield* Effect.acquireRelease((Option.exists(artifactStats, (stats) => stats.isFile()) ? Effect.catch(fs.link(path, previous), () => moveAside) : moveAside).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)), (_, exit) => (Exit.isSuccess(exit) ? Effect.void : restore));
-            yield* Option.isSome(artifactStats) ? fs.rename(artifact, path) : Effect.void;
+            const preserve = Option.exists(artifactStats, ({ type }) => type === 'File') ? Effect.catch(fs.link(path, previous), () => moveAside) : moveAside;
+            yield* Effect.acquireRelease(
+                preserve.pipe(
+                    Effect.as(true),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+                ),
+                (preserved, exit) =>
+                    Exit.isSuccess(exit)
+                        ? Effect.void
+                        : fs.remove(path, { recursive: true, force: true }).pipe(
+                              Effect.andThen(preserved ? fs.rename(previous, path) : Effect.void),
+                              Effect.catch((error) => fs.rename(dirname(artifact), join(folder, 'failed')).pipe(Effect.andThen(Effect.die(new Error(`Could not restore ${path}. Previous installation remains at ${previous}`, { cause: error }))))),
+                              Effect.orDie,
+                          ),
+            );
+            yield* Option.isSome(artifactStats) ? Effect.uninterruptible(fs.rename(artifact, path)) : Effect.void;
         }),
         { discard: true },
     );

@@ -115,8 +115,7 @@ auto scales(const Studio& studio, float depth, float seconds) -> std::uint32_t {
 auto rimmed(Plan& plan, const Studio& studio, const imaging_paint_water& water, const Resource passages) -> Resource {
     const imaging_distance_transform edges{.threshold = 0.5F, .first = 1U << 2U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}};
     const auto sites = Nearest_sites::of(plan, edges, passages, studio.flat.extent[0], studio.flat.extent[1]);
-    return plan.run(
-        {.function = "imaging_paint_rim"}, studio.flat, {.resources = {passages, sites.storage}, .records = {Record{sites.transform}, Record{water}, Record{studio.work.sheet}}});
+    return plan.run({.function = "imaging_paint_rim"}, studio.flat, {.resources = {passages, sites.storage}, .records = {Record{sites.transform}, Record{water}, Record{studio.work.sheet}}});
 }
 
 auto run(Plan& plan, const Studio& studio, const imaging_paint_water& water, const Resource wet, const Resource passages, float depth, float seconds) -> Resource {
@@ -219,7 +218,7 @@ auto brushed(Plan& plan, const Studio& studio, const imaging_paint_step& step, c
     const auto marked = plan.run({.function = "imaging_paint_mark"},
         outputs,
         {.resources = {held.paint, held.ground, follows ? Resource::none : placed(plan, studio, brush, side, held), drawing.deposit, drawing.contact, studio.optics, studio.labels, studio.numbers},
-            .records = {Record{brush}, Record{studio.work.sheet}, Record{side}}});
+            .records = {Record{brush}, Record{studio.work.sheet}, Record{side}, Record{studio.medium.water}}});
     const Painting painted{.paint = marked[0], .ground = marked[1], .depth = std::max(held.depth, brush.film), .brushes = held.brushes + (follows ? 0U : 1U), .medium = held.medium};
     return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F, .seed = brush.seed}}, {}, painted) : painted;
 }

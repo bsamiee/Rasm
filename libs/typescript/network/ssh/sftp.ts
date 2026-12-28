@@ -275,21 +275,20 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 Stream.runCollect,
             );
         }, Effect.scoped);
-        const listNames = (path: string, recursive: boolean): Effect.Effect<string[], PlatformError.PlatformError> =>
-            readEntries('readDirectory', path).pipe(
-                Effect.flatMap(
-                    Effect.forEach(
-                        Effect.fnUntraced(function* ({ name: entry, info }) {
-                            const entryPath = posix.join(path, entry);
-                            const entryInfo = recursive && info.type === 'Unknown' ? yield* lstat(entryPath) : info;
-                            const children = recursive && isDirectory(entryInfo) ? yield* listNames(entryPath, true) : [];
-                            return [entry, ...children.map((child) => posix.join(entry, child))];
-                        }),
-                        { concurrency: requests },
-                    ),
-                ),
-                Effect.map(Array.flatten),
+        const readDirectory: FileSystem.FileSystem['readDirectory'] = Effect.fnUntraced(function* (path, options = {}) {
+            const entries = yield* readEntries('readDirectory', path);
+            const nested = Effect.forEach(
+                entries,
+                Effect.fnUntraced(function* ({ name: entry, info }) {
+                    const entryPath = childPath(path, entry);
+                    const entryInfo = info.type === 'Unknown' ? yield* lstat(entryPath) : info;
+                    const children = isDirectory(entryInfo) ? yield* readDirectory(entryPath, options) : [];
+                    return [entry, ...children.map((child) => childPath(entry, child))];
+                }),
+                { concurrency: requests },
             );
+            return options.recursive === true ? Array.flatten(yield* nested) : entries.map(Struct.get('name'));
+        });
 
         const makeDirectory: FileSystem.FileSystem['makeDirectory'] = (path, { recursive = false, mode } = {}) => {
             const { ask, explainFailure } = bindOperation('makeDirectory', path);
@@ -302,7 +301,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             const { ask, explainFailure } = bindOperation('remove', path);
             const children = Effect.flatMap(
                 readEntries('remove', path),
-                Effect.forEach(({ name: entry }) => remove(posix.join(path, entry), { recursive, force: true }), { concurrency: requests, discard: true }),
+                Effect.forEach(({ name: entry }) => remove(childPath(path, entry), { recursive, force: true }), { concurrency: requests, discard: true }),
             );
             const folder = Effect.andThen(recursive ? children : Effect.void, ask(PACKET.rmdir, [path], answers.status).pipe(explainFailure('DirectoryNotEmpty', readEntries('remove', path).pipe(Effect.map(Array.isReadonlyArrayNonEmpty), Effect.orElseSucceed(Function.constFalse)))));
             const removeEntry = Effect.flatMap(lstat(path), (info) => (isDirectory(info) ? folder : ask(PACKET.remove, [path], answers.status)));
@@ -335,10 +334,10 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             yield* destination?.path === source ? Effect.void : copyContents;
         }, Effect.scoped);
 
-        const temporaryPath = ({ directory = '/tmp', prefix = '', suffix = '' }: { readonly directory?: string | undefined; readonly prefix?: string | undefined; readonly suffix?: string | undefined } = {}) =>
+        const temporaryPath = ({ directory = '/tmp', prefix = '', suffix = '' }: Parameters<FileSystem.FileSystem['makeTempFile']>[0] = {}) =>
             Effect.serviceOption(SecureRandom.SecureRandom).pipe(
                 Effect.flatMap(Option.match({ onNone: () => Effect.sync(() => SecureRandom.uuidV7Unsafe()), onSome: (random) => random.uuidV7() })),
-                Effect.map((unique) => posix.join(directory, `${prefix}${unique}${suffix}`)),
+                Effect.map((unique) => childPath(directory, `${prefix}${unique}${suffix}`)),
             );
         const makeTempDirectory: FileSystem.FileSystem['makeTempDirectory'] = (options) => Effect.tap(temporaryPath(options), (path) => makeDirectory(path, { mode: 0o700 }));
         const makeTempFile: FileSystem.FileSystem['makeTempFile'] = (options) => Effect.tap(temporaryPath(options), (path) => Effect.scoped(open('makeTempFile', path, 'wx', 0o600)));
@@ -362,7 +361,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 makeTempFile,
                 makeTempFileScoped: (options) => removeOnClose(makeTempFile(options)),
                 open: openFile,
-                readDirectory: (path, { recursive = false } = {}) => listNames(path, recursive),
+                readDirectory,
                 readDirectoryEntries: (path) =>
                     Effect.map(
                         readEntries('readDirectoryEntries', path),
@@ -401,6 +400,7 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const childPath = (dir: string, base: string) => (dir.endsWith(posix.sep) ? `${dir}${base}` : posix.format({ dir, base }));
 const isDirectory = ({ type }: FileSystem.File.Info) => type === 'Directory';
 
 const attributes = ({ size, uid, gid, mode, times }: { readonly size?: bigint | undefined; readonly uid?: number | undefined; readonly gid?: number | undefined; readonly mode?: number | undefined; readonly times?: readonly [number, number] | undefined }): Fields => {

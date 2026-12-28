@@ -190,7 +190,7 @@ struct Pixel_winding {
 };
 
 struct Winding_counts {
-    static constexpr constant uint capacity = metal::numeric_limits<uint>::digits - uint(__builtin_clz(vector_dense_window));
+    static constexpr constant uint capacity = metal::numeric_limits<uint>::digits - uint(__builtin_clz(vector_pixel_segments));
 
     metal::array<uint4, capacity> planes;
     uint4 base;
@@ -261,7 +261,7 @@ struct Tile_outlines {
         Winding_counts counts{{}, uint4(uint(tile.backdrop)), depth};
         const float4 y = Pixel_samples::down(group);
         const uint held = metal::min(tile.count, metal::subsat(window.room.segments, tile.first));
-        each(Steps<vector_dense_window>(held), [&](const uint index) { counts.add(Pixel_segment(segments[tile.first + index], pixel), group, y); });
+        each(Steps<vector_pixel_segments>(held), [&](const uint index) { counts.add(Pixel_segment(segments[tile.first + index], pixel), group, y); });
         const auto outside = [&] {
             const int least = int(metal::floor(measured->mean));
             return metal::any((counts.differing(least) & counts.differing(least + 1)) != 0U);
@@ -274,10 +274,9 @@ struct Tile_outlines {
         return over_segments<Most>(tile, before, [&](const vector_segment segment, const Pixel_winding held) { return held.with(Pixel_segment(segment, pixel)); }, first);
     }
 
-    template <uint Most>
     auto exact_area(const vector_tile tile, const vector_fill_rule rule, const uint2 pixel) const -> float {
         const float2 origin = float2(pixel);
-        const Pixel_winding held = winding<Most>(tile, origin, Pixel_winding::initial(tile.backdrop));
+        const Pixel_winding held = winding<vector_pixel_segments>(tile, origin, Pixel_winding::initial(tile.backdrop));
         const auto overlapped = [&] {
             const uint2 totals = fold(Steps<Pixel_samples::groups>(), uint2(0U), [&](const uint group, const uint2 sum) {
                 const Sample_group seen = counted(tile, origin, group, rule, &held);
@@ -291,16 +290,14 @@ struct Tile_outlines {
 
     [[gnu::noinline]] auto samples(const uint row, const vector_fill_rule rule, const uint2 pixel) const -> Pixel_samples {
         const vector_tile tile = tiles[row];
-        return tile.count == 0U                   ? (winding_filled(tile.backdrop, rule) ? Pixel_samples::whole() : Pixel_samples{})
-               : tile.count > vector_dense_window ? Pixel_samples::read(areas + stored(tile, pixel) + 1U)
-                                                  : Pixel_samples::of([&](const uint group) { return counted(tile, float2(pixel), group, rule).rows; });
+        return tile.count == 0U            ? (winding_filled(tile.backdrop, rule) ? Pixel_samples::whole() : Pixel_samples{})
+               : tile.dense != vector_none ? Pixel_samples::read(areas + stored(tile, pixel) + 1U)
+                                           : Pixel_samples::of([&](const uint group) { return counted(tile, float2(pixel), group, rule).rows; });
     }
 
     [[gnu::noinline]] auto area(const uint row, const vector_fill_rule rule, const uint2 pixel) const -> float {
         const vector_tile tile = tiles[row];
-        return tile.count == 0U            ? float(winding_filled(tile.backdrop, rule))
-               : tile.dense != vector_none ? as_type<float>(areas[stored(tile, pixel)])
-                                           : exact_area<vector_tile_segments>(tile, rule, pixel);
+        return tile.count == 0U ? float(winding_filled(tile.backdrop, rule)) : tile.dense != vector_none ? as_type<float>(areas[stored(tile, pixel)]) : exact_area(tile, rule, pixel);
     }
 
     auto sample_chunk(const vector_tile tile, const vector_fill_rule rule, const float2 pixel, const uint row, const uint first, const int least, device int* const checkpoint) const -> uint2 {
@@ -353,23 +350,22 @@ struct Tile_region {
     vector_tile_list list;
     uint2 tile;
 
-    struct Within {
-        uint level;
-        bool2 seen;
-    };
-
     auto unseen(const uint level) const -> bool { return level != vector_none && (levels[level].flags & vector_level_flags_unseen) != 0; }
 
-    auto clip_of(const uint level) const -> Shape_tile { return shape_tile(placed, strips, levels[level].clip, tile); }
+    MEANING("Clip of a level in this tile, which covers all of it where the level has none") auto clip_of(const uint level) const -> Shape_tile {
+        return (levels[level].flags & vector_level_flags_clipped) != 0 ? shape_tile(placed, strips, levels[level].clip, tile) : Shape_tile{vector_none, true};
+    }
 
-    template <typename Each>
-    auto within(const uint level, const Each each_clip) const -> bool2 {
-        const auto entered = [&](const uint, const Within at) {
-            const device vector_level& own = levels[at.level];
-            const bool clipped = (own.flags & vector_level_flags_clipped) != 0;
-            return Within{own.parent, at.seen && (clipped ? each_clip(at.level) : bool2(true))};
+    template <typename State, typename Step, typename Going>
+    [[gnu::always_inline]] MEANING("Goes from a level outward, with the clip of each and the placed shape that is it") auto over_levels(
+        const uint level, const State start, const Step step, const Going going) const -> State {
+        struct Walk {
+            uint level;
+            State state;
         };
-        return fold(Steps<vector_nesting_limit>(), Within{level, bool2(true)}, entered, [](const Within at) { return at.level != vector_none && metal::any(at.seen); }).seen;
+
+        const auto stepped = [&](const uint, const Walk at) { return Walk{levels[at.level].parent, step(clip_of(at.level), uint(levels[at.level].clip), at.state)}; };
+        return fold(Steps<vector_nesting_limit>(), Walk{level, start}, stepped, [&](const Walk at) { return at.level != vector_none && going(at.state); }).state;
     }
 
     [[gnu::noinline]] auto filled(const uint row, const uint shape, const float2 one, const float2 other) const -> bool2 {
@@ -383,10 +379,8 @@ struct Tile_region {
     }
 
     auto clipped(const uint level, const float2 one, const float2 other) const -> bool2 {
-        return within(level, [&](const uint own) {
-            const Shape_tile clip = clip_of(own);
-            return clip.row != vector_none ? filled(clip.row, levels[own].clip, one, other) : bool2(clip.covered);
-        });
+        const auto inside = [&](const Shape_tile clip, const uint shape, const bool2 seen) { return seen && (clip.row != vector_none ? filled(clip.row, shape, one, other) : bool2(clip.covered)); };
+        return over_levels(level, bool2(true), inside, [](const bool2 seen) { return metal::any(seen); });
     }
 
     auto shown(const vector_reference reference, const bool2 seen, const float2 one, const float2 other) const -> bool2 {
@@ -396,40 +390,34 @@ struct Tile_region {
 
     auto covered(const float2 one, const float2 other) const -> bool2 {
         struct Cover {
-            Within clip;
+            uint level;
+            bool2 seen;
             bool2 found;
         };
 
         const auto joined = [&](const uint index, const Cover held) {
             const vector_reference reference = references[list.first + list.count - 1U - index];
             const uint level = placed[reference.placed].level;
-            const bool2 seen = level == held.clip.level ? held.clip.seen : clipped(level, one, other);
-            return Cover{{level, seen}, held.found || shown(reference, seen, one, other)};
+            const bool2 seen = level == held.level ? held.seen : clipped(level, one, other);
+            return Cover{level, seen, held.found || shown(reference, seen, one, other)};
         };
-        return fold(Steps<vector_item_limit>(list.count), Cover{{vector_none, bool2(true)}, bool2(false)}, joined, [](const Cover held) { return !metal::all(held.found); }).found;
+        return fold(Steps<vector_item_limit>(list.count), Cover{vector_none, bool2(true), bool2(false)}, joined, [](const Cover held) { return !metal::all(held.found); }).found;
     }
 
     auto whole() const -> bool {
         const auto covers = [&](const uint index, const bool) {
             const vector_reference reference = references[list.first + list.count - 1U - index];
             const uint level = placed[reference.placed].level;
-            return reference.tile == vector_none && !unseen(level) && metal::all(within(level, [&](const uint own) { return bool2(clip_of(own).covered); }));
+            const auto clip_covers = [](const Shape_tile clip, const uint, const bool held) { return held && clip.covered; };
+            return reference.tile == vector_none && !unseen(level) && over_levels(level, true, clip_covers, [](const bool held) { return held; });
         };
         return fold(Steps<vector_item_limit>(list.count), false, covers, [](const bool held) { return !held; });
     }
 
     template <typename State, typename Step>
     [[gnu::always_inline]] auto over_clips(const uint level, const State start, const Step step) const -> State {
-        struct Walk {
-            uint level;
-            State state;
-        };
-
-        const auto crossed = [&](const uint, const Walk at) {
-            const uint row = (levels[at.level].flags & vector_level_flags_clipped) != 0 ? clip_of(at.level).row : uint(vector_none);
-            return Walk{levels[at.level].parent, row != vector_none ? step(row, at.state) : at.state};
-        };
-        return fold(Steps<vector_nesting_limit>(), Walk{level, start}, crossed, [](const Walk at) { return at.level != vector_none; }).state;
+        const auto crossed = [&](const Shape_tile clip, const uint, const State held) { return clip.row != vector_none ? step(clip.row, held) : held; };
+        return over_levels(level, start, crossed, [](const State) { return true; });
     }
 
     template <typename State, typename Step>

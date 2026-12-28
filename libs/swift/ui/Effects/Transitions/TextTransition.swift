@@ -1,8 +1,9 @@
 internal import Algorithms
-public import CoreGraphics
+internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import MemberwiseInit
+public import Rendering
 public import SwiftUI
 public import Vector
 
@@ -136,7 +137,9 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         let picture = look.change.picture
         let pixel = context.environment.pixelLength
         let settled = pieces.allSatisfy { piece in piece.shown == 1 }
-        let letters = (settled ? [] : pieces).chunked { first, second in first.shown == second.shown && (picture == nil || first.rank == second.rank) }.compactMap { pieces in
+        let moving = settled ? [] : pieces
+        let runs = moving.chunked { first, second in first.shown == second.shown && (picture == nil || first.rank == second.rank) }
+        let letters: [Letter] = runs.compactMap { pieces in
             pieces.first.map { first in
                 let frame = pieces.reduce(CGRect.null) { frame, piece in frame.union(piece.slice.typographicBounds.rect) }
                 return Letter(slices: pieces.map(\.slice), shown: first.shown, line: line(around: frame, rank: first.rank, pixel: pixel))
@@ -200,12 +203,16 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         record.scene.frame.side = side.map { side in side * extent.min() / max(height, .leastNormalMagnitude) } ?? extent.min()
         let reach = withUnsafePointer(to: record) { transition in unsafe effect_transition_reach(transition, extent) }
         let fields = TransitionFieldGrid.arguments(transition.motion) + TransitionFieldGrid.arguments(transition.guide?.grid)
-        return Played(
-            side: side, reach: SIMD2(reach.x, reach.y), arguments: [record.scene.data] + fields + Self.probes + [.image(posed.field ?? EffectDraw.blank), .float2(posed.field == nil ? .zero : size)])
+        let guide: [Shader.Argument] = [.image(posed.field ?? EffectDraw.blank), .float2(posed.field == nil ? .zero : size)]
+        let parts: [[Shader.Argument]] = [[record.scene.data], fields, Self.probes, guide]
+        return Played(side: side, reach: SIMD2(reach.x, reach.y), arguments: Array(parts.joined()))
     }
 
     private static let probes = EffectDraw.destinationColorProbes.map(Shader.Argument.color)
-    private static let still: [Shader.Argument] = [.data(Data())] + TransitionFieldGrid.arguments(nil) + TransitionFieldGrid.arguments(nil) + probes + [.image(EffectDraw.blank), .float2(0, 0)]
+    private static let still: [Shader.Argument] = {
+        let parts: [[Shader.Argument]] = [[.data(Data())], TransitionFieldGrid.arguments(nil), TransitionFieldGrid.arguments(nil), probes, [.image(EffectDraw.blank), .float2(CGSize.zero)]]
+        return Array(parts.joined())
+    }()
 
     private func shader(of lines: [Line], alone: Bool, look: Profile, played: Played?, from origin: Shader.Argument, pixel: Float) -> (shader: Shader, reach: CGSize) {
         var record = record(of: look, pixel: pixel).held
@@ -216,12 +223,9 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         }
         let slots = lines.flatMap(\.slots).map { slot in effect_text_slot(start: slot.span.lowerBound, end: slot.span.upperBound, rank: Float(slot.rank)) }
         let reach = (abs(record.rise) + record.blur) * across + (played?.reach ?? .zero)
-        return (
-            Shader(
-                function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "effect_text_transition_view"),
-                arguments: [origin, .data(RecordRows([record]).bytes), .data(RecordRows(rows).bytes), .data(RecordRows(slots).bytes)] + (played?.arguments ?? Self.still)),
-            CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y))
-        )
+        let stated: [Shader.Argument] = [origin, .data(RecordRows([record]).bytes), .data(RecordRows(rows).bytes), .data(RecordRows(slots).bytes)]
+        let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: "effect_text_transition_view")
+        return (Shader(function: function, arguments: stated + (played?.arguments ?? Self.still)), CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
     }
 }
 
@@ -249,10 +253,9 @@ extension Range<Float> { fileprivate var length: Float { upperBound - lowerBound
 
 extension Array {
     func separated(by span: (Element) -> Range<Float>) -> [(element: Element, span: Range<Float>)] {
-        let ordered = map { element in (element: element, span: span(element)) }.filter { entry in entry.span.lowerBound.isFinite && entry.span.upperBound.isFinite }.sorted { first, second in
-            first.span.lowerBound < second.span.lowerBound
-        }
-        let ends = ordered.lazy.reductions(-Float.greatestFiniteMagnitude) { end, entry in Swift.max(end, entry.span.upperBound) }
+        let entries: [(element: Element, span: Range<Float>)] = map { element in (element: element, span: span(element)) }
+        let ordered = entries.filter { entry in entry.span.lowerBound.isFinite && entry.span.upperBound.isFinite }.sorted { first, second in first.span.lowerBound < second.span.lowerBound }
+        let ends: [Float] = ordered.reductions(-Float.greatestFiniteMagnitude) { end, entry in Swift.max(end, entry.span.upperBound) }
         return zip(ordered, ends).compactMap { entry, end in
             let start = Swift.max(entry.span.lowerBound, end)
             return start < entry.span.upperBound ? (entry.element, start..<entry.span.upperBound) : nil

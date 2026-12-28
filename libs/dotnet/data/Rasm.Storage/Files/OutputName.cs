@@ -1,7 +1,9 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using System.Text.RegularExpressions;
 using LanguageExt.Traits.Domain;
 using Rasm.Storage.Serialization;
 
@@ -51,8 +53,11 @@ public closed record OutputVersioning {
     public sealed record Next : OutputVersioning;
 }
 
+[Description("How names are joined and numbered. As text it reads as the end of such a name, _v000.0000 for version 1 and frame 1 as _v001.0001")]
 [ComplexValueObject(DefaultStringComparison = StringComparison.Ordinal)]
 [ValidationError<Fault<StorageReason>>]
+[ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<OutputConvention, string, Fault<StorageReason>>))]
 public sealed partial class OutputConvention {
     private static readonly int s_precision = int.MaxValue.ToString(CultureInfo.InvariantCulture).Length;
 
@@ -68,6 +73,21 @@ public sealed partial class OutputConvention {
 
     public static Fin<OutputConvention> From(char separator, string versionMark, int versionDigits, int sequenceDigits)
         => TryCreate(separator, versionMark, versionDigits, sequenceDigits, out OutputConvention? convention, out Fault<StorageReason>? fault) ? convention : fault;
+
+    public static Fin<OutputConvention> From(string text)
+        => Written.Match(text) is { Success: true, Groups: var parts }
+            ? From(text[0], parts["mark"].Value, parts["version"].Length, parts["number"].Length)
+            : Fault.Of(StorageReason.Invalid, text);
+
+    public static Fault<StorageReason>? Validate(string? value, IFormatProvider? provider, out OutputConvention? item) {
+        (Fault<StorageReason>? rejection, item) = Fault.Validate(value, From, StorageReason.Invalid);
+        return rejection;
+    }
+
+    public string ToValue() => $"{Separator}{VersionMark}{Padded(0, VersionDigits)}{FileExtension.Mark}{Padded(0, SequenceDigits)}";
+
+    [GeneratedRegex(@"\A[^.](?<mark>.*?)(?<version>0+)\.(?<number>0+)\z", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
+    private static partial Regex Written { get; }
 
     static partial void ValidateFactoryArguments(ref Fault<StorageReason>? validationError, ref char separator, ref string versionMark, ref int versionDigits, ref int sequenceDigits)
         => validationError = Fault.Rejection(

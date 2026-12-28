@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -46,14 +47,27 @@ internal sealed partial class ScopeKind {
     internal static int VisibleBins { get; } = Count(Stops);
     internal static HistogramScale Bins { get; } = HistogramScale.Exposure(Count(HistogramStops), new LevelRange(HistogramStops.Low, HistogramStops.High)).ThrowIfFail();
 
-    public static readonly ScopeKind Histogram = new(static _ => Option<VideoScope>.None);
-    public static readonly ScopeKind Waveform = new(static _ => Some<VideoScope>(new VideoScope.Waveform(s_plot)));
-    public static readonly ScopeKind Vectorscope = new(static _ => VideoScope.Vectorscope.Validated(s_plot, YbrConfiguration.Rec709, magnification: 1f)
-        .Map(static scope => Some<VideoScope>(scope)));
-    public static readonly ScopeKind Chromaticity = new(static working => Some<VideoScope>(new VideoScope.Chromaticity(s_plot, ColorEncoding.Linear(working))));
+    public static readonly ScopeKind Histogram = new("Levels.Histogram", None, None);
+    public static readonly ScopeKind RgbHistogram = new("Levels.RgbHistogram", None, None);
+    public static readonly ScopeKind Waveform = Of(WaveformSignal.Luma);
+    public static readonly ScopeKind RedWaveform = Of(WaveformSignal.Red);
+    public static readonly ScopeKind GreenWaveform = Of(WaveformSignal.Green);
+    public static readonly ScopeKind BlueWaveform = Of(WaveformSignal.Blue);
+    public static readonly ScopeKind Vectorscope = new("Levels.Vectorscope", None, VideoScope.Vectorscope.Validated(s_plot, YbrConfiguration.Rec709, magnification: 1f).ThrowIfFail());
+    public static readonly ScopeKind Chromaticity = new("Levels.Chromaticity", None, new VideoScope.Chromaticity(s_plot, ColorEncoding.LinearSrgb));
 
-    [UseDelegateFromConstructor]
-    public partial Fin<Option<VideoScope>> Scoped(Gamut working);
+    internal string Caption { get; }
+    [Description("Channel a waveform is of")]
+    internal Option<WaveformSignal> Signal { get; }
+    [Description("What a picture is measured into, none for a histogram, which every picture has")]
+    internal Option<VideoScope> Plot { get; }
+    internal bool IsHistogram => Plot.IsNone;
+
+    internal string Title(CultureInfo culture)
+        => Signal.Match(Some: signal => Wording.Write(culture, "Levels.WaveformSignal", ("scope", Wording.Write(culture, Caption)), ("signal", Wording.Write(culture, signal.Caption))),
+            None: () => Wording.Write(culture, Caption));
+
+    private static ScopeKind Of(WaveformSignal signal) => new("Levels.Waveform", Some(signal), new VideoScope.Waveform(s_plot));
 
     private static int Count(AxisRange range) => int.CreateChecked(range.Span * BinsPerStop);
 }
@@ -67,7 +81,6 @@ internal sealed partial class WaveformSignal {
     public static readonly WaveformSignal Green = new(1, "Levels.Green", Channel("#A4D092", "#39652C"));
     public static readonly WaveformSignal Blue = new(2, "Levels.Blue", Channel("#89B8EF", "#24588E"));
     public static readonly WaveformSignal Luma = new(3, "Levels.Signal", None);
-    public static readonly WaveformSignal Rgb = new(4, "Levels.Rgb", None);
 
     private static ColorValue.Contrasting Channel(string onDark, string onLight)
         => new(new ColorValue.Ground(), [new ColorValue.Fixed(new Unicolour(onDark)), new ColorValue.Fixed(new Unicolour(onLight))]);
@@ -92,7 +105,7 @@ internal sealed record ToneHistogram(ReadOnlyMemory<uint> Counts) {
 }
 
 internal sealed record LevelsReading(Seq<ToneHistogram> Histograms, ToneHistogram Formed, Option<(Fraction Shadows, Fraction Highlights)> Clipping,
-    Seq<(UnitPoint At, int Stops)> StopLabels, Option<(ScopeKind Kind, VideoScope Specification, Seq<Figure.Field> Fields, ScopeCells Cells)> Scope) {
+    Seq<(UnitPoint At, int Stops)> StopLabels, Option<(VideoScope Plot, Seq<Figure.Field> Fields, ScopeCells Cells)> Scope) {
     public static float DisplayWhite { get; } = Metering.Stops(1f);
 }
 
@@ -118,15 +131,6 @@ internal static class ToneScope {
     private static readonly StyleRole s_target = new();
     private static readonly StyleRole s_targetGamut = new();
     private static readonly Seq<WaveformSignal> s_channels = toSeq(WaveformSignal.Items.Where(static signal => signal.Color.IsSome).OrderBy(static signal => signal.Key)).Strict();
-
-    private static readonly Seq<(ScopeKind Kind, WaveformSignal Signal)> s_modes = [
-        (ScopeKind.Histogram, WaveformSignal.Luma),
-        (ScopeKind.Histogram, WaveformSignal.Rgb),
-        (ScopeKind.Waveform, WaveformSignal.Luma),
-        .. s_channels.Map(static signal => (ScopeKind.Waveform, signal)),
-        (ScopeKind.Vectorscope, WaveformSignal.Luma),
-        (ScopeKind.Chromaticity, WaveformSignal.Luma),
-    ];
     private static readonly Func<Observer, Seq<Figure>> s_locus = memo(static (Observer observer) => observer.Locus
         .Map(static points => Seq<Figure>(new Figure.Path(toSeq(points).Strict()) { Closed = true })).IfFail([]));
     private static readonly StyleSheet s_styles = new([
@@ -165,27 +169,26 @@ internal static class ToneScope {
 
     internal static Seq<Row<Workspace>> Rows(Workspace workspace, SKSize size)
         => [
-            Row.Choose<Workspace, (ScopeKind Kind, WaveformSignal Signal)>(Wording.Write(LocalText.Culture, "Strip.Scope"), static _ => s_modes,
-                static (state, mode) => state with { View = state.View with { Scope = mode.Kind, Waveform = mode.Signal, ScopeColumn = None } })
+            Row.Choose<Workspace, ScopeKind>(Wording.Write(LocalText.Culture, "Strip.Scope"), static _ => toSeq(ScopeKind.Items),
+                static (state, scope) => state with { View = state.View with { Scope = scope, ScopeColumn = None } })
                 .Styled(icon: Overlays.IconFor("Levels")) with {
                 Name = None,
-                Help = Title(LocalText.Culture, (workspace.View.Scope, workspace.View.Waveform)),
-                Face = static (_, mode) => new Item<(ScopeKind, WaveformSignal)>(Title(LocalText.Culture, mode)),
+                Help = workspace.View.Scope.Title(LocalText.Culture),
+                Face = static (_, scope) => new Item<ScopeKind>(scope.Title(LocalText.Culture)),
             },
             workspace.Picture.Levels.Match<Row<Workspace>>(
                 Some: levels => new Field<Workspace, float>(BaseAdjustments.Light) {
                     Name = None,
                 }.Styled(arrangement: new Arrangement.Frames()).Drawn(exposure => Expanded(workspace, levels, exposure, size)),
-                None: () => Row.Show<Workspace>(Title(LocalText.Culture, (workspace.View.Scope, workspace.View.Waveform)),
+                None: () => Row.Show<Workspace>(workspace.View.Scope.Title(LocalText.Culture),
                     _ => Status(workspace.Picture, LocalText.Culture) with { Width = PanelInterface.Fixed(size.Width), Height = PanelInterface.Fixed(size.Height) })),
             Row.Change(Wording.Write(LocalText.Culture, "Pill.Done"), static (Workspace state) => state.Tooled(None)),
         ];
 
     internal static Seq<View> ClippingRows(PictureReading picture, CultureInfo culture, bool compact = false)
-        => picture.LevelsPending ? [Status(picture, culture)]
-            : picture.Levels.Bind(static levels => levels.Clipping).Map(clipped =>
-                compact ? Seq<View>(Clipped("Levels.Highlights", clipped.Highlights, culture))
-                    : Seq<View>(Clipped("Levels.Shadows", clipped.Shadows, culture), Clipped("Levels.Highlights", clipped.Highlights, culture))).IfNone([]);
+        => picture.Levels.Bind(static levels => levels.Clipping).Map(clipped =>
+            compact ? Seq<View>(Clipped("Levels.Highlights", clipped.Highlights, culture))
+                : Seq<View>(Clipped("Levels.Shadows", clipped.Shadows, culture), Clipped("Levels.Highlights", clipped.Highlights, culture))).IfNone([]);
 
     private static View.Text Clipped(string key, Fraction share, CultureInfo culture) {
         double percent = 100d * (float)share;
@@ -198,7 +201,7 @@ internal static class ToneScope {
     }
 
     internal static View Status(PictureReading picture, CultureInfo culture)
-        => Status(culture, picture.Frame.IsNone ? "Levels.NoPicture" : picture.LevelsPending ? "Levels.Waiting" : "Levels.Unavailable");
+        => Status(culture, picture.Opening || picture.Measuring ? "Levels.Waiting" : picture.Frame.IsNone ? "Levels.NoPicture" : "Levels.Unavailable");
 
     internal static View Status(CultureInfo culture, string key)
         => new View.Flex(PhysicalAxis.Horizontal, new View.Text(Wording.Write(culture, key)) {
@@ -287,15 +290,14 @@ internal static class ToneScope {
     private static View.Flex Expanded(Workspace workspace, LevelsReading levels, Bound<float> exposure, SKSize size) {
         ScopeKind scope = workspace.View.Scope;
         CultureInfo culture = exposure.Format.Culture;
-        bool rgb = workspace.View.Waveform == WaveformSignal.Rgb;
-        View chart = scope == ScopeKind.Histogram ? Histogram(levels, exposure, compact: false, rgb: rgb) with {
+        bool rgb = scope == ScopeKind.RgbHistogram;
+        View chart = scope.IsHistogram ? Histogram(levels, exposure, compact: false, rgb: rgb) with {
             Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, rgb ? "Levels.RgbHint" : "Levels.HistogramHint")) },
         }
-            : levels.Scope.Filter(held => held.Kind == scope).Bind(held => held.Fields
-                .At(held.Specification is VideoScope.Waveform ? workspace.View.Waveform.Key : 0)
-                .Map<View>(plot => FieldChart(workspace, levels, held.Specification, plot, held.Cells, exposure.Format)))
+            : levels.Scope.Filter(held => scope.Plot == Some(held.Plot)).Bind(held => held.Fields.At(scope.Signal.Map(static signal => signal.Key).IfNone(0))
+                .Map<View>(field => FieldChart(workspace, levels, held.Plot, field, held.Cells, exposure.Format)))
                 .IfNone(() => Status(workspace.Picture, culture));
-        Seq<View> info = [new View.Text(Title(culture, (scope, workspace.View.Waveform))) {
+        Seq<View> info = [new View.Text(scope.Title(culture)) {
             Role = TypeRole.Note, MaxLines = 1,
         }.Stretched(PhysicalAxis.Horizontal), .. ClippingRows(workspace.Picture, culture)];
         View captions = new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, info) { Align = UnitPoint.Center, Gap = Gap.Inset },
@@ -310,7 +312,7 @@ internal static class ToneScope {
     private static Chart FieldChart(Workspace workspace, LevelsReading levels, VideoScope scope, Figure.Field plot, ScopeCells cells, QuantityFormat format) {
         Notation signed = new Notation.Number { Signed = true };
         Notation chroma = new Notation.Number(2);
-        WaveformSignal signal = workspace.View.Waveform;
+        WaveformSignal signal = workspace.View.Scope.Signal.IfNone(WaveformSignal.Luma);
         (PlotPlane.Cartesian Plane, string X, string Y) read = scope switch {
             VideoScope.Waveform => (new PlotPlane.Cartesian(new Axis.Continuous(AxisRange.Unit, Scale.Percent.Notation),
                 new Axis.Continuous(AxisRange.Unit, Scale.Percent.Notation)), "Levels.Position", signal.Caption),
@@ -331,7 +333,7 @@ internal static class ToneScope {
         ColorValue ink = signal.Color.Filter(_ => scope is VideoScope.Waveform).IfNone(() => PanelInterface.Inked(Fraction.Create(0.74f)));
         PlotChannel channel = new(new Key.Named(signal.Caption).Under(s_field), PhysicalAxis.Horizontal);
         Option<LinkedCursor> linked = from selected in workspace.View.ScopeColumn.Filter(static cell => cell.FromPicture)
-                                      where !workspace.Picture.LevelsPending && selected.Signal == signal
+                                      where selected.Signal == signal
                                       from cell in WaveformAt(levels, signal, held => held.At(workspace.View.Spot, signal.Key))
                                       let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
                                       select new LinkedCursor { At = place, Channel = channel, Point = Some((s_field, new DataPoint(cell.Index, place), Some(cell.Key))) };
@@ -344,10 +346,9 @@ internal static class ToneScope {
             PlotStyle = new(s_plot) { Rules = s_styles },
             Legend = None,
             Pointed = Conversions.Present<Func<Option<Nearest>, IO<Unit>>>(scope is VideoScope.Waveform, nearest =>
-                Workspace.Write(workspace.Document, view => view.Scope == ScopeKind.Waveform && view.Waveform == signal && view.Held<PictureTool.Stops>().IsSome
+                Workspace.Write(workspace.Document, view => view.Scope.Signal == Some(signal) && view.Held<PictureTool.Stops>().IsSome
                     ? view with {
-                        ScopeColumn = workspace.Picture.LevelsPending ? None
-                        : nearest.Bind(point => point.Data.Find(s_field)).Bind(sample => Waveform(signal, plot, cells, sample.Index))
+                        ScopeColumn = nearest.Bind(point => point.Data.Find(s_field)).Bind(sample => Waveform(signal, plot, cells, sample.Index))
                             .Filter(static cell => cell.Count > 0f) || view.ScopeColumn.Filter(static cell => cell.FromPicture)
                     }
                     : view)),
@@ -381,7 +382,7 @@ internal static class ToneScope {
     // --- [WAVEFORMS]
 
     internal static Option<WaveformCell> WaveformAt(LevelsReading levels, WaveformSignal signal, Func<ScopeCells, int> at)
-        => from scope in levels.Scope.Filter(static held => held.Specification is VideoScope.Waveform)
+        => from scope in levels.Scope.Filter(static held => held.Plot is VideoScope.Waveform)
            from plot in scope.Fields.At(signal.Key)
            from cell in Waveform(signal, plot, scope.Cells, at(scope.Cells))
            select cell;
@@ -451,11 +452,4 @@ internal static class ToneScope {
     private static float Peak(DataExtent extent) => extent.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
 
     private static AxisRange Symmetric(float span) => AxisRange.Validated(-span, span).ThrowIfFail();
-
-    private static string Title(CultureInfo culture, (ScopeKind Kind, WaveformSignal Signal) mode) => mode.Kind.Map(
-        histogram: Wording.Write(culture, mode.Signal == WaveformSignal.Rgb ? "Levels.RgbHistogram" : "Levels.Histogram"),
-        waveform: Wording.Write(culture, "Levels.WaveformSignal", ("scope", Wording.Write(culture, "Levels.Waveform")),
-            ("signal", Wording.Write(culture, mode.Signal.Caption))),
-        vectorscope: Wording.Write(culture, "Levels.Vectorscope"),
-        chromaticity: Wording.Write(culture, "Levels.Chromaticity"));
 }

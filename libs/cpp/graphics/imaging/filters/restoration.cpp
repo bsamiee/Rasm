@@ -118,7 +118,7 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
         const auto found = plan.run({.function = "imaging_defects_found", .weight = 96.0F},
             settings.growth > 0.0F ? marks : as_role(imaging_defects_role_marks, marks),
             {.resources = {picture, before, after}, .records = {Record{search}}, .reach = {around, around, around}});
-        extremum_within(plan, found, marks, {.across = settings.growth, .down = settings.growth}, as_role(imaging_defects_role_marks, marks));
+        plan.deliver(imaging_defects_role_marks, extremum_within(plan, found, marks, {.across = settings.growth, .down = settings.growth}, as_role(imaging_defects_role_marks, marks)));
         return plan;
     });
 }

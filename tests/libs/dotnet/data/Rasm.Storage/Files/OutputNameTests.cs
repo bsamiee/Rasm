@@ -37,7 +37,7 @@ public sealed class OutputNameTests(Fixtures fixtures) {
     public async Task ACustomConventionCannotPlanOverAnExistingDirectoryWithDifferentCasing() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         _ = folder.CreateSubdirectory("SCENE-cam-rev000001-beauty.00.exr");
-        OutputConvention convention = OutputConvention.From('-', "rev", 6, 2).ThrowIfFail();
+        OutputConvention convention = OutputConvention.From("-rev000000.00").ThrowIfFail();
         OutputName pinned = s_frame with { Version = new OutputVersioning.Pinned(OutputVersion.MinValue) };
         _ = await Expect.FailReasonAsync(OutputName.Plan(FolderPath.From(folder.FullName).ThrowIfFail(), s_stem, [pinned], convention), StorageReason.Taken);
     }

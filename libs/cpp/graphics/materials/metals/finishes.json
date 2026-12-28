@@ -26,6 +26,7 @@
         "fresh_cut": { "tool": { "share": 1.0 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3 },
         "roll_ground": {
             "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
+            "synonyms": ["mill finish", "cold rolled"],
             "waves": ["sheet", "buffed"],
             "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "unevenness": 0.1698, "pad": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0, "bridging": 0.05 },
             "dents": [{ "name": "pits", "share": 0.0006, "size": 0.0011, "least": 0.25, "depth": -0.003, "spread": 0.8, "easing": 1.0 }],
@@ -37,8 +38,19 @@
             "etch": 0.1,
             "seed": 120
         },
+        "bright_annealed": {
+            "synonyms": ["BA finish", "2R finish"],
+            "source": "BSSA, 2R cold rolled and bright annealed, Ra 0.05 to 0.1 um. Simulated at 0.07",
+            "base": "roll_ground",
+            "tool": { "grit": { "grooves": { "base": "roll", "depth": -5e-7 } } },
+            "roughness": 0.09,
+            "haze": 0.06,
+            "haze_spread": 0.3,
+            "seed": 300
+        },
         "buff": {
             "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
+            "synonyms": ["bright polish"],
             "waves": ["buffed"],
             "tool": { "grit": { "grooves": "sleeks", "pad": 1.0, "grades": 1 }, "share": 1.0, "removal": 4e-6, "bridging": 0.003 },
             "roughness": 0.055,
@@ -76,16 +88,23 @@
             "seed": 190
         },
         "gas_pores": { "base": "fresh_cut", "dents": [{ "name": "pores", "base": "gas_pores" }], "roughness": 0.4, "haze": 0.2, "haze_spread": 0.35, "seed": 191 },
-        "hot_dipped": { "base": "fresh_cut", "waves": [{ "amplitude": 1e-5, "wavelength": 0.025, "stretch": 1.0 }], "roughness": 0.2, "etch": 1.0, "seed": 41 },
+        "hot_dipped": { "synonyms": ["bright dip", "zinc without spangle"], "base": "fresh_cut", "waves": [{ "amplitude": 1e-5, "wavelength": 0.025, "stretch": 1.0 }], "roughness": 0.2, "etch": 1.0, "seed": 41 },
         "fish_roe": {
             "source": "Nanako 0.7 to 0.8 mm across under a stereomicroscope, fitting 58 (bajibunka.or.jp/uma/pdf/20250110_01.pdf, page 30). Relief estimated",
+            "synonyms": ["nanako", "punched ground"],
             "base": "fresh_cut",
             "dents": [{ "name": "pebbles", "share": 4.0, "size": 0.0008, "least": 0.875, "abundance": 1.0, "depth": -0.28, "spread": 0.25, "easing": 0.6, "ridge": 2e-6 }],
             "roughness": 0.2,
             "etch": 0.1,
             "seed": 42
         },
-        "radial": { "base": "fresh_cut", "tool": { "grit": { "grooves": "wheel", "abundance": 2.5, "unevenness": 0.226, "pad": 0.006, "lap": 0.4, "grades": 4 }, "lay": { "center": [0.15, 0.15], "spot": 100.0 }, "removal": 1e-5, "bridging": 0.02 }, "waves": ["sheet"], "seed": 150 },
+        "radial": {
+            "synonyms": ["sunburst finish", "sunray finish"],
+            "base": "fresh_cut",
+            "tool": { "grit": { "grooves": "wheel", "abundance": 2.5, "unevenness": 0.226, "pad": 0.006, "lap": 0.4, "grades": 4 }, "lay": { "center": [0.15, 0.15], "spot": 100.0 }, "removal": 1e-5, "bridging": 0.02 },
+            "waves": ["sheet"],
+            "seed": 150
+        },
         "crosshatch": {
             "source": "Strokes of a pad of grit 180, cut as a belt cuts them. Reach, bend and share of a stroke are assumed",
             "base": "belt_180",
@@ -98,6 +117,7 @@
         "rotary_grind_back": { "base": "rotary_grind", "tool": { "grit": { "grooves": { "density": 0.05, "seed": 2 } }, "lay": { "direction": 3.1415927 }, "removal": 0.0 }, "seed": 321 },
         "bead_blast": {
             "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um. Simulated at 1.6",
+            "synonyms": ["glass-blasted finish"],
             "base": "fresh_cut",
             "dents": [{ "name": "beads", "share": 3.0, "size": 0.0001, "least": 0.4, "abundance": 1.0, "depth": 0.1, "spread": 0.6, "easing": 1.0, "ridge": 8e-7, "halvings": 1 }],
             "roughness": 0.26,
@@ -106,12 +126,13 @@
             "waves": ["sheet"],
             "seed": 180
         },
-        "grit_blast": { "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60", "base": "fresh_cut", "dents": [{ "name": "grit", "base": "grit_blasted" }], "roughness": 0.34, "haze": 0.2, "waves": ["sheet"], "seed": 240 },
-        "shot_peen": { "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8", "base": "fresh_cut", "dents": [{ "name": "shot", "base": "shot_peened" }], "waves": ["sheet"], "seed": 330 },
+        "grit_blast": { "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60", "synonyms": ["sandblasted", "Sa 2 1/2"], "base": "fresh_cut", "dents": [{ "name": "grit", "base": "grit_blasted" }], "roughness": 0.34, "haze": 0.2, "waves": ["sheet"], "seed": 240 },
+        "shot_peen": { "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8", "synonyms": ["peened"], "base": "fresh_cut", "dents": [{ "name": "shot", "base": "shot_peened" }], "waves": ["sheet"], "seed": 330 },
         "hammer": { "base": "fresh_cut", "dents": [{ "name": "blows", "base": "hammered" }], "roughness": 0.13, "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200 },
         "planish": { "source": "Flats 2.9 mm apart on a silver pitcher of 1878, Art Institute of Chicago 102295, CC0. Depth estimated", "base": "hammer", "waves": [{ "amplitude": 0.0002, "wavelength": 0.025, "stretch": 1.0 }], "dents": [{ "name": "blows", "size": 0.006, "depth": 0.004 }], "seed": 205 },
         "mill": {
             "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 1.3. Runout half that of one cutter, doi 10.1007/s00170-019-04687-x",
+            "synonyms": ["face-milled"],
             "base": "fresh_cut",
             "tool": {
                 "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 1.2e-5, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
@@ -124,6 +145,7 @@
         },
         "lathe": {
             "source": "ASME B46.1, finish turning, Ra 0.4 to 1.6 um. Feed 0.2 mm over a nose of 0.8 mm, whose geometry gives 1.6",
+            "synonyms": ["lathe-turned"],
             "base": "fresh_cut",
             "tool": {
                 "cut": { "feed": 0.0002, "nose": 0.0008, "flank": 0.6, "runout": 1e-6, "chatter": 6e-7, "chatter_wavelength": 0.004, "chatter_shift": 0.3, "burr_width": 6e-5 },
@@ -173,10 +195,11 @@
         "engraving": { "base": "fresh_cut", "tool": { "cut": { "feed": 0.006, "nose": 0.0002, "flank": 1.0, "burr": 3e-6, "burr_width": 5e-5, "chatter_wavelength": 0.0035 }, "lay": { "center": [0.05, 0.05], "spot": 100.0 }, "removal": 8e-5, "bridging": 100.0 }, "roughness": 0.1, "haze": 0.04, "seed": 1061 }
     },
     "material_coating": {
-        "anodic_black": { "film": { "thickness": 2e-5, "leveling": 5e-6, "cling": 1.0, "roughness": 0.3, "ior": 1.65 }, "pigments": { "colorants": [{ "pigment": { "color": [0.003, 0.003, 0.0034], "scattering": 3500.0 }, "share": 0.15 }] }, "seed": 81 },
-        "anodic_red": { "film": { "thickness": 1.5e-5, "leveling": 5e-6, "cling": 1.0, "roughness": 0.28, "ior": 1.65 }, "pigments": { "colorants": [{ "pigment": { "color": [0.24, 0.004, 0.008], "scattering": 4000.0 }, "share": 0.15 }] }, "seed": 82 },
-        "anodic_gold": { "film": { "thickness": 1.2e-5, "leveling": 5e-6, "cling": 1.0, "roughness": 0.24, "ior": 1.65 }, "pigments": { "colorants": [{ "pigment": { "color": [0.55, 0.26, 0.025], "scattering": 7000.0 }, "share": 0.15 }] }, "seed": 83 },
+        "anodic_black": { "synonyms": ["black anodizing"], "film": { "thickness": 2e-5, "leveling": 5e-6, "cling": 1.0, "roughness": 0.3, "ior": 1.65 }, "pigments": { "colorants": [{ "pigment": { "color": [0.003, 0.003, 0.0034], "scattering": 3500.0 }, "share": 0.15 }] }, "seed": 81 },
+        "anodic_red": { "synonyms": ["red anodizing"], "film": { "thickness": 1.5e-5, "leveling": 5e-6, "cling": 1.0, "roughness": 0.28, "ior": 1.65 }, "pigments": { "colorants": [{ "pigment": { "color": [0.24, 0.004, 0.008], "scattering": 4000.0 }, "share": 0.15 }] }, "seed": 82 },
+        "anodic_gold": { "synonyms": ["champagne anodizing"], "film": { "thickness": 1.2e-5, "leveling": 5e-6, "cling": 1.0, "roughness": 0.24, "ior": 1.65 }, "pigments": { "colorants": [{ "pigment": { "color": [0.55, 0.26, 0.025], "scattering": 7000.0 }, "share": 0.15 }] }, "seed": 83 },
         "white_enamel": {
+            "synonyms": ["porcelain enamel", "vitreous enamel"],
             "film": { "thickness": 0.00025, "leveling": 0.006, "cling": 0.55, "roughness": 0.05, "haze": 0.12, "haze_spread": 0.3, "ior": 1.55 },
             "pigments": {
                 "colorants": [
@@ -198,6 +221,7 @@
             "seed": 85
         },
         "mill_scale": {
+            "synonyms": ["black iron", "hot-rolled skin"],
             "film": { "thickness": 1.4e-5, "leveling": 2e-5, "cling": 0.8, "roughness": 0.42, "haze": 0.2, "haze_spread": 0.35, "ior": 2.4 },
             "pigments": { "colorants": [{ "pigment": { "color": [0.075, 0.082, 0.094], "scattering": 500000.0 }, "share": 1.0 }] },
             "cracks": {
@@ -262,6 +286,16 @@
             "loss": { "fronts": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.6 }, "sites": { "spacing": 0.3, "delay": 40.0, "speed": 0.004, "speed_spread": 1.5, "raggedness": 0.7, "generations": 5 }, "seed": 103 }, "age": 2.0 },
             "seed": 103
         }
+    },
+    "material_paint": {
+        "anodic_black": { "coats": ["anodic_black"] },
+        "anodic_red": { "coats": ["anodic_red"] },
+        "anodic_gold": { "coats": ["anodic_gold"] },
+        "white_enamel": { "coats": ["white_enamel"] },
+        "mill_scale": { "coats": ["mill_scale"] },
+        "forge_scale": { "coats": ["forge_scale"] },
+        "chipped_red": { "coats": ["chipped_red"] },
+        "plate_blue": { "coats": ["plate_blue"] }
     },
     "material_abrasive": { "leather": { "source": "Hands and leather take about a nanometer a year off a flat. Assumed", "tool": { "grit": { "unevenness": 0.5, "pad": 0.03 }, "share": 1.0, "removal": 1e-9, "reference": 0.5, "bridging": 0.003 }, "roughness": 0.2 } },
     "material_abrasion": {

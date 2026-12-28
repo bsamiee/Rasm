@@ -28,9 +28,9 @@ public readonly union VectorInk(VectorPaint, VectorStroke) {
 public sealed record VectorStroke(VectorPaint Paint, UnitsNet.Length Width) {
     [Description("Keeps every length of the stroke on the sheet at any scale, as non-scaling-stroke does. Without it they shrink with the drawing")]
     public bool NonScaling { get; init; }
-    public vector_cap StartCap { get; init; }
-    public vector_cap EndCap { get; init; }
-    public vector_join Join { get; init; }
+    public VectorCap StartCap { get; init; }
+    public VectorCap EndCap { get; init; }
+    public VectorJoin Join { get; init; }
     [Description("Longest miter as a multiple of the width, a bevel beyond it")] public float MiterLimit { get; init; } = 4f;
     [Description("Lengths drawn and left out by turns, a dot at 0. An odd list runs twice, and one that leaves nothing out is solid. Signs do not count, so the pattern of a drafting line fits")]
     public Seq<UnitsNet.Length> Dashes { get; init; }
@@ -103,13 +103,13 @@ public sealed record VectorMask(VectorDrawing Drawing) {
     [Description("What of the drawing lets the other show")] public MaskKey Key { get; init; } = MaskKey.Alpha;
     public bool Inverted { get; init; }
 
-    public static VectorMask Clip(VectorPath outline, vector_fill_rule rule = vector_fill_rule.nonzero) => new(new VectorDrawing.Shape(outline, Css.Black) { Rule = rule });
+    public static VectorMask Clip(VectorPath outline, VectorFillRule rule = VectorFillRule.Nonzero) => new(new VectorDrawing.Shape(outline, Css.Black) { Rule = rule });
 }
 
 public closed record VectorDrawing {
     [Description("Inks from the lowest to the topmost, which meet what lies below as one object")]
     public sealed record Shape(VectorPath Path, params Seq<VectorInk> Inks) : VectorDrawing {
-        [Description("What outlines that hold or cross each other enclose")] public vector_fill_rule Rule { get; init; }
+        [Description("What outlines that hold or cross each other enclose")] public VectorFillRule Rule { get; init; }
         [Description("Whole number all its inks are read by. Without one its fills take its place in the drawing, from 1, and its strokes 0")] public Option<uint> Number { get; init; }
     }
 
@@ -138,22 +138,22 @@ public closed record VectorDrawing {
     // --- [OUTLINES]
 
     [Description("Paths one after another as native code reads them. Arcs of an ellipse are conics of a quarter turn at most, each with its weight")]
-    public static (vector_path[] Paths, vector_verb[] Verbs, Vector2[] Points, float[] Weights) Outlines(Seq<VectorPath> paths) {
-        List<vector_verb> verbs = [];
+    public static (vector_path[] Paths, VectorVerb[] Verbs, Vector2[] Points, float[] Weights) Outlines(Seq<VectorPath> paths) {
+        List<VectorVerb> verbs = [];
         List<Vector2> points = [];
         List<float> weights = [];
         vector_path[] counts = paths.Map(path => {
             int first = verbs.Count;
             ignore(path.Subpaths.Iter(subpath => {
-                ignore(Added(vector_verb.move, subpath.Start));
+                ignore(Added(VectorVerb.Move, subpath.Start));
                 ignore(subpath.Segments.Fold(subpath.Start, Passed));
-                ignore(subpath.Closed ? Added(vector_verb.close) : unit);
+                ignore(subpath.Closed ? Added(VectorVerb.Close) : unit);
             }));
             return new vector_path { verb_count = (uint)(verbs.Count - first) };
         }).ToArray();
         return (counts, [.. verbs], [.. points], [.. weights]);
 
-        Unit Added(vector_verb verb, params ReadOnlySpan<Complex> places) {
+        Unit Added(VectorVerb verb, params ReadOnlySpan<Complex> places) {
             verbs.Add(verb);
             foreach (Complex place in places)
                 points.Add(Stored(place));
@@ -162,10 +162,10 @@ public closed record VectorDrawing {
 
         Complex Passed(Complex start, VectorSegment segment) {
             ignore(segment switch {
-                VectorSegment.Line => Added(vector_verb.line, segment.End),
-                VectorSegment.Quadratic quadratic => Added(vector_verb.quadratic, quadratic.Control, segment.End),
-                VectorSegment.Cubic cubic => Added(vector_verb.cubic, cubic.StartControl, cubic.EndControl, segment.End),
-                VectorSegment.Arc arc => arc.Centered(start).Match(Some: held => Turned(held, segment.End), None: () => Added(vector_verb.line, segment.End)),
+                VectorSegment.Line => Added(VectorVerb.Line, segment.End),
+                VectorSegment.Quadratic quadratic => Added(VectorVerb.Quadratic, quadratic.Control, segment.End),
+                VectorSegment.Cubic cubic => Added(VectorVerb.Cubic, cubic.StartControl, cubic.EndControl, segment.End),
+                VectorSegment.Arc arc => arc.Centered(start).Match(Some: held => Turned(held, segment.End), None: () => Added(VectorVerb.Line, segment.End)),
             });
             return segment.End;
         }
@@ -175,7 +175,7 @@ public closed record VectorDrawing {
             double weight = double.Cos(arc.Sweep / count / 2d);
             return toSeq(Range(0, count)).Iter(index => {
                 weights.Add((float)weight);
-                ignore(Added(vector_verb.conic, arc.Center + (arc.At((index + 0.5d) / count) - arc.Center) / weight, index == count - 1 ? end : arc.At((index + 1d) / count)));
+                ignore(Added(VectorVerb.Conic, arc.Center + (arc.At((index + 0.5d) / count) - arc.Center) / weight, index == count - 1 ? end : arc.At((index + 1d) / count)));
             });
         }
     }
@@ -228,7 +228,7 @@ public closed record VectorDrawing {
         });
 
     [Description("Outlines with what the rule covers on their left, without those that have it on both sides")]
-    private static Seq<Seq<Complex>> Enclosing(Seq<Seq<Complex>> outlines, vector_fill_rule rule) {
+    private static Seq<Seq<Complex>> Enclosing(Seq<Seq<Complex>> outlines, VectorFillRule rule) {
         return outlines.Map((outline, index) => (Outline: outline, Area: outline.Zip(outline.Tail).Sum(static side => side.First.Cross(side.Second)),
                 Around: outlines.Map((other, place) => place == index ? 0 : Turns(other, outline[0])).Sum(static turns => turns)))
             .Choose(row => (Within: Covered(row.Around + double.Sign(row.Area)), Beyond: Covered(row.Around)) switch {
@@ -237,7 +237,7 @@ public closed record VectorDrawing {
                 _ => None,
             }).Strict();
 
-        bool Covered(int turns) => rule is vector_fill_rule.even_odd ? int.IsOddInteger(turns) : turns is not 0;
+        bool Covered(int turns) => rule is VectorFillRule.EvenOdd ? int.IsOddInteger(turns) : turns is not 0;
 
         static int Turns(Seq<Complex> outline, Complex at)
             => outline.Zip(outline.Tail).Sum(side => (side.First.Imaginary <= at.Imaginary, side.Second.Imaginary <= at.Imaginary, (side.Second - side.First).Cross(at - side.First)) switch {
@@ -281,7 +281,7 @@ public closed record VectorDrawing {
         Func<double, (double Aside, double Half, double Pressure)> pen = Pen(stroke, whole, meters);
         Seq<(Complex At, double Along)> stops = (Seq(meters(stroke.StartTaper), whole - meters(stroke.EndTaper)) + stroke.Profile.Map(static double (row) => row.At).Map(at => at * whole))
             .Filter(stop => stop > 0d && stop < whole).Map(Placed).Strict();
-        return Fault.Unless(stroke is not { StartCap: vector_cap.butt, EndCap: vector_cap.butt }
+        return Fault.Unless(stroke is not { StartCap: VectorCap.Butt, EndCap: VectorCap.Butt }
                 || runs.Map(static (run, index) => int.IsEvenInteger(index) ? run : 0d).ForAll(run => run is 0d || run >= meters(stroke.Width)), ImagingReason.Unsupported, nameof(VectorStroke.Dashes))
             .Map(_ => Spans().Map(span => closed && span.To - span.From >= whole ? Followed(Between(0d, whole), tolerance, pen) : Cut(span.From, span.To)).Strict());
 
@@ -295,8 +295,8 @@ public closed record VectorDrawing {
         }
 
         Seq<field_waypoint> Cut(double from, double to) {
-            double low = from + (stroke.StartCap is vector_cap.butt ? pen(from).Half : 0d);
-            double high = to - (stroke.EndCap is vector_cap.butt ? pen(to).Half : 0d);
+            double low = from + (stroke.StartCap is VectorCap.Butt ? pen(from).Half : 0d);
+            double high = to - (stroke.EndCap is VectorCap.Butt ? pen(to).Half : 0d);
             double middle = (low + high) / 2d;
             double widest = to > from ? (to - from) / 2d : double.PositiveInfinity;
             return high - low >= tolerance ? Followed(Between(low, high), tolerance, pen)

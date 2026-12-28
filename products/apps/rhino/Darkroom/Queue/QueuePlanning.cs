@@ -87,7 +87,7 @@ internal static class QueuePlanning {
         Field<QueuedRender, RenderSize> sizes = ViewRows.SizeField(workspace);
         View views = ViewRows.Listed(form, ViewRows.Entries, entry => {
             Seq<RenderFinding> blocked = issues.Find(entry.Id).IfNone([]);
-            Seq<Remedy> remedies = toSeq(blocked.Where(static issue => issue.Remedy.IsSome).DistinctBy(static issue => issue.Asset))
+            Seq<(string Caption, IO<Unit> Run)> remedies = toSeq(blocked.Where(static issue => issue.Remedy.IsSome).DistinctBy(static issue => issue.Asset))
                 .Choose(static finding => finding.Remedy).Strict();
             Item<QueuedRender> face = ViewRows.Entry(workspace, entry);
             string name = Overlays.CameraName(workspace, Some(entry));
@@ -135,13 +135,13 @@ internal static class QueuePlanning {
                 .IfNone(() => Wording.Write(LocalText.Culture, entries.Exists(entry => entry.Active
                     && issues.ContainsKey(entry.Id)) ? "Queue.RenderOther" : "Queue.RenderCount", ("count", chosen.Count)));
         Fin<IO<Unit>> render = from some in guard<Error>(!chosen.IsEmpty, static () => Wording.Reason(LocalText.Culture, "Queue.NoViewOn")).ToFin()
-                               from ready in new RenderFindings(run.Findings.Found.Filter(static finding => finding.Jobs.IsEmpty)).Accepted
+                               from ready in RenderFinding.Accepted(run.Findings.Filter(static finding => finding.Jobs.IsEmpty))
                                select QueueRun.Start(workspace.Document, workspace.Queue.Target);
         return PanelLayout.Stage(layout, title, [
             .. run.Other.Map(other => Other(other, form)).ToSeq(),
             overview, views,
             .. workspace.Chosen.Map(entry => CameraRows.Section(workspace, entry)).ToSeq(),
-            .. run.Findings.Found.IsEmpty && workspace.View.Region.IsNone ? Seq<View>() : Seq<View>(form with { Groups = [Checks, Region] }),
+            .. run.Findings.IsEmpty && workspace.View.Region.IsNone ? Seq<View>() : Seq<View>(form with { Groups = [Checks, Region] }),
             Schedule(workspace, form.State.Format),
         ], [PanelLayout.Button(verb, render), .. Conversions.Present(run.CanResume,
                 PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Resume"), QueueRun.Resume(workspace.Document))).ToSeq(),
@@ -256,11 +256,11 @@ internal static class QueuePlanning {
     private static Group<Workspace> Checks { get; } = new(
         new Items<Workspace, RenderFinding>(new Property<Workspace, Seq<RenderFinding>>(new Key.Named(nameof(Checks)),
             Wording.Write(LocalText.Culture, "Check.BeforeStart"),
-            static workspace => Some(workspace.Run.MissingAssets + workspace.Run.Findings.Found.Filter(static finding => finding.Asset.IsNone)))) {
+            static workspace => Some(workspace.Run.MissingAssets + workspace.Run.Findings.Filter(static finding => finding.Asset.IsNone)))) {
             Ordered = false,
             Removable = false,
             Face = Finding,
-        }.Styled(arrangement: new Arrangement.List())) { Name = Wording.Write(LocalText.Culture, "Check.BeforeStart"), Shown = static workspace => !workspace.Run.Findings.Found.IsEmpty };
+        }.Styled(arrangement: new Arrangement.List())) { Name = Wording.Write(LocalText.Culture, "Check.BeforeStart"), Shown = static workspace => !workspace.Run.Findings.IsEmpty };
 
     private static Item<RenderFinding> Finding(Workspace workspace, RenderFinding finding) {
         Seq<Guid> affected = finding.Asset.Match(Some: path => workspace.Run.Affected.Find(path).IfNone([]),

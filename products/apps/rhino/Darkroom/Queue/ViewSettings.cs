@@ -44,12 +44,12 @@ internal static class ViewSettings {
 
     internal static Field<QueuedRender, RenderSize> Sizes(Seq<RenderSize> document, Func<QueuedRender, Option<CameraView>> camera) {
         Seq<(RenderSize Size, string Label)> papers = FrameRatio.Regional(LocalText.Culture)
-            .Map(static paper => (Size: (RenderSize)paper.RenderSize, Label: Wording.Write(LocalText.Culture, "Views.PaperSize", ("sheet", paper.Size.Name)))).Strict();
+            .Map(static paper => (Size: paper.RenderSize, Label: Wording.Write(LocalText.Culture, "Views.PaperSize", ("sheet", paper.Size.Name)))).Strict();
         return new Field<QueuedRender, RenderSize>(Property.Of(static (QueuedRender held) => held.Size) with {
             Name = Wording.Write(LocalText.Culture, "Views.Size"),
             Domain = entry => new Domain<RenderSize>.Offered(entry.Size.Cons(
                 PixelsOf(entry.Size, camera(entry)).Filter(static pixels => pixels.Width > 0 && pixels.Height > 0)
-                    .ToSeq().Bind(pixels => FrameRatio.Presets((double)pixels.Width / pixels.Height).Map<RenderSize>(static size => size))
+                    .ToSeq().Bind(pixels => FrameRatio.Presets((double)pixels.Width / pixels.Height))
                     + document + papers.Map(static paper => paper.Size)).Distinct()),
         }) {
             Face = (entry, value) => new Item<RenderSize>(papers.Find(paper => paper.Size == value).Map(static paper => paper.Label)
@@ -68,11 +68,7 @@ internal static class ViewSettings {
             Domain = static _ => new Domain<int>.Measured(Scale.Count.Within(1d, int.MaxValue)),
         });
 
-    internal static Option<Size> PixelsOf(RenderSize size, Option<CameraView> camera)
-        => size switch {
-            RenderSize.Viewport => camera.Map(static view => view.Pixels),
-            RenderSize.Fixed { Pixels: var pixels } => Some(pixels),
-        };
+    internal static Option<Size> PixelsOf(RenderSize size, Option<CameraView> camera) => size.Pixels || camera.Map(static view => view.Pixels);
 
     internal static string Named(RenderSize size, Option<CameraView> camera = default)
         => PixelsOf(size, camera).Map(pixels => Wording.Write(LocalText.Culture, "Views.PixelSize", ("w", pixels.Width), ("h", pixels.Height)))
@@ -126,7 +122,7 @@ internal static class ViewSettings {
     internal static Field<QueuedRender, Option<UnitRect>> Subject(Option<UnitRect> marked)
         => new Field<QueuedRender, Option<UnitRect>>(Property.Of(static (QueuedRender entry) => entry.Subject) with {
             Name = Wording.Write(LocalText.Culture, "Views.Subject"),
-            Domain = entry => new Domain<Option<UnitRect>>.Offered(entry.View is RenderView.Snapshot ? [None]
+            Domain = entry => new Domain<Option<UnitRect>>.Offered(entry.View.Source is RenderSettings.RenderingSources.SnapShot ? [None]
                 : Seq(marked, entry.Subject).Filter(static area => area.IsSome).Add(Some(UnitRect.Unit)).Add(None).Distinct().Strict()),
         }) {
             Face = static (entry, area) => new Item<Option<UnitRect>>(Wording.Write(LocalText.Culture, area.IsNone ? "Views.SubjectNone"

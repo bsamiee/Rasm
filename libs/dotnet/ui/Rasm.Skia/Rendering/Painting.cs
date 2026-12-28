@@ -74,8 +74,7 @@ internal sealed record PaintContext(SKMatrix Device) {
             _ => shift,
         };
 
-    internal SKMatrix Grid
-        => Device is { Persp0: 0f, Persp1: 0f, Persp2: 1f } ? Device with { TransX = Subpixel(Device.TransX), TransY = Subpixel(Device.TransY) } : Device;
+    internal SKMatrix Grid => Device is { Persp0: 0f, Persp1: 0f, Persp2: 1f } ? Device with { TransX = Subpixel(Device.TransX), TransY = Subpixel(Device.TransY) } : Device;
 
     internal PaintContext Translated(SKPoint at)
         => this with { Device = Device.PreConcat(SKMatrix.CreateTranslation(at.X, at.Y)), Plot = Plot.Map(plot => plot.Translated(new SKPoint(-at.X, -at.Y))) };
@@ -116,8 +115,7 @@ internal sealed record PaintContext(SKMatrix Device) {
             || style.Cascaded.Palette.Bind(palette => At(palette, series.Ordinal))
             || At(layout.Cascade.Theme.Categories, series.Ordinal).Map(static color => (ColorValue)new ColorValue.Fixed(color)));
 
-        static Option<T> At<T>(Seq<T> palette, uint ordinal)
-            => palette.IsEmpty ? None : palette.At((int)(ordinal % (uint)palette.Count));
+        static Option<T> At<T>(Seq<T> palette, uint ordinal) => palette.IsEmpty ? None : palette.At((int)(ordinal % (uint)palette.Count));
     }
 }
 
@@ -131,23 +129,19 @@ internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Pain
     private HashSet<Seq<Key>> Changing { get; } = Enclosing(Painting.Shifts.Keys.ToSeq() + Painting.Tones.Keys.ToSeq() + Painting.Scrollers.Keys.ToSeq()
         + Painting.Overlays.Keys.ToSeq() + Painting.InFlight.ToSeq() + Painting.Backed.Keys.ToSeq());
 
-    internal SKMatrix DeviceOf(SKCanvas canvas)
-        => RecordingDevice.Fold(canvas.TotalMatrix, static (local, device) => device.PreConcat(local));
+    internal SKMatrix DeviceOf(SKCanvas canvas) => RecordingDevice.Fold(canvas.TotalMatrix, static (local, device) => device.PreConcat(local));
 
     internal NodaTime.Duration Time(LayoutNode layout) => layout.Style.Motion == MotionLevel.Full ? Painting.Now : NodaTime.Duration.Zero;
 
-    internal Option<(ArtKey Key, LoadedArtwork Media)> Art(LayoutNode layout, Icon.Art icon) => Assets.Art.Find((layout, icon));
+    internal Option<(ArtKey Key, LoadedArtwork Media)> Art(LayoutNode layout, Icon.Art icon) => Assets.Scene.Art.Find((layout, icon)).Bind(key => Assets.Art.Find(key).Map(media => (key, media)));
 
-    internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art icon)
-        => Art(layout, icon).Bind(entry => Cache.ArtFrame(Resources, Painting.Fonts, entry.Key, entry.Media, Time(layout)));
+    internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art icon) => Art(layout, icon).Bind(entry => Cache.ArtFrame(Resources, Painting.Fonts, entry.Key, entry.Media, Time(layout)));
 
     internal Option<SKPoint> PointerAt(LayoutNode layout) => Painting.Pointer.Filter(held => held.Path == layout.Path).Map(static held => held.At);
 
-    internal Option<TextSession> Entering(Seq<Key> path)
-        => Painting.Entering.Filter(session => session.Field is Key.Path { Segments: var target } && Matched(target, path) == Some(target.Count));
+    internal Option<TextSession> Entering(Seq<Key> path) => Painting.Entering.Filter(session => session.Field is Key.Path { Segments: var target } && Matched(target, path) == Some(target.Count));
 
-    internal bool Changes(Seq<Key> path)
-        => Changing.Contains(path) || Painting.Entering.Exists(session => session.Field is Key.Path { Segments: var target } && Matched(target, path).IsSome);
+    internal bool Changes(Seq<Key> path) => Changing.Contains(path) || Painting.Entering.Exists(session => session.Field is Key.Path { Segments: var target } && Matched(target, path).IsSome);
 
     internal Option<Outline> Outlined(LayoutNode layout, SKRect frame, float offset) => Outline.Keyed(Cache, Resources, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
 

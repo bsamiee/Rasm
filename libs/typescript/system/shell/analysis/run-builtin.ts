@@ -14,7 +14,6 @@ import { Dialect } from '#/syntax/dialect';
 
 const escapes: Record.ReadonlyRecord<string, string> = { '\\\\': '\\', '\\a': '\u0007', '\\b': '\b', '\\f': '\f', '\\n': '\n', '\\r': '\r', '\\t': '\t', '\\v': '\v' };
 const unsuccessful = Parameter.of('1');
-const binding = /^(?<name>[A-Z_a-z]\w*)(?:\[(?<index>.+)\])?$/sv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,37 +27,27 @@ type Output = { readonly printed: Option.Option<string>; readonly flow: ControlF
 
 const allowed = (scope: Scope, name: string) => Option.map(scope.attributes(name).readonly, (locked) => !locked);
 const applyAll = <A>(scope: Scope, targets: readonly A[], apply: (prior: Scope, target: A, index: number) => { readonly scope: Scope; readonly allowed: Option.Option<boolean> }, stop = false) => {
-    const start = { scope, allowed: Option.some(true) };
-    return targets.reduce<typeof start>((prior, target, index) => {
+    const start = { scope, allowed: Option.some(true), completed: 0 };
+    const assign = (prior: typeof start, target: A, index: number) => {
         const changed = apply(prior.scope, target, index);
-        const refused = Option.contains(prior.allowed, false);
-        const accepted = refused || Option.contains(changed.allowed, false) ? Option.some(false) : Option.zipWith(prior.allowed, changed.allowed, (left, right) => left && right);
+        const accepted = Option.contains(prior.allowed, false) || Option.contains(changed.allowed, false) ? Option.some(false) : Option.zipWith(prior.allowed, changed.allowed, (left, right) => left && right);
         const after = stop && Option.isNone(prior.allowed) ? prior.scope.join(changed.scope) : changed.scope;
-        return stop && refused ? prior : { scope: after, allowed: accepted };
-    }, start);
+        return { scope: after, allowed: accepted, completed: index + 1 };
+    };
+    return targets.reduce((prior, target, index) => (stop && Option.contains(prior.allowed, false) ? prior : assign(prior, target, index)), start);
 };
 const write = (scope: Scope, target: string, value?: Parameter) => {
-    const { name, index } = binding.exec(target)?.groups ?? {};
-    const position =
-        index === undefined
-            ? Option.some(0n)
-            : Option.map(
-                  Option.liftPredicate(index, (text) => /^-?\d+$/v.test(text)),
-                  BigInt,
-              );
-    const assign = (key: string) => {
-        const current = scope.get(key);
-        const { dialect } = scope;
-        const change = (parameter: Parameter) => (Option.isNone(position) ? scope.doubtVariables() : scope).set(key, parameter);
-        const remove = () => (dialect.isBash ? current.without(position, dialect) : current.toUnknown());
-        const clear = () => (index === undefined ? scope.unset(key) : change(remove()));
-        const put = (added: Parameter) => change(!added.list && (index !== undefined || (dialect.isBash && current.list)) ? current.put(position, added, false, dialect) : added);
-        return { scope: value === undefined ? clear() : put(value), allowed: allowed(scope, key) };
-    };
-    return name === undefined ? { scope, allowed: Option.some(false) } : assign(name);
+    const selection = scope.select(target);
+    const { name, named, subscript } = selection;
+    const unresolved = subscript !== undefined && Option.isNone(subscript);
+    const next = unresolved ? scope.invalidateVariables() : scope;
+    const remove = () => (scope.dialect.isBash && subscript !== undefined ? scope.get(name).without(subscript, scope.dialect) : scope.get(name).toUnknown());
+    const clear = () => (subscript === undefined ? scope.unset(name) : next.set(name, remove()));
+    const put = (added: Parameter) => (added.list && subscript === undefined ? next.set(name, added) : selection.write(next, added));
+    return named ? { scope: value === undefined ? clear() : put(value), allowed: Option.filter(allowed(scope, name), (writable) => !writable || !unresolved) } : { scope, allowed: Option.some(false) };
 };
 const namesOf = (words: readonly CommandWord[], fallback: readonly string[] = []) => (words.length === 0 ? Option.some(fallback) : Option.all(words.map(Struct.get('text'))));
-const store = (scope: Scope, names: Option.Option<readonly string[]>, value: Parameter): Scope => Option.match(names, { onNone: () => scope.doubtVariables(value), onSome: (targets) => applyAll(scope, targets, (prior, target) => write(prior, target, value)).scope });
+const store = (scope: Scope, names: Option.Option<readonly string[]>, value: Parameter): Scope => Option.match(names, { onNone: () => scope.invalidateVariables(value), onSome: (targets) => applyAll(scope, targets, (prior, target) => write(prior, target, value)).scope });
 
 // --- [OUTPUT]
 
@@ -117,10 +106,10 @@ const printf = (invocation: Invocation, context: AnalysisContext): Output => {
             Option.map(text, (pattern) => pattern.matchAll(/%(?:\d+\$)?[\d #'*+\-.]*[hjltz]*[A-Za-z]/gv).some(({ 0: conversion }) => writtenConversions.includes(conversion.slice(-1)))),
             false,
         );
-    const after = mayAssign && !scope.dialect.isPosix ? scope.doubtVariables() : scope;
+    const after = mayAssign && !scope.dialect.isPosix ? scope.invalidateVariables() : scope;
     const writes = () =>
         Option.match(target, {
-            onNone: () => ControlFlow.unknownStatus(context, after.doubtVariables()),
+            onNone: () => ControlFlow.unknownStatus(context, after.invalidateVariables()),
             onSome: (name) => {
                 const array = scope.dialect.isZsh && scope.get(name).list;
                 const stored = write(after, name, array ? Option.match(rounds, { onNone: () => Parameter.unknown([], true), onSome: Parameter.fromItems }) : Parameter.from(output));
@@ -138,61 +127,113 @@ const read = Effect.fnUntraced(function* (invocation: Invocation, context: Analy
     const { scope } = context;
     const { dialect } = scope;
     const bound = (...flags: readonly string[]) => invocation.arguments.flags.findLast(Arguments.spells(...flags));
-    const option = (flag: string, fallback: string) => (bound(flag) === undefined ? Option.some(fallback) : (bound(flag)?.values[0]?.text ?? Option.none<string>()));
+    const option = (flag: string, fallback: string) => {
+        const supplied = bound(flag);
+        return supplied === undefined ? Option.some(fallback) : (supplied.values[0]?.text ?? Option.none<string>());
+    };
+    const multiple = invocation.runs('mapfile', 'readarray');
     const arrayFlag = dialect.isZsh ? '-A' : '-a';
-    const array = invocation.hasFlag(arrayFlag);
+    const array = multiple || invocation.hasFlag(arrayFlag);
     const operands = invocation.arguments.operands.map(Struct.get('word'));
-    const names = namesOf(array && dialect.isBash ? (bound(arrayFlag)?.values ?? []) : operands, [array && dialect.isZsh ? 'reply' : 'REPLY']);
-    const descriptor = option('-u', '0');
-    const delimiter = Option.map(option('-d', '\n'), (text) => Array.fromIterable(text)[0] ?? '\0');
-    const count = bound('-n', '-N')?.spelling;
-    const exact = count === '-N';
-    const limit = count === undefined ? Option.some(Infinity) : Option.map(option(count, ''), Number.Number);
-    const known = dialect.isPosix ? invocation.hasOnlyFlags('-r') : invocation.hasOnlyFlags('-d', '-r', '-u', arrayFlag, ...(dialect.isBash ? ['-n', '-N', '-p', '-s', '-e', '-E', '-i'] : []));
+    const names = multiple ? namesOf(operands.slice(0, 1), ['MAPFILE']) : namesOf(array && dialect.isBash ? (bound(arrayFlag)?.values ?? []) : operands, [array && dialect.isZsh ? 'reply' : 'REPLY']);
+    const numeric = invocation.arguments.flags.filter(Arguments.spells('-u', '-n', ...(multiple ? ['-c', '-O', '-s'] : ['-N']))).map(({ spelling, values: [word] }) => {
+        const width = multiple && spelling !== '-u' ? Uint32Array : Int32Array;
+        const value = Option.map(word?.text ?? Option.none<string>(), (text) => (/^[+\-]?\d+$/v.test(text.trim()) ? Number.Number(text) : Number.Number.NaN));
+        const invalid = Option.exists(value, (n) => n < Number.Number(spelling === '-c') || n !== width.of(n)[0]);
+        return { spelling, value, invalid };
+    });
+    const numbers = new Map(numeric.map(({ spelling, value }) => [spelling, value] as const));
+    const descriptor = Option.map(numbers.get('-u') ?? Option.some(0), String.String);
+    const delimiter = Option.map(option('-d', '\n'), (text) => Option.getOrElse(Iterable.head(text), () => '\0'));
+    const count = numeric.findLast(({ spelling }) => spelling === '-n' || spelling === '-N');
+    const exact = count?.spelling === '-N';
+    const limit = count?.value ?? Option.some(Infinity);
+    const discard = numbers.get('-s') ?? Option.some(0);
+    const origin = numbers.get('-O') ?? Option.some(0);
+    const invalidArray = multiple && Option.exists(names, ([name = '']) => !Scope.identifier.test(name) || Option.contains(scope.attributes(name).readonly, true));
+    const flags = dialect.isPosix ? ['-r'] : ['-d', '-r', '-u', arrayFlag, ...(dialect.isBash ? ['-n', '-N', '-p', '-s', '-e', '-E', '-i'] : [])];
+    const known = multiple ? invocation.hasOnlyFlags('-d', '-n', '-O', '-s', '-t', '-u', '-c') : invocation.hasOnlyFlags(...flags);
     const malformed =
+        invalidArray ||
         (dialect.isPosix && operands.length === 0) ||
-        Option.exists(descriptor, (fd) => !/^\d+$/v.test(fd) || context.stdinAt(fd)._tag === 'Closed') ||
-        (count !== undefined && Option.exists(limit, (size) => !Number.Number.isSafeInteger(size) || size < 0)) ||
-        ['-u', '-d', '-n', '-N', ...(array && dialect.isBash ? [arrayFlag] : [])].some((flag) => bound(flag)?.values.length === 0);
+        numeric.some(Struct.get('invalid')) ||
+        Option.exists(descriptor, (fd) => context.stdinAt(fd)._tag === 'Closed') ||
+        invocation.arguments.flags.some(({ values, spelling }) => values.length === 0 && (multiple ? spelling !== '-t' : ['-u', '-d', '-n', '-N', '-a'].includes(spelling)));
     const selected = malformed ? Option.none<string>() : descriptor;
     const text = yield* Option.match(selected, { onNone: () => Effect.succeedNone, onSome: (fd) => context.read(fd) });
     const input = Parameter.unknown([Origin.Input()], array);
     const raw = invocation.hasFlag('-r');
-    const result = Option.map(Option.all([text, delimiter, limit]), ([source, end, size]) => {
-        const tokens = source.matchAll(raw ? /./gsv : /\\.?|[^\\]/gsv);
-        const records = Iterator.from(Iterable.takeWhile(tokens, ([piece]) => exact || piece !== end || (!raw && !dialect.isZsh && end === '\\')))
-            .map(({ 0: piece, index }) => {
-                const quoted = !raw && piece.startsWith('\\');
-                const character = quoted ? piece.slice(1) : piece;
-                const skip = character === '' || (quoted && character === (dialect.isZsh ? end : '\n')) || (dialect.isBash && character === '\0');
-                return { character, quoted, skip, next: index + piece.length };
-            })
+    const lines = (source: string, end: string, records: number, skip: number) => {
+        const trim = invocation.hasFlag('-t') || end === '\0';
+        const parts = Iterable.unfold(0, (start) => {
+            const boundary = source.indexOf(end, start);
+            const next = boundary === -1 ? source.length : boundary + end.length;
+            const stop = trim && boundary !== -1 ? boundary : next;
+            return start >= source.length ? Option.none() : Option.some([{ start, stop, next }, next] as const);
+        });
+        const taken = Iterator.from(parts)
+            .drop(skip)
+            .take(records || Infinity)
             .toArray();
-        const record = records.filter(({ skip }) => !skip).slice(0, size);
-        const countMet = record.length === size;
+        const fields = () => Option.some(taken.map(({ start, stop }) => source.slice(start, stop)));
+        return { consumed: taken.at(-1)?.next ?? source.length, complete: true, fields };
+    };
+    const line = (source: string, end: string, characters: number) => {
+        const tokens = source.matchAll(raw ? /./gsv : /\\.?|[^\\]/gsv);
+        const pieces = Iterable.takeWhile(tokens, ([piece]) => exact || piece !== end || (!raw && !dialect.isZsh && end === '\\'));
+        const scanned = Iterable.scan(pieces, { character: '', quoted: false, skip: true, next: 0, length: 0 }, ({ length }, { 0: piece, index }) => {
+            const quoted = !raw && piece.startsWith('\\');
+            const character = quoted ? piece.slice(1) : piece;
+            const skip = character === '' || (quoted && character === (dialect.isZsh ? end : '\n')) || (dialect.isBash && character === '\0');
+            return { character, quoted, skip, next: index + piece.length, length: length + Number.Number(!skip) };
+        });
+        const records = Array.fromIterable(Iterable.takeWhile(scanned, ({ length, skip }) => length < characters || (!skip && length === characters)));
+        const record = records.filter(({ skip }) => !skip);
+        const countMet = record.length === characters;
         const offset = records.at(-1)?.next ?? 0;
-        const terminated = offset < source.length;
-        const consumed = countMet ? (record.at(-1)?.next ?? 0) : offset + Number.Number(terminated) * end.length;
-        return { consumed, record, complete: countMet || terminated };
-    });
-    const advanced = Option.match(selected, { onNone: () => context, onSome: (fd) => context.consume(fd, known ? Option.getOrUndefined(Option.map(result, Struct.get('consumed'))) : undefined) });
+        const terminated = !countMet && offset < source.length;
+        const consumed = offset + Number.Number(terminated) * end.length;
+        const unsplit = exact || (dialect.isBash && !array && operands.length === 0);
+        const split = (length: number) => (record.length === 0 ? Option.some([]) : new FieldSplitting(scope).read(record, array ? undefined : length));
+        const fields = (length: number) => (unsplit ? Option.some([record.map(Struct.get('character')).join('')]) : split(length));
+        return { consumed, fields, complete: countMet || terminated };
+    };
+    const result = multiple ? Option.map(Option.all([text, delimiter, limit, discard]), ([source, end, records, skip]) => lines(source, end, records, skip)) : Option.map(Option.all([text, delimiter, limit]), ([source, end, characters]) => line(source, end, characters));
+    const advanced = context.consume(Option.getOrUndefined(selected), known ? Option.getOrUndefined(result)?.consumed : undefined);
     const assignments = Option.match(names, {
-        onNone: () => ({ scope: scope.doubtVariables(input), allowed: Option.none<boolean>() }),
+        onNone: () => ({ scope: scope.invalidateVariables(input), allowed: Option.none<boolean>(), completed: 0 }),
         onSome: (targets) => {
-            const unsplit = exact || (dialect.isBash && !array && operands.length === 0);
-            const fields = Option.flatMap(result, ({ record }) => {
-                const split = () => (record.length === 0 ? Option.some([]) : new FieldSplitting(scope).read(record, array ? undefined : targets.length));
-                return unsplit ? Option.some([record.map(Struct.get('character')).join('')]) : split();
-            });
-            const value = (index: number) => Option.match(fields, { onNone: () => input, onSome: (pieces) => (array ? Parameter.fromItems(pieces) : Parameter.of(pieces[index] ?? '')) });
-            return applyAll(scope, targets, (prior, target, index) => write(prior, target, value(index)), true);
+            const fields = Option.flatMap(result, (record) => record.fields(targets.length));
+            return applyAll(
+                scope,
+                targets,
+                (prior, target, index) => {
+                    const values = (pieces: readonly string[]) => {
+                        const put = () =>
+                            prior.get(target).assign(
+                                pieces.map((piece, offset) => [Option.map(origin, (start) => BigInt(start + offset)), Parameter.of(piece)]),
+                                dialect,
+                            );
+                        return multiple && invocation.hasFlag('-O') ? put() : Parameter.fromItems(pieces);
+                    };
+                    const value = Option.match(fields, { onNone: () => input, onSome: (pieces) => (array ? values(pieces) : Parameter.of(pieces[index] ?? '')) });
+                    return write(prior, target, value);
+                },
+                true,
+            );
         },
     });
     const refused = Option.contains(assignments.allowed, false);
-    const success = refused ? assignments.allowed : Option.flatMap(result, ({ complete }) => (complete ? assignments.allowed : Option.some(false)));
-    const echoOnly = dialect.isZsh && invocation.hasFlag('-e');
-    const received = known ? ControlFlow.decide(success, advanced.with({ scope: assignments.scope })) : ControlFlow.unknownStatus(advanced, echoOnly ? scope : store(scope, names, input));
-    return { printed: dialect.isZsh && invocation.hasFlag('-e', '-E') ? Option.none() : Option.some(''), flow: malformed ? ControlFlow.fail(context, unsuccessful) : received };
+    const success = Option.flatMap(result, ({ complete }) => (complete ? assignments.allowed : Option.some(false)));
+    const early = refused && dialect.isBash && Option.exists(names, (targets) => assignments.completed < targets.length && scope.select(targets[assignments.completed - 1] ?? '').named);
+    const after = advanced.with({ scope: assignments.scope });
+    const settled = refused ? ControlFlow.fail(after, early ? Parameter.of('2') : unsuccessful) : ControlFlow.decide(success, after);
+    const echoOnly = !multiple && dialect.isZsh && invocation.hasFlag('-e');
+    const unknownInput = () => (multiple ? scope.invalidateBindings() : store(scope, names, input));
+    const received = known ? settled : ControlFlow.unknownStatus(advanced, echoOnly ? scope : unknownInput());
+    const failure = ControlFlow.fail(context, unsuccessful);
+    const possible = numeric.some(({ value }) => Option.isNone(value)) ? ControlFlow.join([failure, received]) : received;
+    return { printed: dialect.isZsh && invocation.hasFlag('-e', '-E') ? Option.none() : Option.some(''), flow: malformed ? failure : possible };
 });
 
 // --- [DECLARATIONS]
@@ -211,8 +252,8 @@ const declares =
         const local = from.inFunction && (mode === 'local' || (mode === 'declare' && !global));
         const visibility = global ? 'global' : 'visible';
         const arrays = modes.get('a') === true || modes.get('A') === true;
-        const typed = [...modes.keys()].some((letter) => !'FGHIafghprtx'.includes(letter) && (letter !== 'n' || mode !== 'export'));
-        const before = modes.get('T') === true || (mode !== 'export' && modes.get('n') === true) ? from.doubtVariables() : from;
+        const typed = [...modes.keys()].some((letter) => !'FGHIafghiprtx'.includes(letter) && (letter !== 'n' || mode !== 'export'));
+        const before = modes.get('T') === true || (mode !== 'export' && modes.get('n') === true) ? from.invalidateVariables() : from;
         const inherit = modes.get('I') === true || dialect.settings.get('localvar_inherit') === true;
         const declaration = (scope: Scope, { name, naked, apply }: Assignment) =>
             scope.declare(name, {
@@ -220,22 +261,23 @@ const declares =
                 inherit,
                 exported,
                 readonly,
+                integer: modes.get('i'),
                 naked,
-                assign: (current) => {
-                    const value = apply(arrays && Option.contains(current.isEmpty(false, dialect), true) ? Parameter.fromItems([]) : current);
+                assign: (current, integer) => {
+                    const value = apply(arrays && Option.contains(current.isEmpty(false, dialect), true) ? Parameter.fromItems([]) : current, integer);
                     return typed ? value.toUnknown({ list: value.list || arrays }) : value;
                 },
             });
         const result = applyAll(before, targets, (scope, word) => {
             const assignment = Option.orElse(Option.fromUndefinedOr(assigned.get(word)), () => Option.map(word.splitAssignment(), ({ name, value }): Assignment => ({ name, naked: Option.isNone(value), apply: (current) => Option.getOrElse(value, () => current) })));
             const savesOptions = local && word.spells('-');
-            const invalid = Option.isSome(word.text) ? { scope, allowed: Option.some(false) } : { scope: scope.doubtVariables(), allowed: Option.none<boolean>() };
+            const invalid = Option.isSome(word.text) ? { scope, allowed: Option.some(false) } : { scope: scope.invalidateVariables(), allowed: Option.none<boolean>() };
             return Option.match(assignment, { onNone: () => (savesOptions ? { scope: scope.localOptions(), allowed: Option.some(true) } : invalid), onSome: (entry) => declaration(scope, entry) });
         });
         const lifted = () =>
             targets.reduce((scope, word) => {
                 const entry = assigned.get(word);
-                return word.exact || entry === undefined ? scope : scope.set(entry.name, entry.apply(scope.get(entry.name)));
+                return word.exact || entry === undefined ? scope : scope.set(entry.name, entry.apply(scope.get(entry.name), scope.attributes(entry.name).integer));
             }, from);
         const outside = mode === 'local' && !from.inFunction && !dialect.isZsh;
         const list = modes.get('p') === true || modes.get('f') === true || modes.get('F') === true;
@@ -255,7 +297,7 @@ const unset: Builtin = (invocation, context) => {
     return onlyFunctions && variables
         ? ControlFlow.fail(context, unsuccessful)
         : Option.match(names, {
-              onNone: () => ControlFlow.unknownStatus(context, onlyFunctions || mayUnsetFunction ? scope.havoc() : scope.doubtVariables()),
+              onNone: () => ControlFlow.unknownStatus(context, onlyFunctions || mayUnsetFunction ? scope.invalidateBindings() : scope.invalidateVariables()),
               onSome: (targets) => {
                   const result = applyAll(scope, targets, (prior, target) => {
                       const value = prior.get(target);
@@ -289,14 +331,8 @@ const set: Builtin = ({ words: [, ...args] }, context) => {
     const options = Dialect.switches(args.map(({ text }) => Option.getOrElse(text, () => '')));
     const [mark, ...rest] = args.slice(options.length);
     const optionsOnly = mark?.spells('-') === true;
-    const configured = scope.configure(options.flat()).configure(
-        optionsOnly && scope.dialect.isBash
-            ? [
-                  ['verbose', false],
-                  ['xtrace', false],
-              ]
-            : [],
-    );
+    const disabled = optionsOnly && scope.dialect.isBash ? ['verbose', 'xtrace'] : [];
+    const configured = scope.configure([...options.flat(), ...disabled.map((name) => [name, false] as const)]);
     const clears = mark?.spells('--') === true;
     const operands = clears || optionsOnly ? rest : args.slice(options.length);
     const after = clears || operands.length > 0 ? configured.withPositional(CommandWord.positional(operands)) : configured;
@@ -321,7 +357,15 @@ const finish =
     (invocation, context) => {
         const { scope } = context;
         const isStray = channel === 'returns' && !context.isReturnAllowed && scope.dialect.isBash && !scope.dialect.options.posix;
-        const status = invocation.words.length === 1 ? scope.status : Parameter.from(Option.flatMap(invocation.args, Array.head));
+        const status = Option.match(invocation.args, {
+            onNone: () => Parameter.unknown(),
+            onSome: (args) => {
+                const text = args[scope.dialect.isBash && args[0] === '--' ? 1 : 0]?.trim();
+                const code = text !== undefined && /^[+\-]?\d+$/v.test(text) ? BigInt(text) : undefined;
+                const numeric = code === undefined || BigInt.asIntN(64, code) !== code ? '2' : `${BigInt.asUintN(8, code)}`;
+                return text === undefined ? scope.status : Parameter.of(scope.dialect.isBash ? numeric : text);
+            },
+        });
         return isStray ? ControlFlow.fail(context) : ControlFlow.of(channel, context.with({ scope: scope.withStatus(status) }));
     };
 const shift: Builtin = (invocation, context) => {
@@ -345,7 +389,6 @@ const test: Builtin = (invocation, context) => {
 
 // --- [DISPATCH]
 
-const receives: Builtin = (invocation, context) => ControlFlow.unknownStatus(context, store(context.scope, namesOf(invocation.arguments.operands.map(Struct.get('word')), ['MAPFILE']), Parameter.unknown([Origin.Input()], true)));
 const changesDirectory: Builtin = (_, context) => ControlFlow.unknownStatus(context, context.scope.set('OLDPWD', context.scope.get('PWD')).set('PWD', Parameter.unknown()));
 const variableNames = (invocation: Invocation) => Option.all(invocation.arguments.collect('variable').flatMap(({ words }) => words.map(Struct.get('text'))));
 const effects: Record.ReadonlyRecord<string, Builtin> = {
@@ -371,8 +414,6 @@ const effects: Record.ReadonlyRecord<string, Builtin> = {
     shopt: configures,
     setopt: configures,
     unsetopt: configures,
-    mapfile: receives,
-    readarray: receives,
     getopts: (invocation, context) => {
         const indeterminate = Parameter.unknown([Origin.Input()]);
         const after = store(context.scope.set('OPTARG', indeterminate).set('OPTIND', indeterminate), variableNames(invocation), indeterminate);
@@ -383,7 +424,7 @@ const effects: Record.ReadonlyRecord<string, Builtin> = {
 
 const runBuiltin = (name: string, invocation: Invocation, context: AnalysisContext, assigned: Parameters<Builtin>[2] = new Map()): Effect.Effect<Output> =>
     Match.value(name).pipe(
-        Match.when('read', () => read(invocation, context)),
+        Match.when(Match.is('read', 'mapfile', 'readarray'), () => read(invocation, context)),
         Match.when('echo', () => Effect.succeed(echo(invocation, context))),
         Match.when('printf', () => Effect.succeed(printf(invocation, context))),
         Match.orElse(() => {

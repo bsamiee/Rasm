@@ -181,7 +181,7 @@ public sealed partial class LightingAspect {
     private static Func<RenderSettings, RenderSettings, IO<Unit>> Environment(RenderSettings.EnvironmentUsage usage)
         => (from, to) => EnvironmentUse.Of(from, usage, RenderSettings.EnvironmentPurpose.Standard).Applied(to);
 
-    private static IO<Unit> CopiedEffects(RenderSettings from, RenderSettings to) => EffectList.Edit(new RenderSettingsSource.Detached(to), new ListEdit.CopiedFrom(from));
+    private static IO<Unit> CopiedEffects(RenderSettings from, RenderSettings to) => EffectList.Edit((RenderSettingsSource)to, new ListEdit.CopiedFrom(from));
 }
 
 public sealed record LightingView(ViewportTarget Target, string Name, (Guid Id, string Name) Mode, bool Realtime);
@@ -232,14 +232,14 @@ public sealed record PictureLighting {
 
     // --- [READS]
 
-    public static IO<PictureLighting> Of(RhinoDoc doc, Option<RenderSettingsSource> settings = default, Option<Renderer> renderer = default)
+    public static IO<PictureLighting> Of(RhinoDoc doc, Option<RenderSettingsSource> settings = default, Renderer renderer = default)
         => IO.lift(() => new PictureLighting {
             Lights = toSeq(Conversions.Rows(doc.Lights)
                 .Filter(static row => !row.IsDeleted && row.LightGeometry.IsEnabled).OrderBy(static row => row.Id))
                 .Map(static row => (row.Id, row.Visible, row.LightGeometry.ShadowIntensity, Documents.Objects.Lights.AppearanceKey(row.LightGeometry))).Strict(),
             HasProceduralTextures = Contents.Worn(doc).Exists(static material =>
                 Contents.Tree(material).Exists(static content => content is RenderTexture texture && !texture.IsImageBased())),
-        }).Bind(model => model.Rendered(doc, settings.IfNone(() => doc), renderer.IfNone(static () => new Renderer.Current()))).OnMainThread;
+        }).Bind(model => model.Rendered(doc, settings.IfNone(() => doc), renderer)).OnMainThread;
 
     public IO<PictureLighting> Rendered(RhinoDoc doc, RenderSettingsSource settings, Renderer renderer)
         => (from drawn in renderer.Id
@@ -355,7 +355,7 @@ public sealed record PictureLighting {
             ? first.Statement : LocalText.Of("{0}. {1} renders differ in this, each in its own way", first.Statement, told.Count).Local, told.Map(static row => row.Render).Strict()));
     }
 
-    public Option<Remedy> Matching(RhinoDoc doc, LightingAspect aspect, PictureLighting rendered)
+    public Option<(string Caption, IO<Unit> Run)> Matching(RhinoDoc doc, LightingAspect aspect, PictureLighting rendered)
         => View.Map(view => aspect.Follow.Filter(_ => !aspect.Decides).Map(follow => follow(rendered)).Match(
             Some: style => Undoable(doc, LocalText.Of("Let display mode {0} follow the model", view.Mode.Name),
                 DisplayModes.Style(view.Mode.Id).Map(held => held - (held + style)), held => DisplayModes.Edit([view.Mode.Id], held), style),
@@ -367,11 +367,11 @@ public sealed record PictureLighting {
                     on => Viewports.With(doc, view.Target, port => IO.lift(() => Optional(port.View.RealtimeDisplayMode).Iter(drawn => drawn.PostEffectsOn = on))), next: true),
             }));
 
-    private static Remedy Drawn(RhinoDoc doc, LightingView view, LocalizeStringPair caption, Guid mode) {
+    private static (string Caption, IO<Unit> Run) Drawn(RhinoDoc doc, LightingView view, LocalizeStringPair caption, Guid mode) {
         Preference<Guid> held = DisplayModes.Of(doc, view.Target);
         return Undoable(doc, caption, held.Read, held.Write, mode);
     }
 
-    private static Remedy Undoable<T>(RhinoDoc doc, LocalizeStringPair caption, IO<T> read, Func<T, IO<Unit>> write, T next)
-        => new(caption.Local, UndoRecords.Write(doc, caption.Local, read, write, next, Delivery.Posted));
+    private static (string Caption, IO<Unit> Run) Undoable<T>(RhinoDoc doc, LocalizeStringPair caption, IO<T> read, Func<T, IO<Unit>> write, T next)
+        => (caption.Local, UndoRecords.Write(doc, caption.Local, read, write, next, Delivery.Posted));
 }

@@ -18,6 +18,7 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
     public static EffectEntry Plain { get; } = new(Guid.Empty, "", new JsonObject());
 
@@ -174,7 +175,6 @@ internal static class EffectChainJson {
             IncludeFields = true,
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
             AllowOutOfOrderMetadataProperties = true,
-            UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
             Converters = {
                 new ChainConverter(catalog), new VaryingConverter(), new RowConverter(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(),
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()),

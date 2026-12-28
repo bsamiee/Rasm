@@ -45,6 +45,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         { name: 'removes a redirect', source: 'rec a <<<in', edits: (editor, locate) => [editor.remove(locate('Redirect', '<<<in'))], args: [['a']] },
         { name: 'removes a wrapper', source: 'wrap rec y', edits: (editor, locate) => [editor.remove(locate('Word', 'wrap'))], args: [['y']] },
         { name: 'removes a wrapper before a command its variable names', source: 'c=rec; wrap "$c" y', edits: (editor, locate) => [editor.remove(locate('Word', 'wrap'))], args: [['y']] },
+        { name: 'keeps an assigned command’s ordinary operand literal', source: 'cmd=rec; "$cmd" old', edits: (editor, locate) => [editor.replace(locate('Word', 'old'), ['rec new'])], args: [['rec new']] },
         { name: 'removes a statement and its trailing comment', source: 'rec one; rec two # note\nrec three', edits: (editor, locate) => [editor.remove(locate('Stmt', 'rec two'))], args: [['one'], ['three']] },
         { name: 'removes a command with its heredoc body', source: 'rec one; rec two <<EOF\nbody\nEOF\nrec three', edits: (editor, locate) => [editor.remove(locate('Stmt', 'rec two <<EOF\nbody\nEOF'))], args: [['one'], ['three']] },
         { name: 'removes the delimiter of an empty heredoc', source: 'rec one; rec two <<EOF\nEOF\nrec three', edits: (editor, locate) => [editor.remove(locate('Stmt', 1))], output: 'rec one;\nrec three', args: [['one'], ['three']] },
@@ -101,6 +102,9 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
     // --- [REFUSALS]
 
     it.effect.each<Change & Omit<Extract<ShellError['reason'], { readonly _tag: 'Edit' }>, '_tag'>>([
+        { name: 'an operand of an assigned eval command', source: 'cmd=eval; "$cmd" old', edits: (editor, locate) => [editor.replace(locate('Word', 'old'), ['rec new'])], offset: 17, kind: 'Position' },
+        { name: 'an operand that one branch evaluates', source: 'rec && cmd=eval || cmd=rec; "$cmd" old', edits: (editor, locate) => [editor.replace(locate('Word', 'old'), ['rec new'])], offset: 35, kind: 'Position' },
+        { name: 'an unreachable eval operand', source: 'false && eval old', edits: (editor, locate) => [editor.replace(locate('Word', 'old'), ['rec new'])], offset: 14, kind: 'Position' },
         { name: 'two edits of one word', source: 'rec a', edits: (editor, locate) => [editor.replace(locate('Word', 'a'), ['b']), editor.replace(locate('Word', 'a'), ['c'])], offset: 4, kind: 'Overlap' },
         { name: 'a nested eval operand', source: "ssh h 'eval old'", fragment: 'eval old', edits: (editor, locate, inner) => [editor.editNested(locate('Word', "'eval old'"), inner, (inside) => [inside.replace(find(inner)('Word', 'old'), ['new'])])], offset: 5, kind: 'Position' },
         {

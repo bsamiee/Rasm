@@ -167,7 +167,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                     .IfNone(() => new StyleLength(context.Length(StyleRole.Handle, LengthProperty.Extent)))));
 
         View Arrowed(View middle)
-            => Value.Settable && style.ShowsArrows.IfNone(true) && (measured.Scale.HasStep || measured.Numbers.Ordered) ? Between(measured, track, middle.Grown(), context) : middle;
+            => Value.Settable && style.ShowsArrows.IfNone(noneValue: true) && (measured.Scale.HasStep || measured.Numbers.Ordered) ? Between(measured, track, middle.Grown(), context) : middle;
     }
 
     // --- [TRACKS]

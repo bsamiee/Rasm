@@ -33,7 +33,9 @@ it.layer(layer)('cloneFile', (suite) => {
             yield* cloneFile(source, target, { ...options, force: false });
             assert.sameMembers(yield* fs.readDirectory(target), ['content', 'link']);
             assert.strictEqual(yield* fs.readLink(link), 'previous');
-            yield* cloneFile(source, target, options);
+            const alias = `${source}.alias`;
+            yield* fs.symlink(source, alias);
+            yield* cloneFile(`${alias}/`, `${target}/`, options);
             yield* fs.writeFileString(content, target);
             assert.sameMembers(yield* fs.readDirectory(target), ['content', 'link']);
             assert.strictEqual(yield* fs.readLink(link), 'content');
@@ -99,6 +101,39 @@ it.layer(layer)('cloneFile', (suite) => {
     );
 
     suite.effect(
+        'refuses to merge a directory through a destination link when dereferencing the source',
+        Effect.fnUntraced(function* () {
+            const { fs, source, target } = yield* paths;
+            const alias = `${target}.alias`;
+            yield* fs.makeDirectory(source);
+            yield* fs.writeFileString(join(source, 'file'), source);
+            yield* fs.makeDirectory(target);
+            yield* fs.symlink(target, alias);
+            assert.strictEqual((yield* Effect.flip(cloneFile(source, alias, { recursive: true, dereference: true }))).reason._tag, 'BadResource');
+            assert.strictEqual((yield* Effect.flip(cloneFile(source, `${alias}/`, { recursive: true, dereference: true }))).reason._tag, 'BadResource');
+            assert.isEmpty(yield* fs.readDirectory(target));
+            assert.strictEqual(yield* fs.readLink(alias), target);
+        }),
+    );
+
+    suite.effect.each(ENTRIES)(
+        'preserves the directory link a source %s traverses',
+        Effect.fnUntraced(function* (kind) {
+            const { fs, source, target } = yield* paths;
+            const alias = `${target}.alias`;
+            const input = { file: join(alias, 'file'), link: source };
+            yield* fs.makeDirectory(target);
+            yield* fs.writeFileString(join(target, 'file'), source);
+            yield* fs.symlink('target', alias);
+            yield* fs.symlink('target.alias', `${source}.parent`);
+            yield* fs.symlink('source.parent/file', source);
+            assert.strictEqual((yield* Effect.flip(cloneFile(input[kind], alias))).reason._tag, 'BadResource');
+            assert.strictEqual(yield* fs.readLink(alias), 'target');
+            assert.strictEqual(yield* fs.readFileString(input[kind]), source);
+        }),
+    );
+
+    suite.effect(
         'preserves the source when its link traverses a directory alias and its parent',
         Effect.fnUntraced(function* () {
             const { fs, source, target } = yield* paths;
@@ -113,6 +148,38 @@ it.layer(layer)('cloneFile', (suite) => {
     );
 
     suite.effect(
+        'copies the tree reached through a directory link and its parent with the original filter paths',
+        Effect.fnUntraced(function* () {
+            const { fs, source, target } = yield* paths;
+            const alias = `${source}.alias`;
+            const input = `${alias}/../tree`;
+            const output = `${alias}/../copy/`;
+            const decoy = join(source, '..', 'tree');
+            yield* fs.makeDirectory(join(source, 'sub'), { recursive: true });
+            yield* fs.symlink(join(source, 'sub'), alias);
+            yield* fs.makeDirectory(join(source, 'tree'));
+            yield* fs.writeFileString(join(source, 'tree', 'file'), source);
+            yield* fs.makeDirectory(decoy);
+            yield* fs.writeFileString(join(decoy, 'file'), target);
+            yield* cloneFile(input, output, { recursive: true, filter: (path, dest) => (path === input && dest === output) || (path === `${input}/file` && dest === `${output}file`) });
+            assert.strictEqual(yield* fs.readFileString(join(source, 'copy', 'file')), source);
+            assert.isFalse(yield* fs.exists(join(source, '..', 'copy')));
+        }),
+    );
+
+    suite.effect(
+        'preserves a file addressed as a directory on either side of a copy',
+        Effect.fnUntraced(function* () {
+            const { fs, source, target } = yield* paths;
+            yield* fs.writeFileString(source, source);
+            yield* fs.writeFileString(target, target);
+            assert.strictEqual((yield* Effect.flip(cloneFile(source, `${target}/`))).reason._tag, 'BadResource');
+            assert.strictEqual((yield* Effect.flip(cloneFile(`${source}/`, target))).reason._tag, 'BadResource');
+            assert.strictEqual(yield* fs.readFileString(target), target);
+        }),
+    );
+
+    suite.effect(
         'rejects copying a directory without recursion or into its own subtree',
         Effect.fnUntraced(function* () {
             const { fs, source, target } = yield* paths;
@@ -120,6 +187,9 @@ it.layer(layer)('cloneFile', (suite) => {
             assert.strictEqual((yield* Effect.flip(cloneFile(source, target))).reason._tag, 'BadResource');
             assert.isFalse(yield* fs.exists(target));
             assert.strictEqual((yield* Effect.flip(cloneFile(source, join(source, 'copy'), { recursive: true }))).reason._tag, 'BadResource');
+            yield* fs.symlink(source, target);
+            const nested = join(target, 'new', 'sub', 'copy');
+            assert.strictEqual((yield* Effect.flip(cloneFile(source, nested, { recursive: true, filter: (path) => path === source }))).reason._tag, 'BadResource');
             assert.isEmpty(yield* fs.readDirectory(source));
         }),
     );

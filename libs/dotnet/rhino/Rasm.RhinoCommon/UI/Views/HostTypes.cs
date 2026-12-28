@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class HostTypes {
+public static class HostTypes {
     private static readonly AtomHashMap<(Type Host, Guid Id), Type> s_identified = AtomHashMap<(Type Host, Guid Id), Type>();
 
     [Description("Public class Rhino creates by itself and finds by its Guid. Asked again for the same id it answers the same class, and what Rhino creates from then on holds the newest arguments")]

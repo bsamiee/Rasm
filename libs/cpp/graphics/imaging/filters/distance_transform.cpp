@@ -32,8 +32,8 @@ auto planned(const imaging_distance_transform& transform, const scheduling_reque
     Plan plan{request, imaging_distance_role_sites};
     return carried(transform, request, plan.wants(imaging_distance_role_field)).transform([&] {
         const auto nearest = Nearest_sites::of(plan, transform, plan.supplied(imaging_distance_role_mask), request.width, request.height);
-        nearest.labels(plan, as_role(imaging_distance_role_sites, plan.picture(scheduling_format_rgba16_unorm)));
-        nearest.field(plan, as_role(imaging_distance_role_field, plan.picture(scheduling_format_rgba32_float)));
+        plan.deliver(imaging_distance_role_sites, nearest.labels(plan, as_role(imaging_distance_role_sites, plan.picture(scheduling_format_rgba16_unorm))));
+        plan.deliver(imaging_distance_role_field, nearest.field(plan, as_role(imaging_distance_role_field, plan.picture(scheduling_format_rgba32_float))));
         return std::move(plan);
     });
 }

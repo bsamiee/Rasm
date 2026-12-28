@@ -29,12 +29,12 @@ public sealed class MetalTextureTests : IDisposable {
         using MaterialProgram program = await _library.Compile(MaterialDesign.Of(MaterialEdit.Empty, _library).ThrowIfFail()).RunAsync(token);
         SurfaceTexture heights = await _library.Texture(s_extent, lanes: 1).RunAsync(token);
         heights.Texels<float>().Fill(0.002f);
-        using MaterialRaster raster = await program.Raster(s_panel with { Surroundings = new() { Supplies = [new(heights, material_property.height)] } }).RunAsync(token);
+        using MaterialRaster raster = await program.Raster(s_panel with { Surroundings = new() { Supplies = [new(heights, MaterialProperty.Height)] } }).RunAsync(token);
 
         heights.Dispose();
         using SurfaceTexture next = await _library.Texture(s_extent, lanes: 1).RunAsync(token);
         next.Texels<float>().Fill(0.009f);
-        MaterialMeasure measure = await raster.Measure([material_property.height]).RunAsync(token);
+        MaterialMeasure measure = await raster.Measure([MaterialProperty.Height]).RunAsync(token);
 
         Assert.Equal(0.002f, measure.Constants.Texel.height, 1e-6f);
     }
@@ -48,7 +48,7 @@ public sealed class MetalTextureTests : IDisposable {
         using MaterialProgram program = await _library.Compile(sheet).RunAsync(token);
         using MaterialRaster raster = await program.Raster(s_panel).RunAsync(token);
         using SurfaceTexture target = await _library.Texture(s_extent).RunAsync(token);
-        MaterialWindow window = new() { Planes = [new(target, MaterialPlane.Every(material_property.conductor))] };
+        MaterialWindow window = new() { Planes = [new(target, MaterialPlane.Every(MaterialProperty.Conductor))] };
         await Expect.FailReasonAsync(Encoded(raster, window), MaterialReason.Unsupported);
         await raster.Write(window).RunAsync(token);
         target.Texels<Vector4>().Clear();

@@ -1,56 +1,88 @@
 #pragma once
 
-#include <Metal/Metal.h>
-
-#include <algorithm>
+#include "domain.h"
+#include "graphics/shading/parameter.h"
+#ifndef __METAL_VERSION__
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
-#include <initializer_list>
+
+#include "data/outcomes/borrowed.hpp"
+#include "fields.hpp"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/lowering.h"
+#endif
+#ifdef __OBJC__
+#include <Metal/Metal.h>
+
+#include <algorithm>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
-#include "domain.h"
-#include "followed_rows.hpp"
+#include "domain.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/shading/fields/pictures.h"
-#include "walls.hpp"
 #include "world.hpp"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+extern "C" {
+#endif
+
+typedef struct simulation_standing {
+    simulation_domain domain;
+    uint32_t bodies MEANING("Bodies bound beside the record");
+    float time MEANING("Time fields are read at");
+    float interval MEANING("Time over which they are averaged");
+} simulation_standing;
+
+static_assert(sizeof(simulation_standing) == 60U && alignof(simulation_standing) == 4U && __builtin_offsetof(simulation_standing, bodies) == 48U);
+
+#ifndef __METAL_VERSION__
+}
 
 #pragma clang assume_nonnull begin
 
 namespace graphics::simulation {
 
-// --- [TYPES] ---------------------------------------------------------------------------
+struct Body_cells {
+    simulation_domain domain{};
+    std::array<std::uint32_t, 3> cells{};
+    Field_moment moment{};
+    Rows bodies{};
+};
 
-struct Standing {
-    id<MTLTexture> _Nullable faces{};
-    std::shared_ptr<const Lease> lease{};
+struct Walls {
+    scheduling::Resource faces;
+    scheduling::Resource moving{};
+    scheduling::Resource skins{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FIELDS]
-
-inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, std::uint32_t slot, double time) -> field_picture {
-    const std::array cells{static_cast<std::uint32_t>(texture.width), static_cast<std::uint32_t>(texture.height), static_cast<std::uint32_t>(texture.depth)};
-    auto volume = simulation_domain_field(&domain, cells.data());
-    volume.picture.texture = (__bridge void*)texture;
-    volume.picture.slot = slot;
-    volume.time = static_cast<float>(time);
-    return volume;
+template <typename Scene>
+auto bodies_at(const Scene& scene, Field_moment moment) -> std::expected<Rows, field_lowered> {
+    return followed(Rows{}, scene.follows, offsetof(Scene, bodies) + 1U, data::outcomes::borrowed(scene.bodies.first, scene.bodies.count), moment);
 }
 
-// --- [SCENE]
+auto stand(scheduling::Plan& plan, const Body_cells& standing, const Bound_pictures& pictures, const Walls& walls) -> void;
+
+auto faces_plan(const Body_cells* standing, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t;
+
+#ifdef __OBJC__
+
+// --- [PICTURES]
 
 inline auto named(std::span<void* const> textures, std::string_view member) -> std::vector<Named> {
     return textures | std::views::transform([member](void* texture) { return Named{.allocation = (__bridge id<MTLTexture>)texture, .member = member}; }) | std::ranges::to<std::vector>();
@@ -64,56 +96,127 @@ inline auto bound_after(std::size_t roles, std::span<const field_picture_slot> p
     return resources;
 }
 
-struct Bodies {
-    std::vector<simulation_body> held{};
-    std::shared_ptr<const Kept_fields> follows{};
-    std::size_t list{};
-    bool moving{};
+inline auto refusing(const field_lowered& lowered) -> scheduling::Failure { return scheduling::refused(refusal_of("follows.fields", lowered)).error(); }
 
-    template <typename Stated>
-    static auto of(const Stated& scene) -> std::expected<Bodies, scheduling::Failure> {
-        const auto counted = scheduling::valid({{.holds = scene.body_count <= simulation_most_bodies, .reason = std::format("a scene takes at most {} bodies", +simulation_most_bodies)}});
-        return counted.and_then([&] { return Kept_fields::of(scene.follows); }).and_then([&](std::shared_ptr<const Kept_fields> follows) {
-            Bodies made{.held = data::outcomes::borrowed(scene.bodies, scene.body_count) | std::ranges::to<std::vector>(), .follows = std::move(follows), .list = offsetof(Stated, bodies) + 1U};
-            const auto accepted = [&](Rows rows) {
-                made.moving = rows.moving;
-                return Planner<Body_cells, faces_plan>::accepted({.bodies = std::move(rows)}, {.wanted = 1U});
-            };
-            return made.rows({}).and_then(accepted).transform([&] { return std::move(made); });
-        });
-    }
+inline auto pictured(id<MTLTexture> _Nullable held, field_picture volume) -> std::expected<field_picture, scheduling::Failure> {
+    return scheduling::required(held, "the scene of this solver keeps no such quantity", scheduling::Cause::missing).transform([&](id<MTLTexture> texture) {
+        volume.picture.texture = (__bridge void*)texture;
+        return volume;
+    });
+}
 
-    auto rows(Field_moment moment) const -> std::expected<Rows, scheduling::Failure> {
-        return followed(Rows{}, follows->stated(), list, std::span{held}, moment).transform_error([](const field_lowered& lowered) static {
-            return scheduling::refused(refusal_of("follows.fields", lowered)).error();
-        });
-    }
+// --- [SOLVERS]
 
-    auto needs(std::initializer_list<Named> pictures, bool passing) const -> Needs {
-        Needs made{.named = named(follows->textures(), "follows"), .passing = passing};
-        made.named.append_range(pictures | std::views::filter([](const Named& picture) static { return picture.allocation != nil; }));
-        return made;
-    }
+struct Given {
+    std::uint32_t role;
+    id<MTLTexture> _Nullable texture;
+    std::string_view member;
+    bool starts{};
 };
 
-// --- [PASSES]
-
-inline auto stood(
-    Step& step, const simulation_domain& domain, const Bodies& bodies, const std::array<std::uint32_t, 3>& cells, const Standing& before, std::vector<std::shared_ptr<const Lease>>& leases)
-    -> std::expected<Standing, scheduling::Failure> {
-    const Field_moment moment{.time = step.moment.start(), .interval = step.moment.interval};
-    const auto placed = [&](Rows rows) {
-        const Body_cells standing{.domain = domain, .cells = cells, .moment = moment, .bodies = std::move(rows)};
-        auto resources = bound_after(1UZ, pictures_in(standing.bodies));
-        return step.run(Planner<Body_cells, faces_plan>::operation(standing, resources, 1U)).transform([&](const std::shared_ptr<const Lease>& lease) {
-            leases.push_back(lease);
-            return Standing{.faces = static_cast<id<MTLTexture>>(resources.front().resource), .lease = lease};
-        });
+template <typename Problem, typename Stated, auto Plan>
+class Grid_solver {
+public:
+    struct Scene {
+        Stated stated;
+        std::shared_ptr<const Held_lists> lists;
+        bool moving{};
+        Needs needs{};
     };
-    const bool stays = !step.begins && !bodies.moving;
-    return !stays && !bodies.held.empty() ? bodies.rows(moment).and_then(placed) : std::expected<Standing, scheduling::Failure>{stays ? before : Standing{}};
-}
+
+    struct State {
+        Results grid{};
+        Results standing{};
+        Problem::Kept kept{};
+    };
+
+    Grid_solver(const simulation_domain& domain, float cell)
+        : domain_{domain}, cell_{cell}, cells_{resolved(domain, cell)} {}
+
+    auto scene(const Stated& given, double frame) const -> std::expected<Scene, scheduling::Failure> {
+        const auto lists = std::make_shared<Held_lists>();
+        const auto divided = scheduling::valid({{.holds = cell_ > 0.0F, .reason = "is above zero", .control = "cell"}});
+        return divided.and_then([&] { return lists->followed(given.follows); }).and_then([&](const simulation_fields& follows) {
+            Scene made{.stated = given, .lists = lists, .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}};
+            made.stated.follows = follows;
+            made.stated.bodies = lists->list(given.bodies);
+            made.needs.named.append_range(Problem::given(given) | std::views::filter([](const Given& row) static { return row.texture != nil; }) | std::views::transform([](const Given& row) static {
+                return Named{.allocation = row.texture, .member = row.member};
+            }));
+            const auto stood = [&](Rows rows) {
+                made.moving = rows.moving;
+                const Body_cells standing{.domain = domain_, .cells = cells_, .bodies = std::move(rows)};
+                return accepted(operation_of<faces_plan>(standing));
+            };
+            const auto solved = [&](std::optional<std::int64_t>) {
+                auto resources = resources_of(made, false);
+                const auto record = Problem::record(made.stated, domain_, cells_, {.time = frame, .interval = frame}, {});
+                return accepted(operation_of<Plan>(record, resources));
+            };
+            return bodies_at(made.stated, {}).transform_error(refusing).and_then(stood).and_then(solved).transform([&](std::optional<std::int64_t> memory) {
+                made.needs.memory = memory;
+                return std::move(made);
+            });
+        });
+    }
+
+    auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure> { return solved(step, scene, {}, 0.0); }
+
+    auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure> { return solved(step, scene, before, step.moment.interval); }
+
+    auto joined(const Scene& held, const Scene& next) const -> Scene
+        requires requires { Problem::joined(held, next); }
+    {
+        return Problem::joined(held, next);
+    }
+
+    auto field(const State& state, std::uint32_t quantity, double time) const -> std::expected<field_picture, scheduling::Failure> {
+        const auto rows = Problem::quantities(state.kept, time);
+        return scheduling::valid({{.holds = quantity < rows.size(), .reason = "is one its enumeration lists", .control = "quantity"}}).and_then([&] {
+            const auto& row = rows[quantity];
+            return pictured(row.role == Problem::openness ? state.standing.at(0U) : state.grid.at(row.role), field_of(domain_, cells_, row, time));
+        });
+    }
+
+private:
+    static auto resources_of(const Scene& scene, bool begins) -> std::vector<scheduling::Bound> {
+        std::vector<scheduling::Bound> resources(Problem::openness + 1U);
+        std::ranges::for_each(Problem::given(scene.stated), [&](const Given& row) { resources[row.role].resource = begins || !row.starts ? row.texture : nil; });
+        return resources;
+    }
+
+    auto stood(Step& step, const Scene& scene, const Results& before) const -> std::expected<Results, scheduling::Failure> {
+        const Field_moment moment{.time = step.moment.start(), .interval = step.moment.interval};
+        const auto placed = [&](Rows rows) {
+            const Body_cells standing{.domain = domain_, .cells = cells_, .moment = moment, .bodies = std::move(rows)};
+            auto resources = bound_after(1UZ, pictures_in(standing.bodies));
+            return step.run(operation_of<faces_plan>(standing, resources));
+        };
+        const bool stays = !step.begins && !scene.moving;
+        return !stays && scene.stated.bodies.count > 0U ? bodies_at(scene.stated, moment).transform_error(refusing).and_then(placed)
+                                                        : std::expected<Results, scheduling::Failure>{stays ? before : Results{}};
+    }
+
+    auto solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, scheduling::Failure> {
+        return stood(step, scene, before.standing).and_then([&](Results standing) {
+            auto resources = resources_of(scene, step.begins);
+            resources[Problem::openness].resource = standing.at(0U);
+            const auto record = Problem::record(scene.stated, domain_, cells_, {.time = step.moment.end(), .interval = interval}, before.kept);
+            return step.run(operation_of<Plan>(record, resources), before.grid.frames).transform([&](Results grid) {
+                return State{.grid = std::move(grid), .standing = std::move(standing), .kept = Problem::kept(scene.stated)};
+            });
+        });
+    }
+
+    simulation_domain domain_;
+    float cell_;
+    std::array<std::uint32_t, 3> cells_;
+};
+
+#endif
 
 }
 
 #pragma clang assume_nonnull end
+
+#endif

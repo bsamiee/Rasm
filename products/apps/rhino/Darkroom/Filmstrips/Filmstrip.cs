@@ -47,7 +47,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
 
     public SKSize Levels(SolvedTheme theme, ScopeKind scope)
         => new(float.Clamp(Available - 4f * (theme.Control + theme.Points(Gap.Row)), 1f, 560f),
-            scope == ScopeKind.Histogram ? Height + theme.Control / 2f : Height + 2.5f * theme.Control);
+            scope.IsHistogram ? Height + theme.Control / 2f : Height + 2.5f * theme.Control);
 
     public static Option<StripLayout> Of(SessionView session)
         => session.Stage.Active.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {
@@ -334,7 +334,7 @@ internal static class Filmstrip {
         RunTimeline timeline = workspace.Run.Timeline(entries, DarkroomPlugIn.Now, weighted ? TimelinePhase.Run : TimelinePhase.Plan);
         Option<Guid> active = weighted ? workspace.View.Entry || workspace.Run.Rendering
             : workspace.View.Entry || entries.Find(entry => entry.Id == workspace.Picture.SourceId).Map(static entry => entry.Id)
-            || entries.Find(entry => entry.View is RenderView.Active && !workspace.Run.Kept.ContainsKey(entry.Id)).Map(static entry => entry.Id);
+            || entries.Find(entry => entry.View == RenderView.Active && !workspace.Run.Kept.ContainsKey(entry.Id)).Map(static entry => entry.Id);
         HashMap<Guid, float> spans = weighted ? timeline.Weights : [];
         float total = Enumerable.Sum(spans.Values);
         Item<QueuedRender> Face(QueuedRender entry) {

@@ -116,11 +116,9 @@ internal sealed class ResourceCache<TKey, TValue> : ICacheSlot where TKey : notn
             });
         }).Strict();
 
-    internal TValue GetOrAdd(ResourceLease resources, TKey key, Func<TValue> make)
-        => Hold(resources, Acquire(key, _ => Counted(make())));
+    internal TValue GetOrAdd(ResourceLease resources, TKey key, Func<TValue> make) => Hold(resources, Acquire(key, _ => Counted(make())));
 
-    internal Fin<TValue> GetOrAdd(ResourceLease resources, TKey key, Func<Fin<TValue>> make)
-        => Try.lift(() => Hold(resources, Acquire(key, _ => make().Map(value => Counted(value))))).Run();
+    internal Fin<TValue> GetOrAdd(ResourceLease resources, TKey key, Func<Fin<TValue>> make) => Try.lift(() => Hold(resources, Acquire(key, _ => make().Map(value => Counted(value))))).Run();
 
     internal Fin<TValue> GetOrAdd<TOwner>(ResourceLease resources, TKey key, Func<TKey, Fin<TOwner>> acquire, Func<TOwner, Fin<TValue>> make)
         where TOwner : IDisposable

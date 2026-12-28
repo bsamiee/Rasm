@@ -1,4 +1,4 @@
-#include "walls.hpp"
+#include "bodies.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -7,8 +7,8 @@
 
 #include "domain.h"
 #include "domain.hpp"
-#include "followed_rows.h"
-#include "followed_rows.hpp"
+#include "fields.h"
+#include "fields.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -35,12 +35,13 @@ auto faces_plan(const Body_cells* standing, const scheduling_request* request, v
     constexpr auto most_pictures = 63U;
     const auto planned = [&] {
         auto pictures = pictures_in(standing->bodies);
-        return scheduling::within("follows.fields", pictures.size(), 0U, most_pictures).transform([&] {
-            scheduling::Plan plan{*request, 0U};
-            const Bound_pictures bound{plan, 1U, std::move(pictures)};
-            stand(plan, *standing, bound, {.faces = plan.result(0U, grid_of(scheduling_format_rgba16_float, standing->cells))});
-            return plan;
-        });
+        return scheduling::every(scheduling::within("bodies", standing->bodies.count, 0U, +simulation_most_bodies), scheduling::within("follows.fields", pictures.size(), 0U, most_pictures))
+            .transform([&] {
+                scheduling::Plan plan{*request, 0U};
+                const Bound_pictures bound{plan, 1U, std::move(pictures)};
+                stand(plan, *standing, bound, {.faces = plan.result(0U, grid_of(scheduling_format_rgba16_float, standing->cells))});
+                return plan;
+            });
     };
     return scheduling::stated(planned, storage, size, refusal);
 }

@@ -128,7 +128,9 @@ auto planned(const Imaging_flow& flow, const scheduling_request& request) -> std
     return accepted(flow).transform([&] {
         Plan plan{request, imaging_flow_role_forward};
         const auto any = plan.picture(scheduling_format_any);
-        found(plan, flow, {plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)}, request);
+        const auto [forward, backward] = found(plan, flow, {plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)}, request);
+        plan.deliver(imaging_flow_role_forward, forward);
+        plan.deliver(imaging_flow_role_backward, backward);
         return plan;
     });
 }

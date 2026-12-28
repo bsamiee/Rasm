@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
@@ -69,8 +70,10 @@ internal sealed class EnginePipeline : RenderPipeline {
             reuseRenderWindow: false, clearLastRendering: false, ref handed)
         => (_source, _engine, _preview, _context) = (source, engine, preview, context);
 
-    internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview)
-        => start.Within(doc, None, source => Run(source, engine, mode, preview, IO.pure));
+    internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, Option<RenderCrop> crop, RunMode mode, bool preview)
+        => from camera in crop.Traverse(held => CameraView.Read(doc, ViewportTarget.Of(held.View)).Bind(view => IO.lift(held.Placed(view)))).As()
+           from session in Run(new RenderSource(doc, camera, crop), engine, mode, preview, IO.pure)
+           select session;
 
     internal static IO<T> Run<T>(RenderSource source, RenderEngine engine, RunMode mode, bool preview, Func<Guid, IO<T>> finished)
         => (from plugIn in IO.lift(Session.PlugIn)
@@ -117,7 +120,9 @@ internal sealed class EnginePipeline : RenderPipeline {
            from wired in when(_engine.HostWireframe, Calls.Accepted(() =>
                window.AddWireframeChannel(_source.Document, view.Viewport, sized.Pixels, new Rectangle(System.Drawing.Point.Empty, sized.Pixels)))).As()
            let frame = RenderFrame.Of(window)
-           select new RenderOpening(_engine, _source.Document, new RenderTarget.Window(_source.Start, _preview) { Quiet = quiet, Previous = _source.Previous }, window, view, sized) {
+           select new RenderOpening(_engine, _source.Document, new RenderTarget.Window(_preview) {
+               Region = _source.Crop.Map(static crop => crop.Output), Quiet = quiet, Previous = _source.Previous,
+           }, window, view, sized) {
                Shown = progress => frame.Progress(progress.Status.IfNone(_engine.Caption.Local), (float)progress.Share.IfNone(0d)),
            };
 

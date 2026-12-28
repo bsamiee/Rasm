@@ -1,5 +1,6 @@
 {
     "effect_layer_style": {
+        "fill": { "synonyms": ["color overlay"], "color": [1.0, 1.0, 1.0, 1.0], "falloff": 1.0, "side": "over" },
         "shadow": { "synonyms": ["drop shadow"], "color": [0.0, 0.0, 0.0, 0.35], "offset": [0.0, 4.0], "radius": 16.0, "falloff": 1.0 },
         "lifted": { "color": [0.0, 0.0, 0.0, 1.0], "height": 12.0, "falloff": 1.0, "side": "around" },
         "gobo": { "base": "lifted", "synonyms": ["window light", "cookie"], "height": 320.0, "side": "over" },

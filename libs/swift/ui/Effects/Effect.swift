@@ -102,7 +102,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
 // --- [PROTOCOLS]
 
-public protocol Effect: Ranged<EffectFrame>, Editable, Sendable {
+public protocol Effect: Ranged<EffectFrame>, Codable, Editable, Sendable {
     var drivers: EffectDriver { get }
     var authoredColors: [EffectColor] { get }
     var degradesOnReduceTransparency: Bool { get }

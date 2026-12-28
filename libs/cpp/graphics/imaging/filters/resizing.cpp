@@ -14,7 +14,7 @@
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/textures.h"
+#include "graphics/shading/color/spaces.h"
 #include "resizing.h"
 
 namespace graphics::imaging {
@@ -82,7 +82,7 @@ auto planned(const imaging_resizing& resizing, const scheduling_request& request
         .transform([&] {
             Plan plan{request, imaging_resizing_role_resized};
             const auto picture = plan.required(imaging_resizing_role_picture, plane(scheduling_format_any, resizing.columns, resizing.rows));
-            resized(plan, picture, resizing, as_role(imaging_resizing_role_resized, plan.picture(scheduling_format_any)));
+            plan.deliver(imaging_resizing_role_resized, resized(plan, picture, resizing, as_role(imaging_resizing_role_resized, plan.picture(scheduling_format_any))));
             return plan;
         });
 }

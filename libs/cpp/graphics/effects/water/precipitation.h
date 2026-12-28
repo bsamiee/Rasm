@@ -91,45 +91,41 @@ typedef struct effect_precipitation_population {
     uint32_t key;
 } effect_precipitation_population;
 
+typedef struct SUBJECT(form) effect_precipitation_scene {
+#ifdef __METAL_VERSION__
+    ulong time;
+    constant metal_light* lamps;
+#else
+    double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
+    const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
+#endif
+    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
+    shading_weather_storm storm;
+    effect_precipitation look;
+    packed_float3 travel PARAMETER(parameter_unit_meter_per_second, -1000.0F, 1000.0F, "Velocity of the eye. Snow streams toward a moving car");
+    shading_camera_view view MEANING("Camera of the picture drawn, with y up, in meters");
+    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, so drops fall alike on both sides of a border. A lens without pixels for a picture by itself");
+    shading_camera_view shelter MEANING("Camera that looks along the fall, its lens sized to the picture of its depth");
+    uint32_t lamp_count COUNTS("lamps");
+    shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
+} effect_precipitation_scene;
+
 typedef struct effect_precipitation_frame {
-    metal_environment surroundings;
-    shading_camera_view view;
-    shading_camera_view seen;
-    shading_camera_view shelter;
-    packed_float4 placed MEANING("Corner of this picture in the whole one, then its size, as shares of it");
-    effect_precipitation_streak streak;
-    packed_float3 light MEANING("Factor on the light that what falls sends on");
-    float width;
-    float sway;
-    float ringing;
-    float nearest;
-    float farthest;
-    float shutter;
-    float aperture;
-    float inverse_focus;
+    effect_precipitation_scene scene MEANING("The scene as the caller states it, its lens sized to the picture. Gusts and the light of drops lie over its whole");
+    shading_camera_view seen MEANING("Camera of the picture whose light drops show");
+    effect_storm_wind wind;
     float carried MEANING("Seconds over which a gust has moved a drop off its course");
     float mist MEANING("Light lost to droplets along a meter");
     float veil MEANING("Light lost along a meter past the farthest drop");
     float frozen MEANING("Share of that veil which is snow");
     float moment MEANING("Seconds into the cycle flakes tumble through");
-    uint32_t sheets;
     uint32_t populations;
-    uint32_t lamps;
-    shading_color_encoding encoding;
 } effect_precipitation_frame;
-
-typedef struct effect_precipitation_air {
-    shading_camera_pose camera;
-    effect_storm_wind wind;
-    float nearest;
-    float curtains;
-} effect_precipitation_air;
 
 static_assert(sizeof(effect_precipitation_streak) == 24U && alignof(effect_precipitation_streak) == 4U);
 static_assert(sizeof(effect_precipitation) == 92U && alignof(effect_precipitation) == 4U && __builtin_offsetof(effect_precipitation, tint) == 52U);
 static_assert(sizeof(effect_precipitation_population) == 144U && alignof(effect_precipitation_population) == 4U && __builtin_offsetof(effect_precipitation_population, velocity) == 72U);
-static_assert(sizeof(effect_precipitation_frame) == 648U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, streak) == 544U);
-static_assert(sizeof(effect_precipitation_air) == 220U && alignof(effect_precipitation_air) == 4U);
+static_assert(sizeof(effect_precipitation_scene) == 1240U && __builtin_offsetof(effect_precipitation_scene, view) == 748U && sizeof(effect_precipitation_frame) == 1504U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -148,22 +144,9 @@ MEANING("Width of what falls from the width of the water in it. Graupel weighs n
 
 #ifndef __METAL_VERSION__
 
-typedef struct SUBJECT(form) effect_precipitation_scene {
-    double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
-    const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
-    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
-    shading_weather_storm storm;
-    effect_precipitation look;
-    packed_float3 travel PARAMETER(parameter_unit_meter_per_second, -1000.0F, 1000.0F, "Velocity of the eye. Snow streams toward a moving car");
-    shading_camera_view view MEANING("Camera of the picture drawn, with y up, in meters");
-    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, so drops fall alike on both sides of a border. A lens without pixels for a picture by itself");
-    shading_camera_view shelter MEANING("Camera that looks along the fall, its lens sized to the picture of its depth");
-    uint32_t lamp_count COUNTS("lamps");
-    shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
-} effect_precipitation_scene;
-
-[[gnu::nothrow]] MEANING("Passes that draw rain, sleet or snow over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t
-effect_precipitation_plan(const effect_precipitation_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Passes that draw rain, sleet or snow over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t effect_precipitation_plan(
+    const effect_precipitation_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
 

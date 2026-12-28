@@ -29,7 +29,7 @@ public sealed class ViewTests(Fixtures fixtures) {
     public async Task TheEightiethViewCanMoveToTheFrontWithoutLosingTheSelectedShot() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Seq<QueuedRender> shots = toSeq(Enumerable.Range(1, 80)).Map(static n =>
-            QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"View {n}")))).Strict();
+            QueuedRender.Of(RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"View {n}")))).Strict();
         QueuedRender selected = shots[79];
         Workspace room = Studio.Room(doc) with {
             Queue = ViewList.Empty with { Entries = shots },
@@ -83,9 +83,9 @@ public sealed class ViewTests(Fixtures fixtures) {
     public async Task OnlyTheViewsPageHatchesOwnersOfMissingAssetsAndIgnoresOtherRefusals() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Seq<Guid> owners = [Guid.NewGuid(), Guid.NewGuid()];
-        RenderFinding texture = new(CheckGrade.Caution, Fault.Of(RhinoReason.Missing, "Stone.png")) { Asset = Some("Stone.png"), Owner = Some("Limestone"), Objects = owners };
-        RenderFinding other = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Unwritable, Guid.NewGuid())) { Objects = [Guid.NewGuid()] };
-        Workspace Checked(params Seq<RenderFinding> found) => Studio.Room(doc) with { Run = new RunReading(None, new RenderFindings(found), []) };
+        RenderFinding texture = new(Fault.Of(RhinoReason.Missing, "Stone.png")) { Asset = Some("Stone.png"), Owner = Some("Limestone"), Objects = owners };
+        RenderFinding other = new(Fault.Of(RhinoReason.Unwritable, Guid.NewGuid()), Refuses: true) { Objects = [Guid.NewGuid()] };
+        Workspace Checked(params Seq<RenderFinding> found) => Studio.Room(doc) with { Run = new RunReading(None, found, []) };
         Workspace blocked = Checked(other, texture);
 
         PictureKind.Isolated marked = Assert.IsType<PictureKind.Isolated>(blocked.Shown(Views));
@@ -102,9 +102,9 @@ public sealed class ViewTests(Fixtures fixtures) {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task TheKeyPlanPlacesEachCameraInItsOwnFieldAndIsReadOnce() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        RenderView.Named left = new("West");
+        RenderView left = RenderView.Named("West");
         QueuedRender west = QueuedRender.Of(left);
-        QueuedRender east = QueuedRender.Of(new RenderView.Active());
+        QueuedRender east = QueuedRender.Of(RenderView.Active);
         Workspace room = Studio.Room(doc) with { Queue = ViewList.Empty.Added(west, east) };
 
         ((double low, double high, double near) frustum, KeyPlanSnapshot plan, Option<KeyPlanSnapshot> held) = await RhinoHost.RunAsync((

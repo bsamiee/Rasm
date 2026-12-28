@@ -6,7 +6,7 @@ import { hashObject } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -79,10 +79,7 @@ const plugin = Plugin({
             edges.filter(([, target]) => !target.released),
         );
         const released = nodes.filter(Struct.get('released'));
-        const bindersByLibrary = Array.groupBy(
-            released.flatMap(({ file, boundLibraries }) => boundLibraries.map((library) => ({ library, file }))),
-            Struct.get('library'),
-        );
+        const binders = Array.groupBy(released.flatMap(Struct.get('boundLibraries')), Function.identity);
         const bindingFiles = Array.dedupe(released.flatMap(({ file, imports }) => [file, ...imports])).map(escapeGlob);
         const solutionRoots = new Set(solutions.map((file) => posix.dirname(file)));
         const workloadOwner = UndefinedOr.map(options.workloads, (file) => NxWorkspace.ancestorsOrSelf(posix.dirname(file)).find((folder) => solutionRoots.has(folder)));
@@ -135,7 +132,6 @@ const plugin = Plugin({
                 () => {
                     const closure = references.reachable([node]);
                     const releases = Array.flatMapNullishOr(unreleased.reachable([node]), Struct.get('releases'));
-                    const sharedLibraries = node.released ? node.boundLibraries.filter((library) => (bindersByLibrary[library]?.length ?? 0) > 1) : [];
                     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                     const produced = (paths: readonly string[]) => Array.match(Array.dedupe(paths), { onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>, onNonEmpty: (globs) => [{ dependentTasksOutputFiles: globs.length === 1 ? globs[0] : `{${globs.join(',')}}`, transitive: true }] });
                     const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(literal));
@@ -155,12 +151,10 @@ const plugin = Plugin({
                     ];
                     const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
                     const assembles = node.implicit.some(Struct.get('copied')) || linked.some((reference) => reference.linked && reference.copied);
-                    const configured = (each: typeof node) => each.implicit.filter(({ configuration }) => configuration !== '');
-                    const natives = assembles && node.platforms.some((system) => system === platform) ? Array.dedupeWith(closure.flatMap(configured), (left, right) => left.name === right.name) : [];
-                    const prerequisites = [
-                        ...(configured(node).length === 0 ? [`^${buildName}`] : [...linked.map(({ target }) => target.name), ...node.implicit.filter(({ configuration }) => configuration === '').map(Struct.get('name'))].map((name) => ({ target: buildName, projects: [name] }))),
-                        ...natives.map(({ name, configuration }) => ({ target: buildName, projects: [name], configuration })),
-                    ];
+                    const isConfigured = ({ configuration }: (typeof node.implicit)[number]) => configuration !== '';
+                    const natives = assembles && node.platforms.some((system) => system === platform) ? Array.dedupeWith(closure.flatMap(Struct.get('implicit')).filter(isConfigured), (left, right) => left.name === right.name) : [];
+                    const unconfigured = [...linked.map(({ target }) => target.name), ...node.implicit.filter(Predicate.not(isConfigured)).map(Struct.get('name'))];
+                    const prerequisites = [...(node.implicit.some(isConfigured) ? unconfigured.map((name) => ({ target: buildName, projects: [name] })) : [`^${buildName}`]), ...natives.map(({ name, configuration }) => ({ target: buildName, projects: [name], configuration }))];
                     const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                     const hosted = node.testHost !== null;
                     const containers = node.packages.includes('Testcontainers');
@@ -231,7 +225,7 @@ const plugin = Plugin({
                             [node.root]: {
                                 name: node.name,
                                 projectType: node.projectType,
-                                ...(sharedLibraries.length > 0 && { tags: sharedLibraries }),
+                                tags: node.released ? node.boundLibraries.filter((library) => (binders[library]?.length ?? 0) > 1) : [],
                                 metadata: {
                                     technologies: ['dotnet', node.language],
                                     ...(node.platforms.length > 0 && { platforms: node.platforms }),

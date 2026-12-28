@@ -4,7 +4,6 @@ import type { ExecutorContext } from '@nx/devkit';
 import { getExecutorInformation, parseExecutor } from '@nx/devkit/internal';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Console, Effect, Predicate, Schema, Stream, Struct } from 'effect';
-import { npmRunPathEnv } from 'npm-run-path';
 import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
 import { executor } from '#/executor';
 import { ExecutorCommand } from '#/executor-command';
@@ -41,7 +40,7 @@ const replaceEnvironment = (next: NodeJS.ProcessEnv) =>
     });
 
 const enter = Effect.fnUntraced(function* (command: typeof Move.Type.apply, cwd: string, env: typeof Move.Type.env) {
-    const { stdout } = yield* runProcess(command, { cwd, env: npmRunPathEnv({ cwd, env: { ...process.env, ...env } }) });
+    const { stdout } = yield* runProcess(command, { cwd, env: ExecutorCommand.environment(cwd, env) });
     const next = stdout.split('\0').flatMap((entry) => Array.fromNullishOr(VARIABLE.exec(entry)?.groups).map(({ name = '', value = '' }) => [name, value] as const));
     const original = { ...process.env };
     yield* next.length === 0 ? Effect.void : Effect.acquireRelease(replaceEnvironment(Object.fromEntries([...next.filter(([key]) => !EPHEMERAL.has(key)), ...Object.entries(original).filter(([key]) => EPHEMERAL.has(key))])), () => replaceEnvironment(original));

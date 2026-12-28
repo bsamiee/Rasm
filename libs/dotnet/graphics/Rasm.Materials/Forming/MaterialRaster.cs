@@ -21,10 +21,10 @@ namespace Rasm.Materials.Forming;
 
 [Description("Texture a bake fills, with what each of its channels holds")]
 public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLane> Lanes) {
-    public MaterialPlane(SurfaceTexture texture, material_property property) : this(texture, Every(property)) { }
+    public MaterialPlane(SurfaceTexture texture, MaterialProperty property) : this(texture, Every(property)) { }
 
     [Description("Every lane of a property, each as it is")]
-    public static Seq<TextureLane> Every(material_property property)
+    public static Seq<TextureLane> Every(MaterialProperty property)
         => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Map(lane => new TextureLane(property.Channel, lane)).Strict();
 
     [Description("Lamp its colors are seen under, with the share of the lamp's own color that eyes take for white. Daylight where none is stated. Light the surface gives off keeps its color")]
@@ -89,11 +89,9 @@ public readonly record struct MaterialCost(
 
 [Description("Least and greatest value of each property that was asked for, over the covered texels of a domain")]
 public sealed class MaterialMeasure {
-    internal static Seq<material_property> Stored { get; } = material_texel.Stored.Map(static channel => channel.Property).Strict();
-
     private readonly material_measure _found;
 
-    public Seq<material_property> Properties { get; }
+    public Seq<MaterialProperty> Properties { get; }
 
     [Description("The values that are the same everywhere")]
     public MaterialValues Constants { get; }
@@ -101,22 +99,22 @@ public sealed class MaterialMeasure {
     [Description("Rows of the surface record that differ somewhere, as a window takes them")]
     public ulong Rows => _found.varying;
 
-    internal MaterialMeasure(material_measure found, Seq<material_property> properties) {
+    internal MaterialMeasure(material_measure found, Seq<MaterialProperty> properties) {
         (_found, Properties) = (found, properties);
         Constants = properties.Bind(static property => property.Sources).Distinct()
             .Fold(MaterialValues.Empty, (held, property) => held.With(property, LaneRange.Of(property, found.least, found.most)));
     }
 
     [Description("The properties a texture is needed for")]
-    public Seq<material_property> Varying => Properties.Filter(property => !Constants.Includes(property)).Strict();
+    public Seq<MaterialProperty> Varying => Properties.Filter(property => !Constants.Includes(property)).Strict();
 
     [Description("Range of a stored property. A derived one has none, as its extremes need not lie at those of its sources")]
-    public Option<LaneRange> Range(material_property property) => property.Channel.Derived ? None : Some(LaneRange.Of(property, _found.least, _found.most));
+    public Option<LaneRange> Range(MaterialProperty property) => property.Channel.Derived ? None : Some(LaneRange.Of(property, _found.least, _found.most));
 }
 
 [Description("A formed surface where its library forms: one texture for each property that varies, and the values of all others. It outlives the bake it came from")]
-public sealed record MaterialPlanes(PixelExtent Extent, MapPlacement Placement, MaterialMeasure Measure, Seq<(material_property Property, SurfaceTexture Texture)> Textures) : IDisposable {
-    public Option<SurfaceTexture> Texture(material_property property) => Textures.Find(row => row.Property == property).Map(static row => row.Texture);
+public sealed record MaterialPlanes(PixelExtent Extent, MapPlacement Placement, MaterialMeasure Measure, Seq<(MaterialProperty Property, SurfaceTexture Texture)> Textures) : IDisposable {
+    public Option<SurfaceTexture> Texture(MaterialProperty property) => Textures.Find(row => row.Property == property).Map(static row => row.Texture);
 
     public void Dispose() => ignore(Textures.Iter(static row => row.Texture.Dispose()));
 }
@@ -129,7 +127,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
         public void Report(double value) => whole.Report(before + share * value);
     }
 
-    private sealed record Unfinished(Seq<material_property> Asked, uint Reduction, MaterialPlanes Planes);
+    private sealed record Unfinished(Seq<MaterialProperty> Asked, uint Reduction, MaterialPlanes Planes);
 
     private const double MeasureShare = 0.5d;
 
@@ -218,13 +216,13 @@ public sealed unsafe class MaterialRaster : IDisposable {
         Forms an edited design, all stored properties where none is named, or answers none where a newer edit was asked for while this one waited.
         The one being formed always finishes, so a control that keeps moving keeps showing
         """)]
-    public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, Seq<material_property> properties = default, Option<MaterialInstance> instance = default)
+    public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, Seq<MaterialProperty> properties = default, Option<MaterialInstance> instance = default)
         => _session.Newest(Edited(design, None, instance).Bind(_ => Pictured(Asked(properties), 1u, None)));
 
     [Description("Where another design changes the surface, in steps of the least visible difference. The one that is formed stays")]
     internal IO<(SurfaceTexture Steps, material_difference Found)> Compared(MaterialDesign other, material_threshold least)
         => _session.InTurn((from left in IO.lift(() => Abandoned(_unfinished))
-                            from steps in use(IO.lift(() => Library.Allocated(Extent, 1, texture_scalar.float16, mapped: false)))
+                            from steps in use(IO.lift(() => Library.Allocated(Extent, 1, texture_scalar.float16, mapped: true)))
                             from found in _session.Beside(other, (address, second, instance, cancelled, share, error) => {
                                 using PinnedMemory pins = new();
                                 material_threshold visible = least;
@@ -237,15 +235,15 @@ public sealed unsafe class MaterialRaster : IDisposable {
 
     // --- [FORMING]
 
-    private static Seq<material_property> Asked(Seq<material_property> properties) => properties.IsEmpty ? MaterialMeasure.Stored : properties.Distinct().Strict();
+    private static Seq<MaterialProperty> Asked(Seq<MaterialProperty> properties) => properties.IsEmpty ? material_texel.Properties : properties.Distinct().Strict();
 
     [Description("Finds which properties vary and between which values, so that nobody stores the rest. All stored ones where none is named")]
-    public IO<MaterialMeasure> Measure(Seq<material_property> properties = default, Option<IProgress<double>> progress = default) => _session.InTurn(Measured(Asked(properties), progress));
+    public IO<MaterialMeasure> Measure(Seq<MaterialProperty> properties = default, Option<IProgress<double>> progress = default) => _session.InTurn(Measured(Asked(properties), progress));
 
-    private IO<MaterialMeasure> Measured(Seq<material_property> asked, Option<IProgress<double>> progress)
+    private IO<MaterialMeasure> Measured(Seq<MaterialProperty> asked, Option<IProgress<double>> progress)
         => Measuring(asked, 0u, progress).Map(found => new MaterialMeasure(found.Measure, asked));
 
-    private IO<(material_measure Measure, double Share)> Measuring(Seq<material_property> asked, uint parts, Option<IProgress<double>> progress)
+    private IO<(material_measure Measure, double Share)> Measuring(Seq<MaterialProperty> asked, uint parts, Option<IProgress<double>> progress)
         => _session.Watched((address, cancelled, share, error) => {
             material_measure measure;
             ulong rows = asked.Fold(0ul, static (held, property) => held | property.Rows);
@@ -262,7 +260,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
         => _session.Watched((address, cancelled, share, error) => (Sent(window, 0, parts, cancelled, share, address, error), *share), window, progress, window.Textures);
 
     [Description("Measures so many parts more. None until every part is measured")]
-    public IO<Option<MaterialMeasure>> Advance(uint parts, Seq<material_property> properties = default)
+    public IO<Option<MaterialMeasure>> Advance(uint parts, Seq<MaterialProperty> properties = default)
         => IO.lift(() => Asked(properties)).Bind(asked => _session.InTurn(Measuring(asked, uint.Max(1u, parts), None)
             .Map(found => found.Share < 1d ? None : Some(new MaterialMeasure(found.Measure, asked)))));
 
@@ -288,10 +286,10 @@ public sealed unsafe class MaterialRaster : IDisposable {
         Forms the properties that vary into textures of their own, of all stored ones where none is named. The reduction gives a smaller picture of the whole domain.
         One that was stopped goes on when the same is asked for again
         """)]
-    public IO<MaterialPlanes> Planes(Seq<material_property> properties = default, uint reduction = 1u, Option<IProgress<double>> progress = default)
+    public IO<MaterialPlanes> Planes(Seq<MaterialProperty> properties = default, uint reduction = 1u, Option<IProgress<double>> progress = default)
         => _session.InTurn(Pictured(Asked(properties), reduction, progress));
 
-    private IO<MaterialPlanes> Pictured(Seq<material_property> asked, uint reduction, Option<IProgress<double>> progress)
+    private IO<MaterialPlanes> Pictured(Seq<MaterialProperty> asked, uint reduction, Option<IProgress<double>> progress)
         => from planes in IO.lift(() => _unfinished.Value.Filter(held => held.Reduction == reduction && held.Asked == asked)).Bind(held => held.Match(
                Some: static left => IO.pure(left.Planes),
                None: () => Begun(asked, reduction, Part(progress, 0d, MeasureShare))))
@@ -302,7 +300,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
            from finished in IO.lift(() => _unfinished.Swap(static _ => None))
            select planes;
 
-    private IO<MaterialPlanes> Begun(Seq<material_property> asked, uint reduction, Option<IProgress<double>> progress)
+    private IO<MaterialPlanes> Begun(Seq<MaterialProperty> asked, uint reduction, Option<IProgress<double>> progress)
         => (from abandoned in IO.lift(() => Abandoned(_unfinished))
             from measure in Measured(asked, progress)
             from extent in IO.lift(PixelExtent.Validated(Extent.Width / (int)reduction, Extent.Height / (int)reduction))
@@ -316,13 +314,13 @@ public sealed unsafe class MaterialRaster : IDisposable {
         Forms properties into memory, all stored ones where none is named, over the whole domain or one window of it. Each that is the same everywhere becomes a value.
         After an edit that reached one brick, form its window and lay it on the maps of the wall. A window is formed without the rest being measured
         """)]
-    public IO<MaterialMaps> Maps(Seq<material_property> properties = default, Option<Rectangle> window = default, Option<IProgress<double>> progress = default)
+    public IO<MaterialMaps> Maps(Seq<MaterialProperty> properties = default, Option<Rectangle> window = default, Option<IProgress<double>> progress = default)
         => _session.InTurn(window.Match(
             Some: area => Laid(area, MaterialValues.Empty, Asked(properties), static _ => None, progress),
             None: () => Measured(Asked(properties), Part(progress, 0d, MeasureShare)).Bind(measure =>
                 Laid(Whole, measure.Constants, measure.Varying, measure.Range, Part(progress, MeasureShare, 1d - MeasureShare)))));
 
-    private IO<MaterialMaps> Laid(Rectangle area, MaterialValues constants, Seq<material_property> varying, Func<material_property, Option<LaneRange>> covered, Option<IProgress<double>> progress)
+    private IO<MaterialMaps> Laid(Rectangle area, MaterialValues constants, Seq<MaterialProperty> varying, Func<MaterialProperty, Option<LaneRange>> covered, Option<IProgress<double>> progress)
         => from windows in IO.lift(() => Windows(area, varying))
            from blank in IO.lift(MaterialMaps.Of(Extent, area, Placement, constants, varying))
            from maps in windows.AsEnumerable().FoldM(blank, (held, window) =>
@@ -343,10 +341,10 @@ public sealed unsafe class MaterialRaster : IDisposable {
         A placement replaces that of the domain, for a tile laid at another width. An uncompressed file is read where it is looked at, so a wall of any size can be opened again
         """)]
     public IO<Unit> Archive(
-        Stream stream, Seq<material_property> properties = default, MaterialExr? format = null, Option<MapPlacement> placement = default, Option<Rectangle> window = default,
+        Stream stream, Seq<MaterialProperty> properties = default, MaterialExr? format = null, Option<MapPlacement> placement = default, Option<Rectangle> window = default,
         Option<IProgress<double>> progress = default)
         => _session.InTurn(from measure in Measured(properties.IsEmpty
-                               ? MaterialMeasure.Stored + toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Derived).Map(static channel => channel.Property) : Asked(properties),
+                               ? material_texel.Properties + toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Derived).Map(static channel => channel.Property) : Asked(properties),
                                Part(progress, 0d, MeasureShare))
                            let stored = measure.Varying.IsEmpty ? measure.Properties.Take(1).Strict() : measure.Varying
                            let area = window.IfNone(Whole)
@@ -357,7 +355,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
                            select saved);
 
     [Description("Maps that hold a region asked for from the top down. A window is formed as tall as the room allows and kept until a region reaches past it")]
-    private Func<Rectangle, IO<MaterialMaps>> Followed(Rectangle whole, MaterialMeasure measure, Seq<material_property> stored, int height, Option<IProgress<double>> progress) {
+    private Func<Rectangle, IO<MaterialMaps>> Followed(Rectangle whole, MaterialMeasure measure, Seq<MaterialProperty> stored, int height, Option<IProgress<double>> progress) {
         Atom<Option<MaterialMaps>> formed = Atom(Option<MaterialMaps>.None);
         return region => IO.lift(() => formed.Value.Filter(held => held.Window.Contains(region))).Bind(found => found.Match(Some: IO.pure, None: () =>
             from dropped in IO.lift(() => formed.Swap(static _ => None))
@@ -368,7 +366,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
     }
 
     [Description("Windows that cover an area, each as large as a texture may be. Beside a window lie its copy and what the bake holds, so it takes a quarter of the free memory")]
-    private Fin<Seq<Rectangle>> Windows(Rectangle area, Seq<material_property> varying) {
+    private Fin<Seq<Rectangle>> Windows(Rectangle area, Seq<MaterialProperty> varying) {
         int across = int.Min(area.Width, Library.LargestSide);
         return varying.IsEmpty ? Seq<Rectangle>() : Library.Rows(across, varying.Map(static property => property.Channel.Lanes).Strict(), share: 4).Map(held => {
             int down = (int)long.Clamp(held, 1L, int.Min(area.Height, Library.LargestSide));

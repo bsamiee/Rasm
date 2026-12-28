@@ -1225,14 +1225,15 @@ extern "C" auto material_design_weave_read(const material_design* design, const 
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto at = whole_place(design->document, place);
         const auto weave = standing(design->document, tokens(at)).value_or(glz::generic{});
-        return weaving_file(weave, at).transform([&](std::string made) { *text = design->catalog->kept(std::move(made)); });
+        return weaving_file(weave, at).transform([&](std::string made) { *text = design->catalog->kept(std::move(made)).c_str(); });
     }));
 }
 
 extern "C" auto material_design_changes_read(const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity) noexcept -> size_t {
     std::vector<std::string> made{};
     differences(document_json(design->document), document_json(other->document), {}, made);
-    std::ranges::transform(made | std::views::take(capacity), borrowed(places, std::min(capacity, made.size())).begin(), [&](const std::string& place) { return design->catalog->kept(place); });
+    std::ranges::transform(
+        made | std::views::take(capacity), borrowed(places, std::min(capacity, made.size())).begin(), [&](const std::string& place) { return design->catalog->kept(place).c_str(); });
     return made.size();
 }
 

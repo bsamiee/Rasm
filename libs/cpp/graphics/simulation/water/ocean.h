@@ -66,7 +66,6 @@ typedef struct SUBJECT(motion) simulation_ocean_sea {
 
 typedef struct SUBJECT(motion) simulation_ocean_frame {
     simulation_ocean_sea sea;
-    effect_water_bands bands MEANING("What simulation_ocean_bands answers for this sea. A count of 0 has the plan ask, at the cost of a sea's integral each time");
     uint32_t side PARAMETER(parameter_unit_one, 16, 1024, "Waves along a side of each band, a power of 2") USUAL(128, 512);
     double time PARAMETER(parameter_unit_second, -1.0e9, 1.0e9, "Moment of the waves. Any one is as exact as any other");
 } simulation_ocean_frame;

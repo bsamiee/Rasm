@@ -18,8 +18,8 @@ namespace Rasm.Materials.Tests.Interchange;
 public sealed class MaterialFormatTests(Fixtures fixtures) {
     private const float Relief = 0.02f;
     private static readonly PixelExtent s_size = PixelExtent.Validated(64, 64).ThrowIfFail();
-    private static readonly MaterialMaps s_hazed = MaterialMaps.Of(MaterialValues.Empty.With(material_property.@base, [0.5f, 0.5f, 0.5f, 1f]).With(material_property.specular_roughness, [0.1f])
-        .With(material_property.haze, [1f, 0.5f, 0.25f, 0.4f]).With(material_property.haze_roughness, [0.6f]).With(material_property.haze_within, [0.5f])).ThrowIfFail();
+    private static readonly MaterialMaps s_hazed = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Base, [0.5f, 0.5f, 0.5f, 1f]).With(MaterialProperty.SpecularRoughness, [0.1f])
+        .With(MaterialProperty.Haze, [1f, 0.5f, 0.25f, 0.4f]).With(MaterialProperty.HazeRoughness, [0.6f]).With(MaterialProperty.HazeWithin, [0.5f])).ThrowIfFail();
 
     private static PixelFrame Row(params ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).ThrowIfFail();
 
@@ -73,13 +73,13 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
 
     [Fact]
     public async Task PropertiesWithoutAMapReturnFromTheExrAsTheirUniformValue() {
-        material_texel uniform = material_texel.Unformed.With(material_property.edge_tint, [0.95f, 0.75f, 0.5f]).With(material_property.haze, [1f, 0.5f, 0.25f, 0.25f])
-            .With(material_property.coat, [0.75f, 0.5f, 0.25f, 0.5f]);
+        material_texel uniform = material_texel.Unformed.With(MaterialProperty.EdgeTint, [0.95f, 0.75f, 0.5f]).With(MaterialProperty.Haze, [1f, 0.5f, 0.25f, 0.25f])
+            .With(MaterialProperty.Coat, [0.75f, 0.5f, 0.25f, 0.5f]);
         MaterialMaps maps = MaterialMaps.Of(MaterialValues.Of(uniform), [
-            PropertyPlane.Of(material_property.specular_roughness, Row(new Vector4(0.125f))), PropertyPlane.Of(material_property.height, Row(new Vector4(2f))),
+            PropertyPlane.Of(MaterialProperty.SpecularRoughness, Row(new Vector4(0.125f))), PropertyPlane.Of(MaterialProperty.Height, Row(new Vector4(2f))),
         ]).ThrowIfFail();
 
-        material_texel expected = uniform.With(material_property.specular_roughness, [0.125f]).With(material_property.height, [2f]).With(material_property.coat_height, [2f]);
+        material_texel expected = uniform.With(MaterialProperty.SpecularRoughness, [0.125f]).With(MaterialProperty.Height, [2f]).With(MaterialProperty.CoatHeight, [2f]);
         material_texel texel = Sampled((await ReturnedAsync(new MaterialExr(), maps, "material.exr")).Maps, 0);
 
         Assert.All(material_texel.Stored, channel => Assert.Equal(expected.Values(channel.Property), texel.Values(channel.Property)));
@@ -91,7 +91,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     [InlineData("specular_roughness", 7f)]
     public async Task ATexelAttributeOutsideItsListingIsRefused(string name, params float[] lanes) {
         string path = await fixtures.PathAsync("refused.exr");
-        PictureFile.Exr file = new MaterialExr().Image(MaterialMaps.Of(MaterialValues.Empty, [PropertyPlane.Of(material_property.height, Row(Vector4.One))]).ThrowIfFail()).ThrowIfFail();
+        PictureFile.Exr file = new MaterialExr().Image(MaterialMaps.Of(MaterialValues.Empty, [PropertyPlane.Of(MaterialProperty.Height, Row(Vector4.One))]).ThrowIfFail()).ThrowIfFail();
         await using (FileStream stream = File.Create(path))
             await (file with { Fields = file.Fields.SetItem("material:texel", new JsonObject { [name] = JsonSerializer.SerializeToNode(lanes) }.ToJsonString()) })
                 .Write(FileMetadata.Empty, stream).RunAsync(TestContext.Current.CancellationToken);
@@ -110,7 +110,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         MaterialImport stated = await OpenedAsync(new TextureSet { Width = UnitsNet.Length.FromMeters(2d) }, folder);
 
         Assert.Equal((Some(UnitsNet.Length.FromMeters(1d)), Option<UnitsNet.Length>.None), (assumed.AssumedWidth, stated.AssumedWidth));
-        Expect.Close([2f * Relief, 4f * Relief], [assumed.Maps.Range(material_property.height).Most.X, stated.Maps.Range(material_property.height).Most.X], 0.1f * Relief);
+        Expect.Close([2f * Relief, 4f * Relief], [assumed.Maps.Range(MaterialProperty.Height).Most.X, stated.Maps.Range(MaterialProperty.Height).Most.X], 0.1f * Relief);
     }
 
     [Theory]
@@ -131,7 +131,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     public async Task AReaderWithOneHighlightTakesTheHazeOfAFaceIntoItsRoughnessAndOfABodyIntoItsColor() {
         foreach (MaterialFormat format in new MaterialFormat[] { new TextureSet(), new MaterialX { Profile = TextureProfile.Unreal } }) {
             material_texel texel = Sampled((await ReturnedAsync(format, s_hazed, $"steel{format.Extensions[0]}")).Maps, 0);
-            Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), texel.Values(material_property.color), 5e-3f);
+            Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), texel.Values(MaterialProperty.Color), 5e-3f);
             Expect.Close([0.3512f, 0f], [texel.surface.roughness, texel.surface.haze[3]], 5e-3f);
         }
     }
@@ -140,7 +140,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     public async Task AReaderWithTwoHighlightsKeepsTheHazeOfTheFaceApart() {
         foreach (MaterialFormat format in new MaterialFormat[] { new MaterialX(), new UsdMaterials() }) {
             material_texel texel = Sampled((await ReturnedAsync(format, s_hazed, $"maple{format.Extensions[0]}")).Maps, 0);
-            Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), texel.Values(material_property.color), 5e-3f);
+            Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), texel.Values(MaterialProperty.Color), 5e-3f);
             Expect.Close([0.1f, 0.2f, 0.6f, 0f], [texel.surface.roughness, texel.surface.haze[3], texel.surface.haze_roughness, texel.surface.haze_within], 5e-3f);
         }
     }
@@ -149,7 +149,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
 
     [Fact]
     public void AFilmIsStatedInTheMicrometersOpenPbrDefinesAndNamesNoUnit() {
-        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(material_property.thin_film_weight, [1f]).With(material_property.thin_film_thickness, [0.4f])).ThrowIfFail();
+        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.ThinFilmWeight, [1f]).With(MaterialProperty.ThinFilmThickness, [0.4f])).ThrowIfFail();
         XElement input = Assert.Single(new MaterialX().Document(maps, "film").ThrowIfFail().Graph.Descendants("input"), static input => (string?)input.Attribute("name") is "thin_film_thickness");
 
         Assert.Equal(("0.4", null), ((string?)input.Attribute("value"), (string?)input.Attribute("unit")));
@@ -174,7 +174,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         material_texel texel = Sampled(import.Maps, 0);
 
         Assert.Equal("Gold", import.Name);
-        Expect.Close(new(0.5f, 0.25f, 0.125f, 1f), texel.Values(material_property.color), 1e-5f);
+        Expect.Close(new(0.5f, 0.25f, 0.125f, 1f), texel.Values(MaterialProperty.Color), 1e-5f);
         Expect.Close([1f, 0.3f], [texel.surface.conductor[3], texel.surface.roughness], 1e-5f);
     }
 }

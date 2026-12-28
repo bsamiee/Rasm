@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import process, { arch, platform, versions } from 'node:process';
 import { Writable } from 'node:stream';
-import { buffer } from 'node:stream/consumers';
+import { bytes } from 'node:stream/consumers';
 import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/benchmark/suite';
@@ -180,11 +180,11 @@ const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environm
         stderr: 'inherit',
         additionalFds: { fd3: { type: 'output' } },
     });
-    const [bytes, status] = yield* Effect.all([Stream.mkUint8Array(handle.getOutputFd(3)), handle.exitStatus], { concurrency: 'unbounded' });
+    const [report, status] = yield* Effect.all([Stream.mkUint8Array(handle.getOutputFd(3)), handle.exitStatus], { concurrency: 'unbounded' });
     const termination = status._tag === 'Exited' ? status.code : status.signal;
     const exitMessage = termination === 0 ? undefined : `Vitest runner did not exit successfully (${termination})`;
-    const outcome = yield* Effect.try({ try: (): unknown => deserialize(bytes), catch: (cause) => new Cause.UnknownError(cause, exitMessage ?? 'Vitest runner did not return a readable result') }).pipe(Effect.flatMap(decodeOutcome));
-    return outcome.success && exitMessage !== undefined ? { ...outcome, success: false, terminalOutput: exitMessage } : outcome;
+    const outcome = yield* Effect.try({ try: (): unknown => deserialize(report), catch: (cause) => new Cause.UnknownError(cause, exitMessage ?? 'Vitest runner did not return a readable result') }).pipe(Effect.flatMap(decodeOutcome));
+    return outcome.success && exitMessage !== undefined ? { ...outcome, success: false, terminalOutput: [outcome.terminalOutput, exitMessage].filter(String.isNonEmpty).join('\n') } : outcome;
 }, Effect.scoped);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -225,7 +225,7 @@ const runExecutor = Object.assign(
 );
 
 if (import.meta.main) {
-    Effect.tryPromise({ try: (): Promise<unknown> => buffer(process.stdin).then(deserialize), catch: (cause) => new Cause.UnknownError(cause, 'Failed to read Vitest input on stdin') }).pipe(
+    Effect.tryPromise({ try: (): Promise<unknown> => bytes(process.stdin).then(deserialize), catch: (cause) => new Cause.UnknownError(cause, 'Failed to read Vitest input on stdin') }).pipe(
         Effect.flatMap(decodeRequest),
         Effect.flatMap(execute),
         Effect.catchCause(failure),

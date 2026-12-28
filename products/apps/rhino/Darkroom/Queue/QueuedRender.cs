@@ -26,11 +26,7 @@ namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record Clay([property: Range(0f, 1f)] float Albedo = 0.8f, [property: Range(0f, 1f)] float Roughness = 0.5f) {
-    public static Guid Provider { get; } = new(0x1E61FAC0, 0xCB0C, 0x4245, 0xA2, 0x99, 0x03, 0x46, 0x4E, 0x5F, 0x6E, 0xDC);
-
-    public MaterialOverride Material => MaterialOverride.Clay(Provider, Albedo, Roughness);
-}
+internal sealed record Clay([property: Range(0f, 1f)] float Albedo = 0.8f, [property: Range(0f, 1f)] float Roughness = 0.5f);
 
 internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Range(1d, 240d)] double Rate = 24d) {
     public Option<CameraView> Opening { get; init; }
@@ -53,10 +49,10 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Option<string> Name { get; init; }
     public Option<Guid> Look { get; init; }
     public bool Active { get; init; } = true;
-    public RenderSize Size { get; init; } = new RenderSize.Viewport();
+    public RenderSize Size { get; init; } = new();
     [JsonIgnore]
-    public Option<PrintResolution> Print => Size is RenderSize.Fixed { Print: var print } ? print : None;
-    public RenderRegion Region { get; init; } = new RenderRegion.Full();
+    public Option<PrintResolution> Print => Size.Print;
+    public Option<RenderRegion> Region { get; init; }
     [Unit(RatioUnit.DecimalFraction)] public double Overscan { get; init; }
     public Option<Clay> Clay { get; init; }
     public Option<RenderQuality> Quality { get; init; }
@@ -77,10 +73,10 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
         => Opening.Match(Some: IO.pure, None: () => SourceCamera(doc)).Bind(camera => IO.lift(Framed(camera)));
 
     internal IO<CameraView> SourceCamera(RhinoDoc doc)
-        => View switch {
-            RenderView.Named named => CameraView.Read(doc, new NamedViewState(named.View) { Id = SourceId }),
-            RenderView.Specific => SourceId.Match(Some: id => CameraView.Read(doc, id), None: () => View.Camera(doc)),
-            RenderView.Active or RenderView.Snapshot => View.Camera(doc),
+        => View.Source switch {
+            RenderSettings.RenderingSources.NamedView => CameraView.Read(doc, new NamedViewState(View.Name) { Id = SourceId }),
+            RenderSettings.RenderingSources.SpecificViewport => SourceId.Match(Some: id => CameraView.Read(doc, id), None: () => View.Camera(doc)),
+            RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SnapShot => View.Camera(doc),
         };
 
     private Fin<CameraView> Framed(CameraView camera)
@@ -95,7 +91,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
            select sized;
 
     internal Fin<CameraView> OutputCamera(CameraView camera)
-        => Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels, Subject) : camera;
+        => Size.Pixels.Match(Some: pixels => camera.Sized(pixels, Subject), None: () => camera);
 
     internal IO<UnitRect> SourceArea(RhinoDoc doc, UnitRect area)
         => from source in Opening.Match(Some: IO.pure, None: () => SourceCamera(doc))
@@ -131,7 +127,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
                 : from moments in JobFrame.Of(doc, series.Sequence, series.Rate)
                   from selected in IO.lift(moments.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
                   select (selected, Option<CameraView>.None),
-            None: () => IO.pure((new JobFrame(None, None), Option<CameraView>.None)));
+            None: () => IO.pure((new JobFrame(), Option<CameraView>.None)));
 
     internal IO<RenderJob> JobFor(RhinoDoc doc)
         => from source in Source(doc)
@@ -141,33 +137,29 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
            from memory in IO.lift(static () => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
            select resolved.Job with {
                Camera = camera,
-               Tiles = Conversions.Present((Region, source) is (RenderRegion.Full, not RenderView.Snapshot),
+               Tiles = Conversions.Present((Region.IsNone || Size.Pixels.IsSome) && source.Source is not RenderSettings.RenderingSources.SnapShot,
                    PictureTiles.Within(memory / 4, GradedFrame.BytesPerPixel)),
            };
 
     internal IO<RenderView> Source(RhinoDoc doc)
-        => SourceId.Match(Some: id => View switch {
-            RenderView.Named named => new NamedViewState(named.View) { Id = id }.Read(doc, static row => IO.pure<RenderView>(new RenderView.Named(row.Name))),
-            RenderView.Specific => Viewports.With(doc, id, static row => IO.pure<RenderView>(new RenderView.Specific(row.Viewport.Name))).OnMainThread,
-            RenderView.Active or RenderView.Snapshot => IO.pure(View),
+        => SourceId.Match(Some: id => View.Source switch {
+            RenderSettings.RenderingSources.NamedView => new NamedViewState(View.Name) { Id = id }.Read(doc, static row => IO.pure(RenderView.Named(row.Name))),
+            RenderSettings.RenderingSources.SpecificViewport => Viewports.With(doc, id, static row => IO.pure(RenderView.Viewport(row.Viewport.Name))).OnMainThread,
+            RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SnapShot => IO.pure(View),
         }, None: () => IO.pure(View));
 
     internal static IO<Option<Guid>> Identify(RhinoDoc doc, RenderView source)
-        => (source switch {
-            RenderView.Named named => new NamedViewState(named.View).Read(doc, static view => IO.pure(Conversions.Present(view.NamedViewId))),
-            RenderView.Specific => Viewports.With(doc, source.Target, static view => IO.pure(Conversions.Present(view.Viewport.Id))),
-            RenderView.Active or RenderView.Snapshot => IO.pure(Option<Guid>.None),
+        => (source.Source switch {
+            RenderSettings.RenderingSources.NamedView => new NamedViewState(source.Name).Read(doc, static view => IO.pure(Conversions.Present(view.NamedViewId))),
+            RenderSettings.RenderingSources.SpecificViewport => Viewports.With(doc, source.Target, static view => IO.pure(Conversions.Present(view.Viewport.Id))),
+            RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SnapShot => IO.pure(Option<Guid>.None),
         }).OnMainThread;
 
     public RenderJob Job
         => new() {
             View = Some(View),
             Size = Some(Size),
-            Start = (Region, Size) switch {
-                (RenderRegion.Full, _) => new RenderStart.Full(),
-                (RenderRegion.Share crop, RenderSize.Fixed) => new RenderStart.Region(View.Target, crop, RegionOutput.Enlarged),
-                (RenderRegion.Action or RenderRegion.Title or RenderRegion.Share or RenderRegion.Pixels, _) => new RenderStart.Region(View.Target, Region),
-            },
+            Region = Region,
             Overscan = Overscan,
             Settings = [
                 ChannelRequest.Including(GradedFrame.CaptureChannels),
@@ -175,16 +167,11 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
                 .. Environment.Map(RenderEnvironments.Throughout).ToSeq(),
                 .. Sun.Map(static local => RenderSettingsSource.Part(static settings => settings.Sun, SunSite.Shining(local))).ToSeq(),
             ],
-            Material = Clay.Map(static clay => clay.Material),
+            Materials = Clay.Map(static clay => MaterialOverride.Clay(clay.Albedo, clay.Roughness)).ToSeq(),
         };
 
     public string Label
-        => Name.IfNone(() => View switch {
-            RenderView.Active => nameof(RenderView.Active),
-            RenderView.Specific { Viewport: var name } => name,
-            RenderView.Named { View: var name } => name,
-            RenderView.Snapshot { State: var name } => name,
-        });
+        => Name.IfNone(() => View == RenderView.Active ? nameof(RenderView.Active) : View.Name);
 
     public Fin<EffectChain> Stack(LookLibrary looks, EffectChain documentStack) => looks.Resolve(Look, documentStack);
 
@@ -193,10 +180,10 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
 
     [Description("This view once more in each proportion, with its longest side, its look and every setting")]
     internal Seq<QueuedRender> InFormats(System.Drawing.Size pixels, params Seq<FrameRatio> ratios) {
-        RenderSize.Fixed size = Size is RenderSize.Fixed stated ? stated : new RenderSize.Fixed(pixels);
+        System.Drawing.Size stated = Size.Pixels.IfNone(pixels);
         return ratios.Map(ratio => this with {
             Name = Some(Wording.Write(LocalText.Culture, "Views.FormatOf", ("view", Label), ("format", ratio.Title(LocalText.Culture)))),
-            Size = size with { Pixels = FrameRatio.Within(int.Max(size.Pixels.Width, size.Pixels.Height), ratio.AspectAt(size.Pixels)) },
+            Size = Size with { Pixels = FrameRatio.Within(int.Max(stated.Width, stated.Height), ratio.AspectAt(stated)) },
         }).Strict();
     }
 

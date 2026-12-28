@@ -67,7 +67,8 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
             let length: Double = (next.start - leg.start) / Double(steps)
             return (1...steps).map { step in step == steps ? next.start : leg.start + length * Double(step) }
         }
-        return [range.lowerBound] + inner.filter { time in time > range.lowerBound && time < range.upperBound } + [range.upperBound]
+        let within = inner.filter { time in time > range.lowerBound && time < range.upperBound }
+        return [[range.lowerBound], within, [range.upperBound]].flatMap(\.self)
     }
 }
 
@@ -201,21 +202,27 @@ extension Imaging_flow: @retroactive Hashable { public func hash(into hasher: in
 extension ClipCut {
     var begin: Duration { start ?? (speed.runsBackward ? clip.length : .zero) }
 
-    fileprivate var played: Duration { speed.isPlayable ? max(.zero, length ?? .seconds(speed.seconds(from: begin / .seconds(1), to: clip.length / .seconds(1)))) : .zero }
+    fileprivate var played: Duration {
+        let reached: Double = speed.seconds(from: begin / .seconds(1), to: clip.length / .seconds(1))
+        let shown: Duration = length ?? .seconds(reached)
+        return speed.isPlayable ? max(.zero, shown) : .zero
+    }
 
     fileprivate func source(of reading: ClipEdit.Reading, after time: Duration, eye: ImageFrame.Eye?, shares: Float) -> ClipEdit.Source? {
         let (seconds, timeline) = ((time + ClipEdit.rounding) / .seconds(1), clip.timeline)
         let (place, pace) = (begin + .seconds(speed.covered(in: seconds)), speed.at(seconds))
         let index = timeline.index(at: min(max(place, .zero), clip.length))
-        let other = reading == .motion && pace >= 0 ? index - 1 : index + 1
+        let isMotion = reading == .motion
+        let other = isMotion && pace >= 0 ? index - 1 : index + 1
         let isPaired = other >= 0 && other < timeline.count
         let apart: Double = isPaired ? (timeline.time(of: index) - timeline.time(of: other)) / .seconds(1) : 1
         let passed: Double = (timeline.time(of: index) - place) / .seconds(1)
         let part: Double = isPaired && between != .held ? min(passed / apart, 1) : 0
         let share = (Float(part) * shares).rounded() / shares
-        let step: ClipDecoder.Step = reading == .motion ? .flowing(from: other, flow) : share > 0 ? .between(share, between == .moved ? flow : nil) : .still
+        let step: ClipDecoder.Step = isMotion ? .flowing(from: other, flow) : share > 0 ? .between(share, between == .moved ? flow : nil) : .still
         let look = ClipDecoder.Look(index: index, reading: reading, eye: eye, step: step)
-        return reading == .motion && !isPaired ? nil : ClipEdit.Source(clip: clip, look: look, isBackward: pace < 0, pace: reading == .motion ? pace / apart : 1)
+        let source = ClipEdit.Source(clip: clip, look: look, isBackward: pace < 0, pace: isMotion ? pace / apart : 1)
+        return isMotion && !isPaired ? nil : source
     }
 
     fileprivate var changes: [Duration] {

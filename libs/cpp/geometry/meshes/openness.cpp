@@ -46,8 +46,8 @@ struct Way_out {
 
 auto look_of(const mesh_openness& asked) -> Look {
     const Eigen::Vector3f stated = vector_of(asked.toward);
-    const bool own = stated.isZero();
-    const Eigen::Vector3f center = own ? Eigen::Vector3f{Eigen::Vector3f::UnitZ()} : Eigen::Vector3f{stated.normalized()};
+    const bool own = stated.isZero(0.0F);
+    const Eigen::Vector3f center = own ? Eigen::Vector3f{Eigen::Vector3f::UnitZ()} : Eigen::Vector3f{stated.stableNormalized()};
     const float narrow = std::cos(asked.spread);
     const float level = std::max(0.0F, narrow);
     const auto way = [&](std::uint32_t index) -> Eigen::Vector3f {
@@ -115,7 +115,7 @@ auto shelters(const Cell_reach& cell, const Placed& body, const Eigen::AlignedBo
     const float rise = out.dot(away) + 0.5F * out.cwiseAbs().dot(sizes) + bulge * radius;
     const float sine = std::sin(std::min(asked.spread, 0.5F * std::numbers::pi_v<float>));
     const float shown = Eigen::Vector3f{sizes.x() * sizes.y(), sizes.y() * sizes.z(), sizes.z() * sizes.x()}.norm() * std::min(1.0F, rise / gap + bulge);
-    const bool lies_toward = stated.isZero() || angle_between(stated.normalized(), away / distance) < asked.spread + half;
+    const bool lies_toward = stated.isZero(0.0F) || angle_between(stated.stableNormalized(), away / distance) < asked.spread + half;
     return rise > 0.0F && lies_toward && (asked.reach <= 0.0F || gap < asked.reach) && shown > kept_share * asked.error * std::numbers::pi_v<float> * sine * sine * gap * gap;
 }
 

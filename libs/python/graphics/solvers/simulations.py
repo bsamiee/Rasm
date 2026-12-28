@@ -65,7 +65,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def read(self, solver: Solver, name: str, /) -> Outcome[Mapping[str, object]]:
         """Reads what else a solver holds, as the `planes` of a sea, the `motion` of a fluid or the `buffers` of particles.
 
-        `held["particles"][held["order"][: held["store"]["living"][0]]]` are the living particles, oldest first.
+        `held["particles"][held["order"][: held["store"]["living"][0]]]` are the living particles and those that ended in the last step, whose `age` is not below their `life`, oldest first.
 
         Returns:
             Values by member of the records the library fills, a picture as a texture and a buffer as an array of its rows, or a fault for a name the solver does not have.

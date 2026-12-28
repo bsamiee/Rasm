@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Panes;
@@ -20,7 +23,8 @@ public static class HostedGroups {
     private static readonly IconResource s_options = new IconResource.Embedded(typeof(HostedGroups).Assembly, "options.svg");
 
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
-        public Func<RowScope, IO<Mounted>> In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<IO<Seq<Command<TState>>>> actions)
+        [Description("Mounts the groups over a state, with actions above them. An action gets the effect that shows it anew")]
+        public Func<RowScope, IO<Mounted>> In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<Func<IO<Unit>, IO<Seq<Command<TState>>>>> actions)
             => scope => Mount(scope, groups.IsEmpty ? Group.Derived<TState>() : groups, clock, state(scope), actions);
     }
 
@@ -28,32 +32,49 @@ public static class HostedGroups {
         where TState : notnull
         => new() { Identity = typeof(TState), Presentation = presentation, Children = [groups.In(clock, _ => settings.State)] };
 
-    public static IO<Seq<Command<TState>>> History<TState>(HistoryBinding history) where TState : notnull
-        => IO.pure(Seq(
+    public static Func<IO<Unit>, IO<Seq<Command<TState>>>> History<TState>(HistoryBinding history) where TState : notnull
+        => _ => IO.pure(Seq(
             Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), s_options),
             Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), s_options),
             Command<TState>(nameof(HistoryBinding.Clear), history.Clear, s_options)));
 
-    public static IO<Seq<Command<TState>>> Presets<TState, T>(StateReading<Seq<PresetEntry<T>>> presets, IO<Func<T, bool>> shown, Func<T, IO<Unit>> apply)
+    [Description("Back, Next and the presets by name. What others save, rename or delete shows while they are open")]
+    public static Func<IO<Unit>, IO<Seq<Command<TState>>>> Presets<TState, T>(StateReading<Seq<PresetEntry<T>>> presets, Func<TState, T, bool> shown, Func<TState, T, Fin<TState>> apply)
         where TState : notnull where T : notnull {
-        return presets.Read.Map(listed =>
-            Seq(Command<TState>("Back", Stepped(-1), s_presets), Command<TState>("Next", Stepped(1), s_presets))
-            + listed.Map(preset => Command<TState>(preset.Name, Applied(preset), s_presets)));
+        return refresh =>
+            from first in presets.Read
+            from listed in atomIO(first)
+            from followed in HostEvent.Of(presets.Changed).PerTurn().Within(_ => presets.Read.Bind(latest => listed.SwapIO(_ => latest)) >> refresh)
+            select Seq<Command<TState>>(
+                Row.Change<TState>("Back", Stepped(listed, -1)).Styled(icon: s_presets.Drawn.ToOption()),
+                Row.Change<TState>("Next", Stepped(listed, 1)).Styled(icon: s_presets.Drawn.ToOption()),
+                (Row.Choose<TState, PresetEntry<T>>("Presets", _ => listed.Value, Applied) with {
+                    Face = static (_, preset) => new Item<PresetEntry<T>>(preset.Name),
+                    Identity = Some(static Key (PresetEntry<T> preset) => Item.KeyOf(preset.Id)),
+                }).Styled(icon: s_presets.Drawn.ToOption()));
 
-        IO<Unit> Stepped(int steps)
-            => from listed in presets.Read
-               from matches in shown
-               let current = listed.Find(preset => preset.Value.Exists(matches)).Map(static preset => preset.Id)
-               from applied in PresetEntry.Stepped(listed, current, steps).Traverse(Applied).As()
-               select unit;
+        Func<TState, Fin<TState>> Stepped(Atom<Seq<PresetEntry<T>>> listed, int steps)
+            => state => PresetEntry.Stepped(listed.Value, listed.Value.Find(preset => preset.Value.Exists(value => shown(state, value))).Map(static preset => preset.Id), steps)
+                .ToFin(Fault.Of(RhinoReason.Missing, typeof(T))).Bind(preset => Applied(state, preset));
 
-        IO<Unit> Applied(PresetEntry<T> preset) => IO.lift(preset.Value).Bind(apply);
+        Fin<TState> Applied(TState state, PresetEntry<T> preset) => preset.Value.Bind(value => apply(state, value));
     }
 
     private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run)
         .Styled(icon: icon.Drawn.ToOption());
 
-    private static IO<Mounted> Mount<TState>(RowScope scope, Seq<Group<TState>> groups, TimeProvider clock, StateSource<TState> state, Seq<IO<Seq<Command<TState>>>> commands)
+    [Description("Rows as a list no longer divided, each under the rules of the groups it stood in, and a property named twice kept once")]
+    internal static Seq<Row<TState>> Leaves<TState>(Seq<Row<TState>> rows) where TState : notnull {
+        return toSeq(rows.Bind(static row => Under(row, static _ => true)).DistinctBy(static row => row.Key)).Strict();
+
+        static Seq<Row<TState>> Under(Row<TState> row, Func<TState, bool> shown)
+            => row is Group<TState> group
+                ? group.Rows.Bind(inner => Under(inner, state => shown(state) && group.Shown(state)))
+                : [row with { Shown = state => shown(state) && row.Shown(state) }];
+    }
+
+    private static IO<Mounted> Mount<TState>(RowScope scope, Seq<Group<TState>> groups, TimeProvider clock, StateSource<TState> state,
+        Seq<Func<IO<Unit>, IO<Seq<Command<TState>>>>> commands)
         where TState : notnull
         => from control in use(() => new InterfaceControl(clock))
            from source in scope.Over(state)
@@ -69,19 +90,23 @@ public static class HostedGroups {
            from store in use(tracked.Open(appearance.Format))
            from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node,
                new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
-           from actions in commands.MapM(identity)
+           from actions in commands.MapM(offered => offered(refreshed.Post(unit)))
            from session in use(new Interface<TState>(new Tool<TState>(scope.Identity.Name, groups) {
                Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change<TState>(commit.Name, commit.Change)).ToSeq(),
-           }).Open(host, store, layout, clock))
+           }) {
+               Messages = Messages.Of(typeof(TState).Assembly) | Messages.Of(typeof(LocalText).Assembly),
+           }.Open(host, store, layout, clock))
            select new Mounted(control) {
                Fills = true,
                Reread = refreshed.Post(unit),
                Reset = reset.Traverse(tracked.Write).As().Map(static _ => unit),
                Edited = HostEvent.Of(edited.Source),
+               Scripted = doc => CommandRun.Edit(doc, scope.Identity.Name, tracked, static _ => [],
+                   Leaves(groups.Map(static Row<TState>(group) => group) + actions.Flatten().Map(static Row<TState>(action) => action)), tracked.Write),
            };
 
-    private static Option<Commit<TState>> Reset<TState>(Seq<Group<TState>> groups) where TState : notnull
-        => Some(groups.Bind(static group => group.Preorder()).Choose(static row => row is Field<TState> field ? field.Property.Reset : None).Strict())
-            .Filter(static steps => !steps.IsEmpty)
-            .Map(static steps => new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
+private static Option<Commit<TState>> Reset<TState>(Seq<Group<TState>> groups) where TState : notnull
+    => Some(groups.Bind(static group => group.Preorder()).Choose(static row => row is Field<TState> field ? field.Property.Reset : None).Strict())
+        .Filter(static steps => !steps.IsEmpty)
+        .Map(static steps => new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
 }

@@ -71,7 +71,7 @@ typedef struct simulation_particle_design {
 typedef struct simulation_particle_step {
     const simulation_particle_design* design;
     simulation_domain domain;
-    uint32_t capacity MEANING("Most particles alive at once");
+    uint32_t capacity MEANING("Most particles alive at once, with those that end in a step");
     uint32_t reserved;
     double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time at which the step starts");
     double interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Length of the step");
@@ -79,7 +79,7 @@ typedef struct simulation_particle_step {
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_particles_role : uint32_t {
     simulation_particles_role_before MEANING("Particles before the step"),
-    simulation_particles_role_order_before MEANING("Places of the living before the step"),
+    simulation_particles_role_order_before MEANING("Their places before the step"),
     simulation_particles_role_store_before MEANING("Their count and what is owed. Without it the system starts empty"),
     simulation_particles_role_homes_before MEANING("Where they were born, and in which color"),
     simulation_particles_role_velocity MEANING("Velocity of a fluid the particles follow"),
@@ -87,7 +87,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particles_ro
     simulation_particles_role_walls MEANING("Velocity of what stands in it"),
     simulation_particles_role_particles MEANING("Particles after the step, in places the order lists"),
     simulation_particles_role_homes MEANING("A simulation_particle_home for each of them, in the same places"),
-    simulation_particles_role_order MEANING("Places of the living, those born first before those born later"),
+    simulation_particles_role_order MEANING("Places of the living and of those that ended in the step, those born first before those born later"),
     simulation_particles_role_store MEANING("Their count, first in the buffer, the births so far and what is owed"),
     simulation_particles_role_weights MEANING("Sums over the cells of every shape that gives birth, kept while the shapes stay as they are"),
     simulation_particles_role_moments MEANING("Times at which the cells of every grid give birth, kept while the grids stay as they are"),

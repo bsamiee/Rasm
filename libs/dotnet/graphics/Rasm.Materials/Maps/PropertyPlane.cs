@@ -23,7 +23,7 @@ namespace Rasm.Materials.Maps;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LaneRange(Vector4 Least, Vector4 Most) {
-    public static LaneRange Of(material_property property, material_texel least, material_texel most) => new(least.Values(property), most.Values(property));
+    public static LaneRange Of(MaterialProperty property, material_texel least, material_texel most) => new(least.Values(property), most.Values(property));
 
     internal static LaneRange Of(ReadOnlySpan<Vector4> texels) {
         (Vector4 least, Vector4 most) = (texels[0], texels[0]);
@@ -116,7 +116,8 @@ internal sealed record LaneSamples(int Lane, Point Corner, ImmutableArray<Rectan
 public sealed class PropertyPlane {
     private const int BlockPixels = 1 << 12;
 
-    public MaterialChannel Channel { get; }
+    public MaterialProperty Property => Channel.Property;
+    internal MaterialChannel Channel { get; }
     public PixelExtent Extent { get; }
     public Rectangle Window { get; }
     public LaneRange Range { get; }
@@ -132,14 +133,14 @@ public sealed class PropertyPlane {
 
     // --- [CREATION]
 
-    public static PropertyPlane Of(material_property property, PixelFrame picture, Option<ColorEncoding> unstated = default) {
+    public static PropertyPlane Of(MaterialProperty property, PixelFrame picture, Option<ColorEncoding> unstated = default) {
         PixelFrame values = MaterialMaps.Measured(picture, property.Channel.Color, unstated);
         return Of([property.Channel], values.Extent, values.Window, (y, x, block)
             => values.View.Span.GetRowSpan(y - values.Origin.Y).Slice(x - values.Origin.X, block.Width).CopyTo(block.GetRowSpan(0)))[0];
     }
 
     [Description("Copies samples that can go when the call returns, one, two or four lanes beside each other. The covered range leaves out what texels outside every chart hold")]
-    public static Fin<PropertyPlane> Of(material_property property, PixelExtent extent, Rectangle window, Func<ReadOnlySpan2D<float>> samples, Option<LaneRange> covered = default) {
+    public static Fin<PropertyPlane> Of(MaterialProperty property, PixelExtent extent, Rectangle window, Func<ReadOnlySpan2D<float>> samples, Option<LaneRange> covered = default) {
         (int width, int height) = (samples().Width, samples().Height);
         int stride = width / int.Max(1, window.Width);
         return Fault.Unless(window is { Width: > 0, Height: > 0 } && height >= window.Height && width == (long)stride * window.Width && stride >= property.Channel.Lanes && stride <= 4,
@@ -152,13 +153,13 @@ public sealed class PropertyPlane {
             })));
     }
 
-    public static PropertyPlane Of(material_property property, PixelExtent extent, Rectangle window, Func<int, Vector4> value)
+    public static PropertyPlane Of(MaterialProperty property, PixelExtent extent, Rectangle window, Func<int, Vector4> value)
         => Of([property.Channel], extent, window, (y, x, block) => {
             for (int at = 0; at < block.Width; at++)
                 block[0, at] = value(((y - window.Y) * window.Width) + x - window.X + at);
         })[0];
 
-    internal static PropertyPlane Even(material_property property, PixelExtent extent, Rectangle window, Vector4 value)
+    internal static PropertyPlane Even(MaterialProperty property, PixelExtent extent, Rectangle window, Vector4 value)
         => new(property.Channel, extent, window, [.. Enumerable.Range(0, property.Channel.Lanes).Select(lane => LaneSamples.Even(lane, window, value[lane]))]);
 
     internal static Seq<PropertyPlane> Of(Seq<MaterialChannel> channels, PixelExtent extent, Rectangle window, Action<int, int, Span2D<Vector4>> fill) {
@@ -285,12 +286,12 @@ internal sealed unsafe class MappedLanes {
     private readonly string _path;
     private readonly (DateTime Written, long Length) _state;
     private readonly Func<int, ReadOnlySpan<byte>> _start;
-    private readonly FrozenDictionary<(material_property Property, int Lane), (ImmutableArray<long> Starts, Func<int, ReadOnlySpan<float>> Rows)> _lanes;
+    private readonly FrozenDictionary<(MaterialProperty Property, int Lane), (ImmutableArray<long> Starts, Func<int, ReadOnlySpan<float>> Rows)> _lanes;
 
     internal Point DisplayOrigin { get; }
     internal Map<string, string> Fields { get; }
 
-    internal MappedLanes(string path, Point displayOrigin, Map<string, string> fields, int width, Seq<(material_property Property, int Lane, ImmutableArray<long> Starts)> lanes) {
+    internal MappedLanes(string path, Point displayOrigin, Map<string, string> fields, int width, Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)> lanes) {
         FileInfo state = new(path);
         using MemoryMappedFile file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, mapName: null, capacity: 0L, MemoryMappedFileAccess.Read);
         MemoryMappedViewAccessor view = file.CreateViewAccessor(0L, 0L, MemoryMappedFileAccess.Read);
@@ -309,14 +310,14 @@ internal sealed unsafe class MappedLanes {
 
     internal bool Holds(Seq<PropertyPlane> planes)
         => new FileInfo(_path) is { Exists: true } file && (file.LastWriteTimeUtc, file.Length) == _state
-            && planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane.Channel.Property, samples.Lane))).ToFrozenSet().SetEquals(_lanes.Keys);
+            && planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane.Property, samples.Lane))).ToFrozenSet().SetEquals(_lanes.Keys);
 
     internal IO<Unit> Save(FilePath target, Seq<PropertyPlane> planes, (string Held, string Next) header) => IO.lift(() => {
         File.Copy(_path, target.To(), overwrite: true);
         using SafeFileHandle file = File.OpenHandle(target.To(), FileMode.Open, FileAccess.ReadWrite);
         RandomAccess.Write(file, Encoding.UTF8.GetBytes(header.Next), _start((int)_lanes.Values.Min(static lane => lane.Starts[0])).IndexOf(Encoding.UTF8.GetBytes(header.Held)));
         foreach ((PropertyPlane plane, LaneSamples samples) in planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane, samples)))) {
-            (ImmutableArray<long> starts, Func<int, ReadOnlySpan<float>> rows) = _lanes[(plane.Channel.Property, samples.Lane)];
+            (ImmutableArray<long> starts, Func<int, ReadOnlySpan<float>> rows) = _lanes[(plane.Property, samples.Lane)];
             foreach (Rectangle part in ReferenceEquals(samples.Rows, rows) && samples.Gain is 1f && samples.Corner == plane.Window.Location ? [] : samples.Seen) {
                 _ = Parallel.For(part.Top, part.Bottom, y => {
                     using SpanOwner<float> line = SpanOwner<float>.Allocate(part.Width);

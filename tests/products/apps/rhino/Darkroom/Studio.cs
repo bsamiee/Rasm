@@ -37,15 +37,15 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
 
     internal static IO<Unit> DisableAutoSave => Scopes.Changed(SupportOptions.AutoSaveRenderings, SupportOptions.SetAutoSaveRenderings, value: false);
 
-    internal static QueuedRender Shot(string name) => QueuedRender.Of(new RenderView.Active()) with { Name = Some(name) };
+    internal static QueuedRender Shot(string name) => QueuedRender.Of(RenderView.Active) with { Name = Some(name) };
 
     internal static QueuedRender Film(string name)
         => Shot(name) with {
-            Series = Some(new AnimationSeries(new AnimationSequence(new AnimationKind.Orbit(Point3d.Origin, Vector3d.ZAxis, double.Tau), 4, None, None, None, AnimationQuality.Draft))),
+            Series = Some(new AnimationSeries(new AnimationSequence(new AnimationKind.Orbit(Point3d.Origin, Vector3d.ZAxis, double.Tau), 4) { Quality = AnimationQuality.Draft })),
         };
 
     internal static Workspace Room(RhinoDoc doc)
-        => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, ViewList.Empty, new RunReading(None, new RenderFindings([]), []),
+        => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, ViewList.Empty, new RunReading(None, [], []),
             DeliveryReading.Idle, new PictureReading(None), new WorkspaceView());
 
     internal static ViewRun Run(params Seq<(QueuedRender Entry, JobState State, int Saved)> views) {
@@ -85,8 +85,8 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
                 RhinoView active = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false);
                 active.ActiveViewport.SetCameraLocations(new Point3d(1, -1, 2), new Point3d(12, -20, 8));
                 return new RenderJob {
-                    Renderer = new Renderer.Installed(PlugIn.IdFromName("Rhino Render")),
-                    Size = Some<RenderSize>(new RenderSize.Fixed(new Size(96, 64))),
+                    Renderer = PlugIn.IdFromName("Rhino Render"),
+                    Size = new RenderSize(new Size(96, 64)),
                     Overscan = 0.125,
                 };
             })

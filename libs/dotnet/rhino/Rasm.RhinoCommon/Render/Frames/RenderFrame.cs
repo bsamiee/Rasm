@@ -63,7 +63,10 @@ file sealed class TiledFrame(Size picture, Seq<(PictureTile Tile, IRenderedFrame
 }
 
 [Description("Files of the frames of a shot by number, each with every size it was saved at. Effects that read other frames than the one they draw take them from here")]
-public sealed record FrameSequence([property: Description("Frames a second")] double Rate, HashMap<int, Seq<FilePath>> Files);
+public sealed record FrameSequence([property: Description("Frames a second")] double Rate, HashMap<int, Seq<FilePath>> Files) {
+    [Description("How many frames the shot has, counted from 0. An effect that reads one of them without a file then fails by its number. Unset, it takes that frame as one past the end, as for a look at a film half rendered")]
+    public Option<int> Frames { get; init; }
+}
 
 [Description("A finished picture with the model and the camera it shows")]
 public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, CameraView Camera) {

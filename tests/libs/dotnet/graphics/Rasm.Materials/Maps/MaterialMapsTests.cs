@@ -36,7 +36,7 @@ public sealed class MaterialMapsTests {
     [Fact]
     public void PicturesOfAColorBecomeLinearWhereMeasuredPropertiesKeepTheirSamples() {
         metal_surface_properties surface = MaterialMaps.Of(MaterialValues.Empty, [
-            PropertyPlane.Of(material_property.@base, Photograph(new(new Vector3(0.5f), 0.25f))), PropertyPlane.Of(material_property.specular_roughness, Photograph(new(0.5f))),
+            PropertyPlane.Of(MaterialProperty.Base, Photograph(new(new Vector3(0.5f), 0.25f))), PropertyPlane.Of(MaterialProperty.SpecularRoughness, Photograph(new(0.5f))),
         ]).ThrowIfFail().Values.Texel.surface;
 
         Expect.Close([0.21404114f, 0.21404114f, 0.21404114f, 0.25f, 0.5f], [surface.@base[0], surface.@base[1], surface.@base[2], surface.@base[3], surface.roughness], 1e-5f);
@@ -44,10 +44,10 @@ public sealed class MaterialMapsTests {
 
     [Fact]
     public void ABaseAloneSaysTheColorUnlessTheHazeOverItWasFoundToVary() {
-        static bool Colored(MaterialValues values) => MaterialMaps.Of(values).ThrowIfFail().States(material_property.color);
-        MaterialValues plain = MaterialValues.Empty.With(material_property.@base, [0.5f, 0.5f, 0.5f, 1f]);
+        static bool Colored(MaterialValues values) => MaterialMaps.Of(values).ThrowIfFail().States(MaterialProperty.Color);
+        MaterialValues plain = MaterialValues.Empty.With(MaterialProperty.Base, [0.5f, 0.5f, 0.5f, 1f]);
 
-        Assert.Equal((true, false), (Colored(plain), Colored(plain.With(material_property.haze, new LaneRange(new(1f, 1f, 1f, 0f), new(1f, 1f, 1f, 0.5f))))));
+        Assert.Equal((true, false), (Colored(plain), Colored(plain.With(MaterialProperty.Haze, new LaneRange(new(1f, 1f, 1f, 0f), new(1f, 1f, 1f, 0.5f))))));
     }
 
     // --- [PARTS]
@@ -55,17 +55,17 @@ public sealed class MaterialMapsTests {
     [Fact]
     public void MapsOfDifferentExtentsAreRefused()
         => Expect.FailedReason(MaterialMaps.Of(MaterialValues.Empty, [
-            PropertyPlane.Of(material_property.height, Row(Vector4.One)), PropertyPlane.Of(material_property.specular_roughness, Row(Vector4.One, Vector4.One)),
+            PropertyPlane.Of(MaterialProperty.Height, Row(Vector4.One)), PropertyPlane.Of(MaterialProperty.SpecularRoughness, Row(Vector4.One, Vector4.One)),
         ]), ImagingReason.Mismatch);
 
     [Fact]
     public void ADistanceWithoutAnEndStaysOneInTheGapBetweenFaces()
-        => Assert.Equal([0.5f, 0.5f, float.MaxValue, float.MaxValue, float.MaxValue], Laid(5, material_property.contact, (0, 2, 0.5f), (3, 2, float.MaxValue)));
+        => Assert.Equal([0.5f, 0.5f, float.MaxValue, float.MaxValue, float.MaxValue], Laid(5, MaterialProperty.Contact, (0, 2, 0.5f), (3, 2, float.MaxValue)));
 
     [Fact]
-    public void FacesThatStateOnlyTheShareOfTheirMetalKeepIt() => Assert.Equal([0f, 1f], Laid(2, material_property.base_metalness, (0, 1, 0f), (1, 1, 1f)));
+    public void FacesThatStateOnlyTheShareOfTheirMetalKeepIt() => Assert.Equal([0f, 1f], Laid(2, MaterialProperty.BaseMetalness, (0, 1, 0f), (1, 1, 1f)));
 
-    private static float[] Laid(int width, material_property property, params Seq<(int Left, int Width, float Value)> faces) {
+    private static float[] Laid(int width, MaterialProperty property, params Seq<(int Left, int Width, float Value)> faces) {
         MaterialMaps wall = MaterialMaps.Laid(PixelExtent.Validated(width, 1).ThrowIfFail(), new MapPlacement.Unwrapped(), faces.Map(face =>
             (new System.Drawing.Rectangle(face.Left, 0, face.Width, 1), MaterialMaps.Of(MaterialValues.Empty.With(property, [face.Value])).ThrowIfFail())).Strict()).ThrowIfFail();
         return [.. Enumerable.Range(0, width).Select(at => wall.Sample(new(at, 0), property).IfNone(new Vector4(float.NaN)).X)];

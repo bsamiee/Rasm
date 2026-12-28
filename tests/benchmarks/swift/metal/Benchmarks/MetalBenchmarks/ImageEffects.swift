@@ -150,7 +150,7 @@ extension Workload {
         Self("ColorMatch", "32-entries") { stage in
             let fit = imaging_match_fit(rounds: 8, side: 32, smoothing: 2, seed: 0, adaptation: 0.75, span: 1.25, clipping: 0.98, peak: 1)
             return { step, graph throws(RenderingError) in
-                let match = ColorMatch(regions: [.init(references: [.init(picture: stage.photographs[(step + 1) % 2])])], fit: fit)
+                let match = ColorMatch(regions: [.init(references: [.init(picture: .texture(stage.photographs[(step + 1) % 2]))])], fit: fit)
                 try graph.encode(.plan(match.plan(of: stage.photographs[step % 2], into: stage.output)))
             }
         }.shows(light: 0.8...1.2, changed: 0.8...1)

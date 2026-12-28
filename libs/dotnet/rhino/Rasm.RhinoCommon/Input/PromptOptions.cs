@@ -121,8 +121,7 @@ internal static class PromptOptions {
                 Lowered(color.Mapped(static held => RhinoTheme.ToColor(held), static (System.Drawing.Color picked) => RhinoTheme.ToUnicolour(picked)), state, changed, targets),
             (Property<TState, string> text, Option<string> start, Domain<string>.Text, _) => Some(Row((getter, doc, name) =>
                 use(() => new OptionString(Conversions.Unset(start))).Bind(holder => Held(name, () => getter.AddOptionString(name, ref holder),
-                    IO.lift(() => holder.CurrentValue).Bind(value => IO.lift(text.Domain(state).Entered(value, text.Name)))
-                        .Bind(value => Committed(text, state, value, doc, changed)))))),
+                    IO.lift(() => holder.CurrentValue).Bind(value => Committed(text, state, value, doc, changed)))))),
             (_, _, not Domain<TValue>.Offered, StateShape.Sequence or StateShape.Mapping or StateShape.Maybe or StateShape.Record) => None,
             (_, _, Domain<TValue>.Measured { Scale: var scale }, _) => Some(Row((getter, doc, name) =>
                 from space in IO.lift(() => TypedInput.SpaceOf(getter, doc))
@@ -167,8 +166,10 @@ internal static class PromptOptions {
             ? property.Read(target).IsSome ? property.Written(target, value, offered, EditPhase.Commit) : target
             : property.Written(target, value);
         return from format in IO.lift(() => RhinoQuantities.Of(doc, space))
-               from next in IO.lift(() => Write(state)
-                   .BindFail(error => property.Domain(state).Admitted(value, format).Match<Fin<TState>>(Succ: _ => error, Fail: static refusal => refusal)))
+               from next in IO.lift(() => Write(state).MapFail(error => {
+                   Error reason = property.Domain(state).Admitted(value, format).Match(Succ: _ => error, Fail: static refusal => refusal);
+                   return Error.New(LocalText.Of("{0} cannot be “{1}”. {2}", ScriptWord.Option(property), property.Domain(state).Written(format, value), reason.Message).Local, reason);
+               }))
                let stop = offered.Count(target => property.Domain(target).Nearest(value).Refusal.IsSome)
                let said = stop is 0 ? property.Said(next, format)
                    : string.Create(format.Culture, $"{property.Name} {property.Domain(state).Written(format, value)} · {stop} of {offered.Count} stopped at their limits")

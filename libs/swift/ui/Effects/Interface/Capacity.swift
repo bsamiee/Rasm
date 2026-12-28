@@ -43,7 +43,8 @@ extension Capacity {
 
     private static func turned(_ row: some Collection<Double>) -> [Double] {
         row.chunked { left, right in (left > 0) == (right > 0) }.flatMap { run in
-            let radius = run.reduce(0, +) / 2
+            let whole: Double = run.reduce(0) { held, share in held + share }
+            let radius = whole / 2
             let middle = 1 - (run.first ?? 0) + radius
             let passed = { (edge: Int) in
                 let place = min(max(Double(edge) - middle, -radius), radius)

@@ -113,8 +113,8 @@ extern "C" {
 #endif
 
 [[gnu::nothrow]] MEANING("Passes that read where the light of a picture comes from, from the picture alone or with a subject, normals or a depth. imaging_light_read turns the readings into the "
-                         "answer")
-size_t imaging_lighting_plan(const imaging_lighting* _Nonnull lighting, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+                         "answer") RECORD(imaging_light_role) size_t
+    imaging_lighting_plan(const imaging_lighting* _Nonnull lighting, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Light the readings speak of. Facings are null where none were asked for") void imaging_light_read(
     const imaging_lighting* _Nonnull lighting, const float* _Nonnull readings, const float* _Nullable facings, imaging_light* _Nonnull light);

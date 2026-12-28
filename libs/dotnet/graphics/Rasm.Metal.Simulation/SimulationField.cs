@@ -8,6 +8,7 @@ using Foundation;
 using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Volumes;
@@ -105,22 +106,14 @@ public readonly union SimulationField(Picture, VolumeGrid, ParticleReading) {
     }
 }
 
-public enum FieldChannel {
-    First = (int)field_lane.x,
-    Second = (int)field_lane.y,
-    Third = (int)field_lane.z,
-    [Description("Share of a picture that is painted")] Alpha = (int)field_lane.w,
-    [Description("Each part of the number from the channel of its own place, as a color from a color")] Each = (int)field_lane.each,
-    Luminance = (int)field_lane.luminance,
-}
-
 // --- [NUMBERS]
 
 [Description("A number, or a field that gives it from place to place and in time")]
 public readonly record struct Followed<T>([property: Description("The number, or the most it takes where a field gives it as it stands")] T Value) where T : notnull {
     public Option<SimulationField> Field { get; init; }
 
-    public FieldChannel Channel { get; init; }
+    [Description("Number of the field it takes, W for the share of a picture that is painted. Each takes every part of the number from its own place, as a color from a color")]
+    public FieldLane Lane { get; init; }
 
     [Description("Values of the number by rising value of the field, blended between them. None takes the field as it stands, in SI units")]
     public Seq<(float At, T Value)> Points { get; init; }
@@ -131,15 +124,15 @@ public readonly record struct Followed<T>([property: Description("The number, or
 
     internal StatedNumber Stated(nint offset, uint lanes, Func<T, Vector4> native) {
         Seq<(float At, T Value)> points = Points;
-        FieldChannel channel = Channel;
+        FieldLane lane = Lane;
         return new(points.Fold(native(Value), (most, point) => Vector4.MaxMagnitude(most, native(point.Value))), Field.Map(field =>
-            new FollowedNumber(field, channel, (int)offset, lanes, points.Map(point => new field_knot { at = point.At, value = native(point.Value) }).Strict())).ToSeq());
+            new FollowedNumber(field, lane, (int)offset, lanes, points.Map(point => new field_knot { at = point.At, value = native(point.Value) }).Strict())).ToSeq());
     }
 }
 
 internal readonly record struct StatedNumber(Vector4 Value, Seq<FollowedNumber> Follows);
 
-internal readonly record struct FollowedNumber(SimulationField Field, FieldChannel Channel, int Offset, uint Lanes, Seq<field_knot> Knots) {
+internal readonly record struct FollowedNumber(SimulationField Field, FieldLane Lane, int Offset, uint Lanes, Seq<field_knot> Knots) {
     internal static nint Place<TRecord>(string member) where TRecord : unmanaged => Marshal.OffsetOf<TRecord>(member);
 
     [Description("Numbers of a record inside another one, as controls of the outer one name them")]
@@ -204,7 +197,7 @@ internal sealed record BoundFields(Seq<SimulationField> Fields, Seq<BoundField> 
 
     private unsafe field_control Control(FollowedNumber number, PinnedMemory pins)
         => new() {
-            field = Number(number.Field), lane = (field_lane)number.Channel, offset = (uint)number.Offset, lanes = number.Lanes, scalar = parameter_scalar.float32,
+            field = Number(number.Field), lane = (field_lane)number.Lane, offset = (uint)number.Offset, lanes = number.Lanes, scalar = parameter_scalar.float32,
             response = new field_response {
                 blend = field_blend.linear, knots = new() { first = pins.Of<field_knot>(number.Knots.ToArray()), count = (uint)number.Knots.Count },
             },

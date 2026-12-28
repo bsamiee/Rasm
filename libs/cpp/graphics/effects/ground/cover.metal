@@ -41,7 +41,7 @@ struct Patch_batch {
     const uint index = frame.first + group * effect_ground_cover_group + lane;
     const uint2 patch(index % frame.across, index / frame.across);
     const uint2 patches(frame.across, frame.down);
-    const float2 size = float2(frame.cover.area) / float2(patches);
+    const float2 size = float2(frame.scene.cover.area) / float2(patches);
     const auto levels = [&] {
         const float2 extent = float2(texture_extent(terrain));
         const float2 texels = extent / float2(patches);
@@ -58,10 +58,10 @@ struct Patch_batch {
     };
     const auto seen = [&] {
         const float2 heights = metal::is_null_texture(terrain) ? float2(0.0F) : levels();
-        const float2 middle = float2(frame.cover.corner) + (float2(patch) + 0.5F) * size;
+        const float2 middle = float2(frame.scene.cover.corner) + (float2(patch) + 0.5F) * size;
         const float3 center(middle.x, 0.5F * heights.x + 0.5F * heights.y, middle.y);
         const float3 half_size = float3(0.5F * size.x, 0.5F * heights.y - 0.5F * heights.x, 0.5F * size.y) + frame.reach;
-        const metal::float4x4 rows = metal::transpose(transform(frame.clip));
+        const metal::float4x4 rows = metal::transpose(transform(frame.scene.clip));
         const auto within = [&](const auto... plane) { return (... && (metal::dot(plane, float4(center, 1.0F)) + metal::dot(metal::abs(plane.xyz), half_size) >= 0.0F)); };
         return !present(half_size.y) || half_size.y > 1e9F || within(rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1], rows[2], rows[3] - rows[2]);
     };
@@ -83,7 +83,7 @@ struct Patch_batch {
     const uint lane [[thread_position_in_threadgroup]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr float3 up(0.0F, 1.0F, 0.0F);
-    const constant effect_ground_cover& cover = frame.cover;
+    const constant effect_ground_cover& cover = frame.scene.cover;
     const uint2 patch = batch.patches[group];
     const uint4 words = hashed(int4(as_type<int2>(patch), int(lane), 0), cover.seed);
     const float2 jitter = unit_draws(words).xy;
@@ -98,7 +98,7 @@ struct Patch_batch {
     const float2 position((float(lane - first) + jitter.x) / float(columns), (float(first) + jitter.y * float(columns)) / float(frame.blades));
     const float2 uv = (float2(patch) + position) / float2(frame.across, frame.down);
     const float2 plane = float2(cover.corner) + uv * float2(cover.area);
-    const uint selected = partition_point(0U, frame.plants - 1U, [&](const uint index) { return draw.w >= plants[index].share; });
+    const uint selected = partition_point(0U, frame.scene.plant_count - 1U, [&](const uint index) { return draw.w >= plants[index].share; });
     const constant effect_ground_plant& plant = plants[selected];
     const float gathered =
         cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, perlin_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
@@ -106,7 +106,7 @@ struct Patch_batch {
     const auto distant = [&](const float distance) { return metal::smoothstep(0.25F * cover.distance, cover.distance, distance); };
     const auto standing = [&](const float away) { return lane < frame.blades && draw.x < share * (1.0F - cover.thinning * away); };
     const auto elevation = [&](const float2 at) { return metal::is_null_texture(terrain) ? 0.0F : terrain.sample(linear, at, metal::level(0.0F)).r; };
-    const float3 eye(frame.eye);
+    const float3 eye(frame.scene.eye);
     const bool rooted = standing(distant(metal::distance(plane, eye.xz)));
     const float3 root(plane.x, rooted ? elevation(uv) : 0.0F, plane.y);
     const float away = distant(metal::distance(root, eye));
@@ -145,7 +145,7 @@ struct Patch_batch {
         const float3 widths = headed ? float3(1.0F, 0.7F, plant.head_width / plant.half_width) : float3(1.0F, float2(cover.taper));
         const float broad = plant.half_width * metal::mix(1.0F, cover.widening, away);
         const float bright = metal::mix(1.0F - plant.variation, 1.0F + plant.variation, second.w);
-        const metal::float4x4 clip = transform(frame.clip);
+        const metal::float4x4 clip = transform(frame.scene.clip);
         const uint start = blade_vertices * rank;
         each(Steps<blade_vertices>(), [&](const uint index) {
             const uint section = index / 2U;
@@ -172,9 +172,9 @@ struct Patch_batch {
     constexpr float darkened = 0.7F;
     constexpr float mirrored = 0.02F;
     constexpr float sharpness = 48.0F;
-    const effect_ground_light light = frame.light;
+    const effect_ground_light light = frame.scene.light;
     const float3 sun(light.direction);
-    const float3 toward = metal::normalize(float3(frame.eye) - in.point);
+    const float3 toward = metal::normalize(float3(frame.scene.eye) - in.point);
     const float3 turned = metal::normalize(float3(in.normal));
     const float3 normal = metal::dot(turned, toward) < 0.0F ? -turned : turned;
     const float3 sunny = float3(light.sun) * metal::saturate(read_or(sunlight, uint2(in.position.xy), float4(1.0F)).r);
@@ -185,6 +185,6 @@ struct Patch_batch {
     const float gloss = metal::max(float(in.open_and_gloss.y), mirrored * frame.wet) * (sharpness + 8.0F) / 8.0F * metal::powr(shine, sharpness);
     const float3 grown = color * (lit(normal) + float3(in.passed) * lit(-normal)) + gloss * sunny * metal::max(metal::dot(normal, sun), 0.0F);
     const float snowy = frame.snowed * metal::saturate(1.5F * metal::abs(normal.y)) * open;
-    const float3 seen = snowy > 0.0F ? metal::mix(grown, float3(frame.snow) * lit(normal.y < 0.0F ? -normal : normal), snowy) : grown;
+    const float3 seen = snowy > 0.0F ? metal::mix(grown, float3(frame.scene.snow.color) * lit(normal.y < 0.0F ? -normal : normal), snowy) : grown;
     return float4(open * seen, 1.0F);
 }

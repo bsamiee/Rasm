@@ -102,8 +102,8 @@ typedef struct SUBJECT(relief) material_scratch_pattern {
 
     auto landed(const struct Tool_path path) const -> Dual<2>;
 
-    auto alignment() const -> float {
-        const float axial = safe_div(metal::sin(grooves.orientation_spread), grooves.orientation_spread, 1.0F);
+    MEANING("How far its grooves keep to one direction, 0 for a tool that leaves none, as water, acid and a hand") auto alignment() const -> float {
+        const float axial = grooves.length > 0.0F ? safe_div(metal::sin(grooves.orientation_spread), grooves.orientation_spread, 1.0F) : 0.0F;
         return metal::saturate(axial * axial);
     }
 
@@ -404,26 +404,6 @@ struct Abraded {
 
 // --- [RELIEF]
 
-static inline auto undulating(const Strand_guide lay, const float wavelength, const float stretch, const uint field) -> Dual<2> {
-    const Dual_vector<2, 2> point{{{lay.along / (wavelength * stretch), lay.across / wavelength}}};
-    return perlin_noise(field)(placed(float2(0.0F), 1.0F).moved(point));
-}
-
-[[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const float wavelength, const float stretch, const uint field, const Pattern_period period)
-    -> Dual<2> {
-    const Repeating_lattice tile = repeating(metal::float2x2(float2(wavelength * stretch, 0.0F), float2(0.0F, wavelength)), period.on(at), stretch == 1.0F ? 0.0F : direction);
-    const metal::float2x2 axes = metal::transpose(tile.inverse);
-    const int2 taken = metal::abs(tile.steps[0]) + metal::abs(tile.steps[1]);
-    const int area = metal::abs(tile.steps[0].x * tile.steps[1].y - tile.steps[0].y * tile.steps[1].x);
-    const int2 alone = metal::any(taken == 0) ? taken : int2(0);
-    const Dual_vector<2, 2> point{{{plane_axis(at, axes[0]), plane_axis(at, axes[1])}}};
-    return perlin_noise(field)(placed(float2(0.0F), 1.0F).tiled(area > 0 ? area / int2(tile.rows(), tile.columns()) : alone).moved(point));
-}
-
-[[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const material_waviness wave, const uint field, const Pattern_period period) -> Dual<2> {
-    return wave.amplitude > 0.0F ? undulating(at, direction, wave.wavelength, wave.stretch, field, period) * wave.amplitude : Dual<2>(0.0F);
-}
-
 [[gnu::always_inline]] inline auto material_waviness::operator()(const Surface_location at, const float direction, const uint field) const -> Dual<2> {
     return amplitude > 0.0F ? undulation(lay_axes(direction, 1.0F) * at, wavelength * float3(stretch, 1.0F, 1.0F), field) * (amplitude / noise_reach) : Dual<2>();
 }
@@ -481,8 +461,6 @@ static inline auto loaded(const Dual<2> above, const float reach) -> Dual<2> {
     const float turns = repeat > 0.0F ? metal::floor(metal::dot(at.point, heading) / repeat) : 0.0F;
     return at.shifted(-heading * (turns * repeat));
 }
-
-[[gnu::always_inline]] static inline auto rolled(const Surface_location at, const material_lay lay) -> Surface_location { return lay.rolled(at); }
 
 inline auto material_tool_marks::steps() const -> Pattern_steps {
     const float set = cut.feed * float(metal::max(cut.teeth, 1U));
@@ -816,20 +794,10 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
     const float cover = metal::max(film, thinnest);
     return fold(Steps<material_scratch_grades>(grades), Scratches{}, [&](const uint grade, const Scratches held) -> Scratches {
         const float scale = metal::exp2(-spacing * float(grade));
-        const auto grooves = with<&material_strands::length,
-            &material_strands::width,
-            &material_strands::depth,
-            &material_strands::curvature,
-            &material_strands::curvature_spread,
-            &material_strands::density,
-            &material_strands::seed>(scoring,
-            scoring.length * scale,
-            scoring.width * scale,
-            scoring.depth * scale,
-            scoring.curvature / scale,
-            scoring.curvature_spread / scale,
-            scoring.density * (grade > 0U ? metal::powr(grit.abundance, float(grade)) : 1.0F),
-            pcg(uint3(scoring.seed, path.key, grade)).x);
+        const auto shrunk = with<&material_strands::length, &material_strands::width, &material_strands::depth, &material_strands::curvature, &material_strands::curvature_spread>(
+            scoring, scoring.length * scale, scoring.width * scale, scoring.depth * scale, scoring.curvature / scale, scoring.curvature_spread / scale);
+        const float crowding = grade > 0U ? metal::powr(grit.abundance, float(grade)) : 1.0F;
+        const auto grooves = with<&material_strands::density, &material_strands::seed>(shrunk, scoring.density * crowding, pcg(uint3(scoring.seed, path.key, grade)).x);
         const Strand_sample marks = grooves.sampled(path.guide);
         const Dual<2> erased = scoring.effaced * (1.0F - held.untouched);
         const Dual<2> retained = 1.0F - erased;
@@ -886,16 +854,19 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
 
 [[gnu::always_inline]] inline auto material_tool_marks::over(const Tool_contact met, const Tool_path path, const Surface_location at, const float film) const -> Worked_face {
     constexpr float finest = 1.0e-7F;
+    constexpr float atom = 1.0e-10F;
     const bool cutting = cut.feed > 0.0F;
     const bool grinding = grit.active();
     const Reach reach = reached(met, path, 1.0F, at);
     const material_strands scoring = grit.scored();
     const float groove = grinding ? metal::abs(scoring.depth) * reach.sinking.value : 0.0F;
-    const Dual<2> load = loaded(reach.plane.above, metal::max(groove, finest)) * path.weight;
+    const Dual<2> touched = loaded(reach.plane.above, metal::max(groove, finest));
+    const Dual<2> load = touched * path.weight;
     const Scratches grooves = grinding ? scratched(path, film, load, reach.sinking) : Scratches{};
     const float grooved = 1.0F - grooves.untouched.value;
-    const float swept = cutting || !grinding ? 1.0F : metal::saturate(removal / metal::max(groove, finest));
-    const float bared = depth() > 0.0F ? positive_share(reach.plane.above - film).value * swept : 0.0F;
+    const float weight = path.weight.value;
+    const float swept = cutting || (removal <= 0.0F && !grinding) ? weight : metal::saturate(removal * weight / metal::max(groove, finest));
+    const float bared = positive_share(reach.plane.above - metal::max(film, atom)).value * swept;
     const float crossing = scoring.effaced * metal::min(safe_div(groove, met.relief.depth), 1.0F);
     const Dual<2> crest = met.relief.crest - reach.planed;
     const Dual<2> standing = reach.face() - crest;
@@ -903,7 +874,7 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
     return {
         .relief = left(met, path, reach, crest + kept + path.gathered(grooves.relief, at) + reach.burr, groove, scoring.width),
         .pressed = load * share,
-        .area = load.value * share * metal::max(swept, grooved),
+        .area = touched.value * share * metal::max(swept, weight * grooved),
         .grooved = grooved,
         .intact = 1.0F - share * (1.0F - (1.0F - bared) * grooves.intact)
     };

@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -30,8 +31,8 @@ using graphics::scheduling::failure;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::scheduling::valid;
+using graphics::simulation::created;
 using graphics::simulation::Fluid;
-using graphics::simulation::Kept_fields;
 using graphics::simulation::Moment;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -87,14 +88,6 @@ namespace graphics::simulation {
 
 // --- [SCENE]
 
-auto Fluid::Scene::whole() const -> simulation_fluid_scene {
-    auto scene = stated;
-    scene.sources = {.first = sources.data(), .count = static_cast<std::uint32_t>(sources.size())};
-    scene.bodies = {.first = bodies.data(), .count = static_cast<std::uint32_t>(bodies.size())};
-    scene.follows = follows->stated();
-    return scene;
-}
-
 auto Fluid::scene(const simulation_fluid_scene& given, double frame) const -> std::expected<Scene, Failure> {
     const auto content = [this](const simulation_shape& shape) {
         const std::array sides{2.0F * shape.extent.x, 2.0F * shape.extent.y, 2.0F * shape.extent.z};
@@ -102,27 +95,30 @@ auto Fluid::scene(const simulation_fluid_scene& given, double frame) const -> st
         const auto side = [&](std::size_t axis) { return cells_[axis] > 1U ? std::fmax(sides[axis], spacing[axis]) : spacing[axis]; };
         return std::numbers::pi_v<float> / 6.0F * side(0U) * side(1U) * side(2U);
     };
-    return Kept_fields::of(given.follows).and_then([&](const std::shared_ptr<const Kept_fields>& follows) {
-        Scene made{
-            .stated = given,
-            .sources = borrowed(given.sources.first, given.sources.count) | std::ranges::to<std::vector>(),
-            .bodies = borrowed(given.bodies.first, given.bodies.count) | std::ranges::to<std::vector>(),
-            .follows = follows,
-            .drives = drives(given, static_cast<float>(frame), content),
-            .needs = {.named = named(follows->textures(), "follows"), .passing = given.passing != 0U}
-        };
-        const auto begun = std::ranges::fold_left(made.sources, frame, [&](double held, const simulation_fluid_source& source) {
-            const auto start = static_cast<double>(source.active.x) + frame;
-            return std::isfinite(start) ? std::fmax(held, start) : held;
+    const auto divided = scheduling::every(scheduling::within_limits(resolution_),
+        scheduling::within("cell", resolution_.cell, scheduling::least_normal, scheduling::greatest_finite),
+        scheduling::within("solver", resolution_.solver, +simulation_solver_automatic, +simulation_solver_transform));
+    const auto lists = std::make_shared<Held_lists>();
+    return divided.transform_error([](const scheduling_refusal& refusal) static { return scheduling::refused(refusal).error(); })
+        .and_then([&] { return lists->followed(given.follows); })
+        .and_then([&](const simulation_fields& follows) {
+            Scene made{
+                .stated = given, .lists = lists, .drives = drives(given, static_cast<float>(frame), content), .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}
+            };
+            made.stated.sources = lists->list(given.sources);
+            made.stated.bodies = lists->list(given.bodies);
+            made.stated.follows = follows;
+            const auto begun = std::ranges::fold_left(borrowed(given.sources.first, given.sources.count), frame, [&](double held, const simulation_fluid_source& source) {
+                const auto start = static_cast<double>(source.active.x) + frame;
+                return std::isfinite(start) ? std::fmax(held, start) : held;
+            });
+            auto step = stated(made.stated, 0.0, begun);
+            const auto cycled = accepted(operation_of<simulation_fluid_plan>(step));
+            step.even = 1U;
+            const auto direct = accepted(operation_of<simulation_fluid_plan>(step));
+            made.direct = direct.has_value();
+            return (resolution_.solver == simulation_solver_transform ? direct : cycled).transform([&](std::optional<std::int64_t>) { return std::move(made); });
         });
-        const auto whole = made.whole();
-        auto step = stated(whole, 0.0, begun);
-        const auto accepted = Plan::accepted(step, {});
-        step.even = 1U;
-        const auto direct = Plan::accepted(step, {});
-        made.direct = direct.has_value();
-        return (resolution_.solver == simulation_solver_transform ? direct : accepted).transform([&] { return std::move(made); });
-    });
 }
 
 // --- [STATES]
@@ -141,48 +137,30 @@ auto Fluid::stated(const simulation_fluid_scene& scene, double time, double inte
     };
 }
 
-auto Fluid::divided(const Scene& scene, const State& before, const Moment& moment, simulation_fluid_step frame) const -> simulation_fluid_step {
+auto Fluid::divided(const Scene& scene, const State& before, const Moment& moment) const -> simulation_fluid_step {
     const auto speed = std::fmax(before.measured(simulation_measure_crossed), driven(scene.drives, moment, &Drive::speed) / narrowest(domain_, cells_));
     const auto uneven = std::fmax(before.measured(simulation_measure_uneven), driven(scene.drives, moment, &Drive::uneven));
     const auto crossed = speed * static_cast<float>(moment.interval);
     const auto counted = [](float wanted, std::uint32_t most) static { return static_cast<std::uint32_t>(std::fmin(std::fmax(std::ceil(wanted), 1.0F), static_cast<float>(most))); };
+    auto frame = stated(scene.stated, moment.start(), moment.interval);
     frame.steps = counted(crossed / resolution_.courant, resolution_.steps);
     frame.parts = counted(crossed * static_cast<float>(resolution_.refinement) / static_cast<float>(frame.steps), simulation_most_parts);
     frame.even = resolution_.solver == simulation_solver_transform || (resolution_.solver == simulation_solver_automatic && uneven <= even_share && scene.direct) ? 1U : 0U;
     return frame;
 }
 
-auto Fluid::solved(Step& step, const State& before, const simulation_fluid_step& frame) const -> std::expected<State, Failure> {
-    constexpr auto wanted = std::uint64_t{1} << simulation_fluid_role_measures;
+auto Fluid::solved(Step& step, const Scene& scene, const State& before, const simulation_fluid_step& frame) const -> std::expected<State, Failure> {
     std::array<field_picture_slot, simulation_fluid_picture_limit> slots{};
     const auto read = simulation_fluid_pictures_read(&frame, slots.data(), slots.size());
     auto resources = bound_after(simulation_fluid_role_pictures, std::span{slots}.first(read));
-    Fresh fresh{step.pool};
-    const auto measures = fresh.room<float>(simulation_measure_count, MTLResourceStorageModeShared);
-    resources[simulation_fluid_role_measures].resource = measures;
-    return fresh.lease().and_then([&](const std::shared_ptr<const Lease>& own) {
-        std::ranges::fill(borrowed(static_cast<float*>(measures.contents), simulation_measure_count), 0.0F);
-        State next{.frames = before.frames, .measures = measures};
-        return step.run(Plan::operation(frame, resources, wanted, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
-            next.leases = {own, lease};
-            std::ranges::for_each(std::views::enumerate(next.fields), [&](const auto& entry) {
-                const auto& [index, placed] = entry;
-                placed.role = simulation_fluid_field_place(&frame, static_cast<simulation_quantity>(index), &placed.volume);
-            });
-            return std::move(next);
-        });
+    return step.run(operation_of<simulation_fluid_plan>(frame, resources, roles(simulation_fluid_role_measures)), before.made.frames).transform([&](Results made) {
+        return State{.made = std::move(made), .scene = scene.stated, .lists = scene.lists, .step = frame};
     });
 }
 
-auto Fluid::blank(Step& step, const Scene& scene) const -> std::expected<State, Failure> {
-    const auto whole = scene.whole();
-    return solved(step, {}, stated(whole, step.moment.end(), 0.0));
-}
+auto Fluid::blank(Step& step, const Scene& scene) const -> std::expected<State, Failure> { return solved(step, scene, {}, stated(scene.stated, step.moment.end(), 0.0)); }
 
-auto Fluid::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> {
-    const auto whole = scene.whole();
-    return solved(step, before, divided(scene, before, step.moment, stated(whole, step.moment.start(), step.moment.interval)));
-}
+auto Fluid::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> { return solved(step, scene, before, divided(scene, before, step.moment)); }
 
 auto Fluid::checked(const State& state) const -> std::expected<void, Failure> {
     return std::isfinite(state.measured(simulation_measure_crossed)) ? std::expected<void, Failure>{} : failure(Cause::diverged, "the flow grew without bound");
@@ -190,34 +168,22 @@ auto Fluid::checked(const State& state) const -> std::expected<void, Failure> {
 
 // --- [FIELDS]
 
-auto Fluid::field(const State& state, simulation_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, Failure> {
-    const auto read = [&] {
-        const auto& [role, volume] = state.fields[quantity];
-        return required(state.texture(role), "the scene of this fluid does not keep that quantity", Cause::missing).transform([&](id<MTLTexture> held) {
-            auto placed = volume;
-            placed.picture.texture = (__bridge void*)held;
-            placed.picture.slot = slot;
-            placed.time = static_cast<float>(time);
-            return placed;
-        });
-    };
-    return valid({{.holds = quantity < +simulation_quantity_count, .reason = "a quantity is one simulation_quantity lists"}}).and_then(read);
-}
-
-auto Fluid::motion(const State& state) const -> std::expected<motion_field, Failure> {
-    return required(state.texture(simulation_fluid_role_picture), "a flow one cell deep that tracks simulation_quantity_motion has a picture of it", Cause::missing).transform([&](id<MTLTexture>) {
-        const auto [across, up, _] = spacing_of(domain_, cells_);
-        return motion_field{.across = {1.0F / across, 0.0F}, .down = {0.0F, -1.0F / up}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
+auto Fluid::field(const State& state, simulation_quantity quantity, double time) const -> std::expected<field_picture, Failure> {
+    return valid({{.holds = quantity < +simulation_quantity_count, .reason = "is one simulation_quantity lists", .control = "quantity"}}).and_then([&] {
+        auto step = state.step;
+        step.scene = &state.scene;
+        field_picture volume{};
+        const auto role = simulation_fluid_field_place(&step, quantity, &volume);
+        volume.time = static_cast<float>(time);
+        return pictured(state.made.at(role), volume);
     });
 }
 
-// --- [OPENING]
-
-auto Fluid::open(const simulation_domain& domain, const simulation_resolution& resolution) -> std::expected<Fluid, Failure> {
-    const auto stated = scheduling::every(scheduling::within_limits(resolution),
-        scheduling::within("cell", resolution.cell, scheduling::least_normal, scheduling::greatest_finite),
-        scheduling::within("solver", resolution.solver, +simulation_solver_automatic, +simulation_solver_transform));
-    return stated.transform_error([](const scheduling_refusal& refusal) static { return scheduling::refused(refusal).error(); }).transform([&] { return Fluid{domain, resolution}; });
+auto Fluid::motion(const State& state) const -> std::expected<motion_field, Failure> {
+    return required(state.made.at(simulation_fluid_role_picture), "a flow one cell deep that tracks simulation_quantity_motion has a picture of it", Cause::missing).transform([&](id<MTLTexture>) {
+        const auto [across, up, _] = spacing_of(domain_, cells_);
+        return motion_field{.across = {1.0F / across, 0.0F}, .down = {0.0F, -1.0F / up}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
+    });
 }
 
 }
@@ -227,7 +193,7 @@ auto Fluid::open(const simulation_domain& domain, const simulation_resolution& r
 auto simulation_fluid_create(
     simulation_world* world, const simulation_domain* domain, const simulation_resolution* resolution, const simulation_fluid_scene* scene, simulation_fluid** fluid, void** error) noexcept
     -> scheduling_status {
-    return reported(error, [&] { return Fluid::open(*domain, *resolution).and_then([&](Fluid solver) { return created(*world, std::move(solver), *scene, fluid); }); });
+    return reported(error, [&] { return created(*world, *scene, fluid, *domain, *resolution); });
 }
 
 auto simulation_fluid_edit(simulation_fluid* fluid, const simulation_fluid_scene* scene, void** error) noexcept -> scheduling_status {
@@ -244,7 +210,7 @@ auto simulation_fluid_motion_read(const simulation_fluid* fluid, const simulatio
         return fluid->held.state(*frame).and_then([&](const Fluid::State& state) {
             return fluid->held.track->solver().motion(state).transform([&](const motion_field& held) {
                 *motion = held;
-                *picture = state.texture(simulation_fluid_role_picture);
+                *picture = state.made.at(simulation_fluid_role_picture);
             });
         });
     });

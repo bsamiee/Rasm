@@ -10,25 +10,42 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.FileIO;
 using Rhino.Geometry.Intersect;
 using Rhino.Render;
+using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record RenderView {
-    public sealed record Active : RenderView;
-    public sealed record Specific(string Viewport) : RenderView;
-    public sealed record Named(string View) : RenderView;
-    public sealed record Snapshot(string State) : RenderView;
+[Description("The view a render draws, as the render settings of a model name it")]
+public sealed record RenderView(RenderSettings.RenderingSources Source, string Name = "") {
+    public static RenderView Active { get; } = new(RenderSettings.RenderingSources.ActiveViewport);
+
+    public static RenderView Viewport(string title) => new(RenderSettings.RenderingSources.SpecificViewport, title);
+
+    public static RenderView Named(string name) => new(RenderSettings.RenderingSources.NamedView, name);
+
+    public static RenderView Snapshot(string name) => new(RenderSettings.RenderingSources.SnapShot, name);
+
+    public static RenderView Of(RenderSettings settings)
+        => new(settings.RenderSource, settings.RenderSource switch {
+            RenderSettings.RenderingSources.ActiveViewport => "",
+            RenderSettings.RenderingSources.SpecificViewport => settings.SpecificViewport,
+            RenderSettings.RenderingSources.NamedView => settings.NamedView,
+            RenderSettings.RenderingSources.SnapShot => settings.Snapshot,
+        });
 
     public Step<RenderSettings> Chosen
-        => Step.Write<RenderSettings>(settings => IO.lift(() => this switch {
-            Active => ignore(settings.RenderSource = RenderSettings.RenderingSources.ActiveViewport),
-            Specific { Viewport: var name } => ignore((settings.RenderSource, settings.SpecificViewport) = (RenderSettings.RenderingSources.SpecificViewport, name)),
-            Named { View: var name } => ignore((settings.RenderSource, settings.NamedView) = (RenderSettings.RenderingSources.NamedView, name)),
-            Snapshot { State: var name } => ignore((settings.RenderSource, settings.Snapshot) = (RenderSettings.RenderingSources.SnapShot, name)),
+        => Step.Write<RenderSettings>(settings => IO.lift(() => {
+            settings.RenderSource = Source;
+            return Source switch {
+                RenderSettings.RenderingSources.ActiveViewport => unit,
+                RenderSettings.RenderingSources.SpecificViewport => ignore(settings.SpecificViewport = Name),
+                RenderSettings.RenderingSources.NamedView => ignore(settings.NamedView = Name),
+                RenderSettings.RenderingSources.SnapShot => ignore(settings.Snapshot = Name),
+            };
         }));
 
     [Description("The camera Rhino's Render command draws with now")]
@@ -39,38 +56,26 @@ public closed record RenderView {
             select camera).Bracket().OnMainThread;
 
     public IO<CameraView> Camera(RhinoDoc doc)
-        => this switch {
-            Active or Specific => CameraView.Read(doc, Target),
-            Named { View: var name } => CameraView.Read(doc, new NamedViewState(name)),
-            Snapshot => RenderSettingsSource.Within(doc, [Chosen], Rendering(doc)),
+        => Source switch {
+            RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SpecificViewport => CameraView.Read(doc, Target),
+            RenderSettings.RenderingSources.NamedView => CameraView.Read(doc, new NamedViewState(Name)),
+            RenderSettings.RenderingSources.SnapShot => RenderSettingsSource.Within(doc, [Chosen], Rendering(doc)),
         };
 
-    public ViewportTarget Target
-        => this switch {
-            Specific { Viewport: var name } => name,
-            Active or Named or Snapshot => ViewportTarget.Active,
-        };
+    [Description("The viewport the view is drawn in. A named view and a snapshot borrow the active one")]
+    public ViewportTarget Target => Source is RenderSettings.RenderingSources.SpecificViewport ? Name : ViewportTarget.Active;
 
     public IO<Size> ViewportSize(RhinoDoc doc)
-        => this switch {
-            Active or Specific => Viewports.With(doc, Target, static port => IO.pure(port.Viewport.Size)).OnMainThread,
-            Named or Snapshot => Camera(doc).Map(static camera => camera.Pixels),
-        };
-
-    public static Fin<RenderView> Of(RenderSettings settings)
-        => settings.RenderSource switch {
-            RenderSettings.RenderingSources.ActiveViewport => new Active(),
-            RenderSettings.RenderingSources.SpecificViewport => new Specific(settings.SpecificViewport),
-            RenderSettings.RenderingSources.NamedView => new Named(settings.NamedView),
-            RenderSettings.RenderingSources.SnapShot => new Snapshot(settings.Snapshot),
-        };
+        => Source is RenderSettings.RenderingSources.NamedView or RenderSettings.RenderingSources.SnapShot
+            ? Camera(doc).Map(static camera => camera.Pixels)
+            : Viewports.With(doc, Target, static port => IO.pure(port.Viewport.Size)).OnMainThread;
 
     public IO<bool> Exists(RhinoDoc doc)
-        => IO.lift(() => this switch {
-            Active => doc.Views.ActiveView is not null,
-            Specific { Viewport: var name } => doc.Views.Find(name, compareCase: false) is not null,
-            Named { View: var name } => doc.NamedViews.FindByName(name) >= 0,
-            Snapshot { State: var name } => doc.Snapshots.Names.Contains(name, StringComparer.OrdinalIgnoreCase),
+        => IO.lift(() => Source switch {
+            RenderSettings.RenderingSources.ActiveViewport => doc.Views.ActiveView is not null,
+            RenderSettings.RenderingSources.SpecificViewport => doc.Views.Find(Name, compareCase: false) is not null,
+            RenderSettings.RenderingSources.NamedView => doc.NamedViews.FindByName(Name) >= 0,
+            RenderSettings.RenderingSources.SnapShot => doc.Snapshots.Names.Contains(Name, StringComparer.OrdinalIgnoreCase),
         }).OnMainThread;
 }
 
@@ -92,39 +97,43 @@ public sealed record PrintResolution(double PerInch, UnitSystem Unit) {
     }
 }
 
-public closed record RenderSize {
-    public sealed record Viewport : RenderSize;
-    public sealed record Fixed(Size Pixels) : RenderSize {
-        public Option<PrintResolution> Print { get; init; }
-    }
+[Description("Pixels of a picture, those of its view where none are stated, and how densely it prints")]
+public sealed record RenderSize(Option<Size> Pixels = default) {
+    public Option<PrintResolution> Print { get; init; }
+
+    [Description("The size Rhino's Render command draws at now")]
+    public static ReadModel<Size> Rendering { get; } = new(
+        DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.UndoRedone.Marks(),
+        static doc => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true)));
 
     public static RenderSize Of(RenderSettings settings)
-        => settings.UseViewportSize
-            ? new Viewport()
-            : new Fixed(settings.ImageSize) { Print = Some(PrintResolution.Of(settings)) };
+        => settings.UseViewportSize ? new() : new(settings.ImageSize) { Print = Some(PrintResolution.Of(settings)) };
 
     public Step<RenderSettings> Chosen
-        => Step.Write<RenderSettings>(settings => IO.lift(() => this switch {
-            Viewport => ignore(settings.UseViewportSize = true),
-            Fixed { Pixels: var pixels, Print: var print } => ignore((settings.UseViewportSize, settings.ImageSize, settings.ImageDpi, settings.ImageUnitSystem) = (
-                false, pixels, print.Map(static held => held.PerInch).IfNone(settings.ImageDpi), print.Map(static held => held.Unit).IfNone(settings.ImageUnitSystem))),
+        => Step.Write<RenderSettings>(settings => IO.lift(() => {
+            settings.UseViewportSize = Pixels.IsNone;
+            _ = Pixels.Iter(pixels => settings.ImageSize = pixels);
+            _ = Print.Iter(print => (settings.ImageDpi, settings.ImageUnitSystem) = (print.PerInch, print.Unit));
         }));
 
-    public static Seq<RenderSize> Offered(IEnumerable<Size> presets) => [new Viewport(), .. toSeq(presets).Map<RenderSize>(static size => new Fixed(size))];
+    public static Seq<RenderSize> Offered(IEnumerable<Size> presets) => [new(), .. toSeq(presets).Map(static size => new RenderSize(size))];
 
     public static IO<Seq<RenderSize>> Offered(RenderSettingsSource source) => source switch {
-        RenderSettingsSource.Live { Document: var doc } => IO.lift(() => Offered(doc.CustomRenderSizes)).OnMainThread,
-        RenderSettingsSource.Section { Host: var host } => SectionModels.Read(host, Provider.RhinoSettings, static data => IO.lift(() => Offered(data.GetCustomRenderSizes()))),
-        RenderSettingsSource.Archive or RenderSettingsSource.Detached => RenderSettingsSource.Read(source, static settings => IO.lift(() => Offered([settings.ImageSize]))),
+        RhinoDoc doc => IO.lift(() => Offered(doc.CustomRenderSizes)).OnMainThread,
+        ICollapsibleSection section => SectionModels.Read(section, Provider.RhinoSettings, static data => IO.lift(() => Offered(data.GetCustomRenderSizes()))),
+        File3dm or RenderSettings => RenderSettingsSource.Read(source, static settings => IO.lift(() => Offered([settings.ImageSize]))),
     };
 }
 
+[Description("A part of a view: one of Rhino's safe frames, a share of the picture or pixels of the viewport")]
 public closed record RenderRegion {
-    public sealed record Full : RenderRegion;
-    public sealed record Action : RenderRegion;
-    public sealed record Title : RenderRegion;
+    public sealed record SafeFrameArea(bool IsTitle) : RenderRegion;
     public sealed record Share(UnitRect Area) : RenderRegion;
     public sealed record Pixels(Rectangle Area) : RenderRegion;
+
+    public static RenderRegion ActionFrame { get; } = new SafeFrameArea(IsTitle: false);
+
+    public static RenderRegion TitleFrame { get; } = new SafeFrameArea(IsTitle: true);
 
     public static Option<Share> Around(CameraView camera, Seq<BoundingBox> bounds, int padPixels, int minimumPixels)
         => camera.Pixels is { Width: > 0, Height: > 0 } size && padPixels >= 0 && minimumPixels >= 0
@@ -184,9 +193,8 @@ public closed record RenderRegion {
 
     public Fin<Rectangle> Of(Size extent, SafeFrame frame)
         => (this switch {
-            Full => new Rectangle(System.Drawing.Point.Empty, extent),
-            Action => Guide(extent, frame.Enabled && frame.ActionFrameOn, frame.ActionFrameXScale, frame.ActionFrameYScale, frame.ActionFrameLinked),
-            Title => Guide(extent, frame.Enabled && frame.TitleFrameOn, frame.TitleFrameXScale, frame.TitleFrameYScale, frame.TitleFrameLinked),
+            SafeFrameArea { IsTitle: false } => Guide(extent, frame.Enabled && frame.ActionFrameOn, frame.ActionFrameXScale, frame.ActionFrameYScale, frame.ActionFrameLinked),
+            SafeFrameArea => Guide(extent, frame.Enabled && frame.TitleFrameOn, frame.TitleFrameXScale, frame.TitleFrameYScale, frame.TitleFrameLinked),
             Share { Area: var area } => Rectangle.FromLTRB(
                 Edge(extent.Width, (float)area.Low.X), Edge(extent.Height, (float)area.Low.Y), Edge(extent.Width, (float)area.High.X), Edge(extent.Height, (float)area.High.Y)),
             Pixels { Area: var area } => area,
@@ -199,12 +207,4 @@ public closed record RenderRegion {
                Edge(extent.Width, (1d + across) / 2d), Edge(extent.Height, (1d + vertical) / 2d));
 
     private static int Edge(int side, double fraction) => fraction is 1d ? side : int.CreateSaturating((float)fraction * side);
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class RenderFraming {
-    public static ReadModel<Size> Extent { get; } = new(
-        DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.UndoRedone.Marks(),
-        static doc => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true)));
 }

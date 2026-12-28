@@ -19,7 +19,7 @@ typedef struct SUBJECT(color) metal_pigment {
     float index PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Refractive index of its grains, which decides how much a binder hides them, 0 where unknown") USUAL(1.4F, 3.0F);
     float grain PARAMETER(parameter_unit_micrometer, 0.0F, 200.0F, "Diameter of the grains that were measured, 0 where unknown") USUAL(0.1F, 50.0F);
     float packing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume share of all grains in the film whose scattering was measured, 0 where unknown") USUAL(0.05F, 0.6F);
-    float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Reflectance measured on that opaque film in each band, shortest first, 0 throughout for a color alone")[metal_spectral_bands];
+    float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Reflectance measured on that opaque film every 0.03 um from 0.43 um, 0 throughout for a color alone")[metal_spectral_bands];
 } metal_pigment;
 
 typedef struct SUBJECT(color) metal_colorant {
@@ -31,8 +31,7 @@ typedef struct SUBJECT(color) metal_colorant {
 ROWS(metal_colorant);
 
 typedef struct SUBJECT(color) metal_dissolved_colorant {
-    float oxidized PARAMETER(
-        parameter_unit_per_meter, 0.0F, 1.0e+7F, "Light absorbed per meter of melt in each band, shortest first, at a share of 1 with its ion fully oxidized")[metal_spectral_bands];
+    float oxidized PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "Light absorbed per meter of melt every 0.03 um from 0.43 um, at a share of 1 with its ion fully oxidized")[metal_spectral_bands];
     float reduced PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "The same with its ion fully reduced")[metal_spectral_bands];
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the substance in a weight of melt") USUAL(0.0F, 0.1F);
 } metal_dissolved_colorant;
@@ -43,33 +42,6 @@ static_assert(sizeof(metal_pigment) == 60U && sizeof(metal_colorant) == 68U && a
 static_assert(sizeof(metal_dissolved_colorant) == 68U && alignof(metal_dissolved_colorant) == 4U);
 
 #ifdef __METAL_VERSION__
-
-struct Pigment {
-    Band_spectrum absorption;
-    Band_spectrum scattering;
-
-    static auto from(const Band_spectrum seen, const float scattering = 1.0F) -> Pigment;
-
-    static auto from(const float3 color, const float scattering = 1.0F) -> Pigment { return from(Band_spectrum::reflecting(color), scattering); }
-
-    static auto from(const metal_colorant colorant, const float binder, const float solids) -> Pigment;
-
-    static auto dissolved(const metal_dissolved_colorant colorant, const float reduction) -> Pigment;
-
-    auto over(const Band_spectrum ground) const -> Band_spectrum;
-
-    auto opaque() const -> Band_spectrum;
-
-    auto direct() const -> Band_spectrum;
-
-    auto hiding() const -> float;
-
-    friend auto operator+(const Pigment a, const Pigment b) -> Pigment { return {a.absorption + b.absorption, a.scattering + b.scattering}; }
-
-    friend auto operator*(const Pigment a, const float amount) -> Pigment { return {a.absorption * amount, a.scattering * amount}; }
-
-    friend auto mix(const Pigment a, const Pigment b, const float share) -> Pigment { return a * (1.0F - share) + b * share; }
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -155,49 +127,62 @@ static inline auto grain_scattering(const float index, const float surrounding, 
 
 // --- [PIGMENTS]
 
-inline auto Pigment::from(const Band_spectrum seen, const float scattering) -> Pigment {
-    return {seen.mapped([&](const float4 band) { return kubelka_munk_ratio(band) * scattering; }), scattering};
-}
+struct Pigment {
+    Band_spectrum absorption;
+    Band_spectrum scattering;
 
-inline auto Pigment::from(const metal_colorant colorant, const float binder, const float solids) -> Pigment {
-    constexpr float reference = 1.5F;
-    const thread metal_pigment& body = colorant.pigment;
-    const Band_spectrum measured = Band_spectrum::loaded(&body.reflectance[0]);
-    const Band_spectrum seen = measured.total() > 0.0F ? measured : Band_spectrum::reflecting(float3(body.color));
-    const Band_spectrum ratio = seen.mapped([&](const float4 band) { return kubelka_munk_ratio(saunderson_internal(band, reference)); });
-    const float coarser = metal::exp2(colorant.grind);
-    const bool resolved = body.index * body.grain > 0.0F;
-    const auto turned = [&](const float surrounding, const float grain) {
-        const float standard = grain_scattering(body.index, reference, body.grain, float4(photopic_wavelength)).x;
-        return Band_spectrum::sampled([&](const Wavelengths at) { return grain_scattering(body.index, surrounding, grain, at.length) / standard; });
-    };
-    const Band_spectrum absorption = ratio * (resolved ? turned(reference, body.grain) : Band_spectrum(1.0F)) * body.scattering;
-    const Band_spectrum scattering = (resolved ? turned(binder, body.grain * coarser) : Band_spectrum(1.0F / coarser)) * body.scattering;
-    const float packed = body.packing > 0.0F ? metal::max(1.0F - solids, 0.0F) / (1.0F - body.packing) : 1.0F;
-    const auto shadowed = [&](const float4 absorbed) {
-        constexpr float meters = 1.0e-6F;
-        return absorbed / (1.0F + metal::min(absorbed * (body.grain * meters / 3.0F), 1.0F) * (coarser - 1.0F));
-    };
-    return {absorption.mapped(shadowed) * colorant.share, scattering * (packed * colorant.share)};
-}
+    static auto from(const Band_spectrum seen, const float scattering = 1.0F) -> Pigment {
+        return {seen.mapped([&](const float4 band) { return kubelka_munk_ratio(band) * scattering; }), scattering};
+    }
 
-inline auto Pigment::dissolved(const metal_dissolved_colorant colorant, const float reduction) -> Pigment {
-    return {mix(Band_spectrum::loaded(&colorant.oxidized[0]), Band_spectrum::loaded(&colorant.reduced[0]), reduction) * colorant.share, 0.0F};
-}
+    static auto from(const float3 color, const float scattering = 1.0F) -> Pigment { return from(Band_spectrum::reflecting(color), scattering); }
 
-inline auto Pigment::over(const Band_spectrum ground) const -> Band_spectrum {
-    return {kubelka_munk_reflectance(absorption.shorter, scattering.shorter, ground.shorter), kubelka_munk_reflectance(absorption.longer, scattering.longer, ground.longer)};
-}
+    static auto from(const metal_colorant colorant, const float binder, const float solids) -> Pigment {
+        constexpr float reference = 1.5F;
+        const thread metal_pigment& body = colorant.pigment;
+        const Band_spectrum measured = Band_spectrum::loaded(&body.reflectance[0]);
+        const Band_spectrum seen = measured.total() > 0.0F ? measured : Band_spectrum::reflecting(float3(body.color));
+        const Band_spectrum ratio = seen.mapped([&](const float4 band) { return kubelka_munk_ratio(saunderson_internal(band, reference)); });
+        const float coarser = metal::exp2(colorant.grind);
+        const bool resolved = body.index * body.grain > 0.0F;
+        const auto turned = [&](const float surrounding, const float grain) {
+            const float standard = grain_scattering(body.index, reference, body.grain, float4(photopic_wavelength)).x;
+            return Band_spectrum::sampled([&](const Wavelengths at) { return grain_scattering(body.index, surrounding, grain, at.length) / standard; });
+        };
+        const Band_spectrum absorption = ratio * (resolved ? turned(reference, body.grain) : Band_spectrum(1.0F)) * body.scattering;
+        const Band_spectrum scattering = (resolved ? turned(binder, body.grain * coarser) : Band_spectrum(1.0F / coarser)) * body.scattering;
+        const float packed = body.packing > 0.0F ? metal::max(1.0F - solids, 0.0F) / (1.0F - body.packing) : 1.0F;
+        const auto shadowed = [&](const float4 absorbed) {
+            constexpr float meters = 1.0e-6F;
+            return absorbed / (1.0F + metal::min(absorbed * (body.grain * meters / 3.0F), 1.0F) * (coarser - 1.0F));
+        };
+        return {absorption.mapped(shadowed) * colorant.share, scattering * (packed * colorant.share)};
+    }
 
-inline auto Pigment::opaque() const -> Band_spectrum {
-    return absorption.mapped(scattering, [](const float4 absorbed, const float4 scattered) { return kubelka_munk_reflectance(absorbed, scattered); });
-}
+    static auto dissolved(const metal_dissolved_colorant colorant, const float reduction) -> Pigment {
+        return {mix(Band_spectrum::loaded(&colorant.oxidized[0]), Band_spectrum::loaded(&colorant.reduced[0]), reduction) * colorant.share, 0.0F};
+    }
 
-inline auto Pigment::direct() const -> Band_spectrum {
-    return (absorption + scattering).mapped([](const float4 depth) { return metal::exp(-2.0F * depth); });
-}
+    auto over(const Band_spectrum ground) const -> Band_spectrum {
+        return {kubelka_munk_reflectance(absorption.shorter, scattering.shorter, ground.shorter), kubelka_munk_reflectance(absorption.longer, scattering.longer, ground.longer)};
+    }
 
-inline auto Pigment::hiding() const -> float { return safe_div(luminance(over(0.0F).color()), luminance(over(1.0F).color()), 1.0F); }
+    auto opaque() const -> Band_spectrum {
+        return absorption.mapped(scattering, [](const float4 absorbed, const float4 scattered) { return kubelka_munk_reflectance(absorbed, scattered); });
+    }
+
+    auto direct() const -> Band_spectrum {
+        return (absorption + scattering).mapped([](const float4 depth) { return metal::exp(-2.0F * depth); });
+    }
+
+    auto hiding() const -> float { return safe_div(luminance(over(0.0F).color()), luminance(over(1.0F).color()), 1.0F); }
+
+    friend auto operator+(const Pigment a, const Pigment b) -> Pigment { return {a.absorption + b.absorption, a.scattering + b.scattering}; }
+
+    friend auto operator*(const Pigment a, const float amount) -> Pigment { return {a.absorption * amount, a.scattering * amount}; }
+
+    friend auto mix(const Pigment a, const Pigment b, const float share) -> Pigment { return a * (1.0F - share) + b * share; }
+};
 
 // --- [MOISTURE]
 

@@ -142,7 +142,7 @@ public sealed record Driver(Key Key, string Name) {
     public Scale Scale { get; init; } = Scale.Free;
     public Option<string> Section { get; init; }
     public Option<string> Help { get; init; }
-    public Option<IDistribution> Distribution { get; init; }
+    public Option<EmpiricalDistribution> Distribution { get; init; }
 
     public (double Low, double High) Reach
         => Distribution.Filter(static held => held.Least < held.Most).Map(static held => (held.Least, held.Most)).IfNone(() => Scale.Over([]).Ends);

@@ -9,8 +9,23 @@
 #include "domain.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/pictures.h"
+#include "graphics/shading/parameter.h"
 
 namespace graphics::simulation {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Quantity {
+    std::uint32_t role;
+    parameter_unit unit{parameter_unit_one};
+    float scale{1.0F};
+    float offset{};
+    std::uint32_t first{};
+    std::uint32_t lanes{1U};
+    std::uint32_t weight{};
+    std::uint32_t staggered{};
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,6 +46,8 @@ auto narrowest(const simulation_domain& domain, const std::array<std::uint32_t, 
 auto bounded(const simulation_domain& domain) -> std::expected<void, scheduling_refusal>;
 
 auto bounded(const simulation_domain& domain, std::span<const std::uint32_t, 3> cells) -> std::expected<void, scheduling_refusal>;
+
+auto field_of(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, const Quantity& quantity, double time) -> field_picture;
 
 // --- [PASSES]
 

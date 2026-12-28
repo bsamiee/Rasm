@@ -185,19 +185,11 @@ public sealed class FramePresenter {
         ColorEncoding color = content.Encoding.IfNone(ColorEncoding.LinearSrgb);
         bool hardware = format is MTLPixelFormat.BGRA8Unorm_sRGB or MTLPixelFormat.RGBA8Unorm_sRGB or MTLPixelFormat.RG8Unorm_sRGB
             or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.BGR10_XR_sRGB or MTLPixelFormat.BGRA10_XR_sRGB;
-        bool linear = color.Transfer is Transfer.Linear || hardware;
-        Option<shading_color_primaries> stated = (color.Gamut, color.Transfer) switch {
-            (_, var transfer) when transfer is not Transfer.Linear && transfer != Transfer.Gamma.Srgb => None,
-            (var gamut, _) when gamut == Gamut.StandardRgb => Some(shading_color_primaries.rec709),
-            (var gamut, _) when gamut == Gamut.DisplayP3 => Some(shading_color_primaries.display_p3),
-            (var gamut, _) when gamut == Gamut.Rec2020 => Some(shading_color_primaries.rec2020),
-            _ => None,
-        };
-        return content is PixelContent.Colors
-            ? stated.Map(primaries => new metal_pixel_encoding {
-                encoding = new shading_color_encoding { primaries = primaries, transfer = linear ? shading_color_transfer.linear : shading_color_transfer.srgb },
-                alpha = content.Code(),
-            }) : None;
+        bool stored = (color.Transfer is Transfer.Linear || color.Transfer == Transfer.Gamma.Srgb)
+            && (color.Gamut == Gamut.StandardRgb || color.Gamut == Gamut.DisplayP3 || color.Gamut == Gamut.Rec2020);
+        return content is PixelContent.Colors && stored
+            ? Some(new metal_pixel_encoding { encoding = hardware ? color.Stored with { transfer = shading_color_transfer.linear } : color.Stored, alpha = content.Code() })
+            : None;
     }
 
     private static float Headroom(PixelContent content) => content is PixelContent.Colors colors ? colors.Headroom : 1f;

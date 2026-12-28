@@ -207,13 +207,16 @@ public:
     explicit MTLBuffer(std::size_t length)
         : bytes_{length} {}
 
-    auto contents() const -> void* { return bytes_.data(); }
+    auto contents() const -> void* { return bytes_.view().data(); }
 
-    auto length() const -> NSUInteger { return bytes_.size(); }
+    auto length() const -> NSUInteger { return bytes_.view().size(); }
 
-    auto gpuAddress() const -> std::uint64_t { return std::bit_cast<std::uint64_t>(bytes_.data()); }
+    auto gpuAddress() const -> std::uint64_t { return std::bit_cast<std::uint64_t>(contents()); }
 
-    auto occupied() const -> Occupied override { return {.first = bytes_.data(), .length = bytes_.size(), .row = bytes_.size(), .width = bytes_.size()}; }
+    auto occupied() const -> Occupied override {
+        const auto held = bytes_.view();
+        return {.first = held.data(), .length = held.size(), .row = held.size(), .width = held.size()};
+    }
 
 private:
     graphics::emulation::Bytes bytes_;

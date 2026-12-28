@@ -68,8 +68,8 @@ public sealed partial class FilterFunction {
     }
 }
 
-public closed record Filter {
-    public sealed record Css : Filter {
+public closed record FilterEffect {
+    public sealed record Css : FilterEffect {
         public FilterFunction Function { get; }
         public float Amount { get; }
 
@@ -78,17 +78,17 @@ public closed record Filter {
         [MethodShape]
         public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), SkiaReason.Range, amount).Map(_ => new Css(function, amount));
 
-        internal static Seq<Filter> Chain(params Seq<(FilterFunction Function, float Amount)> steps)
+        internal static Seq<FilterEffect> Chain(params Seq<(FilterFunction Function, float Amount)> steps)
             => steps.Filter(static step => step.Function.Accepts(step.Amount) && step.Amount.CompareTo(step.Function.Neutral) is not 0)
-                .Map(static Filter (step) => new Css(step.Function, step.Amount)).Strict();
+                .Map(static FilterEffect (step) => new Css(step.Function, step.Amount)).Strict();
     }
 
-    public sealed record Displace(Paint Source, float Scale) : Filter {
+    public sealed record Displace(Paint Source, float Scale) : FilterEffect {
         public SKColorChannel Horizontal { get; init; } = SKColorChannel.R;
         public SKColorChannel Vertical { get; init; } = SKColorChannel.G;
     }
 
-    public sealed record Lit(LightSource Source, ColorValue Color) : Filter {
+    public sealed record Lit(LightSource Source, ColorValue Color) : FilterEffect {
         public float SurfaceScale { get; init; } = 1f;
         public float Reflectance { get; init; } = 1f;
         public Option<float> Shininess { get; init; }
@@ -109,11 +109,11 @@ public closed record Filter {
             };
     }
 
-    public sealed record Magnify(float Zoom, float Inset) : Filter {
+    public sealed record Magnify(float Zoom, float Inset) : FilterEffect {
         public SKSamplingOptions Sampling { get; init; } = new(SKFilterMode.Linear);
     }
 
-    public sealed record Morphology : Filter {
+    public sealed record Morphology : FilterEffect {
         public float RadiusX { get; }
         public float RadiusY { get; }
         public bool Erode { get; }
@@ -126,7 +126,7 @@ public closed record Filter {
                 .Map(_ => new Morphology(radiusX, radiusY, erode));
     }
 
-    public sealed record Convolve : Filter {
+    public sealed record Convolve : FilterEffect {
         public SKSizeI Size { get; }
         public Seq<float> Kernel { get; }
         public float Gain { get; }
@@ -136,8 +136,7 @@ public closed record Filter {
         public Option<SKRect> Region { get; init; }
         public bool ConvolveAlpha { get; init; }
 
-        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias, SKPointI anchor)
-            => (Size, Kernel, Gain, Bias, Anchor) = (size, kernel, gain, bias, anchor);
+        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias, SKPointI anchor) => (Size, Kernel, Gain, Bias, Anchor) = (size, kernel, gain, bias, anchor);
 
         [MethodShape]
         public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias, Option<SKPointI> anchor = default) {
@@ -151,38 +150,36 @@ public closed record Filter {
         }
     }
 
-    public sealed record Effect : Filter {
+    public sealed record Runtime : FilterEffect {
         internal RuntimeEffect<SKColorFilter> Program { get; }
 
-        private Effect(RuntimeEffect<SKColorFilter> program) => Program = program;
+        private Runtime(RuntimeEffect<SKColorFilter> program) => Program = program;
 
         [MethodShape]
-        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, LengthProperty> lengths = default,
+        public static Fin<Runtime> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, LengthProperty> lengths = default,
             HashMap<string, Paint> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
             HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
             => RuntimeEffect<SKColorFilter>.Validated(SKRuntimeEffect.CreateColorFilter, static (program, values, effects, _) => program.ToColorFilter(values, effects),
-                sksl, colors, lengths, children, uniforms, nativeChildren).Map(static program => new Effect(program));
+                sksl, colors, lengths, children, uniforms, nativeChildren).Map(static program => new Runtime(program));
     }
 
-    public sealed record ColorFilter(SKColorFilter Source) : Filter;
+    public sealed record ColorFilter(SKColorFilter Source) : FilterEffect;
 
     internal PaintInputs Inputs
         => this switch {
             Css { Function: var function } => new() { RequestsHeadroom = function != FilterFunction.Blur && function != FilterFunction.Opacity },
             Displace { Source.Inputs: var inputs } => inputs,
-            Effect { Program.Inputs: var inputs } => inputs,
+            Runtime { Program.Inputs: var inputs } => inputs,
             Lit or Magnify or Morphology or Convolve or ColorFilter => default,
         };
 
-    internal static SKRect Expand(Seq<Filter> filters, SKRect source)
+    internal static SKRect Expand(Seq<FilterEffect> filters, SKRect source)
         => Expanded(source, filters.Fold(Vector4.Zero, static (reach, step) =>
             reach + (step is Morphology { Erode: true } ? Vector4.Zero : Vector4.Shuffle(step.InputReach, 2, 3, 0, 1))));
 
-    internal static SKRect ExpandInput(Seq<Filter> filters, SKRect output)
-        => Expanded(output, filters.Fold(Vector4.Zero, static (reach, step) => reach + step.InputReach));
+    internal static SKRect ExpandInput(Seq<FilterEffect> filters, SKRect output) => Expanded(output, filters.Fold(Vector4.Zero, static (reach, step) => reach + step.InputReach));
 
-    private static SKRect Expanded(SKRect rect, Vector4 reach)
-        => new(rect.Left - reach.X, rect.Top - reach.Y, rect.Right + reach.Z, rect.Bottom + reach.W);
+    private static SKRect Expanded(SKRect rect, Vector4 reach) => new(rect.Left - reach.X, rect.Top - reach.Y, rect.Right + reach.Z, rect.Bottom + reach.W);
 
     private Vector4 InputReach
         => this switch {
@@ -191,7 +188,7 @@ public closed record Filter {
             Lit => Vector4.One,
             Convolve { Size: var size, Anchor: var anchor } => new(anchor.X, anchor.Y, size.Width - anchor.X - 1, size.Height - anchor.Y - 1),
             Morphology { RadiusX: var rx, RadiusY: var ry } => new(rx, ry, rx, ry),
-            Displace or Magnify or Effect or ColorFilter => Vector4.Zero,
+            Displace or Magnify or Runtime or ColorFilter => Vector4.Zero,
         };
 
     private SKImageFilter? Built(PaintTarget target, SKImageFilter? input, SKShaderTileMode blurTile)
@@ -209,11 +206,11 @@ public closed record Filter {
                 => SKImageFilter.CreateMatrixConvolution(kernel.Size, kernel.Kernel.AsSpan(), kernel.Gain, kernel.Bias, kernel.Anchor, kernel.Tile, kernel.ConvolveAlpha, input),
             Convolve kernel => SKImageFilter.CreateMatrixConvolution(kernel.Size, kernel.Kernel.AsSpan(), kernel.Gain, kernel.Bias, kernel.Anchor, kernel.Tile,
                 kernel.ConvolveAlpha, input, kernel.Region.IfNone(target.Frame)),
-            Effect { Program: var program } => program.Bound(target, SKMatrix.Identity).Map(color => color.Using(held => SKImageFilter.CreateColorFilter(held, input))).ValueUnsafe(),
+            Runtime { Program: var program } => program.Bound(target, SKMatrix.Identity).Map(color => color.Using(held => SKImageFilter.CreateColorFilter(held, input))).ValueUnsafe(),
             ColorFilter { Source: var source } => SKImageFilter.CreateColorFilter(source, input),
         };
 
-    internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target, SKRect region, SKShaderTileMode blurTile = SKShaderTileMode.Decal) {
+    internal static Option<SKImageFilter> Chained(Seq<FilterEffect> filters, PaintTarget target, SKRect region, SKShaderTileMode blurTile = SKShaderTileMode.Decal) {
         SKImageFilter? chain = filters.Fold((SKImageFilter?)null, (input, filter) => {
             SKImageFilter? next = filter.Built(target, input, blurTile) ?? input;
             if (!ReferenceEquals(input, next))
@@ -252,6 +249,7 @@ public sealed record Shadow(ColorValue Color, float Blur) {
     public float Spread { get; init => field = Finite(value); }
     public bool Inside { get; init; }
 
+    internal float Growth => Inside ? -Spread : Spread;
     internal float Reach => float.Max(float.Abs(X), float.Abs(Y)) + FilterFunction.Blur.Reach * Blur + (Inside ? float.Abs(Spread) : Spread);
 
     internal static float Outset(Seq<Shadow> shadows) => shadows.Filter(static shadow => !shadow.Inside).Map(static shadow => shadow.Reach).Max(0f);
@@ -261,8 +259,7 @@ public sealed record Shadow(ColorValue Color, float Blur) {
     private static float Finite(float value) => float.IsFinite(value) ? value : 0f;
 
     internal SKImageFilter Filtered(SKColorF color) {
-        float spread = Inside ? -Spread : Spread;
-        using SKImageFilter? shaped = spread > 0f ? SKImageFilter.CreateDilate(spread, spread) : SKImageFilter.CreateErode(-spread, -spread);
+        using SKImageFilter? shaped = Growth > 0f ? SKImageFilter.CreateDilate(Growth, Growth) : SKImageFilter.CreateErode(-Growth, -Growth);
         using SKImageFilter moved = SKImageFilter.CreateOffset(X, Y, shaped);
         using SKImageFilter blurred = SKImageFilter.CreateBlur(Blur, Blur, moved);
         using SKImageFilter? hollowed = Inside ? SKImageFilter.CreateBlendMode(SKBlendMode.DstOut, background: null, foreground: blurred) : null;

@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import Foundation
 public import ImagingLayout
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -8,13 +9,13 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ImagePrint: Ranged, RecordGroup, Sendable {
-    @MemberwiseInit(.public) public struct Plate: Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct ImagePrint: Ranged, RecordGroup, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Plate: Sendable {
         public var name: String
         public var record: Print_plate
     }
 
-    @MemberwiseInit(.public) public struct Sheet: RecordGroup, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Sheet: RecordGroup, Sendable {
         public var paper: Paper_sheet = unsafe Whole_sheet.flat.paper
         public var folds: [Sheet_crease] = []
         public var curls: [Paper_curl] = []

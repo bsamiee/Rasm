@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <numbers>
 #include <ranges>
@@ -101,16 +100,12 @@ struct Frame {
 
 // --- [RECORDS]
 
-#pragma clang unsafe_buffer_usage begin
-
 template <typename Record>
 auto loaded(std::span<const std::byte> bytes) -> Record {
     Record held{};
-    std::memcpy(&held, bytes.data(), std::min(sizeof(Record), bytes.size()));
+    std::ranges::copy(bytes.first(std::min(sizeof(Record), bytes.size())), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
     return held;
 }
-
-#pragma clang unsafe_buffer_usage end
 
 auto steps_of(std::span<const std::byte> bytes, std::size_t most) -> std::vector<std::span<const std::byte>> {
     const auto stride = bytes.size() > sizeof(metal_step_header) ? std::size_t{loaded<metal_step_header>(bytes).stride} : 0UZ;

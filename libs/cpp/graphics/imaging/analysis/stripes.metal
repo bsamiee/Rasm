@@ -8,6 +8,7 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "stripes.h"
+#include "stripes.hpp"
 #include "structure_tensor.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -24,7 +25,7 @@ struct Stripe_solution {
     metal::texture2d<float, metal::access::read> waves;
     metal::texture2d<float, metal::access::read> held;
     metal::texture2d<float, metal::access::read> carried;
-    Stripes record;
+    Stripe_pass record;
 
     struct Walk {
         Stripe_wave wave;
@@ -34,7 +35,7 @@ struct Stripe_solution {
         bool open;
     };
 
-    auto wave(const int2 cell) const -> Stripe_wave { return Stripe_wave::of(clamped(waves, cell), record.stagger); }
+    auto wave(const int2 cell) const -> Stripe_wave { return Stripe_wave::of(clamped(waves, cell), record.rows.stagger, record.axes.aspect(float2(cell) + 0.5F)); }
 
     auto grid() const -> Halved_grid { return {texture_extent(waves), record.level}; }
 
@@ -216,7 +217,11 @@ struct Stripe_solution {
     const float2 place = shading::sample_position(position);
     const int2 near = nearest(position, 0U);
     const int2 far = nearest(position, 1U);
-    const auto middle = [](const int2 site) { return float2(site) + 0.5F; };
+    const float2 period = float2(bool2(settings.across == metal_wrap_mode_code_periodic, settings.down == metal_wrap_mode_code_periodic)) * float2(texture_extent(outlines));
+    const auto middle = [&](const int2 site) {
+        const float2 at = float2(site) + 0.5F;
+        return at - period * metal::rint(safe_div(at - place, period));
+    };
     const bool beyond = near.x < 0 || (far.x >= 0 && metal::distance_squared(place, middle(far)) > metal::distance_squared(place, middle(near)));
     const int2 site = beyond ? far : near;
     const auto lined = [&] {
@@ -246,21 +251,25 @@ struct Stripe_solution {
     metal::texture2d<float> directions [[texture(1)]],
     metal::texture2d<float> tone [[texture(2)]],
     metal::texture2d<float, metal::access::read> outlines [[texture(3)]],
-    const constant Stripes& record [[buffer(0)]]) {
+    const constant Stripe_pass& pass [[buffer(0)]]) {
     constexpr float least_trust = 0.0625F;
+    const Stripes record = pass.rows;
+    const Rectilinear_axes axes = pass.axes;
     const uint2 position = grid_position();
-    const float2 extent = float2(texture_extent(output));
     const float2 at = shading::sample_position(position);
+    const float2 scale = axes.scale(at);
+    const float2 uv = axes.place(at) / float2(axes.whole);
     const Outline_marks marks{outlines};
-    const auto closed = [&](const float2 step) { return marks.between(at / extent, (at + step) / extent); };
-    const float4 found = metal::is_null_texture(directions) ? float4(0.0F) : directions.sample(picture_uv, at / extent);
+    const auto closed = [&](const float2 step) { return marks.between(uv, axes.place(at + step) / float2(axes.whole)); };
+    const float4 found = metal::is_null_texture(directions) ? float4(0.0F) : directions.sample(picture_uv, uv);
     const float trust = record.course.following * Orientation::trust(metal::min(Orientation::of(found.xyz).coherence, found.w));
     const float2 form = Orientation::led(found.xyz, record.course.hand, record.course.following).along;
     const float2 facing = rotation(record.angle) * metal::copysign(1.0F, metal::dot(form, bearing(record.course.hand))) * form;
-    const float darkness = metal::is_null_texture(tone) ? record.middle : metal::saturate(record.ground + metal::dot(float4(record.tone), tone.sample(picture_uv, at / extent)));
+    const float darkness = metal::is_null_texture(tone) ? record.middle : metal::saturate(record.ground + metal::dot(float4(record.tone), tone.sample(picture_uv, uv)));
     const float2 closer = metal::clamp(metal::powr(float2(metal::max(darkness / record.middle, FLT_MIN)), float2(record.crowding)), float2(1.0F / record.reach), float2(record.reach)) / record.spacing;
     const bool4 links(closed(float2(1.0F, 0.0F)), closed(float2(-1.0F, 0.0F)), closed(float2(0.0F, 1.0F)), closed(float2(0.0F, -1.0F)));
-    output.write(Stripe_wave::stored(float3(float2(-facing.y, facing.x) * closer.x, closer.y / record.pitch), metal::max(trust, least_trust), links), position);
+    const float3 rates(scale * float2(-facing.y, facing.x) * closer.x, metal::sqrt(scale.x * scale.y) * closer.y / record.pitch);
+    output.write(Stripe_wave::stored(rates, metal::max(trust, least_trust), links), position);
 }
 
 [[kernel]] void imaging_stripe_history(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -268,7 +277,7 @@ struct Stripe_solution {
     metal::texture2d<float> motion [[texture(2)]],
     metal::texture2d<float, metal::access::read> last_stripes [[texture(3)]],
     metal::texture2d<float, metal::access::read> last_waves [[texture(4)]],
-    const constant Stripes& record [[buffer(0)]]) {
+    const constant Stripe_pass& pass [[buffer(0)]]) {
     struct Kept {
         float2 from;
         float2 phases;
@@ -276,18 +285,25 @@ struct Stripe_solution {
         float trust;
     };
 
+    const Stripes record = pass.rows;
+    const Rectilinear_axes axes = pass.axes;
     const uint2 position = grid_position();
     const uint2 size = texture_extent(waves);
     const float2 extent = float2(size);
     const float2 at = shading::sample_position(position);
-    const Stripe_wave own = Stripe_wave::of(waves.read(position), record.stagger);
+    const Stripe_wave own = Stripe_wave::of(waves.read(position), record.stagger, axes.aspect(at));
     const motion_field field = record.course.motion;
-    const auto movement = shading::Motion_reader::over(motion, field, extent);
+    const auto reader = shading::Motion_reader::over(motion, field, float2(axes.whole));
     const float seconds = field.span < 0.0F ? field.span : -record.course.interval;
+    const auto movement = [&](const float2 texels) {
+        const float2 place = axes.place(texels);
+        const shading::Motion moved = reader(place, seconds);
+        return with<&shading::Motion::offset>(moved, axes.texel(place + moved.offset) - texels);
+    };
     const auto kept = [&](const float2 place) {
-        const shading::Motion moved = movement(place, seconds);
+        const shading::Motion moved = movement(place);
         const float2 from = place + moved.offset;
-        const Ruled_place found = solved_rows(last_stripes, last_waves, from / extent, 1.0F / extent, record.stagger).place;
+        const Ruled_place found = solved_rows(last_stripes, last_waves, from / extent, 1.0F / extent, record.stagger, {}, axes.aspect(from)).place;
         const float sense = metal::dot(found.across, own.across) < 0.0F ? -1.0F : 1.0F;
         return Kept{from, sense * found.cell.yx, sense, shading::inside_extent(from, size) ? moved.confidence : 0.0F};
     };
@@ -304,8 +320,8 @@ struct Stripe_solution {
         constexpr float ring = 9.0F;
         const auto claimed = [&](const uint index, const bool) {
             const float2 beside = at + ring * fibonacci_point(index, points).disc();
-            const float2 other = here.from - movement(beside, seconds).offset;
-            const float missed = metal::distance(other + movement(other, seconds).offset, here.from);
+            const float2 other = here.from - movement(beside).offset;
+            const float missed = metal::distance(other + movement(other).offset, here.from);
             return shading::inside_extent(other, size) && metal::distance(other, at) > 1.0F && missed < 0.5F;
         };
         return !metal::is_null_texture(motion) && fold(Steps<points>(), false, claimed, [](const bool found) { return !found; });
@@ -323,7 +339,7 @@ struct Stripe_solution {
     metal::texture2d<float, metal::access::read> waves [[texture(1)]],
     metal::texture2d<float, metal::access::read> held [[texture(2)]],
     metal::texture2d<float, metal::access::read> carried [[texture(3)]],
-    const constant Stripes& record [[buffer(0)]]) {
+    const constant Stripe_pass& record [[buffer(0)]]) {
     const uint2 position = grid_position();
     const int2 cell = int2(position);
     const Stripe_solution solution{waves, held, carried, record};

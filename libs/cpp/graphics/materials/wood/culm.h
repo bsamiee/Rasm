@@ -146,14 +146,13 @@ struct Culm_node {
 
     const float3 heading = safe_normalize(float3(1.0F, -sway * node.veering));
     const Grain_point grain{length(stem[1], stem[2]), stem[0], stem[1] + crossing * sway.x, stem[2] + crossing * sway.y};
-    const Dual<2> bundle = self_affine(grain.position().at, float3(fibers.length, fibers.bundle, fibers.bundle), fibers.hurst, branch(stalk, 3U)).height;
+    const Dual<2> bundle = self_affine(grain.coordinates(), float3(fibers.length, fibers.bundle, fibers.bundle), fibers.hurst, branch(stalk, 3U)).height;
     const Dual<2> reach = length(grain.across, grain.through);
     const Dual<2> scale = 1.0F + bundle * fibers.fray / max(reach, fibers.bundle);
     const Grain_point frayed{grain.growth, grain.along, grain.across * scale, grain.through * scale};
     const Dual<2> depth = (radius - reach) / wall;
     const auto standing = [&](const float beyond) { return 1.0F - thinning * saturate(depth - beyond / wall); };
-    const Dual_vector<2, 2> facing{{{normal.y, normal.z}}};
-    const auto bundled = [&] { return strands.seen(frayed, facing, fibers.length, branch(stalk, 4U), standing(0.0F), [&](const float beyond) { return standing(beyond).value; }); };
+    const auto bundled = [&] { return strands.seen(frayed, normal.yz, fibers.length, branch(stalk, 4U), standing(0.0F), [&](const float beyond) { return standing(beyond).value; }); };
     const Lumen_sample cut = strands.crowding * strands.diameter > 0.0F ? bundled() : Lumen_sample{};
     const float inside = float(depth.value > 0.0F && depth.value < 1.0F);
     const Dual<2> share = saturate(cut.share) * inside;

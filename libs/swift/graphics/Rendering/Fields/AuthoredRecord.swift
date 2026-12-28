@@ -212,7 +212,7 @@ extension FieldFollower {
 }
 
 extension MemoryLayout where T: BitwiseCopyable {
-    internal static func place(of member: PartialKeyPath<T>) -> Int {
+    package static func place(of member: PartialKeyPath<T>) -> Int {
         switch offset(of: member) {
         case let offset?: offset
         case nil: preconditionFailure("A record keeps no bytes of its own for \(member)")

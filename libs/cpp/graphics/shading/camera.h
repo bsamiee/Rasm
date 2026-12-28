@@ -434,7 +434,7 @@ MEANING("Matrices of a view for a system that takes no other camera") static inl
     const packed_float4 back = view.camera.view_to_world.rows[2];
     const packed_float4 eye = view.camera.view_to_world.rows[3];
     const bool perspective = lens.kind == shading_camera_projection_rectilinear;
-    const bool states = perspective == (view.depth.reciprocal != 0U) && view.depth.scale != 0.0F;
+    const bool states = (perspective ? view.depth.reciprocal != 0U : view.depth.reciprocal == 0U) && view.depth.scale != 0.0F;
     const float scale = states ? 1.0F / view.depth.scale : 1.0F;
     const float offset = states ? view.depth.offset * scale : 0.0F;
     const float across = 2.0F / lens.size.x;
@@ -482,7 +482,7 @@ shading_camera_view_of(const metal_packed_float4x4 world_to_view, const metal_pa
                     {.kind = perspective ? shading_camera_projection_rectilinear : shading_camera_projection_orthographic,
                         .center = {(perspective ? slant.x : -shift.x) / wide, (perspective ? slant.y : -shift.y) / high},
                         .size = {2.0F / wide, 2.0F / high}}},
-        .depth = {.scale = 1.0F / scale, .offset = offset / scale, .empty = (scale > 0.0F) == perspective ? 0.0F : 1.0F, .reciprocal = perspective ? 1U : 0U}
+        .depth = {.scale = 1.0F / scale, .offset = offset / scale, .empty = (perspective ? scale > 0.0F : !(scale > 0.0F)) ? 0.0F : 1.0F, .reciprocal = perspective ? 1U : 0U}
     };
     return view;
 }

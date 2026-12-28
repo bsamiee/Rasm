@@ -33,7 +33,7 @@ public closed record Reprojection : ProceduralField {
         public Option<Picture> Motion { get; init; }
 
         [Description("Turn of the camera in that time, which takes its directions then to those of the picture")]
-        public Option<(Projection.Rectilinear Lens, Quaternion Turn)> Turned { get; init; }
+        public Option<(LensProjection.Rectilinear Lens, Quaternion Turn)> Turned { get; init; }
 
         [Description("Meters to the surface of each pixel, which sorts what hides what")]
         public Option<Picture> Depth { get; init; }

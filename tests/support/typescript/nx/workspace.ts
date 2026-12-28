@@ -11,6 +11,7 @@ import { NxRuntime } from '@rasm/nx/runtime';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ProcessError } from '@rasm/process/errors';
+import type { ProcessResult } from '@rasm/process/result';
 import { runProcess } from '@rasm/process/run';
 import { Array, Cause, DateTime, Duration, Effect, Formatter, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
@@ -205,9 +206,14 @@ class Workspace {
         return [file, [...(reports ? [`--process-timeout=${left}ms`, '--process-timeout-worker-stacks'] : []), ...args], Object.assign(defaults, options, { env: this.environment(options?.env), timeout: left + reserve })] as const;
     }
 
-    run(...call: Parameters<Workspace['spawned']>) {
-        const [file, args, { cwd, env, timeout }] = this.spawned(...call);
-        return NxRuntime(runProcess([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.timeout(timeout)));
+    runEffect(file: string, args: readonly string[], { accepts, ...options }: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv; readonly accepts?: Predicate.Predicate<ProcessResult> } = {}) {
+        return Effect.suspend(() => {
+            const [, words, { cwd, env, timeout }] = this.spawned(file, args, options);
+            return runProcess([file, ...words], { cwd, env, timeout, extendEnv: false, accepts });
+        });
+    }
+    run(...call: Parameters<Workspace['runEffect']>) {
+        return NxRuntime(this.runEffect(...call));
     }
 
     // --- [GRAPH]

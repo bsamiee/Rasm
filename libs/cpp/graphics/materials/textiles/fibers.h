@@ -104,45 +104,35 @@ struct Cloth_sample {
     float solid MEANING("Share of that cover made of the substance the thread is laid on, whose color, index and passing stay out of the ones above");
     uint element;
 
-    friend auto operator+(const Cloth_sample a, const Cloth_sample b) -> Cloth_sample {
+    MEANING("Every amount it adds up over an area, of one sample or of several alike") template <typename Step, typename... Others>
+    static auto stepped(const Step step, const Cloth_sample own, const Others... others) -> Cloth_sample {
         return {
-            .color = a.color + b.color,
-            .normal = a.normal + b.normal,
-            .power = a.power + b.power,
-            .cover = a.cover + b.cover,
-            .height = a.height + b.height,
-            .relief = a.relief + b.relief,
-            .edge = a.edge + b.edge,
-            .grade = a.grade + b.grade,
-            .passing = a.passing + b.passing,
-            .ior = a.ior + b.ior,
-            .flash = a.flash + b.flash,
-            .open = a.open + b.open,
-            .lead = metal::max(a.lead, b.lead),
-            .solid = a.solid + b.solid,
-            .element = b.lead > a.lead ? b.element : a.element
+            .color = step(own.color, others.color...),
+            .normal = step(own.normal, others.normal...),
+            .power = step(own.power, others.power...),
+            .cover = step(own.cover, others.cover...),
+            .height = step(own.height, others.height...),
+            .relief = step(own.relief, others.relief...),
+            .edge = step(own.edge, others.edge...),
+            .grade = step(own.grade, others.grade...),
+            .passing = step(own.passing, others.passing...),
+            .ior = step(own.ior, others.ior...),
+            .flash = step(own.flash, others.flash...),
+            .open = step(own.open, others.open...),
+            .lead = step(own.lead, others.lead...),
+            .solid = step(own.solid, others.solid...),
+            .element = own.element
         };
     }
 
+    friend auto operator+(const Cloth_sample a, const Cloth_sample b) -> Cloth_sample {
+        const Cloth_sample sum = stepped([](const auto held, const auto added) { return held + added; }, a, b);
+        return with<&Cloth_sample::lead, &Cloth_sample::element>(sum, metal::max(a.lead, b.lead), b.lead > a.lead ? b.element : a.element);
+    }
+
     friend auto operator*(const Cloth_sample a, const Dual<2> share) -> Cloth_sample {
-        const float weight = share.value;
-        return {
-            .color = a.color * weight,
-            .normal = a.normal * weight,
-            .power = a.power * weight,
-            .cover = a.cover * weight,
-            .height = a.height * weight,
-            .relief = a.relief * weight,
-            .edge = a.edge * weight + a.cover * share.slope,
-            .grade = a.grade * weight + a.height * share.slope,
-            .passing = a.passing * weight,
-            .ior = a.ior * weight,
-            .flash = a.flash * weight,
-            .open = a.open * weight,
-            .lead = a.lead * weight,
-            .solid = a.solid * weight,
-            .element = a.element
-        };
+        const Cloth_sample scaled = stepped([&](const auto held) { return held * share.value; }, a);
+        return with<&Cloth_sample::edge, &Cloth_sample::grade>(scaled, scaled.edge + a.cover * share.slope, scaled.grade + a.height * share.slope);
     }
 
     static auto lying(const material_fiber fiber, const float3 color, const float3 tangent, const float3 normal, const Dual<2> height, const float packing, const uint element) -> Cloth_sample {

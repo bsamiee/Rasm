@@ -1,11 +1,14 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/parameter.h"
-#include "library.h"
+#ifdef __OBJC__
+#import <Metal/Metal.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,6 +17,8 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct simulation_library simulation_library;
 
 typedef struct simulation_clock {
     double frame PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time from one state to the next") USUAL(0.004F, 0.042F);
@@ -25,6 +30,25 @@ typedef struct simulation_world simulation_world;
 typedef struct simulation_frame simulation_frame;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LIBRARY]
+
+[[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") scheduling_status simulation_interface_verify(uint64_t digest);
+
+[[gnu::nothrow]] MEANING("Opens on the caller's queue. Each call waits for all earlier work on that queue and holds back all later work, so a texture or buffer needs no event between the caller and "
+                         "a solver. Work on another queue does") scheduling_status
+simulation_library_open(METAL_OBJECT(MTL4CommandQueue) queue,
+    const scheduling_shaders* shaders,
+    size_t count,
+    const scheduling_opening* _Nullable opening MEANING("Null for no folder of pipelines and the memory the device recommends"),
+    simulation_library* _Nullable* _Nonnull library,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] scheduling_usage simulation_library_usage_read(const simulation_library* library);
+
+[[gnu::nothrow]] void simulation_library_destroy(simulation_library* _Nullable library);
+
+// --- [WORLD]
 
 [[gnu::nothrow]] scheduling_status simulation_world_create(simulation_library* library, const simulation_clock* clock, simulation_world* _Nullable* _Nonnull world, void* _Nullable* _Nullable error);
 
@@ -48,6 +72,8 @@ simulation_frame* _Nullable simulation_world_frame_read(const simulation_world* 
 
 [[gnu::nothrow]] MEANING("Solvers made in it stay valid and are destroyed in any order. One that others follow goes on until none does") void simulation_world_destroy(
     simulation_world* _Nullable world);
+
+// --- [FRAME]
 
 [[gnu::nothrow]] double simulation_frame_time_read(const simulation_frame* frame);
 

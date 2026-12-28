@@ -51,20 +51,15 @@ const formatExecutor = executor.batch(
                     );
                     const scoped = __unparsed__.some((word) => word === '--include' || word.startsWith('--include='));
                     const scope = scoped ? [] : ['--include', ...Array.dedupe(group.flatMap(({ options }) => options.sources)), ...(nested.length > 0 ? ['--exclude', ...nested] : [])];
-                    const { success, stdout, stderr, message } = yield* runProcess(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...configurationVariables, TMPDIR: directory } }).pipe(
-                        Effect.map((completed) => ({ stderr: completed.stderr, stdout: '', success: true, message: '' })),
-                        Effect.catchTag('ProcessError', (failed) => Effect.succeed({ stdout: failed.stdout, stderr: failed.stderr, success: false, message: failed.message })),
-                    );
+                    const execution = yield* runProcess(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...configurationVariables, TMPDIR: directory }, accepts: ({ status }) => status._tag === 'Exited' });
+                    const success = execution.hasExitCode(0);
                     const owners = Array.map(group, ({ id, options }) => ({ id, suffix: `[${resolve(root, options.project)}]` }));
-                    const findings = Array.dedupe(Array.fromIterable(String.linesIterator(stderr)).filter(String.isNonEmpty)).map((line) => ({ line, owner: owners.find(({ suffix }) => line.endsWith(suffix))?.id }));
-                    const unowned = findings.filter(({ owner }) => owner === undefined).map(Struct.get('line'));
-                    const isolated = findings.length > 0 && unowned.length === 0;
-                    const shared = isolated ? [] : Array.take([[stdout, ...unowned].filter(String.isNonEmpty).join('\n'), message].filter(String.isNonEmpty), 1);
-                    yield* Effect.forEach(owners.length > 1 ? shared : [], (text) => Console.error(text), { discard: true });
-                    return owners.map(({ id }) => {
-                        const own = findings.filter(({ owner }) => owner === id).map(Struct.get('line'));
-                        return { task: id, result: { success: success || (isolated && own.length === 0), terminalOutput: [...own, ...(owners.length > 1 ? [] : shared)].join('\n') } };
-                    });
+                    const findings = Map.groupBy(new Set(String.linesIterator(execution.stderr)).values().filter(String.isNonEmpty), (line) => owners.find(({ suffix }) => line.endsWith(suffix))?.id);
+                    const isolated = findings.size > 0 && !findings.has(undefined);
+                    const output = isolated ? [] : [success ? '' : execution.stdout, ...(findings.get(undefined) ?? [])].filter(String.isNonEmpty);
+                    const shared = success || isolated || output.some(String.hasNonWhitespace) ? output : [execution.toError().message];
+                    yield* owners.length > 1 && shared.length > 0 ? Console.error(shared.join('\n')) : Effect.void;
+                    return owners.map(({ id }) => ({ task: id, result: { success: success || (isolated && !findings.has(id)), terminalOutput: [...(findings.get(id) ?? []), ...(owners.length > 1 ? [] : shared)].join('\n') } }));
                 }, Effect.scoped),
                 { concurrency, unordered: concurrency > 1 },
             ),

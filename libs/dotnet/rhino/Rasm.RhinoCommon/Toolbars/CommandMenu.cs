@@ -1,11 +1,17 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
@@ -159,6 +165,68 @@ public sealed record CommandMenu<TAction>(
             });
 }
 
+internal sealed record MenuRows<TState>(StateSource<TState> Source, TState State) : CommandReader<TState, CommandItem<IO<Unit>>> where TState : notnull {
+    private sealed record Fields(MenuRows<TState> Owner) : FieldReader<TState, Option<CommandItem<IO<Unit>>>> {
+        public override Option<CommandItem<IO<Unit>>> Read<T>(Field<TState, T> field) => Owner.Choices(field);
+
+        public override Option<CommandItem<IO<Unit>>> Read<T>(Items<TState, T> items) => None;
+    }
+
+    internal Seq<Seq<CommandItem<IO<Unit>>>> Groups(Seq<Row<TState>> rows) {
+        Seq<Row<TState>> shown = rows.Filter(row => row.Shown(State)).Strict();
+        return shown.Filter(static row => !Parts(row)).Choose(row => Line(row)).Cons(shown.Filter(Parts).Bind(group => Groups(group.Children)));
+
+        static bool Parts(Row<TState> row) => row is Group<TState> { Name.IsNone: true };
+    }
+
+    private Option<CommandItem<IO<Unit>>> Line(Row<TState> row)
+        => row switch {
+            Group<TState> group => new CommandItem<IO<Unit>>(Presented(group)) { Groups = Groups(group.Rows) },
+            Command<TState> command => command.Read(this) with { Enabled = Holds(state => command.Ready(state).IsSucc) },
+            Field<TState> field => field.Read(new Fields(this)),
+            Display<TState> => None,
+        };
+
+    private Option<CommandItem<IO<Unit>>> Choices<T>(Field<TState, T> field) where T : notnull {
+        Property<TState, T> member = field.Member;
+        Domain<T> domain = member.Domain(State);
+        return member.Write.Bind(Option<CommandItem<IO<Unit>>> (_) => (PromptOptions.Offered(domain).Strict(), domain) switch {
+            ([var cleared, var set], _) when typeof(T) == typeof(bool) => new CommandItem<IO<Unit>>(Presented(field), Source.Read.Bind(targets => Written(targets.Exists(Is(set)) ? cleared : set))) { Marked = Holds(Is(set)) },
+            ( { IsEmpty: false } items, _) => new CommandItem<IO<Unit>>(Presented(field)) {
+                Exclusive = true,
+                Groups = [items.Map(item => new CommandItem<IO<Unit>>(field.Face(State, item).Name, Written(item)) { Marked = Holds(Is(item)) })],
+            },
+            (_, Domain<T>.Measured or Domain<T>.Text or Domain<T>.File) => new CommandItem<IO<Unit>>(Presented(field), new DocumentSource.Modeless().Use(doc =>
+                Prompt.FromPanel(doc, Prompt.Of(member.Name, new ValueRequest<T>(domain) { Default = member.Read(State) }).Ask(doc)).Bind(value => Written(value)))),
+            _ => None,
+        });
+
+        Func<TState, bool> Is(T value) => state => member.Read(state).Exists(held => EqualityComparer<T>.Default.Equals(held, value));
+
+        IO<Unit> Written(T value)
+            => Source.Write(new Commit<TState>(member.Written(State, value).Map(next => member.Said(next, new QuantityFormat(LocalText.Culture))).IfFail(member.Name), state => member.Written(state, value)));
+    }
+
+    // --- [COMMANDS]
+
+    public override CommandItem<IO<Unit>> Read(Command<TState>.Change change) => new(Presented(change), Source.Write(new Commit<TState>(Named(change), change.Apply)));
+
+    public override CommandItem<IO<Unit>> Read(Command<TState>.Run effect)
+        => new(Presented(effect), Source.Read.Bind(targets => IO.lift(Conversions.Required(targets.Head, subject: Named(effect)).Bind(effect.Effect)).Flatten()));
+
+    public override CommandItem<IO<Unit>> Read<T>(Command<TState>.Choose<T> offer)
+        => new(Presented(offer)) {
+            Groups = [offer.Offered(State).Map(item => new CommandItem<IO<Unit>>(offer.Face(State, item).Name, Source.Write(new Commit<TState>(Named(offer), state => offer.Apply(state, item)))))],
+        };
+
+    private static string Named(Row<TState> row) => row.Name.IfNone(typeof(TState).Name);
+
+    private static CommandPresentation Presented(Row<TState> row) => new(Named(row)) { Help = row.Help };
+
+    private Condition<Option<RhinoDoc>> Holds(Func<TState, bool> rule)
+        => new(_ => Source.Read.Map(targets => targets.Exists(rule))) { Changed = _ => HostEvent.Of(Source.Changed) };
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MenuEntry {
@@ -237,6 +305,10 @@ public static class CommandMenu {
         => s_attachments.GetValue(owner, static control => Preference.Of(
             IO.lift(() => Optional(control.ContextMenu)).OnMainThread,
             menu => IO.lift(() => ignore(control.ContextMenu = menu.ValueUnsafe())).OnMainThread));
+
+    [Description("Menu of what a panel, a prompt or a page shows, as its state is now. A switch is checked, a choice is a submenu of radio items, a command runs, and the command line asks for a typed value")]
+    public static IO<CommandMenu<IO<Unit>>> Of<TState>(StateSource<TState> source, params Seq<Row<TState>> rows) where TState : notnull
+        => source.Read.Map(targets => new CommandMenu<IO<Unit>>(targets.Head.Map(state => new MenuRows<TState>(source, state).Groups(rows)).IfNone([]), static (_, run) => run));
 
     public static CommandMenu<Macro> Of(params Seq<Seq<CommandItem<Macro>>> groups)
         => new(groups, static (doc, macro) => doc.Traverse(open => macro.Run(open, fromMenu: true)).As().Map(unit));

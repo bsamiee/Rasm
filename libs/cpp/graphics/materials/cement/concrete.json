@@ -117,7 +117,7 @@
                         { "opening": 0.002, "passing": 0.0 }
                     ]
                 },
-                "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 },
+                "shape": "crushed",
                 "volume": 0.56,
                 "effort": 15.0,
                 "film": 0.0005,

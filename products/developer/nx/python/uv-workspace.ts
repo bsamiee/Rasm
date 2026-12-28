@@ -1,4 +1,5 @@
 import { join, posix } from 'node:path';
+import process from 'node:process';
 import type { CreateNodesContext } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Traversal } from '@rasm/nx/traversal';
@@ -212,6 +213,12 @@ class UvWorkspace {
             Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', detail: failures.map(({ file, cause }) => `${file}: ${cause.message}`).join(', ') }, source)),
         );
     };
+    static readonly delivery = (wheels: readonly string[], parts: readonly string[]) => {
+        const makers = Array.dedupe(Array.getSomes(wheels.map(NxWorkspace.system))).toSorted();
+        const made = parts.map((part) => ({ part, maker: makers.find((system) => Option.contains(NxWorkspace.system(part), system)) ?? makers[0] }));
+        const running = Option.getOrUndefined(NxWorkspace.system(`${process.platform}-${process.arch}`));
+        return { systems: Array.dedupe(made.flatMap(({ maker }) => Array.fromNullishOr(maker))), here: made.filter(({ maker = running }) => maker === running).map(Struct.get('part')) };
+    };
     static readonly wheelPlatforms = (context: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, roots: readonly string[], source: string) =>
         UvWorkspace.settings(
             context,
@@ -246,7 +253,7 @@ const readWorkspace = (workspaceRoot: string, root: string) => {
     const lock = posix.join(root, LOCK);
     const folder = join(workspaceRoot, root);
     const uv = (...args: readonly string[]) => runProcess(['uv', '--color', 'never', 'workspace', ...args], { cwd: folder, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } });
-    const list = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ stdout }) => stdout.split(/\r?\n/v).filter(String.isNonEmpty));
+    const list = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ lines }) => lines.filter(String.isNonEmpty));
     return uv('metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet').pipe(
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
         Effect.tap(({ members }) =>

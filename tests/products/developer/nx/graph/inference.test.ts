@@ -1,15 +1,14 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { execPath } from 'node:process';
-import { text } from 'node:stream/consumers';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { layer } from '@effect/platform-node/NodeServices';
 import { workspaceRoot } from '@nx/devkit';
 import { readNxJsonFromDisk } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
+import { runProcess } from '@rasm/process/run';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Cause, Duration, Formatter, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Cause, Duration, Effect, Formatter, Function, Option, Predicate, Record, Schema } from 'effect';
 import { expect } from 'vitest';
 import { fixtures } from '#/fixtures';
 import { InferenceReport } from '#/inference-report';
@@ -48,16 +47,18 @@ const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (pl
     Record.toEntries(tools).forEach(([name, body]) => {
         writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     });
-    const [file, args, { env, ...placement }] = workspace.spawned(execPath, [...NODE, folder]);
-    const inference = spawn(file, args, {
-        ...placement,
-        stdio: ['ignore', 'ignore', 'pipe'],
+    const [file, args, { cwd, env, timeout }] = workspace.spawned(execPath, [...NODE, folder]);
+    const { status, stderr } = await runProcess([file, ...args], {
+        cwd,
+        timeout,
+        extendEnv: false,
+        stdout: 'ignore',
+        accepts: Function.constTrue,
         env: { ...TRACED, ...NxWorkspace.isolatedDirectories(join(folder, 'nx')), CACHE_DIR: join(workspace.root, '.cache'), GRAPH_TRACE: join(folder, 'trace.jsonl'), HOME: join(folder, 'home'), PATH: [bin, env.PATH].join(delimiter), TMPDIR: folder, XDG_CONFIG_HOME: join(folder, 'home/.config'), ...variables },
-    });
-    const [refusal] = await Promise.all([text(inference.stderr), once(inference, 'close')]);
+    }).pipe(Effect.provide(layer), Effect.runPromise);
     return Option.liftThrowable(() => readFileSync(join(folder, 'report.json'), 'utf-8'))().pipe(
         Option.flatMap(decodeReport),
-        Option.getOrThrowWith(() => new Cause.UnknownError(plugin, `inference ended with ${Formatter.format(inference.signalCode ?? inference.exitCode)} and wrote no report\n${refusal}`)),
+        Option.getOrThrowWith(() => new Cause.UnknownError(plugin, `inference ended with ${Formatter.format(status._tag === 'Exited' ? status.code : status.signal)} and wrote no report\n${stderr}`)),
     );
 });
 

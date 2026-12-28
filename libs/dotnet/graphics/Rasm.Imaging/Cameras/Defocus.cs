@@ -29,8 +29,8 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
         [Description("Focus distance. When unset, uses the selected lens or camera focus")]
         public Option<UnitsNet.Length> FocusDistance { get; init; }
 
-        [Description("Optical thin-lens override; leaves direct blur radius in place when unset")]
-        public Option<LensFocus> Lens { get; init; }
+        [Description("Real lens the scene is seen through. Its focus states the blur, and its opening and its glass follow its f-number, in place of those stated here. Omit to blur by the radius")]
+        public Option<Lens> Lens { get; init; }
 
         [Description("Camera-space normal of the plane through the focus distance")]
         public Option<Vector3> FocusNormal { get; init; }
@@ -161,20 +161,24 @@ internal static class Bokeh {
 
     internal static Fin<Option<ImageFilter.Defocused>> Depth(
         Picture depth, ImageFilter.Defocused lens, Camera camera, VaryingNumber radius,
-        Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> optics = default, Option<Vector3> focusNormal = default) {
+        Option<UnitsNet.Length> focusDistance = default, Option<Lens> optics = default, Option<Vector3> focusNormal = default) {
         double reach = radius.Magnitude;
         return from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
                from optical in optics.Traverse(Optical).As()
                from stated in (focusDistance || camera.Focus.Map(static held => held.Distance)).Filter(_ => optical.IsNone && reach is not 0d)
                    .Traverse(focus => LensFocus.Blurring(camera.Lens, focus, reach / camera.Lens.Extent.Height)).As()
-               select (optical.Map(static focus => (Focus: focus, Headroom: 1d)) || stated.Map(static focus => (Focus: focus, Headroom: 1.5d))).Bind(resolved => (lens with {
+               select (optical.Map(static held => (Lens: held, Headroom: 1d)) || stated.Map(focus => (Lens: new Lens { Focus = focus, Pupil = lens.Pupil, Glass = lens.Glass, Widest = 0f }, Headroom: 1.5d))).Bind(resolved => (lens with {
                    Depth = Some(depth),
-                   Lens = Some((focusNormal.Fold(resolved.Focus, static (focus, normal) => focus.Facing(normal)).On(camera.Lens), camera.Lens)),
+                   Pupil = resolved.Lens.Pupil,
+                   Glass = resolved.Lens.Glass,
+                   Widest = resolved.Lens.Widest,
+                   Closing = resolved.Lens.Closing,
+                   Lens = Some((focusNormal.Fold(resolved.Lens.Focus, static (focus, normal) => focus.Facing(normal)).On(camera.Lens), camera.Lens)),
                }).Blurring(radius, headroom: resolved.Headroom));
 
-        Fin<LensFocus> Optical(LensFocus optical)
+        Fin<Lens> Optical(Lens optical)
             => from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))
-               from focus in focusDistance.Fold(optical, static (held, distance) => held with { Distance = distance }).Focusing
-               select focus;
+               from focus in focusDistance.Fold(optical.Focus, static (held, distance) => held with { Distance = distance }).Focusing
+               select optical with { Focus = focus };
     }
 }

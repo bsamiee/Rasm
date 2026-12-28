@@ -87,7 +87,8 @@ auto visited(const metal_population_parameters& population, const shading::Large
         return std::max(held, radius + swept);
     });
     const auto clustered = [&](const Visits& held, std::uint32_t stratum) {
-        const auto scale = std::pow(clusters.recession, -static_cast<float>(stratum / clusters.levels));
+        const auto behind = stratum / clusters.levels;
+        const auto scale = std::pow(clusters.recession, -static_cast<float>(behind));
         const auto cell = clusters.spacing * scale * std::exp2(static_cast<float>(stratum % clusters.levels));
         const auto found = shading::places(clusters, ((scale * (shading::strayed(clusters) + ((knots > 0U ? 1.0F + shape.knot_radius : 1.0F) * widest))) + margin) / cell);
         return Visits{.elements = held.elements, .clusters = held.clusters + 1.0F + found, .members = held.members + (found * gathered(scale))};

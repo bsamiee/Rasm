@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Numerics.Tensors;
+using CommunityToolkit.HighPerformance;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 
@@ -40,6 +42,15 @@ public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placem
     public bool IsEmpty => Bounds.IsNone;
 
     public void Dispose() => Steps.Dispose();
+
+    [Description("The steps row by row from the top, for a picture laid over the surface")]
+    public ReadOnlyMemory2D<float> Values() {
+        Span2D<Half> steps = Steps.Texels<Half>();
+        float[] values = GC.AllocateUninitializedArray<float>(steps.Width * steps.Height);
+        for (int row = 0; row < steps.Height; row++)
+            TensorPrimitives.ConvertToSingle(steps.GetRowSpan(row), values.AsSpan(row * steps.Width, steps.Width));
+        return new(values, steps.Height, steps.Width);
+    }
 
     internal Option<MaterialInfluence> Retain() => Steps.Retain().Map(steps => this with { Steps = steps });
 

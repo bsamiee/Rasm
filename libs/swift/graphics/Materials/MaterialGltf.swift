@@ -1,9 +1,9 @@
 internal import Encoding
-public import Foundation
+internal import Foundation
 internal import Imaging
 internal import MaterialsLayout
 internal import OrderedCollections
-public import Rendering
+internal import Rendering
 internal import ShadingLayout
 internal import simd
 
@@ -236,7 +236,7 @@ private struct GltfAsset {
             let place: (key: String, value: JSONValue) = isPacked ? ("bufferView", buffer.add(.file(url, count: size))) : ("uri", link(image))
             return JSONValue.object(["name": .string(suffix), "mimeType": .string("image/png"), place.key: place.value])
         }
-        let wraps = [domain.across, domain.down].map { mode in JSONValue.integer(mode.gltf) }
+        let wraps = [domain.across, domain.down].map { mode in JSONValue.integer(mode.names.gltf) }
         let bytes = JSONValue.integer(Int128(buffer.count))
         let whole: [String: JSONValue] = isPacked ? ["byteLength": bytes] : ["byteLength": bytes, "uri": link("\(name).bin")]
         let buffers: [String: JSONValue] = buffer.count == 0 ? [:] : ["bufferViews": .array(buffer.views), "buffers": .array([.object(whole)])]
@@ -278,16 +278,6 @@ private struct GltfAsset {
 
 extension JSONValue { fileprivate init(_ value: Float) { self = .number(Double("\(value)") ?? 0) } }
 
-extension metal_wrap_mode_code {
-    fileprivate var gltf: Int128 {
-        switch self {
-        case .periodic: 10497
-        case .mirror: 33648
-        case .clamp, .transparentBlack: 33071
-        }
-    }
-}
-
 // --- [PICTURES] ------------------------------------------------------------------------
 
 extension ExchangePicture {
@@ -320,11 +310,9 @@ extension ExchangePicture {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake {
-    @concurrent public func writeGltf(to url: URL, on shape: MaterialShape = .sheet(), progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
-        let found = try await findings()
-        let vertices = try ShapeVertices(shape, over: domain)
+    func writeGltf(to url: URL, on vertices: ShapeVertices?, from found: MaterialFindings, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [URL] {
         let pictures = try await measured(ExchangePicture.gltf(facing: found.range(.specular_ior, lane: 0).upperBound), within: found.measure)
-        let stem = url.deletingPathExtension().lastPathComponent
+        let stem = url.stem
         let maps = pictures.values.filter(\.isMap)
         let asset = GltfAsset(
             name: stem, pictures: pictures, order: maps.map(\.picture.suffix).sorted(), found: found, domain: domain, vertices: vertices,

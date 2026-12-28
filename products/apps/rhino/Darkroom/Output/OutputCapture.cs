@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
@@ -9,10 +10,13 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
@@ -36,10 +40,19 @@ internal sealed partial class NameField {
 internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
     public Seq<OutputTarget> Targets { get; init => field = Identified(value); } = Identified(Targets);
 
-    public static OutputCapture Default { get; } = new([new OutputTarget.Png()], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
+    public static OutputCapture Default { get; } = new([new OutputTarget.Flat(ImageFormat.Png)], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
     public Seq<NameField> Naming { get; init; } = [NameField.View];
+    public OutputConvention Numbering { get; init; } = OutputConvention.Default;
+    [Description("Writes the files of each view as it renders, with nobody there to deliver them")]
+    public bool Delivers { get; init; }
     public bool ExportLut { get; init; }
     public bool ExportStMap { get; init; }
+
+    [Description("The numbering as a person writes it, by the end of a name")]
+    internal static Property<OutputCapture, string> Numbers
+        => Property.Of(static (OutputCapture held) => held.Numbering).Mapped(static held => held.ToValue(),
+            static text => OutputConvention.From(text).MapFail(static error => Wording.Example(OutputConvention.Default.ToValue(), error)),
+            Some<Func<OutputCapture, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules())));
 
     [JsonIgnore]
     public OutputTarget Primary {
@@ -51,6 +64,7 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     public FileOutput Output
         => new(Folder, Stem, Overwrite ? FileWriteMode.Overwrite : FileWriteMode.CreateNew) {
             Version = Overwrite ? new OutputVersioning.Unversioned() : new OutputVersioning.Next(),
+            Convention = Numbering,
         };
 
     [JsonIgnore]
@@ -62,23 +76,25 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
                     ? Seq<NamePart>() : Seq(NamePart.Ordinal(index + 1)))).Strict();
             });
 
+    [Description("The files of one frame: each format, and the lens map where its camera has one")]
+    internal Fin<Seq<StagedFile>> Files(RenderedView print, EffectChain stack, Option<PrintResolution> resolution)
+        => from parts in Parts
+           from pictures in parts.Traverse(part => part.Target.Staged(print, stack, part.Parts, resolution)).As()
+           select pictures + Conversions.Present(ExportStMap && OutputExport.HasLensMap(print.Camera, stack), StagedFile.Encoded(OutputTarget.Exr.Suffix,
+               stream => new OutputExport.StMap().Encoded(print.Document, stack, stream, Some(print.Camera), window: print.Window), [new OutputExport.StMap().Part])).ToSeq();
+
     public OutputCapture Added(OutputTarget target) => this with { Targets = Targets.Add(target with { Recipe = Guid.CreateVersion7() }) };
 
     private static Seq<OutputTarget> Identified(Seq<OutputTarget> targets) => targets.Map((target, index) => target.Recipe == Guid.Empty
         ? target with { Recipe = ContentKeys.Of(nameof(OutputCapture), hash => hash.Integer(index)).Id }
         : target).Strict();
 
-    public IO<(Option<FilePath> Document, Func<QueuedRender, Fin<FileOutput>> Name)> Scoped(RhinoDoc doc, LookLibrary looks, Option<Guid> activeLook,
+    [Description("The file of the model, what it is called, and the output each view is written to")]
+    public IO<(Option<FilePath> Document, string Title, Func<QueuedRender, Fin<FileOutput>> Name)> Scoped(RhinoDoc doc, LookLibrary looks, Option<Guid> activeLook,
         EffectChain docStack, Option<LocalDate> date = default, Option<FilePath> original = default)
-        => IO.lift(() => (doc.Path, doc.Name, Today: date.IfNone(() => DarkroomPlugIn.Today))).OnMainThread
-            .Bind(model => IO.lift(NamingFor((model.Path, model.Name), looks, activeLook, docStack, model.Today, original)));
-
-    internal Fin<(Option<FilePath> Document, Func<QueuedRender, Fin<FileOutput>> Name)> NamingFor((string Path, string Name) model,
-        LookLibrary looks, Option<Guid> activeLook, EffectChain stack, LocalDate date, Option<FilePath> original = default)
-        => original.Map(static path => Fin.Succ(Some(path)))
-            .IfNone(() => Conversions.Present(model.Path).Traverse(FilePath.From).As())
-            .Map<(Option<FilePath> Document, Func<QueuedRender, Fin<FileOutput>> Name)>(document => (Document: document,
-                Name: entry => Named(entry, document, model.Name, date, () => entry.LookName(looks, activeLook, stack))));
+        => from model in IO.lift(() => (File: original || doc.SavedFile, Title: doc.Name)).OnMainThread
+           let name = fun((QueuedRender entry) => Named(entry, model.File, model.Title, date.IfNone(static () => DarkroomPlugIn.Today), () => entry.LookName(looks, activeLook, docStack)))
+           select (model.File, model.Title, name);
 
     private Fin<FileOutput> Named(QueuedRender entry, Option<FilePath> document, string title, LocalDate date, Func<Option<string>> look) {
         return from scope in Naming.Choose(field => field.Text(entry.Label, field == NameField.Look ? look() : None, date)).Traverse(NamePart.From).As()
@@ -114,7 +130,9 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
     public static Func<OutputEdit, Seq<Property<OutputEdit>>> Properties { get; } = static edit => [
         Property.Of(static (OutputEdit held) => held.Capture.Folder),
         Property.Of(static (OutputEdit held) => held.Capture.Stem),
+        OutputCapture.Numbers.Under(Property.Of(static (OutputEdit held) => held.Capture)),
         Property.Of(static (OutputEdit held) => held.Capture.Overwrite),
+        Property.Of(static (OutputEdit held) => held.Capture.Delivers),
         Property.Of(static (OutputEdit held) => held.Capture.ExportLut),
         Property.Of(static (OutputEdit held) => held.Capture.ExportStMap),
         .. edit.Target.ToSeq().Bind(static target => target.Settings)
@@ -122,7 +140,11 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
     ];
 
     private static Item<OutputTarget> Worded(OutputEdit edit, OutputTarget target)
-        => target is OutputTarget.GainMap { Container: var container } ? new(Item.Of(container).Name + nameof(OutputTarget.GainMap)) : Item.Of(target);
+        => target switch {
+            OutputTarget.Flat { Kind: var kind } => new(Item.Of(kind).Name),
+            OutputTarget.GainMap { Container: var container } => new(Item.Of(container).Name + nameof(OutputTarget.GainMap)),
+            OutputTarget.Exr or OutputTarget.Dng or OutputTarget.Layered => Item.Of(target),
+        };
 
     public static Seq<Command<OutputEdit>> Commands(RhinoDoc doc)
         => [

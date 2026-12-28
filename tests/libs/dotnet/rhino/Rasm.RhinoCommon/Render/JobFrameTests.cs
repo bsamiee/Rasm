@@ -31,7 +31,7 @@ public sealed class JobFrameTests {
         Point3d corner = new(6, 4, 1);
         Point3d end = new(x, y, z);
         Point3d halfway = corner + (end - corner) / 2d;
-        AnimationSequence flight = new(new AnimationKind.Flythrough(new CameraPath.FromPoints([start, corner, end])), 3, None, None, None, AnimationQuality.Draft);
+        AnimationSequence flight = new(new AnimationKind.Flythrough(new CameraPath.FromPoints([start, corner, end])), 3) { Quality = AnimationQuality.Draft };
 
         Seq<JobFrame> frames = await RhinoHost.RunAsync(RhinoHost.Headless(doc => JobFrame.Of(doc, flight, opening: Some(new CameraView(
             new Plane(start, -Vector3d.YAxis, Vector3d.ZAxis), corner, new CameraLens.Perspective(double.Pi / 4d),

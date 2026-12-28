@@ -20,13 +20,13 @@ public sealed class MaterialSamplingTests(Fixtures fixtures) {
         const int Channel = 3;
         const TextureWrapType Wrap = TextureWrapType.Clamped;
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(material_property.fuzz, [1f, 1f, 1f, 0.5f]), [
-            PropertyPlane.Of(material_property.geometry_opacity, Row(new(0.125f), new(0.875f))),
-            PropertyPlane.Of(material_property.height, Row(new(-0.0005f), new(0.0005f))),
-            PropertyPlane.Of(material_property.specular_roughness, Row(new(0.375f), new(0.625f))),
-            PropertyPlane.Of(material_property.slope_variance, Row(new(0f), new(0.25f))),
-            PropertyPlane.Of(material_property.coat, Row(new(1f, 1f, 1f, 0.25f), new(1f, 1f, 1f, 0.75f))),
-            PropertyPlane.Of(material_property.coat_roughness, Row(new(0.125f), new(0.875f))),
+        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Fuzz, [1f, 1f, 1f, 0.5f]), [
+            PropertyPlane.Of(MaterialProperty.GeometryOpacity, Row(new(0.125f), new(0.875f))),
+            PropertyPlane.Of(MaterialProperty.Height, Row(new(-0.0005f), new(0.0005f))),
+            PropertyPlane.Of(MaterialProperty.SpecularRoughness, Row(new(0.375f), new(0.625f))),
+            PropertyPlane.Of(MaterialProperty.SlopeVariance, Row(new(0f), new(0.25f))),
+            PropertyPlane.Of(MaterialProperty.Coat, Row(new(1f, 1f, 1f, 0.25f), new(1f, 1f, 1f, 0.75f))),
+            PropertyPlane.Of(MaterialProperty.CoatRoughness, Row(new(0.125f), new(0.875f))),
         ]).ThrowIfFail();
         HashMap<TextureType, (RenderMaterial.StandardChildSlots Slot, float Left, float Right)> expected = HashMap(
             (TextureType.PBR_Alpha, (RenderMaterial.StandardChildSlots.PbrAlpha, 0.125f, 0.875f)),

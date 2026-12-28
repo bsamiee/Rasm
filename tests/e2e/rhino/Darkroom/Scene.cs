@@ -166,9 +166,9 @@ public static partial class Scene {
                 view.SetCameraLocations(Point3d.Origin, new Point3d(12d, -16d, 10d));
                 view.ZoomExtents();
                 using (RenderSettings settings = doc.RenderSettings) {
-                    Require(settings.UserDictionary.Set(nameof(CyclesSettings.UseDocumentSamples), val: true)
-                        && settings.UserDictionary.Set(nameof(CyclesSettings.Samples), Samples)
-                        && settings.UserDictionary.Set(nameof(CyclesSettings.Seed), Seed)
+                    Require(settings.UserDictionary.Set(nameof(RenderQuality.UseDocumentSamples), val: true)
+                        && settings.UserDictionary.Set(nameof(RenderQuality.Samples), Samples)
+                        && settings.UserDictionary.Set(nameof(RenderQuality.Seed), Seed)
                         && settings.UserDictionary.Set(nameof(CyclesSettings.UseAdaptiveSampling), val: false), "Rhino refused the document Cycles settings.");
                     settings.UseViewportSize = false;
                     settings.ImageSize = extent;
@@ -179,7 +179,7 @@ public static partial class Scene {
                     sun.Enabled = false;
                 }
 
-                _ = (new RenderJob { Renderer = new Renderer.Installed(rhinoRender) }.Run(doc, static _ => unitIO).Bind(_ => IO.lift(FinishScene).OnMainThread)
+                _ = (new RenderJob { Renderer = rhinoRender }.Run(doc, static _ => unitIO).Bind(_ => IO.lift(FinishScene).OnMainThread)
                     | @catch(error => IO.lift(() => Published(error.ToString())))).RunAsync(CancellationToken.None).AsTask();
             });
 
@@ -206,9 +206,9 @@ public static partial class Scene {
                 using (PostEffectCollection effects = settings.PostEffects)
                 using (PostEffectData data = effects.SingleOrDefault(static item => item.LocalName is "Darkroom")
                            ?? throw new InvalidOperationException("Darkroom was absent from the document post effects after Rhino Render initialized them.")) {
-                    Require(settings.UserDictionary.TryGetBool(nameof(CyclesSettings.UseDocumentSamples), out bool documentSamples) && documentSamples
-                        && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Samples), out int samples) && samples == Samples
-                        && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Seed), out int seed) && seed == Seed
+                    Require(settings.UserDictionary.TryGetBool(nameof(RenderQuality.UseDocumentSamples), out bool documentSamples) && documentSamples
+                        && settings.UserDictionary.TryGetInteger(nameof(RenderQuality.Samples), out int samples) && samples == Samples
+                        && settings.UserDictionary.TryGetInteger(nameof(RenderQuality.Seed), out int seed) && seed == Seed
                         && settings.UserDictionary.TryGetBool(nameof(CyclesSettings.UseAdaptiveSampling), out bool adaptive) && !adaptive,
                         "Rhino did not retain the requested Cycles settings.");
                     data.On = true;

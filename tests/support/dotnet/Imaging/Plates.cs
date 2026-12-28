@@ -32,7 +32,7 @@ internal static class Plates {
     private static readonly Lazy<ImmutableArray<Func<Guid, float, Effect>>> s_scene = new(static () => [
         Graded<SceneExposure>(static (state, delta) => state with { Stops = delta }),
         Graded<PrimaryGrade>(static (state, delta) => state with { Contrast = state.Contrast + delta, Pivot = 0.1f, Vibrance = 0.12f, Saturation = 1.04f }),
-        Graded<ToneZones>(static (state, delta) => state with { Zones = state.Zones with { SContrast = state.Zones.SContrast + delta } }),
+        Graded<ToneZones>(static (state, delta) => state with { SContrast = state.SContrast + delta }),
         Graded<ColorDecisionList>(static (state, delta) => state with {
             Correction = state.Correction with { Slope = state.Correction.Slope + new Vector3(delta, 0f, -delta), Offset = new(0.01f), Power = new(1.02f), Saturation = 1.03f },
         }),

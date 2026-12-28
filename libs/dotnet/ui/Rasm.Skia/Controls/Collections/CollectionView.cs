@@ -131,17 +131,9 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public override View Build(BuildContext context) {
         CollectionView<T> shown = (Disabled ? this with {
             Items = Items with { Settable = false },
-            Chosen = Chosen.Map(static bound => bound with { Settable = false }),
-            Open = Open.Map(static bound => bound with { Settable = false }),
             Hovered = None,
-            Activated = None,
-            Renamed = None,
             Followed = None,
             Added = None,
-            Lifted = None,
-            Carried = None,
-            Dropped = None,
-            Moved = None,
             Cancelled = None,
         } : this) with {
             Selected = toHashSet(Selection.Of(Chosen).Ordered),
@@ -150,7 +142,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         };
         (View drawn, Option<IO<Unit>> first) = shown.Populated(context);
         View mixed = Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
-        return Query.Above(Disabled ? mixed.WithState(StyleState.Disabled) : mixed, first);
+        return Disabled ? Query.Above(mixed.WithState(StyleState.Disabled)) : Query.Above(mixed, first);
     }
 
     // --- [ARRANGEMENTS]
@@ -395,7 +387,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     internal Option<IO<Unit>> Toggling(Key key)
         => Open.Map(open => Keyed.Toggled(open, key))
-            .IfNone(() => Layout.Map(layout => layout.Unfolded(Unfolding(key))).Map(static unfolded => unfolded.Write(EditPhase.Commit, !unfolded.Value.IfNone(false))));
+            .IfNone(() => Layout.Map(layout => layout.Unfolded(Unfolding(key))).Map(static unfolded => unfolded.Write(EditPhase.Commit, !unfolded.Value.IfNone(noneValue: false))));
 
     internal Key Unfolding(Key key) => Key.Map(key.Under).IfNone(key);
 }

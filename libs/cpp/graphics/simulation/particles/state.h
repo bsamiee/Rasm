@@ -22,6 +22,13 @@ typedef struct simulation_particle {
         MEANING("Births before its own. A cell of a grid gives its place in the grid, counted down from the last number, however time is cut. Every draw a particle makes starts from this");
     uint16_t source MEANING("Place of its source in the design");
     uint16_t kin MEANING("Draw it shares with the particle that gave birth to it, and so with that one's other children");
+#ifdef __METAL_VERSION__
+    auto ended() const -> bool { return age >= life; }
+
+    auto began(const float interval) const -> float { return metal::max(age - interval, 0.0F); }
+
+    auto flown(const float interval) const -> float { return metal::max(metal::min(age, life) - began(interval), 0.0F); }
+#endif
 } simulation_particle;
 
 typedef struct simulation_particle_home {
@@ -36,7 +43,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_ove
 } simulation_particle_overflow;
 
 typedef struct simulation_particle_store {
-    uint32_t living MEANING("Living particles, whose places the order lists");
+    uint32_t living MEANING("Particles whose places the order lists: the living, and those that ended since the state before, which a picture shows for the part of its exposure they lived");
     uint32_t number MEANING("Births so far");
     uint32_t waiting MEANING("Births each source still owes")[simulation_particle_source_limit];
 } simulation_particle_store;
@@ -51,18 +58,22 @@ typedef struct simulation_particle_batch {
 
 typedef struct simulation_particle_births {
     uint32_t count MEANING("Births there is room for");
-    uint32_t entries MEANING("Batches, with the cells of grids and the children as one each");
+    uint32_t entries MEANING("Batches, with the cells of grids as one");
     uint32_t living MEANING("Particles before this step");
     uint32_t survivors;
     uint32_t number;
     uint32_t evicted MEANING("Oldest survivors that end to make room");
-    uint32_t starts
-        MEANING("Births before those of each batch, before the cells of grids, before the children, and all of them")[simulation_particle_source_limit + simulation_particle_batch_limit + 3];
-    simulation_particle_batch batches MEANING("Births that waited, then those of this step. The cells of grids and the children come after them, without a batch")[simulation_particle_source_limit
-                                                                                                                                                                   + simulation_particle_batch_limit];
+    uint32_t starts MEANING("Births before those of each batch, before the cells of grids, and all of them")[simulation_particle_source_limit + simulation_particle_batch_limit + 2];
+    simulation_particle_batch batches
+        MEANING("Births that waited, then those of this step. The cells of grids come after them, without a batch")[simulation_particle_source_limit + simulation_particle_batch_limit];
 } simulation_particle_births;
+
+typedef struct simulation_particle_brood {
+    uint32_t count MEANING("Children there is room for");
+    uint32_t elders MEANING("Particles before them in the order");
+} simulation_particle_brood;
 
 static_assert(sizeof(simulation_particle) == 64U && alignof(simulation_particle) == 4U && __builtin_offsetof(simulation_particle, density) == 48U);
 static_assert(sizeof(simulation_particle_store) == 72U && sizeof(simulation_particle_batch) == 20U);
 static_assert(sizeof(simulation_particle_home) == 28U && alignof(simulation_particle_home) == 4U);
-static_assert(sizeof(simulation_particle_births) == 1956U && alignof(simulation_particle_births) == 4U);
+static_assert(sizeof(simulation_particle_births) == 1952U && alignof(simulation_particle_births) == 4U);

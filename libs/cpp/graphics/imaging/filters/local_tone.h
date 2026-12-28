@@ -120,8 +120,8 @@ static_assert(sizeof(Tone_by_area) == 160U && alignof(Tone_by_area) == 8U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-[[gnu::nothrow]] size_t imaging_local_tone_plan(
-    const Tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] RECORD(local_tone_role) size_t
+    imaging_local_tone_plan(const Tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

@@ -41,14 +41,14 @@ public static class MaterialEditor {
     };
 
     public static Group<MaterialDesign> Of(MaterialGrouping grouping,
-        [Description("How the values one lane of a field gives spread over the object at hand. A curve is drawn over it, and a point can stand at a share of the surface")]
-        Func<string, field_lane, Option<IDistribution>>? spread = null)
+        [Description("How one lane of a property measured on the object at hand spreads over it. A curve that follows it is drawn over that, and a point can stand at a share of the surface")]
+        Func<MaterialProperty, int, Option<EmpiricalDistribution>>? spread = null)
         => new() {
             Content = (snapshot, _) => snapshot.Targets.Head.Filter(static design => design.Library.IsSucc).ToSeq().Bind(design =>
                 grouping.Switch(new Rows(design, spread ?? s_even), stage: static rows => rows.Staged, subject: static rows => rows.Grouped)),
         };
 
-    private static readonly Func<string, field_lane, Option<IDistribution>> s_even = static (_, _) => None;
+    private static readonly Func<MaterialProperty, int, Option<EmpiricalDistribution>> s_even = static (_, _) => None;
 
     [Description("The one control at a path of a stage")]
     internal static Option<Field<MaterialDesign>> Field(MaterialStep step, string path)
@@ -70,7 +70,7 @@ public static class MaterialEditor {
 
     // --- [GROUPS]
 
-    private sealed record Rows(MaterialDesign Design, Func<string, field_lane, Option<IDistribution>> Spread) {
+    private sealed record Rows(MaterialDesign Design, Func<MaterialProperty, int, Option<EmpiricalDistribution>> Spread) {
         internal Seq<Row<MaterialDesign>> Staged
             => Shared.Cons(Seq((StageList.Formed, "Formed"), (StageList.Weathered, "Weathered")).Map<Row<MaterialDesign>>(list => Listed(list.Item1, list.Item2))
                 + Design.Steps.Choose(static step => step.Place.StartsWith("chains.", StringComparison.Ordinal) ? Some(step.Place.Split('.')[1]) : None).Distinct()
@@ -94,20 +94,20 @@ public static class MaterialEditor {
         private Row<MaterialDesign> Shared
             => new Group<MaterialDesign>(toSeq(Design.Fields.Filter(static field => field.Name.IsSome).OrderByDescending(static field => field.Record<field_value>().IsSome)).Map<Row<MaterialDesign>>(Stage)) {
                 Name = "Shared", Key = new Key.Named("fields"),
-                Actions = [Adding("Add field", static role => role is material_role.field, static (name, record, preset) => MaterialEdit.Field(name, record, preset))],
+                Actions = [Adding("Add field", static role => role is MaterialRole.Field, static (name, record, preset) => MaterialEdit.Field(name, record, preset))],
             };
 
         private Group<MaterialDesign> Listed(StageList list, string name)
             => new(Laid(list.Place)) {
                 Name = name, Key = new Key.Named(list.Place),
-                Actions = [Adding("Add stage", static role => role is not material_role.field and not material_role.part, (stage, record, preset) => MaterialEdit.Add(stage, record, preset, list))],
+                Actions = [Adding("Add stage", static role => role is not MaterialRole.Field and not MaterialRole.Part, (stage, record, preset) => MaterialEdit.Add(stage, record, preset, list))],
             };
 
         private Seq<Row<MaterialDesign>> Laid(string list)
             => toSeq(Design.Steps.Filter(step => step.Place.StartsWith($"{list}[", StringComparison.Ordinal) && step.Place.IndexOf(']', list.Length) == step.Place.Length - 1)
                 .DistinctBy(static step => step.Place)).Map<Row<MaterialDesign>>(Stage);
 
-        private static Command<MaterialDesign> Adding(string name, Func<material_role, bool> fits, Func<string, MaterialRecord, Option<MaterialPreset>, MaterialEdit> added)
+        private static Command<MaterialDesign> Adding(string name, Func<MaterialRole, bool> fits, Func<string, MaterialRecord, Option<MaterialPreset>, MaterialEdit> added)
             => Row.Choose<MaterialDesign, (MaterialRecord Record, Option<MaterialPreset> Preset)>(name,
                 held => held.Library.Map(static library => library.Listing.Records).IfFail([]).Filter(record => record.Role.Exists(fits))
                     .Bind(static record => record.Presets.IsEmpty ? Seq((record, Option<MaterialPreset>.None)) : record.Presets.Map(preset => (record, Some(preset)))),
@@ -198,7 +198,7 @@ public static class MaterialEditor {
                 Weight = rows.Weight.ToOption().Map<Func<MaterialDesign, MaterialRow, float>>(_ => (_, row) => rows.Weights(row.Design).Bind(shares => shares.Rows.At(row.Number)).Map(static share => (float)share.Part).IfNone(0f)),
                 Added = Row.Choose<MaterialDesign, Option<MaterialPreset>>("Add", _ => record.Presets.IsEmpty ? [None] : record.Presets.Map(static preset => Some(preset)),
                     (held, preset) => held.Edit(MaterialEdit.Stated($"{list}[]", ("base", MaterialEdit.Text(preset.Map(static chosen => chosen.Name)))))) with {
-                    Face = (_, preset) => new Item<Option<MaterialPreset>>(preset.Map(static chosen => chosen.Title).IfNone(record.Title)) { Section = preset.Map(static chosen => chosen.Family) },
+                    Face = (_, preset) => new Item<Option<MaterialPreset>>(preset.Map(static chosen => chosen.Title).IfNone(record.Title)) { Section = preset.Bind(static chosen => chosen.Family) },
                 },
             };
 
@@ -231,7 +231,7 @@ public static class MaterialEditor {
 
     // --- [CONTROLS]
 
-    private static Seq<Field<MaterialDesign>> Controls(MaterialStep step, MaterialPlace place, string title, Func<string, field_lane, Option<IDistribution>> spread) {
+    private static Seq<Field<MaterialDesign>> Controls(MaterialStep step, MaterialPlace place, string title, Func<MaterialProperty, int, Option<EmpiricalDistribution>> spread) {
         (string key, string path) = (step.Key, place.Path);
         string at = $"{key}.{path}";
         return place.Parameter switch {
@@ -333,7 +333,7 @@ public static class MaterialEditor {
     private static Option<long> Bits(MaterialDesign design, string key, string path) => design.Step(key).Bind(now => now.Lanes(path)).Bind(static lanes => lanes.Head).Map(static bits => (long)bits);
 
     [Description("Fields a control can follow, and the one it follows now where it reads another lane of it or reads it elsewhere")]
-    private static Seq<Driver> Drivers(MaterialStep step, string path, MaterialParameter parameter, Func<string, field_lane, Option<IDistribution>> spread) {
+    private static Seq<Driver> Drivers(MaterialStep step, string path, MaterialParameter parameter, Func<MaterialProperty, int, Option<EmpiricalDistribution>> spread) {
         field_reach reach = parameter is MaterialParameter.Valued { PerPiece: true } ? field_reach.piece : field_reach.texel;
         Seq<Driver> offered = step.Fields.Filter(field => field.Name.IsSome && !ReferenceEquals(field, step))
             .Map(field => Drive(field, FieldDriver.Of(field.Key, parameter.Lanes > 1 && field.Stage.Lanes > 1 ? field_lane.each : field_lane.x, reach), field.Title)).Strict();
@@ -343,7 +343,7 @@ public static class MaterialEditor {
                              select Drive(field, curve.Driver, $"{field.Title}, {held.Lane.Map(static lane => lane.ToString()).IfNone("")}, {held.Reach}"))).Strict();
 
         Driver Drive(MaterialStep field, Key key, string name) => new(key, name) {
-            Section = field.Stage.Title, Help = field.Stage.Meaning, Distribution = FieldDriver.Read(key).Bind(static held => held.Lane).Bind(lane => spread(field.Key, lane)),
+            Section = field.Stage.Title, Help = field.Stage.Meaning, Distribution = from read in field.Record<material_reading>() from lane in FieldDriver.Read(key).Bind(static held => held.Lane) from held in spread(read.property, (int)lane) select held,
             Scale = field.Record<field_value>().Map(static value => Scaled(value.unit, "", whole: false, Some(((double)value.least, (double)value.most)).Filter(static ends => ends.Item1 < ends.Item2))).IfNone(Scale.Free),
         };
     }
@@ -354,7 +354,7 @@ public static class MaterialEditor {
         => Scaled(parameter.Unit, parameter.Code, whole, from low in parameter.Low from high in parameter.High where low < high select (low, high))
             .Within(parameter.Least.IfNone(double.NegativeInfinity), parameter.Most.IfNone(double.PositiveInfinity));
 
-    private static Scale Scaled(parameter_unit unit, string code, bool whole, Option<(double Low, double High)> usual) {
+    internal static Scale Scaled(parameter_unit unit, string code, bool whole, Option<(double Low, double High)> usual) {
         int decimals = usual.Map(static range => int.Clamp(2 - (int)double.Floor(double.Log10(range.High - range.Low)), 0, 6)).IfNone(2);
         return Quantity(unit).Map(static key => new Scale(Notation.Storing(key))).IfNone(() => (unit, whole) switch {
             (parameter_unit.one, true) => Scale.Count,

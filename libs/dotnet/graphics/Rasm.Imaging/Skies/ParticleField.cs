@@ -30,7 +30,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     public static ParticleField BokehLights { get; } = Default with {
         Elements = new Scatter(ShortSideLength.Create(0.21f), ShortSideLength.Create(0.033f)) {
-            Evenness = 0.4f, Density = 0.32f, Brightness = -0.8f, Levels = 3, Sizes = Patterns.Distribution.PerLevel(1.15f, 3), Lights = Patterns.Distribution.PerLevel(0.25f, 3),
+            Evenness = 0.4f, Density = 0.32f, Brightness = -0.8f, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(0.25f, 3),
         },
         Depth = 2.6f,
         DepthVariation = 0.85f,
@@ -71,7 +71,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     [Description("Places, sizes and light of the nearest particles. Farther ones are copies of them, smaller and slower")]
     public Scatter Elements { get; init; } =
-        new(ShortSideLength.Create(0.093f), ShortSideLength.Create(0.0024f)) { Density = 0.38f, Brightness = -0.5f, Levels = 3, Sizes = Patterns.Distribution.PerLevel(1.15f, 3), Lights = Patterns.Distribution.PerLevel(-0.25f, 3), LightByRank = -1f };
+        new(ShortSideLength.Create(0.093f), ShortSideLength.Create(0.0024f)) { Density = 0.38f, Brightness = -0.5f, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(-0.25f, 3), LightByRank = -1f };
 
     [Description("Light particles give off, each a color of its own along the ramp")]
     public ColorRamp Colors { get; init; } = Ramps.Between(
@@ -204,7 +204,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
                select (from plane in scene
                        from near in Nearest
                        let meters = (float)near.Meters * distance
-                       select (Picture)new Picture.Masked(laid, [new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.red, meters, meters * spread), Some(plane), Inverted: false)])).IfNone(laid);
+                       select (Picture)new Picture.Masked(laid, [new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Red, meters, meters * spread), Some(plane), Inverted: false)])).IfNone(laid);
     }
 
     [Description("A layer whose elements travel so many short sides a second, right and down, as the shutter exposes it")]

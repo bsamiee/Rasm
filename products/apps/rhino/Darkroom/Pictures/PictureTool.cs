@@ -120,20 +120,20 @@ internal closed record PictureTool {
                 .. ratios.Map(ratio => Row.Run<Workspace>(ratio.Title(culture), held => Taken(held, ratio)).Chosen(ratio == Ratio)),
                 Overlays.Folded(nameof(FrameRatio.Paper), Ratio is FrameRatio.Paper ? Ratio.Title(culture) : Wording.Write(culture, "Frame.Paper"),
                     FrameRatio.Sheets(culture, print.Map(static held => held.PerInch).IfNone(300d)).Map(sheet => Row.Run<Workspace>(sheet.Title(culture), held => Taken(held, sheet))
-                        .Chosen(Ratio == sheet && chosen is RenderSize.Fixed output && output.Pixels == sheet.Pixels))),
-                Overlays.Folded(nameof(RenderSize), chosen is RenderSize.Fixed selected ? Width(selected) : Wording.Write(culture, "Frame.Size"), [
-                    Row.Run<Workspace>(Wording.Write(culture, "Frame.ViewportSize"), static held => Sized(held, new RenderSize.Viewport())).Chosen(chosen is RenderSize.Viewport),
-                    .. FrameRatio.Presets(aspect).Map(preset => Row.Run<Workspace>(Width(preset), held => Sized(held, preset with { Print = print }))
-                        .Chosen(chosen is RenderSize.Fixed current && current.Pixels == preset.Pixels)),
+                        .Chosen(Ratio == sheet && chosen.Pixels == Some(sheet.Pixels)))),
+                Overlays.Folded(nameof(RenderSize), chosen.Pixels.Map(Width).IfNone(() => Wording.Write(culture, "Frame.Size")), [
+                    Row.Run<Workspace>(Wording.Write(culture, "Frame.ViewportSize"), static held => Sized(held, new RenderSize())).Chosen(chosen.Pixels.IsNone),
+                    .. FrameRatio.Presets(aspect).Map(preset => Row.Run<Workspace>(preset.Pixels.Map(Width).IfNone(""), held => Sized(held, preset with { Print = print }))
+                        .Chosen(chosen.Pixels == preset.Pixels)),
                 ]),
-                .. chosen is RenderSize.Fixed stated ? Printed(stated) : [],
+                .. chosen.Pixels.IsSome ? Printed(chosen) : [],
                 Row.Change<Workspace>(Wording.Write(culture, "Frame.Safe"), held => held.Tooled(Some<PictureTool>(this with { SafeFrames = !SafeFrames }))).Chosen(SafeFrames),
                 Overlays.Done(culture),
             ];
 
-            string Width(RenderSize.Fixed size) => Wording.Write(culture, "Frame.Width", ("width", size.Pixels.Width));
+            string Width(Size pixels) => Wording.Write(culture, "Frame.Width", ("width", pixels.Width));
 
-            Seq<Row<Workspace>> Printed(RenderSize.Fixed size) => [
+            Seq<Row<Workspace>> Printed(RenderSize size) => [
                 Row.Run<Workspace>(print.Map(held => Wording.Write(culture, "Frame.DensityValue", ("density", held.PerInch))).IfNone(() => Wording.Write(culture, "Frame.Density")), held =>
                     from density in Resolution(held)
                     from changed in StockDialog.Number(Wording.Write(culture, "Frame.Density"), Scale.Free.Above(1d), held.Document, Some(density.PerInch))
@@ -149,11 +149,11 @@ internal closed record PictureTool {
                 => print.Map(IO.pure).IfNone(() => RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => PrintResolution.Of(settings))));
 
             IO<Unit> Taken(Workspace held, FrameRatio ratio)
-                => (ratio, held.Now.Size) switch {
+                => (ratio, held.Now.Size.Pixels) switch {
                     (FrameRatio.Paper { RenderSize: var sheet, Dpi: var dpi }, _) => Sized(held, sheet with { Print = held.Now.Print.Map(kept => kept with { PerInch = dpi }) || sheet.Print }),
-                    (FrameRatio.Whole or FrameRatio.Proportion, RenderSize.Fixed current)
-                        => Sized(held, current with { Pixels = FrameRatio.Extent(current.Pixels.Width, ratio.AspectAt(view)) }),
-                    (FrameRatio.Crop, _) or (_, RenderSize.Viewport) => unitIO,
+                    (FrameRatio.Whole or FrameRatio.Proportion, var pixels) => pixels.Traverse(size =>
+                        Sized(held, held.Now.Size with { Pixels = FrameRatio.Extent(size.Width, ratio.AspectAt(view)) })).As().Map(static _ => unit),
+                    (FrameRatio.Crop, _) => unitIO,
                 } >> held.Write(live => live.Tooled(Some<PictureTool>(this with { Ratio = ratio })));
 
             static string Named(UnitSystem unit) => Localization.UnitSystemName(unit, capitalize: true, singular: false, abbreviate: false);

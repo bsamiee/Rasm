@@ -9,12 +9,14 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Video;
 using UnitsNet;
 using UnitsNet.Units;
 using Wacton.Unicolour;
@@ -221,7 +223,7 @@ public closed record Healing : IEffect<Healing> {
         => Holes.Plane(light, context).Map(place => (
             Open: place.Fold(light, static (whole, plane) => new Picture.Positional(whole, new PositionalOperation.Channels(
                 new Picture.Masked(whole, [
-                    new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.red, 0f, 1f / byte.MaxValue), Some(plane), Inverted: true),
+                    new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Red, 0f, 1f / byte.MaxValue), Some(plane), Inverted: true),
                     new Mask(MaskOperation.Multiply, MaskKey.Alpha, None, Inverted: false),
                 ]),
                 ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceRed))),
@@ -237,7 +239,7 @@ public closed record Healing : IEffect<Healing> {
                 },
             },
             Cloned cloned => around with { Donors = [new RepairDonor(input, Recorded: false) { Offset = Vector2.Round(cloned.Offset * context.Canvas.ShortSide) }] },
-            Recorded => context.Beside.Traverse(static held => ((Healing)held.State).Lent(held.Light, held.Context)).As().Map(frames => around with {
+            Recorded => context.Beside.Bind(static beside => beside.Traverse(static held => ((Healing)held.State).Lent(held.Light, held.Context)).As()).Map(frames => around with {
                 Donors = frames.Map(frame => new RepairDonor(frame.Open, Recorded: true) {
                     Motion = Some((context.Motion(new Picture.Filtered(input, around), frame.Closed), ShadingTypes.motion_field_displacement(1f), 1f)),
                 }).Strict(),
@@ -319,13 +321,18 @@ public closed record Deblurring : IEffect<Deblurring> {
     }
 }
 
-[Description("Cuts a subject out along its hair, frees its colors of what lay behind it, and shows it over a picture, a color or nothing")]
+[Description("Cuts a subject out along its hair, frees its colors of what lay behind it, lights it again, and shows it before a picture, a color or nothing")]
 public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
     public static Cutout Default { get; } = new();
+    public static Cutout Clip { get; } = new() { Edge = Foreground.Clip };
+    public static Cutout Sky { get; } = new() { Matte = Coverage.Sky, Edge = Foreground.Sky };
     public static Seq<DomainRule<Cutout>> Domains { get; } = [DomainRule.Of(static (Cutout state) => state.Backdrop, static _ => EffectFiles.Picture)];
 
-    [Description("Share of each pixel the subject covers")]
+    [Description("Share of each pixel the subject covers. A rough one serves where the edge is found from the picture")]
     public Coverage Matte { get; init; } = new CoverageSource.Subject();
+
+    [Description("How the edge of the subject is found, how it holds in a clip, and how much light it takes from what stands behind it")]
+    public Foreground Edge { get; init; } = Foreground.Hair;
 
     [Description("Picture behind the subject, cut and scaled to fill the frame")]
     public Option<string> Backdrop { get; init; }
@@ -333,27 +340,66 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
     [Description("Color behind the subject and behind that picture")]
     public Option<Unicolour> Color { get; init; }
 
-    [Description("Weight that keeps colors even where the matte is flat")]
-    [Range(0f, 1f), Usual(0.001d, 0.02d)] public float Smoothness { get; init; } = 0.005f;
+    [Description("Lamps that light the subject alone")]
+    public Option<DepthRelight> Light { get; init; }
 
-    [Description("How much closer the colors follow where the matte changes")]
-    [Range(0f, 100f), Usual(0.05d, 2d)] public float EdgeWeight { get; init; } = 0.1f;
+    private bool Steady => Edge.HalfLife > NodaTime.Duration.Zero;
 
-    [Description("Rounds of the estimate at each size")]
-    [Range(1, 64), Usual(1d, 4d)] public int Sweeps { get; init; } = 3;
-
-    public EffectNeeds Needs => Matte.Needs + new EffectNeeds { Images = Backdrop.ToSeq() };
+    public EffectNeeds Needs => Matte.Needs + Light.Map(static light => light.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Backdrop.ToSeq(), Time = Steady, Shot = Steady };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from matte in Matte.Plane(input, context)
-           from image in Backdrop.Traverse(context.Image).As()
+        => from scene in Behind(context)
+           from shown in context.Shot.Filter(shot => Steady && context.Time.IsSome && !shot.Unstated && context.Number >= 0).Match(
+               Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Field(frame with { Settings = parts }), scene, context)).As()),
+               None: () => Parted(input, context).Bind(found => found.Traverse(settings => Shown(input, settings, parts => new Picture.Filtered(input, parts), scene, context)).As()))
+           select shown.Map(static picture => (EffectResult)picture);
+
+    private Fin<Option<Picture>> Behind(EffectContext context)
+        => from image in Backdrop.Traverse(context.Image).As()
            from color in Color.Traverse(held => context.Table([held])).As()
-           let grounds = color.Map(Picture (texel) => new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Resampling.Nearest))).ToSeq()
+           let grounds = color.Map(Picture (texel) => new Picture.Filtered(new Picture.Positional(texel, new PositionalOperation.Alpha(AlphaConvention.Associated)), new ImageFilter.Scale(context.Extent, Resampling.Nearest))).ToSeq()
                + image.Map(frame => new PictureSequence(frame.Extent, 1d, _ => Picture.Of(frame, context.Encoding)).Covering(0, context.Extent)).ToSeq()
-           select matte.Map(plane => {
-               Picture subject = new Picture.Filtered(input, new ImageFilter.Foreground(plane, Smoothness, EdgeWeight, Sweeps));
-               return (EffectResult)grounds.Add(subject).Reduce(static (ground, layer) => BlendingMode.Normal.Composite(ground, layer, 1f, []));
+           select grounds.Head.Map(ground => grounds.Tail.Fold(ground, static (below, layer) => BlendingMode.Normal.Composite(below, layer, 1f, [])));
+
+    private Fin<Option<ImageFilter.Foreground>> Parted(Picture input, EffectContext context) => Matte.Plane(input, context).Map(plane => plane.Map(matte => new ImageFilter.Foreground(matte, Edge)));
+
+    [Description("The subject alone or before a scene, given a drawing of each of its parts")]
+    private Fin<Picture> Shown(Picture input, ImageFilter.Foreground settings, Func<ImageFilter.Foreground, Picture> drawn, Option<Picture> scene, EffectContext context)
+        => from lit in Light.Traverse(light => light.Over(drawn(settings with { Part = ForegroundPart.Subject }), context).Map(subject => drawn(settings).Recolored(subject.Opaque))).As()
+           select scene.Match<Picture>(
+               Some: behind => lit.Match<Picture>(
+                   Some: cutout => new Picture.Filtered(input, settings with {
+                       Part = ForegroundPart.Composed, Scene = Some(behind), Lit = Some((cutout, drawn(settings with { Part = ForegroundPart.Backdrop }))),
+                   }),
+                   None: () => drawn(settings with { Part = ForegroundPart.Composed, Scene = Some(behind) })),
+               None: () => lit.IfNone(() => drawn(settings)));
+
+    [Description("The frame of a shot that is drawn. One before it finds its coverage alone, which the next goes on from")]
+    private Fin<Option<PartedFrame>> Streamed(Picture input, double rate, EffectContext context)
+        => from keys in StreamFrame.Keys(context, [], context.Number + 1, number => NodaTime.Duration.FromSeconds(number / rate))
+           from passing in PixelExtent.Validated(1, 1)
+           from drawn in Framed(context.Number, (input, rate, keys, passing), context)
+           select drawn;
+
+    private Fin<Option<PartedFrame>> Framed(int number, (Picture Input, double Rate, Seq<UInt128> Keys, PixelExtent Passing) shot, EffectContext context)
+        => from held in context.Ahead(number, None).BindFail(error => number == context.Number ? (State: (IEffect)this, shot.Input, Context: context) : error)
+           from settings in ((Cutout)held.State).Parted(held.Input, held.Context)
+           let before = context.Ahead(number - 1, None).ToOption().Filter(_ => number > 0)
+           select settings.Map(parted => new PartedFrame(parted, held.Input) {
+               Number = number,
+               Key = shot.Keys[number],
+               Earlier = earlier => Framed(earlier, shot, context).Bind(found => found.ToFin(Fault.Of(ImagingReason.Missing, (nameof(Matte), earlier))))
+                   .Map(StreamFrame (frame) => frame with { Settings = frame.Settings with { Part = ForegroundPart.Coverage }, Passing = Some(shot.Passing) }),
+               Time = NodaTime.Duration.FromSeconds(number / shot.Rate),
+               Interval = Some(NodaTime.Duration.FromSeconds(1d / shot.Rate)),
+               Motion = before.Map(earlier => (held.Context.Motion(held.Input, earlier.Input), ShadingTypes.motion_field_displacement((float)(-1d / shot.Rate)))),
            });
+}
+
+[Description("Picture of a clip parted into its subject and what lies behind, whose edge goes on from the picture before")]
+public sealed record PartedFrame(ImageFilter.Foreground Settings, Picture Picture) : StreamFrame(Picture) {
+    [Description("Way from this picture to the one before, along which the edge is carried")]
+    public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
 }
 
 public closed record Finishing : ProceduralField {

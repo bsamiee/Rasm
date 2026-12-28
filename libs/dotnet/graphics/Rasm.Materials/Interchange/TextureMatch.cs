@@ -75,7 +75,7 @@ public sealed record TextureMatch(string Path, string Material) {
             .ToLookup(static row => row.Found.Map(static found => found.Material).IfNone(row.Name.Whole), StringComparer.OrdinalIgnoreCase);
         return toSeq(sets).Bind(static set => {
             Seq<TextureFile> told = toSeq(set).Choose(static row => row.Stated || row.Found.Map(static found => found.File)).Strict();
-            bool both = Seq(material_property.@base, material_property.geometry_normal).ForAll(property => told.Exists(file => file.Channels.Exists(lane => lane.Stored.Property == property)));
+            bool both = Seq(MaterialProperty.Base, MaterialProperty.GeometryNormal).ForAll(property => told.Exists(file => file.Channels.Exists(lane => lane.Stored.Property == property)));
             bool spelled = both || set.Any(static row => row.Stated.IsSome || row.Found.Exists(static found => found.Letters is 0));
             return toSeq(set).Map(row => {
                 Option<TextureKnown> found = row.Found.Filter(held => held.Letters switch { 0 => true, 1 => both, _ => spelled });
@@ -128,16 +128,16 @@ internal sealed record TexturePicture(TextureMatch Match, PixelFrame Values) {
     internal Seq<TexturePart> Parts(PixelExtent size, (WrapMode Across, WrapMode Down) edges, Option<LevelRange> relief) {
         Func<int, Vector4> sample = MaterialMaps.Resized(Values, size, edges, !Match.File.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Transform is material_transform.identity)));
         return Match.File.ToSeq().Bind(file => file.Channels.Map((lane, index) => (
-                Match.Metadata.Fields.Find(TextureSet.RangeField(lane)).Bind(TextureSet.Span) || lane.Limits(file.Color && index < 3) || relief.Filter(_ => lane.Channel.Property is material_property.height))
-            .Filter(_ => lane.Channel.Property is not material_property.visibility || Values.Bounds.High[index] > 0f)
+                Match.Metadata.Fields.Find(TextureSet.RangeField(lane)).Bind(TextureSet.Span) || lane.Limits(file.Color && index < 3) || relief.Filter(_ => lane.Channel.Property is MaterialProperty.Height))
+            .Filter(_ => lane.Channel.Property is not MaterialProperty.Visibility || Values.Bounds.High[index] > 0f)
             .Map(range => new TexturePart(lane, lane.Inverted ? new LevelRange(range.High, range.Low) : range, index, sample))).Somes()).Strict();
     }
 
-    internal bool Holds(material_property property) => Match.File.Exists(file => file.Channels.Exists(lane => lane.Channel.Property == property));
+    internal bool Holds(MaterialProperty property) => Match.File.Exists(file => file.Channels.Exists(lane => lane.Channel.Property == property));
 
     internal Seq<TexturePart> Cutout(PixelExtent size, (WrapMode Across, WrapMode Down) edges)
-        => Match.File.Exists(static file => file.Channels.Exists(static lane => lane is { Channel.Property: material_property.color, Index: 0 })) && Values.Bounds.Low.W < 1f
-            ? [new TexturePart(new TextureLane(material_property.color.Channel, 3), new LevelRange(0f, 1f), 3, MaterialMaps.Resized(Values, size, edges))] : [];
+        => Match.File.Exists(static file => file.Channels.Exists(static lane => lane is { Channel.Property: MaterialProperty.Color, Index: 0 })) && Values.Bounds.Low.W < 1f
+            ? [new TexturePart(new TextureLane(MaterialProperty.Color.Channel, 3), new LevelRange(0f, 1f), 3, MaterialMaps.Resized(Values, size, edges))] : [];
 }
 
 internal sealed record TextureKnown(TextureFile File, Seq<TextureLane> Assumed, [property: Description("Letters that each stand for a channel, 0 where a word or capitals say it")] int Letters, string Material);
@@ -187,7 +187,7 @@ internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alo
         return text.Length is 1
             ? Listed(text, 1).Filter(_ => alone && Bare(Text[(start + 1)..]).Length is 0)
             : Listed(text, 0) || Listed(text.Length > 4 && text.EndsWith("map", StringComparison.Ordinal) ? text[..^3] : "", 0)
-                || Packed(text).Filter(lanes => count is 1 && (alone || spelled.All(char.IsUpper)) && lanes.Count is 3 or 4 && lanes.Exists(static lane => lane.Stored.Property is material_property.specular_roughness)
+                || Packed(text).Filter(lanes => count is 1 && (alone || spelled.All(char.IsUpper)) && lanes.Count is 3 or 4 && lanes.Exists(static lane => lane.Stored.Property is MaterialProperty.SpecularRoughness)
                     && lanes.Map(static lane => lane.Address).Distinct().Count == lanes.Count)
                     .Map(lanes => (File: new TextureFile(text, lanes.Strict()), Assumed: Seq<TextureLane>(), Letters: spelled.All(char.IsUpper) ? 0 : text.Length));
 
@@ -199,7 +199,7 @@ internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alo
     }
 
     private static IEnumerable<string> Suffixes(bool down)
-        => TextureProfile.Listed.Values.Where(profile => down == profile.Files.Exists(static file => file.Channels.Exists(static lane => lane is { Inverted: true, Channel.Property: material_property.geometry_normal })))
+        => TextureProfile.Listed.Values.Where(profile => down == profile.Files.Exists(static file => file.Channels.Exists(static lane => lane is { Inverted: true, Channel.Property: MaterialProperty.GeometryNormal })))
             .SelectMany(static profile => profile.Files.Map(Bare));
 
     private string Joined(int first, int count) => string.Concat(Words.Skip(first).Take(count).Map(static word => word.Text)).ToLowerInvariant();
@@ -257,8 +257,8 @@ internal static class PictureReading {
         float faced = coarse.Values.Average(static texel => float.Abs(((texel.AsVector3() * 2f) - Vector3.One).Length() - 1f) + (texel.Z < 0.5f ? 1f : 0f));
         float chroma = coarse.Values.Average(static texel => float.Max(texel.X, float.Max(texel.Y, texel.Z)) - float.Min(texel.X, float.Min(texel.Y, texel.Z)));
         return (faced, chroma) switch {
-            ( < 0.1f, _) => TextureFile.Of(material_property.geometry_normal).Head.Map(static file => (File: file, Assumed: Seq(file.Channels[1]))),
-            (_, > 0.02f) => TextureFile.Of(material_property.color).Head.Map(static file => (File: file, Assumed: Seq<TextureLane>())),
+            ( < 0.1f, _) => TextureFile.Of(MaterialProperty.GeometryNormal).Head.Map(static file => (File: file, Assumed: Seq(file.Channels[1]))),
+            (_, > 0.02f) => TextureFile.Of(MaterialProperty.Color).Head.Map(static file => (File: file, Assumed: Seq<TextureLane>())),
             _ => None,
         };
     }
@@ -272,7 +272,7 @@ internal static class PictureReading {
     }
 
     internal static Option<float> Relief(Seq<TexturePicture> pictures)
-        => (pictures.Find(static picture => picture.Holds(material_property.geometry_normal)), pictures.Find(static picture => picture.Holds(material_property.height))).Apply(static (normals, heights) => {
+        => (pictures.Find(static picture => picture.Holds(MaterialProperty.GeometryNormal)), pictures.Find(static picture => picture.Holds(MaterialProperty.Height))).Apply(static (normals, heights) => {
             bool down = normals.Match.File.Exists(static file => file.Channels.Exists(static lane => lane.Inverted));
             Coarse facing = Coarse.Of(normals.Values);
             Coarse raised = Coarse.Of(new PixelFrame(default, normals.Values.Size, normals.Values.Size, new PixelContent.Values(), block => {
@@ -281,7 +281,7 @@ internal static class PictureReading {
                 for (int index = 0; index < texels.Length; index++)
                     texels[index] = sample(index);
             }));
-            int component = heights.Match.File.Bind(static file => file.Channels.Map(static (lane, index) => (lane, index)).Find(static row => row.lane.Channel.Property is material_property.height))
+            int component = heights.Match.File.Bind(static file => file.Channels.Map(static (lane, index) => (lane, index)).Find(static row => row.lane.Channel.Property is MaterialProperty.Height))
                 .Map(static row => row.index).IfNone(0);
             (float together, float slopes, float steps) = facing.Compared((x, y) => (facing.Slope(x, y) * new Vector2(1f, down ? -1f : 1f), new Vector2(
                 (raised[x + 1, y] - raised[x - 1, y])[component] * raised.Across / 2f, (raised[x, y + 1] - raised[x, y - 1])[component] * raised.Down / (2f * raised.Aspect))));

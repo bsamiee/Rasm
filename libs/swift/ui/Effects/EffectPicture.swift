@@ -131,6 +131,13 @@ extension effect_placement {
 extension FieldPicture {
     public static func image(_ image: Image) -> Self { .made(DrawnPicture(image)) }
 
+    internal var held: (any MTLTexture)? {
+        switch source {
+        case .texture(let texture): texture
+        case .content, .file, .image, .made: nil
+        }
+    }
+
     fileprivate func numbers(in frame: EffectFrame) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
         switch (source, frame.grids) {
         case (.made(let reading as FieldReading), let grids?):
@@ -149,6 +156,17 @@ extension [FieldPicture?] {
 }
 
 extension Field { internal func image(in frame: EffectFrame) throws(RenderingError) -> Image { try FieldPreview(Following(self)).draw(in: frame).image(in: frame) } }
+
+extension MTLTexture {
+    internal func planes() throws(RenderingError) -> any MTLTexture {
+        let planes: (any MTLTexture)? =
+            textureType == .type2DArray ? self : makeTextureView(pixelFormat: pixelFormat, textureType: .type2DArray, levels: 0..<mipmapLevelCount, slices: 0..<1)
+        switch planes {
+        case let planes?: return planes
+        case nil: throw .unmet(.textureType(.type2DArray))
+        }
+    }
+}
 
 extension MTLPixelFormat {
     fileprivate var laid: Self? {

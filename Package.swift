@@ -425,9 +425,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Viewport", "libs/swift/ui/Viewport",
             [
-                "Effects", "EffectsLayout", "Imaging", "Interface", "Rendering", "ShadingLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms",
-                "MemberwiseInit", "OrderedCollections"
-            ], swift: resourceSwiftSettings), nil
+                "Effects", "EffectsLayout", "Imaging", "ReconstructionLayout", "Rendering", "ShadingLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "MemberwiseInit"
+            ]), nil
     )
 ]
 

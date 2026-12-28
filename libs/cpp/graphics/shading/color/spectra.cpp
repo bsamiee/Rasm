@@ -1,24 +1,18 @@
 #include "spectra.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <ranges>
 #include <span>
-
-namespace {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Received {
-    simd_float3 light;
-    std::size_t band;
-};
+#include <utility>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto received(const lamp_emitter& lamp) {
+auto shading_lamp_rendering(lamp_emitter lamp) noexcept -> lamp_rendering {
     constexpr auto steps = 256U;
     constexpr auto curves = std::span{cie_1931_observer.matching};
     constexpr auto rows = curves.size();
@@ -27,34 +21,25 @@ auto received(const lamp_emitter& lamp) {
     const float first = sampled ? std::max(cie_1931_observer.shortest, lamp.sampled.shortest) : cie_1931_observer.shortest;
     const float last = sampled ? std::min(end(cie_1931_observer, rows), end(lamp.sampled, std::size(lamp.sampled.values))) : end(cie_1931_observer, rows);
     const float width = std::max(last - first, 0.0F) / static_cast<float>(steps);
-    return std::views::indices(steps) | std::views::transform([=](std::uint32_t step) {
-        const float wavelength = first + width * (static_cast<float>(step) + 0.5F);
-        const float place = shading_table_place(wavelength, cie_1931_observer.shortest, cie_1931_observer.interval, static_cast<float>(rows - 1UZ));
-        const auto row = std::min(static_cast<std::size_t>(place), rows - 2UZ);
-        const auto matching = shading_between(curves[row], curves[row + 1UZ], place - static_cast<float>(row));
-        return Received{
-            .light = simd_float3{matching.x, matching.y, matching.z} * shading_lamp_power(lamp, wavelength),
-            .band = static_cast<std::size_t>(std::ranges::distance(std::begin(band_edges), std::ranges::upper_bound(band_edges, wavelength)))
-        };
-    });
-}
-
-}
-
-auto shading_lamp_rendering(lamp_emitter lamp) noexcept -> lamp_rendering {
-    const auto samples = received(lamp);
-    const auto gathered = [&](const auto share) {
-        return std::ranges::fold_left(samples, simd_float3{}, [&](const simd_float3 sum, const Received& sample) { return sum + sample.light * share(sample.band); });
+    const auto answered = [&](std::int32_t band) {
+        return std::ranges::fold_left(std::views::indices(steps), simd_float3{}, [&](const simd_float3 sum, std::uint32_t step) {
+            const float wavelength = first + width * (static_cast<float>(step) + 0.5F);
+            const float place = shading_table_place(wavelength, cie_1931_observer.shortest, cie_1931_observer.interval, static_cast<float>(rows - 1UZ));
+            const auto row = std::min(static_cast<std::size_t>(place), rows - 2UZ);
+            const auto matching = shading_between(curves[row], curves[row + 1UZ], place - static_cast<float>(row));
+            return sum + simd_float3{matching.x, matching.y, matching.z} * (shading_lamp_power(lamp, wavelength) * shading_band_share(band, wavelength));
+        });
     };
-    const float luminance = gathered([](std::size_t) static { return 1.0F; }).y;
-    const auto shown = [&](const auto share) {
-        const simd_float3 light = gathered(share) * (luminance > 0.0F ? 1.0F / luminance : 0.0F);
-        return shading_transformed(rec709_gamut.from_xyz, packed_float3{.x = light.x, .y = light.y, .z = light.z});
+    const auto light = [&]<std::int32_t... Band>(std::integer_sequence<std::int32_t, Band...>) { return std::array{answered(Band)...}; }(
+                           std::make_integer_sequence<std::int32_t, metal_spectral_bands>{});
+    const float luminance = std::ranges::fold_left(light, simd_float3{}, std::plus{}).y;
+    const auto shown = [&](const auto reading) {
+        const simd_float3 seen = std::ranges::fold_left(std::views::indices(light.size()), simd_float3{}, [&](const simd_float3 sum, std::size_t band) { return sum + light[band] * reading(band); });
+        const float level = luminance > 0.0F ? 1.0F / luminance : 0.0F;
+        return shading_transformed(rec709_gamut.from_xyz, packed_float3{.x = level * seen.x, .y = level * seen.y, .z = level * seen.z});
     };
     const auto colored = [&](float packed_float3::* primary) { return shown([primary](std::size_t band) { return std::span{band_colors}[band].*primary; }); };
-#pragma clang unsafe_buffer_usage begin
-    const auto black = [&](std::size_t index) { return shown([index](std::size_t band) { return band_blacks[band][index]; }); };
-#pragma clang unsafe_buffer_usage end
+    const auto black = [&](std::size_t index) { return shown([index](std::size_t band) { return std::span{band_blacks}[band][index]; }); };
     return {.color = {.c0 = colored(&packed_float3::x), .c1 = colored(&packed_float3::y), .c2 = colored(&packed_float3::z)}, .black = {black(0UZ), black(1UZ), black(2UZ), black(3UZ)}};
 }
 

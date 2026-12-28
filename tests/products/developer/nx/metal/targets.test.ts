@@ -62,6 +62,33 @@ test('assigns linked shaders and their include paths to one analysis group, with
     ]);
 });
 
+test('updates shader compiler options when a Swift package reads a new module declaration', async ({ workspace, graphed }) => {
+    workspace.write({
+        'Package.swift': `// swift-tools-version: 6.4
+import Foundation
+import PackageDescription
+
+let folder = "libs/swift/graphics/ShaderLayout"
+let map = URL(filePath: Context.packageDirectory).appending(path: folder + "/include/module.modulemap")
+let declaration = try String(contentsOf: map, encoding: .utf8)
+let name = String(declaration.split(separator: " ")[1])
+let package = Package(name: "MetalSuite", targets: [
+    .target(name: name, path: folder, cSettings: [.define(name)]),
+    .plugin(name: "MetalShaderPlugin", capability: .buildTool(), path: "libs/swift/developer/MetalShaderPlugin"),
+    .target(name: "Effects", dependencies: [.target(name: name)], path: "libs/swift/ui/Effects", exclude: ["Metal"], plugins: [.plugin(name: "MetalShaderPlugin")]),
+])
+`,
+    });
+    const options = async (name: string) => {
+        workspace.write({ 'libs/swift/graphics/ShaderLayout/include/module.modulemap': `module ${name} { header "layout.h" export * }\n` });
+        const { groups } = await workspace.targetOptions(analyzeExecutor.options, { graph: await graphed(), project: 'Effects', target: 'check--metal' });
+        return groups.flatMap((group) => group.options);
+    };
+
+    await expect(options('Point')).resolves.toStrictEqual(['-DPoint']);
+    await expect(options('Vector')).resolves.toStrictEqual(['-DVector']);
+});
+
 test.for([
     { file: 'libs/swift/ui/Effects/Metal/demo.metal', rehashed: true },
     { file: 'libs/swift/ui/Effects/Metal/surface.h', rehashed: true },

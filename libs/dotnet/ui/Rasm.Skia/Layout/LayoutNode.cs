@@ -177,11 +177,11 @@ internal closed record LayoutNode {
 
     private SKRect LayerBounds => Settled.Map(static held => held.Reach).IfNone(InkBounds);
 
-    internal Seq<Filter> Filters => View.Style.Role.IsSome ? Style.Filters : [];
+    internal Seq<FilterEffect> Filters => View.Style.Role.IsSome ? Style.Filters : [];
 
-    internal SKRect Painted => Filter.Expand(Filters, InkBounds);
+    internal SKRect Painted => FilterEffect.Expand(Filters, InkBounds);
 
-    internal SKRect SubtreeBounds => Filter.Expand(Filters, LayerBounds);
+    internal SKRect SubtreeBounds => FilterEffect.Expand(Filters, LayerBounds);
 
     internal SKRect Touch => Settled.Map(static held => held.Touch).IfNone(InkBounds);
 

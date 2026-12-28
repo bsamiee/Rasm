@@ -56,7 +56,7 @@ public sealed class WorkspaceTests(Fixtures fixtures) {
             = (Studio.Shot("Gate"), Studio.Shot("Roof"), Studio.Shot("Court"), Studio.Shot("Pool"), Studio.Shot("Lobby"));
         JobState finished = new JobState.Finished(s_end);
         RunReading run = new(Some(Studio.Run((gate, finished, 1), (roof, new JobState.Failed(s_end, "Missing texture"), 0), (court, finished, 1), (pool, finished, 1), (missing, finished, 1))),
-            new RenderFindings([]), []) {
+            [], []) {
             Kept = toHashMap(Seq(gate, roof, court, pool).Map(shot => (shot.Id, new KeptGeneration(shot.Id, SequenceNumber.MinValue, 1L, s_end.ToDateTimeUtc())))),
         };
         Workspace room = Studio.Room(doc) with {

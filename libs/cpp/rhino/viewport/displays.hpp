@@ -316,6 +316,9 @@ auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDispl
 
 auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expected<rhino_handle, values::Rhino_error>;
 
+auto draw_annotation(CRhinoDisplayPipeline& pipeline, ON_Annotation& drawn, rhino_color color, float thickness, std::optional<CRhinoCacheHandle&> cache = std::nullopt)
+    -> std::expected<void, values::Rhino_error>;
+
 auto draw(const Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
 auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;

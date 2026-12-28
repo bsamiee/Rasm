@@ -1,7 +1,7 @@
 import type { SshReader } from '@peculiar/ssh';
 import { Signal } from '@rasm/process/signal';
 import { Array, type Cause, Deferred, type Duration, Effect, Function, Number, Option, Queue, Ref, Result, Schema, Semaphore, Stream, String, SynchronizedRef, TxRef } from 'effect';
-import { type ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { ChildProcessSpawner } from 'effect/process';
 import type { Socket } from 'effect/socket';
 import { SshError } from '#/errors';
 import { Wire } from '#/wire';
@@ -100,7 +100,10 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
         );
     const requestHandlers: Readonly<Record<string, (reader: SshReader) => Effect.Effect<unknown>>> = {
         'exit-status': (reader) => Deferred.succeed(status, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(reader.readUint32()) }),
-        'exit-signal': (reader) => Deferred.succeed(status, { _tag: 'Signaled', signal: Option.getOrElse(decodeSignal(Array.headNonEmpty(String.split(reader.readString(), '@'))), (): ChildProcess.Signal => 'SIGTERM') }),
+        'exit-signal': (reader) => {
+            const name = reader.readString();
+            return Option.match(decodeSignal(Array.headNonEmpty(String.split(name, '@'))), { onNone: () => Deferred.fail(status, SshError.of({ _tag: 'Protocol', detail: `unsupported exit signal ${name}` }, wire.subject)), onSome: (signal) => Deferred.succeed(status, { _tag: 'Signaled', signal }) });
+        },
     };
     const handlers: Readonly<Record<number, (reader: SshReader) => Effect.Effect<unknown, SshError>>> = {
         [MESSAGE.windowAdjust]: (reader) => {

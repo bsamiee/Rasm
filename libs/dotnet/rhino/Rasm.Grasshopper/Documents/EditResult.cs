@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Grasshopper2.Doc;
 using Grasshopper2.UI;
 using Grasshopper2.Undo;
@@ -17,8 +18,8 @@ public sealed record EditResult(Seq<IDocumentObject> Placed, Option<Node> Node) 
     public Seq<HashMap<Guid, Guid>> Merges { get; internal init; }
     internal IO<bool> Rewind { get; init; } = IO.pure(value: false);
     public IO<bool> Withdraw { get; internal init; } = IO.pure(value: false);
-    public Option<Error> AutoSaveFailure { get; internal init; }
-    public Option<Error> NotificationFailure { get; internal init; }
+    [Description("What failed once the edit was in: a listener of the document that threw, or the automatic save")]
+    public Seq<Error> Failures { get; internal init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -87,19 +88,14 @@ internal static class EditTransaction {
                     _ => AutoSaveReason.ObjectChanged,
                 },
                 action is CreateObjectAction created ? held.Placed.Add(created.InstanceId) : held.Placed));
-        Option<Error> notifications = (added, Try.lift(() => Responded(document, actions, modified: true)).Run())
-            .Apply(static (_, _) => unit).As().Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error));
-        Option<Error> autoSaveFailure = document.State is DocumentState.Active or DocumentState.Inactive
-            ? Try.lift(() => document.File.AutoSave(reason)).Run().Match(
-                Succ: result => result is AutoSaveResult.Failure ? Some<Error>(Fault.Of(RhinoReason.Unwritable, (document.Identity, reason))) : None,
-                Fail: static error => Some(error))
-            : None;
+        (Seq<Error> failures, _) = Seq(added, Try.lift(() => Responded(document, actions, modified: true)).Run(),
+            document.State is DocumentState.Active or DocumentState.Inactive ? Try.lift(() => Fault.Unless(
+                document.File.AutoSave(reason) is not AutoSaveResult.Failure, RhinoReason.Unwritable, (document.Identity, reason))).Run() : unit).Partition();
         int change = document.Modifications;
         IO<bool> rewind = IO.lift(() => node is { } committed && history.FirstUndo == committed
             && ReferenceEquals(committed.Record, record) && document.Modifications == change && fun(history.Undo)().Return(anything: true)).OnMainThread;
         return new EditResult(Conversions.Rows(placed.Distinct().Map(document.Objects.Find)), Optional(node)) {
-            AutoSaveFailure = autoSaveFailure,
-            NotificationFailure = notifications,
+            Failures = failures,
             Rewind = rewind,
             Withdraw = document.Exclusively(rewind.Map(undone => undone && node is { } held && fun(() => history.Remove(held))().Return(anything: true)).OnMainThread),
         };

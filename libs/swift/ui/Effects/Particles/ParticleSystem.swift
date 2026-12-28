@@ -120,7 +120,7 @@ extension ParticleSystem {
             let longest = origin.birth.longest
             let (count, start): (Double, Double) =
                 switch origin {
-                case .shape(let given): (given.emission.begun(after: 0, in: context).births(within: longest), 0)
+                case .shape(let given): (given.emission.begun(after: 0, in: context).births(within: longest + 1 / clock.stepsPerSecond), 0)
                 case .grid: (source.cells(over: bounds), 0)
                 case .child(let given):
                     held.indices.filter { parent in given.parents >> UInt32(parent) & 1 == 1 }.reduce((0.0, 0.0)) { sum, parent in

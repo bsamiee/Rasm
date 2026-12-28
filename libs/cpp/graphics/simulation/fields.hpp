@@ -9,7 +9,6 @@
 #include <exception>
 #include <expected>
 #include <functional>
-#include <memory>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -17,7 +16,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "followed_rows.h"
+#include "fields.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -32,44 +31,57 @@ namespace graphics::simulation {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Held_nodes {
+class Held_lists {
 public:
-    Held_nodes() = default;
+    struct Layout {
+        std::size_t size;
+        std::span<const field_member> members{};
+    };
 
-    Held_nodes(Held_nodes&&) = delete;
+    Held_lists() = default;
+
+    Held_lists(Held_lists&&) = delete;
 
     auto textures() const [[clang::lifetimebound]] -> std::span<void* const> { return textures_; }
 
-    template <std::invocable<const field_node&> Size>
-    auto hold(std::span<const field_node> nodes, Size size) -> std::span<const field_node> {
-        auto& held = nodes_.emplace_back(std::from_range, nodes);
-        std::ranges::for_each(held, [&](field_node& node) {
-            node.record = copied(node.record, std::invoke(size, node)).data();
-            node.controls = controls(node.controls, node.control_count).data();
-        });
-        return held;
+    template <typename Row>
+    auto rows(std::span<const Row> stated) -> std::span<Row> {
+        return data::outcomes::borrowed(static_cast<Row*>(static_cast<void*>(copied(stated.data(), stated.size_bytes()).data())), stated.size());
     }
 
-    auto fields(std::span<const field_node> nodes, std::span<const field_type> added = {}) -> std::span<const field_node> {
-        auto& held = nodes_.emplace_back(std::from_range, nodes);
-        std::ranges::for_each(held, [&](field_node& node) {
-            const auto& type = node.type < field_kind_added ? *field_kind_type(static_cast<field_kind>(node.type)) : added[node.type - field_kind_added];
-            const auto record = copied(node.record, type.size);
-            node.record = record.data();
-            node.controls = controls(node.controls, node.control_count).data();
-            std::ranges::for_each(data::outcomes::borrowed(type.members, type.member_count), [&](const field_member& member) { settle(record.subspan(member.offset), member); });
-        });
-        return held;
+    template <typename Stated>
+    auto list(const Stated& stated) -> Stated {
+        const auto held = rows(data::outcomes::borrowed(stated.first, stated.count));
+        return {.first = held.data(), .count = static_cast<std::uint32_t>(held.size())};
     }
 
     auto controls(const field_control* _Nullable first, std::size_t count) -> std::span<const field_control> {
-        auto& held = controls_.emplace_back(std::from_range, data::outcomes::borrowed(first, count));
-        std::ranges::for_each(held, [&](field_control& control) {
-            auto& knots = control.response.knots;
-            knots.first = static_cast<const field_knot*>(static_cast<const void*>(copied(knots.first, knots.count * sizeof(field_knot)).data()));
+        const auto held = rows(data::outcomes::borrowed(first, count));
+        std::ranges::for_each(held, [&](field_control& control) { control.response.knots = list(control.response.knots); });
+        return held;
+    }
+
+    template <std::invocable<const field_node&> Read>
+    auto nodes(std::span<const field_node> stated, Read layout) -> std::span<const field_node> {
+        const auto held = rows(stated);
+        std::ranges::for_each(held, [&](field_node& node) {
+            const Layout own = std::invoke(layout, node);
+            const auto record = copied(node.record, own.size);
+            node.record = record.data();
+            node.controls = controls(node.controls, node.control_count).data();
+            std::ranges::for_each(own.members, [&](const field_member& member) { settle(record.subspan(member.offset), member); });
         });
         return held;
     }
+
+    auto fields(std::span<const field_node> stated, std::span<const field_type> added = {}) -> std::span<const field_node> {
+        return nodes(stated, [added](const field_node& node) {
+            const auto& type = node.type < field_kind_added ? *field_kind_type(static_cast<field_kind>(node.type)) : added[node.type - field_kind_added];
+            return Layout{.size = type.size, .members = data::outcomes::borrowed(type.members, type.member_count)};
+        });
+    }
+
+    auto followed(const simulation_fields& stated) -> std::expected<simulation_fields, scheduling::Failure>;
 
 private:
     struct List {
@@ -113,24 +125,7 @@ private:
     }
 
     std::deque<std::vector<std::max_align_t>> rooms_{};
-    std::deque<std::vector<field_node>> nodes_{};
-    std::deque<std::vector<field_control>> controls_{};
     std::vector<void*> textures_{};
-};
-
-class Kept_fields {
-public:
-    explicit Kept_fields(const simulation_fields& stated);
-
-    static auto of(const simulation_fields& stated) -> std::expected<std::shared_ptr<const Kept_fields>, scheduling::Failure>;
-
-    auto textures() const [[clang::lifetimebound]] -> std::span<void* const> { return held_.textures(); }
-
-    auto stated() const [[clang::lifetimebound]] -> const simulation_fields& { return stated_; }
-
-private:
-    Held_nodes held_{};
-    simulation_fields stated_{};
 };
 
 struct Rows {

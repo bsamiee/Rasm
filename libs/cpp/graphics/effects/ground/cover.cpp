@@ -72,10 +72,10 @@ auto reach_of(const effect_ground_cover& cover, const effect_storm_wind& wind, c
     return (plant.height.y * (1.0F + ((1.0F + plant.droop) * bent))) + (std::max(plant.half_width, plant.head_width) * cover.widening);
 }
 
-auto grown(const effect_ground_cover_scene& scene, std::span<const effect_ground_plant> plants) -> effect_ground_cover_frame {
+auto grown(effect_ground_cover_scene scene, std::span<const effect_ground_plant> plants) -> effect_ground_cover_frame {
     constexpr auto covering_snow = 0.4F;
     constexpr auto covering_water = 0.3F;
-    const auto& cover = scene.cover;
+    const auto cover = scene.cover;
     const auto spells = lived(scene.storm, scene.time);
     const auto wind = wind_of(spells);
     const auto load = load_of(spells, scene.snow);
@@ -85,13 +85,10 @@ auto grown(const effect_ground_cover_scene& scene, std::span<const effect_ground
     const auto down = std::max(std::ceil(patches / across), 1.0F);
     const auto blades = std::clamp(std::round(total / (across * down)), 1.0F, static_cast<float>(effect_ground_cover_group));
     const auto aspect = cover.area.y * across / (cover.area.x * down);
+    scene.plants = nullptr;
     return {
-        .clip = scene.clip,
-        .cover = cover,
+        .scene = scene,
         .wind = wind,
-        .light = scene.light,
-        .snow = scene.snow.color,
-        .eye = scene.eye,
         .load = load.total(),
         .snowed = 1.0F - std::exp(-load.snow / covering_snow),
         .wet = std::min(load.water / covering_water, 1.0F),
@@ -101,7 +98,6 @@ auto grown(const effect_ground_cover_scene& scene, std::span<const effect_ground
         .down = static_cast<std::uint32_t>(down),
         .blades = static_cast<std::uint32_t>(blades),
         .rows = static_cast<std::uint32_t>(std::clamp(std::round(std::sqrt(blades * aspect)), 1.0F, blades)),
-        .plants = static_cast<std::uint32_t>(plants.size()),
         .first = 0U,
         .end = 0U
     };

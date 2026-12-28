@@ -1,75 +1,106 @@
-import type ffi from 'node:ffi';
 import type { BigIntStats, CopyOptions } from 'node:fs';
-import { constants, cp, lstat, mkdtempDisposable, readlink, rename } from 'node:fs/promises';
+import { constants, cp, type DisposableTempDir, lstat, mkdtempDisposable, readlink, realpath, rename, stat } from 'node:fs/promises';
 import os from 'node:os';
-import { basename, dirname, format, isAbsolute, join, parse } from 'node:path';
+import { basename, dirname, format, isAbsolute, join, parse, relative, sep } from 'node:path';
 import { getBuiltinModule, platform } from 'node:process';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemError } from '@rasm/errors/system-error';
-import { Effect, Function, PlatformError, Predicate, Record, UndefinedOr } from 'effect';
+import { Effect, PlatformError, Predicate, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CLONE_NOFOLLOW = 1;
-const { EEXIST, EINVAL, ENOENT, ENOTSUP, EXDEV } = os.constants.errno;
+const { EEXIST, EINVAL, ENOENT, ENOTDIR, ENOTSUP, EXDEV } = os.constants.errno;
 const FALLBACK = new Set([EEXIST, ENOENT, ENOTSUP, EXDEV]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const cloneFile = Effect.fn('cloneFile')(
-    function* (source: string, destination: string, { filter, dereference = false, force = true, recursive, preserveTimestamps, errorOnExist }: Readonly<Omit<CopyOptions, 'mode' | 'verbatimSymlinks'>> = {}) {
+    function* (source: string, destination: string, { filter, dereference = false, force = true, ...options }: Readonly<Omit<CopyOptions, 'mode' | 'verbatimSymlinks'>> = {}) {
         const fail = systemError({ module: 'FileSystem', method: 'copy', pathOrDescriptor: `${source} -> ${destination}` });
-        const native = platform === 'darwin' && !dereference ? yield* Effect.try({ try: () => getBuiltinModule('node:ffi'), catch: fail }) : undefined;
-        const flags = { ...Record.filter({ recursive, preserveTimestamps, errorOnExist }, Predicate.isNotUndefined), force, dereference, verbatimSymlinks: !dereference, mode: constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL };
-        const direct = filter === undefined && recursive === true ? (path: string, dest: string) => cp(path, dest, flags).then(Function.constFalse) : Function.constTrue;
-        const fresh = native === undefined ? direct : yield* clone(native, fail);
-        const run = Effect.runPromiseWith(yield* Effect.context<never>());
-        const select = (path: string, dest: string) => entry(dest).then((target) => UndefinedOr.match(target, { onUndefined: () => fresh(path, dest), onDefined: (file) => (file.isDirectory() ? true : run(replace(path, dest, file, flags, fail))) }));
-        const entries = filter === undefined ? select : (path: string, dest: string) => Promise.resolve(filter(path, dest)).then((accepted) => (accepted ? select(path, dest) : false));
-        return yield* Effect.tryPromise({ try: () => cp(source, destination, { ...flags, filter: entries }), catch: (error) => (PlatformError.isPlatformError(error) ? error : fail(error)) });
+        const attempt = <A>(operation: () => A) => Effect.try({ try: operation, catch: fail });
+        const io = <A>(operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: (error) => (PlatformError.isPlatformError(error) ? error : fail(error)) });
+        const include = (path: string, dest: string) => Promise.resolve(filter?.(path, dest) ?? true);
+        const transfer = Effect.gen(function* () {
+            const directory = source.endsWith(sep);
+            const [from, to] = yield* io(() => Promise.all([dereference || directory ? realpath(source) : physical(source), physical(destination, true)]));
+            const [root, origin] = yield* io(() => Promise.all([entry(to), directory || destination.endsWith(sep) ? lstat(from) : undefined]));
+            yield* origin !== undefined && (!origin.isDirectory() || root?.isDirectory() === false) ? Effect.fail(fail(failure(ENOTDIR, source, destination))) : Effect.void;
+            const native = platform === 'darwin' && !dereference ? yield* attempt(() => getBuiltinModule('node:ffi')) : undefined;
+            const clone =
+                native === undefined
+                    ? undefined
+                    : yield* Effect.acquireDisposable(attempt(() => native.dlopen(null, { clonefile: { arguments: ['string', 'string', 'uint32'], return: 'int32' }, __error: { return: 'pointer' } }))).pipe(
+                          Effect.flatMap(({ functions }) =>
+                              attempt(() => {
+                                  const slot = functions.__error();
+                                  const fallback = (errno: number, path: string, dest: string) => (FALLBACK.has(errno) ? true : Promise.reject(failure(errno, path, dest, 'clonefile')));
+                                  const copy = (path: string, dest: string) => (functions.clonefile(path, dest, CLONE_NOFOLLOW) === 0 ? false : fallback(native.getInt32(slot), path, dest));
+                                  return (path: string, dest: string) => lstat(path).then((file) => (file.isFile() ? copy(path, dest) : true));
+                              }),
+                          ),
+                      );
+            const flags = { ...Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)), force, dereference, filter: clone, verbatimSymlinks: !dereference, mode: constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL };
+            const visit = (path: string, dest: string, target?: BigIntStats) => UndefinedOr.match(target, { onUndefined: () => clone?.(path, dest) ?? true, onDefined: (file) => (file.isDirectory() ? true : replace(path, dest, file, flags)) });
+            const entries = (path: string, dest: string) => {
+                const base = relative(from, path);
+                const child = (dir: string) => (dir.endsWith(sep) ? dir + base : format({ dir, base }));
+                const input = child(source);
+                const select = () =>
+                    Promise.all([entry(dest), dereference ? realpath(path) : path]).then(([target, actual]) => {
+                        const contains = (candidate: string) => candidate.startsWith(join(actual, sep));
+                        return actual !== path && (contains(path) || contains(dest)) ? Promise.reject(failure(EINVAL, input, dest)) : visit(input, dest, target);
+                    });
+                return path === from ? visit(source, dest, root) : include(input, child(destination)).then((included) => (included ? select() : false));
+            };
+            const direct = root === undefined && filter === undefined && force && !dereference;
+            yield* io(() => cp(from, to, { ...flags, filter: direct ? clone : entries }));
+        });
+        yield* filter === undefined || (yield* io(() => include(source, destination))) ? transfer : Effect.void;
     },
     Effect.scoped,
     Effect.uninterruptible,
 );
 
-const entry = (path: string) => lstat(path, { bigint: true }).catch((error: unknown) => (Predicate.hasProperty(error, 'code') && error.code === 'ENOENT' ? undefined : Promise.reject(Error.isError(error) ? error : new Error(path, { cause: error }))));
-
+const reject = (cause: unknown) => Promise.reject(Error.isError(cause) ? cause : new Error(undefined, { cause }));
+const missing = (error: unknown) => Predicate.hasProperty(error, 'code') && error.code === 'ENOENT';
+const physical = (path: string, allowMissing = false): Promise<string> => {
+    const parent = dirname(path);
+    const directory = realpath(parent).catch((error: unknown) => (allowMissing && parent !== path && missing(error) ? physical(parent, true) : reject(error)));
+    return directory.then((dir) => (path === '' ? path : join(dir, basename(path))));
+};
+const entry = (path: string) => lstat(path, { bigint: true }).catch((error: unknown) => (missing(error) ? undefined : reject(error)));
 const sameFile = (a: BigIntStats, b: BigIntStats) => a.ino === b.ino && a.dev === b.dev;
-
-const replace = Effect.fnUntraced(function* (path: string, dest: string, target: BigIntStats, flags: CopyOptions, fail: ReturnType<typeof systemError>) {
-    const io = <A>(operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: fail });
-    const source = yield* io(() => lstat(path, { bigint: true }));
-    const follow = (at: string, visited: readonly BigIntStats[]): Effect.Effect<void, PlatformError.PlatformError> =>
-        Effect.gen(function* () {
-            const link = yield* io(() => readlink(at));
-            const next = isAbsolute(link) ? link : format({ ...parse(at), base: link });
-            const file = yield* io(() => entry(next));
-            yield* file !== undefined && sameFile(file, target) ? fail(failure(EINVAL, path, dest)) : Effect.void;
-            yield* file !== undefined && file.isSymbolicLink() && !visited.some((seen) => sameFile(seen, file)) ? follow(next, [...visited, file]) : Effect.void;
-        });
-    const install = Effect.gen(function* () {
-        yield* source.isSymbolicLink() ? follow(path, [source]) : Effect.void;
-        const directory = yield* Effect.acquireDisposable(io(() => mkdtempDisposable(join(dirname(dest), '.clone-'))));
-        const staged = join(directory.path, basename(dest));
-        yield* io(() => cp(path, staged, { ...flags, recursive: false }));
-        yield* io(() => rename(staged, dest));
-        return false;
-    });
-    const conflict = flags.errorOnExist === true ? fail(failure(EEXIST, path, dest)) : Effect.succeed(false);
-    const copy = flags.force === true ? install : conflict;
-    return yield* source.isDirectory() || sameFile(source, target) ? Effect.succeed(true) : copy;
-}, Effect.scoped);
-
-const clone = Effect.fnUntraced(function* ({ dlopen, getInt32 }: typeof ffi, fail: ReturnType<typeof systemError>) {
-    const attempt = <A>(operation: () => A) => Effect.try({ try: operation, catch: fail });
-    const { functions } = yield* Effect.acquireDisposable(attempt(() => dlopen(null, { clonefile: { arguments: ['string', 'string', 'uint32'], return: 'int32' }, __error: { return: 'pointer' } })));
-    const slot = yield* attempt(functions.__error);
-    const fallback = (errno: number, path: string, dest: string) => (FALLBACK.has(errno) ? true : Promise.reject(failure(errno, path, dest, 'clonefile')));
-    const copy = (path: string, dest: string) => (functions.clonefile(path, dest, CLONE_NOFOLLOW) === 0 ? false : fallback(getInt32(slot), path, dest));
-    return (path: string, dest: string) => lstat(path).then((file) => (file.isFile() ? copy(path, dest) : true));
-});
-
 const failure = (errno: number, path: string, dest: string, syscall = 'cp') => Object.assign(new Error(getSystemErrorMessage(-errno)), { code: getSystemErrorName(-errno), errno: -errno, syscall, path, dest });
+
+const replace = (path: string, dest: string, target: BigIntStats, flags: CopyOptions) => {
+    const invalid = () => Promise.reject(failure(EINVAL, path, dest));
+    const follow = (at: string, seen: readonly BigIntStats[] = []): Promise<void> => {
+        const { dir, root } = parse(at);
+        const parent = target.isSymbolicLink() && dir !== root ? follow(dir, seen) : Promise.resolve();
+        const link = (file: BigIntStats) => (file.isSymbolicLink() && !seen.some((prior) => sameFile(prior, file)) ? readlink(at).then((base) => follow(isAbsolute(base) ? base : format({ dir, base }), [...seen, file])) : undefined);
+        return parent.then(() => entry(at)).then(UndefinedOr.map((file: BigIntStats) => (sameFile(file, target) ? invalid() : link(file))));
+    };
+    const stage = (folder: DisposableTempDir) => {
+        const staged = join(folder.path, basename(dest));
+        const copy = Promise.try(() => cp(path, staged, { ...flags, recursive: false }));
+        const finish = ([result]: [PromiseSettledResult<void>]) => {
+            const failed = (error: unknown) => reject(result.status === 'fulfilled' ? error : new SuppressedError(error, result.reason, folder.path));
+            return folder
+                .remove()
+                .catch(failed)
+                .then(() => (result.status === 'fulfilled' ? false : reject(result.reason)));
+        };
+        return Promise.allSettled([copy.then(() => rename(staged, dest))]).then(finish);
+    };
+    const install = () => mkdtempDisposable(join(dirname(dest), '.clone-')).then(stage);
+    const write = (source: BigIntStats) => {
+        const overwrite = () => (source.isSymbolicLink() || target.isSymbolicLink() ? follow(path).then(install) : install());
+        const conflict = () => (flags.errorOnExist === true ? Promise.reject(failure(EEXIST, path, dest)) : false);
+        return source.isDirectory() || sameFile(source, target) ? invalid() : (flags.force === true ? overwrite : conflict)();
+    };
+    return (flags.dereference === true ? stat(path, { bigint: true }) : lstat(path, { bigint: true })).then(write);
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

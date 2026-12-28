@@ -1,4 +1,4 @@
-#include "flow.h"
+#include "flow.hpp"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -52,29 +52,30 @@ template <typename Read>
 
 // --- [FORCES]
 
-[[kernel]] void simulation_vorticity(
-    metal::texture3d<float, metal::access::write> vorticity [[texture(0)]], const metal::texture3d<float> velocity [[texture(1)]], constant simulation_fluid_frame& step [[buffer(0)]]) {
-    const uint3 index = grid_index();
-    const Flow flow = Moment::of(step, velocity, velocity, metal::texture3d<float>()).flow;
-    const float3 spin = flow.spin(float3(index) + 0.5F);
-    vorticity.write(float4(spin, metal::length(spin)), index);
-}
-
 [[kernel]] void simulation_motion(metal::texture3d<float, metal::access::write> motion [[texture(0)]],
     metal::texture2d<float, metal::access::write> picture [[texture(1)]],
-    const metal::texture3d<float> velocity [[texture(2)]],
-    const metal::texture3d<float> faces [[texture(3)]],
+    metal::texture3d<float, metal::access::write> vorticity [[texture(2)]],
+    const metal::texture3d<float> velocity [[texture(3)]],
+    const metal::texture3d<float> faces [[texture(4)]],
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Flow flow = Moment::of(step, velocity, velocity, faces).flow;
     const float3 place = float3(index) + 0.5F;
-    const float3 moved = flow(place);
-    const auto leaving = [&](const uint axis) {
-        const float3 beside = 0.5F * float3(axis_unit(axis));
-        return (flow.component(place + beside, axis) - flow.component(place - beside, axis)) / flow.grid.spacing[axis];
+    const auto move = [&] {
+        const float3 moved = flow(place);
+        const auto leaving = [&](const uint axis) {
+            const float3 beside = 0.5F * float3(axis_unit(axis));
+            return (flow.component(place + beside, axis) - flow.component(place - beside, axis)) / flow.grid.spacing[axis];
+        };
+        motion.write(float4(moved, metal::dot(along_axes(leaving), float3(flow.grid.cells > 1))), index);
+        metal::is_null_texture(picture) ? void() : picture.write(float4(moved.xy, 0.0F, 0.0F), uint2(index.x, uint(flow.grid.cells.y) - 1U - index.y));
     };
-    motion.write(float4(moved, metal::dot(along_axes(leaving), float3(flow.grid.cells > 1))), index);
-    metal::is_null_texture(picture) ? void() : picture.write(float4(moved.xy, 0.0F, 0.0F), uint2(index.x, uint(flow.grid.cells.y) - 1U - index.y));
+    const auto turn = [&] {
+        const float3 spin = flow.spin(place);
+        vorticity.write(float4(spin, metal::length(spin)), index);
+    };
+    metal::is_null_texture(motion) ? void() : move();
+    metal::is_null_texture(vorticity) ? void() : turn();
 }
 
 [[kernel]] void simulation_forces(metal::texture3d<float, metal::access::write> acceleration [[texture(0)]],

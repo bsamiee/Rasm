@@ -106,7 +106,7 @@ public struct FieldControl: Equatable, Sendable {
 // --- [DESIGNS]
 
 extension FieldResponse {
-    fileprivate func stated(lanes count: Int) -> [String: JSONValue] {
+    package func stated(lanes count: Int) -> [String: JSONValue] {
         let points = knots.map { knot in
             let lanes = (0..<min(count, 4)).map { lane in JSONValue.stated(knot.value[lane]) }
             return JSONValue.array([.stated(knot.at), Set(lanes).count == 1 ? lanes[0] : .array(lanes)])

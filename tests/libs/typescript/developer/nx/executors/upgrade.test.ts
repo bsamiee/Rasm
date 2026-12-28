@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execPath } from 'node:process';
+import process, { execPath } from 'node:process';
 import { upgradeExecutor } from '@rasm/nx/executors/upgrade/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -24,6 +24,17 @@ describe('upgrade executor', () => {
         const failure = await runUpgrade((recorded) => ({ commands: [{ apply: recorded('moved.txt'), cwd: 'sub', env: { SCOPE: '{root}/{projectName}-%p' } }, { apply: recorded('locked.txt', 'lock') }], __unparsed__: ['--flag'] }));
 
         expect([failure, readFileSync(join(workspace.root, 'sub/moved.txt'), 'utf-8'), readFileSync(join(workspace.root, 'locked.txt'), 'utf-8')]).toStrictEqual([undefined, '{root}/{projectName}-%p|', 'unset|lock']);
+    });
+
+    test('captures the step environment without the ambient trace and restores it after the upgrade', async ({ workspace, runUpgrade }) => {
+        workspace.write({ 'project.json': '{ "name": "repo", "targets": { "upgrade": { "executor": "@rasm/nx:upgrade", "metadata": { "launch": { "module": "@rasm/nx/launch" } } } } }' });
+        vi.stubEnv('OTEL_SERVICE_NAME', 'owner');
+        vi.stubEnv('TRACEPARENT', 'ambient');
+        vi.stubEnv('BAGGAGE', 'source=parent');
+        const environment = [execPath, '--eval', 'process.stdout.write(`PATH=${process.env.PATH}\\0SCOPE=${process.env.TRACEPARENT ?? process.env.BAGGAGE ?? process.env.OTEL_SERVICE_NAME ?? process.env.SCOPE}`)'];
+        const failure = await runUpgrade((recorded) => ({ commands: [{ apply: recorded('moved.txt'), env: { SCOPE: 'step=one\ntwo' }, environment }, { apply: recorded('next.txt') }] }));
+
+        expect([failure, readFileSync(join(workspace.root, 'next.txt'), 'utf-8'), process.env['BAGGAGE']]).toStrictEqual([undefined, 'step=one\ntwo|', 'source=parent']);
     });
 
     test('runs only previews in a dry run, naming the command that has none', async ({ workspace, runUpgrade }) => {

@@ -272,7 +272,7 @@ public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, Qua
     internal sealed class Measurement(LayoutPass pass, Seq<Key> path, BuildMemory memory) {
         private readonly object _build = new();
         private readonly Atom<HashSet<PhysicalAxis>> _read = Atom(HashSet<PhysicalAxis>());
-        private readonly Atom<bool> _readsLayout = Atom(false);
+        private readonly Atom<bool> _readsLayout = Atom(value: false);
 
         internal LayoutPass Pass { get; private set; } = pass;
         internal Seq<Key> Path { get; } = path;

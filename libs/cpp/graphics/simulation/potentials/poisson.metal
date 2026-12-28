@@ -71,10 +71,7 @@ struct Conductance {
     static auto between(const Grid grid, const int3 cell, const float drain, const Openness openness) -> Conductance {
         constexpr float half_cell = 2.0F;
         const float4 own = openness(uint3(cell));
-        const auto beyond = [&](const uint axis) {
-            const int3 next = grid.around(cell + axis_unit(axis));
-            return grid.holds(next) ? openness(uint3(next))[axis] : own.w;
-        };
+        const auto beyond = [&](const uint axis) { return grid.beside(cell, axis_unit(axis), own.w, [&](const int3 next) { return openness(uint3(next))[axis]; }); };
         const auto passing = [&](const float3 open, const bool3 outside, const bool3 opened) {
             const float3 walls = metal::select(metal::select(float3(0.0F), float3(half_cell), opened), float3(1.0F), grid.joined);
             return open * metal::select(float3(1.0F), walls, outside) / (grid.spacing * grid.spacing);
@@ -92,10 +89,7 @@ struct Conductance {
 
     template <typename Read>
     auto gathered(const Read read) const -> float {
-        const auto side = [&](const float share, const int3 step) {
-            const int3 next = grid.around(cell + step);
-            return share > 0.0F && grid.holds(next) ? share * read(next) : 0.0F;
-        };
+        const auto side = [&](const float share, const int3 step) { return share > 0.0F ? share * grid.beside(cell, step, 0.0F, read) : 0.0F; };
         return metal::dot(along_axes([&](const uint axis) { return side(below[axis], -axis_unit(axis)) + side(above[axis], axis_unit(axis)); }), 1.0F);
     }
 
@@ -121,10 +115,7 @@ struct Bottom_cell {
         const int3 cell = int3(cell_of(index, uint3(size)));
         const Conductance conductance = Conductance::of(grid, cell, faces, drains);
         const float share = safe_div(1.0F, conductance.total());
-        const auto beside = [&](const uint axis, const int way) {
-            const int3 next = grid.around(cell + way * axis_unit(axis));
-            return grid.holds(next) ? next.x + size.x * (next.y + size.y * next.z) : -1;
-        };
+        const auto beside = [&](const uint axis, const int way) { return grid.beside(cell, way * axis_unit(axis), -1, [&](const int3 next) { return next.x + size.x * (next.y + size.y * next.z); }); };
         const int3 before = along_axes([&](const uint axis) { return beside(axis, -1); });
         const int3 after = along_axes([&](const uint axis) { return beside(axis, 1); });
         return {

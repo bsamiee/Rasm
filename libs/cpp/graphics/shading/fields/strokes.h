@@ -29,10 +29,26 @@ typedef struct SUBJECT(form) Stroke_marks {
     packed_float2 pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its width a stroke has where it begins and where it ends, 0 for a point") LANES("start", "end");
     packed_float2 taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length over which a stroke gains its full width, and over which it loses it") LANES("start", "end");
 #ifdef __METAL_VERSION__
-    MEANING("Width of its widest strokes at a darkness") auto width_at(float darkness) const -> float;
-    MEANING("Length of its longest strokes at a darkness, in rows whose strokes follow one another by a pitch") auto length_at(float pitch, float darkness) const -> float;
-    MEANING("Whether a stroke ends within its row at a darkness") auto ends(float darkness) const -> bool;
-    MEANING("Share of the paper the strokes cover on average") auto share(float pitch, float darkness) const -> float;
+    MEANING("Width of its widest strokes at a darkness") auto width_at(const float darkness) const -> float {
+        const float way = full - onset;
+        const float drawn = metal::saturate((darkness - onset) / (way < 0.0F ? way : metal::max(way, FLT_EPSILON)));
+        return metal::min(width * drawn * drawn * (3.0F - 2.0F * drawn), 1.0F);
+    }
+
+    MEANING("Length of its longest strokes at a darkness, in rows whose strokes follow one another by a pitch") auto length_at(const float pitch, const float darkness) const -> float {
+        const float drawn = breaking > 0.0F ? metal::saturate(darkness / breaking) : 1.0F;
+        return metal::max((length > 0.0F ? length : pitch) * drawn, width_at(darkness));
+    }
+
+    MEANING("Whether a stroke ends within its row at a darkness") auto ends(const float darkness) const -> bool { return length > 0.0F || darkness < breaking; }
+
+    MEANING("Share of the paper the strokes cover on average") auto share(const float pitch, const float darkness) const -> float {
+        const float pen = width_at(darkness) * (1.0F - 0.5F * thinning);
+        const float pressed = 1.0F - 0.5F * metal::dot(1.0F - float2(pressure), float2(taper));
+        const float drawn = metal::min(length_at(pitch, darkness) * (1.0F - 0.5F * shortening) / pitch, 1.0F) * pressed;
+        return ends(darkness) ? pen * drawn : pen;
+    }
+
     MEANING("Share of a pixel the strokes cover") template <typename Number = struct Stroke_numbers>
     auto coverage(struct Ruled_place place, float darkness, uint field, Number number = {}) const -> float;
 #endif
@@ -101,26 +117,6 @@ static inline auto straight_rows(const float2 point, const float2 heading, const
     const float2 along = heading / (spacing * pitch);
     const float2 across = float2(-heading.y, heading.x) / spacing;
     return {float2(metal::dot(along, point), metal::dot(across, point)), along, across};
-}
-
-inline auto Stroke_marks::width_at(const float darkness) const -> float {
-    const float way = full - onset;
-    const float drawn = metal::saturate((darkness - onset) / (way < 0.0F ? way : metal::max(way, FLT_EPSILON)));
-    return metal::min(width * drawn * drawn * (3.0F - 2.0F * drawn), 1.0F);
-}
-
-inline auto Stroke_marks::length_at(const float pitch, const float darkness) const -> float {
-    const float drawn = breaking > 0.0F ? metal::saturate(darkness / breaking) : 1.0F;
-    return metal::max((length > 0.0F ? length : pitch) * drawn, width_at(darkness));
-}
-
-inline auto Stroke_marks::ends(const float darkness) const -> bool { return length > 0.0F || darkness < breaking; }
-
-inline auto Stroke_marks::share(const float pitch, const float darkness) const -> float {
-    const float pen = width_at(darkness) * (1.0F - 0.5F * thinning);
-    const float pressed = 1.0F - 0.5F * metal::dot(1.0F - float2(pressure), float2(taper));
-    const float drawn = metal::min(length_at(pitch, darkness) * (1.0F - 0.5F * shortening) / pitch, 1.0F) * pressed;
-    return ends(darkness) ? pen * drawn : pen;
 }
 
 template <typename Number>

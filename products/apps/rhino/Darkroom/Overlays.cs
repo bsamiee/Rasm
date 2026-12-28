@@ -108,7 +108,8 @@ internal static class Overlays {
         }),
     ]);
     private static readonly BoxSizing s_corner = new(PanelInterface.Fixed(150f), PanelInterface.Fixed(102f));
-    private static readonly BoxSizing s_lens = new(PanelInterface.Fixed(165f), PanelInterface.Fixed(165f));
+    private const float LensSide = 165f;
+    private static readonly BoxSizing s_lens = new(PanelInterface.Fixed(LensSide), PanelInterface.Fixed(LensSide));
 
     // --- [OVERLAYS]
 
@@ -129,12 +130,8 @@ internal static class Overlays {
     public static Pane<Workspace> Focus { get; } = new(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
         static (workspace, _, session, theme) =>
             from proof in Proof(workspace, session)
-            from target in session.Stage.Regions.Filter(static region => region.Window.IsNone).Choose(region =>
-                workspace.Picture.Projected(region.Key, proof.Spot).Map(point => new Vector2(region.Frame.Left, region.Frame.Top)
-                    + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height))).Head
-            let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
-            where bounds.Contains(target.X, target.Y)
-            select Lead(bounds, proof.Edge, proof.Frame, target, theme.Control / 2f)) {
+            from staged in Staged(workspace, session, theme, proof.Spot)
+            select Lead(staged.Bounds, proof.Edge, proof.Frame, staged.At, theme.Control / 2f)) {
         Width = Sizing.Fill,
         Height = Sizing.Fill,
         Style = StyleRole.Flex,
@@ -149,21 +146,31 @@ internal static class Overlays {
            from spot in effect.Kind.Fine ? Some(workspace.View.Spot) : workspace.Picture.Reached(effect.Id)
            select (panel.Edge, control.Frame, spot);
 
+    [Description("Where a place of the picture stands in a viewport attached to the stage")]
+    private static Option<(SKRect Bounds, Vector2 At)> Staged(Workspace workspace, SessionView session, SolvedTheme theme, UnitPoint place)
+        => from at in session.Stage.Regions.Filter(static region => region.Window.IsNone).Choose(region =>
+               workspace.Picture.Projected(region.Key, place).Map(point => new Vector2(region.Frame.Left, region.Frame.Top)
+                   + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height))).Head
+           let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
+           where bounds.Contains(at.X, at.Y)
+           select (bounds, at);
+
+    private static Vector2 Shared(SKRect bounds, Vector2 point) => new((point.X - bounds.Left) / bounds.Width, (bounds.Bottom - point.Y) / bounds.Height);
+
+    private static Positioned Ring(StyleRole role, SKRect bounds, Vector2 at, float radius) => new(Shared(bounds, at), new View.Layers {
+        Style = role,
+        Width = PanelInterface.Fixed(2f * radius), Height = PanelInterface.Fixed(2f * radius),
+    }) { Align = UnitPoint.Center };
+
     private static View Lead(SKRect bounds, UnitPoint side, SKRect preview, Vector2 target, float radius) {
         Vector2 start = new Vector2(preview.Right, preview.Bottom) - side.Vector * new Vector2(preview.Width, preview.Height);
         Vector2 delta = target - start;
         float reach = delta.Length();
         Vector2 end = reach > radius ? target - delta * (radius / reach) : start;
-        Vector2 Unit(Vector2 point) => new((point.X - bounds.Left) / bounds.Width, (bounds.Bottom - point.Y) / bounds.Height);
         Vector2 run = side == UnitPoint.Top || side == UnitPoint.Bottom ? new(0f, end.Y - start.Y) : new(end.X - start.X, 0f);
-        Figure.Path path = new(Seq(start, start + 0.36f * run, end - 0.36f * run, end).Map(Unit)) { Interpolation = Interpolation.Natural };
-        PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
+        Figure.Path path = new(Seq(start, start + 0.36f * run, end - 0.36f * run, end).Map(point => Shared(bounds, point))) { Interpolation = Interpolation.Natural };
         Positioned StrokeOf(StyleRole role) => new View.Mark(path) { Style = role };
-        Positioned Ring(StyleRole role) => new(Unit(target), new View.Layers {
-            Style = role,
-            Width = PanelInterface.Fixed(2f * radius), Height = PanelInterface.Fixed(2f * radius),
-        }) { Align = UnitPoint.Center };
-        return new View.Plotted(plane, StrokeOf(s_focusHalo), Ring(s_focusHalo), StrokeOf(s_focusLine), Ring(s_focusLine)) {
+        return new View.Plotted(PlotPlane.Cartesian.Unit, StrokeOf(s_focusHalo), Ring(s_focusHalo, bounds, target, radius), StrokeOf(s_focusLine), Ring(s_focusLine, bounds, target, radius)) {
             Style = s_focus,
         }.Grown();
     }
@@ -213,22 +220,40 @@ internal static class Overlays {
         };
 
     public static Pane<Workspace> Loupe { get; } = new(nameof(Loupe), new Place.Pointer { Offset = new StyleLength(18f) },
-        static (workspace, state, session, _) => from frame in workspace.Picture.Frame
-                                                 from center in session.Spot.Bind(workspace.Picture.Projected)
-                                                 select workspace.StackFor(session).Match(
-                                                     Succ: stack => Lens(workspace, session, frame, workspace.Shown(session, stack), center, state.Format.Culture),
-                                                     Fail: error => GradeRefusal(workspace, error, state.Format.Culture))) {
+        static (workspace, state, session, _) => session.Spot.Bind(workspace.Picture.Projected).Bind(center => Lens(workspace, session, center, state.Format.Culture))) {
         Tier = Tier.Card,
         Width = s_lens.Width,
         Height = s_lens.Height,
-        Shown = static (workspace, session) => workspace.View.Loupe && !workspace.ShowsSheet && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed
-            && session.Tool != PanelInterface.Files,
+        Shown = Magnifies,
     };
+
+    [Description("The loupe over the place that is held, while the pointer is on a control or a control is dragged")]
+    public static Pane<Workspace> HeldLoupe { get; } = new(nameof(HeldLoupe), new Place.Floating(UnitPoint.Center) { Overlaps = true },
+        static (workspace, state, session, theme) =>
+            from away in guard(session.Spot.Bind(workspace.Picture.Projected).IsNone, unit).ToOption()
+            from staged in Staged(workspace, session, theme, workspace.View.Spot)
+            from lens in Lens(workspace, session, workspace.View.Spot, state.Format.Culture)
+            let apart = theme.Points(Gap.Group) + LensSide / 2f
+            let right = staged.At.X + apart + LensSide / 2f <= staged.Bounds.Right
+            let below = staged.At.Y + apart + LensSide / 2f <= staged.Bounds.Bottom
+            select new View.Plotted(PlotPlane.Cartesian.Unit,
+                Ring(s_focusHalo, staged.Bounds, staged.At, theme.Control / 4f), Ring(s_focusLine, staged.Bounds, staged.At, theme.Control / 4f),
+                new Positioned(Shared(staged.Bounds, staged.At + new Vector2(right ? apart : -apart, below ? apart : -apart)), new View.Layers(lens) { BoxSizing = s_lens }) { Align = UnitPoint.Center }) {
+                Style = s_focus,
+            }.Grown()) {
+        Width = Sizing.Fill,
+        Height = Sizing.Fill,
+        Style = StyleRole.Flex,
+        Shown = Magnifies,
+    };
+
+    private static bool Magnifies(Workspace workspace, SessionView session)
+        => workspace.View.Loupe && !workspace.ShowsSheet && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed && session.Tool != PanelInterface.Files;
 
     // --- [PICTURES]
 
     internal static string CameraName(Workspace workspace, Option<QueuedRender> pointed = default)
-        => (pointed || workspace.Chosen).Filter(static entry => entry.Name.IsSome || entry.View is not RenderView.Active)
+        => (pointed || workspace.Chosen).Filter(static entry => entry.Name.IsSome || entry.View != RenderView.Active)
             .Map(static entry => entry.Label).IfNone(() => workspace.Picture.LiveCameraName.IfNone(workspace.Now.Label));
 
     private static Option<string> ViewportNote(Workspace workspace, SessionView session, CultureInfo culture)
@@ -238,10 +263,7 @@ internal static class Overlays {
                 using SafeFrame safe = settings.SafeFrame;
                 QueuedRender entry = workspace.Now;
                 System.Drawing.Size view = workspace.Picture.LiveCamera.Map(static camera => camera.Pixels).IfNone(frame.Camera.Pixels);
-                System.Drawing.Size pixels = entry.Size switch {
-                    RenderSize.Fixed { Pixels: var fixedSize } => fixedSize,
-                    RenderSize.Viewport => entry.Region.Of(view, safe).Map(static area => area.Size).IfFail(view),
-                };
+                System.Drawing.Size pixels = entry.Size.Pixels.IfNone(() => entry.Region.Map(region => region.Of(view, safe).Map(static area => area.Size).IfFail(view)).IfNone(view));
                 return Wording.PrintSize(pixels, Some(entry.Print.IfNone(() => PrintResolution.Of(settings))), culture);
             }),
             { Plain: true } => Some(Wording.Write(culture, "Picture.AsRhinoMadeIt")),
@@ -285,12 +307,15 @@ internal static class Overlays {
         };
     }
 
-    private static View Lens(Workspace workspace, SessionView session, GradedFrame frame, PictureKind kind, UnitPoint center, CultureInfo culture)
-        => workspace.View.ViewportComparison.IsSome || workspace.View.CornerHeld || workspace.ShowsModel(session) || kind is PictureKind.Keyed { Against: CompareSide.Model }
-            || (session.Tool == PanelInterface.Picture && !workspace.View.Plain && (workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
-                || workspace.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary)))
-            ? new View.Text(Wording.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }
-            : Magnified(workspace, frame, kind, center);
+    private static Option<View> Lens(Workspace workspace, SessionView session, UnitPoint center, CultureInfo culture)
+        => workspace.Picture.Frame.Map(frame => workspace.StackFor(session).Match<View>(
+            Succ: stack => workspace.Shown(session, stack) is var kind && (workspace.View.ViewportComparison.IsSome || workspace.View.CornerHeld || workspace.ShowsModel(session)
+                || kind is PictureKind.Keyed { Against: CompareSide.Model }
+                || (session.Tool == PanelInterface.Picture && !workspace.View.Plain && (workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
+                    || workspace.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary))))
+                ? new View.Text(Wording.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }
+                : Magnified(workspace, frame, kind, center),
+            Fail: error => GradeRefusal(workspace, error, culture)));
 
     private static View.Layers Magnified(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center) {
         Vector2 at = frame.Extent.Point(center.Vector);
@@ -311,30 +336,63 @@ internal static class Overlays {
         };
     }
 
+    // --- [TOOLS]
+
+    internal sealed record RailTool(string Icon, Command<Workspace>.Run Row, Func<WorkspaceView, bool> Open);
+
+    internal static RailTool Light { get; } = Opening("Light", "Rail.Light", static _ => new PictureTool.Light());
+    private static RailTool Compare { get; } = Opening("Compare", "Rail.Compare",
+        static _ => new PictureTool.Compare(new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top)), new CompareSide.Plain()));
+    internal static RailTool Levels { get; } = Opening("Levels", "Rail.Stops", static _ => new PictureTool.Stops());
+    internal static RailTool Layers { get; } = Opening("Layers", "Rail.Layers", static _ => new PictureTool.Layers(), docked: true);
+    private static RailTool Frame { get; } = Opening("Frame", "Rail.Frame",
+        static workspace => new PictureTool.Frame(workspace.View.Region.IsSome ? new FrameRatio.Crop() : new FrameRatio.Whole()));
+
+    private static RailTool Opening<TTool>(string icon, string label, Func<Workspace, TTool> tool, bool docked = false) where TTool : PictureTool {
+        return new(icon, Row.Run<Workspace>(Wording.Write(LocalText.Culture, label), workspace =>
+            from framed in Ready(workspace, workspace.Picture.Frame.IsSome, "Rail.NeedsPicture")
+            from idle in Ready(workspace, !workspace.RenderingPreview && !workspace.Run.InProgress, "Rail.AfterRender")
+            from standing in Ready(workspace, !workspace.Walking, "Picture.ReturnToCamera")
+            select FinishingPanel.Interface.Show(workspace.Document, expand: docked).Bind(shown => workspace.Write(live => live.Toggled(tool(live)))
+                >> shown.Arrange(static layout => layout with { Tool = PanelInterface.Picture })
+                >> shown.Session.Show(static state => state with { Hidden = false }))).Styled(icon: IconFor(icon)), Open);
+
+        static bool Open(WorkspaceView view) => view.Held<TTool>().IsSome;
+
+        static Fin<Unit> Ready(Workspace workspace, bool ready, string refusal)
+            => guard<Error>(ready || Open(workspace.View), () => Wording.Reason(LocalText.Culture, refusal)).ToFin();
+    }
+
+    [Description("How the picture is looked at and what opens over it, stated once for the keyboard, the search and a macro")]
+    internal static Seq<Row<Workspace>> Commands { get; } = [
+        Row.Of(static (Workspace workspace) => workspace.View.Plain).Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })),
+        Row.Of(static (Workspace workspace) => workspace.View.Loupe).Styled(keys: Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option })),
+        Row.Of<Workspace, Fraction>("Across", static workspace => Some(workspace.View.Spot.X), static (workspace, share) => At(workspace, new UnitPoint(share, workspace.View.Spot.Y))),
+        Row.Of<Workspace, Fraction>("Down", static workspace => Some(workspace.View.Spot.Y), static (workspace, share) => At(workspace, new UnitPoint(workspace.View.Spot.X, share))),
+        Row.Of(static (Workspace workspace) => workspace.View.Scope),
+        Light.Row, Compare.Row, Levels.Row, Layers.Row, Frame.Row, .. Filmstrip.Commands, Done(LocalText.Culture) with { Shown = static workspace => workspace.View.Tool.IsSome },
+    ];
+
+    [Description("Moves the held place by one pixel, with Shift by all the loupe shows")]
+    internal static Seq<Row<Workspace>> Steps { get; } = Seq((ConsoleKey.LeftArrow, -Vector2.UnitX), (ConsoleKey.RightArrow, Vector2.UnitX), (ConsoleKey.UpArrow, -Vector2.UnitY), (ConsoleKey.DownArrow, Vector2.UnitY))
+        .Bind(static way => Seq((KeyModifiers.Option, 1f), (KeyModifiers.Option | KeyModifiers.Shift, RenderPicture.LoupeSide)).Map<Row<Workspace>>(step =>
+            Row.Change<Workspace>($"{nameof(Steps)}.{way.Item1}.{step.Item2}", workspace => workspace.Picture.RequiredFrame.Map(frame =>
+                At(workspace, UnitPoint.Clamped(workspace.View.Spot.Vector + step.Item2 * way.Item2 / new Vector2(frame.Extent.Width, frame.Extent.Height)))))
+                .Styled(keys: Some<Shortcut>(new Shortcut.Pressed(way.Item1) { Modifiers = step.Item1 })) with { Shown = static workspace => workspace.View.Loupe })).Strict();
+
+    internal static Workspace At(Workspace workspace, UnitPoint place) => workspace with { View = workspace.View with { Spot = place } };
+
+    internal static CommandDefinition Command { get; } = new("DarkroomPicture", static run => run.Edit(Wording.Write(LocalText.Culture, "Command.Picture"),
+        Workspace.Of(run.Document), static _ => [], Commands)) { Refusal = GradeCommands.Refused };
+
     // --- [RAIL]
 
     private static View Rail(Workspace workspace, CultureInfo culture, SessionView session, SolvedTheme theme) {
         View bare = Button("Bare", Wording.Write(culture, session.Hidden ? "Rail.ShowControls" : "Rail.Bare"), ToggleBare(workspace.Document)) with {
             Style = new(s_restore) { Rules = s_buttons },
         };
-        bool grading = workspace.Picture.Frame.IsSome && !workspace.RenderingPreview && !workspace.Run.InProgress;
-        View Tool<TTool>(string icon, string label, TTool tool, bool docked = false) where TTool : PictureTool
-            => Button(icon, Wording.Write(culture, label),
-                from frame in workspace.Picture.Frame.ToFin(Wording.Reason(culture, "Rail.NeedsPicture"))
-                from idle in guard<Error>(grading, () => Wording.Reason(culture, "Rail.AfterRender")).ToFin()
-                from standing in guard<Error>(!docked || !workspace.Walking, () => Wording.Reason(culture, "Pill.Back")).ToFin()
-                select FinishingPanel.Interface.Show(workspace.Document, expand: docked).Bind(shown =>
-                    workspace.Write(live => live.Toggled(tool))
-                    >> shown.Arrange(static layout => layout with { Tool = PanelInterface.Picture })
-                    >> shown.Session.Show(static state => state with { Hidden = false })),
-                workspace.View.Held<TTool>().IsSome);
-        Seq<View> tools = [
-            Tool("Light", "Rail.Light", new PictureTool.Light()),
-            Tool("Compare", "Rail.Compare", new PictureTool.Compare(new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top)), new CompareSide.Plain())),
-            Tool("Levels", "Rail.Stops", new PictureTool.Stops()),
-            Tool("Layers", "Rail.Layers", new PictureTool.Layers(), docked: true),
-            Tool("Frame", "Rail.Frame", new PictureTool.Frame(workspace.View.Region.IsSome ? new FrameRatio.Crop() : new FrameRatio.Whole())),
-        ];
+        Seq<View> tools = Seq(Light, Compare, Levels, Layers, Frame).Map<View>(tool =>
+            Button(tool.Icon, tool.Row.Name.IfNone(tool.Icon), tool.Row.Effect(workspace), tool.Open(workspace.View)));
         float separation = theme.Points(Gap.Group);
         float length = (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation;
         float floatingHeight = session.Stage.Active.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);

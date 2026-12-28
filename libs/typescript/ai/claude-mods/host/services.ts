@@ -351,9 +351,15 @@ const makeSpawner = (calls: ReturnType<typeof makeCalls>) =>
                 exitCode: Effect.flatMap(exitResult, (result) =>
                     Effect.fromOption(Option.fromNullOr(result.code), () => PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcess', method: 'exitCode', pathOrDescriptor: command, description: `ended by ${result.signal}`, cause: result })).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
                 ),
-                exitStatus: Effect.map(exitResult, ({ code, signal }): ChildProcessSpawner.ExitStatus =>
-                    Option.match(Option.fromNullOr(code), { onNone: () => ({ _tag: 'Signaled', signal: Option.getOrElse(decodeSignal(signal), Function.constant('SIGTERM' as const)) }), onSome: (status) => ({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(status) }) }),
-                ),
+                exitStatus: Effect.gen(function* (): Effect.fn.Return<ChildProcessSpawner.ExitStatus, PlatformError.PlatformError> {
+                    const result = yield* exitResult;
+                    return result.code === null
+                        ? {
+                              _tag: 'Signaled',
+                              signal: yield* Effect.fromOption(decodeSignal(result.signal?.split('@', 1)[0]), () => PlatformError.systemError({ _tag: 'InvalidData', module: 'ChildProcess', method: 'exitStatus', pathOrDescriptor: command, description: `unsupported exit signal ${result.signal}`, cause: result })),
+                          }
+                        : { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(result.code) };
+                }),
                 isRunning: running,
                 kill: (killOptions) =>
                     Match.value(killOptions?.killSignal ?? 'SIGTERM').pipe(

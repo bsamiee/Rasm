@@ -9,6 +9,7 @@ import { Signal } from '#/signal';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const READS = { concurrency: 'navigator' in globalThis ? navigator.hardwareConcurrency : 1 };
+const DEAD = /^[XZx]/v;
 
 // --- [PROCFS]
 
@@ -189,7 +190,7 @@ const readProc = Effect.fnUntraced(function* (fs: FileSystem.FileSystem) {
     const find = findInstances(readStats);
     return {
         find,
-        instance: (pid: number) => Effect.map(readStats([pid]), flow(Array.head, Option.map(Struct.get('instance')))),
+        instance: (pid: number) => Effect.map(readStats([pid]), (rows) => Array.findFirst(rows, ({ state, instance }) => (DEAD.test(state) ? Option.none() : Option.some(instance)))),
         processes: Effect.gen(function* () {
             const stats = yield* Effect.flatMap(fs.readDirectory(PROC), (names) => readStats(names.filter((name) => /^\d+$/v.test(name)).map(Number)));
             const system = yield* fs.readFileString(`${PROC}/stat`);
@@ -294,8 +295,11 @@ const listDescriptors = (pids: Array.NonEmptyReadonlyArray<string>, paths: Reado
     });
 
 const fromCommands = () => {
-    const instance = (pid: number) =>
-        runProcess(['ps', '-p', `${pid}`, '-o', 'lstart='], OUTPUT).pipe(Effect.flatMap((result) => (result.hasExitCode(1) && result.stdout.trim() === '' ? Effect.succeedNone : Effect.mapBoth(decodeStarted(result.stdout.trim()), { onFailure: invalidData('instance'), onSuccess: flow(instanceOf, Option.some) }))));
+    const instance = Effect.fnUntraced(function* (pid: number) {
+        const result = yield* runProcess(['ps', '-p', `${pid}`, '-o', 'stat=,lstart='], OUTPUT);
+        const [state = '', ...started] = result.stdout.trim().split(/\s+/v);
+        return yield* (result.hasExitCode(1) && state === '') || DEAD.test(state) ? Effect.succeedNone : Effect.mapBoth(decodeStarted(started.join(' ')), { onFailure: invalidData('instance'), onSuccess: flow(instanceOf, Option.some) });
+    });
     const find = findInstances((pids) => listProcesses('-p', pids.join(',')));
     return {
         find,

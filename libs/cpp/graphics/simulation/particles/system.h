@@ -19,14 +19,15 @@ typedef struct simulation_particles simulation_particles;
 typedef struct simulation_particle_buffers {
     METAL_OBJECT(MTLBuffer) particles RECORD(simulation_particle) MEANING("One at each place the order lists");
     METAL_OBJECT(MTLBuffer) homes RECORD(simulation_particle_home) MEANING("One at each of those places, with its color and where it was born");
-    METAL_OBJECT(MTLBuffer) order RECORD(uint32_t) MEANING("Places of the living, those born first before those born later");
-    METAL_OBJECT(MTLBuffer) store RECORD(simulation_particle_store) MEANING("One, whose first number counts the living");
+    METAL_OBJECT(MTLBuffer) order RECORD(uint32_t) MEANING("Places of the living and of those that ended in the last step, those born first before those born later");
+    METAL_OBJECT(MTLBuffer) store RECORD(simulation_particle_store) MEANING("One, whose first number counts the places in the order");
     double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time they stand at");
 } simulation_particle_buffers;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Makes a system in a world. One that follows a fluid takes the box of that fluid") scheduling_status simulation_particles_create(simulation_world* world,
+[[gnu::nothrow]] MEANING("Makes a system in a world. One that follows a fluid takes the box of that fluid. Its capacity holds the living and those that end in a step") scheduling_status
+simulation_particles_create(simulation_world* world,
     const simulation_domain* domain,
     uint32_t capacity,
     const simulation_particle_design* design,

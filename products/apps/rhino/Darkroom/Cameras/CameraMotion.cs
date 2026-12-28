@@ -21,6 +21,7 @@ using Rasm.Skia.Panels;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
+using Rhino.Render;
 
 namespace Darkroom.Cameras;
 
@@ -89,7 +90,7 @@ internal static class CameraMotion {
 
     internal static IO<Unit> Add(Workspace workspace, Option<QueuedRender> existing) {
         RhinoDoc doc = workspace.Document;
-        QueuedRender entry = existing.IfNone(static () => QueuedRender.Of(new RenderView.Active()));
+        QueuedRender entry = existing.IfNone(static () => QueuedRender.Of(RenderView.Active));
         return CameraNavigation.Start(doc, "Camera.AddMotion",
             from method in Offered<AnimationKind>(doc, "Camera.AddMotion", [
                 ("AddView.Turntable", entry.Camera(doc).Bind(camera => IO.lift<AnimationKind>(() =>
@@ -104,8 +105,7 @@ internal static class CameraMotion {
             from authored in method
             from camera in entry.Camera(doc)
             from nativeFrames in use(Calls.Of(() => doc.AnimationProperties)).Map(static held => held.FrameCount).Bracket().OnMainThread
-            let sequence = new AnimationSequence(authored, entry.Series.Map(static series => series.Count).IfNone(nativeFrames > 1 ? nativeFrames : 96),
-                None, None, None, AnimationQuality.Rendered).With(authored)
+            let sequence = new AnimationSequence(authored, entry.Series.Map(static series => series.Count).IfNone(nativeFrames > 1 ? nativeFrames : 96)).With(authored)
             let series = entry.Series.Map(held => held with { Sequence = sequence }).IfNone(() => new AnimationSeries(sequence))
             from saved in existing.IsSome ? Changed(workspace, entry, series, Some(camera))
                 : Validated(doc, entry, camera, series) >> ViewRows.SavedCamera(workspace, ViewportTarget.Active, Some(camera), Some(series))
@@ -202,7 +202,7 @@ internal static class CameraMotion {
            from camera in entry.Camera(doc)
            from named in NamedViewState.Table.Rows(doc)
            let name = ViewRows.NextName(named, entry.Label)
-           let source = new RenderView.Named(name)
+           let source = RenderView.Named(name)
            from saved in Commits.Commit(doc, Wording.Write(LocalText.Culture, "Camera.Freeze"),
                from written in new NamedViewState(name) { Camera = camera }.Save(doc)
                from id in QueuedRender.Identify(doc, source)
@@ -216,7 +216,7 @@ internal static class CameraMotion {
                select linked, echo: true)
            select unit;
 
-    internal static bool FollowsViewport(RenderView view) => view is RenderView.Active or RenderView.Specific;
+    internal static bool FollowsViewport(RenderView view) => view.Source is RenderSettings.RenderingSources.ActiveViewport or RenderSettings.RenderingSources.SpecificViewport;
 
     private static Fin<Unit> Unchanged(QueuedRender held, QueuedRender entry)
         => Fault.Unless(held.Series == entry.Series && held.View == entry.View && held.SourceId == entry.SourceId && held.Framing == entry.Framing, RhinoReason.Mismatched, entry.Label);

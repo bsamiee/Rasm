@@ -153,7 +153,7 @@ public sealed class LightTests {
         Picture depth = Picture.Table([new(1f), new(2f), new(5f), new(8f), new(8f), new(8f)]).ThrowIfFail();
         Picture density = Picture.Table([Vector4.One, Vector4.One, Vector4.One, Vector4.One, new(0.5f, 0.5f, 0.5f, 1f), Vector4.UnitW]).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(6, 1, static _ => new Vector4(new Vector3(0.5f), 1f)), extent);
-        Camera camera = new(Matrix4x4.Identity, new Projection.Orthographic(extent, ViewWindow.Centered(2f, extent).ThrowIfFail()), None);
+        Camera camera = new(Matrix4x4.Identity, new LensProjection.Orthographic(extent, ViewWindow.Centered(2f, extent).ThrowIfFail()), None);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) {
             Camera = Some(camera),
             Subject = Some(density),
@@ -184,13 +184,13 @@ public sealed class LightTests {
         const double FocalLength = 0.05d;
         const double Focus = 0.55d;
         PixelExtent extent = PixelExtent.Validated(320, 100).ThrowIfFail();
-        Projection.Rectilinear lens = new(extent, ViewWindow.Centered(1f, extent).ThrowIfFail());
+        LensProjection.Rectilinear lens = new(extent, ViewWindow.Centered(1f, extent).ThrowIfFail());
         LensFocus focus = new LensFocus { FocalLength = UnitsNet.Length.FromMeters(FocalLength), Distance = UnitsNet.Length.FromMeters(Focus), FNumber = 1f }.On(lens);
         Picture points = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => p is { X: 40 or 120 or 200 or 280, Y: 50 } ? new Vector4(100f) : Vector4.UnitW), extent);
         Picture distances = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
             new Vector4(p.X switch { < 80 => 1.1f, < 160 => 0.55f, < 240 => 1.1f, _ => 0.275f })), extent);
         Picture share = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X < 160 ? 0.5f : 1f)), extent);
-        ImageFilter.Defocused blur = new(LensPupil.Round, 30d) { Depth = Some(distances), Lens = Some((focus, (Projection)lens)), Share = Some(share) };
+        ImageFilter.Defocused blur = new(LensPupil.Round, 30d) { Depth = Some(distances), Lens = Some((focus, (LensProjection)lens)), Share = Some(share) };
 
         PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(points, blur), extent).Run();
 

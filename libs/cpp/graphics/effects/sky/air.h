@@ -200,6 +200,8 @@ struct Air_level {
 
     auto crossing(const float outside) const -> shading::Ray_interval { return shading::sphere_interval(squared - outside, projection); }
 
+    auto crossing(const float height, const float ground) const -> shading::Ray_interval { return crossing(height * metal::fma(2.0F, ground, height)); }
+
     auto landing() const -> float {
         const shading::Ray_interval entry = crossing(0.0F);
         return projection < 0.0F && entry.last > 0.0F ? metal::max(0.0F, entry.first) : INFINITY;
@@ -211,7 +213,7 @@ struct Air_crossing {
     float ground;
 
     static auto of(const Air_level level, const constant effect_sky_medium& medium, const float farthest) -> Air_crossing {
-        const shading::Ray_interval shell = level.crossing(medium.top * metal::fma(2.0F, medium.radius, medium.top));
+        const shading::Ray_interval shell = level.crossing(medium.top, medium.radius);
         const float ground = metal::isinf(farthest) ? level.landing() : INFINITY;
         return {{metal::max(0.0F, shell.first), metal::min3(shell.last, ground, farthest)}, ground <= shell.last ? ground : INFINITY};
     }
@@ -307,6 +309,11 @@ struct Air_sample {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PATHS]
+
+MEANING("Meters over the ground from the axis to a place, along x and z, with its height above the ground as y") static inline auto over_ground(const float3 point, const float ground) -> float3 {
+    const float2 across = safe_normalize(point.xz) * (ground * metal::precise::atan2(metal::length(point.xz), ground + point.y));
+    return float3(across.x, Air_level::of(point, float3(0.0F), ground).altitude, across.y);
+}
 
 static inline auto air_mass(const float zenith) -> float {
     constexpr float3 kasten_young(0.50572F, 96.07995F, -1.6364F);

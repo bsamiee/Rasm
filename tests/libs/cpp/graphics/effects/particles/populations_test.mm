@@ -57,19 +57,15 @@ auto emitted(const metal_population_parameters& population, std::uint32_t tiles,
     const test::metal::Operation_stage stage{1U, 1U};
     effect_population asked{
         .emission = {.population = population, .within = centered, .origin = {-0.5F, -0.5F}, .tile = 1.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact, .tiles = tiles},
-        .capacity = 0,
-        .reserved = 0,
         .fields = nullptr
     };
     const auto threads = std::size_t{tiles} * tiles * (population.elements.levels * population.elements.layers + 1U);
     const auto starts = stage.items<std::uint32_t>(effect_population_plan, asked, effect_population_role_starts, (threads / 4U + 1U) * 4U);
-    asked.capacity = starts[threads];
-    REQUIRE(asked.capacity > population_batch);
+    asked.emission.capacity = starts[threads];
+    REQUIRE(asked.emission.capacity > 32);
     const std::initializer_list<test::metal::Supplied> counted{{effect_population_role_starts, stage.buffer(starts)}};
-    const auto drawn = stage.items<population_draw>(effect_population_plan, asked, effect_population_role_draw, 1U, counted).front();
-    CHECK(drawn.count == asked.capacity);
-    CHECK(drawn.groups[0] == (asked.capacity + population_batch - 1) / population_batch);
-    auto elements = stage.items<population_element>(effect_population_plan, asked, effect_population_role_elements, asked.capacity, counted);
+    CHECK(stage.items<std::uint32_t>(effect_population_plan, asked, effect_population_role_count, 1U, counted).front() == asked.emission.capacity);
+    auto elements = stage.items<population_element>(effect_population_plan, asked, effect_population_role_elements, asked.emission.capacity, counted);
     std::erase_if(elements, [](const population_element& element) static { return element.share <= 0; });
     return elements;
 }

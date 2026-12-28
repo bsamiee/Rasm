@@ -78,22 +78,25 @@ typedef struct SUBJECT(light) effect_water_look {
     float horizon PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Angle under the highest crests, as a sine, at which far water fades into the sky") USUAL(0.0F, 0.02F);
 } effect_water_look;
 
-typedef struct effect_water_frame {
-    metal_environment surroundings;
-    shading_camera_view view;
-    shading_camera_view seen MEANING("Camera of the picture the water mirrors, this one or the whole it is a tile of");
+typedef struct SUBJECT(light) effect_water_scene {
     effect_water_look look;
-    effect_water_bands bands;
-    effect_water_window window;
-    effect_water_ripples ripples;
-    float level;
-    float tallest MEANING("Meters above and below the level that hold the relief");
-    float steepness MEANING("Deviation of the slopes the relief holds");
-    uint32_t steps;
-    uint32_t samples;
-    uint32_t lamps;
-    shading_color_encoding encoding;
-} effect_water_frame;
+    effect_water_bands bands MEANING("The bands of the waves given. A count of 0 lays the water level");
+    effect_water_window window MEANING("Region the foam given covers, as simulation_foam_window answers it");
+    effect_water_ripples ripples MEANING("Region the ripples given cover");
+    shading_camera_view view MEANING("Camera with y up, in meters. An eye under the level looks from under water");
+    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A width of 0 where it is whole");
+    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
+#ifdef __METAL_VERSION__
+    constant metal_light* lamps;
+#else
+    const metal_light* _Nullable lamps MEANING("Sun, moon and lamps");
+#endif
+    uint32_t lamp_count COUNTS("lamps");
+    float level PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height of the still water");
+    uint32_t steps PARAMETER(parameter_unit_one, 1, 128, "Steps a ray takes to the relief, and a reflection through the scene. More keep far crests whole") USUAL(12, 48);
+    uint32_t samples PARAMETER(parameter_unit_one, 1, 32, "Steps a ray takes through the water") USUAL(4, 12);
+    shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
+} effect_water_scene;
 
 static_assert(sizeof(effect_water_bands) == 140U && alignof(effect_water_bands) == 4U && sizeof(effect_water_window) == 16U && sizeof(effect_water_ripples) == 20U);
 static_assert(__builtin_offsetof(effect_water_bands, slopes) == 48U && __builtin_offsetof(effect_water_bands, finer) == 120U);
@@ -113,22 +116,6 @@ MEANING("Age of foam that covers a share of the water") static inline uint32_t e
 
 #ifndef __METAL_VERSION__
 
-typedef struct SUBJECT(light) effect_water_scene {
-    effect_water_look look;
-    effect_water_bands bands MEANING("The bands of the waves given. A count of 0 lays the water level");
-    effect_water_window window MEANING("Region the foam given covers, as simulation_foam_window answers it");
-    effect_water_ripples ripples MEANING("Region the ripples given cover");
-    shading_camera_view view MEANING("Camera with y up, in meters. An eye under the level looks from under water");
-    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A width of 0 where it is whole");
-    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
-    const metal_light* _Nullable lamps MEANING("Sun, moon and lamps");
-    uint32_t lamp_count COUNTS("lamps");
-    float level PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height of the still water");
-    uint32_t steps PARAMETER(parameter_unit_one, 1, 128, "Steps a ray takes to the relief, and a reflection through the scene. More keep far crests whole") USUAL(12, 48);
-    uint32_t samples PARAMETER(parameter_unit_one, 1, 32, "Steps a ray takes through the water") USUAL(4, 12);
-    shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
-} effect_water_scene;
-
 [[gnu::nothrow]] MEANING("One pass that draws water into a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for water it cannot draw") size_t effect_water_plan(
     const effect_water_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -141,25 +128,19 @@ typedef struct SUBJECT(light) effect_water_scene {
 #ifdef __METAL_VERSION__
 
 struct Water_relief {
-    float3 displacement = float3(0.0F);
-    float2 slope = float2(0.0F);
-    float3 stretch = float3(0.0F);
+    metal::float2x4 planes MEANING("Displacement and shear, then the slope and the stretch along x and along z, as the bands hold them");
 
-    static auto of(const float4 raised, const float4 turned) -> Water_relief { return {raised.xyz, turned.xy, float3(turned.zw, raised.w)}; }
-
-    friend auto operator+(const Water_relief first, const Water_relief second) -> Water_relief {
-        return {first.displacement + second.displacement, first.slope + second.slope, first.stretch + second.stretch};
-    }
-
-    friend auto operator*(const float share, const Water_relief relief) -> Water_relief { return {share * relief.displacement, share * relief.slope, share * relief.stretch}; }
+    auto displacement() const -> float3 { return planes[0].xyz; }
 
     auto normal() const -> float3 {
-        const float3 along(1.0F + stretch.x, slope.x, stretch.z);
-        const float3 across(stretch.z, slope.y, 1.0F + stretch.y);
-        return safe_normalize(metal::cross(across, along));
+        const float4 rates = planes[1];
+        return safe_normalize(metal::cross(float3(planes[0].w, rates.y, 1.0F + rates.w), float3(1.0F + rates.z, rates.x, planes[0].w)));
     }
 
-    auto squeeze() const -> float { return metal::length(float2(0.5F * (stretch.x - stretch.y), stretch.z)) - 0.5F * (stretch.x + stretch.y); }
+    auto squeeze() const -> float {
+        const float2 stretch = planes[1].zw;
+        return metal::length(float2(0.5F * (stretch.x - stretch.y), planes[0].w)) - 0.5F * (stretch.x + stretch.y);
+    }
 };
 
 struct Water_surface {
@@ -178,46 +159,35 @@ struct Water_surface {
         return fold(Steps<effect_water_most_bands>(count), start, [&](const uint band, const Held held) { return add(held, band, resolved(footprint, bands.sizes[band] / float(waves.get_width()))); });
     }
 
-    auto plane(const float2 origin, const uint band, const uint at) const -> float4 {
-        constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
-        return waves.sample(tiled, origin / bands.sizes[band], effect_water_band_planes * band + at, metal::level(0.0F));
+    MEANING("Meters above and below the level that hold the relief") auto tallest() const -> float {
+        const auto add = [&](const uint band, const float held) { return held + bands.heights[band] * bands.heights[band]; };
+        return 0.001F + region.highest + 4.5F * metal::sqrt(fold(Steps<effect_water_most_bands>(bands.count), 0.0F, add));
     }
 
-    // --- [RIPPLES]
-
-    auto texel() const -> float { return metal::abs(region.size.x) / float(ripples.get_width()); }
-
-    auto share(const float2 origin) const -> float2 { return (origin - float2(region.corner)) / float2(region.size); }
-
-    auto carries(const float2 origin, const float footprint) const -> float {
-        const float2 place = share(origin);
-        return !metal::is_null_texture(ripples) && metal::all(place >= 0.0F && place <= 1.0F) ? resolved(footprint, texel()) : 0.0F;
-    }
-
-    auto ripple(const float2 origin) const -> float {
-        constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return ripples.sample(smooth, float3(share(origin), 0.5F), metal::level(0.0F)).r;
+    MEANING("Deviation of the slopes the relief holds") auto steepness() const -> float {
+        return metal::sqrt(fold(Steps<effect_water_most_bands>(bands.count), 0.0F, [&](const uint band, const float held) { return held + bands.slopes[band].x + bands.slopes[band].y; }));
     }
 
     // --- [RELIEF]
 
-    auto raised(const float2 origin, const float footprint) const -> float3 {
-        const float carried = carries(origin, footprint);
-        const float3 start(0.0F, carried > 0.0F ? carried * ripple(origin) : 0.0F, 0.0F);
-        return over(footprint, start, [&](const float3 held, const uint band, const float share) { return share > 0.0F ? held + share * plane(origin, band, 0U).xyz : held; });
+    auto relief(const float2 origin, const float footprint, const bool sloped = true) const -> Water_relief {
+        constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
+        constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        const auto place = [&](const float2 at) { return (at - float2(region.corner)) / float2(region.size); };
+        const float texel = metal::abs(region.size.x) / float(ripples.get_width());
+        const float carried = !metal::is_null_texture(ripples) && metal::all(place(origin) >= 0.0F && place(origin) <= 1.0F) ? resolved(footprint, texel) : 0.0F;
+        const auto rippled = [&] {
+            const auto height = [&](const float2 at) { return ripples.sample(smooth, float3(place(at), 0.5F), metal::level(0.0F)).r; };
+            const float2 slope = sloped ? central_difference(height, origin, texel) / (2.0F * texel) : float2(0.0F);
+            return carried * metal::float2x4(float4(0.0F, height(origin), 0.0F, 0.0F), float4(slope, 0.0F, 0.0F));
+        };
+        return {over(footprint, carried > 0.0F ? rippled() : metal::float2x4(0.0F), [&](const metal::float2x4 held, const uint band, const float share) {
+            const auto plane = [&](const uint at) { return waves.sample(tiled, origin / bands.sizes[band], effect_water_band_planes * band + at, metal::level(0.0F)); };
+            return share > 0.0F ? held + share * metal::float2x4(plane(0U), sloped ? plane(1U) : float4(0.0F)) : held;
+        })};
     }
 
-    auto relief(const float2 origin, const float footprint) const -> Water_relief {
-        const float carried = carries(origin, footprint);
-        const auto rippled = [&] {
-            const float reach = texel();
-            const auto height = [&](const float2 at) { return ripple(at); };
-            return carried * Water_relief{float3(0.0F, ripple(origin), 0.0F), central_difference(height, origin, reach) / (2.0F * reach)};
-        };
-        return over(footprint, carried > 0.0F ? rippled() : Water_relief{}, [&](const Water_relief held, const uint band, const float share) {
-            return share > 0.0F ? held + share * Water_relief::of(plane(origin, band, 0U), plane(origin, band, 1U)) : held;
-        });
-    }
+    auto raised(const float2 origin, const float footprint) const -> float3 { return relief(origin, footprint, false).displacement(); }
 
     auto hidden(const float footprint) const -> float3 {
         return over(footprint, float3(bands.finer), [&](const float3 held, const uint band, const float share) { return held + (1.0F - share * share) * float3(bands.slopes[band]); });
@@ -258,11 +228,9 @@ struct Water_window {
         const auto covered = [&] {
             const float2 at = cell(place, found, ages.get_width());
             const float2 first = metal::floor(at);
-            const auto row = [&](const int down) {
-                const auto share = [&](const int across) { return effect_water_foam_share(age(ages, int2(first) + int2(across, down), found)); };
-                return metal::mix(share(0), share(1), at.x - first.x);
-            };
-            return metal::mix(row(0), row(1), at.y - first.y);
+            const auto share = [&](const int across, const int down) { return effect_water_foam_share(age(ages, int2(first) + int2(across, down), found)); };
+            const float2 sides = metal::mix(float2(share(0, 0), share(0, 1)), float2(share(1, 0), share(1, 1)), at.x - first.x);
+            return metal::mix(sides.x, sides.y, at.y - first.y);
         };
         return !metal::is_null_texture(ages) && found < held.rings ? covered() : 0.0F;
     }

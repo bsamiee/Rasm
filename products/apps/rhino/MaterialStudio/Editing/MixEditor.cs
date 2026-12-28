@@ -99,12 +99,12 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
                 from alone in IO.lift(Alone(finish.Design, Some(index)))
                 from source in (finish with { Design = alone }).Maps(Some(doc))
                 from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
-                from color in MaterialBake.InBackground(source.Read(extent, [material_property.@base, material_property.edge_distance]).Bind(static maps => IO.lift(() => Mean(maps))))
+                from color in MaterialBake.InBackground(source.Read(extent, [MaterialProperty.Base, MaterialProperty.EdgeDistance]).Bind(static maps => IO.lift(() => Mean(maps))))
                 select color.Map(held => (KeyOf(index), held)))
             .Map(static rows => rows.Somes().Strict());
 
     private static Option<Unicolour> Mean(MaterialMaps maps)
-        => (maps.Plane(material_property.@base), maps.Plane(material_property.edge_distance)).Apply(static (colors, edges) => Enumerable.Range(0, Texels * Texels)
+        => (maps.Plane(MaterialProperty.Base), maps.Plane(MaterialProperty.EdgeDistance)).Apply(static (colors, edges) => Enumerable.Range(0, Texels * Texels)
                 .Where(index => edges[index].X < 0f).Aggregate(Vector4.Zero, (sum, index) => sum + new Vector4(colors[index].AsVector3() * colors[index].W, 1f))).As()
             .Filter(static sum => sum.W > 0f).Map(static sum => new Unicolour(ColourSpace.RgbLinear, sum.X / sum.W, sum.Y / sum.W, sum.Z / sum.W));
 
@@ -156,19 +156,19 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     // --- [CLAYS]
 
-    private Command<StudioState>.Choose<MaterialPreset> Clay(MaterialRows fired, MaterialRows clays)
-        => Row.Choose<StudioState, MaterialPreset>("Add a clay",
+    private Command<StudioState>.Choose<MaterialPreset<material_clay>> Clay(MaterialRows fired, MaterialRows clays)
+        => Row.Choose<StudioState, MaterialPreset<material_clay>>("Add a clay",
             _ => MaterialListing.Current.Presets<material_clay>()
                 .Filter(preset => !Names.Exists(name => string.Equals(name.Entry, preset.Title, StringComparison.OrdinalIgnoreCase))),
             (state, clay) => Added(state, clay, fired, clays)) with {
-            Face = static (_, preset) => new Item<MaterialPreset>(preset.Title) { Section = preset.Family, Terms = preset.Synonyms, Note = preset.Source },
+            Face = static (_, preset) => new Item<MaterialPreset<material_clay>>(preset.Title) { Section = preset.Family, Terms = preset.Synonyms, Note = preset.Source },
             Help = "The new lot starts at a tenth of the mix.",
         };
 
-    private Fin<StudioState> Added(StudioState state, MaterialPreset clay, MaterialRows fired, MaterialRows clays)
+    private Fin<StudioState> Added(StudioState state, MaterialPreset<material_clay> clay, MaterialRows fired, MaterialRows clays)
         => from held in Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step))
            from shares in held.Added(Started)
-           from next in Edited(state, clays.Add(clay.Title, new MaterialPreset<material_clay>(clay.Name))
+           from next in Edited(state, clays.Add(clay.Title, clay)
                + fired.Add(clay.Title, new material_fired_lot()) + fired.Row<material_fired_lot>(clay.Title).Control(static (ref material_fired_lot held) => ref held.clay).Set(clay.Title)
                + Lots.Add(clay.Title, new material_lot { gathered = Sorted(state) ? 1f : 0f }) + Lots.Weigh(shares))
            select next;

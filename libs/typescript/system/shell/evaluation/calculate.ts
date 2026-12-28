@@ -2,7 +2,7 @@ import { Array, BigInt, Boolean, Equal, Function, HashSet, Iterable, Match, Numb
 import { type ArithmExpr, BinAritOperator, BinTestOperator, type TestExpr, UnAritOperator, UnTestOperator, type Word } from 'sh-syntax';
 import { Origin } from '#/evaluation/origin';
 import { Parameter } from '#/evaluation/parameter';
-import { Scope } from '#/evaluation/scope';
+import type { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -78,7 +78,7 @@ const binary = new Map(
 
 const variable = (text: string, scope: Scope, position?: Option.Option<bigint>) => {
     const target = scope.select(text, position);
-    return Scope.identifier.test(target.name) ? target : undefined;
+    return target.named ? target : undefined;
 };
 const read = (text: string, scope: Scope, position?: Option.Option<bigint>, visited = HashSet.empty<readonly [string, Option.Option<bigint> | undefined]>()): Integer => {
     const { isZsh, options } = scope.dialect;
@@ -235,12 +235,13 @@ const testWords = (words: readonly string[], scope: Scope): Option.Option<boolea
 };
 
 const calculate: (
-    node: ArithmExpr | Exclude<TestExpr, { readonly type: 'ParenTest' }> | readonly string[] | null,
+    node: ArithmExpr | Exclude<TestExpr, { readonly type: 'ParenTest' }> | readonly string[] | string | null,
     scope: Scope,
     reader: { readonly text: (word: Word, scope: Scope) => readonly [Scope, Option.Option<string>]; readonly matches: (pattern: Word, text: Option.Option<string>, scope: Scope) => readonly [Scope, Option.Option<boolean>] },
 ) => Step = Match.fn((...[node]: Parameters<typeof calculate>) => node).pipe(
     Match.withReturnType<Step>(),
     Match.when(null, (_, __, scope) => [scope, zero]),
+    Match.when(Match.string, (text, _, scope) => [scope, read(text.trim(), scope)]),
     Match.when({ type: 'UnaryTest', x: { type: 'Word' } }, ({ op, x }, _, scope, reader) => {
         const [next, text] = reader.text(x, scope);
         const condition = Array.findFirst(conditions, ({ test }) => test === op);

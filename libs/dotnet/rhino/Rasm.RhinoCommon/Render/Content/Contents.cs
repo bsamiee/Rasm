@@ -266,15 +266,12 @@ public static class Contents {
                 IO.lift(() => ignore(ReferenceEquals(data.TryGetValue<Func<RenderContent, CancellationToken, Task>>(key), run) && data.Remove(key))).OnMainThread);
         }, HeadlessSources.All, coalesce: false).Scoped();
 
-    public static IO<Unit> Ready(RhinoDoc doc, Option<RenderMaterial> materialOverride = default)
-        => RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(ground => {
-            Seq<RenderContent> materials = materialOverride.Match(
-                Some: static material => Seq<RenderContent>(material),
-                None: () => Worn(doc).Map<RenderContent>(identity));
-            return (materials + Listed<RenderTexture>(doc).Filter(static texture => texture.UseCount() > 0).Map<RenderContent>(identity)
+    [Description("Makes every picture a render needs. Stated materials take the place of those the model wears")]
+    public static IO<Unit> Ready(RhinoDoc doc, Option<Seq<RenderMaterial>> shown = default)
+        => RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(ground =>
+            (shown.IfNone(() => Worn(doc)).Map<RenderContent>(identity) + Listed<RenderTexture>(doc).Filter(static texture => texture.UseCount() > 0).Map<RenderContent>(identity)
                 + RenderEnvironments.ForRendering(doc, settings).Choose(static row => row.Environment.Map<RenderContent>(identity))
-                + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(doc.RenderMaterials.Find(id))).ToSeq()).Strict();
-        }).Bracket()).Bind(active => Prepare(doc, active));
+                + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(doc.RenderMaterials.Find(id))).ToSeq()).Strict()).Bracket()).Bind(active => Prepare(doc, active));
 
     internal static Seq<RenderMaterial> Worn(RhinoDoc doc) {
         FrozenSet<Guid> assigned = toSeq(doc.Materials).Filter(static row => !row.IsDeleted).Map(static row => row.RenderMaterialInstanceId).ToFrozenSet();

@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Rendering
 public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

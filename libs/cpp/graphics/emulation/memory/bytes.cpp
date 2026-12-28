@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <atomic>
 #include <new>
+#include <span>
+
+#include "data/outcomes/borrowed.hpp"
 
 namespace graphics::emulation {
 
@@ -27,6 +30,8 @@ Bytes::Bytes(std::size_t size)
 }
 
 Bytes::~Bytes() { held_bytes.fetch_sub(size_, std::memory_order_relaxed); }
+
+auto Bytes::view() const [[clang::lifetimebound]] -> std::span<std::byte> { return data::outcomes::borrowed(first_.get(), size_); }
 
 auto Bytes::held() -> std::uint64_t { return held_bytes.load(std::memory_order_relaxed); }
 

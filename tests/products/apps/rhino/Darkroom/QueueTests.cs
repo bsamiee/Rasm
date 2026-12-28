@@ -21,17 +21,17 @@ public sealed class QueueTests {
     [Fact]
     public void DuplicatingAMiddleViewSkipsReservedNamesAndOnlyTheCopyGetsANewIdentity()
         => Assert.All(Enumerable.Range(1, 77), static occupied => {
-            QueuedRender source = QueuedRender.Of(new RenderView.Named("South")) with {
+            QueuedRender source = QueuedRender.Of(RenderView.Named("South")) with {
                 Name = Some("Terrace"),
                 Look = Some(Guid.NewGuid()),
-                Size = new RenderSize.Fixed(new Size(3072, 2048)),
-                Region = new RenderRegion.Pixels(new Rectangle(24, 16, 1024, 768)),
+                Size = new RenderSize(new Size(3072, 2048)),
+                Region = Some<RenderRegion>(new RenderRegion.Pixels(new Rectangle(24, 16, 1024, 768))),
                 Overscan = 0.125,
                 Clay = Some(new Clay()),
             };
-            QueuedRender first = QueuedRender.Of(new RenderView.Active());
+            QueuedRender first = QueuedRender.Of(RenderView.Active);
             Seq<QueuedRender> reserved = toSeq(Enumerable.Range(1, occupied)).Map(static index => Numbered(index) with { Active = false }).Strict();
-            ViewList list = new([first, source, QueuedRender.Of(new RenderView.Named("Terrace copy")), .. reserved, Numbered(occupied + 2)], OutputCapture.Default);
+            ViewList list = new([first, source, QueuedRender.Of(RenderView.Named("Terrace copy")), .. reserved, Numbered(occupied + 2)], OutputCapture.Default);
 
             ViewList after = list.Duplicated(source.Id);
 
@@ -40,7 +40,7 @@ public sealed class QueueTests {
             Assert.Equal(source with { Id = copy.Id, Name = Some(string.Create(CultureInfo.InvariantCulture, $"Terrace {occupied + 1}")) }, copy);
             Assert.Equal(list.Entries, after.Removed(copy.Id).Entries);
 
-            static QueuedRender Numbered(int index) => QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"Terrace {index}")));
+            static QueuedRender Numbered(int index) => QueuedRender.Of(RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"Terrace {index}")));
         });
 
     [Fact]
@@ -55,7 +55,7 @@ public sealed class QueueTests {
             work.Key(new DocumentStamp([], [(SceneInvalidation.Light, 2u)])),
             (work with { Entry = roof with { Look = Some(Guid.NewGuid()) } }).Key(model),
             (work with { Grade = ViewWork.Encoded(EffectChain.Empty).ThrowIfFail() }).Key(model),
-            (work with { Delivers = true }).Key(model)).Map(static key => key.ThrowIfFail()), StringComparer.Ordinal);
+            (work with { Output = work.Output with { Delivers = true } }).Key(model)).Map(static key => key.ThrowIfFail()), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -72,7 +72,7 @@ public sealed class QueueTests {
         ];
 
         Assert.All(cases, static row => {
-            RunReading reading = new(Some(Studio.Run((Studio.Shot("Roof"), row.State, 0))), new RenderFindings([]), []) { Working = row.Working };
+            RunReading reading = new(Some(Studio.Run((Studio.Shot("Roof"), row.State, 0))), [], []) { Working = row.Working };
             Assert.Equal((row.Running, row.Resumable), (reading.Running, reading.CanResume));
         });
     }
@@ -81,10 +81,10 @@ public sealed class QueueTests {
     public void RecheckingThePlanLeavesOutOnlyTheViewWithTheNewRefusal() {
         QueuedRender roof = Studio.Shot("Roof");
         QueuedRender gate = Studio.Shot("Gate");
-        RenderFinding missing = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Missing, "Zinc.png")) { Jobs = [0] };
-        RunReading first = new(None, new RenderFindings([missing]), [roof.Id, gate.Id]);
+        RenderFinding missing = new(Fault.Of(RhinoReason.Missing, "Zinc.png"), Refuses: true) { Jobs = [0] };
+        RunReading first = new(None, [missing], [roof.Id, gate.Id]);
         RunReading reordered = first with { Planned = [gate.Id, roof.Id] };
-        RunReading repaired = reordered with { Findings = new RenderFindings([missing with { Grade = CheckGrade.Caution }]) };
+        RunReading repaired = reordered with { Findings = [missing with { Refuses = false }] };
 
         Assert.Equal([roof.Id], first.Refusals.Keys);
         Assert.Equal([gate.Id], reordered.Refusals.Keys);
@@ -103,7 +103,7 @@ public sealed class QueueTests {
         Assert.Equal((Option<NodaTime.Duration>.None, Option<Instant>.None), Forecast(deferred));
 
         (Option<NodaTime.Duration>, Option<Instant>) Forecast(ViewRun run) {
-            RunReading reading = new(Some(run), new RenderFindings([]), []);
+            RunReading reading = new(Some(run), [], []);
             RunTimeline timeline = reading.Timeline(run.Entries, now, TimelinePhase.Run);
             Assert.Equal(Some(1d / 6d), reading.Share);
             return (timeline.Remaining, timeline.Finish);

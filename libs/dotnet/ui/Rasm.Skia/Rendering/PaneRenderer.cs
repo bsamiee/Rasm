@@ -128,7 +128,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
                     ? root.View.Style.Transform.Fold(painting.Bounds,
                         (bounds, turn) => SKRect.Union(bounds, root.Turned(turn, root.Frame.Location).MapRect(bounds)))
                     : SKRect.Empty;
-                cache.Group(resources, canvas, hint, opacity, isolate: painting.Blends);
+                cache.Group(canvas, hint, opacity, isolate: painting.Blends);
             });
             return Drawn(canvas, new PaintPass(cache, resources, painting, assets) {
                 Backdrop = backdrop.Map(held => (held.Image, held.Frame, device)),
@@ -138,7 +138,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     }
 
     private static void Clipped(SKCanvas canvas, SKMatrix device, Seq<SKRect> damage) {
-        Seq<SKRect> ready = damage.Filter(static rect => ImageRules.FinitePositive(rect.Size) && PaintCache.Finite(rect));
+        Seq<SKRect> ready = damage.Filter(static rect => ImageRules.FinitePositive(rect.Size) && SpatialIndex.Finite(rect));
         if (device is not { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f }) {
             using SKPath path = Outline.Built(builder => ready.Iter(rect => builder.AddRect(rect)));
             canvas.ClipPath(path);
@@ -148,7 +148,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
         using SKRegion region = new();
         SKRectI clip = canvas.DeviceClipBounds;
         region.SetRects([.. ready.Map(device.MapRect)
-            .Map(rect => PaintCache.Finite(rect)
+            .Map(rect => SpatialIndex.Finite(rect)
                 ? SKRectI.Ceiling(SKRect.Intersect(rect, clip), outwards: true)
                 : clip)
             .Filter(static rect => rect is { Width: > 0, Height: > 0 })]);
@@ -160,7 +160,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
             Some: held => {
                 if (held.Opacity > 0f) {
                     using CanvasScope faded = new(canvas);
-                    pass.Cache.Group(pass.Resources, canvas, SKRect.Empty, held.Opacity);
+                    pass.Cache.Group(canvas, SKRect.Empty, held.Opacity);
                     _ = Layered(Content, pass.Painting.Leaving, path => !Kept(held.Nodes, path));
                 }
 
@@ -264,15 +264,14 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     private static Unit DrawSelf(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, float alpha) {
         SKRect local = SKRect.Create(layout.Frame.Size);
         RoleStyle style = layout.Style;
-        Option<(FillKey Key, SKImageFilter Filter)> filter = layout.Filters.Head.Bind(_ => {
+        Option<SKImageFilter> filter = layout.Filters.Head.Bind(_ => {
             FillContext fill = new(pass, layout, context, local, 0);
-            FillKey key = fill.Key(style.FilterInputs);
-            return pass.Cache.Filters.GetOrAdd(pass.Resources, (key, None), () => Filter.Chained(layout.Filters, fill.Target, layout.LocalLayerBounds)).Map(built => (key, built));
+            return pass.Cache.Filters.GetOrAdd(pass.Resources, (fill.Key(style.FilterInputs), None), () => FilterEffect.Chained(layout.Filters, fill.Target, layout.LocalLayerBounds));
         });
         Option<SKBlender> blend = layout.View.Style.Role.Bind(_ => style.Cascaded.Blend);
         SKRect layerHint = blend.IsNone && pass.Moving.Contains(layout.Path) ? SKRect.Empty : layout.LocalSubtreeBounds;
         blend.Iter(_ => canvas.ClipRect(layerHint, antialias: true));
-        pass.Cache.Group(pass.Resources, canvas, layerHint, alpha, filter, blend);
+        pass.Cache.Group(canvas, layerHint, alpha, filter, blend);
         layout.View.Behavior.Link.Iter(link => canvas.DrawUrlAnnotation(local, link.AbsoluteUri).Dispose());
         _ = Backdrops.Drawn(canvas, pass, layout, context, local);
         bool geometric = layout.HasBackground && pass.Outlined(layout, local, 0f).Exists(shape => Background(canvas, pass, layout, context, local, shape));
@@ -301,12 +300,12 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
 
     private static Unit Nested(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, SKRect local) {
         PaintContext inner = context with { Plot = layout.Plotted(SKPoint.Empty) || context.Plot };
-        Option<SKPaint> fade = from scroller in pass.Painting.Scrollers.Find(layout.Path)
-                               let length = scroller.Axis.Of(local.Size)
-                               where length > 0f && (scroller.Fades.Start > 0f || scroller.Fades.End > 0f)
-                               select pass.Cache.FadeMask(pass.Resources, (local.Location, (SKPoint)scroller.Axis.With(local.Location, scroller.Axis.Of(local.Location) + length),
-                                   float.Min(scroller.Fades.Start, length / 2f) / length, float.Min(scroller.Fades.End, length / 2f) / length));
-        fade.Iter(_ => pass.Cache.Group(pass.Resources, canvas, local, isolate: true));
+        Option<(SKPoint To, float Start, float End)> fade = from scroller in pass.Painting.Scrollers.Find(layout.Path)
+                                                            let length = scroller.Axis.Of(local.Size)
+                                                            where length > 0f && (scroller.Fades.Start > 0f || scroller.Fades.End > 0f)
+                                                            select ((SKPoint)scroller.Axis.With(local.Location, scroller.Axis.Of(local.Location) + length),
+                                                                float.Min(scroller.Fades.Start, length / 2f) / length, float.Min(scroller.Fades.End, length / 2f) / length);
+        fade.Iter(_ => pass.Cache.Group(canvas, local, isolate: true));
         Seq<LayoutNode> children = layout.PaintOrder;
         _ = (layout.ClipsContent || layout.View is View.Scroll, layout.View is View.Plotted) switch {
             (true, _) => Grouped(canvas, pass, inner, context, pass.Outlined(layout, local, 0f), children),
@@ -316,7 +315,13 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
                 None: () => Grouped(canvas, pass, inner, context, None, children)),
             (false, false) => Grouped(canvas, pass, inner, context, None, children),
         };
-        return fade.Iter(mask => canvas.DrawRect(local, mask));
+        return fade.Iter(held => {
+            using SKShader shader = SKShader.CreateLinearGradient(local.Location, held.To,
+                [held.Start > 0f ? SKColors.Transparent : SKColors.Black, SKColors.Black, SKColors.Black, held.End > 0f ? SKColors.Transparent : SKColors.Black],
+                [0f, held.Start, 1f - held.End, 1f], SKShaderTileMode.Clamp);
+            using SKPaint mask = new() { Shader = shader, BlendMode = SKBlendMode.DstIn };
+            canvas.DrawRect(local, mask);
+        });
     }
 
     private static Unit Grouped(SKCanvas canvas, PaintPass pass, PaintContext inner, PaintContext context, Option<Outline> clip, Seq<LayoutNode> nodes) {
@@ -329,38 +334,36 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
 
     private static void Cast(SKCanvas canvas, PaintPass pass, LayoutNode layout, SKRect local, SKRect layerHint) {
         Seq<(Shadow Shadow, SKColorF Color)> shadows = layout.Style.Cast(layout.Style.Shadows);
-        (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = shadows.Partition(static held => held.Shadow.Inside);
-        bool inset = !inside.IsEmpty && pass.Outlined(layout, local, 0f).IsSome;
-        if (inset)
-            Elevated(canvas, pass, layout, local, inside);
-
-        pass.Cache.Cast(pass.Resources, inset ? outside : shadows).Iter(paint => pass.Cache.Enter(canvas, layerHint, paint, filtered: true));
+        (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> rest) = pass.Outlined(layout, local, 0f).IsSome
+            ? shadows.Partition(static held => held.Shadow.Inside) : (Seq<(Shadow Shadow, SKColorF Color)>(), shadows);
+        Elevated(canvas, pass, layout, local, inside);
+        pass.Cache.Cast(pass.Resources, rest).Iter(paint => pass.Cache.Enter(canvas, layerHint, paint, filtered: true));
     }
 
     private static void Elevated(SKCanvas canvas, PaintPass pass, LayoutNode layout, SKRect frame, Seq<(Shadow Shadow, SKColorF Color)> stack, Action? paint = null) {
-        (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = stack.Partition(static held => held.Shadow.Inside);
-        Cast(outside, SKClipOperation.Difference, static shadow => shadow.Spread, static (surface, shape, _, paint) => shape.Draw(surface, paint));
+        Cast(inside: false, SKClipOperation.Difference, static (surface, shape, ink) => shape.Draw(surface, ink));
         using (new CanvasScope(canvas, save: paint is not null))
             paint?.Invoke();
-        Cast(inside, SKClipOperation.Intersect, static shadow => -shadow.Spread, static (surface, shape, reach, paint) => shape.Inset(surface, reach, paint));
+        Cast(inside: true, SKClipOperation.Intersect, static (surface, shape, ink) => shape.Inset(surface, ink));
 
-        void Cast(Seq<(Shadow Shadow, SKColorF Color)> shadows, SKClipOperation side, Func<Shadow, float> offset, Action<SKCanvas, Outline, SKRect, SKPaint> draw)
-            => shadows.Head.Bind(_ => pass.Outlined(layout, frame, 0f)).Iter(clip => {
+        void Cast(bool inside, SKClipOperation side, Action<SKCanvas, Outline, SKPaint> draw) {
+            Seq<(Shadow Shadow, SKColorF Color)> shadows = stack.Filter(held => held.Shadow.Inside == inside).Strict();
+            shadows.Head.Bind(_ => pass.Outlined(layout, frame, 0f)).Iter(clip => {
                 using CanvasScope clipped = new(canvas);
                 clip.Clip(canvas, side);
-                shadows.Iter(held => pass.Outlined(layout, frame, offset(held.Shadow)).Iter(shape => {
+                shadows.Iter(held => pass.Outlined(layout, frame, held.Shadow.Growth).Iter(shape => {
                     using CanvasScope moved = new(canvas);
                     canvas.Translate(held.Shadow.X, held.Shadow.Y);
-                    draw(canvas, shape, SKRect.Inflate(frame, held.Shadow.Reach, held.Shadow.Reach),
-                        pass.Cache.Solid(pass.Resources, held.Color, blur: held.Shadow.Blur));
+                    draw(canvas, shape, pass.Cache.Solid(pass.Resources, held.Color, blur: held.Shadow.Blur));
                 }));
             });
+        }
     }
 
     private static Unit FocusRing(SKCanvas canvas, PaintPass pass, PlacedNode ring, float weight)
         => Placed(canvas, ring.Place, ring.Place.Clip, () => {
             RoleStyle style = ring.Style;
-            pass.Cache.Group(pass.Resources, canvas, SKRect.Inflate(ring.Frame, style.Overhang, style.Overhang), weight * style.Opacity);
+            pass.Cache.Group(canvas, SKRect.Inflate(ring.Frame, style.Overhang, style.Overhang), weight * style.Opacity);
             canvas.Translate(ring.Frame.Location);
             SKRect frame = SKRect.Create(ring.Frame.Size);
             Elevated(canvas, pass, ring.Layout, frame, style.Cast(style.Shadows));
@@ -388,7 +391,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     }
 
     private static Unit Pictured(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, View.Image image, SKImage source, SKRect target) {
-        if (!ImageRules.FinitePositive(target.Size) || !PaintCache.Finite(target))
+        if (!ImageRules.FinitePositive(target.Size) || !SpatialIndex.Finite(target))
             return unit;
 
         SKRect crop = image.Rules.SourceCrop(image.Source.Info.Size, source.Info.Size);
@@ -475,7 +478,7 @@ internal static class TextInk {
         using CanvasScope placed = new(canvas);
         canvas.Translate(text.Origin);
         return Fills.Stroke(canvas, new FillContext(pass, text, context, SKRect.Create(text.Typeset.Size), 0), stroke,
-            pass.Cache.Letters.GetOrAdd(pass.Resources, text.Typeset, () => new Outline.Traced(text.Typeset.Outline())), text.Style.Weight(stroke));
+            pass.Cache.Letters.GetOrAdd(pass.Resources, text.Typeset, () => new Outline(text.Typeset.Outline())), text.Style.Weight(stroke));
     }
 
     private static Unit Paint(SKCanvas canvas, TextLayout set, Inking inking, SKPoint origin, SKColorF tint, PaintCache cache, ResourceLease resources) {

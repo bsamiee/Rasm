@@ -49,11 +49,11 @@ public struct TransitionStage: Sendable {
     internal var frameNumber: UInt32 { frame.context.period(1 / (frame.context.frameTiming?.nominalInterval ?? 1.0 / 60)) }
 }
 
-@MemberwiseInit(.public) public struct TransitionFrame<Base: PairedTransition>: InlineSurfaceEffect {
+@MemberwiseInit(.public) public struct TransitionFrame<Base: PairedTransition>: InlineSurfaceEffect, ComputeEffect, UnkeptEffect {
     public var transition: Base
     public var progress: Double
     public var rate: Double? = nil
-    public var destination: Image? = nil
+    public var destination: FieldPicture? = nil
 
     public var drivers: EffectDriver { transition.drivers }
     public var authoredColors: [EffectColor] { transition.authoredColors }
@@ -62,7 +62,19 @@ public struct TransitionStage: Sendable {
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { transition.refusals(in: stage(in: frame)) }
 
-    public func inlinePass(in frame: EffectFrame) -> InlinePass { transition.layer(in: stage(in: frame), to: destination) }
+    public func inlinePass(in frame: EffectFrame) -> InlinePass {
+        switch Result(catching: { () throws(RenderingError) in try destination.flatMap { picture throws(RenderingError) in try PackedPictures([picture.holding(.color)], in: frame).image } }) {
+        case .success(let image): transition.layer(in: stage(in: frame), to: image)
+        case .failure(let refusal): .unsupported(refusal)
+        }
+    }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let pixels = metal_pixel_encoding(space: frame.context.destination)
+        let arriving = try graph.texture(of: destination, as: pixels, over: textures, in: frame)
+        try transition.encode(
+            from: textures.content(), progress: progress, rate: rate, into: textures.destination, graph: &graph, to: arriving, pixels: (source: pixels, destination: pixels, output: pixels), in: frame)
+    }
 }
 
 private struct Lane {
@@ -84,7 +96,7 @@ extension PairedTransition {
     public var authoredColors: [EffectColor] { [] }
     public var duration: TimeInterval? { nil }
 
-    public func frame(at progress: Double, rate: Double? = nil, to destination: Image? = nil) -> TransitionFrame<Self> {
+    public func frame(at progress: Double, rate: Double? = nil, to destination: FieldPicture? = nil) -> TransitionFrame<Self> {
         TransitionFrame(transition: self, progress: progress, rate: rate, destination: destination)
     }
 

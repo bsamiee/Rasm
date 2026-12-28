@@ -441,7 +441,8 @@ struct Limb_picture {
 }
 
 [[kernel]] void color_spectrum_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    output[index] = packed_float4(observed(visible_light, illuminant_d65, reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
+    const float3 color = float4(colors[index]).xyz;
+    output[index] = packed_float4(observed(visible_light, illuminant_d65, [&](const Wavelengths at) { return color * primary_spectra(at); }).reflectance(), 1.0F);
 }
 
 [[kernel]] void pigment_mix_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* mixes [[buffer(1)]], uint index [[thread_position_in_grid]]) {

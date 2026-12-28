@@ -110,13 +110,14 @@ const benchExecutor = benchmarkExecutor(
         description: 'Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics',
         options: {
             packagePath: Schema.NonEmptyString.annotate({ description: 'Swift package directory relative to the workspace root' }),
+            dynamicManifest: executor.withDefault(Schema.Boolean, false, 'The package or a local dependency reads files or environment variables in its manifest'),
             mode: executor.withDefault(Schema.Literals(['bench', 'stacks', 'executable']), 'bench', 'Merge-base comparison, allocation stacks, or a companion executable'),
             target: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Regular expression selecting benchmark targets' }),
             executable: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Companion executable target run in release mode when mode is executable' }),
         },
         thresholds: { alpha: 0.01, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, allocTolerance: 0.01 },
     },
-    Effect.fnUntraced(function* ({ packagePath, mode, target, executable, __unparsed__: words }, { root, project, nxJsonConfiguration }) {
+    Effect.fnUntraced(function* ({ packagePath, dynamicManifest, mode, target, executable, __unparsed__: words }, { root, project, nxJsonConfiguration }) {
         const optimizationLevel = yield* Config.String('XCODE_XCCONFIG_FILE').pipe(
             Config.option,
             Effect.map(Option.toArray),
@@ -127,8 +128,8 @@ const benchExecutor = benchmarkExecutor(
         const checkout = Effect.fnUntraced(function* ({ root: tree, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
             const cwd = join(tree, packagePath);
             const scratch = resolve(tree, SwiftPackage.scratchPath(tree === root ? NxWorkspace.cacheRoot(root, nxJsonConfiguration) : '.cache', packagePath));
-            const { toolchain, args } = yield* SwiftPackage.readDeployment({ cwd, scratch, environment });
-            return { cwd, environment, toolchain, build: (traits: readonly string[] = []) => ['--scratch-path', [scratch, ...traits].join('-'), '--force-resolved-versions', SwiftPackage.buildCaching, ...compilation, ...args] };
+            const { toolchain, args } = yield* SwiftPackage.readDeployment({ cwd, scratch, environment, dynamicManifest });
+            return { cwd, environment, toolchain, build: (traits: readonly string[] = []) => ['--scratch-path', [scratch, ...traits].join('-'), '--force-resolved-versions', ...SwiftPackage.buildCaching(dynamicManifest), ...compilation, ...args] };
         });
         const invoke = Effect.fnUntraced(function* (phase: keyof typeof PHASES, exportArguments: readonly string[], side: Effect.Success<ReturnType<typeof checkout>>) {
             const { benchmarkMode, traits, flags } = PHASES[phase];

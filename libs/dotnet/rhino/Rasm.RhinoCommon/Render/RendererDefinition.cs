@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
@@ -28,24 +29,23 @@ namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record SaveType(IterableNE<FileExtension> Extensions, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write);
-
-public sealed record DecalEditor(Seq<NamedValue> Defaults, Func<Seq<NamedValue>, IO<Seq<NamedValue>>> Edit);
-
 public sealed record RendererDefinition : PlugInDefinition {
     public required RenderEngine Engine { get; init; }
     public Seq<RenderPlugIn.RenderFeature> Features { get; init; } = [RenderPlugIn.RenderFeature.RenderWindow, RenderPlugIn.RenderFeature.RenderInWindow];
-    public Seq<SaveType> SaveTypes { get; init; }
+
+    [Description("Files a render is saved as, each written from its window, with its alpha where a person asks for it")]
+    public Seq<(IterableNE<FileExtension> Extensions, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write)> SaveTypes { get; init; }
     public Func<Seq<Guid>, Seq<Guid>> ContentTypes { get; init; } = identity;
     public Func<Seq<Guid>, Seq<Guid>> RenderSections { get; init; } = identity;
-    public Seq<RenderWindowView.Tab> Tabs { get; init; }
-    public Seq<RenderWindowView.Pane> Panes { get; init; }
+
+    [Description("Tabs and panes of the render window")]
+    public Seq<RenderWindowView> WindowViews { get; init; }
     public Seq<HostView.Section> SettingsSections { get; init; }
     public Seq<HostView.Section> SunSections { get; init; }
     public Option<HostView.Page> RenderPage { get; init; }
     public Option<PreviewProvider> Preview { get; init; }
     public Seq<ContentSerializer> Serializers { get; init; }
-    public Option<DecalEditor> Decals { get; init; }
+    public Option<(Seq<NamedValue> Defaults, Func<Seq<NamedValue>, IO<Seq<NamedValue>>> Edit)> Decals { get; init; }
     public Option<Func<RhinoDoc, Material, IO<Material>>> AssignMaterial { get; init; }
     public Option<Func<RhinoDoc, Material, IO<Material>>> EditMaterial { get; init; }
     public Option<Func<RhinoDoc, Material, IO<Material>>> CreateMaterial { get; init; }
@@ -77,17 +77,17 @@ public sealed class RenderBody {
                 .ValueUnsafe(),
             None: static () => null);
 
-    public Result Render(RhinoDoc doc, RunMode mode, bool fastPreview) => Rendered(doc, mode, new RenderStart.Full(), fastPreview);
+    public Result Render(RhinoDoc doc, RunMode mode, bool fastPreview) => Rendered(doc, mode, fastPreview, IO.pure(Option<RenderCrop>.None));
 
     public Result RenderWindow(RhinoDoc doc, RunMode modes, bool fastPreview, RhinoView view, Rectangle rect, bool inWindow, bool blowup)
-        => Rendered(doc, modes, new RenderStart.Region(ViewportTarget.Of(view), new RenderRegion.Pixels(rect), (blowup, inWindow) switch {
+        => Rendered(doc, modes, fastPreview, RenderSettingsSource.Read(doc, settings => RenderCrop.Of(doc, ViewportTarget.Of(view), new RenderRegion.Pixels(rect), (blowup, inWindow) switch {
             (true, _) => RegionOutput.Enlarged,
             (false, true) => RegionOutput.Viewport,
             (false, false) => RegionOutput.Window,
-        }), fastPreview);
+        }, settings)).Map(Some));
 
-    private Result Rendered(RhinoDoc doc, RunMode mode, RenderStart start, bool preview)
-        => _owner.Run(EnginePipeline.Start(doc, _definition.Engine, start, mode, preview).Map(unit).ToResult(), $"{nameof(RenderPlugIn)}.{nameof(Render)}")
+    private Result Rendered(RhinoDoc doc, RunMode mode, bool preview, IO<Option<RenderCrop>> region)
+        => _owner.Run(region.Bind(crop => EnginePipeline.Start(doc, _definition.Engine, crop, mode, preview)).Map(unit).ToResult(), $"{nameof(RenderPlugIn)}.{nameof(Render)}")
             .IfFail(Result.Failure);
 
     public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => _features.Contains(feature);
@@ -154,13 +154,13 @@ public sealed class RenderBody {
 
     // --- [REGISTRATION]
 
-    public void RegisterRenderPanels(RenderPanels panels) => ignore(_owner.Run(RenderHosts.Register(panels, _definition.Panes)));
+    public void RegisterRenderPanels(RenderPanels panels) => ignore(_owner.Run(RenderWindowView.Register(panels, _definition.WindowViews)));
 
-    public void RegisterRenderTabs(RenderTabs tabs) => ignore(_owner.Run(RenderHosts.Register(tabs, _definition.Tabs)));
+    public void RegisterRenderTabs(RenderTabs tabs) => ignore(_owner.Run(RenderWindowView.Register(tabs, _definition.WindowViews)));
 
-    public void RenderSettingsCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(RenderHosts.Mount(_definition.SettingsSections, sections)));
+    public void RenderSettingsCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(SectionModels.Mount(_definition.SettingsSections, sections)));
 
-    public void SunCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(RenderHosts.Mount(_definition.SunSections, sections)));
+    public void SunCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(SectionModels.Mount(_definition.SunSections, sections)));
 
     public void RegisterCustomRenderSaveFileTypes(CustomRenderSaveFileTypes types)
         => ignore(_owner.Run(_definition.SaveTypes.IterM(type => IO.lift(() => types.RegisterFileType(

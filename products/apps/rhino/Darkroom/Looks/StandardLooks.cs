@@ -39,12 +39,10 @@ internal static class StandardLooks {
         .. Varied(Stack("cb29e07f-e3eb-0a78-f941-f21ba1ec4109", "Film 500T",
             Light(0.2f), Warmth(5700d),
             Stock(ToneZones.Default with {
-                Zones = ToneZones.Default.Zones with {
-                    Blacks = ToneZones.Default.Zones.Blacks with { Master = 1.045f },
-                    Shadows = ToneZones.Default.Zones.Shadows with { Blue = 1.10f, Red = 0.96f, Start = 0.15f, Width = -5f },
-                    Midtones = ToneZones.Default.Zones.Midtones with { Red = 1.035f, Blue = 0.98f },
-                    Highlights = ToneZones.Default.Zones.Highlights with { Red = 1.055f, Blue = 0.96f, Master = 0.95f, Start = 1.25f, Width = 5.5f },
-                },
+                Blacks = ToneZones.Default.Blacks with { Master = 1.045f },
+                Shadows = ToneZones.Default.Shadows with { Blue = 1.10f, Red = 0.96f, Start = 0.15f, Width = -5f },
+                Midtones = ToneZones.Default.Midtones with { Red = 1.035f, Blue = 0.98f },
+                Highlights = ToneZones.Default.Highlights with { Red = 1.055f, Blue = 0.96f, Master = 0.95f, Start = 1.25f, Width = 5.5f },
             }),
             Stock(GlareScene.Halation with { Glare = GlareScene.Halation.Glare with { Threshold = 0.94f }, Size = 0.86f }, 0.63f, key: Halation),
             Bloom(share: 0.09f, threshold: 1.6f, reach: 0.09f),
@@ -115,7 +113,7 @@ internal static class StandardLooks {
         Stack("60842b8c-c2cb-468e-8602-0599c510e01f", "Portrait Film",
             Warmth(6300d), Stock(FilmPhotograph.Portrait)),
         Stack("67c25e44-c140-46aa-9f22-28dee8f2abb3", "Material Proof",
-            Stock(new ImageFormation(new ToneMapping.PbrNeutral()))),
+            Stock(new ImageFormation(ToneMapping.PbrNeutral))),
         .. toSeq(EffectCatalog.Standard.Kinds.DistinctBy(static kind => (kind.StateType, kind.Stage))).Bind(static kind => kind.Looks.Map(Look (look) => new Look.Single(
             ContentKeys.Of(nameof(StandardLooks), hash => hash.Text(kind.Key).Text(look.Key)).Id, look.Name, None, look.Effect))),
     ];
@@ -144,13 +142,11 @@ internal static class StandardLooks {
 
     private static Effect<ColorWheels> Balance(GradingRgbm shadows, GradingRgbm midtones, GradingRgbm highlights, float shadowChroma = 1f, float highlightChroma = 1f)
         => Stock(ColorWheels.Default with {
-            Wheels = ColorWheels.Default.Wheels with {
-                Shadows = shadows,
-                Midtones = midtones,
-                Highlights = highlights,
-                ShadowSaturation = shadowChroma,
-                HighlightSaturation = highlightChroma,
-            },
+            Shadows = shadows,
+            Midtones = midtones,
+            Highlights = highlights,
+            ShadowSaturation = shadowChroma,
+            HighlightSaturation = highlightChroma,
         });
 
     private static Effect<FilmGrain> Grain(float amount, float chroma, Option<FilmStock> stock = default)

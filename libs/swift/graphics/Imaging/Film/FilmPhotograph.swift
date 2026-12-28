@@ -1,3 +1,4 @@
+internal import Encoding
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -6,7 +7,7 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct FilmWear: RecordGroup, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct FilmWear: RecordGroup, Sendable {
     public var marks: [Film_marks] = []
     public var events: [Film_event] = []
     public var points: [Film_point] = []
@@ -28,8 +29,8 @@ public import ShadingLayout
     }
 }
 
-@MemberwiseInit(.public) public struct FilmPhotograph: RecordGroup, Sendable {
-    @MemberwiseInit(.public) public struct Strip: RecordGroup, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct FilmPhotograph: RecordGroup, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Strip: RecordGroup, Sendable {
         public var grain: SIMD3<Float> = .zero
         public var reel: UInt32 = 0
         public var damage: Film_damage? = nil
@@ -45,7 +46,7 @@ public import ShadingLayout
         }
     }
 
-    @MemberwiseInit(.public) public struct Passage: RecordGroup, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Passage: RecordGroup, Sendable {
         public var gate: Film_gate? = nil
         public var wear: FilmWear = .init()
 
@@ -75,7 +76,7 @@ public import ShadingLayout
     public var taking: Passage = .init()
     public var showing: Passage = .init()
     public var leaks: [Light_leak] = []
-    public var pictures: [imaging_film_role: any MTLTexture] = [:]
+    public var pictures: [imaging_film_role: FieldPicture] = [:]
 
     public mutating func hold(in holder: inout RecordHolder) {
         holder.hold(&process)
@@ -98,13 +99,14 @@ public import ShadingLayout
         return (gauge.rate == 0 ? running : Double(gauge.index(at: running)) / Double(gauge.rate)) - seconds
     }
 
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) -> [Pass] { [.plan(plan(reading: [.scene: .texture(source)], writing: [.picture: .texture(target)]))] }
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [.plan(try plan(reading: [.scene: .texture(source)], writing: [.picture: .texture(target)]))] }
 
     public func plan(
         size: SIMD2<Int>? = nil, reading: [imaging_film_role: Pass.Plan.Resource?], writing: [imaging_film_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_role> = [], stream: Pass.Plan.Stream? = nil,
         after before: Double = .infinity
-    ) -> Pass.Plan {
-        let held = pictures.mapValues { picture in Pass.Plan.Resource?.some(.texture(picture)) }
+    ) throws(RenderingError) -> Pass.Plan {
+        let device = writing.values.lazy.compactMap(\.texture).first?.device ?? reading.values.lazy.compactMap { given in given?.texture }.first?.device
+        let held = try pictures.mapValues { picture throws(RenderingError) in Pass.Plan.Resource?.some(.texture(try picture.texture(on: device))) }
         return Pass.Plan(size: size, reading: held.merging(reading) { _, given in given }, writing: writing, making: making, stream: stream, library: .imaging) { request, storage, bytes, refusal in
             let arena = RecordArena()
             let photograph = unsafe Film_photograph(
@@ -118,6 +120,8 @@ public import ShadingLayout
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_film_role: @retroactive CodingKeyRepresentable {}
 
 extension Imaging_film_burning {
     public func passes(from picture: any MTLTexture, into light: any MTLTexture, following stream: Pass.Plan.Stream? = nil) -> [Pass] {
