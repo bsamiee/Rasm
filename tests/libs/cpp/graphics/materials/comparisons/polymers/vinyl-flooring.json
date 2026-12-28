@@ -1,6 +1,7 @@
 [
     {
         "name": "polyhaven-linoleum-brown",
+        "seed": 352,
         "reference": "Linoleum Brown_Poly Haven",
         "width": 2,
         "source": "Jute-backed sheet with wood flour and cork in oxidized linseed oil and resin. Light household dust after about eleven days.",
@@ -8,6 +9,7 @@
     },
     {
         "name": "polyhaven-old-linoleum-flooring-01",
+        "seed": 353,
         "reference": "Old Linoleum Flooring 01_Poly Haven",
         "width": 1.99,
         "source": "Ochre linoleum printed with octagons and worn through the main traffic lanes.",

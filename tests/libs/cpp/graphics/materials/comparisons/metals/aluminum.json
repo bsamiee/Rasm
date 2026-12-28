@@ -1,6 +1,7 @@
 [
     {
         "name": "substance-aluminium-close-cell-foam",
+        "seed": 211,
         "reference": "Aluminium Close Cell Foam_Substance",
         "width": 0.05,
         "formed": [
@@ -11,6 +12,7 @@
     },
     {
         "name": "aluminum-clean-001",
+        "seed": 212,
         "reference": "MetalAluminum001_Poliigon/4k",
         "width": 0.75,
         "formed": [
@@ -21,6 +23,7 @@
     },
     {
         "name": "aluminum-old",
+        "seed": 213,
         "reference": "Old Aluminium_Textures",
         "width": 0.3,
         "source": "Width estimated in the reference study",
@@ -33,6 +36,7 @@
     },
     {
         "name": "aluminum-scratched",
+        "seed": 214,
         "reference": "Scratched Aluminium_Textures",
         "width": 0.3,
         "source": "Width estimated in the reference study",

@@ -1,6 +1,7 @@
 [
     {
         "name": "block-grid",
+        "seed": 79,
         "reference": "Decorative Glass Block With White Grid_13519_Poliigon",
         "width": 2.5,
         "thickness": 0.004,
@@ -12,6 +13,7 @@
     },
     {
         "name": "reeded",
+        "seed": 80,
         "reference": "Reeded Glass_10294_Poliigon",
         "width": 0.3,
         "thickness": 0.004,
@@ -45,6 +47,7 @@
     },
     {
         "name": "bubbled",
+        "seed": 81,
         "reference": "Bubbled Glass_10295_Poliigon",
         "width": 0.3,
         "thickness": 0.008,
@@ -55,6 +58,7 @@
     },
     {
         "name": "hammered-decorative",
+        "seed": 82,
         "reference": "Decorative Hammered Glass_10250_Poliigon",
         "width": 0.3,
         "thickness": 0.004,
@@ -69,6 +73,7 @@
     },
     {
         "name": "hammered-cathedral",
+        "seed": 83,
         "reference": "Hammered Cathedral Glass_13244_Poliigon",
         "width": 0.3,
         "thickness": 0.004,
@@ -76,6 +81,7 @@
     },
     {
         "name": "scratched",
+        "seed": 84,
         "reference": "Scratched Glass_13232_Poliigon",
         "width": 0.3,
         "thickness": 0.006,
@@ -87,6 +93,7 @@
     },
     {
         "name": "fingerprint",
+        "seed": 85,
         "reference": "Fingerprint Glass_13236_Poliigon",
         "width": 0.3,
         "thickness": 0.006,
@@ -98,6 +105,7 @@
     },
     {
         "name": "raindrop-obscure",
+        "seed": 86,
         "reference": "Obscure Raindrop Glass_10241_Poliigon",
         "width": 0.3,
         "thickness": 0.004,
@@ -105,6 +113,7 @@
     },
     {
         "name": "pyramids",
+        "seed": 87,
         "reference": "Glass Pyramids_Textures",
         "width": 0.3,
         "thickness": 0.006,
@@ -113,6 +122,7 @@
     },
     {
         "name": "teardrop",
+        "seed": 88,
         "reference": "Glass Teardrop_Textures",
         "width": 0.3,
         "thickness": 0.004,
@@ -130,14 +140,15 @@
             }
         ]
     },
-    { "name": "lines-inverted-vertical", "reference": "Glass Inverted Lines - Vertical_Textures", "width": 0.3, "thickness": 0.008, "formed": [{ "stage": "material_glass", "base": "fluted", "roller": { "figure": { "pitch": [0.009375, 0], "depth": -0.0011 } }, "sheet": { "matrix": "low_iron_glass" } }] },
+    { "name": "lines-inverted-vertical", "seed": 89, "reference": "Glass Inverted Lines - Vertical_Textures", "width": 0.3, "thickness": 0.008, "formed": [{ "stage": "material_glass", "base": "fluted", "roller": { "figure": { "pitch": [0.009375, 0], "depth": -0.0011 } }, "sheet": { "matrix": "low_iron_glass" } }] },
     {
         "name": "lines-vertical",
+        "seed": 90,
         "reference": "Glass Lines - Vertical_Textures",
         "width": 0.3,
         "thickness": 0.004,
         "source": "Width estimated in the reference study",
         "formed": [{ "stage": "material_glass", "base": "reeded", "roller": { "figure": { "pitch": [0.009375, 0], "depth": 0.00062 } }, "sheet": { "matrix": "low_iron_glass" } }]
     },
-    { "name": "frosted", "reference": "Glass Frosted_Textures", "width": 0.3, "thickness": 0.006, "source": "Width estimated in the reference study", "formed": [{ "stage": "material_glass", "base": "acid_etched", "sheet": { "matrix": "low_iron_glass" } }] }
+    { "name": "frosted", "seed": 91, "reference": "Glass Frosted_Textures", "width": 0.3, "thickness": 0.006, "source": "Width estimated in the reference study", "formed": [{ "stage": "material_glass", "base": "acid_etched", "sheet": { "matrix": "low_iron_glass" } }] }
 ]

@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-clay-001",
+        "seed": 58,
         "reference": "Clay 001_ambientCG#procedural",
         "width": 0.5,
         "formed": [
@@ -10,6 +11,7 @@
     },
     {
         "name": "ambientcg-porcelain-001",
+        "seed": 59,
         "reference": "Porcelain 001_ambientCG#procedural",
         "width": 0.5,
         "formed": [
@@ -19,6 +21,7 @@
     },
     {
         "name": "ambientcg-glazed-terracotta-001",
+        "seed": 60,
         "reference": "Glazed Terracotta 001_ambientCG#procedural",
         "width": 0.5,
         "formed": [

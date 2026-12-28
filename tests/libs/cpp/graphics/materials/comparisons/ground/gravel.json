@@ -1,6 +1,7 @@
 [
     {
         "name": "fine-compact",
+        "seed": 148,
         "reference": "Compact Fine Ground Gravel_12838_Poliigon",
         "width": 2.5,
         "formed": [
@@ -20,6 +21,7 @@
     },
     {
         "name": "coarse-large",
+        "seed": 149,
         "reference": "Large Coarse Gravel_12328_Poliigon",
         "width": 2.5,
         "formed": [
@@ -42,6 +44,7 @@
     },
     {
         "name": "crushed-basalt",
+        "seed": 150,
         "reference": "Loose Crushed Basalt Gravel, Charcoal Grey_11558_Poliigon",
         "width": 2.5,
         "formed": [
@@ -65,6 +68,7 @@
     },
     {
         "name": "loose",
+        "seed": 151,
         "reference": "Loose Gravel Ground_12422_Poliigon",
         "width": 2.5,
         "formed": [
@@ -84,6 +88,7 @@
     },
     {
         "name": "river-pebbles",
+        "seed": 152,
         "reference": "Pebbles_Textures",
         "width": 2,
         "formed": [
@@ -103,6 +108,7 @@
     },
     {
         "name": "polyhaven-ganges-river-pebbles",
+        "seed": 153,
         "reference": "Ganges River Pebbles_Poly Haven",
         "width": 2.16,
         "formed": [

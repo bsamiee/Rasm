@@ -1,6 +1,7 @@
 [
     {
         "name": "fence-weathered",
+        "seed": 475,
         "reference": "Old Weathered Vertical Wood Fence_11821_Poliigon",
         "width": 2.5,
         "formed": [
@@ -13,6 +14,7 @@
     },
     {
         "name": "planks-scan",
+        "seed": 476,
         "reference": "Wooden Planks_Textures",
         "width": 2,
         "formed": [
@@ -27,6 +29,7 @@
     },
     {
         "name": "small-planks",
+        "seed": 477,
         "reference": "Small Wood Planks_Flying Arch",
         "width": 2,
         "source": "Width estimated in the reference study",

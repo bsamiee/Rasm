@@ -1,6 +1,7 @@
 [
     {
         "name": "polyhaven-corrugated-iron",
+        "seed": 285,
         "reference": "Corrugated Iron_Poly Haven",
         "width": 1.016,
         "formed": [
@@ -23,6 +24,7 @@
     },
     {
         "name": "galvanized-corrugated",
+        "seed": 286,
         "reference": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
         "width": 1.35467,
         "formed": [
@@ -74,6 +76,7 @@
     },
     {
         "name": "crosshatched",
+        "seed": 287,
         "reference": "Crosshatched Zinc Metal_13373_Poliigon",
         "width": 0.3,
         "formed": [

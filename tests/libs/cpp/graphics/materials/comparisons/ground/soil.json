@@ -1,6 +1,7 @@
 [
     {
         "name": "polyhaven-mud-cracked-dry-03",
+        "seed": 183,
         "reference": "Mud Cracked Dry 03_Poly Haven",
         "width": 1.5,
         "formed": [
@@ -14,7 +15,6 @@
                 "curl": 0.32,
                 "pattern": {
                     "network": {
-                        "seed": 89,
                         "walls": { "amplitude": 0.0052, "wavelength": 0.85, "hurst": 0.7, "finest": 0.027 },
                         "maturity": 1,
                         "attitude": { "strike": 0.64 },
@@ -41,6 +41,7 @@
     },
     {
         "name": "polyhaven-brown-mud-leaves-01",
+        "seed": 184,
         "reference": "Brown Mud Leaves 01_Poly Haven",
         "width": 1.3,
         "formed": [
@@ -83,6 +84,7 @@
     },
     {
         "name": "cracked-clay-wet",
+        "seed": 185,
         "reference": "Cracked Clay Ground_12358_Poliigon",
         "width": 2.5,
         "formed": [
@@ -96,7 +98,6 @@
                 "curl": 0.19,
                 "pattern": {
                     "network": {
-                        "seed": 10,
                         "walls": { "amplitude": 0.018, "wavelength": 0.85, "hurst": 0.72, "finest": 0.027 },
                         "maturity": 1,
                         "attitude": { "strike": 0.64 },
@@ -120,6 +121,7 @@
     },
     {
         "name": "cracked-playa",
+        "seed": 186,
         "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon",
         "width": 2.5,
         "formed": [
@@ -133,7 +135,6 @@
                 "curl": 0.19,
                 "pattern": {
                     "network": {
-                        "seed": 7,
                         "walls": { "amplitude": 0.046, "wavelength": 0.85, "hurst": 0.52, "finest": 0.027 },
                         "maturity": 1,
                         "attitude": { "strike": 0.64 },
@@ -157,6 +158,7 @@
     },
     {
         "name": "laterite-topsoil",
+        "seed": 187,
         "reference": "Loose Laterite Topsoil, Red Brown_11117_Poliigon",
         "width": 2.5,
         "formed": [
@@ -177,6 +179,7 @@
     },
     {
         "name": "mixed-loose",
+        "seed": 188,
         "reference": "Loose Mixed Soil And Crushed Aggregate Earth, Brown_11789_Poliigon",
         "width": 2.5,
         "formed": [

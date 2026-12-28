@@ -1,6 +1,7 @@
 [
     {
         "name": "lichen-rock",
+        "seed": 404,
         "reference": "Lichen Covered Slate Rock_12410_Poliigon",
         "width": 2.5,
         "formed": [
@@ -29,6 +30,7 @@
     },
     {
         "name": "cleft-wall",
+        "seed": 405,
         "reference": "Cleft Slate Stone Wall_12649_Poliigon",
         "width": 2.5,
         "formed": [
@@ -47,7 +49,7 @@
             {
                 "stage": "material_fractures",
                 "base": "joints",
-                "network": { "spacing": 1.4, "length": 2.36, "depth": 0.021, "aperture": 0.005, "finest": 0.91, "division": 0, "attitude": { "strike": 1.47 }, "turn": 0.12, "spread": 0.25, "maturity": 0.69, "seed": 37 },
+                "network": { "spacing": 1.4, "length": 2.36, "depth": 0.021, "aperture": 0.005, "finest": 0.91, "division": 0, "attitude": { "strike": 1.47 }, "turn": 0.12, "spread": 0.25, "maturity": 0.69 },
                 "motion": { "rise": 0.003, "tilt": 0.006 },
                 "chips": { "share": 0 }
             }
@@ -55,6 +57,7 @@
     },
     {
         "name": "cleft-tile-ochre",
+        "seed": 406,
         "reference": "Cleft Slate Square Tile, Grey And Ochre_11335_Poliigon",
         "width": 2.5,
         "formed": [
@@ -80,6 +83,7 @@
     },
     {
         "name": "square-tile-blue",
+        "seed": 407,
         "reference": "Square Slate Cleft Stone Tile, Blue Grey_11918_Poliigon",
         "width": 2.5,
         "formed": [

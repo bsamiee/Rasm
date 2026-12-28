@@ -1,6 +1,7 @@
 [
     {
         "name": "bamboo-thin",
+        "seed": 464,
         "reference": "Thin Bamboo Wicker_Textures",
         "width": 0.226,
         "formed": [
@@ -18,6 +19,7 @@
     },
     {
         "name": "ambientcg-wicker-004",
+        "seed": 465,
         "reference": "Wicker 004_ambientCG#procedural",
         "width": 0.25,
         "formed": [

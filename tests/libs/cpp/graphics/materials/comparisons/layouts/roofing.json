@@ -1,6 +1,7 @@
 [
     {
         "name": "concrete-tile",
+        "seed": 202,
         "reference": "Interlocking Concrete Roof Tile, Warm Gray_11991_Poliigon",
         "width": 2.5,
         "formed": [
@@ -8,10 +9,11 @@
             { "stage": "material_concrete", "base": "washed_sand", "matrix": { "body": { "color": [0.135, 0.115, 0.093] }, "pitch": 0.005, "speckle": 0.04, "mottle": 0.13, "relief": 0.00012 } }
         ]
     },
-    { "name": "terracotta-tiles", "reference": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{ "chain": "stacked_roof_tiles" }] },
-    { "name": "polyhaven-bitumen", "reference": "Bitumen_Poly Haven", "width": 3, "source": "Width estimated from three laps of a meter each. The supplier lists 20 m", "formed": [{ "chain": "brushed_bitumen" }] },
+    { "name": "terracotta-tiles", "seed": 203, "reference": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{ "chain": "stacked_roof_tiles" }] },
+    { "name": "polyhaven-bitumen", "seed": 204, "reference": "Bitumen_Poly Haven", "width": 3, "source": "Width estimated from three laps of a meter each. The supplier lists 20 m", "formed": [{ "chain": "brushed_bitumen" }] },
     {
         "name": "ambientcg-solar-panel-003",
+        "seed": 205,
         "reference": "Solar Panel 003_ambientCG#procedural",
         "width": 1.27,
         "formed": [
@@ -38,6 +40,7 @@
     },
     {
         "name": "asphalt-shingle",
+        "seed": 206,
         "reference": "Weathered Asphalt Shingle Roofing, Warm Grey_11967_Poliigon",
         "width": 2.5,
         "formed": [
@@ -67,11 +70,12 @@
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 6 }
         ]
     },
-    { "name": "slate", "reference": "Slate Roofing 1_Textures", "width": 1.5, "formed": [{ "chain": "lichen_slates" }] },
-    { "name": "thatch-reed", "reference": "Norfolk Reed Thatched Roof_10910_Poliigon", "width": 2.5, "formed": [{ "chain": "reed_thatch" }] },
-    { "name": "wood-shakes-mossy", "reference": "Mossy Shakes Wood Roofing_10415_Poliigon", "width": 2.5, "formed": [{ "chain": "weathered_shakes" }] },
+    { "name": "slate", "seed": 207, "reference": "Slate Roofing 1_Textures", "width": 1.5, "formed": [{ "chain": "lichen_slates" }] },
+    { "name": "thatch-reed", "seed": 208, "reference": "Norfolk Reed Thatched Roof_10910_Poliigon", "width": 2.5, "formed": [{ "chain": "reed_thatch" }] },
+    { "name": "wood-shakes-mossy", "seed": 209, "reference": "Mossy Shakes Wood Roofing_10415_Poliigon", "width": 2.5, "formed": [{ "chain": "weathered_shakes" }] },
     {
         "name": "wood-shingle-riven",
+        "seed": 210,
         "reference": "Weathered Riven Wood Shingle Roofing, Silver Grey_9236_Poliigon",
         "width": 2.5,
         "formed": [

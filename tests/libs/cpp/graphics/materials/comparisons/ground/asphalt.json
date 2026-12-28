@@ -1,6 +1,7 @@
 [
     {
         "name": "polyhaven-asphalt-02",
+        "seed": 94,
         "reference": "Asphalt 02_Poly Haven",
         "width": 3,
         "formed": [
@@ -21,7 +22,7 @@
             {
                 "stage": "material_fractures",
                 "base": "load_cracks",
-                "network": { "spacing": 0.76, "length": 3.45, "share": 0.82, "aperture": 0.013, "walls": { "amplitude": 0.043, "wavelength": 0.73, "hurst": 0.61 }, "turn": 0.14, "bend": 0.21, "branches": 2, "branch_angle": 0.32, "branch_length": 0.36, "step": 0.035, "depth": 0.012, "seed": 76 },
+                "network": { "spacing": 0.76, "length": 3.45, "share": 0.82, "aperture": 0.013, "walls": { "amplitude": 0.043, "wavelength": 0.73, "hurst": 0.61 }, "turn": 0.14, "bend": 0.21, "branches": 2, "branch_angle": 0.32, "branch_length": 0.36, "step": 0.035, "depth": 0.012 },
                 "filling": { "body": { "color": [0.02, 0.02, 0.018] } },
                 "chips": { "size": 0.008, "share": 0.24 }
             }
@@ -29,6 +30,7 @@
     },
     {
         "name": "polyhaven-asphalt-pit-lane",
+        "seed": 95,
         "reference": "Asphalt Pit Lane_Poly Haven",
         "width": 2,
         "formed": [
@@ -54,6 +56,7 @@
     },
     {
         "name": "fine-aggregate-charcoal",
+        "seed": 96,
         "reference": "Fine Aggregate Unmarked Asphalt, Charcoal Grey_11990_Poliigon",
         "width": 2.5,
         "formed": [
@@ -67,6 +70,7 @@
     },
     {
         "name": "cracked-damaged",
+        "seed": 97,
         "reference": "Damaged Cracked Asphalt Road_12079_Poliigon",
         "width": 2.5,
         "formed": [
@@ -96,8 +100,7 @@
                     "zoning": 0,
                     "walls": { "amplitude": 0.0038, "wavelength": 0.093, "hurst": 0.62 },
                     "attitude": { "strike": 0 },
-                    "bands": { "share": 0.7, "size": 0.47, "finest": 0.15, "stretch": 24, "border": 0.091, "hurst": 0.72 },
-                    "seed": 54
+                    "bands": { "share": 0.7, "size": 0.47, "finest": 0.15, "stretch": 24, "border": 0.091, "hurst": 0.72 }
                 },
                 "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] }, "open": 0.1 },
                 "chips": { "share": 0.38 },
@@ -107,6 +110,7 @@
     },
     {
         "name": "mossy-coarse",
+        "seed": 98,
         "reference": "Mossy Coarse Aggregate Asphalt_11674_Poliigon",
         "width": 2.5,
         "formed": [
@@ -127,6 +131,7 @@
     },
     {
         "name": "worn-cracked",
+        "seed": 99,
         "reference": "Worn Cracked Asphalt_12140_Poliigon",
         "width": 2.5,
         "formed": [
@@ -170,6 +175,7 @@
     },
     {
         "name": "aggregate-matte-8686",
+        "seed": 100,
         "reference": "Asphalt Aggregate Matte_8686_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -190,6 +196,7 @@
     },
     {
         "name": "aggregate-matte-8806",
+        "seed": 101,
         "reference": "Asphalt Aggregate Matte_8806_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -203,6 +210,7 @@
     },
     {
         "name": "aggregate-8805",
+        "seed": 102,
         "reference": "Asphalt Aggregate_8805_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -225,6 +233,7 @@
     },
     {
         "name": "paved-002",
+        "seed": 103,
         "reference": "Asphalt Paved 002_Poliigon",
         "width": 2.5,
         "formed": [
@@ -252,6 +261,7 @@
     },
     {
         "name": "paved-004",
+        "seed": 104,
         "reference": "Asphalt Paved 004_Poliigon",
         "width": 2.5,
         "formed": [
@@ -278,6 +288,7 @@
     },
     {
         "name": "paved-006",
+        "seed": 105,
         "reference": "Asphalt Paved 006_Poliigon",
         "width": 2.5,
         "formed": [
@@ -300,6 +311,7 @@
     },
     {
         "name": "road-matte-8694",
+        "seed": 106,
         "reference": "Asphalt Road Matte_8694_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -315,6 +327,7 @@
     },
     {
         "name": "road-matte-8848",
+        "seed": 107,
         "reference": "Asphalt Road Matte_8848_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -330,6 +343,7 @@
     },
     {
         "name": "road-matte-8850",
+        "seed": 108,
         "reference": "Asphalt Road Matte_8850_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -345,6 +359,7 @@
     },
     {
         "name": "road-new-8701",
+        "seed": 109,
         "reference": "Asphalt Road New_8701_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -353,6 +368,7 @@
     },
     {
         "name": "road-new-8706",
+        "seed": 110,
         "reference": "Asphalt Road New_8706_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -367,6 +383,7 @@
     },
     {
         "name": "road-new-8729",
+        "seed": 111,
         "reference": "Asphalt Road New_8729_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -380,6 +397,7 @@
     },
     {
         "name": "road-worn-8711",
+        "seed": 112,
         "reference": "Asphalt Road Worn_8711_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -401,6 +419,7 @@
     },
     {
         "name": "road-worn-8825",
+        "seed": 113,
         "reference": "Asphalt Road Worn_8825_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -418,6 +437,7 @@
     },
     {
         "name": "road-worn-8826",
+        "seed": 114,
         "reference": "Asphalt Road Worn_8826_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -432,6 +452,7 @@
     },
     {
         "name": "road-worn-8827",
+        "seed": 115,
         "reference": "Asphalt Road Worn_8827_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -447,6 +468,7 @@
     },
     {
         "name": "sidewalk-dirty-8681",
+        "seed": 116,
         "reference": "Asphalt Sidewalk Dirty_8681_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -463,6 +485,7 @@
     },
     {
         "name": "sidewalk-green-8679",
+        "seed": 117,
         "reference": "Asphalt Sidewalk Painted_8679_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -493,7 +516,7 @@
                 "leveling": 0.24,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             }
@@ -501,6 +524,7 @@
     },
     {
         "name": "sidewalk-yellow-8680",
+        "seed": 118,
         "reference": "Asphalt Sidewalk Painted_8680_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -521,6 +545,7 @@
     },
     {
         "name": "sidewalk-maroon-8853",
+        "seed": 119,
         "reference": "Asphalt Sidewalk Painted_8853_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -551,7 +576,7 @@
                 "leveling": 0.24,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             }
@@ -559,6 +584,7 @@
     },
     {
         "name": "wet-debris-8712",
+        "seed": 120,
         "reference": "Asphalt Wet Debris_8712_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -574,6 +600,7 @@
     },
     {
         "name": "worn-8661",
+        "seed": 121,
         "reference": "Asphalt Worn_8661_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -588,6 +615,7 @@
     },
     {
         "name": "sidewalk-beige-8660",
+        "seed": 122,
         "reference": "Concrete Sidewalk_8660_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -602,6 +630,7 @@
     },
     {
         "name": "ground-003",
+        "seed": 123,
         "reference": "Ground Asphalt003_Poliigon",
         "width": 2.5,
         "source": "Width estimated at the scale of the unmarked asphalt sets",
@@ -625,6 +654,7 @@
     },
     {
         "name": "damaged-8493",
+        "seed": 124,
         "reference": "Asphalt Damaged_8493_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -641,13 +671,14 @@
                 "base": "spalled",
                 "thickness": 0.0076,
                 "tint": [1, 1, 1],
-                "loss": { "torn": { "share": 0.38, "hurst": 0.57, "stretch": 1.45, "direction": 1.36, "seed": 82, "border": 0.002, "sizes": { "least": 0.004, "most": 0.176, "reach": 0.393, "exponent": 1.54, "contrast": 0.58, "bare": 0.093 } }, "edge": 1.24, "crumbling": 0.0065, "sheet": 0.0018, "tread": 0.0044 }
+                "loss": { "torn": { "share": 0.38, "hurst": 0.57, "stretch": 1.45, "direction": 1.36, "border": 0.002, "sizes": { "least": 0.004, "most": 0.176, "reach": 0.393, "exponent": 1.54, "contrast": 0.58, "bare": 0.093 } }, "edge": 1.24, "crumbling": 0.0065, "sheet": 0.0018, "tread": 0.0044 }
             },
             { "stage": "material_dust", "base": "open_ledge", "years": 2 }
         ]
     },
     {
         "name": "paved-003",
+        "seed": 125,
         "reference": "Asphalt Paved003_Poliigon",
         "width": 2.5,
         "formed": [
@@ -668,6 +699,7 @@
     },
     {
         "name": "road-cracked-8682",
+        "seed": 126,
         "reference": "Asphalt Road Cracked_8682_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -688,6 +720,7 @@
     },
     {
         "name": "road-worn-8823",
+        "seed": 127,
         "reference": "Asphalt Road Worn_8823_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -711,6 +744,7 @@
     },
     {
         "name": "generic-damaged-002",
+        "seed": 128,
         "reference": "City Street Asphalt Generic Damaged002_Poliigon",
         "width": 4,
         "formed": [
@@ -740,7 +774,6 @@
                     "walls": { "amplitude": 0.0069, "wavelength": 0.13, "hurst": 0.62 },
                     "attitude": { "strike": -0.24 },
                     "bands": { "share": 0.947, "size": 0.47, "finest": 0.085, "stretch": 3.2, "border": 0.091, "hurst": 0.72 },
-                    "seed": 85,
                     "bend": 0.17
                 },
                 "motion": { "rise": 0.00093, "tilt": 0.016 },
@@ -751,6 +784,7 @@
     },
     {
         "name": "generic-damaged-003",
+        "seed": 129,
         "reference": "City Street Asphalt Generic Damaged003_Poliigon",
         "width": 2,
         "formed": [
@@ -780,7 +814,6 @@
                     "walls": { "amplitude": 0.0052, "wavelength": 0.17, "hurst": 0.62 },
                     "attitude": { "strike": 0.76 },
                     "bands": { "share": 0.93, "size": 0.47, "finest": 0.085, "stretch": 2.9, "border": 0.091, "hurst": 0.72 },
-                    "seed": 32,
                     "bend": 0.23
                 },
                 "motion": { "rise": 0.00018, "tilt": 0.004 },
@@ -791,6 +824,7 @@
     },
     {
         "name": "single-lane-damaged-003",
+        "seed": 130,
         "reference": "City Street Road Asphalt Single Lane Damaged_003_Poliigon",
         "width": 12,
         "formed": [
@@ -896,6 +930,7 @@
     },
     {
         "name": "single-lane-worn-003",
+        "seed": 131,
         "reference": "City Street Road Asphalt Single Lane Worn_003_Poliigon",
         "width": 12,
         "formed": [
@@ -948,6 +983,7 @@
     },
     {
         "name": "sidewalk-cracked-8705",
+        "seed": 132,
         "reference": "Concrete Sidewalk Cracked_8705_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -991,6 +1027,7 @@
     },
     {
         "name": "ground-damaged-8877",
+        "seed": 133,
         "reference": "Ground Asphalt Damaged_8877_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -1003,7 +1040,7 @@
             {
                 "stage": "material_layer",
                 "name": "dust",
-                "share": { "field": { "stage": "material_patches", "share": 0.46, "size": 0.38, "finest": 0.002, "hurst": 0.33, "seed": 89, "border": 0.029, "stretch": 1.3, "direction": 0.91 } },
+                "share": { "field": { "stage": "material_patches", "share": 0.46, "size": 0.38, "finest": 0.002, "hurst": 0.33, "border": 0.029, "stretch": 1.3, "direction": 0.91 } },
                 "thickness": 0.0026,
                 "leveling": 0.47,
                 "blend": 0,
@@ -1022,6 +1059,7 @@
     },
     {
         "name": "road-worn-marking-8828",
+        "seed": 134,
         "reference": "Asphalt Road Worn_8828_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -1068,6 +1106,7 @@
     },
     {
         "name": "road-worn-marking-8829",
+        "seed": 135,
         "reference": "Asphalt Road Worn_8829_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -1110,6 +1149,7 @@
     },
     {
         "name": "four-lane-clean-001",
+        "seed": 136,
         "reference": "City Street Road Asphalt Four Lane Clean_001_Poliigon",
         "width": 25,
         "formed": [
@@ -1193,6 +1233,7 @@
     },
     {
         "name": "single-lane-clean-001",
+        "seed": 137,
         "reference": "City Street Road Asphalt Single Lane Clean_001_Poliigon",
         "width": 12,
         "formed": [
@@ -1222,6 +1263,7 @@
     },
     {
         "name": "two-lane-clean-001",
+        "seed": 138,
         "reference": "City Street Road Asphalt Two Lane Clean_001_Poliigon",
         "width": 12,
         "formed": [
@@ -1287,6 +1329,7 @@
     },
     {
         "name": "two-lane-worn-002",
+        "seed": 139,
         "reference": "City Street Road Asphalt Two Lane Worn_002_Poliigon",
         "width": 12,
         "formed": [
@@ -1375,6 +1418,7 @@
     },
     {
         "name": "two-lane-worn-003",
+        "seed": 140,
         "reference": "City Street Road Asphalt Two Lane Worn_003_Poliigon",
         "width": 12,
         "formed": [

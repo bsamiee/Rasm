@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-metal-046b",
+        "seed": 250,
         "reference": "Metal 046B_ambientCG#procedural",
         "width": 0.5,
         "formed": [
@@ -12,6 +13,7 @@
     },
     {
         "name": "ambientcg-painted-metal-004",
+        "seed": 251,
         "reference": "Painted Metal 004_ambientCG#procedural",
         "width": 0.5,
         "formed": [
@@ -24,6 +26,7 @@
     },
     {
         "name": "ambientcg-chainmail-004",
+        "seed": 252,
         "reference": "Chainmail 004_ambientCG#procedural",
         "width": 0.063,
         "formed": [
@@ -53,6 +56,7 @@
     },
     {
         "name": "substance-battered-nickel",
+        "seed": 253,
         "reference": "Battered Nickel_Substance",
         "width": 1,
         "formed": [

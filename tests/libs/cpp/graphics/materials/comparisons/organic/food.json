@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-candy-001",
+        "seed": 288,
         "reference": "Candy 001_ambientCG#procedural",
         "width": 0.1,
         "formed": [
@@ -22,6 +23,7 @@
     },
     {
         "name": "ambientcg-candy-003",
+        "seed": 289,
         "reference": "Candy 003_ambientCG#procedural",
         "width": 0.1,
         "formed": [

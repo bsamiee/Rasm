@@ -1,6 +1,7 @@
 [
     {
         "name": "honed-cladding",
+        "seed": 418,
         "reference": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon",
         "width": 2.5,
         "formed": [
@@ -34,6 +35,7 @@
     },
     {
         "name": "brown-polished",
+        "seed": 419,
         "reference": "Polished Travertine Stone Slab, Brown_13448_Poliigon",
         "width": 2.5,
         "formed": [
@@ -70,6 +72,7 @@
     },
     {
         "name": "yellow-polished",
+        "seed": 420,
         "reference": "Polished Travertine Stone Slab_13452_Poliigon",
         "width": 2.5,
         "formed": [
@@ -92,6 +95,7 @@
     },
     {
         "name": "ambientcg-travertine-009",
+        "seed": 421,
         "reference": "Travertine 009_ambientCG#procedural",
         "width": 1.2,
         "formed": [
@@ -115,6 +119,7 @@
     },
     {
         "name": "slab-vein-cut",
+        "seed": 422,
         "reference": "Travertine Slab 3_Textures",
         "width": 1.5,
         "formed": [
@@ -156,6 +161,7 @@
     },
     {
         "name": "vein-cut-facade",
+        "seed": 423,
         "reference": "Vein Cut Travertine Stone Facade_13028_Poliigon",
         "width": 2.5,
         "formed": [
@@ -200,6 +206,7 @@
     },
     {
         "name": "worn-tile",
+        "seed": 424,
         "reference": "Large Travertine Stone Tile Sidewalk_12395_Poliigon",
         "width": 2.5,
         "formed": [

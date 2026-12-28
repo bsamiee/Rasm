@@ -1,6 +1,7 @@
 [
     {
         "name": "sandstone-rubble-bricks",
+        "seed": 408,
         "reference": "Sandstone Rubble Bricks_Flying Arch",
         "width": 2.5,
         "source": "Width estimated in the reference study",
@@ -31,6 +32,7 @@
     },
     {
         "name": "sandstone-wall-1",
+        "seed": 409,
         "reference": "Sandstone Wall 1_Textures",
         "width": 2,
         "source": "Width estimated in the reference study",
@@ -60,6 +62,7 @@
     },
     {
         "name": "sandstone-wall-2",
+        "seed": 410,
         "reference": "Sandstone Wall 2_Textures",
         "width": 2,
         "source": "Width estimated in the reference study",

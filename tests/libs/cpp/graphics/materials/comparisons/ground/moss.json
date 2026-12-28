@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-moss-001",
+        "seed": 164,
         "reference": "Moss 001_ambientCG#scan",
         "width": 0.45,
         "formed": [
@@ -62,6 +63,7 @@
     },
     {
         "name": "reindeer-lichen",
+        "seed": 165,
         "reference": "Grey Reindeer Lichen_Textures",
         "width": 1,
         "formed": [
@@ -83,6 +85,7 @@
     },
     {
         "name": "forest-carpet",
+        "seed": 166,
         "reference": "Moss Forest Ground_Textures",
         "width": 1,
         "formed": [
@@ -121,6 +124,7 @@
     },
     {
         "name": "cobblestone",
+        "seed": 167,
         "reference": "Mossy Cobblestone Ground_11445_Poliigon",
         "width": 2.5,
         "formed": [
@@ -156,6 +160,7 @@
     },
     {
         "name": "concrete-wall",
+        "seed": 168,
         "reference": "Mossy Concrete Wall_12393_Poliigon",
         "width": 2.5,
         "formed": [
@@ -170,7 +175,7 @@
                     "patch": 0.51,
                     "speckle": 0.216,
                     "skin": { "burnish": 0 },
-                    "spots": { "color": [0.199, 0.191, 0.129], "dark": [0.412, 0.394, 0.304], "opacity": 0.81, "roughness": 0.84, "marks": { "base": "specks", "share": 0.034, "size": 0.009, "raggedness": 0.27, "depth": 0.071, "halvings": 2, "seed": 22, "clustering": { "reach": [0.21, 0.46, 0], "contrast": 1.14 } } }
+                    "spots": { "color": [0.199, 0.191, 0.129], "dark": [0.412, 0.394, 0.304], "opacity": 0.81, "roughness": 0.84, "marks": { "base": "specks", "share": 0.034, "size": 0.009, "raggedness": 0.27, "depth": 0.071, "halvings": 2, "clustering": { "reach": [0.21, 0.46, 0], "contrast": 1.14 } } }
                 }
             },
             {
@@ -192,6 +197,7 @@
     },
     {
         "name": "grassy-field",
+        "seed": 169,
         "reference": "Mossy Grassy Field Ground_12588_Poliigon",
         "width": 24,
         "formed": [
@@ -206,7 +212,7 @@
                 "base": "grass",
                 "leaves": {
                     "blade": {
-                        "heap": { "share": 0.25, "depth": 0.005, "blades": 10, "seed": 61, "clustering": { "reach": [0.71, 0.71, 0], "contrast": 1.24 }, "draping": 0.92 },
+                        "heap": { "share": 0.25, "depth": 0.005, "blades": 10, "clustering": { "reach": [0.71, 0.71, 0], "contrast": 1.24 }, "draping": 0.92 },
                         "leaf": {
                             "form": { "length": 0.072, "width": 0.0039, "bow": 0.007344, "cup": 0.0001248 },
                             "living": { "air": 0.29, "chlorophyll": 0.0005, "browning": 0.57, "carotenoid": 0.000042 },

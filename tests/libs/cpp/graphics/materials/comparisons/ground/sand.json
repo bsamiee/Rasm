@@ -1,6 +1,7 @@
 [
     {
         "name": "polyhaven-sand-01",
+        "seed": 170,
         "reference": "Sand 01_Poly Haven",
         "width": 1.5,
         "formed": [
@@ -22,6 +23,7 @@
     },
     {
         "name": "compacted-fine",
+        "seed": 171,
         "reference": "Fine Compacted Sand_12368_Poliigon",
         "width": 2.5,
         "formed": [
@@ -43,6 +45,7 @@
     },
     {
         "name": "beach-dry",
+        "seed": 172,
         "reference": "Fine Dry Smooth Beach Sand_12950_Poliigon",
         "width": 2.5,
         "formed": [
@@ -57,6 +60,7 @@
     },
     {
         "name": "beach-rippled",
+        "seed": 173,
         "reference": "Rippled Beach Sand_9851_Poliigon",
         "width": 2.5,
         "formed": [
@@ -72,6 +76,7 @@
     },
     {
         "name": "wavy-scan",
+        "seed": 174,
         "reference": "Wavy Sand_Textures",
         "width": 2,
         "formed": [
@@ -86,6 +91,7 @@
     },
     {
         "name": "beach-wet",
+        "seed": 175,
         "reference": "Wet Beach Sand_10337_Poliigon",
         "width": 2.5,
         "formed": [

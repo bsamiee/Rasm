@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-grate-002",
+        "seed": 235,
         "reference": "Grate 002_ambientCG#scan",
         "width": 0.5,
         "source": "A cast iron cover with cross ribs across a recessed concrete channel. The damp bed is in shade under the grating.",
@@ -39,8 +40,7 @@
                                     [-0.061, 0]
                                 ],
                                 "blend": "linear"
-                            },
-                            "seed": 84
+                            }
                         },
                         "leaf": { "form": { "length": 0.029, "width": 0.024, "stalk": 0.016 }, "veins": { "spacing": 0.0064 } }
                     }
@@ -123,6 +123,7 @@
     },
     {
         "name": "corrugated-rust",
+        "seed": 236,
         "reference": "Rusted Corrugated Metal_11651_Poliigon",
         "width": 2.5,
         "formed": [
@@ -194,6 +195,7 @@
     },
     {
         "name": "peeling-paint-rust",
+        "seed": 237,
         "reference": "Peeling Paint Rusted Metal_11280_Poliigon",
         "width": 2.5,
         "formed": [
@@ -238,7 +240,6 @@
                         "sites": { "delay": 4.85, "speed": 0.019, "speed_spread": 0.77, "raggedness": 0.43, "sizes": { "least": 0.0082, "most": 0.246, "exponent": 1.26, "reach": 0.64, "contrast": 0.3, "bare": 0.22 } },
                         "preference": { "seam": 3, "reach": 0.009, "pit": 1.3, "runoff": 1.1 },
                         "wander": 0.006,
-                        "seed": 71,
                         "scoring": 0.29,
                         "drift": [0, 0.0059]
                     },
@@ -254,6 +255,7 @@
     },
     {
         "name": "peeling-metal-sheet",
+        "seed": 238,
         "reference": "Peeling Painted Metal Sheet, White And Rust_11110_Poliigon",
         "width": 2.5,
         "source": "A chalked maintenance coat rolls back over the older blue-grey ground on sheets meeting at a vertical joint.",
@@ -336,6 +338,7 @@
     },
     {
         "name": "peeling-paint-cyan",
+        "seed": 239,
         "reference": "Peeling Rusted Painted Metal, Aged Cyan_8728_Poliigon",
         "width": 2.5,
         "formed": [
@@ -428,6 +431,7 @@
     },
     {
         "name": "painted-steel-rusted",
+        "seed": 240,
         "reference": "Rusted Paint 5_Textures",
         "width": 2.7,
         "formed": [
@@ -483,6 +487,7 @@
     },
     {
         "name": "corten-panel",
+        "seed": 241,
         "reference": "Corten Weathering Steel Panel, Rust Orange_12544_Poliigon",
         "width": 2.5,
         "formed": [
@@ -500,6 +505,7 @@
     },
     {
         "name": "heavy-rust",
+        "seed": 242,
         "reference": "Heavy Rust 3_Textures",
         "width": 0.5,
         "formed": [
@@ -519,6 +525,7 @@
     },
     {
         "name": "rust-closeup",
+        "seed": 243,
         "reference": "Rust Closeup_Textures",
         "width": 0.25,
         "formed": [
@@ -538,6 +545,7 @@
     },
     {
         "name": "rusted-panel",
+        "seed": 244,
         "reference": "Rusted Metal Panel Wall_11647_Poliigon",
         "width": 2.5,
         "formed": [
@@ -556,6 +564,7 @@
     },
     {
         "name": "diamond-plate-rusted",
+        "seed": 245,
         "reference": "Rusted Diamond Plate Metal_9353_Poliigon",
         "width": 0.762,
         "formed": [
@@ -583,6 +592,7 @@
     },
     {
         "name": "polyhaven-metal-grate-rusty",
+        "seed": 246,
         "reference": "Metal Grate Rusty_Poly Haven",
         "width": 0.5,
         "formed": [
@@ -609,6 +619,7 @@
     },
     {
         "name": "polyhaven-green-metal-rust",
+        "seed": 247,
         "reference": "Green Metal Rust_Poly Haven",
         "width": 1,
         "formed": [
@@ -644,6 +655,7 @@
     },
     {
         "name": "ambientcg-rust-004",
+        "seed": 248,
         "reference": "Rust 004_ambientCG#procedural",
         "width": 0.4,
         "formed": [
@@ -664,6 +676,7 @@
     },
     {
         "name": "polyhaven-rust-coarse-01",
+        "seed": 249,
         "reference": "Rust Coarse 01_Poly Haven",
         "width": 2.1999998092651367,
         "formed": [
@@ -673,7 +686,7 @@
                 "stage": "material_corrosion",
                 "base": "layered_rust",
                 "age": {
-                    "field": { "stage": "field_noise", "wavelength": [0.88, 0.95, 0], "seed": 46, "octaves": { "detail": 4, "roughness": 0.65, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.88, 0.95, 0], "octaves": { "detail": 4, "roughness": 0.65, "lacunarity": 2 } },
                     "knots": [
                         [-1.6, 4],
                         [0, 10],

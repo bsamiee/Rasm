@@ -1,6 +1,7 @@
 [
     {
         "name": "quartzite-black-gold",
+        "seed": 394,
         "reference": "Exotic Quartzite Polished Stone, Black And Gold_13118_Poliigon",
         "width": 2.5,
         "formed": [
@@ -22,7 +23,7 @@
                     { "name": "spar", "seam": { "thickness": 0.024, "occupancy": 0.179, "reach": 0.16, "swelling": 1.3, "necking": 0.86, "gradation": 0.009 }, "mineral": "milk" }
                 ],
                 "veils": { "size": 0.018, "stretch": 2.1, "contrast": 1.1, "hurst": 0.38 },
-                "veins": [{ "name": "healed", "base": "hairlines", "length": 0.54, "spacing": 0.43, "width": 0.007, "fractures": { "network": { "attitude": { "strike": -0.41 }, "seed": 13 } } }],
+                "veins": [{ "name": "healed", "base": "hairlines", "length": 0.54, "spacing": 0.43, "width": 0.007, "fractures": { "network": { "attitude": { "strike": -0.41 } } } }],
                 "inclusions": {
                     "lens": { "mineral": "milk", "bodies": { "grading": { "sieves": [{ "opening": 0.2, "passing": 1 }, { "opening": 0.1 }] }, "volume": 0.066, "film": 0.016, "shape": { "flatness": 0.24, "elongation": 0.65, "raggedness": 0.12 } }, "concentration": 0.89 },
                     "[1]": { "name": "rose", "base": "lens", "mineral": "ochre", "bodies": { "grading": { "sieves": [{ "opening": 0.157, "passing": 1 }, { "opening": 0.0785 }] }, "volume": 0.037, "film": 0.01256, "shape": { "flatness": 0.24, "elongation": 0.65, "raggedness": 0.12 } }, "concentration": 0.89 }
@@ -33,6 +34,7 @@
     },
     {
         "name": "quartzite-honed-banded",
+        "seed": 395,
         "reference": "Quartzite Honed Banded Stone_13184_Poliigon",
         "width": 0.3,
         "formed": [

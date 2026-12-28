@@ -1,6 +1,7 @@
 [
     {
         "name": "substance-random-brushed-titanium",
+        "seed": 283,
         "reference": "Random Brushed Titanium_Substance",
         "width": 0.28,
         "formed": [
@@ -25,6 +26,7 @@
     },
     {
         "name": "brushed-satin",
+        "seed": 284,
         "reference": "Brushed Satin Titanium Metal_13292_Poliigon",
         "width": 0.3,
         "formed": [

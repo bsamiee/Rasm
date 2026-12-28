@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-lava-004",
+        "seed": 162,
         "reference": "Lava 004_ambientCG#procedural",
         "width": 2.5,
         "source": "Width estimated at the scale of the volcanic flow",
@@ -22,6 +23,7 @@
     },
     {
         "name": "ambientcg-lava-005",
+        "seed": 163,
         "reference": "Lava 005_ambientCG#procedural",
         "width": 2.5,
         "source": "Width estimated at the scale of the volcanic flow",

@@ -1,6 +1,7 @@
 [
     {
         "name": "polyhaven-japanese-stone-wall",
+        "seed": 411,
         "reference": "Japanese Stone Wall_Poly Haven",
         "width": 1.9,
         "formed": [
@@ -33,6 +34,7 @@
     },
     {
         "name": "rubble-lichen",
+        "seed": 412,
         "reference": "Lichen Spotted Rubble Stone Wall, Beige_12148_Poliigon",
         "width": 2.5,
         "formed": [
@@ -74,6 +76,7 @@
     },
     {
         "name": "polyhaven-rock-wall-08",
+        "seed": 413,
         "reference": "Rock Wall 08_Poly Haven",
         "width": 1.8,
         "formed": [
@@ -103,6 +106,7 @@
     },
     {
         "name": "polyhaven-rustic-stone-wall-02",
+        "seed": 414,
         "reference": "Rustic Stone Wall 02_Poly Haven",
         "width": 1.5,
         "formed": [
@@ -132,6 +136,7 @@
     },
     {
         "name": "rubble-scan",
+        "seed": 415,
         "reference": "Stone Wall 41_Textures",
         "width": 2,
         "formed": [
@@ -161,6 +166,7 @@
     },
     {
         "name": "rubble-mortared",
+        "seed": 416,
         "reference": "Thick Mortar On Weathered Rubble Stone Wall_11966_Poliigon",
         "width": 2.5,
         "formed": [
@@ -191,6 +197,7 @@
     },
     {
         "name": "rubble-weathered",
+        "seed": 417,
         "reference": "Weathered Rubble Stone Wall_12156_Poliigon",
         "width": 2.5,
         "formed": [

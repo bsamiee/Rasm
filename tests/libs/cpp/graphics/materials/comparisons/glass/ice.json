@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-ice-003",
+        "seed": 92,
         "reference": "Ice 003_ambientCG#procedural",
         "width": 1,
         "source": "Blue lake ice with an opaque rim of trapped air along the boundaries of refrozen plates.",
@@ -10,7 +11,7 @@
             {
                 "stage": "material_fractures",
                 "base": "stained_crazing",
-                "network": { "spacing": 0.262, "length": 0.276, "aperture": 0.00185, "aperture_spread": 0.88, "finest": 0.099, "division": 0.69, "walls": { "amplitude": 0.002, "wavelength": 0.158, "hurst": 0.84 }, "bend": 0.72, "seed": 91 },
+                "network": { "spacing": 0.262, "length": 0.276, "aperture": 0.00185, "aperture_spread": 0.88, "finest": 0.099, "division": 0.69, "walls": { "amplitude": 0.002, "wavelength": 0.158, "hurst": 0.84 }, "bend": 0.72 },
                 "filling": { "body": { "color": [0.65, 0.83, 0.88], "roughness": 0.38, "ior": 1.31 }, "opacity": 0.62, "alteration": [3.3, 3.1, 3.1], "alteration_strength": 0.81, "alteration_reach": 0.014, "alteration_spread": 1.2, "rise": -0.00046 }
             }
         ]

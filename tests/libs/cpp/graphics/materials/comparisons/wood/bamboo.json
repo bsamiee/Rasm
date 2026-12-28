@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-bamboo-001a",
+        "seed": 466,
         "reference": "Bamboo 001A_ambientCG#procedural",
         "width": 0.91,
         "formed": [
@@ -11,6 +12,7 @@
     },
     {
         "name": "polyhaven-bamboo-wall",
+        "seed": 467,
         "reference": "Bamboo Wall_Poly Haven",
         "width": 2,
         "formed": [
@@ -22,6 +24,7 @@
     },
     {
         "name": "substance-bamboo-wood-varnished",
+        "seed": 468,
         "reference": "Bamboo Wood Varnished_Substance",
         "width": 0.36,
         "formed": [

@@ -1,6 +1,7 @@
 [
     {
         "name": "cracked-rock",
+        "seed": 364,
         "reference": "Cracked Limestone Rock_12408_Poliigon",
         "width": 2.5,
         "formed": [
@@ -16,7 +17,7 @@
             {
                 "stage": "material_fractures",
                 "base": "joints",
-                "network": { "spacing": 0.19, "length": 0.26, "depth": 0.014, "aperture": 0.006, "finest": 0.076, "division": 0.64, "maturity": 0.74, "turn": 0.76, "spread": 0.97, "rounding": 0.038, "walls": { "amplitude": 0.003, "wavelength": 0.13, "hurst": 0.79 }, "seed": 29, "bend": 0.15 },
+                "network": { "spacing": 0.19, "length": 0.26, "depth": 0.014, "aperture": 0.006, "finest": 0.076, "division": 0.64, "maturity": 0.74, "turn": 0.76, "spread": 0.97, "rounding": 0.038, "walls": { "amplitude": 0.003, "wavelength": 0.13, "hurst": 0.79 }, "bend": 0.15 },
                 "motion": { "rise": 0.0027, "tilt": 0.036 },
                 "chips": { "size": 0.011, "share": 0.07 },
                 "filling": { "body": { "color": [0.137, 0.086, 0.041] }, "opacity": 0.98, "margin_width": 0.0038, "margin": { "color": [0.172, 0.112, 0.067] } }
@@ -25,6 +26,7 @@
     },
     {
         "name": "striated-rock",
+        "seed": 365,
         "reference": "Striated Limestone Rock Wall_12470_Poliigon",
         "width": 2.5,
         "formed": [
@@ -49,6 +51,7 @@
     },
     {
         "name": "honed-panel",
+        "seed": 366,
         "reference": "Honed Panel Limestone_12995_Poliigon",
         "width": 2.5,
         "formed": [
@@ -66,6 +69,7 @@
     },
     {
         "name": "polished-slab",
+        "seed": 367,
         "reference": "Polished Limestone Slab_13398_Poliigon",
         "width": 2.5,
         "formed": [
@@ -89,6 +93,7 @@
     },
     {
         "name": "slim-block-wall",
+        "seed": 368,
         "reference": "Slim Weathered Limestone Stone Block Wall_12469_Poliigon",
         "width": 2.5,
         "formed": [
@@ -118,7 +123,7 @@
             {
                 "stage": "material_dressing",
                 "base": "drafted",
-                "blows": [{ "share": 4.6, "size": 0.025, "least": 1, "halvings": 2, "abundance": 0.75, "nesting": 1, "depth": 0.165, "spread": 0.6, "easing": 0.8, "stretch": 0.5, "ridge": 0.0002, "seed": 7 }],
+                "blows": [{ "share": 4.6, "size": 0.025, "least": 1, "halvings": 2, "abundance": 0.75, "nesting": 1, "depth": 0.165, "spread": 0.6, "easing": 0.8, "stretch": 0.5, "ridge": 0.0002 }],
                 "margin": { "width": 0.012, "depth": 0.0021, "shoulder": 0.004, "blades": [] },
                 "reference": 0,
                 "bruising": 0.34,

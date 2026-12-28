@@ -1,6 +1,7 @@
 [
     {
         "name": "acacia-chevron",
+        "seed": 492,
         "reference": "Chevron Acacia Wood Veneer, Natural_11333_Poliigon",
         "width": 0.314,
         "formed": [
@@ -21,6 +22,7 @@
     },
     {
         "name": "ambientcg-tree-end-005",
+        "seed": 493,
         "reference": "Tree End 005_ambientCG#scan",
         "width": 0.45,
         "formed": [
@@ -39,6 +41,7 @@
     },
     {
         "name": "ambientcg-painted-wood-005",
+        "seed": 494,
         "reference": "Painted Wood 005_ambientCG#procedural",
         "width": 0.49,
         "formed": [
@@ -56,6 +59,7 @@
     },
     {
         "name": "polyhaven-weathered-brown-planks",
+        "seed": 495,
         "reference": "Weathered Brown Planks_Poly Haven",
         "width": 1.8,
         "formed": [
@@ -87,6 +91,7 @@
     },
     {
         "name": "substance-carved-wood",
+        "seed": 496,
         "reference": "Carved Wood_Substance",
         "width": 0.44,
         "formed": [
@@ -104,6 +109,7 @@
     },
     {
         "name": "chiseled-maple",
+        "seed": 497,
         "reference": "Chiseled Maple Wood_Textures",
         "width": 0.46,
         "formed": [
@@ -115,6 +121,7 @@
     },
     {
         "name": "oak-hammered",
+        "seed": 498,
         "reference": "Hammered Oak Wood_14482_Poliigon",
         "width": 1.03,
         "formed": [
@@ -133,6 +140,7 @@
     },
     {
         "name": "polyhaven-wood-table-worn",
+        "seed": 499,
         "reference": "Wood Table Worn_Poly Haven",
         "width": 0.55,
         "formed": [
@@ -146,7 +154,7 @@
                 "roughness": 0.43,
                 "haze": 0.22,
                 "uptake": {
-                    "field": { "stage": "field_noise", "wavelength": [0.071, 0.017, 0], "seed": 21, "octaves": { "detail": 5, "roughness": 0.62, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.071, 0.017, 0], "octaves": { "detail": 5, "roughness": 0.62, "lacunarity": 2 } },
                     "knots": [
                         [-1.5, 0.52],
                         [1.5, 0.79]
@@ -160,10 +168,11 @@
     },
     {
         "name": "burl-natural",
+        "seed": 500,
         "reference": "Burl Veneer Wood, Natural Oak_14163_Poliigon",
         "width": 0.48,
         "formed": [
-            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.48], "distance": 0.442, "pith_scatter": 0, "face_scatter": 0, "seed": 5 },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.48], "distance": 0.442, "pith_scatter": 0, "face_scatter": 0 },
             {
                 "stage": "material_log",
                 "base": "oak",
@@ -192,10 +201,11 @@
     },
     {
         "name": "burl-dark",
+        "seed": 501,
         "reference": "Burl Wood Veneer, Dark Brown_14164_Poliigon",
         "width": 0.48,
         "formed": [
-            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.48], "distance": 0.442, "pith_scatter": 0, "face_scatter": 0, "seed": 9 },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.48], "distance": 0.442, "pith_scatter": 0, "face_scatter": 0 },
             {
                 "stage": "material_log",
                 "base": "maple",
@@ -213,6 +223,7 @@
     },
     {
         "name": "cathedral-grain",
+        "seed": 502,
         "reference": "Cathedral Grain Veneer Wood_14178_Poliigon",
         "width": 0.86,
         "formed": [
@@ -225,6 +236,7 @@
     },
     {
         "name": "substance-cerused-pine-wood",
+        "seed": 503,
         "reference": "Cerused Pine Wood_Substance",
         "width": 1.09,
         "formed": [
@@ -243,6 +255,7 @@
     },
     {
         "name": "substance-natural-european-ash-wood",
+        "seed": 504,
         "reference": "Natural European Ash Wood_Substance",
         "width": 0.94,
         "formed": [
@@ -262,6 +275,7 @@
     },
     {
         "name": "polyhaven-oak-veneer-01",
+        "seed": 505,
         "reference": "Oak Veneer 01_Poly Haven",
         "width": 1.83,
         "formed": [
@@ -279,6 +293,7 @@
     },
     {
         "name": "polyhaven-rosewood-veneer1",
+        "seed": 506,
         "reference": "Rosewood Veneer1_Poly Haven",
         "width": 2.43,
         "formed": [
@@ -294,7 +309,6 @@
                 "dip_scatter": 0.028,
                 "angle": 0.022,
                 "angle_scatter": 0.042,
-                "seed": 28,
                 "across": 0.028,
                 "stem_scatter": 0.55,
                 "turn_scatter": 0.12,
@@ -313,6 +327,7 @@
     },
     {
         "name": "flat-sawn-red",
+        "seed": 507,
         "reference": "Satin Flat Sawn Figured Solid Wood Veneer_14200_Poliigon",
         "width": 0.79,
         "formed": [
@@ -324,10 +339,11 @@
     },
     {
         "name": "oak-light",
+        "seed": 508,
         "reference": "Solid Wood Veneer, Light Oak_14147_Poliigon",
         "width": 1.47,
         "formed": [
-            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.184], "direction": 0, "distance": 0.081, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.022, "dip_scatter": 0.027, "seed": 13, "rift_share": 0.24 },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.184], "direction": 0, "distance": 0.081, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.022, "dip_scatter": 0.027, "rift_share": 0.24 },
             {
                 "stage": "material_log",
                 "base": "oak",
@@ -341,6 +357,7 @@
     },
     {
         "name": "pine-light",
+        "seed": 509,
         "reference": "Solid Wood Veneer, Light_14126_Poliigon",
         "width": 1.15,
         "formed": [
@@ -352,6 +369,7 @@
     },
     {
         "name": "ambientcg-wood-051",
+        "seed": 510,
         "reference": "Wood 051_ambientCG#procedural",
         "width": 0.49,
         "formed": [
@@ -363,6 +381,7 @@
     },
     {
         "name": "rough-1",
+        "seed": 511,
         "reference": "Rough Wood 1_Textures",
         "width": 0.55,
         "formed": [
@@ -391,6 +410,7 @@
     },
     {
         "name": "rough-3",
+        "seed": 512,
         "reference": "Rough Wood 3_Textures",
         "width": 1.19,
         "formed": [
@@ -422,6 +442,7 @@
     },
     {
         "name": "worn-3",
+        "seed": 513,
         "reference": "Worn Wood 3_Textures",
         "width": 0.55,
         "formed": [
@@ -435,6 +456,7 @@
     },
     {
         "name": "birch-veneer",
+        "seed": 514,
         "reference": "Birch Veneer_Textures",
         "width": 0.49,
         "formed": [
@@ -446,6 +468,7 @@
     },
     {
         "name": "cutting-board",
+        "seed": 515,
         "reference": "Cutting Board Wood_Textures",
         "width": 0.38,
         "formed": [
@@ -460,6 +483,7 @@
     },
     {
         "name": "maple-veneer",
+        "seed": 516,
         "reference": "Maple Veneer_Textures",
         "width": 0.41,
         "formed": [
@@ -477,10 +501,11 @@
     },
     {
         "name": "oak-veneer-2",
+        "seed": 517,
         "reference": "Oak Veneer 2_Textures",
         "width": 0.64,
         "formed": [
-            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.111, 0], "direction": 1.5707963, "distance": 0.061, "face_scatter": 0.031, "pith_scatter": 0.05, "dip": 0.017, "dip_scatter": 0.048, "seed": 16 },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.111, 0], "direction": 1.5707963, "distance": 0.061, "face_scatter": 0.031, "pith_scatter": 0.05, "dip": 0.017, "dip_scatter": 0.048 },
             {
                 "stage": "material_log",
                 "base": "oak",
@@ -494,6 +519,7 @@
     },
     {
         "name": "pear-tirano",
+        "seed": 518,
         "reference": "Pear Tirano_Flying Arch",
         "width": 0.58,
         "formed": [
@@ -511,6 +537,7 @@
     },
     {
         "name": "pine-avola-white",
+        "seed": 519,
         "reference": "Pine Avola White_Flying Arch",
         "width": 0.62,
         "formed": [
@@ -529,6 +556,7 @@
     },
     {
         "name": "black-ash-sandblasted",
+        "seed": 520,
         "reference": "Sand Blasted Black Ash Wood_Flying Arch",
         "width": 0.51,
         "formed": [
@@ -540,10 +568,11 @@
     },
     {
         "name": "walnut-veneer",
+        "seed": 521,
         "reference": "Walnut Veneer_Textures",
         "width": 0.59,
         "formed": [
-            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.144, 0], "direction": 1.5707963, "distance": 0.079, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.006, "dip_scatter": 0.014, "angle": 0.95, "angle_scatter": 0.35, "seed": 8 },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.144, 0], "direction": 1.5707963, "distance": 0.079, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.006, "dip_scatter": 0.014, "angle": 0.95, "angle_scatter": 0.35 },
             {
                 "stage": "material_log",
                 "base": "walnut",

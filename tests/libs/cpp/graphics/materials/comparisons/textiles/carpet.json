@@ -1,7 +1,8 @@
 [
-    { "name": "ambientcg-carpet-016", "reference": "Carpet 016_ambientCG#scan", "width": 1.7, "formed": [{ "chain": "loop_carpet" }] },
+    { "name": "ambientcg-carpet-016", "seed": 425, "reference": "Carpet 016_ambientCG#scan", "width": 1.7, "formed": [{ "chain": "loop_carpet" }] },
     {
         "name": "polyhaven-dirty-carpet",
+        "seed": 426,
         "reference": "Dirty Carpet_Poly Haven",
         "width": 1.22,
         "formed": [
@@ -21,6 +22,7 @@
     },
     {
         "name": "thick-pile",
+        "seed": 427,
         "reference": "Thick Carpet A - Plain Color_Textures",
         "width": 0.156,
         "formed": [
@@ -39,6 +41,7 @@
     },
     {
         "name": "polyhaven-tatami-mat",
+        "seed": 428,
         "reference": "Tatami Mat_Poly Haven",
         "width": 1.8,
         "formed": [

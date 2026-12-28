@@ -1,6 +1,7 @@
 [
     {
         "name": "large-chip-cream",
+        "seed": 25,
         "reference": "Large Chip Terrazzo Tile, Cream_11233_Poliigon",
         "width": 2.5,
         "formed": [
@@ -41,6 +42,7 @@
     },
     {
         "name": "paver",
+        "seed": 26,
         "reference": "Rectangular Terrazzo Stone Paver_13538_Poliigon",
         "width": 2.5,
         "formed": [
@@ -51,6 +53,7 @@
     },
     {
         "name": "cool-grey-slab",
+        "seed": 27,
         "reference": "Polished Terrazzo Slab, Cool Grey_12969_Poliigon",
         "width": 2.5,
         "formed": [
@@ -60,6 +63,7 @@
     },
     {
         "name": "stone-chip",
+        "seed": 28,
         "reference": "Terrazzo Stone_Textures",
         "width": 0.5,
         "formed": [
@@ -98,6 +102,7 @@
     },
     {
         "name": "black-tile",
+        "seed": 29,
         "reference": "Large Chip Square Terrazzo Tile, Black Onyx_9339_Poliigon",
         "width": 2.5,
         "formed": [
@@ -108,6 +113,7 @@
     },
     {
         "name": "polyhaven-terrazzo-tiles",
+        "seed": 30,
         "reference": "Terrazzo Tiles_Poly Haven",
         "width": 2.0,
         "formed": [
@@ -118,6 +124,7 @@
     },
     {
         "name": "ambientcg-terrazzo-005",
+        "seed": 31,
         "reference": "Terrazzo 005_ambientCG#procedural",
         "width": 0.46,
         "source": "Width estimated from the marble chips in the cement mix",

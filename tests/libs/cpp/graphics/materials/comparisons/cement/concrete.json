@@ -1,8 +1,9 @@
 [
-    { "name": "ambientcg-concrete-034", "reference": "Concrete 034_ambientCG#approximated", "width": 1.1, "formed": [{ "chain": "sawn_board_form" }, { "stage": "material_concrete", "base": "bleeding_form" }] },
-    { "name": "mottled-wall", "reference": "Mottled Concrete Wall_12862_Poliigon", "width": 2.5, "formed": [{ "stage": "material_concrete", "base": "mottled_cast" }] },
+    { "name": "ambientcg-concrete-034", "seed": 3, "reference": "Concrete 034_ambientCG#approximated", "width": 1.1, "formed": [{ "chain": "sawn_board_form" }, { "stage": "material_concrete", "base": "bleeding_form" }] },
+    { "name": "mottled-wall", "seed": 4, "reference": "Mottled Concrete Wall_12862_Poliigon", "width": 2.5, "formed": [{ "stage": "material_concrete", "base": "mottled_cast" }] },
     {
         "name": "rough-weathered",
+        "seed": 5,
         "reference": "Weathered Rough Concrete Wall_12566_Poliigon",
         "width": 2.5,
         "formed": [
@@ -12,7 +13,7 @@
                 "matrix": { "body": { "color": [0.392, 0.396, 0.4] }, "relief": 0.00032, "pitch": 0.008, "skin": { "leveling": 0.15 }, "mottle": 0.016, "speckle": 0.04 },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.35, "size": 0.28, "hurst": 0.5, "border": 0.016, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.35, "size": 0.28, "hurst": 0.5, "border": 0.016 },
                         "knots": [
                             [0, -0.055],
                             [1, 0.08]
@@ -33,6 +34,7 @@
     },
     {
         "name": "exposed-aggregate",
+        "seed": 6,
         "reference": "Aggregate Concrete Wall, Beige_11171_Poliigon",
         "width": 2.5,
         "formed": [
@@ -67,6 +69,7 @@
     },
     {
         "name": "polyhaven-granular-concrete",
+        "seed": 7,
         "reference": "Granular Concrete_Poly Haven",
         "width": 2.4,
         "formed": [
@@ -99,6 +102,7 @@
     },
     {
         "name": "polyhaven-gravel-embedded-concrete",
+        "seed": 8,
         "reference": "Gravel Embedded Concrete_Poly Haven",
         "width": 2.0,
         "formed": [
@@ -126,12 +130,14 @@
     },
     {
         "name": "3d-printed",
+        "seed": 9,
         "reference": "3D Printed Concrete Wall, White_13860_Poliigon",
         "width": 2.5,
         "formed": [{ "stage": "material_printed_wall", "base": "walled", "beads": { "slump": 0.00042 }, "stray": 0.0004, "paste": { "matrix": { "mottle": 0.018, "pitch": 0.004, "relief": 0.00023, "skin": { "leveling": 0.2 } } } }]
     },
     {
         "name": "polyhaven-concrete-layers-02",
+        "seed": 10,
         "reference": "Concrete Layers 02_Poly Haven",
         "width": 2.0,
         "formed": [
@@ -141,6 +147,7 @@
     },
     {
         "name": "board-form-damaged",
+        "seed": 11,
         "reference": "Damaged Board Form Concrete Wall_12601_Poliigon",
         "width": 2.5,
         "formed": [
@@ -170,6 +177,7 @@
     },
     {
         "name": "panel-grey",
+        "seed": 12,
         "reference": "Panel Concrete Wall, Grey_12852_Poliigon",
         "width": 2.5,
         "formed": [
@@ -179,6 +187,7 @@
     },
     {
         "name": "polyhaven-concrete-floor-worn-001",
+        "seed": 13,
         "reference": "Concrete Floor Worn 001_Poly Haven",
         "width": 3.0,
         "formed": [
@@ -188,7 +197,7 @@
                 "matrix": { "body": { "color": [0.066, 0.067, 0.065] }, "mottle": 0.031, "patch": 0.081, "pitch": 0.019, "skin": { "leveling": 0.45, "tint": [0.962, 0.962, 0.962] }, "relief": 0.00014, "speckle": 0.015 },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.4, "size": 0.42, "hurst": 0.5, "border": 0.08, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.4, "size": 0.42, "hurst": 0.5, "border": 0.08 },
                         "knots": [
                             [0, -0.016],
                             [1, 0.01]
@@ -205,6 +214,7 @@
     },
     {
         "name": "poured-floor",
+        "seed": 14,
         "reference": "Smooth Poured Concrete Floor_12989_Poliigon",
         "width": 2.5,
         "formed": [
@@ -214,7 +224,7 @@
                 "matrix": { "body": { "color": [0.352, 0.272, 0.207] }, "mottle": 0.014, "patch": 0.3 },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.4, "size": 1.86, "hurst": 0.5, "border": 0.2, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.4, "size": 1.86, "hurst": 0.5, "border": 0.2 },
                         "knots": [
                             [0, -0.04],
                             [1, 0.06]
@@ -244,6 +254,7 @@
     },
     {
         "name": "brown-aggregate-8709",
+        "seed": 15,
         "reference": "Asphalt Road Worn_8709_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -273,10 +284,11 @@
             }
         ]
     },
-    { "name": "bare-13", "reference": "Concrete 13_Textures", "width": 2.5, "formed": [{ "chain": "scaled_concrete" }] },
-    { "name": "bare-4", "reference": "Concrete 4_Textures", "width": 1, "formed": [{ "chain": "iron_stained_gravel" }] },
+    { "name": "bare-13", "seed": 16, "reference": "Concrete 13_Textures", "width": 2.5, "formed": [{ "chain": "scaled_concrete" }] },
+    { "name": "bare-4", "seed": 17, "reference": "Concrete 4_Textures", "width": 1, "formed": [{ "chain": "iron_stained_gravel" }] },
     {
         "name": "ww2-floor",
+        "seed": 18,
         "reference": "WW II Concrete Floor_Textures",
         "width": 2,
         "formed": [
@@ -286,6 +298,7 @@
     },
     {
         "name": "floor-tiles-01",
+        "seed": 19,
         "reference": "Concrete Floor Tiles 01_Flying Arch",
         "width": 2.4,
         "source": "Width estimated in the reference study",
@@ -298,6 +311,7 @@
     },
     {
         "name": "floor-mottled-8716",
+        "seed": 20,
         "reference": "ConcreteFloorMottled_8716_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -331,7 +345,7 @@
                 "thickness": 0.00042,
                 "leveling": 0.94,
                 "share": {
-                    "field": { "stage": "material_patches", "share": 0.51, "size": 0.31, "hurst": 0.47, "border": 0.102, "seed": 174 },
+                    "field": { "stage": "material_patches", "share": 0.51, "size": 0.31, "hurst": 0.47, "border": 0.102 },
                     "knots": [
                         [0, 0.37],
                         [1, 0.77]
@@ -343,6 +357,7 @@
     },
     {
         "name": "honed-polished-8663",
+        "seed": 21,
         "reference": "ConcreteHonedPolished_8663_Poliigon/8K",
         "width": 2.5,
         "formed": [
@@ -352,6 +367,7 @@
     },
     {
         "name": "panels-vertical-pigmented",
+        "seed": 22,
         "reference": "ConcretePanelsVerticalPigmented003_Poliigon/8k",
         "width": 3,
         "formed": [
@@ -363,6 +379,7 @@
     },
     {
         "name": "urban-wall-001",
+        "seed": 23,
         "reference": "UrbanConcreteWall001_Poliigon",
         "width": 2.5,
         "formed": [
@@ -372,7 +389,7 @@
                 "matrix": { "body": { "color": [0.127, 0.074, 0.051] }, "skin": { "leveling": 0.15 }, "pitch": 0.007, "relief": 0.00035, "mottle": 0.145, "speckle": 0.19, "patch": 0.21 },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.4, "size": 0.37, "hurst": 0.5, "border": 0.09, "seed": 51, "stretch": 1.6, "direction": 1.5708 },
+                        "field": { "stage": "material_patches", "share": 0.4, "size": 0.37, "hurst": 0.5, "border": 0.09, "stretch": 1.6, "direction": 1.5708 },
                         "knots": [
                             [0, -0.06],
                             [1, 0.11]

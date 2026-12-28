@@ -1,6 +1,7 @@
 [
     {
         "name": "polyhaven-decrepit-wallpaper",
+        "seed": 314,
         "reference": "Decrepit Wallpaper_Poly Haven",
         "width": 2.5,
         "formed": [
@@ -80,6 +81,7 @@
     },
     {
         "name": "ambientcg-wallpaper-002a",
+        "seed": 315,
         "reference": "Wallpaper 002A_ambientCG#procedural",
         "width": 1.06,
         "source": "Width estimated from two drops of wallpaper, each 530 mm across",

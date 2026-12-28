@@ -1,6 +1,7 @@
 [
     {
         "name": "blue-pearl",
+        "seed": 354,
         "reference": "Blue Pearl Granite Polished Stone, Midnight Blue_11912_Poliigon",
         "width": 2.5,
         "formed": [
@@ -18,6 +19,7 @@
     },
     {
         "name": "ambientcg-granite-002a",
+        "seed": 355,
         "reference": "Granite 002A_ambientCG#procedural",
         "width": 1,
         "source": "Width estimated for a meter of cut granite",
@@ -25,7 +27,7 @@
             {
                 "stage": "material_granite",
                 "base": "bianco_sardo",
-                "growth": { "domain": 0.009, "clustering": 1.09, "merging": 0.00043, "seed": 23 },
+                "growth": { "domain": 0.009, "clustering": 1.09, "merging": 0.00043 },
                 "phases": {
                     "mica": { "mineral": { "body": { "color": [0.013, 0.012, 0.011] }, "core": [0.013, 0.012, 0.011], "spread": 0.31, "grain": { "mottle": 0.6, "pitch": 0.0007, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0018 }, "population": { "share": 0.133 } } },
                     "plagioclase": { "mineral": { "body": { "color": [0.61, 0.566, 0.5] }, "core": [0.61, 0.566, 0.5], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0012, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0033 }, "population": { "share": 0.386 } } },
@@ -38,13 +40,14 @@
     },
     {
         "name": "black-porphyritic",
+        "seed": 356,
         "reference": "Granite Slab Stone, Black_11911_Poliigon",
         "width": 2.5,
         "formed": [
             {
                 "stage": "material_granite",
                 "base": "black_galaxy",
-                "growth": { "domain": 0.081, "clustering": 0.91, "confluent": 1, "seed": 31, "merging": 0.0032, "attitude": { "strike": -0.49, "lean": 0.58 } },
+                "growth": { "domain": 0.081, "clustering": 0.91, "confluent": 1, "merging": 0.0032, "attitude": { "strike": -0.49, "lean": 0.58 } },
                 "phases": {
                     "plagioclase": {
                         "mineral": { "body": { "color": [0.018, 0.019, 0.022] }, "core": [0.025, 0.026, 0.028], "spread": 0.4, "grain": { "pitch": 0.007, "mottle": 0.85, "hurst": 0.57 } },
@@ -62,6 +65,7 @@
     },
     {
         "name": "gneissic-charcoal",
+        "seed": 357,
         "reference": "Polished Gneissic Granite Stone, Charcoal_11897_Poliigon",
         "width": 2.5,
         "formed": [
@@ -103,13 +107,14 @@
     },
     {
         "name": "brown-purple",
+        "seed": 358,
         "reference": "Polished Granite Slab Stone, Brown Purple_12735_Poliigon",
         "width": 2.5,
         "formed": [
             {
                 "stage": "material_granite",
                 "base": "charcoal_gneiss",
-                "growth": { "domain": 0.016, "seed": 37 },
+                "growth": { "domain": 0.016 },
                 "layering": {
                     "base": "gneiss",
                     "attitude": { "strike": 1.34, "lean": 0.18 },
@@ -131,13 +136,14 @@
     },
     {
         "name": "grey-fine",
+        "seed": 359,
         "reference": "Polished Granite Slab Stone_12727_Poliigon",
         "width": 2.5,
         "formed": [
             {
                 "stage": "material_granite",
                 "base": "bianco_sardo",
-                "growth": { "domain": 0.011, "clustering": 0.95, "seed": 41, "merging": 0.00052 },
+                "growth": { "domain": 0.011, "clustering": 0.95, "merging": 0.00052 },
                 "phases": {
                     "mica": { "mineral": { "body": { "color": [0.022, 0.024, 0.028] }, "core": [0.022, 0.024, 0.028], "spread": 0.31, "grain": { "mottle": 0.52, "pitch": 0.001, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0026 }, "population": { "share": 0.24 } } },
                     "plagioclase": { "mineral": { "body": { "color": [0.254, 0.261, 0.28] }, "core": [0.254, 0.261, 0.28], "spread": 0.31, "grain": { "mottle": 0.38, "pitch": 0.001, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.31 } } },
@@ -150,6 +156,7 @@
     },
     {
         "name": "grey-speckled",
+        "seed": 360,
         "reference": "Polished Granite Stone Slab, Grey_11898_Poliigon",
         "width": 2.5,
         "formed": [
@@ -187,13 +194,14 @@
     },
     {
         "name": "pink-gray",
+        "seed": 361,
         "reference": "Polished Granite Stone, Pink Gray_12734_Poliigon",
         "width": 2.5,
         "formed": [
             {
                 "stage": "material_granite",
                 "base": "rosa_porrino",
-                "growth": { "domain": 0.026, "clustering": 1.8, "seed": 43, "merging": 0.001 },
+                "growth": { "domain": 0.026, "clustering": 1.8, "merging": 0.001 },
                 "phases": {
                     "mica": { "mineral": { "body": { "color": [0.016, 0.014, 0.014] }, "core": [0.016, 0.014, 0.014], "spread": 0.45 }, "growth": { "habit": { "size": 0.0072 }, "population": { "share": 0.189 } } },
                     "orthoclase": { "mineral": { "body": { "color": [0.41, 0.269, 0.204] }, "core": [0.41, 0.269, 0.204], "spread": 0.31, "grain": { "mottle": 0.83, "pitch": 0.004, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0252 }, "population": { "share": 0.273 } } },
@@ -207,6 +215,7 @@
     },
     {
         "name": "blue-grey-banded",
+        "seed": 362,
         "reference": "Polished Slab Granite, Blue Grey_12968_Poliigon",
         "width": 2.5,
         "formed": [
@@ -245,7 +254,6 @@
                     "turn": 0.3,
                     "share": 1,
                     "taper": 0.7,
-                    "seed": 73,
                     "sheets": 1,
                     "aperture_spread": 0.32,
                     "branches": 1,
@@ -262,6 +270,7 @@
     },
     {
         "name": "polyhaven-granite-tile",
+        "seed": 363,
         "reference": "Granite Tile_Poly Haven",
         "width": 2.3,
         "formed": [

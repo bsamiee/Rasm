@@ -1,6 +1,7 @@
 [
     {
         "name": "metal-panel",
+        "seed": 74,
         "reference": "Peeling Painted Metal Panel Wall, White_9946_Poliigon",
         "width": 2.5,
         "formed": [
@@ -87,6 +88,7 @@
     },
     {
         "name": "multi-coat-plaster",
+        "seed": 75,
         "reference": "Peeling Multi-Coat Painted Plaster, Cream_12249_Poliigon",
         "width": 2.5,
         "fields": { "course": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.5, 0], "past": "held" } },
@@ -190,6 +192,7 @@
     },
     {
         "name": "concrete-ceiling",
+        "seed": 76,
         "reference": "Weathered Peeling Paint Concrete Ceiling, Grey_12128_Poliigon",
         "width": 1.22,
         "formed": [
@@ -222,6 +225,7 @@
     },
     {
         "name": "wood-board",
+        "seed": 77,
         "reference": "Peeling Paint Oak Wood Board, Brown_11269_Poliigon",
         "width": 2.5,
         "formed": [
@@ -272,6 +276,7 @@
     },
     {
         "name": "wood-wall",
+        "seed": 78,
         "reference": "Peeling Painted Wood Wall_10005_Poliigon",
         "width": 2.5,
         "formed": [

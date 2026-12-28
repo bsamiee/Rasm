@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-rope-001",
+        "seed": 462,
         "reference": "Rope 001_ambientCG#procedural",
         "width": 0.18,
         "source": "One cord wound in adjacent turns, with its own fibers running across each turn.",
@@ -23,6 +24,7 @@
     },
     {
         "name": "twisted",
+        "seed": 463,
         "reference": "Rope_Textures",
         "width": 0.246,
         "formed": [

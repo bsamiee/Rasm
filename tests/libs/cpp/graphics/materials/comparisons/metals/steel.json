@@ -1,6 +1,7 @@
 [
     {
         "name": "polyhaven-blue-metal-plate",
+        "seed": 255,
         "reference": "Blue Metal Plate_Poly Haven",
         "width": 2.5,
         "formed": [
@@ -47,6 +48,7 @@
     },
     {
         "name": "ambientcg-diamond-plate-008c",
+        "seed": 256,
         "reference": "Diamond Plate 008C_ambientCG#procedural",
         "width": 0.508,
         "formed": [
@@ -58,6 +60,7 @@
     },
     {
         "name": "ambientcg-metal-009",
+        "seed": 257,
         "reference": "Metal 009_ambientCG#procedural",
         "width": 0.3,
         "formed": [
@@ -68,6 +71,7 @@
     },
     {
         "name": "ambientcg-metal-032",
+        "seed": 258,
         "reference": "Metal 032_ambientCG#procedural",
         "width": 0.3,
         "formed": [
@@ -78,6 +82,7 @@
     },
     {
         "name": "polyhaven-metal-plate",
+        "seed": 259,
         "reference": "Metal Plate_Poly Haven",
         "width": 0.8,
         "formed": [
@@ -106,17 +111,19 @@
     },
     {
         "name": "brushed",
+        "seed": 260,
         "reference": "Brushed Steel Metal_13386_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "ferritic_steel" },
-            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.000153, "density": 0.32, "length": 0.057 }, "grades": 2, "abundance": 1.3 }, "lay": { "direction": 0 } }, "loss": 0.12, "roughness": 0.29, "seed": 140, "lane": 0.00058 },
+            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.000153, "density": 0.32, "length": 0.057 }, "grades": 2, "abundance": 1.3 }, "lay": { "direction": 0 } }, "loss": 0.12, "roughness": 0.29, "lane": 0.00058 },
             { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.034, 0.066, 0.12], "roughness": 0.26 } }, "thickness": 0.013, "spread": 0.115, "size": 0.014, "rubbed": 0 },
             { "stage": "material_scratches", "base": "ticks" }
         ]
     },
     {
         "name": "crosshatched",
+        "seed": 261,
         "reference": "Crosshatched Steel Metal_13389_Poliigon",
         "width": 0.3,
         "formed": [
@@ -128,6 +135,7 @@
     },
     {
         "name": "riveted-plate-distressed",
+        "seed": 262,
         "reference": "Distressed Riveted Steel Plate, Dark Grey_12605_Poliigon",
         "width": 2.5,
         "formed": [
@@ -182,6 +190,7 @@
     },
     {
         "name": "hammered",
+        "seed": 263,
         "reference": "Hammered Steel_Textures",
         "width": 0.4,
         "formed": [
@@ -189,7 +198,7 @@
             { "stage": "material_metal_finish", "base": "roll_ground", "roughness": 0.39 },
             {
                 "stage": "material_stamping",
-                "shapes": { "rows": { "spacing": [0.0108, 0.0096], "stagger": 0.5, "stray": 0.0025, "seed": 39 }, "extent": [0.0114, 0.0114], "raggedness": 0.0007 },
+                "shapes": { "rows": { "spacing": [0.0108, 0.0096], "stagger": 0.5, "stray": 0.0025 }, "extent": [0.0114, 0.0114], "raggedness": 0.0007 },
                 "section": { "corners": [{ "place": -0.64, "height": -0.042, "radius": 18 }, { "place": -0.205, "height": -0.028, "radius": 3.2 }, { "radius": 0.47 }] },
                 "gauge": 0.014,
                 "slump": 0.84,
@@ -201,6 +210,7 @@
     },
     {
         "name": "medieval-forged",
+        "seed": 264,
         "reference": "Medieval Metal 3_Textures",
         "width": 0.5,
         "formed": [
@@ -210,7 +220,7 @@
                 "stage": "material_tarnish",
                 "matter": { "base": "magnetite", "fresh": { "color": [0.112, 0.106, 0.102], "roughness": 0.58 } },
                 "thickness": {
-                    "field": { "stage": "field_noise", "wavelength": [0.037, 0.032, 0], "seed": 73, "octaves": { "detail": 5, "roughness": 0.76, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.037, 0.032, 0], "octaves": { "detail": 5, "roughness": 0.76, "lacunarity": 2 } },
                     "knots": [
                         [-0.8, 0.033],
                         [0.1, 0.103],
@@ -228,12 +238,14 @@
     },
     {
         "name": "cast-pitted",
+        "seed": 265,
         "reference": "Pitted Cast Steel Metal_13388_Poliigon",
         "width": 0.3,
         "formed": [{ "stage": "material_alloy", "base": "ferritic_steel" }, { "chain": "pitted_cast_skin" }, { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.034, 0.066, 0.12], "roughness": 0.26 } }, "thickness": 0.02, "spread": 0.19, "size": 0.014, "rubbed": 0 }]
     },
     {
         "name": "polished",
+        "seed": 266,
         "reference": "Polished Steel Metal_13390_Poliigon",
         "width": 0.3,
         "formed": [
@@ -245,6 +257,7 @@
     },
     {
         "name": "sandblasted",
+        "seed": 267,
         "reference": "Sandblasted Steel Metal_13392_Poliigon",
         "width": 0.3,
         "formed": [
@@ -255,6 +268,7 @@
     },
     {
         "name": "scratched-polished",
+        "seed": 268,
         "reference": "Scratched Polished Steel Metal_13391_Poliigon",
         "width": 0.3,
         "formed": [
@@ -266,6 +280,7 @@
     },
     {
         "name": "steel-cable-braided",
+        "seed": 269,
         "reference": "Steel Cable_Textures",
         "width": 0.024,
         "source": "Six adjacent 4 mm strands on the face of a cable, with seventeen outer wires in each strand. The crop and lay are estimated.",
@@ -293,6 +308,7 @@
     },
     {
         "name": "stainless-brushed-elongated",
+        "seed": 270,
         "reference": "MetalStainlessSteelBrushedElongated001_Poliigon/4k",
         "width": 0.25,
         "formed": [
@@ -303,6 +319,7 @@
     },
     {
         "name": "stainless-brushed-radial",
+        "seed": 271,
         "reference": "MetalStainlessSteelRadial002_Poliigon/8k",
         "width": 0.25,
         "formed": [
@@ -313,6 +330,7 @@
     },
     {
         "name": "black-metal-01",
+        "seed": 272,
         "reference": "Black Metal 01_Flying Arch/8k",
         "width": 0.5,
         "source": "Width estimated in the reference study",
@@ -324,6 +342,7 @@
     },
     {
         "name": "black-metal-02",
+        "seed": 273,
         "reference": "Black Metal 02_Flying Arch/8k",
         "width": 0.5,
         "formed": [
@@ -336,7 +355,7 @@
                 "operation": "over",
                 "value": [0.032, 0.031, 0.031, 1],
                 "share": {
-                    "field": { "stage": "field_noise", "wavelength": [0.074, 0.089, 0], "seed": 18, "octaves": { "detail": 5, "roughness": 0.81, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.074, 0.089, 0], "octaves": { "detail": 5, "roughness": 0.81, "lacunarity": 2 } },
                     "knots": [
                         [-1.5, 0],
                         [1.5, 0.54]
@@ -349,6 +368,7 @@
     },
     {
         "name": "gunmetal-01",
+        "seed": 274,
         "reference": "Gunmetal_01_Flying Arch/8k",
         "width": 0.5,
         "formed": [
@@ -358,7 +378,7 @@
                 "stage": "material_tarnish",
                 "matter": { "base": "magnetite", "fresh": { "color": [0.021, 0.021, 0.021], "roughness": 0.13 } },
                 "thickness": {
-                    "field": { "stage": "field_noise", "wavelength": [0.094, 0.00053, 0], "seed": 11, "octaves": { "detail": 2, "roughness": 0.4, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.094, 0.00053, 0], "octaves": { "detail": 2, "roughness": 0.4, "lacunarity": 2 } },
                     "knots": [
                         [-0.6, 0.187],
                         [0.6, 0.23399999999999999]
@@ -373,6 +393,7 @@
     },
     {
         "name": "gunmetal-02",
+        "seed": 275,
         "reference": "Gunmetal_02_Flying Arch/8k",
         "width": 0.5,
         "formed": [
@@ -410,6 +431,7 @@
     },
     {
         "name": "gunmetal-03",
+        "seed": 276,
         "reference": "Gunmetal_03_Flying Arch/8k",
         "width": 0.5,
         "source": "Width estimated in the reference study",
@@ -420,7 +442,7 @@
                 "stage": "material_tarnish",
                 "matter": { "base": "magnetite", "fresh": { "color": [0.019, 0.019, 0.019], "roughness": 0.21 } },
                 "thickness": {
-                    "field": { "stage": "field_noise", "wavelength": [0.094, 0.00053, 0], "seed": 13, "octaves": { "detail": 2, "roughness": 0.4, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.094, 0.00053, 0], "octaves": { "detail": 2, "roughness": 0.4, "lacunarity": 2 } },
                     "knots": [
                         [-0.6, 0.169],
                         [0.6, 0.216]
@@ -435,6 +457,7 @@
     },
     {
         "name": "steel-plain-1",
+        "seed": 277,
         "reference": "Plain Steel 1_Textures",
         "width": 0.5,
         "source": "Width estimated at the scale of the other steel finishes",
@@ -446,6 +469,7 @@
     },
     {
         "name": "steel-01",
+        "seed": 278,
         "reference": "Steel 01_Flying Arch/8k",
         "width": 0.5,
         "formed": [
@@ -456,6 +480,7 @@
     },
     {
         "name": "steel-03",
+        "seed": 279,
         "reference": "Steel 03_Flying Arch/8k",
         "width": 0.5,
         "formed": [
@@ -465,7 +490,7 @@
                 "stage": "material_tarnish",
                 "matter": { "base": "magnetite", "fresh": { "color": [0.113, 0.121, 0.14], "roughness": 0.063 } },
                 "thickness": {
-                    "field": { "stage": "field_noise", "wavelength": [0.069, 0.132, 0], "seed": 53, "octaves": { "detail": 7, "roughness": 0.82, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.069, 0.132, 0], "octaves": { "detail": 7, "roughness": 0.82, "lacunarity": 2 } },
                     "knots": [
                         [-0.66, 0.36],
                         [0.2, 0.53],
@@ -481,6 +506,7 @@
     },
     {
         "name": "steel-04",
+        "seed": 280,
         "reference": "Steel 04_Flying Arch/8k",
         "width": 0.5,
         "formed": [
@@ -491,7 +517,7 @@
                 "stage": "material_tarnish",
                 "matter": { "base": "magnetite", "fresh": { "color": [0.067, 0.079, 0.089], "roughness": 0.32 } },
                 "thickness": {
-                    "field": { "stage": "field_noise", "wavelength": [0.011, 0.009, 0], "seed": 34, "octaves": { "detail": 5, "roughness": 0.63, "lacunarity": 2.6 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.011, 0.009, 0], "octaves": { "detail": 5, "roughness": 0.63, "lacunarity": 2.6 } },
                     "knots": [
                         [-0.9, 0],
                         [0.75, 0.18]
@@ -505,6 +531,7 @@
     },
     {
         "name": "steel-05",
+        "seed": 281,
         "reference": "Steel 05_Flying Arch/8k",
         "width": 0.5,
         "source": "Width estimated in the reference study",
@@ -543,6 +570,7 @@
     },
     {
         "name": "steel-07",
+        "seed": 282,
         "reference": "Steel 07_Flying Arch/8k",
         "width": 0.5,
         "formed": [

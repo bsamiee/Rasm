@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-cardboard-002",
+        "seed": 302,
         "reference": "Cardboard 002_ambientCG#procedural",
         "width": 0.4,
         "source": "Width estimated at the scale of the corrugated cardboard scan",
@@ -11,6 +12,7 @@
     },
     {
         "name": "corrugated-cardboard",
+        "seed": 303,
         "reference": "Corrugated Paper Cardboard_13202_Poliigon",
         "width": 0.4,
         "formed": [
@@ -20,6 +22,7 @@
     },
     {
         "name": "cotton-canvas",
+        "seed": 304,
         "reference": "Natural Cotton Canvas Paper_13183_Poliigon",
         "width": 0.519,
         "formed": [
@@ -33,6 +36,7 @@
     },
     {
         "name": "ambientcg-paper-001",
+        "seed": 305,
         "reference": "Paper 001_ambientCG#approximated",
         "width": 0.3,
         "source": "Width estimated for a sheet of writing paper",
@@ -40,6 +44,7 @@
     },
     {
         "name": "lokta",
+        "seed": 306,
         "reference": "Raw Nepalese Lokta Paper_10072_Poliigon",
         "width": 0.3,
         "formed": [
@@ -50,7 +55,7 @@
                 "mold": { "kept": 0 },
                 "inclusions": [
                     {
-                        "strands": { "length": 0.022, "length_spread": 0.8, "width": 0.00032, "width_spread": 0.5, "depth": 0.00007, "curvature_spread": 254, "orientation_spread": 3.1416, "density": 0.093, "density_spread": 0.8, "taper": 0.3, "seed": 11, "curl": 0.68 },
+                        "strands": { "length": 0.022, "length_spread": 0.8, "width": 0.00032, "width_spread": 0.5, "depth": 0.00007, "curvature_spread": 254, "orientation_spread": 3.1416, "density": 0.093, "density_spread": 0.8, "taper": 0.3, "curl": 0.68 },
                         "color": [0.9, 0.9, 0.89],
                         "scattering": 20,
                         "lift": 1
@@ -62,6 +67,7 @@
     },
     {
         "name": "mulberry-fibre",
+        "seed": 307,
         "reference": "Thai Unryu Mulberry Paper Festival, White_10073_Poliigon",
         "width": 0.3,
         "formed": [
@@ -102,6 +108,7 @@
     },
     {
         "name": "cardboard-1",
+        "seed": 308,
         "reference": "Cardboard 1_Textures",
         "width": 0.5,
         "source": "Width estimated in the reference study",
@@ -112,6 +119,7 @@
     },
     {
         "name": "cardboard-2",
+        "seed": 309,
         "reference": "Cardboard 2_Textures",
         "width": 0.5,
         "formed": [
@@ -121,6 +129,7 @@
     },
     {
         "name": "cardboard-bottom",
+        "seed": 310,
         "reference": "Cardboard Bottom Layer_Textures",
         "width": 0.3,
         "formed": [
@@ -130,6 +139,7 @@
     },
     {
         "name": "cardboard-top",
+        "seed": 311,
         "reference": "Cardboard Top Layer_Textures",
         "width": 0.3,
         "formed": [
@@ -139,6 +149,7 @@
     },
     {
         "name": "cardboard-wavy",
+        "seed": 312,
         "reference": "Cardboard Wavy Layer_Textures",
         "width": 0.3,
         "source": "Width estimated in the reference study",
@@ -149,6 +160,7 @@
     },
     {
         "name": "cardboard-dirty",
+        "seed": 313,
         "reference": "Dirty Cardboard_Textures",
         "width": 0.5,
         "source": "Width estimated in the reference study",
@@ -159,7 +171,7 @@
                 "stage": "material_dust",
                 "base": "city_sill",
                 "years": {
-                    "field": { "stage": "field_noise", "wavelength": [0.0036, 0.104, 0], "seed": 73, "octaves": { "detail": 2, "roughness": 0.51, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.0036, 0.104, 0], "octaves": { "detail": 2, "roughness": 0.51, "lacunarity": 2 } },
                     "knots": [
                         [-0.62, 0.024],
                         [0.51, 0.116],

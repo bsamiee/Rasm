@@ -1,6 +1,7 @@
 [
     {
         "name": "brass-brushed",
+        "seed": 215,
         "reference": "Brushed Brass Metal_13339_Poliigon",
         "width": 0.3,
         "formed": [
@@ -9,9 +10,10 @@
             { "stage": "material_tarnish", "base": "brass" }
         ]
     },
-    { "name": "brass-cast", "reference": "Cast Brass Metal_13341_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "brass", "thickness": 0.046, "spread": 0.046, "size": 0.013, "rubbed": 0.00009 }] },
+    { "name": "brass-cast", "seed": 216, "reference": "Cast Brass Metal_13341_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "brass", "thickness": 0.046, "spread": 0.046, "size": 0.013, "rubbed": 0.00009 }] },
     {
         "name": "brass-hammered",
+        "seed": 217,
         "reference": "Hammered Brass_Textures",
         "width": 0.3,
         "formed": [
@@ -19,7 +21,7 @@
             { "stage": "material_metal_finish", "base": "roll_ground", "roughness": 0.24 },
             {
                 "stage": "material_stamping",
-                "shapes": { "rows": { "spacing": [0.0164, 0.0143], "stagger": 0.5, "stray": 0.0026, "seed": 39 }, "extent": [0.018, 0.018], "raggedness": 0.000068 },
+                "shapes": { "rows": { "spacing": [0.0164, 0.0143], "stagger": 0.5, "stray": 0.0026 }, "extent": [0.018, 0.018], "raggedness": 0.000068 },
                 "section": { "corners": [{ "place": -0.9, "height": -0.042, "radius": 18 }, { "place": -0.29, "height": -0.028, "radius": 3.2 }, { "radius": 0.47 }] },
                 "gauge": 0.022,
                 "slump": 0.21,
@@ -28,9 +30,10 @@
             { "stage": "material_tarnish", "base": "aged_brass", "thickness": 0.495, "spread": 0.066, "rubbed": 0.00045, "size": 0.012, "matter": { "base": "brass_oxide", "fresh": { "color": [0.157, 0.11, 0.044], "roughness": 0.27 }, "aged": { "color": [0.076, 0.058, 0.033], "roughness": 0.25 } }, "polish": 0.145 }
         ]
     },
-    { "name": "brass-polished", "reference": "Polished Brass Metal_13344_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "brass" }, { "chain": "handling_marks" }] },
+    { "name": "brass-polished", "seed": 218, "reference": "Polished Brass Metal_13344_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "brass" }, { "chain": "handling_marks" }] },
     {
         "name": "brass-polished-brushed",
+        "seed": 219,
         "reference": "Polished Brushed Brass Metal_13316_Poliigon",
         "width": 0.3,
         "formed": [
@@ -41,6 +44,7 @@
     },
     {
         "name": "gold-cast-pitted",
+        "seed": 220,
         "reference": "Pitted Cast Gold Metal_13380_Poliigon",
         "width": 0.3,
         "formed": [
@@ -52,6 +56,7 @@
     },
     {
         "name": "gold-polished",
+        "seed": 221,
         "reference": "Polished Gold Metal_13382_Poliigon",
         "width": 0.3,
         "formed": [
@@ -62,6 +67,7 @@
     },
     {
         "name": "ambientcg-foil-002",
+        "seed": 222,
         "reference": "Foil 002_ambientCG#procedural",
         "width": 0.3,
         "formed": [

@@ -1,5 +1,5 @@
 [
-    { "name": "polyhaven-clay-roof-tiles-02", "reference": "Clay Roof Tiles 02_Poly Haven", "width": 2.5, "formed": [{ "chain": "weathered_barrel_tiles" }] },
-    { "name": "polyhaven-grey-roof-tiles", "reference": "Grey Roof Tiles_Poly Haven", "width": 3.0, "formed": [{ "chain": "lichen_pantiles" }] },
-    { "name": "polyhaven-reed-roof-04", "reference": "Reed Roof 04_Poly Haven", "width": 2.5, "formed": [{ "chain": "reed_thatch" }] }
+    { "name": "polyhaven-clay-roof-tiles-02", "seed": 199, "reference": "Clay Roof Tiles 02_Poly Haven", "width": 2.5, "formed": [{ "chain": "weathered_barrel_tiles" }] },
+    { "name": "polyhaven-grey-roof-tiles", "seed": 200, "reference": "Grey Roof Tiles_Poly Haven", "width": 3.0, "formed": [{ "chain": "lichen_pantiles" }] },
+    { "name": "polyhaven-reed-roof-04", "seed": 201, "reference": "Reed Roof 04_Poly Haven", "width": 2.5, "formed": [{ "chain": "reed_thatch" }] }
 ]

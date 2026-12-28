@@ -1,6 +1,7 @@
 [
     {
         "name": "dirty",
+        "seed": 176,
         "reference": "Dirty Snow_12001_Poliigon",
         "width": 2.5,
         "formed": [
@@ -37,7 +38,6 @@
                             "raggedness": 0.61,
                             "halvings": 4,
                             "clustering": { "reach": [0.141, 0.131, 0], "contrast": 0.51 },
-                            "seed": 22,
                             "grading": 1,
                             "abundance": 1.42,
                             "easing": 0.58
@@ -53,6 +53,7 @@
     },
     {
         "name": "footprints-cracked",
+        "seed": 177,
         "reference": "Footprints On Cracked Snow_11994_Poliigon",
         "width": 2.5,
         "formed": [
@@ -69,7 +70,7 @@
                     "patch": 0.08,
                     "mottle_hurst": 0.58,
                     "speckle": 0.005,
-                    "spots": { "roughness": 0.62, "color": [0.78, 0.78, 0.785], "dark": [0.78, 0.78, 0.785], "opacity": 0.22, "marks": { "base": "specks", "share": 0.093, "size": 0.069, "depth": 0.017, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "seed": 46, "stretch": 0.61, "turn": 1.1 } }
+                    "spots": { "roughness": 0.62, "color": [0.78, 0.78, 0.785], "dark": [0.78, 0.78, 0.785], "opacity": 0.22, "marks": { "base": "specks", "share": 0.093, "size": 0.069, "depth": 0.017, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "stretch": 0.61, "turn": 1.1 } }
                 },
                 "swell": { "amplitude": 0.00083, "wavelength": 0.281, "finest": 0.092, "hurst": 0.97, "ductility": 0.75 }
             },
@@ -110,6 +111,7 @@
     },
     {
         "name": "fresh-scan",
+        "seed": 178,
         "reference": "Fresh Snow_Textures",
         "width": 2.5,
         "formed": [
@@ -126,7 +128,7 @@
                     "patch": 0.12,
                     "mottle_hurst": 0.58,
                     "speckle": 0.009,
-                    "spots": { "roughness": 0.66, "color": [0.76, 0.76, 0.769], "dark": [0.76, 0.76, 0.769], "opacity": 0.22, "marks": { "base": "specks", "share": 0.41, "size": 0.093, "depth": 0.05, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "seed": 46, "stretch": 0.61, "turn": 1.1 } }
+                    "spots": { "roughness": 0.66, "color": [0.76, 0.76, 0.769], "dark": [0.76, 0.76, 0.769], "opacity": 0.22, "marks": { "base": "specks", "share": 0.41, "size": 0.093, "depth": 0.05, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "stretch": 0.61, "turn": 1.1 } }
                 },
                 "swell": { "amplitude": 0.0036, "wavelength": 0.281, "finest": 0.021, "hurst": 0.97, "ductility": 0.38 }
             },
@@ -135,6 +137,7 @@
     },
     {
         "name": "fresh-thick",
+        "seed": 179,
         "reference": "Fresh Thick Snow_11632_Poliigon",
         "width": 2.5,
         "formed": [
@@ -152,6 +155,7 @@
     },
     {
         "name": "ambientcg-snow-006",
+        "seed": 180,
         "reference": "Snow 006_ambientCG#scan",
         "width": 2.5,
         "formed": [
@@ -168,7 +172,7 @@
                     "patch": 0.15,
                     "mottle_hurst": 0.58,
                     "speckle": 0.021,
-                    "spots": { "roughness": 0.51, "color": [0.748, 0.751, 0.765], "dark": [0.748, 0.751, 0.765], "opacity": 0.22, "marks": { "base": "specks", "share": 0.194, "size": 0.069, "depth": 0.032, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "seed": 46, "stretch": 0.61, "turn": 1.1 } }
+                    "spots": { "roughness": 0.51, "color": [0.748, 0.751, 0.765], "dark": [0.748, 0.751, 0.765], "opacity": 0.22, "marks": { "base": "specks", "share": 0.194, "size": 0.069, "depth": 0.032, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "stretch": 0.61, "turn": 1.1 } }
                 },
                 "swell": { "amplitude": 0.00083, "wavelength": 0.281, "finest": 0.092, "hurst": 0.97, "ductility": 0.75 }
             },
@@ -199,6 +203,7 @@
     },
     {
         "name": "polyhaven-snow-02",
+        "seed": 181,
         "reference": "Snow 02_Poly Haven",
         "width": 2,
         "formed": [
@@ -223,6 +228,7 @@
     },
     {
         "name": "tire-marks",
+        "seed": 182,
         "reference": "Tire Marks On Single Lane Snow_11804_Poliigon",
         "width": 2.5,
         "formed": [
@@ -239,7 +245,7 @@
                     "patch": 0.06,
                     "mottle_hurst": 0.58,
                     "speckle": 0.0092,
-                    "spots": { "color": [0.92, 0.908, 0.885], "dark": [0.587, 0.569, 0.542], "opacity": 0.31, "marks": { "base": "specks", "share": 1.33, "size": 0.036, "halvings": 3, "grading": 0.57, "raggedness": 0.34, "depth": -0.23, "seed": 18 }, "roughness": 0.82 }
+                    "spots": { "color": [0.92, 0.908, 0.885], "dark": [0.587, 0.569, 0.542], "opacity": 0.31, "marks": { "base": "specks", "share": 1.33, "size": 0.036, "halvings": 3, "grading": 0.57, "raggedness": 0.34, "depth": -0.23 }, "roughness": 0.82 }
                 },
                 "swell": { "amplitude": 0.001, "wavelength": 0.25, "finest": 0.045, "hurst": 0.78, "ductility": 0.75 }
             },

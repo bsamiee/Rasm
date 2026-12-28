@@ -1,6 +1,7 @@
 [
     {
         "name": "ambientcg-onyx-015",
+        "seed": 390,
         "reference": "Onyx 015_ambientCG#procedural",
         "width": 1,
         "source": "Width estimated for a meter of sawn onyx",
@@ -19,6 +20,7 @@
     },
     {
         "name": "emerald-green",
+        "seed": 391,
         "reference": "Onyx Polished Marble Slab, Emerald Green_13123_Poliigon",
         "width": 2.5,
         "formed": [
@@ -37,6 +39,7 @@
     },
     {
         "name": "red-amber",
+        "seed": 392,
         "reference": "Onyx Polished Stone, Red Amber_13160_Poliigon",
         "width": 2.5,
         "formed": [
@@ -67,6 +70,7 @@
     },
     {
         "name": "red-swirl",
+        "seed": 393,
         "reference": "Polished Red Onyx Stone, Amber_13161_Poliigon",
         "width": 2.5,
         "formed": [

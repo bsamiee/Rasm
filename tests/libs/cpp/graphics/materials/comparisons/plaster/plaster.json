@@ -1,6 +1,7 @@
 [
     {
         "name": "polyhaven-beige-wall-001",
+        "seed": 316,
         "reference": "Beige Wall 001_Poly Haven",
         "width": 3.0,
         "formed": [
@@ -13,6 +14,7 @@
     },
     {
         "name": "troweled-yellow",
+        "seed": 317,
         "reference": "Painted Troweled Plaster Wall, Yellow_12521_Poliigon",
         "width": 2.5,
         "formed": [
@@ -34,12 +36,14 @@
     },
     {
         "name": "striated-white",
+        "seed": 318,
         "reference": "Striated Plaster Wall, White_12874_Poliigon",
         "width": 2.5,
         "formed": [{ "stage": "material_plaster", "base": "dragged_stucco", "coats": { "finish": { "tool": { "marks": { "length": 0.066, "width": 0.004, "density": 0.7, "orientation_spread": 0.04, "depth": -0.0027 }, "swing": 0.025 }, "struck": 0.68 } } }]
     },
     {
         "name": "polyhaven-cracked-concrete-wall",
+        "seed": 319,
         "reference": "Cracked Concrete Wall_Poly Haven",
         "width": 1.0,
         "formed": [
@@ -52,16 +56,17 @@
                         "mix": { "matrix": { "body": { "color": [0.627, 0.562, 0.461] }, "relief": 0.0004, "pitch": 0.016, "mottle": 0.095, "speckle": 0.1, "patch": 0.093 } },
                         "tool": { "stipple": [0.003, 0.003], "relief": 0.0001, "hurst": 0.8, "bead": 0.00004 },
                         "thickness": 0.0017,
-                        "loss": { "torn": { "share": 0.35, "hurst": 0.61, "seed": 55, "border": 0.006, "sizes": { "least": 0.001719, "most": 0.22, "exponent": 1.43, "reach": 0.66, "contrast": 0.62, "bare": 0.16 } }, "edge": 0.8, "crumbling": 0.001 }
+                        "loss": { "torn": { "share": 0.35, "hurst": 0.61, "border": 0.006, "sizes": { "least": 0.001719, "most": 0.22, "exponent": 1.43, "reach": 0.66, "contrast": 0.62, "bare": 0.16 } }, "edge": 0.8, "crumbling": 0.001 }
                     }
                 }
             },
             { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.33, "length": 0.3, "aperture": 0.0006, "share": 0.24, "turn": 0.65, "division": 0.65, "finest": 0.035 }, "filling": { "margin_width": 0.002, "open": 0.35 } }
         ]
     },
-    { "name": "peeling-paint", "reference": "Peeling Painted Plaster, White_12243_Poliigon", "width": 2.5, "formed": [{ "chain": "flaking_emulsion" }] },
+    { "name": "peeling-paint", "seed": 320, "reference": "Peeling Painted Plaster, White_12243_Poliigon", "width": 2.5, "formed": [{ "chain": "flaking_emulsion" }] },
     {
         "name": "ambientcg-painted-plaster-017",
+        "seed": 321,
         "reference": "Painted Plaster 017_ambientCG#scan",
         "width": 2,
         "source": "Width estimated for a two-to-one patch a meter tall",
@@ -83,6 +88,7 @@
     },
     {
         "name": "polyhaven-painted-plaster-wall",
+        "seed": 322,
         "reference": "Painted Plaster Wall_Poly Haven",
         "width": 2.0,
         "formed": [
@@ -98,6 +104,7 @@
     },
     {
         "name": "painted-blue",
+        "seed": 323,
         "reference": "Painted Plaster, Blue Grey_12522_Poliigon",
         "width": 2.5,
         "formed": [
@@ -119,6 +126,7 @@
     },
     {
         "name": "dragged-stucco",
+        "seed": 324,
         "reference": "Dragged Stucco Plaster Wall, Sage Green_12872_Poliigon",
         "width": 2.5,
         "formed": [
@@ -154,6 +162,7 @@
     },
     {
         "name": "rough-cast",
+        "seed": 325,
         "reference": "Rough Cast Plaster, Off White_12514_Poliigon",
         "width": 2.5,
         "formed": [
@@ -188,6 +197,7 @@
     },
     {
         "name": "skip-trowel",
+        "seed": 326,
         "reference": "Swirled Skip Trowel Stucco Wall, Golden Yellow_12215_Poliigon",
         "width": 2.5,
         "formed": [
@@ -206,12 +216,13 @@
             }
         ]
     },
-    { "name": "lime-render-aged", "reference": "Aged Painted Lime Render Plaster, Grey Lavender_12517_Poliigon", "width": 2.5, "formed": [{ "chain": "aged_lime_finish" }] },
-    { "name": "lime-wash-orange", "reference": "Lime Wash Plaster Wall, Orange_14109_Poliigon", "width": 2.5, "formed": [{ "chain": "ochre_limewash" }] },
-    { "name": "wall-7", "reference": "Plaster Wall 7_Textures", "width": 2.1, "formed": [{ "chain": "peeling_wall" }] },
-    { "name": "wall-8", "reference": "Plaster Wall 8_Textures", "width": 3.34, "formed": [{ "chain": "stained_plaster" }] },
+    { "name": "lime-render-aged", "seed": 327, "reference": "Aged Painted Lime Render Plaster, Grey Lavender_12517_Poliigon", "width": 2.5, "formed": [{ "chain": "aged_lime_finish" }] },
+    { "name": "lime-wash-orange", "seed": 328, "reference": "Lime Wash Plaster Wall, Orange_14109_Poliigon", "width": 2.5, "formed": [{ "chain": "ochre_limewash" }] },
+    { "name": "wall-7", "seed": 329, "reference": "Plaster Wall 7_Textures", "width": 2.1, "formed": [{ "chain": "peeling_wall" }] },
+    { "name": "wall-8", "seed": 330, "reference": "Plaster Wall 8_Textures", "width": 3.34, "formed": [{ "chain": "stained_plaster" }] },
     {
         "name": "fine",
+        "seed": 331,
         "reference": "Fine Plaster_Flying Arch",
         "width": 2,
         "formed": [
@@ -229,6 +240,7 @@
     },
     {
         "name": "stucco-1",
+        "seed": 332,
         "reference": "Stucco 1_Textures",
         "width": 1,
         "formed": [
@@ -259,9 +271,10 @@
             }
         ]
     },
-    { "name": "stucco-2", "reference": "Stucco 2_Textures", "width": 2, "formed": [{ "chain": "hand_troweled_gypsum" }] },
+    { "name": "stucco-2", "seed": 333, "reference": "Stucco 2_Textures", "width": 2, "formed": [{ "chain": "hand_troweled_gypsum" }] },
     {
         "name": "stucco-3",
+        "seed": 334,
         "reference": "Stucco 3_Textures",
         "width": 1,
         "formed": [
@@ -281,6 +294,7 @@
     },
     {
         "name": "lime-09",
+        "seed": 335,
         "reference": "Plaste 09_Flying Arch/8K",
         "width": 2,
         "source": "Width estimated in the reference study",
@@ -294,6 +308,7 @@
     },
     {
         "name": "painted-10",
+        "seed": 336,
         "reference": "Plaster 10_Flying Arch/8K",
         "width": 2,
         "source": "Width estimated in the reference study",
@@ -307,6 +322,7 @@
     },
     {
         "name": "painted-11",
+        "seed": 337,
         "reference": "Plaster 11_Flying Arch/8K",
         "width": 2,
         "source": "Width estimated in the reference study",

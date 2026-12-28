@@ -1,6 +1,7 @@
 [
     {
         "name": "studded-floor",
+        "seed": 347,
         "reference": "Industrial Rubber Studded Flooring_12993_Poliigon",
         "width": 2.5,
         "formed": [
@@ -13,6 +14,7 @@
     },
     {
         "name": "epdm-poured",
+        "seed": 348,
         "reference": "Poured EPDM Rubber Sports Surface, Brick Red_8561_Poliigon",
         "width": 1.2,
         "formed": [
@@ -23,6 +25,7 @@
     },
     {
         "name": "polyhaven-rubber-tiles",
+        "seed": 349,
         "reference": "Rubber Tiles_Poly Haven",
         "width": 2,
         "formed": [
@@ -35,6 +38,7 @@
     },
     {
         "name": "ambientcg-rubber-004",
+        "seed": 350,
         "reference": "Rubber 004_ambientCG#procedural",
         "width": 0.75,
         "formed": [
@@ -57,6 +61,7 @@
     },
     {
         "name": "tire-tread",
+        "seed": 351,
         "reference": "Zigzag Tread Rubber Tire_12034_Poliigon",
         "width": 0.3,
         "formed": [

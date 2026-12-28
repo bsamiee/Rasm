@@ -1,6 +1,7 @@
 [
     {
         "name": "dimpled",
+        "seed": 339,
         "reference": "Dimpled Plastic_8469_Poliigon",
         "width": 0.3,
         "formed": [
@@ -11,6 +12,7 @@
     },
     {
         "name": "dry-blast-mold",
+        "seed": 340,
         "reference": "Dry Blast Mold Plastic, Black_7495_Poliigon",
         "width": 0.3,
         "formed": [
@@ -20,6 +22,7 @@
     },
     {
         "name": "ambientcg-plastic-010",
+        "seed": 341,
         "reference": "Plastic 010_ambientCG#procedural",
         "width": 0.3,
         "formed": [
@@ -32,6 +35,7 @@
     },
     {
         "name": "ambientcg-sponge-001",
+        "seed": 342,
         "reference": "Sponge 001_ambientCG#procedural",
         "width": 0.19,
         "formed": [
@@ -43,6 +47,7 @@
     },
     {
         "name": "abs-worn",
+        "seed": 343,
         "reference": "Worn ABS Plastic, Gray_7486_Poliigon",
         "width": 0.3,
         "formed": [
@@ -55,6 +60,7 @@
     },
     {
         "name": "padded-envelope",
+        "seed": 344,
         "reference": "Padded Plastic Envelope Packaging_13201_Poliigon",
         "width": 0.3,
         "formed": [
@@ -75,6 +81,7 @@
     },
     {
         "name": "substance-quartz-acrylic-polymer",
+        "seed": 345,
         "reference": "Quartz Acrylic Polymer_Substance",
         "width": 0.5,
         "formed": [
@@ -117,6 +124,7 @@
     },
     {
         "name": "polyhaven-polystyrene",
+        "seed": 346,
         "reference": "Polystyrene_Poly Haven",
         "width": 0.72,
         "formed": [

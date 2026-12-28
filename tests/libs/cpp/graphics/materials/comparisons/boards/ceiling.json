@@ -1,7 +1,8 @@
 [
-    { "name": "polyhaven-ceiling-interior", "reference": "Ceiling Interior_Poly Haven", "width": 2.0, "formed": [{ "chain": "crazed_ceiling" }] },
+    { "name": "polyhaven-ceiling-interior", "seed": 1, "reference": "Ceiling Interior_Poly Haven", "width": 2.0, "formed": [{ "chain": "crazed_ceiling" }] },
     {
         "name": "ambientcg-office-ceiling-005",
+        "seed": 2,
         "reference": "Office Ceiling 005_ambientCG#procedural",
         "width": 13.0,
         "formed": [

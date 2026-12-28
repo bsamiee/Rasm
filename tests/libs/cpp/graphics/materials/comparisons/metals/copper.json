@@ -1,6 +1,7 @@
 [
     {
         "name": "brushed-satin",
+        "seed": 228,
         "reference": "Brushed Satin Copper Metal_13322_Poliigon",
         "width": 0.3,
         "formed": [
@@ -12,6 +13,7 @@
     },
     {
         "name": "crosshatched",
+        "seed": 229,
         "reference": "Crosshatched Copper Metal_13326_Poliigon",
         "width": 0.3,
         "formed": [
@@ -22,10 +24,11 @@
             { "chain": "handling_marks" }
         ]
     },
-    { "name": "cast-pitted", "reference": "Pitted Cast Copper Metal_13325_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "fresh", "thickness": 0.009, "spread": 0.046, "size": 0.013, "rubbed": 0.00005 }] },
-    { "name": "polished", "reference": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "fresh" }, { "chain": "handling_marks" }] },
+    { "name": "cast-pitted", "seed": 230, "reference": "Pitted Cast Copper Metal_13325_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "fresh", "thickness": 0.009, "spread": 0.046, "size": 0.013, "rubbed": 0.00005 }] },
+    { "name": "polished", "seed": 231, "reference": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "fresh" }, { "chain": "handling_marks" }] },
     {
         "name": "patina-panels",
+        "seed": 232,
         "reference": "Weathered Oxidized Copper Metal WallTexture_11588_Poliigon",
         "width": 2.5,
         "formed": [
@@ -38,6 +41,7 @@
     },
     {
         "name": "substance-cross-brushed-copper",
+        "seed": 233,
         "reference": "Cross Brushed Copper_Substance",
         "width": 0.3,
         "formed": [
@@ -49,6 +53,7 @@
     },
     {
         "name": "copper-01",
+        "seed": 234,
         "reference": "Copper 01_Flying Arch/8k",
         "width": 0.5,
         "source": "Width estimated in the reference study",
