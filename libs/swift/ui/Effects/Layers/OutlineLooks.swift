@@ -64,7 +64,7 @@ public import SwiftUI
         let record = effect_layer_tube(
             gas: lit(gas), core: lit(core), glass: glass.sRGB(in: context), bloom: packed_float3(shed.light), wall: packed_float3(returned.light), bloom_reach: shed.reach, wall_reach: returned.reach,
             wall_offset: Float(frame.points(wallDistance)) * wallAngle.direction, place: Float(frame.points(place)), width: Float(frame.points(width)), core_width: coreShare, falloff: falloff,
-            power: power, flicker: flicker, flickers: Float(flickers), left: bloomAtBreak, glare: glare, source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count),
+            power: power, flicker: flicker, flickers: Float(flickers), left: bloomAtBreak, glare: glare, shape: edge.shape,
             breaks: UInt32(gaps.count), seed: seed, reserved: (0, 0))
         return EffectDraw(
             record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.picture, reach: .zero, spread: .square(max(effect_layer_tube_spread(record.held), 0)))
@@ -95,8 +95,8 @@ public import SwiftUI
         let edge = outline.edge(in: frame)
         let record = effect_layer_bleed(
             color: color.sRGB(in: frame.context), heading: fibers.direction, fiber: Float(frame.points(fiber)), length: stretch, spread: Float(frame.points(spread)),
-            stroke: Float(frame.points(stroke)), share: share, age: Float(age), density: density, response: response, settled: settled, grain: grain, depletion: depletion, source: edge.source,
-            flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed, reserved: (0, 0, 0))
+            stroke: Float(frame.points(stroke)), share: share, age: Float(age), density: density, response: response, settled: settled, grain: grain, depletion: depletion, shape: edge.shape,
+            seed: seed, reserved: (0, 0, 0))
         return EffectDraw(record, payload: edge.rows(), picture: edge.picture, reach: .zero, spread: .square(effect_layer_bleed_reach(record.held)))
     }
 }

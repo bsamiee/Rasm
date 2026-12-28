@@ -185,6 +185,8 @@ extension Collection<LayerEdge> {
 }
 
 extension LayerEdge {
+    internal var shape: effect_layer_shape { effect_layer_shape(source: source, flow: Float(flow), regions: UInt32(regions.count)) }
+
     internal func rows(after head: RecordRows = RecordRows(), followedBy rest: RecordRows = RecordRows()) -> RecordRows {
         let stride = MemoryLayout<effect_layer_side>.stride
         let written = head.bytes.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.bytes.count

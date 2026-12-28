@@ -115,7 +115,7 @@ extension LayerStyle {
 
     fileprivate var depth: Float? {
         switch (line, style.side) {
-        case (let line?, _): effect_layer_line_depth(line.line) + max(abs(style.offset.x), abs(style.offset.y)) + max(-style.spread, 0)
+        case (let line?, _): effect_layer_line_reach(line.line, -1) + max(abs(style.offset.x), abs(style.offset.y)) + max(-style.spread, 0)
         case (nil, effect_layer_style_side_around): 0
         case (nil, _): nil
         }

@@ -64,7 +64,7 @@ extension PixelLoupe.Lens {
         func record(after first: Int) -> effect_loupe_lens {
             effect_loupe_lens(
                 center: SIMD2(Float(center.x), Float(center.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)), marked: SIMD2<Float>(marked), zoom: Float(zoom), bezel: Float(bezel),
-                source: edge.source, flow: Float(edge.flow), first_region: UInt32(first), regions: UInt32(edge.regions.count))
+                shape: edge.shape, first_region: UInt32(first))
         }
     }
 

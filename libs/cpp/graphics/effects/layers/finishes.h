@@ -207,7 +207,7 @@ struct Layer_finish {
 
     [[gnu::always_inline]] auto grooved(const metal::float3x3 frame, const device metal_light* const lamps, const float3 point) const -> float3 {
         const effect_layer_foil foil = record.foil;
-        const float2 place = (at.site.position - at.site.bounds.xy - float2(foil.center)) / foil.span;
+        const float2 place = (at.site.local() - float2(foil.center)) / foil.span;
         const float angle = math_tau * (foil.turn + turned(foil.relief, place, at.site.pixel / foil.span, foil.seed));
         const float3 sent = fold(Steps<effect_layer_most_lamps>(record.body.light.lamps), float3(0.0F), [&](const uint index, const float3 held) {
             const Layer_ray ray = Layer_ray::of(lamps + index, point);

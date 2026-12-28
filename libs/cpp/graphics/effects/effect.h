@@ -152,7 +152,9 @@ struct Site {
 
     auto extent() const -> float2 { return metal::max(bounds.zw, float2(1e-4F)); }
 
-    auto uv() const -> float2 { return (position - bounds.xy) / extent(); }
+    auto local() const -> float2 { return position - bounds.xy; }
+
+    auto uv() const -> float2 { return local() / extent(); }
 
     auto middle() const -> float2 { return bounds.xy + 0.5F * bounds.zw; }
 
@@ -162,7 +164,7 @@ struct Site {
 
     auto side() const -> float { return metal::min(extent().x, extent().y); }
 
-    auto texel() const -> float2 { return (position - bounds.xy) / pixel; }
+    auto texel() const -> float2 { return local() / pixel; }
 
     auto contains(const float2 at) const -> bool { return metal::all(at >= bounds.xy && at < bounds.xy + bounds.zw); }
 
@@ -190,6 +192,12 @@ struct Site {
     auto shown(const float4 light) const -> float4 { return display_encoded(light, encoding); }
 
     auto shown(const Lit_layer drawn) const -> float4;
+
+    MEANING("Premultiplied light a share of the way through stated colors that stand evenly apart") auto blended(const uint first, const uint count, const float share) const -> float4 {
+        const float place = metal::saturate(share) * float(count - 1U);
+        const uint low = uint(place);
+        return metal::mix(linear(colors[first + low]), linear(colors[first + metal::min(low + 1U, count - 1U)]), place - float(low));
+    }
 
     template <typename T>
     auto items() const -> const device T* {
@@ -418,35 +426,27 @@ static inline auto stored(const Site, const metal::vec<T, 4> color) -> float4 {
 
 static inline auto stored(const Site at, const Lit_layer drawn) -> float4 { return at.shown(drawn); }
 
-template <typename Effect,
-    typename At,
-    typename Read,
-    typename Element,
-    typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<At>(), metal::declval<Effect_mask<Read>>(), metal::declval<Effect_elements<Element>>()))>
-[[gnu::always_inline]] static inline auto altered(
-    const thread Effect& effect, const At at, const Effect_mask<Read> mask, const Effect_elements<Element> elements, const bool keeps_reach, int, int, int) -> Altered {
-    return {stored(at, drawn(effect, at, mask.kept(keeps_reach), elements)), keeps_reach ? mask.amount : 1.0F};
+template <typename Effect, typename... Given, typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<Given>()...))>
+static constexpr auto draws(int) -> bool {
+    return true;
 }
 
-template <typename Effect, typename At, typename Read, typename Element, typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<At>(), metal::declval<Effect_mask<Read>>()))>
-[[gnu::always_inline]] static inline auto altered(const thread Effect& effect, const At at, const Effect_mask<Read> mask, const Effect_elements<Element>, const bool keeps_reach, int, int, long)
-    -> Altered {
-    return {stored(at, drawn(effect, at, mask.kept(keeps_reach))), keeps_reach ? mask.amount : 1.0F};
+template <typename Effect, typename...>
+static constexpr auto draws(long) -> bool {
+    return false;
 }
 
-template <typename Effect,
-    typename At,
-    typename Read,
-    typename Element,
-    typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<At>(), metal::declval<Effect_elements<Element>>()))>
-[[gnu::always_inline]] static inline auto altered(const thread Effect& effect, const At at, const Effect_mask<Read> mask, const Effect_elements<Element> elements, const bool, int, long, long)
-    -> Altered {
-    return {stored(at, drawn(effect, at, elements)), mask.amount};
-}
-
-template <typename Effect, typename At, typename Read, typename Element>
-[[gnu::always_inline]] static inline auto altered(const thread Effect& effect, const At at, const Effect_mask<Read> mask, const Effect_elements<Element>, const bool, long, long, long) -> Altered {
-    return {stored(at, drawn(effect, at)), mask.amount};
+template <typename Effect, typename At, typename Mask, typename Elements>
+[[gnu::always_inline]] static inline auto altered(const thread Effect& effect, const At at, const Mask mask, const Elements elements, const bool keeps_reach) -> Altered {
+    if constexpr (draws<Effect, At, Mask, Elements>(0)) {
+        return {stored(at, drawn(effect, at, mask.kept(keeps_reach), elements)), keeps_reach ? mask.amount : 1.0F};
+    } else if constexpr (draws<Effect, At, Mask>(0)) {
+        return {stored(at, drawn(effect, at, mask.kept(keeps_reach))), keeps_reach ? mask.amount : 1.0F};
+    } else if constexpr (draws<Effect, At, Elements>(0)) {
+        return {stored(at, drawn(effect, at, elements)), mask.amount};
+    } else {
+        return {stored(at, drawn(effect, at)), mask.amount};
+    }
 }
 
 template <typename Effect, bool Varied, typename At, typename Pictures>
@@ -474,7 +474,7 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
         const Followed_effect<Effect, Varied, decltype(fields)> element{fields, chain, placed, effect};
         const Blending_parameters blending = here.blending;
         const auto in_quad = [&]() __attribute__((always_inline)) {
-            const Altered found = altered(effect, at, Effect_mask{amount, Varied && placed.masked != 0U, share}, Effect_elements{element}, placed.keeps_reach != 0U, 0, 0, 0);
+            const Altered found = altered(effect, at, Effect_mask{amount, Varied && placed.masked != 0U, share}, Effect_elements{element}, placed.keeps_reach != 0U);
             const auto dissolved = [&] { return float(dissolve_threshold(as_type<uint2>(int2(metal::floor(site.texel()))), 0U) < found.share); };
             const float shown = blending.mode == blending_mode_code_dissolve ? dissolved() : found.share;
             const auto joined = [&] {
@@ -507,31 +507,14 @@ template <typename Layer>
     return {with<&Site::color>(site, layer.sample(site.position)), layer};
 }
 
-template <typename Effect, typename Layer, typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<Site>()))>
-static inline auto effect_site(const Layer_site<Layer> at, int, int, int, int) -> Site {
-    return at.site;
-}
-
-template <typename Effect, typename Layer, typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<Site>(), metal::declval<Effect_mask<Layer>>()))>
-static inline auto effect_site(const Layer_site<Layer> at, int, int, int, long) -> Site {
-    return at.site;
-}
-
-template <typename Effect, typename Layer, typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<Site>(), metal::declval<Effect_elements<Layer>>()))>
-static inline auto effect_site(const Layer_site<Layer> at, int, int, long, long) -> Site {
-    return at.site;
-}
-
-template <typename Effect,
-    typename Layer,
-    typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<Site>(), metal::declval<Effect_mask<Layer>>(), metal::declval<Effect_elements<Layer>>()))>
-static inline auto effect_site(const Layer_site<Layer> at, int, long, long, long) -> Site {
-    return at.site;
-}
-
 template <typename Effect, typename Layer>
-static inline auto effect_site(const Layer_site<Layer> at, long, long, long, long) -> Layer_site<Layer> {
-    return at;
+static inline auto effect_site(const Layer_site<Layer> at) {
+    if constexpr (draws<Effect, Site>(0) || draws<Effect, Site, Effect_mask<Layer>>(0) || draws<Effect, Site, Effect_elements<Layer>>(0)
+                  || draws<Effect, Site, Effect_mask<Layer>, Effect_elements<Layer>>(0)) {
+        return at.site;
+    } else {
+        return at;
+    }
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -560,7 +543,7 @@ template <typename Effect, bool Varied>
     const float4 color = metal::is_null_texture(source) ? float4(1.0F) : source.read(pixel);
     const Site site = with<&Site::color, &Site::colors, &Site::payload, &Site::reads>(place, color, colors, step_after<Effect>(record), placed.reads);
     const Texture_layer layer{source, levels, float4(-margin.xy, float2(extent) * placed.pixel), placed.across, placed.down};
-    const auto at = effect_site<Effect>(Layer_site<Texture_layer>{site, layer}, 0, 0, 0, 0);
+    const auto at = effect_site<Effect>(Layer_site<Texture_layer>{site, layer});
     output.write(applied<Effect, Varied>(at, record, int(sizeof(Effect)), placed, rows.chain(placed.chain), Field_textures{images, place.bounds.zw}, picture), pixel);
 }
 
