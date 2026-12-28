@@ -44,7 +44,6 @@ typedef struct SUBJECT(relief) material_plaster_coat {
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between batches, where the tool states how far a day reached") USUAL(0.0F, 0.08F);
     float mended PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Years since it mended the coats before it, filling their loss flush with the face, 0 for one over all the wall") USUAL(0.0F, 200.0F);
     float lap PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance such a mend runs out over the plaster that still held around it, thinning to nothing") USUAL(0.0F, 0.08F);
-    uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto worked(const Surface_state ground, const Surface_location stock, const Dual<2> filled) const -> struct Plaster_face;
     auto fallen(const Surface_state ground, const Dual<2> standing, const Dual<2> hollow) const -> Layer_loss;
