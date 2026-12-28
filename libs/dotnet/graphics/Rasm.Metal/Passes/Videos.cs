@@ -49,7 +49,7 @@ internal static class Videos {
     internal static PlannedOperation Stated(CodedFrame coded, double interval)
         => PlannedOperation.Of(nameof(Planners.imaging_codec_plan), new imaging_codec {
             stream = (coded.Settings with { Drag = coded.Settings.Drag with { Pace = coded.Settings.Drag.Pace * coded.Drag.Map(static held => held.Pace).IfNone(0f) } }).Parameters(
-                shading_motion_field: coded.Motion.Map(static held => held.Field).IfNone(default(shading_motion_field)),
+                motion_field: coded.Motion.Map(static held => held.Field).IfNone(default(shading_motion_field)),
                 drag_field: coded.Drag.Map(static held => held.Field).IfNone(default(shading_motion_field)),
                 damage_seed: coded.Seed.Parameters(), interval: (float)interval, time: (float)coded.Time.TotalSeconds, frame: (uint)coded.Number),
             pixels = s_codes,
