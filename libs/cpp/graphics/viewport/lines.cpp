@@ -19,6 +19,7 @@
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
 #include "graphics/vector/chains.hpp"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
@@ -110,7 +111,8 @@ constexpr auto entries_of(const viewport_lines& lines) -> std::uint64_t { return
 auto accepted(const viewport_drawing& drawing) -> std::expected<void, scheduling_refusal> {
     constexpr auto most = std::numeric_limits<std::uint32_t>::max() - 1.0;
     const auto& lines = drawing.lines;
-    return every(within("lines.bodies", lines.bodies, 1.0, most),
+    return every(within("section.camera.camera.lens", shading_camera_matrices_of(drawing.section.camera).exact, 1.0, 1.0),
+        within("lines.bodies", lines.bodies, 1.0, most),
         within("lines.edges", lines.edges, 1.0, most),
         within("lines.vertices", lines.vertices, 1.0, most),
         within("lines.pens", lines.pens, 1.0, viewport_most_pens),

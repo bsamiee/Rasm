@@ -1,0 +1,51 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <string_view>
+
+extern "C" {
+#include "graphics/scheduling/plan.h"
+#include "graphics/shading/camera.h"
+#include "graphics/viewport/lines.h"
+#include "graphics/viewport/marks.h"
+#include "graphics/viewport/measures.h"
+#include "graphics/viewport/model.h"
+#include "graphics/viewport/plans.h"
+#include "graphics/viewport/textures.h"
+#include "graphics/viewport/tones.h"
+#include "graphics/viewport/visibility.h"
+}
+
+namespace imaging {
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("Every plan that takes a surface for flat refuses a lens that bends it, by name", "[viewport]") {
+    const auto lens = GENERATE(shading_camera_lens{.kind = shading_camera_projection_fisheye},
+        shading_camera_lens{.kind = shading_camera_projection_equirectangular},
+        shading_camera_lens{.kind = shading_camera_projection_cylindrical},
+        shading_camera_lens{.kind = shading_camera_projection_panini},
+        shading_camera_lens{.kind = shading_camera_projection_rectilinear, .distortion = {.k1 = 0.1F}});
+    CAPTURE(lens.kind);
+    const shading_camera_view camera{.camera = {.view_to_world = {}, .lens = lens}, .depth = {}, .jitter = {}};
+    const viewport_section section{.camera = camera};
+    const auto refused = [](auto planner, const auto& record) static {
+        const scheduling_request request{.width = 32, .height = 32, .kept = 0, .held = 0, .wanted = 0};
+        scheduling_refusal refusal{.control = ""};
+        CHECK(planner(&record, &request, nullptr, 0, &refusal) == 0);
+        return std::string_view{refusal.control};
+    };
+    CHECK(refused(viewport_model_plan, viewport_model{.section = section}) == "section.camera.camera.lens");
+    CHECK(refused(viewport_drawing_plan, viewport_drawing{.section = section}) == "section.camera.camera.lens");
+    CHECK(refused(viewport_measure_plan, viewport_measuring{.measure = {.camera = camera}}) == "measure.camera.camera.lens");
+    CHECK(refused(viewport_normal_plan, viewport_normal_fit{.camera = camera}) == "camera.camera.lens");
+    CHECK(refused(viewport_tone_plan, viewport_toning{.table = {.camera = camera}}) == "table.camera.camera.lens");
+    CHECK(refused(viewport_relief_plan, viewport_relief{.camera = camera}) == "camera.camera.lens");
+    CHECK(refused(viewport_mark_plan, viewport_marking{.marks = {.camera = camera}}) == "marks.camera.camera.lens");
+    CHECK(refused(viewport_texture_plan, viewport_texturing{.texture = {.camera = camera}}) == "texture.camera.camera.lens");
+    CHECK(refused(viewport_occlusion_plan, viewport_occlusion{.camera = camera}) == "camera.camera.lens");
+    CHECK(refused(viewport_shadow_plan, viewport_shadow{.camera = camera}) == "camera.camera.lens");
+    CHECK(refused(viewport_reflection_plan, viewport_reflection{.camera = camera}) == "camera.camera.lens");
+}
+
+}
