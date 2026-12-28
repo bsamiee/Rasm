@@ -15,10 +15,8 @@ import OpenImageIO
 import PyOpenColorIO
 from scipy.ndimage import uniform_filter
 
-from rasm.rasters.analysis.metering import Reach
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB
 from rasm.rasters.color.processors import color_space, GRAY, hdr, matrix, processor, WorkingSpace, xyz
-from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import applied, by_rows, checked, pixels
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
@@ -69,33 +67,50 @@ class Threshold(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class DifferencePlate(ArrayRecord, frozen=True, kw_only=True, eq=False):
-    """Signed difference plate centered at 0.5 gray with explicit or quantile auto-gain."""
+    """Signed difference of two planes centered at 0.5 gray, its gain, and what the largest channel difference of a covered pixel reaches.
+
+    `magnitude` lies at the asked quantile and `peak` at `hotspot`, a share of the width and height from the bottom left.
+    """
 
     plane: NDArray[numpy.float32]
     gain: float
-    reach: Option[Reach] = NOTHING
+    magnitude: float
+    peak: float
+    hotspot: tuple[float, float]
 
     @classmethod
-    def of(cls, before: NDArray[numpy.float32], after: NDArray[numpy.float32], gain: float | None = None, *, quantile: float = 0.96) -> Outcome[Self]:
-        """Builds a signed difference plate `clip(0.5 + gain * (after - before), 0, 1)` over RGB, auto-gained via `Reach` when `gain` is None."""
-        match gain:
-            case None:
-                return Reach.of(before, after, quantile=quantile).map(lambda measured: cls._rendered(before, after, measured.gain, Some(measured)))
-            case value if before.shape == after.shape and before.ndim == 3 and before.shape[-1] in {3, 4} and before.size:
-                return (
-                    Ok(value)
-                    .filter_with(lambda resolved: math.isfinite(resolved) and resolved >= 0.0, lambda refused: Fault.of(Reason.INVALID, cls, refused, member="nonnegative finite gain"))
-                    .map(lambda resolved: cls._rendered(before, after, resolved, NOTHING))
-                )
-            case _:
-                return Error(Fault.of(RasterReason.SHAPE_MISMATCH, cls, after.shape, member=f"matching nonempty RGB/RGBA shape {before.shape}"))
+    def of(cls, before: NDArray[numpy.float32], after: NDArray[numpy.float32], gain: float | None = None, *, quantile: float = 0.96, ceiling: float = 64.0) -> Outcome[Self]:
+        """Draws `after` less `before` over RGB, by default with the gain up to `ceiling` that shows the quantile at full strength."""
 
-    @classmethod
-    def _rendered(cls, before: NDArray[numpy.float32], after: NDArray[numpy.float32], gain: float, reach: Option[Reach]) -> Self:
-        """Builds the signed plate from matching planes and their resolved gain."""
-        difference = numpy.clip(0.5 + gain * (after[..., :3] - before[..., :3]), 0.0, 1.0)
-        plate = numpy.concatenate((difference, numpy.maximum(before[..., 3:], after[..., 3:])), axis=-1) if before.shape[-1] == 4 else difference
-        return cls(plane=numpy.ascontiguousarray(plate, dtype=numpy.float32), gain=gain, reach=reach)
+        def drawn(_: object) -> Self:
+            height, width, channels = before.shape
+            difference, plate = numpy.empty((height, width)), numpy.empty(before.shape, numpy.float32)
+
+            def measure(rows: "slice[int, int, None]") -> None:
+                first, second = before[rows], after[rows]
+                largest = numpy.abs(second[..., :3].astype(numpy.float64) - first[..., :3]).max(axis=-1)
+                covered = (first[..., 3:] > 0.0).all(axis=-1) & (second[..., 3:] > 0.0).all(axis=-1)
+                difference[rows] = numpy.where(covered & numpy.isfinite(largest), largest, numpy.nan)
+
+            by_rows(measure, height, 2 * width * channels)
+            values = difference[~numpy.isnan(difference)]
+            magnitude = float(numpy.quantile(values, quantile, overwrite_input=True)) if values.size else 0.0
+            strength = gain if gain is not None else min(ceiling, 0.5 / magnitude) if magnitude > 0.0 else 1.0
+
+            def draw(rows: "slice[int, int, None]") -> None:
+                plate[rows][..., :3] = numpy.clip(0.5 + strength * (after[rows][..., :3] - before[rows][..., :3]), 0.0, 1.0)
+                plate[rows][..., 3:] = numpy.maximum(before[rows][..., 3:], after[rows][..., 3:])
+
+            by_rows(draw, height, 2 * width * channels)
+            row, column = divmod(int(numpy.nanargmax(difference)), width) if values.size else (height // 2, width // 2)
+            peak = float(difference[row, column]) if values.size else 0.0
+            return cls(plane=plate, gain=strength, magnitude=magnitude, peak=peak, hotspot=((column + 0.5) / width, 1.0 - (row + 0.5) / height))
+
+        if not 0.0 < quantile <= 1.0:
+            return Error(Fault.of(Reason.OUTSIDE, cls, quantile, member="a quantile above 0 and up to 1"))
+        if gain is not None and not (math.isfinite(gain) and gain >= 0.0):
+            return Error(Fault.of(Reason.INVALID, cls, gain, member="nonnegative finite gain"))
+        return _paired(cls, before, after).map(drawn)
 
 
 class Comparison(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -110,13 +125,13 @@ class Comparison(ArrayRecord, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, reference: NDArray[numpy.float32], test: NDArray[numpy.float32], config: PyOpenColorIO.Config, colorspace: WorkingSpace | str, *, data_range: float) -> Outcome["Comparison"]:
         """Compares equal RGB or associated RGBA planes with peak code range for PSNR and box-window SSIM, and measures float32 FLIP in Rec.709."""
-        match test.shape:
-            case (height, width, 3 | 4) if test.shape == reference.shape and height and width:
-                pass
-            case shape:
-                return Error(Fault.of(Reason.OUTSIDE, cls, shape, member=f"nonempty RGB or RGBA planes of the reference shape {reference.shape}"))
         if not math.isfinite(data_range) or data_range <= 0.0:
             return Error(Fault.of(Reason.INVALID, cls, data_range, member="positive finite code range"))
+        match _paired(cls, reference, test):
+            case Error() as refused:
+                return refused
+            case Ok():
+                height, width = reference.shape[:2]
         first, second = OpenImageIO.ImageBuf(reference[..., :3]), OpenImageIO.ImageBuf(test[..., :3])
 
         @numpy.errstate(divide="ignore", invalid="ignore")
@@ -164,8 +179,6 @@ def perceptual_difference(
     Returns:
         `(height, width, 1)` differences from 0 to 1, or shape, color space and processing faults.
     """
-    if test.shape != reference.shape or reference.ndim != 3 or reference.shape[2] not in {3, 4} or not reference.size:
-        return Error(Fault.of(Reason.OUTSIDE, perceptual_difference, test.shape, member=f"nonempty RGB or RGBA planes of the reference shape {reference.shape}"))
 
     def flipped(built: PyOpenColorIO.Processor, *, high_range: bool) -> Outcome[NDArray[numpy.float32]]:
         cpu = built.getDefaultCPUProcessor()
@@ -180,12 +193,18 @@ def perceptual_difference(
         to_rec709 = xyz(config, space.getName()).map(lambda transform: PyOpenColorIO.GroupTransform([transform, matrix(BT709_XYZ_TO_RGB)]))
         return to_rec709.bind(partial(processor, config)).bind(partial(flipped, high_range=high_range))
 
-    return (
+    named = (
         color_space(config, colorspace)
         .map_error(lambda _: Fault.of(Reason.ABSENT, config.getName() or config, member=colorspace))
         .filter_with(lambda space: not space.isData(), lambda space: Fault.of(Reason.INVALID, space.getName(), member="RGB colorspace"))
-        .bind(compared)
     )
+    return _paired(perceptual_difference, reference, test).bind(lambda _: named).bind(compared)
+
+
+def _paired(subject: object, reference: NDArray[numpy.float32], test: NDArray[numpy.float32], /) -> Outcome[None]:
+    if test.shape == reference.shape and reference.ndim == 3 and reference.shape[2] in {3, 4} and reference.size:
+        return Ok(None)
+    return Error(Fault.of(Reason.OUTSIDE, subject, test.shape, member=f"nonempty RGB or RGBA planes of the reference shape {reference.shape}"))
 
 
 def box_ssim(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], *, data_range: float, win_size: int) -> tuple[float, NDArray[numpy.float32]]:

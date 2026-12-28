@@ -10,13 +10,20 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Pipelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Number of a record that follows a field, with the points of its answer. No points pass the field through")]
-internal sealed record FieldFollower(field_control Control, params Seq<field_knot> Knots);
+internal sealed record FieldFollower(field_control Control, params Seq<field_knot> Knots) {
+    [Description("A number of a record by the name of its member, along straight lines between the points")]
+    internal static FieldFollower Of<T>(uint field, string member, field_lane lane = field_lane.x, params Seq<field_knot> knots) where T : unmanaged
+        => new(new field_control {
+            field = field, lane = lane, lanes = 1u, scalar = parameter_scalar.float32, offset = (uint)Marshal.OffsetOf<T>(member), response = new() { blend = field_blend.linear },
+        }, knots);
+}
 
 [Description("Field of a graph: its record with the pictures it reads, its lists, and the numbers of it that follow earlier fields")]
 internal sealed record FieldNode<TSource>(uint Kind, BoundRecord<TSource> Record) where TSource : notnull {
@@ -103,7 +110,7 @@ internal sealed record FieldGraph<TSource>(params Seq<FieldNode<TSource>> Fields
             byte[] bytes = Pinned(node.Record.Bytes.Span);
             node.Record.Handles.Map((handle, index) => (handle.Offset, Number: (nint)(first + index))).Iter(row => MemoryMarshal.Write(bytes.AsSpan(row.Offset), row.Number));
             node.Lists.Iter(list => {
-                MemoryMarshal.Write(bytes.AsSpan(list.Offset), (nint)Address(Pinned(list.Rows.Bytes.Span)));
+                MemoryMarshal.Write(bytes.AsSpan(list.Offset), (nint)Address(Pinned(list.Rows.Record.Bytes.Span)));
                 MemoryMarshal.Write(bytes.AsSpan(list.Offset + sizeof(nint)), (uint)list.Rows.Count);
             });
             return new() { type = node.Kind, record = Address(bytes), controls = Rows(node.Followers.Map(Control)), control_count = (uint)node.Followers.Count };

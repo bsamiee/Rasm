@@ -11,5 +11,5 @@ auto bench::register_benchmarks() -> void {
     benchmark::RegisterBenchmark("widgets/display_list_values_set", widgets::display_list_values_set)->ArgName("parts")->Arg(1'024);
     benchmark::RegisterBenchmark("widgets/resolve_candidates", widgets::resolve_candidates)->ArgName("candidates")->Arg(1'024);
     benchmark::RegisterBenchmark("widgets/pick", widgets::pick)->ArgName("parts")->Arg(1'024);
-    benchmark::RegisterBenchmark("widgets/attract", widgets::attract)->ArgName("landmarks")->Arg(512);
+    benchmark::RegisterBenchmark("widgets/attract", widgets::attract)->ArgName("detents")->Arg(512);
 }

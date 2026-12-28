@@ -1,6 +1,8 @@
-using MaterialStudio.Surfaces;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Prepared;
+using NetTopologySuite.Index.Strtree;
 using NetTopologySuite.Operation.Union;
+using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -10,15 +12,14 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.DocObjects;
 
 namespace MaterialStudio.Delivery;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record WallSurface(Guid Owner, Geometry Region, UnitsNet.Area Area, Seq<WallSurface.Flat> Flats) {
-    private const int Coarse = 512;
+internal sealed record WallSurface(Guid Owner, Seq<WallSurface.Flat> Flats, MaterialPieces Laid) {
     private const double Smallest = 1e-12;
+    private const double Beyond = 0.125;
 
     internal sealed record Flat(Geometry Region, Point3d Origin, Vector3d Across, Vector3d Up) {
         private Point3d At(double across, double up) => Origin + across * Across + up * Up;
@@ -31,47 +32,60 @@ internal sealed record WallSurface(Guid Owner, Geometry Region, UnitsNet.Area Ar
             long Whole(double length) => long.CreateSaturating(double.Round(length / tolerance));
         }
 
-        internal Seq<Polyline> Drawn(LaidUnits laid, bool middles)
-            => laid.Lines(Region, middles).Bind(static lines => toSeq(Enumerable.Range(0, lines.NumGeometries)).Map(lines.GetGeometryN))
-                .Map(line => new Polyline(line.Coordinates.Select(point => At(point.X, point.Y)))).Filter(static line => line.Count > 1).Strict();
+        internal Seq<Polyline> Drawn(STRtree<LineString> lines) {
+            IPreparedGeometry face = PreparedGeometryFactory.Prepare(Region);
+            return toSeq(lines.Query(Region.EnvelopeInternal)).Filter(face.Intersects).Map(line => face.Covers(line) ? line : line.Intersection(Region))
+                .Bind(static kept => toSeq(Range(0, kept.NumGeometries)).Map(kept.GetGeometryN)).Filter(static part => part.Length > 0d)
+                .Map(part => new Polyline(part.Coordinates.Select(point => At(point.X, point.Y)))).Strict();
+        }
+    }
+
+    internal Seq<Polyline> Drawn(Seq<LineString> lines) {
+        STRtree<LineString> found = new();
+        _ = lines.Iter(line => found.Insert(line.EnvelopeInternal, line));
+        return Flats.Bind(flat => flat.Drawn(found)).Strict();
     }
 
     // --- [READING]
 
-    internal static IO<Seq<WallSurface>> Of(RhinoDoc doc, MaterialFinish finish, MaterialTarget target)
-        => MaterialBake.Of(finish with { Texels = Coarse }, Some(doc)).Bind(bake =>
-            (from reached in target.Reached(doc)
-             from worn in use(static () => new Material())
-             from written in IO.lift(() => bake.Written(worn, doc, finish))
-             from textures in Scopes.Acquired(IO.lift(() => Conversions.Rows(worn.GetTextures())))
-             from texture in IO.lift(textures.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Texture))))
-             from walls in reached.Filter(static row => row.Placed.Shows()).Strict().MapM(row => Read(doc, row, worn, texture))
-             select walls.Flatten().Strict()).Bracket().OnMainThread);
+    internal static IO<Seq<WallSurface>> Of(RhinoDoc doc, MaterialFinish finish, Seq<ReachedSurface> reached, UnitsNet.Length detail)
+        => reached.MapM(row => Read(doc, finish, row, detail)).Map(static walls => walls.Flatten().Strict()).Bracket().OnMainThread
+            .Bind(walls => walls.MapM(wall => BondLines.Read(finish, wall.Box).Map(laid => new WallSurface(wall.Owner, wall.Flats, laid))));
 
-    private static IO<Seq<WallSurface>> Read(RhinoDoc doc, ReachedSurface row, Material worn, Texture texture)
+    private static IO<Seq<(Guid Owner, Envelope Box, Seq<Flat> Flats)>> Read(RhinoDoc doc, MaterialFinish finish, ReachedSurface row, UnitsNet.Length detail)
         => from shape in row.Placed.Object.Geometry.DuplicateFaces(row.Faces)
-           from meshes in Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Render).Map(static parts => toSeq(parts))))
-           from walls in meshes.MapM(mesh =>
-               Scopes.Acquired(TexturePlacement.Prepare(mesh, row.Placed.Object, worn, texture), static held => IO.lift(held.Mesh.Dispose))
-                   .Map(held => Laid(doc, row.Placed, held.Mesh, held.Coordinates.Map(point => texture.UvwTransform * point).Strict())))
-           select walls.Somes();
+           from bent in Bent(shape, doc.ModelAbsoluteTolerance)
+           from meshes in Meshes(bent, Some(Quantities.As(detail, doc.ModelUnits)))
+           from walls in meshes.MapM(mesh => {
+               Seq<Point3d> triangles = Triangles(mesh);
+               return finish.Repeats(doc, row.Placed, triangles).Map(shares => Unrolled(row.Placed, triangles, shares, doc.ModelAbsoluteTolerance));
+           })
+           select walls.Somes().Map(wall => (row.Placed.Owner.Id, wall.Box, wall.Flats)).Strict();
 
-    // --- [MEASURES]
+    private static IO<Seq<GeometryBase>> Bent(GeometryBase shape, double tolerance)
+        => shape switch {
+            Brep brep => IO.lift(() => toSeq(brep.Faces).Filter(face => !face.IsPlanar(tolerance)).Map<GeometryBase>(static face => face).Strict()),
+            Extrusion extrusion => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: true))).Bind(brep => Bent(brep, tolerance)),
+            _ => IO.pure(Seq(shape)),
+        };
 
-    private static Option<WallSurface> Laid(RhinoDoc doc, PlacedObject placed, Mesh mesh, Seq<Point3d> shares) {
-        Point3d[] places = [.. mesh.Vertices.ToPoint3dArray().Select(point => placed.Placement * point)];
-        Seq<(int A, int B, int C)> corners = toSeq(mesh.Faces.ToIntArray(asTriangles: true).Chunk(3)).Map(static held => (held[0], held[1], held[2])).Strict();
-        Seq<Flat> flats = corners.Choose(at => Flattened((places[at.A], shares[at.A]), (places[at.B], shares[at.B]), (places[at.C], shares[at.C]))).Strict();
-        double area = corners.Sum(at => Vector3d.CrossProduct(places[at.B] - places[at.A], places[at.C] - places[at.A]).Length / 2d);
-        UnitsNet.Length unit = Quantities.From(1d, doc.ModelUnits);
-        return Conversions.Present(!flats.IsEmpty, flats).Map(held => {
-            Geometry region = Joined(held);
-            return new WallSurface(placed.Owner.Id, region, unit * unit * Quantities.Exact(area),
-                toSeq(held.GroupBy(flat => flat.Lying(region.EnvelopeInternal, doc.ModelAbsoluteTolerance)))
-                    .Map(static same => toSeq(same).Strict()).Map(static same => same[0] with { Region = Joined(same) }).Strict());
-        });
+    private static IO<Seq<Mesh>> Meshes(Seq<GeometryBase> shapes, Option<double> detail)
+        => from meshing in detail.Traverse(tolerance => use(() => new MeshingParameters { Tolerance = tolerance })).As()
+           from meshes in shapes.MapM(shape => MeshRequest.Tessellate(shape, MeshType.Render, meshing))
+           select meshes.Flatten().Strict();
 
-        static Geometry Joined(Seq<Flat> parts) => UnaryUnionOp.Union(parts.Map(static flat => flat.Region));
+    private static Seq<Point3d> Triangles(Mesh mesh) {
+        Point3d[] places = mesh.Vertices.ToPoint3dArray();
+        return toSeq(mesh.Faces.ToIntArray(asTriangles: true)).Map(corner => places[corner]).Strict();
+    }
+
+    private static Option<(Envelope Box, Seq<Flat> Flats)> Unrolled(PlacedObject placed, Seq<Point3d> triangles, Seq<Point3d> shares, double tolerance) {
+        Seq<Flat> flats = toSeq(triangles.Map(corner => placed.Placement * corner).Zip(shares, static (place, share) => (Place: place, Share: share)).Chunk(3))
+            .Choose(static at => Flattened(at[0], at[1], at[2])).Strict();
+        Envelope box = flats.Fold(new Envelope(), static (held, flat) => held.ExpandedBy(flat.Region.EnvelopeInternal));
+        return Conversions.Present(!flats.IsEmpty, (new Envelope(box.MinX - Beyond, box.MaxX + Beyond, box.MinY - Beyond, box.MaxY + Beyond),
+            toSeq(flats.GroupBy(flat => flat.Lying(box, tolerance))).Map(static same => toSeq(same).Strict())
+                .Map(static same => same[0] with { Region = UnaryUnionOp.Union(same.Map(static flat => flat.Region)) }).Strict()));
     }
 
     private static Option<Flat> Flattened((Point3d Place, Point3d Share) a, (Point3d Place, Point3d Share) b, (Point3d Place, Point3d Share) c) {
@@ -86,5 +100,16 @@ internal sealed record WallSurface(Guid Owner, Geometry Region, UnitsNet.Area Ar
         });
 
         static Coordinate Corner(Point3d share) => new(share.X, share.Y);
+    }
+
+    // --- [MEASURES]
+
+    internal static IO<UnitsNet.Area> Area(RhinoDoc doc, Seq<ReachedSurface> reached) {
+        UnitsNet.Length unit = Quantities.From(1d, doc.ModelUnits);
+        return reached.MapM(row => from shape in row.Placed.Object.Geometry.DuplicateFaces(row.Faces)
+                                   from bent in Bent(shape, doc.ModelAbsoluteTolerance)
+                                   from meshes in Meshes(bent, None)
+                                   select toSeq(meshes.Bind(Triangles).Map(corner => row.Placed.Placement * corner).Chunk(3)).Sum(static at => Vector3d.CrossProduct(at[1] - at[0], at[2] - at[0]).Length / 2d))
+            .Map(areas => unit * unit * Quantities.Exact(areas.Sum(identity))).Bracket().OnMainThread;
     }
 }

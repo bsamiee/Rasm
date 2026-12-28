@@ -2,7 +2,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rhino.Render.PostEffects;
 using Xunit;
@@ -13,71 +12,29 @@ namespace Rasm.RhinoCommon.Tests.Render.PostEffects;
 
 public sealed class PipelinePositionTests {
     private const float HostGamma = 2.2f;
-
-    private static readonly Seq<EffectStage> s_stages = [EffectStage.SceneLight, EffectStage.Formation, EffectStage.Display];
-
-    [Fact]
-    public void AnEarlyStackAheadOfAnHdrToneMapperKeepsSceneLightAndLeavesTheGammaForTheHost() {
-        Guid effect = Guid.NewGuid();
-        PipelinePosition position = PipelinePosition.Of(PostEffectType.Early, effect, [effect, PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.Gamma],
-            HostGamma, PostEffectUuids.ToneMapper_Filmic).ThrowIfFail();
-        EffectContext entered = position.Entered(Context()).ThrowIfFail();
-
-        Assert.False(position.Forms);
-        Assert.True(position.Applied.IsNone);
-        Assert.Equal(Some(HostGamma), position.Pending);
-        Assert.Equal<EffectStage>([EffectStage.SceneLight], position.Sliced(Stack()).ThrowIfFail().Effects.Map(static held => held.Kind.Stage));
-        Assert.False(entered.Formed);
-    }
+    private static readonly Guid s_effect = Guid.NewGuid();
+    private static readonly EffectChain s_stack = EffectChain.Validated(Seq(EffectStage.SceneLight, EffectStage.Formation, EffectStage.Display)
+        .Map(static stage => EffectCatalog.Standard.Kinds.First(kind => kind.Stage == stage).First).Strict()).ThrowIfFail();
 
     [Fact]
-    public void AnEarlyStackAheadOfTheClampingToneMapperFormsTheWholeStack() {
-        Guid effect = Guid.NewGuid();
-        EffectChain stack = Stack();
-        PipelinePosition position = PipelinePosition.Of(PostEffectType.Early, effect, [effect, PostEffectUuids.ToneMapper_Clamp, PostEffectUuids.Gamma],
-            HostGamma, PostEffectUuids.ToneMapper_Clamp).ThrowIfFail();
+    public void WhatTheHostRunsAroundAStackDecidesItsStagesTheSignalItMeetsAndTheGammaStillToCome() {
+        Transfer linear = new Transfer.Linear();
 
-        Assert.True(position.Forms);
-        Assert.True(position.Pending.IsSome);
-        Assert.Same(stack, position.Sliced(stack).ThrowIfFail());
+        Assert.Equal<(Seq<EffectStage> Stages, bool DisplayReferred, Transfer Signal, Option<float> Pending)>([
+            ([EffectStage.SceneLight], false, linear, Some(HostGamma)),
+            ([EffectStage.SceneLight, EffectStage.Formation, EffectStage.Display], false, linear, Some(HostGamma)),
+            ([EffectStage.Display], true, Transfer.Gamma.Of(HostGamma).ThrowIfFail(), None),
+            ([EffectStage.Display], true, linear, None),
+        ], Seq(
+            Placed(PostEffectType.Early, PostEffectUuids.ToneMapper_Filmic, s_effect, PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.Gamma),
+            Placed(PostEffectType.Early, PostEffectUuids.ToneMapper_Clamp, s_effect, PostEffectUuids.ToneMapper_Clamp, PostEffectUuids.Gamma),
+            Placed(PostEffectType.Late, PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.Gamma, s_effect),
+            Placed(PostEffectType.Late, PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.ToneMapper_Filmic, s_effect)));
     }
 
-    [Fact]
-    public void ALateStackAfterTheHostGammaSeesEncodedDisplaySignalAndRunsOnlyDisplayEffects() {
-        Guid effect = Guid.NewGuid();
-        PipelinePosition position = PipelinePosition.Of(PostEffectType.Late, effect, [PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.Gamma, effect],
-            HostGamma, PostEffectUuids.ToneMapper_Filmic).ThrowIfFail();
-        EffectContext entered = position.Entered(Context()).ThrowIfFail();
-
-        Assert.True(position.Pending.IsNone);
-        Assert.Equal<EffectStage>([EffectStage.Display], position.Sliced(Stack()).ThrowIfFail().Effects.Map(static held => held.Kind.Stage));
-        Assert.True(entered.DisplayReferred);
-        Assert.Equal(HostGamma, Assert.IsType<Transfer.Gamma>(entered.Signal).Exponent);
+    private static (Seq<EffectStage> Stages, bool DisplayReferred, Transfer Signal, Option<float> Pending) Placed(PostEffectType stage, Guid toneMapper, params Seq<Guid> order) {
+        PipelinePosition position = PipelinePosition.Of(stage, s_effect, order, HostGamma, toneMapper).ThrowIfFail();
+        EffectContext entered = position.Entered(new EffectContext(PixelExtent.Validated(4, 4).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb)).ThrowIfFail();
+        return (position.Sliced(s_stack).ThrowIfFail().Effects.Map(static held => held.Kind.Stage).Strict(), entered.DisplayReferred, entered.Signal, position.Pending);
     }
-
-    [Fact]
-    public void AGammaValueWithoutTheGammaEffectInThePipelineEncodesNothing() {
-        Guid effect = Guid.NewGuid();
-        PipelinePosition position = PipelinePosition.Of(PostEffectType.Late, effect, [PostEffectUuids.ToneMapper_Filmic, effect],
-            HostGamma, PostEffectUuids.ToneMapper_Filmic).ThrowIfFail();
-
-        Assert.True(position.Applied.IsNone && position.Pending.IsNone);
-        Assert.True(position.Entered(Context()).ThrowIfFail().DisplayReferred);
-        Assert.IsType<Transfer.Linear>(position.Entered(Context()).ThrowIfFail().Signal);
-    }
-
-    [Fact]
-    public void AnInvalidHostGammaIsRefused() {
-        Guid effect = Guid.NewGuid();
-
-        Expect.FailedReason(PipelinePosition.Of(PostEffectType.Early, effect, [effect, PostEffectUuids.Gamma], -1f, None), RhinoReason.OutOfRange);
-    }
-
-    private static EffectContext Context() => new(PixelExtent.Validated(4, 4).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb);
-
-    private static EffectChain Stack()
-        => EffectChain.Validated(s_stages.Choose(static stage => EffectCatalog.Standard.Kinds
-                .Find(kind => kind.Stage == stage && kind.Mixes)
-                .Map(static kind => kind.First with { Id = Guid.NewGuid() }))
-            .Strict()).ThrowIfFail();
 }

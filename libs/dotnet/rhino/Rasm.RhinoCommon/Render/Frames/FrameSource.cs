@@ -1,20 +1,17 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text;
 using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
@@ -23,8 +20,6 @@ using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Storage.Files;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -97,26 +92,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
             None: () => IO.pure(this));
 }
 
-public sealed record FrameMetadata(FileMetadata File, Option<CameraView> Camera, Option<Rectangle> Region, Option<Seq<RenderGuide>> Guides) {
-    public Option<Seq<RenderChannel>> Channels => Guides.Map(FrameSource.ChannelsFor);
-    public Fin<Option<DocumentStamp>> Stamp => Field<DocumentStamp>(File, nameof(DocumentStamp));
-    public Fin<Option<CameraView>> PreviousCamera => Field<CameraView>(File, nameof(StackRun.PreviousCamera));
-    public Fin<Option<NodaTime.Duration>> Time => Field<NodaTime.Duration>(File, nameof(StackRun.Time));
-    public Fin<Option<Seq<RenderOwnerId>>> Owners => Field<Seq<RenderOwnerId>>(File, nameof(RenderOwnerId));
-
-    public static IO<FrameMetadata> Read(FilePath layers, Option<CameraView> camera = default)
-        => Imaging.Files.ImageFile.Metadata(layers.To()).Bind(file => IO.lift(Of(file, camera)));
-
-    public static Fin<FrameMetadata> Of(FileMetadata file, Option<CameraView> camera = default)
-        => from view in camera.IsSome ? camera : Field<CameraView>(file, nameof(CameraView))
-           from region in Field<Rectangle>(file, nameof(RenderSession.DataWindow))
-           from guides in Field<Seq<RenderGuide>>(file, nameof(RenderGuide))
-           select new FrameMetadata(file, view, region, guides);
-
-    private static Fin<Option<T>> Field<T>(FileMetadata file, string key)
-        => file.Fields.Find(key).Traverse(static text => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)))).As();
-}
-
+[Description("A picture held in memory with the channels its effects read, and what the numbers in them stand for")]
 public sealed class FrameSource : IRenderedFrame {
     private FrameSource(PixelFrame light, Seq<(RenderGuide Role, PixelFrame Frame)> guides, Rectangle window, Seq<RenderOwnerId> owners) {
         (Light, Guides, Window, Owners, Planes) = (light, guides, window, owners, toHashMap(guides.Map(static guide => (guide.Role.Plane, guide.Frame))));
@@ -162,7 +138,7 @@ public sealed class FrameSource : IRenderedFrame {
         => IO.lift(() => frame.Source).Bind(held => {
             Seq<RenderGuide> roles = requested.IfNone(static () => toSeq(RenderGuide.Items)).Distinct().Strict();
             return held is FrameSource captured ? IO.lift(captured.Selected(roles, window)) :
-                from pixels in Read(held, FramePlanes.Light(held.Working.IfNone(working)), roles)
+                from pixels in Read(held, FrameImaging.Light(held.Working.IfNone(working)), roles)
                 from owners in RenderOwnerId.Of(held.Owners, document, pixels.Guides.Map(static guide => guide.Role.Channel.Channel))
                 from opened in IO.lift(Of(pixels.Light, pixels.Guides, window, owners))
                 select opened;
@@ -170,13 +146,7 @@ public sealed class FrameSource : IRenderedFrame {
 
     private static IO<(PixelFrame Light, Seq<(RenderGuide Role, PixelFrame Frame)> Guides)> Read(IRenderedFrame frame, PixelContent content, Seq<RenderGuide> roles,
         Option<Rectangle> region = default)
-        => frame is RenderFrame live ? live.Read(reader =>
-               from area in RenderRegion.Within(reader.Size, region)
-               from light in reader.Plane(RenderChannel.Rgba, content, area)
-               from guides in roles.Filter(role => reader.Holds(role.Channel)).Traverse(role =>
-                   reader.Plane(role.Channel, new PixelContent.Values(), area).Map(guide => (role, guide.Rebased()))).As()
-               select (light.Rebased(), guides)) :
-           from channels in frame.Channels
+        => from channels in frame.Channels
            from light in frame.Plane(RenderChannel.Rgba, content, region)
            from guides in roles.Filter(role => channels.Holds(role.Channel)).MapM(role =>
                frame.Plane(role.Channel, new PixelContent.Values(), region).Map(guide => (role, guide.Rebased())))

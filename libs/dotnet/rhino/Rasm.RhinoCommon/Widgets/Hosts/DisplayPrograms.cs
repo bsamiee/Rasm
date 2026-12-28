@@ -30,7 +30,7 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
     ];
 
     private readonly Pool<rhino_component> _components = rows.Pool<rhino_component>(rhino_display_pool.components);
-    private readonly Pool<rhino_landmark> _landmarks = rows.Pool<rhino_landmark>(rhino_display_pool.landmarks);
+    private readonly Pool<rhino_detent> _detents = rows.Pool<rhino_detent>(rhino_display_pool.detents);
     private readonly Pool<double> _values = rows.Pool<double>(rhino_display_pool.values);
     private readonly Pool<rhino_operation> _operations = rows.Pool<rhino_operation>(rhino_display_pool.operations);
     private readonly Pool<rhino_scalar> _scalars = rows.Pool<rhino_scalar>(rhino_display_pool.scalars);
@@ -83,7 +83,7 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
                 origin = row.Scale.Origin,
                 whole = row.Scale.Whole.IfNone(0d),
                 rest = Constant(row.Resting),
-                landmarks = _landmarks.Add(row.Scale.Landmarks, mark => new rhino_landmark { at = mark.At, name = styles.Text(mark.Title) }),
+                detents = _detents.Add(row.Scale.Detents, mark => new rhino_detent { at = mark.At, name = styles.Text(mark.Title) }),
                 low_refusal = styles.Text(row.Scale.Low),
                 high_refusal = styles.Text(row.Scale.High),
                 format = styles.Format(row.Format),

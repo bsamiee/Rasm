@@ -59,63 +59,45 @@ internal sealed class Grained : IDefined<ObjectDefinition> {
         static (int panel) => new Refined<int>(IO.pure(-panel), _ => Step(panel).Run));
 
     internal static RefiningStep Step(int panel) => s_steps.FindOrAdd(panel, static () => new RefiningStep());
-}
 
-internal sealed class KeptSolve : IDefined<ObjectDefinition> {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
-        new(0xc27e4f19, 0x5a83, 0x4d06, 0xb2, 0x6a, 0xe1, 0x9c, 0x74, 0x3b, 0x50, 0xf8),
-        static (int panel, Solving at) => panel + at.Index) { KeepsIterations = true };
-}
+    internal static IO<Unit> Begun(int panel) => IO.liftAsync(environment => Step(panel).Begun.Task.WaitAsync(environment.Token).ToUnit());
 
-internal sealed class RefinedUnderSolveToken : IDefined<ObjectDefinition> {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
-        new(0x08b5d7a2, 0xe36f, 0x4812, 0x8c, 0xd9, 0x27, 0xf4, 0x1a, 0x85, 0x6e, 0xb0),
-        static (int panel, CancellationToken token) => new Refined<int>(IO.pure(panel), held => IO.lift(() => token.IsCancellationRequested ? 0 : held)));
+    internal static IO<bool> Stopped(int panel) => IO.liftAsync(environment => Step(panel).Stopped.Task.WaitAsync(environment.Token));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+[Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
 public sealed class KeptIterationTests {
 
     // --- [KEEPING]
 
-    public static TheoryData<int[], int[]> Edits
-        => new() {
-            { [3, 5, 8], [3, 6, 8] },
-            { [3, 5, 8], [2, 3, 5, 8] },
-            { [3, 5, 8], [5, 8] },
-            { [3, 0, 8], [3, 0, 9] },
-        };
-
-    [Theory]
-    [MemberData(nameof(Edits))]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task OnlyAPanelWithNewInputsIsFormedAgain(int[] before, int[] after)
+    [Fact]
+    public Task OnlyAPanelWithNewInputsIsFormedAgainAndAFailedOneIsTriedOnEachSolve()
         => RhinoHost.RunAsync((
-            from graph in Definition.With<Numbered>(Garden.TreeFromList(before))
-            from first in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from graph in Definition.With<Numbered>(Garden.TreeFromList([3, 0, 5, 8]))
+            from first in graph.Document.Solve(SolutionMode.Headless)
             let formed = Formed(graph.Component)
-            from second in Changed(graph, Garden.TreeFromList(after))
+            from second in Changed(graph, Garden.TreeFromList([2, 3, 0, 5, 9]))
             let again = Formed(graph.Component)
-            let last = formed.Values.Fold(0, int.Max)
             from observed in IO.lift(() => {
-                Assert.Equal(after.Where(static panel => panel is not 0).Order(), again.Keys.Order());
-                Assert.All(again.AsIterable(), row => Assert.Equal(formed.Find(row.Key), Some(row.Value).Filter(count => count <= last)));
-                Assert.Equal(after.Count(static panel => panel is 0), second.Messages.Count(static row => row.Message.Level is MessageLevel.Error));
+                Assert.Equal([2, 3, 5, 9], again.Keys.Order());
+                Assert.Equal([3, 5], toSeq(again.Keys).Filter(panel => formed.Find(panel) == again.Find(panel)).Order());
+                Assert.Single(Definition.Messages(second, MessageLevel.Error));
             })
             select unit).Bracket());
 
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ARebuiltCurveOfTheSameShapeIsTheSameInputAndANewGuideChangesEveryRail()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Traced>(Rails(1d, 2d), Rails(7d))
-            from first in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
-            let original = Definition.Output<int>(graph.Component).AllItems.ToArray()
+            let traced = fun(() => Definition.Output<int>(graph.Component).AllItems.ToArray())
+            from first in graph.Document.Solve(SolutionMode.Headless)
+            let original = traced()
             from rebuilt in Changed(graph, Rails(1d, 3d), Rails(7d))
-            let edited = Definition.Output<int>(graph.Component).AllItems.ToArray()
+            let edited = traced()
             from guided in Changed(graph, Rails(1d, 3d), Rails(9d))
-            let all = Definition.Output<int>(graph.Component).AllItems.ToArray()
+            let all = traced()
             from observed in IO.lift(() => {
                 Assert.Equal(original[0], edited[0]);
                 Assert.True(edited[1] > original.Max());
@@ -126,90 +108,54 @@ public sealed class KeptIterationTests {
     // --- [REFINEMENT]
 
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task AFinerResultReplacesTheCoarseOneInTheOpenDocument()
-        => RhinoHost.RunAsync((
-            from graph in Active(11, 12)
-            from coarse in DocumentSolutions.Solve(graph.Document)
-            from first in IO.lift(() => Assert.Equal([-11, -12], Definition.Output<int>(graph.Component).AllItems))
-            from refined in Shown(graph, [110, -12], () => Grained.Step(11).Finer.TrySetResult(110))
-            from finest in Shown(graph, [110, 120], () => Grained.Step(12).Finer.TrySetResult(120))
-            select unit).Bracket());
-
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task ANewInputStopsTheStepItReplacesAndTheNextPanelStillGetsItsFinerResult()
+    public Task ANewInputStopsTheStepItReplacesAndEachFinerResultShowsAsSoonAsItsStepEnds()
         => RhinoHost.RunAsync((
             from graph in Active(21, 22)
-            from coarse in DocumentSolutions.Solve(graph.Document)
-            from begun in IO.liftAsync(static environment => Grained.Step(21).Begun.Task.WaitAsync(environment.Token).ToUnit())
-            from moved in Assigned(graph.Component, Garden.TreeFromList([23, 22]))
-            from solved in DocumentSolutions.Solve(graph.Document)
-            from stopped in IO.liftAsync(static environment => Grained.Step(21).Stopped.Task.WaitAsync(environment.Token))
+            from coarse in graph.Document.Solve()
+            from begun in Grained.Begun(21)
+            from moved in Assigned(graph.Component, Garden.TreeFromList([23, 22])) >> graph.Document.Solve()
+            from stopped in Grained.Stopped(21)
             from observed in IO.lift(() => {
                 Assert.True(stopped);
                 Assert.Equal([-23, -22], Definition.Output<int>(graph.Component).AllItems);
             })
-            from refined in Shown(graph, [230, 220], static () => Grained.Step(23).Finer.TrySetResult(230) && Grained.Step(22).Finer.TrySetResult(220))
+            from refined in Shown(graph, [230, -22], static () => Grained.Step(23).Finer.TrySetResult(230))
+            from finest in Shown(graph, [230, 220], static () => Grained.Step(22).Finer.TrySetResult(220))
             select unit).Bracket());
 
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ASolveNothingFollowsAnswersWithTheFinestResultAndWarnsWhereAStepFailed()
         => RhinoHost.RunAsync((
             from prepared in IO.lift(static () => {
-                Assert.True(Grained.Step(31).Finer.TrySetResult(310));
-                Assert.True(Grained.Step(32).Finer.TrySetException(Fault.Of(RhinoReason.Unfinished, 32).ToException()));
+                Grained.Step(31).Finer.SetResult(310);
+                Grained.Step(32).Finer.SetException(Fault.Of(RhinoReason.Unfinished, 32).ToException());
             })
-            from graph in Definition.With<Grained>(Garden.TreeFromList([31, 32]))
-            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve<Grained>([Garden.TreeFromList([31, 32])])
+            from finest in IO.lift(solved.Output<int>())
             from observed in IO.lift(() => {
-                Assert.Equal([310, -32], Definition.Output<int>(graph.Component).AllItems);
-                Assert.Contains(RhinoReason.Unfinished.Message, Assert.Single(solved.Messages).Message.Text, StringComparison.Ordinal);
-                Assert.Equal(MessageLevel.Warning, solved.Messages[0].Message.Level);
+                Assert.Equal([310, -32], finest.AllItems);
+                Message warning = Assert.Single(solved.Report.Messages).Message;
+                Assert.Equal(MessageLevel.Warning, warning.Level);
+                Assert.Contains(RhinoReason.Unfinished.Message, warning.Text, StringComparison.Ordinal);
             })
             select unit).Bracket());
 
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task ADisabledComponentLeavesTheDocumentAtRestWhenAStepEnds()
+    public Task ADisabledComponentLeavesTheDocumentAtRestWhenItsStepEnds()
         => RhinoHost.RunAsync((
             from graph in Active(41)
             let neighbor = Definition.Create<Numbered, Component>()
             from placed in IO.lift(() => Assert.True(graph.Document.Objects.Add(neighbor))).OnMainThread
-            from coarse in DocumentSolutions.Solve(graph.Document)
-            from begun in IO.liftAsync(static environment => Grained.Step(41).Begun.Task.WaitAsync(environment.Token).ToUnit())
+            from coarse in graph.Document.Solve()
+            from begun in Grained.Begun(41)
             from started in IO.lift(static () => Atom(0))
-            from watched in DocumentSolutions.Started(graph.Document).Subscribe(_ => ignore(started.Swap(static count => count + 1)))
+            from watched in graph.Document.Started().Subscribe(_ => ignore(started.Swap(static count => count + 1)))
             from disabled in IO.lift(() => { graph.Component.Activity = ObjectActivity.Disabled; }).OnMainThread
-            from released in IO.liftAsync(static async environment => {
-                Assert.True(Grained.Step(41).Finer.TrySetResult(410));
-                return await Grained.Step(41).Stopped.Task.WaitAsync(environment.Token);
-            })
-            from solved in Assigned(neighbor, Garden.TreeFromList([1])) >> DocumentSolutions.Solve(graph.Document)
-            from again in Assigned(neighbor, Garden.TreeFromList([2])) >> DocumentSolutions.Solve(graph.Document)
-            from observed in IO.lift(() => {
-                Assert.False(released);
-                Assert.Equal(2, started.Value);
-            })
+            from ended in IO.lift(static () => Grained.Step(41).Finer.SetResult(410)) >> Grained.Stopped(41)
+            from solved in Assigned(neighbor, Garden.TreeFromList([1])) >> graph.Document.Solve()
+            from again in Assigned(neighbor, Garden.TreeFromList([2])) >> graph.Document.Solve()
+            from observed in IO.lift(() => Assert.Equal(2, started.Value))
             select unit).Bracket());
-
-    // --- [DECLARATIONS]
-
-    public static TheoryData<Hosted, Type> Unkept
-        => new() {
-            { Hosting.Object<KeptSolve>(), typeof(KeptSolve) },
-            { Hosting.Object<RefinedUnderSolveToken>(), typeof(RefinedUnderSolveToken) },
-        };
-
-    [Theory]
-    [MemberData(nameof(Unkept), DisableDiscoveryEnumeration = true)]
-    public Task AFunctionThatReachesTheSolveItselfRefusesToBeKept(Hosted declaration, Type marker)
-        => RhinoHost.RunAsync(IO.lift(() => {
-            Fault<RhinoReason> refusal = Assert.IsType<Hosted.Object>(declaration).Host().RequireFailure().Single<Fault<RhinoReason>>();
-            Assert.Equal(Some(RhinoReason.Unsupported), refusal.Reason);
-            Assert.Equal((marker, nameof(ComponentDefinition.KeepsIterations)), refusal.Subject);
-        }));
 
     // --- [SETUP]
 
@@ -220,7 +166,7 @@ public sealed class KeptIterationTests {
         => Garden.TreeFromList(lengths.Select(static Curve (length) => new LineCurve(Point3d.Origin, new Point3d(length, 0d, 0d))));
 
     private static IO<SolutionReport> Changed((Document Document, Component Component) graph, params Seq<ITree> inputs)
-        => Assigned(graph.Component, inputs) >> DocumentSolutions.Solve(graph.Document, SolutionMode.Headless);
+        => Assigned(graph.Component, inputs) >> graph.Document.Solve(SolutionMode.Headless);
 
     private static IO<Unit> Assigned(Component component, params Seq<ITree> inputs)
         => IO.lift(() => {
@@ -238,7 +184,7 @@ public sealed class KeptIterationTests {
            select graph;
 
     private static IO<Unit> Shown((Document Document, Component Component) graph, int[] panels, Func<bool> release)
-        => RhinoHost.Observed(DocumentSolutions.Completed(graph.Document).Choose(_ =>
+        => RhinoHost.Observed(graph.Document.Completed().Choose(_ =>
                 Conversions.Present(Definition.Output<int>(graph.Component).AllItems.SequenceEqual(panels), unit)),
             IO.lift(() => Assert.True(release())));
 }

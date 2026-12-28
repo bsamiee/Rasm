@@ -42,6 +42,7 @@ pub fn edit<T>(document: &Document, edit: impl FnOnce(&mut Metadata) -> Result<T
         let packet = metadata.xmp.clone();
         let (language, display_title) = (metadata.language.clone(), metadata.display_title);
         let result = edit(&mut metadata)?;
+
         (metadata.information.as_ref() != nested(prior, &prior.trailer, &[INFO])?)
             .then(|| {
                 let information = metadata.information.map(|dictionary| updates.try_add_object(dictionary).map(Object::Reference)).transpose()?.unwrap_or(Object::Null);
@@ -49,6 +50,7 @@ pub fn edit<T>(document: &Document, edit: impl FnOnce(&mut Metadata) -> Result<T
                 Ok::<_, lopdf::Error>(())
             })
             .transpose()?;
+
         let mut catalog = Cow::Borrowed(prior.catalog()?);
         let installed = Xmp::apply(packet.as_ref(), metadata.xmp.as_ref(), |bytes| packets::stage(prior, updates, catalog.to_mut(), bytes))?;
         let language_changed = metadata.language != language;
@@ -62,6 +64,7 @@ pub fn edit<T>(document: &Document, edit: impl FnOnce(&mut Metadata) -> Result<T
                 Ok::<_, lopdf::Error>(())
             })
             .transpose()?;
+
         match catalog {
             Cow::Borrowed(_) => Ok(result),
             Cow::Owned(updated) => {

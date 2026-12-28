@@ -2,13 +2,11 @@ internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
-internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import ConcurrencyExtras
 internal import CoreGraphics
 internal import Encoding
-internal import Foundation
 internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections

@@ -2,13 +2,12 @@
 
 from collections.abc import Buffer
 from contextlib import AbstractContextManager, ExitStack
-from functools import partial
 from math import prod
 import os
 from pathlib import Path
 
 import bpy
-from expression import Error, Ok
+from expression import Error, identity, Ok
 import imbuf
 import numpy
 from numpy.typing import NDArray
@@ -100,16 +99,12 @@ def decode_pixels(source: Path | Buffer, /, *, region: tuple[tuple[int, int], tu
     Returns:
         Float pixels in the file's encoding, or a fault for a relative path or a file Blender does not read.
     """
-    match source:
-        case Path() if not source.is_absolute():
-            return Error(Fault.of(Reason.INVALID, source, member="absolute image path"))
-        case Path():
-            decode = partial(imbuf.load, os.fspath(source))
-        case _:
-            decode = partial(imbuf.load_from_buffer, source)
-    try:
+    if isinstance(source, Path) and not source.is_absolute():
+        return Error(Fault.of(Reason.INVALID, source, member="absolute image path"))
+
+    def decoded() -> Outcome[NDArray[numpy.float32]]:
         with ExitStack() as lifetime:
-            held = decode()
+            held = imbuf.load(os.fspath(source)) if isinstance(source, Path) else imbuf.load_from_buffer(source)
             lifetime.callback(held.free)
             held.convert_buffer_type("FLOAT")
             match held.with_buffer(region=region):
@@ -117,8 +112,8 @@ def decode_pixels(source: Path | Buffer, /, *, region: tuple[tuple[int, int], tu
                     return Ok(numpy.array(lifetime.enter_context(access), dtype=numpy.float32, copy=True)[::-1])
                 case refused:
                     return Error(Fault.of(BlenderReason.REFUSED, source, refused))
-    except (BufferError, OSError, RuntimeError, TypeError, ValueError) as error:
-        return Error(Fault.of(BlenderReason.REFUSED, source, error))
+
+    return bpy_call(source, decoded).bind(identity)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

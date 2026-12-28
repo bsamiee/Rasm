@@ -101,7 +101,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
                 Some: frame => LookLibrary.ForFrame(look, workspace.Stack, frame),
                 None: () => workspace.Looks.Resolve(Some(look.Id), workspace.Stack));
             return new TestBand(PanelInterface.KeyOf(look.Id), label, current && !workspace.ShowingModel, grade.Map(static stack => Some(stack)),
-                state => grade.Map(_ => when(!current, LookLibrary.Apply(state.Document, look, Wording.AppliedLook(label, culture))).As()
+                state => grade.Map(_ => when(!current, LookLibrary.Apply(state.Document, look)).As()
                     >> Workspace.Write(state.Document, static view => view with { ModelReference = None, Preview = None })));
         });
     }

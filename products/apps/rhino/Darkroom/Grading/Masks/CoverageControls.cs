@@ -55,7 +55,7 @@ internal static class CoverageControls {
         Point3d first = sheet.PointAt(place.From);
         Point3d last = sheet.PointAt(place.To);
         Seq<Fraction> divisions = Fraction.Partition(9);
-        Rail rail = new(new Primitive.Path(first, last), 0d, 1d);
+        Track track = new(new Primitive.Path(first, last), 0d, 1d);
         Bound<UnitPoint> Handle(bool from) => line.Focused(held => Some(from ? held.From : held.To), (held, point) => (from, point) switch {
             (true, _) when point != held.To => held with { From = point },
             (false, _) when point != held.From => held with { To = point },
@@ -64,7 +64,7 @@ internal static class CoverageControls {
         Vector3d run = last - first;
         Widget axis = run.IsTiny() ? Widget.Empty : RampGuide(sheet, place, Vector3d.CrossProduct(run, sheet.Plane.Normal))
             + new WidgetPart(new Primitive.Path(first, last)) { Role = WidgetRole.Line }
-            + new WidgetPart(new Primitive.Ruler(rail, [new Graduation(1d / (divisions.Count - 1), Scale.Percent.Notation) {
+            + new WidgetPart(new Primitive.Ruler(track, [new Graduation(1d / (divisions.Count - 1), Scale.Percent.Notation) {
                 Marks = divisions.Map(static at => (Scalar)(float)at),
             }]) { Labeled = false, Side = RulerSide.Both, Major = 4d, Ends = true }) { Role = WidgetRole.Tick };
         return axis + RampGrip(sheet, Handle(from: true), firstStrong) + RampGrip(sheet, Handle(from: false), !firstStrong);
@@ -86,7 +86,7 @@ internal static class CoverageControls {
     internal static Widget LightBar(Rectangle3d sheet, params Seq<Bound<double>> values) {
         LineCurve rail = new(sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d));
         Seq<Graduation> graduations = [new Graduation(1d, Stops)];
-        return new WidgetPart(new Primitive.Ruler(new Rail(rail, LightStops.Low.At, LightStops.High.At), graduations) { Ends = false }) { Role = WidgetRole.Tick }
+        return new WidgetPart(new Primitive.Ruler(new Track(rail, LightStops.Low.At, LightStops.High.At), graduations) { Ends = false }) { Role = WidgetRole.Tick }
             + Monoid.combine(values.Map(value => (Widget)Handles.Along(value, rail)));
     }
 

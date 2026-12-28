@@ -105,7 +105,7 @@ public sealed record HostPanel(Guid Id) {
                 None: () => WhileActive(doc, IO.lift(() => Panels.OpenPanel(Id, makeSelectedPanel))))
             select unit).OnMainThread;
 
-    internal IO<Unit> Restore(Option<RhinoDoc> doc)
+    private IO<Unit> Restore(Option<RhinoDoc> doc)
         => IO.lift(() => Placement switch {
             DockPlacement.Beside when doc.Exists(static open => RhinoDoc.ActiveDoc?.RuntimeSerialNumber != open.RuntimeSerialNumber) || !Bars().IsEmpty => new DockPlacement.Last(),
             DockPlacement.Beside { Panel: var sibling } when HostUtils.RunningOnOSX => new HostPanel(sibling).Bars() switch {

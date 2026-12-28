@@ -4,16 +4,11 @@ using System.Drawing;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
-using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
 using Rhino;
@@ -148,53 +143,6 @@ public sealed record Placed<T>(Point3d Origin, Vector3d X, Vector3d Y, Vector3d 
     internal Placed<T> Moved(Transform motion) => this with { Origin = motion * Origin, X = motion * X, Y = motion * Y, Z = motion * Z };
 }
 
-file sealed record Coordinate(UnitsNet.Angle Latitude, UnitsNet.Angle Longitude);
-
-file sealed record CustomUnit(string Name, double MetersPerUnit);
-
-file sealed class ColorJson : JsonConverter<Color> {
-    private static readonly ColorConverter s_names = new();
-
-    public override Color Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        string? text = reader.TokenType is JsonTokenType.String ? reader.GetString() : null;
-        return Try.lift(() => s_names.ConvertFromInvariantString(text ?? throw new JsonException($"Expected {nameof(Color)} string"))
-                is Color { IsEmpty: false } named ? Color.FromArgb(named.ToArgb()) : Color.Empty).Run()
-            .IfFail(error => throw new JsonException($"Invalid {nameof(Color)} value '{text}'", error.ToException()));
-    }
-
-    public override void Write(Utf8JsonWriter writer, Color value, JsonSerializerOptions options)
-        => writer.WriteStringValue(value.IsEmpty ? "" : string.Create(CultureInfo.InvariantCulture, $"#{value.ToArgb():X8}"));
-}
-
-file sealed class GeoCoordinateJson : JsonConverter<GeoCoordinate> {
-    public override GeoCoordinate Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<Coordinate>(ref reader, options) is { } held
-            ? GeoCoordinate.Validated(held.Latitude, held.Longitude).IfFail(static error => throw new JsonException(error.Message))
-            : throw new JsonException($"{nameof(GeoCoordinate)} holds no latitude and longitude");
-
-    public override void Write(Utf8JsonWriter writer, GeoCoordinate value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, new Coordinate(value.Latitude, value.Longitude), options);
-}
-
-file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
-    public override LengthUnit Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => reader.TokenType is JsonTokenType.StartObject
-            ? JsonSerializer.Deserialize<CustomUnit>(ref reader, options) is { } custom
-                ? Try.lift(() => LengthUnit.FromCustomUnitSystem(custom.Name, custom.MetersPerUnit)).Run()
-                    .IfFail(static error => throw new JsonException("Invalid custom length unit", error.ToException()))
-                : throw new JsonException($"{nameof(LengthUnit)} holds no name and scale")
-            : JsonSerializer.Deserialize<UnitSystem>(ref reader, options) switch {
-                UnitSystem.None => default,
-                UnitSystem.Unset => LengthUnit.Unset,
-                var system => LengthUnit.IsKnownLengthUnit(system, out LengthUnit unit) ? unit : throw new JsonException($"{system} has no length unit"),
-            };
-
-    public override void Write(Utf8JsonWriter writer, LengthUnit value, JsonSerializerOptions options) {
-        UnitSystem system = value.ToUnitSystem(out double metersPerUnit);
-        JsonSerializer.Serialize<object>(writer, system is UnitSystem.CustomUnits ? new CustomUnit(value.Name, metersPerUnit) : system, options);
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DictionaryCodec {
@@ -211,7 +159,7 @@ public static class DictionaryCodec {
             stored => stored.Required<byte[]>(Entry(codec.Kind)).Bind(bytes => codec.Decode(new EncodedBytes(codec.Kind, bytes))));
 
     public static DictionaryCodec<T> Json<T>(string name, int version, params Seq<Func<JsonNode, Fin<JsonNode>>> upgrades)
-        => Of<T>(name, version, Info<T>()) with { Upgrades = upgrades.Map(step => fun((ArchivableDictionary stored) => Upgraded(name, stored, step))).Strict() };
+        => Of<T>(name, version, RhinoJson.Info<T>()) with { Upgrades = upgrades.Map(step => fun((ArchivableDictionary stored) => Upgraded(name, stored, step))).Strict() };
 
     public static DictionaryCodec<Seq<Placed<T>>> Placed<T>(string name, int version, params Seq<Func<JsonNode, Fin<JsonNode>>> upgrades)
         => Json<Seq<Placed<T>>>(name, version, upgrades) with {
@@ -220,26 +168,13 @@ public static class DictionaryCodec {
 
     private static Fin<ArchivableDictionary> Upgraded(string name, ArchivableDictionary stored, Func<JsonNode, Fin<JsonNode>> step)
         => from bytes in stored.Required<byte[]>(Entry(CodecKind.Json))
-           from node in Decoded(name, () => JsonNode.Parse(bytes))
+           from node in RhinoJson.Decoded(name, () => JsonNode.Parse(bytes))
            from next in step(node)
            let target = new ArchivableDictionary()
-           from written in target.Put(Entry(CodecKind.Json), JsonSerializer.SerializeToUtf8Bytes(next, Options))
+           from written in target.Put(Entry(CodecKind.Json), JsonSerializer.SerializeToUtf8Bytes(next, RhinoJson.Options))
            select target;
 
     private static string Entry(CodecKind kind) => kind.Map(json: nameof(CodecKind.Json), msgPack: nameof(CodecKind.MsgPack), cbor: nameof(CodecKind.Cbor));
-
-    // --- [JSON]
-
-    public static JsonSerializerOptions Options { get; } = new JsonSerializerOptions(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())) {
-        Converters = { new ColorJson(), new UnicolourJson(), new LengthUnitJson(), new GeoCoordinateJson() },
-    }.WithCases();
-
-    public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
-
-    public static Fin<T> Decoded<T>(string name, Func<T?> read)
-        => Try.lift(read).Run()
-            .MapFail(error => error.HasException<JsonException>() || error.HasException<NotSupportedException>() ? Fault.Of(RhinoReason.Unreadable, name, inner: error) : error)
-            .Bind(value => value is { } held ? Fin.Succ(held) : Fault.Of(RhinoReason.Missing, name));
 }
 
 public static class ArchivableDictionaries {

@@ -188,7 +188,7 @@ public sealed class MountTests(RasterFixture raster) {
 
     private Mount Completing(Atom<Seq<Edit<string>>> edits) {
         View Listed(Seq<string> names) => new View.Flex(PhysicalAxis.Vertical, names.Map<View>(name =>
-            Button(new Key.Named(name), edits.SwapIO(held => held.Add(Edit.To(EditPhase.Commit, name))).Map(static _ => unit)))) {
+            Button(new Key.Named(name), edits.SwapIO(held => held.Add(new Edit<string>(EditPhase.Commit, name))).Map(static _ => unit)))) {
             Accessibility = new() { Role = AccessibilityRole.Menu },
         };
         View entry = new View.Text("") {

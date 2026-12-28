@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
@@ -30,6 +31,8 @@ public readonly union ObservationFace(Figure, Func<View>);
 
 public sealed record Observation(Key Key, ObservationFace Face) {
     public Option<string> Name { get; init; }
+    [Description("Role this one is drawn in, before the role of its series")]
+    public Option<StyleRole> Role { get; init; }
     public Option<Vector2> At { get; init; }
     public Option<SKRect> Bounds { get; init; }
     public Option<double> Value { get; init; }
@@ -138,7 +141,7 @@ public sealed record Series {
         };
     }
 
-    private static Series Of(string name, Fin<Series> series) => Of(name, Content.Arrived(series), static made => made);
+    private static Series Of(string name, Fin<Series> series) => Of(name, (Content<Series>)series, static made => made);
 
     private static Series Of<T>(string name, T inputs, Func<T, PlotFrame, Fin<Marks>> place, Seq<Vector2> points = default, bool measured = true) where T : notnull
         => new(name, new Placement<T>(inputs, place) { Points = points, Measured = measured });
@@ -223,8 +226,10 @@ public sealed record Series {
     public static Series Hexbins(string name, Seq<Vector2> points, Factor radius)
         => Of(name, (points, radius), static (held, frame) => (Marks)Distributions.Hexbins(frame, held.points, held.radius), points);
 
-    public static Series Contours(string name, Figure.Field field, Option<Seq<float>> thresholds = default)
-        => Of(name, (field, levels: thresholds.IfNone(() => field.Values.Extent.Breaks(0.1f))), static (held, frame) => (Marks)Distributions.Contours(frame.Plane, held.field, held.levels));
+    [Description("Areas of a field above each level, or its lines, which stop at the border and take the pen of index contours at major levels. Loops below the least extent in points are left out")]
+    public static Series Contours(string name, Figure.Field field, Option<Seq<Tick>> levels = default, bool lines = false, float least = 0f)
+        => Of(name, (field, levels: levels.IfNone(() => field.Intensity.IfNone(() => new Axis.Continuous(field.Values.Extent.Rounded)).Ticks(0.4f)), lines, least),
+            static (held, frame) => (Marks)Distributions.Contours(frame, held.field, held.levels, held.lines, held.least));
 
     public static Series Triangulation(string name, Seq<Vector2> sites, Option<TriangulationPart> part = default)
         => Of(name, (sites, part: part.IfNone(TriangulationPart.Triangles)), static (held, frame) => (Marks)held.part.Placed(frame, held.sites), sites);

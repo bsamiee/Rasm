@@ -113,7 +113,7 @@ public abstract record MeshMeasure(ColorScale Colors) {
     // --- [SHAPES]
 
     public IO<AnalysisField> Of(GeometryBase shape, Option<MeshingParameters> meshing = default)
-        => Calls.OnGeometry([shape], Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Analysis, meshing).Map(static parts => toSeq(parts)))).Bind(Field));
+        => Calls.OnGeometry([shape], MeshRequest.Tessellate(shape, MeshType.Analysis, meshing).Bind(Field));
 
     public IO<AnalysisField> Of(RhinoObject shape, Option<MeshingParameters> meshing = default)
         => (from held in IO.lift(() => meshing.IsSome ? [] : Conversions.Rows(shape.GetMeshes(MeshType.Analysis)))

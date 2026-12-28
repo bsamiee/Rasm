@@ -26,6 +26,8 @@ pub struct Redaction {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PAGE_CONTENT]
+
 pub fn apply(document: &Document, redactions: impl IntoIterator<Item: Borrow<Redaction>>, options: RedactionOptions) -> Result<(Document, RedactionReport), PdfError> {
     let selected = regions(document, redactions)?;
     document.edit(|editor| {
@@ -59,6 +61,21 @@ pub fn image_only(document: &Document, redactions: impl IntoIterator<Item: Borro
     document.sealed(output.finish()?)
 }
 
+fn erase(rasterized: &mut Rasterized, transform: Affine, region: RedactionRegion) -> Result<(), PdfError> {
+    let image = &mut rasterized.image;
+    let padded = region.padded_rect(DEFAULT_EDGE_PADDING);
+    let bounds = Rect::new(0.0, 0.0, f64::from(image.width()), f64::from(image.height()));
+    let placed = Rect::new(padded.left().into(), padded.y_min().into(), padded.right().into(), padded.y_max().into());
+    let clipped = area(transform.transform_rect_bbox(area(placed)?).expand().intersect(bounds))?;
+    let [x0, y0, x1, y1] = [clipped.x0, clipped.y0, clipped.x1, clipped.y1].map(f64::to_int_saturating::<usize>);
+    let fill = OpaqueColor::<Srgb>::new(region.fill.unwrap_or_else(|| RedactionOptions::default().default_fill)).to_rgba8().to_u8_array();
+    let stride = image.sample_layout().height_stride;
+    image.as_flat_samples_mut().samples.chunks_exact_mut(stride).take(y1).skip(y0).for_each(|row| row.as_chunks_mut::<4>().0[x0..x1].fill(fill));
+    Ok(())
+}
+
+// --- [REGIONS]
+
 fn regions(document: &Document, redactions: impl IntoIterator<Item: Borrow<Redaction>>) -> Result<Vec<(usize, RedactionRegion)>, PdfError> {
     redactions
         .into_iter()
@@ -80,17 +97,4 @@ fn regions(document: &Document, redactions: impl IntoIterator<Item: Borrow<Redac
 fn region(area: Rect, fill: Option<OpaqueColor<Srgb>>) -> Result<RedactionRegion, PdfError> {
     let bounds = enclosing(area)?;
     Ok(RedactionRegion::from_rect(bounds.left(), bounds.y_min(), bounds.right(), bounds.y_max(), fill.map(|color| color.components)))
-}
-
-fn erase(rasterized: &mut Rasterized, transform: Affine, region: RedactionRegion) -> Result<(), PdfError> {
-    let image = &mut rasterized.image;
-    let padded = region.padded_rect(DEFAULT_EDGE_PADDING);
-    let bounds = Rect::new(0.0, 0.0, f64::from(image.width()), f64::from(image.height()));
-    let placed = Rect::new(padded.left().into(), padded.y_min().into(), padded.right().into(), padded.y_max().into());
-    let clipped = area(transform.transform_rect_bbox(area(placed)?).expand().intersect(bounds))?;
-    let [x0, y0, x1, y1] = [clipped.x0, clipped.y0, clipped.x1, clipped.y1].map(f64::to_int_saturating::<usize>);
-    let fill = OpaqueColor::<Srgb>::new(region.fill.unwrap_or_else(|| RedactionOptions::default().default_fill)).to_rgba8().to_u8_array();
-    let stride = image.sample_layout().height_stride;
-    image.as_flat_samples_mut().samples.chunks_exact_mut(stride).take(y1).skip(y0).for_each(|row| row.as_chunks_mut::<4>().0[x0..x1].fill(fill));
-    Ok(())
 }

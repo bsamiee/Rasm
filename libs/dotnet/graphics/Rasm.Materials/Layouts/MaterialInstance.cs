@@ -23,7 +23,9 @@ public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
     internal unsafe material_instance* Parameters(MaterialDesign.Held design, PinnedMemory pins) {
         material_unit_object* walls = pins.Of<material_unit_object>(Walls.Map(wall => wall.Parameters(pins)).ToArray());
         material_node[] given = [
-            .. (Walls.IsEmpty ? [] : design.Steps).Bind(step => Supplied(design.Library.Listing, step.Stage, step.Place)).Map(place => new material_node {
+            .. (Walls.IsEmpty ? [] : design.Steps).Bind(step => design.Library.Listing.Places(step.Stage)
+                .Filter(static place => place.Parameter is MaterialParameter.Rows { Record: nameof(material_unit_object) } && place.Around.ForAll(static outer => outer.Entry.IsNone))
+                .Map(place => $"{step.Place}.{place.Path}")).Map(place => new material_node {
                 place = pins.Text(place), stage = pins.Text(nameof(material_unit_object)), record = walls, size = (nuint)(Walls.Count * sizeof(material_unit_object)),
             }),
             .. design.Fields.Choose(field => from name in field.Name
@@ -42,12 +44,4 @@ public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
             record = pins.Of<field_stroke>(new[] { stroke with { waypoints = new() { first = pins.Of<field_waypoint>(points.ToArray()), count = (uint)points.Count } } }),
         };
     }
-
-    [Description("Lists of a record that take what belongs to an object")]
-    private static Seq<string> Supplied(MaterialListing listing, MaterialRecord record, string place)
-        => record.Parameters.Bind(parameter => parameter switch {
-            MaterialParameter.Rows { Record: nameof(material_unit_object) } => Seq($"{place}.{parameter.Name}"),
-            MaterialParameter.Part { Count.IsNone: true } part => listing.Record(part.Record).ToSeq().Bind(inner => Supplied(listing, inner, $"{place}.{part.Name}")),
-            _ => Seq<string>(),
-        }).Strict();
 }

@@ -1,13 +1,24 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+
 namespace Rasm.Skia.Styling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class StyleRole {
+    private static readonly ConditionalWeakTable<StyleRole, ConditionalWeakTable<StyleRole, StyleRole>> s_joined = [];
+
     public Seq<StyleRole> Lineage { get; }
 
     public StyleRole() => Lineage = [this];
 
-    public StyleRole(StyleRole origin) => Lineage = this.Cons(origin.Lineage);
+    public StyleRole(StyleRole origin) : this(origin.Lineage) { }
+
+    private StyleRole(Seq<StyleRole> origins) => Lineage = this.Cons(origins);
+
+    [Description("One role for what is two things at once, a link in bold. This role goes over the other, and the same two always give the same role")]
+    public StyleRole Over(StyleRole under)
+        => Is(under) ? this : s_joined.GetOrCreateValue(this).GetValue(under, lower => new((Lineage + lower.Lineage).Distinct().Strict()));
 
     public bool Is(StyleRole role) => Lineage.Exists(ancestor => ReferenceEquals(ancestor, role));
 
@@ -95,6 +106,8 @@ public sealed class StyleRole {
     public static readonly StyleRole Grid = new();
     public static readonly StyleRole GridFine = new();
     public static readonly StyleRole Series = new();
+    public static readonly StyleRole Contour = new(Series);
+    public static readonly StyleRole IndexContour = new(Contour);
     public static readonly StyleRole Trace = new();
     public static readonly StyleRole Tick = new();
     public static readonly StyleRole Crosshair = new();

@@ -7,14 +7,15 @@ using Microsoft.VisualStudio.Threading;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Geometry.Meshes;
+using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 using Rasm.Materials.Interchange;
 using Rasm.Metal;
-using Rasm.Metal.Commands;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
@@ -100,20 +101,20 @@ public sealed class SceneRenderer : IDisposable {
     // --- [DRAWING]
 
     [Description("One finished picture, for which nothing is kept")]
-    public IO<SceneFrame> Draw(MaterialScene scene, SceneTarget target, GpuPace? pace = null)
+    public IO<SceneFrame> Draw(MaterialScene scene, SceneTarget target, WorkPace? pace = null)
         => Apart(Lit(scene.Light, (renderer, lighting) => use(() => new SceneStream(Library, _opened))
-            .Bind(stream => stream.Follow(stream.Ask(), renderer, scene, Some(lighting), target, shown: null, pace ?? GpuPace.Shared)).Bracket()))
+            .Bind(stream => stream.Follow(stream.Ask(), renderer, scene, Some(lighting), target, shown: null, pace ?? WorkPace.Shared)).Bracket()))
             .Bind(static frame => IO.lift(frame.ToFin(Errors.Cancelled)));
 
     [Description("The picture of a subject that is turned, edited or refined. A subject is one picture on screen, so a material shown in two places or sizes is two. It goes on from what the subject already holds, so samples gather until the scene changes, an edit forms again only what it reached, and a lamp that moves leaves the surroundings as they are. A newer call ends this one after the sample under way with the picture it made, and answers none where this one still waited. Each earlier picture goes to `shown`, which keeps it by retaining its lease")]
-    public IO<Option<SceneFrame>> Follow(object subject, MaterialScene scene, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown = null, GpuPace? pace = null)
+    public IO<Option<SceneFrame>> Follow(object subject, MaterialScene scene, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown = null, WorkPace? pace = null)
         => (from stream in use(IO.lift(() => Kept(_streams, subject, _ => new SceneStream(Library, _opened))))
             from asked in IO.lift(() => stream.Value.Ask())
-            from frame in Apart(Library.Renderer.Bind(renderer => stream.Value.Follow(asked, renderer, scene, None, target, shown, pace ?? GpuPace.Shared)))
+            from frame in Apart(Library.Renderer.Bind(renderer => stream.Value.Follow(asked, renderer, scene, None, target, shown, pace ?? WorkPace.Shared)))
             select frame).Bracket();
 
-    [Description("Surroundings of a rig as a scene is lit by them, for kernels of the caller")]
-    public IO<(metal_environment Environment, IMTLTexture Radiance, IMTLTexture Filtered)> Surroundings(SceneLighting light)
+    [Description("Surroundings of a rig as a scene is lit by them, for kernels of the caller. The maps leave out the sun of a panorama, which comes beside them as a lamp, dark where none stands out")]
+    public IO<(metal_environment Environment, metal_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> Surroundings(SceneLighting light)
         => Apart(Lit(light, static (_, lighting) => IO.lift(() => lighting.Environment)));
 
     private static IO<T> Apart<T>(IO<T> body) => IO.liftAsync(environment => Task.Run(() => body.RunAsync(environment).AsTask(), environment.Token));
@@ -177,14 +178,14 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
     }
 
     internal IO<Option<SceneFrame>> Follow(
-        CancellationToken asked, MetalRenderer renderer, MaterialScene scene, Option<NativeLighting> shared, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown, GpuPace pace)
+        CancellationToken asked, MetalRenderer renderer, MaterialScene scene, Option<NativeLighting> shared, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown, WorkPace pace)
         => (from turn in use(IO.liftAsync(environment => _turn.EnterAsync(environment.Token)))
             from frame in IO.lift(() => asked.IsCancellationRequested).Bind(replaced => replaced
                 ? IO.pure(Option<SceneFrame>.None) : Drawn(asked, renderer, scene, shared, target, shown, pace).Map(Some))
             select frame).Bracket();
 
     private IO<SceneFrame> Drawn(
-        CancellationToken asked, MetalRenderer renderer, MaterialScene scene, Option<NativeLighting> shared, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown, GpuPace pace)
+        CancellationToken asked, MetalRenderer renderer, MaterialScene scene, Option<NativeLighting> shared, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown, WorkPace pace)
         => from lighting in shared.Match(Some: IO.pure, None: () => Lit(renderer, scene.Light))
            from held in IO.lift(() => _standing.Filter(standing => standing.Shows(scene)))
            from standing in held.Match(Some: IO.pure, None: () => Formed(scene))
@@ -272,7 +273,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
     }
 
     private IO<uint> Gathered(
-        CancellationToken asked, Standing standing, MaterialScene scene, NativeLighting lighting, Aim aim, Func<SceneFrame, IO<Unit>>? shown, GpuPace pace) {
+        CancellationToken asked, Standing standing, MaterialScene scene, NativeLighting lighting, Aim aim, Func<SceneFrame, IO<Unit>>? shown, WorkPace pace) {
         uint goal = scene.Sampling.Samples;
         NativeHandle texture = aim.Picture.Radiance.Handle;
         return from start in IO.lift(() => {
@@ -352,7 +353,7 @@ internal sealed unsafe class NativeScene : IDisposable {
     internal uint Samples(IMTLTexture radiance) => _native.Retained(address => MetalMaterials.Interface->scene_samples_read((material_scene*)address, (void*)(nint)radiance.Handle));
 
     [Description("Samples the picture holds afterwards, whole ones also where the call was stopped")]
-    internal Fin<uint> Render(ScenePicture picture, material_shot[] shots, NativeLighting lighting, GpuPace pace, CancellationToken stop)
+    internal Fin<uint> Render(ScenePicture picture, material_shot[] shots, NativeLighting lighting, WorkPace pace, CancellationToken stop)
         => NativeCall.Watched(stop, progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
             material_picture planes = picture.Parameters;
             fixed (material_shot* first = shots) {

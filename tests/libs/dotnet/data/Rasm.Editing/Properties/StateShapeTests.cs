@@ -111,7 +111,7 @@ public sealed class StateShapeTests {
     public void ANullValueCannotStandForAnInteger() {
         StateShape.Mapping mapping = Assert.IsType<StateShape.Mapping>(StateShape.Of<Dictionary<string, int>>());
 
-        Expect.FailedReason(mapping.Indexed.FromEntries([("x", null)]), EditingReason.Unfit);
+        Expect.FailedReason(mapping.FromEntries([("x", null)]), EditingReason.Unfit);
     }
 
     [Fact]

@@ -27,7 +27,6 @@
         "./programs/usage": "./programs/usage.ts",
         "./shell": "./shell.ts",
         "./syntax/dialect": "./syntax/dialect.ts",
-        "./syntax/editor": "./syntax/editor.ts",
         "./syntax/script": "./syntax/script.ts",
         "./syntax/tree": "./syntax/tree.ts",
         "./package.json": "./package.json"

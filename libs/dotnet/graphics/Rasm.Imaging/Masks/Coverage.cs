@@ -30,9 +30,10 @@ public closed record CoverageSource {
         public static Shape Default { get; } = new(ShapePrimitive.Default, ShortSideLength.Create(0.35f));
     }
 
-    public sealed record Clouds(NoiseSource Noise, int Seed = 0, float FourthCoordinate = 0f) : CoverageSource {
+    public sealed record Clouds(NoiseSource Noise, int Seed = 0) : CoverageSource {
         public static Clouds Default { get; } = new(NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.5f, 2f, default), 0.4f).ThrowIfFail(),
+            Octaves = new Octaves { Detail = 4f },
+            Distortion = 0.112f,
             ScaleX = ShortSideLength.Create(0.45f),
             ScaleY = ShortSideLength.Create(0.3f),
         });
@@ -46,6 +47,12 @@ public closed record CoverageSource {
         public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Patterns.Distribution.PerLevel(1f, 1) });
 
         public EffectClock Clock { get; init; } = EffectClock.Default;
+    }
+
+    [Description("Patches of every size, from specks to the reach stated, which cover a share of the picture as soil and wear do")]
+    public sealed record Soil(
+        [property: Description("Distance across the largest patches")] ShortSideLength Reach, [property: Range(0d, 1d)] float Share = 0.2f, int Seed = 0) : CoverageSource {
+        public static Soil Default { get; } = new(ShortSideLength.Create(0.09f));
     }
 
     public sealed record Image(Option<string> Path = default) : CoverageSource;
@@ -121,7 +128,7 @@ public closed record CoverageSource {
 
     public EffectNeeds Needs
         => this switch {
-            Ramp or Shape or Light or Color or Peaks => EffectNeeds.None,
+            Ramp or Shape or Soil or Light or Color or Peaks => EffectNeeds.None,
             Clouds clouds => clouds.Noise.Animated ? clouds.Clock.Needs : EffectNeeds.None,
             Scattered { Elements: var elements, Clock: var clock } => elements.Timed(clock),
             Image { Path: var path } => new() { Images = path.ToSeq() },
@@ -141,14 +148,13 @@ public closed record CoverageSource {
                 from plane in Regioned(new DistanceField.Inverted(field), feather, context)
                 select Some(plane),
             Clouds clouds =>
-                from noise in clouds.Noise.Validated()
-                from plane in Coarse(context, frame => new ProceduralField.Noise(
-                    noise, frame, clouds.Clock.At(context).Held.TotalSeconds, context.Seeded(clouds.Seed), clouds.FourthCoordinate))
-                select Some(plane),
+                Coarse(context, frame => new ProceduralField.Noise(clouds.Noise, frame, clouds.Clock.At(context).Held.TotalSeconds, context.Seeded(clouds.Seed)))
+                    .Map(static plane => Some(plane)),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, clock.At(context).Held)
                 from white in RampTable.From([Vector4.One])
                 select Some(context.Field(new ProceduralField.PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
+            Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Field(new ProceduralField.Patches(reach, share, context.Seeded(seed)))),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
                 new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Sampling.Linear)),
                 context.Working.Luminance, 0f, 1f))),

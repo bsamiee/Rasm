@@ -6,6 +6,7 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 
 from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation, FModifier, Keyframes, sample
+from rasm.datablocks.animation.nla import place_nla_strips
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -98,3 +99,31 @@ def test_copied_animation_replaces_what_the_target_held_in_another_scene(scene: 
 
     assert held(other) == ({('compositor_effects["Bloom"].enable_for_render', (3.0,))}, {'compositor_effects["Bloom"].enable_for_preview'})
     assert held(scene) == ({('compositor_effects["Glare"].enable_for_render', (3.0,))}, {'compositor_effects["Glare"].enable_for_preview'})
+
+
+def test_a_successor_plays_the_action_and_the_strips_of_the_character_it_replaces(scene: bpy.types.Scene) -> None:
+    """Strips play below the action, and what the successor had goes. A local action is its own from then on."""
+    source, target = (bpy.data.objects.new(name, None) for name in ("Walker", "Guest"))
+    for item in (source, target):
+        scene.collection.objects.link(item)
+
+    def keyed(item: bpy.types.Object, path: str, first: float, last: float) -> bpy.types.AnimData:
+        settled(animate(((item, Animation(path=path, source=Keyframes(frames=(1.0, 11.0), values=(first, last), interpolation="LINEAR"))),)))
+        assert item.animation_data is not None
+        return item.animation_data
+
+    stride = keyed(source, "location[0]", 0.0, 10.0)
+    assert stride.action_slot is not None
+    settled(place_nla_strips({source: stride.action_slot}, frame=21.0))
+    stride.action = None
+    keyed(source, "location[1]", 5.0, 5.0)
+    keyed(target, "location[2]", 7.0, 7.0)
+    target.location.z = 0.0
+
+    assert settled(copy_animation(source, target)) == 2
+
+    scene.frame_set(26)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    numpy.testing.assert_allclose([item.evaluated_get(depsgraph).location for item in (source, target)], [(5.0, 5.0, 0.0)] * 2, atol=1e-5)
+    assert target.animation_data is not None
+    assert target.animation_data.action != stride.action

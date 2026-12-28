@@ -49,8 +49,8 @@ public sealed partial class Stacking {
 
     private static Fin<Seq<Series>> Summed(Seq<Series> series, bool normalized)
         => from layers in series.Traverse(static held => held.Plotted.Bind(static figure => figure switch {
-            Figure.Curve curve => Some(new Layer(curve.Domain, curve.Samples, (lower, upper) => curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(lower)) })),
-            Figure.Bars bars => Some(new Layer(bars.Domain, bars.Values, (lower, upper) => bars with { Values = upper, Floor = new Floor.Lower(lower) })),
+            Figure.Curve curve => Some(new Layer(curve.Domain, curve.Samples, (lower, upper) => curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)lower) })),
+            Figure.Bars bars => Some(new Layer(bars.Domain, bars.Values, (lower, upper) => bars with { Values = upper, Floor = lower })),
             Figure.Path or Figure.Region or Figure.Graph or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => None,
         }).ToFin(Fault.Of(ChartReason.Unstackable, held.Name))).As()
            from _ in Fault.Unless(layers.ForAll(layer => layer.Domain == layers[0].Domain && layer.Values.Items.Length == layers[0].Values.Items.Length), ChartReason.Uneven,
@@ -198,6 +198,6 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = ElementStyle.None with { States = [StyleState.Refused] } };
 
-    public Fin<Seq<(Series Series, SeriesSummary Summary, Seq<TabularDatum> Rows)>> Table(QuantityFormat format, Option<SKSize> room = default)
+    public Fin<Seq<(Series Series, string Summary, Option<FiveNumberSummary> Distribution, Seq<TabularDatum> Rows)>> Table(QuantityFormat format, Option<SKSize> room = default)
         => Fit.Map(fit => new ChartDrawing(this, format, fit.Plane, fit.Series, room.IfNone(static () => new SKSize(1024f, 1024f))).Table);
 }

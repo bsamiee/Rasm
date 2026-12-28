@@ -63,7 +63,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         internal HashMap<(uint Document, Guid Id), Move> Moves { get; init; }
     }
 
-    private static readonly StoreCodec<PresetRecord> s_record = DictionaryCodec.Info<PresetRecord>();
+    private static readonly StoreCodec<PresetRecord> s_record = RhinoJson.Info<PresetRecord>();
 
     private readonly DictionaryCodec<Seq<PresetRecord>> _rows = DictionaryCodec.Json<Seq<PresetRecord>>(name, version);
     private readonly DocumentSet<PresetRecord> _files = new(name, s_record, new SchemaRange(version, version), version);
@@ -132,7 +132,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     private static string Named(string text, Guid id) => Conversions.Present(text.Trim()).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
 
-    private Fin<T> Decoded(PresetRecord record) => DictionaryCodec.Decoded(name, () => record.Value.Deserialize(json));
+    private Fin<T> Decoded(PresetRecord record) => RhinoJson.Decoded(name, () => record.Value.Deserialize(json));
 
     private Fin<PresetRecord> Encoded(Preset<T> preset)
         => from title in Conversions.Present(preset.Name.Trim()).ToFin(Fault.Of(RhinoReason.Unqualified, preset.Name))
@@ -193,9 +193,9 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
            select unit;
 
     public IO<Preset<T>> Import(Option<RhinoDoc> doc, FilePath source, PresetLocation to, Option<string> said = default)
-        => from read in FilePublication.Read(source, StoreCodec.Json<JsonElement>(DictionaryCodec.Options))
+        => from read in FilePublication.Read(source, StoreCodec.Json<JsonElement>(RhinoJson.Options))
            from root in IO.lift(read.ToFin(Fault.Of(RhinoReason.Missing, source)))
-           let record = DictionaryCodec.Decoded(name, () => root.Deserialize(DictionaryCodec.Info<PresetRecord>()))
+           let record = RhinoJson.Decoded(name, () => root.Deserialize(RhinoJson.Info<PresetRecord>()))
                .IfFail(_ => new PresetRecord(Guid.Empty, Path.GetFileNameWithoutExtension(source.To()), root))
            from value in IO.lift(() => Decoded(record))
            from added in Add(doc, record.Name, to, value, said)

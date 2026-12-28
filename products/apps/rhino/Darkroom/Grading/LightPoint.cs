@@ -55,6 +55,7 @@ internal static class LightPoint {
         Effect<Fog> { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
         var fog => Fault.Of(FinishingReason.Missing, fog.Kind.Name).Throw<Effect>(),
     };
+    private static readonly Effect s_bloom = Basis<GlareScene>();
 
     // --- [PROPERTIES]
 
@@ -80,12 +81,12 @@ internal static class LightPoint {
         s_haze) with { Name = nameof(Haze) };
 
     public static Property<Workspace, Fraction> Glow { get; } = Prepared(
-        Property.Of(static (Effect effect) => effect.Mix.Value, static (effect, mix) => effect is Effect<Bloom> { State.Strength: 0f } bloom && mix > 0f
-            ? bloom with { Mix = mix, State = bloom.State with { Strength = Bloom.Default.Strength } }
+        Property.Of(static (Effect effect) => effect.Mix.Value, static (effect, mix) => effect is Effect<GlareScene> { State.Idle: true } bloom && mix > 0f
+            ? bloom with { Mix = mix, State = GlareScene.Bloom }
             : effect with { Mix = mix })
             .Mapped(Fraction.Clamped, static mix => (float)mix) with { Domain = static _ => new Domain<Fraction>.Measured(Scale.Percent) },
-        static effect => effect is Effect<Bloom> { Plain: true },
-        Basis<Bloom>() with { Mix = 0f }, editsMix: true) with { Name = nameof(Glow) };
+        static effect => effect.Plain && effect.Kind == s_bloom.Kind,
+        s_bloom with { Mix = 0f }, editsMix: true) with { Name = nameof(Glow) };
 
     public static bool IsJudgingKey(Key key) => key.Within(Light.Key) || key.Within(Warmth.Key) || key.Within(Kelvin.Key) || key.Within(Tint.Key);
 
@@ -178,7 +179,7 @@ internal static class LightPoint {
         Scalar pressed = hands.Fold((Scalar)0d, static (seen, hand) => seen.Max(hand.Pressed));
         Widget instruments = Monoid.combine(hands.Map(hand => Faded(hand.Widget,
             1d - 0.65d * (pressed - hand.Pressed) - 0.55d * (1d - pressed) * (hovered - hand.Hover)))).Styled(new WidgetStyleSheet(HashMap(
-            ((WidgetRole.Rail, Option<uint>.None), new WidgetStyle {
+            ((WidgetRole.Track, Option<uint>.None), new WidgetStyle {
                 Width = Some<Scalar>(3.4d), Halo = Some<WidgetPaint>(s_casing), HaloWidth = 2.4d, Transition = s_motion,
                 States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Width = Some<Scalar>(5d) })),
             }))));
@@ -199,17 +200,17 @@ internal static class LightPoint {
 
     private static Handle Arrow<T>(
         WidgetState<Workspace> workspace, Property<Workspace, T> property, Plane plane, Vector3d along, Scalar pixels,
-        double length, double pace, Seq<Landmark> marks, ColorBinding low, ColorBinding high) where T : notnull {
+        double length, double pace, Seq<Detent> marks, ColorBinding low, ColorBinding high) where T : notnull {
         Scale scale = property.Domain(workspace.Value) is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
         Interval normal = scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(() => new Interval(scale.Low.At, scale.High.At));
         Scale linear = scale with {
             Curve = new ScaleCurve.Linear(),
-            Landmarks = toSeq(marks.Filter(mark => normal.IncludesParameter(mark.At)).DistinctBy(static mark => mark.At)).Strict(),
+            Detents = toSeq(marks.Filter(mark => normal.IncludesParameter(mark.At)).DistinctBy(static mark => mark.At)).Strict(),
         };
         Bound<T> bound = workspace.Of(property with { Domain = _ => new Domain<T>.Measured(linear) });
         Scalar At(double number) => (length + (number - bound.Initial()) * pace) * pixels;
         Plane axis = new(plane.Origin, along);
-        Handle hand = Handles.Of(new Drag(new Rasm.RhinoCommon.Widgets.Interaction.Motion.Translate(bound, axis, Axes.Z) {
+        Handle hand = Handles.Of(new Drag(new PartMotion.Translate(bound, axis, Axes.Z) {
             Spans = [(At(linear.Low.At), At(linear.High.At))],
         }) {
             Guide = new Guide { Constraint = Some<GuideConstraint>(new GuideConstraint.OnLine(new Line(plane.Origin, along))) },
@@ -218,7 +219,7 @@ internal static class LightPoint {
             Primitives = [new Primitive.Grip(ScalarPoint.Origin)],
             Readout = Some(Entry(bound, linear.Notation)),
             Style = GripStyle(high, GripRadius, Some<WidgetPaint>(new WidgetPaint.Ramp(
-                linear.Landmarks.Fold((Scalar)0d, (caught, mark) => caught.Max(bound.Number().Is(mark.At))),
+                linear.Detents.Fold((Scalar)0d, (caught, mark) => caught.Max(bound.Number().Is(mark.At))),
                 [new GradientStop(0d, high), new GradientStop(1d, s_caught)]))),
         };
         ScalarPoint start = ScalarPoint.On(axis, 0d, 0d, 2d * GripRadius * pixels);
@@ -291,16 +292,16 @@ internal static class LightPoint {
             && (Light.Domain(workspace) is not Domain<float>.Measured measured || (stops >= measured.Scale.Low.At && stops <= measured.Scale.High.At)));
     }
 
-    private static Seq<Landmark> ExposureMarks(Workspace workspace, Option<FrameSample> sample)
+    private static Seq<Detent> ExposureMarks(Workspace workspace, Option<FrameSample> sample)
         => [Mark(SceneExposure.Default.Stops, "Light.AsRendered"),
             .. sample.Filter(static read => read.SceneRgb.IsSome).Bind(read => ExposureAt(workspace, -read.Stops)).Map(static at => Mark(at, "Light.MiddleGray")).ToSeq(),
             .. workspace.Picture.HighlightStops.Bind(at => ExposureAt(workspace, ScopeKind.BurnStops - at)).Map(static at => Mark(at, "Light.NoBurn")).ToSeq()];
 
-    private static Seq<Landmark> BalanceMarks(Option<WhiteBalance> neutral)
+    private static Seq<Detent> BalanceMarks(Option<WhiteBalance> neutral)
         => [Mark(WhiteBalance.Default.White.Cct, "Light.AsRendered"), Mark(3200d, "Light.Tungsten"),
             .. neutral.Map(static balance => Mark(balance.White.Cct, "Light.Neutral")).ToSeq()];
 
-    private static Landmark Mark(double at, string key) => new(at, Wording.Write(LocalText.Culture, key));
+    private static Detent Mark(double at, string key) => new(at, Wording.Write(LocalText.Culture, key));
 
     private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<UnitsNet.Length> distance) {
         Vector3d forward = -camera.Pose.Frame.ZAxis;

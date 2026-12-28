@@ -2,6 +2,7 @@ using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 
 namespace Rasm.Materials.Metal.Benchmarks;
 

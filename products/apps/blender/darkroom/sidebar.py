@@ -1,7 +1,7 @@
 """Darkroom's sidebar tab: every view, the picture on screen, its grade, and the files it is delivered as."""
 
 from collections.abc import Iterable
-from typing import Final, override, TYPE_CHECKING
+from typing import Final, TYPE_CHECKING
 
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
 from bl_ui.space_image import IMAGE_HT_header
@@ -14,9 +14,9 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.forms import Form
+from rasm.addons.layout.forms import Form, properties
 from rasm.addons.layout.items import Label, Layout
-from rasm.addons.layout.properties import DataPath, properties, Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
@@ -24,11 +24,18 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declaration
 from rasm.addons.screens.areas import EditorArea
-from rasm.addons.screens.arrangements import Arrangement, EditorPlacement, EditorState
+from rasm.addons.screens.arrangements import arrange, EditorPlacement, EditorState
+from rasm.compositing.effects.color.exposure import exposure
+from rasm.compositing.effects.color.primary import tonal_zones, white_balance
 from rasm.compositing.effects.declaration import Entry
-from rasm.datablocks.rna.conditions import Condition, Equals
+from rasm.datablocks.rna.conditions import Count, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
+from rasm.datablocks.rna.structs import context_member, rna_definition
+from rasm.lights.panels.groups import LightGroups
+from rasm.lights.panels.linking import LightLinks
+from rasm.lights.panels.lists import LightList
+from rasm.lights.panels.mesh_lights import MeshLights
+from rasm.lights.panels.rig_controls import LightRig
 from rasm.lights.panels.world import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.compositor_effects import Enabled
@@ -40,14 +47,12 @@ from rasm.review.instruments import Difference, difference
 from rasm.review.readings import cycle_loupe, PICTURE
 from rasm.review.viewer import hold_original, IMAGE_SPACE
 
+from . import queue
 from .catalog import effect_chain
-from .looks.commands import apply_film_stock, open_look, save_look
-from .quick_grade import quick_grade
-from .render import queue
-from .render.export import delivery, single, slots
-from .review.image_editor import comparison, history, proof, scopes
-from .review.metering import meter
-from .views import copy_grade, HasViews, latest, views
+from .export import delivery, single, slots
+from .looks.commands import apply_film_stock, look_files
+from .review import comparison, history, meter, proof, scopes
+from .views import copy_grade, HAS_VIEWS, views
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -57,41 +62,10 @@ if TYPE_CHECKING:
 CATEGORY: Final = "Darkroom"
 VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, "type", bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
 COMPOSITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
+WAS_VIEW: Final = IMAGE_SPACE & Count(collection=Descriptor(root=bpy.types.Area, prop=bpy.types.Area.bl_rna.properties["spaces"]), where=VIEW_SPACE)
 TAB: Final = EditorState.of(bpy.types.Region, {"active_panel_category": CATEGORY}, "UI")
 EFFECT_MENU: Final = effect_chain.commands.menu
-daylight: Final = SceneSun()
 node_previews: Final = NodePreview()
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class HoldsModel(Condition, frozen=True, kw_only=True):
-    """Holds in an Image Editor whose area was a 3D View before."""
-
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return any(isinstance(space, bpy.types.SpaceView3D) for area in context_member(context, bpy.types.Area).to_option().to_list() for space in area.spaces)
-
-    @property
-    @override
-    def message(self) -> str:
-        return "an editor that was a 3D View"
-
-
-class OwnsLight(Condition, frozen=True, kw_only=True, eq=False):
-    """Holds in the view the others were copied from, whose sun lights all of them."""
-
-    addon: Addon
-
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return queue.sets.bound(self.addon).bind(lambda members: members.source(context)).to_option().filter(lambda source: source == context.scene).is_some()
-
-    @property
-    @override
-    def message(self) -> str:
-        return "the view holding the sun"
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -105,7 +79,7 @@ def picture_status(addon: Addon, context: bpy.types.Context) -> Iterable["str | 
             return (("Rendering", "TIME"),)
         case bpy.types.Scene(camera=None):
             return (("Add a camera to render", "CAMERA_DATA"),)
-        case bpy.types.Scene(render_image=None) as scene if latest(addon, scene).is_none():
+        case bpy.types.Scene(render_image=None) as scene if HISTORY[addon].latest(scene).is_none():
             return (("Render the scene to begin", "IMAGE_DATA"),)
         case _:
             return ()
@@ -119,9 +93,9 @@ def light_owner(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
 # --- [COMMANDS]
 
 
-def arranged(call: Call, *steps: Outcome[EditorState | EditorPlacement]) -> Outcome[OperatorResult]:
-    """Queues changes to the current editor in order."""
-    return combined(EditorArea.current(call.context), accumulated(steps)).map(lambda at, updates: Arrangement(at=at, steps=updates)).bind(call.addon.scheduler.run).map(lambda _: Finished())
+def arranged(call: Call, *changes: Outcome[EditorState | EditorPlacement]) -> Outcome[OperatorResult]:
+    """Changes the current editor in order."""
+    return combined(EditorArea.current(call.context), accumulated(changes)).bind(lambda at, made: call.addon.scheduler.run(arrange(at, *made))).map(lambda _: Finished())
 
 
 @Operator.of(condition=VIEW_SPACE | IMAGE_SPACE | COMPOSITOR, icon="IMAGE_DATA", options=frozenset())
@@ -134,7 +108,7 @@ def show_darkroom(call: Call) -> Outcome[OperatorResult]:
             return Error(Fault.of(Reason.UNMET, CATEGORY, member="a 3D View, Image Editor or Compositor"))
 
 
-@Operator.of(condition=VIEW_SPACE | (IMAGE_SPACE & HoldsModel()), icon="IMAGE_DATA", options=frozenset())
+@Operator.of(condition=VIEW_SPACE | WAS_VIEW, icon="IMAGE_DATA", options=frozenset())
 def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
     """Switch this 3D View to the render and back."""
     match call.context.space_data, call.context.scene:
@@ -142,9 +116,9 @@ def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
             return arranged(call, Ok(EditorPlacement(ui_type=VIEW3D_HT_header.bl_space_type)))
         case _, bpy.types.Scene(render_image=bpy.types.Image() as result):
             shown = EditorState.of(bpy.types.SpaceImageEditor, {"image": result, "show_region_ui": True})
-            return arranged(call, shown.map(lambda state: EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, state=state)), TAB)
+            return arranged(call, shown.map(lambda state: EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, changes=(state,))), TAB)
         case _, bpy.types.Scene() as scene:
-            stored = latest(call.addon, scene).map(lambda render: HISTORY[call.addon].show(call.context, render).map(lambda _: Finished()))
+            stored = HISTORY[call.addon].latest(scene).map(lambda render: HISTORY[call.addon].show(call.context, render).map(lambda _: Finished()))
             return stored.default_value(Ok(Cancelled(reason="Render the scene first")))
         case _:
             return Error(Fault.of(Reason.ABSENT, call.context, member="scene"))
@@ -158,7 +132,7 @@ def toggle_difference(call: Call) -> Outcome[OperatorResult]:
         effects = effect_chain.commands.on(call.addon, scene)
         match effects.entries(difference):
             case (*_, held):
-                return held.enabled().bind(lambda flags: held.enable((flags or frozenset()) ^ {Enabled.PREVIEW})).map(lambda _: Finished())
+                return held.enabled().bind(lambda flags: held.enable(None if flags is None else flags ^ {Enabled.PREVIEW})).map(lambda _: Finished())
             case _:
                 return effects.place(Entry(Difference())).map(lambda _: Finished())
 
@@ -172,6 +146,7 @@ EDITORS: Final = (
     EditorRegion(space=IMAGE_HT_header.bl_space_type, category=CATEGORY),
     EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=COMPOSITOR),
 )
+sky, lights, rig, mesh_lights, light_groups = lighting = (SceneSun(), LightList(), LightRig(), MeshLights(), LightGroups())
 declarations: Final[tuple[Declaration, ...]] = (
     views.placed(*EDITORS, subpanels=(queue.queue,)),
     Panel(
@@ -181,7 +156,7 @@ declarations: Final[tuple[Declaration, ...]] = (
             Layout.row(
                 Button(slots.rendering, text="Render...", icon="RENDER_STILL"),
                 Layout(Button(toggle_render_view, text="View Render"), visible=VIEW_SPACE),
-                Layout(Button(toggle_render_view, text="3D View", icon="VIEW3D"), visible=IMAGE_SPACE & HoldsModel()),
+                Layout(Button(toggle_render_view, text="3D View", icon="VIEW3D"), visible=WAS_VIEW),
                 align=True,
             ),
             Layout.grid(
@@ -215,10 +190,18 @@ declarations: Final[tuple[Declaration, ...]] = (
     Panel(
         key="grade",
         items=(
-            quick_grade,
+            Layout.column(
+                effect_chain.commands.slider("Exposure", exposure, lambda entry: entry.record.stops),
+                effect_chain.commands.slider("Temperature", white_balance, lambda entry: entry.record.source.temperature),
+                effect_chain.commands.slider("Contrast", tonal_zones, lambda entry: entry.record.contrast),
+                align=True,
+                use_property_split=True,
+            ),
             effect_chain.stack_editor.look,
-            Layout.row(Button(open_look, text="Open Look..."), Button(save_look, text="Save Look..."), Button(apply_film_stock, enum="stock", expand=False, text="Film Stock"), align=True),
-            Layout(Button(copy_grade, text="Copy to Other Views"), visible=HasViews()),
+            Layout.row(
+                Button(look_files.opening, text="Open Look..."), Button(look_files.saving, text="Save Look..."), Button(apply_film_stock, enum="stock", expand=False, text="Film Stock"), align=True
+            ),
+            Layout(Button(copy_grade, text="Copy to Other Views"), visible=HAS_VIEWS),
         ),
         subpanels=(
             Panel(
@@ -236,21 +219,30 @@ declarations: Final[tuple[Declaration, ...]] = (
                 default_closed=True,
             ),
             msgspec.structs.replace(effect_chain.stack_editor.panel(), default_closed=True),
-            meter,
+            meter.panel,
         ),
     ).placed(*EDITORS),
     delivery.panel.placed(*EDITORS, subpanels=(msgspec.structs.replace(proof.panel, condition=PICTURE), msgspec.structs.replace(single, condition=PICTURE))),
-    Panel(
-        key="lighting",
-        title="Sun and Sky",
-        items=(
-            Layout(
-                build=lambda addon: Ok((Layout(daylight.environment.panel, daylight.panel, visible=OwnsLight(addon=addon)), Layout(Label(light_owner), visible=~OwnsLight(addon=addon)))),
-                prerequisites=(daylight,),
+    *lighting,
+    LightLinks(),
+    lights.panel.placed(
+        EDITORS[0],
+        subpanels=(
+            Panel(
+                key="sun_and_sky",
+                data=lambda addon: queue.sets.bound(addon).map(
+                    lambda members: lambda context, _data: tuple(source for source in members.source(context).to_option().to_list() if source == context.scene)
+                ),
+                items=(sky.panel, sky.environment.panel),
+                absent=(Label(light_owner),),
+                default_closed=True,
             ),
+            rig.panel,
+            rig.references,
+            mesh_lights.panel,
+            light_groups.panel,
         ),
-        default_closed=True,
-    ).placed(EDITORS[0]),
+    ),
     effect_chain.stack_editor.panel().placed(EditorRegion.of(SCENE_PT_compositor_effects)),
     node_previews,
     msgspec.structs.replace(node_previews.panel(), icon="IMAGE_DATA").placed(EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=node_previews.condition)),

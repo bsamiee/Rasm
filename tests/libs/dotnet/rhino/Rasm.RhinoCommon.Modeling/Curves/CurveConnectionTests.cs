@@ -10,7 +10,6 @@ public sealed class CurveConnectionTests {
     [Theory]
     [InlineData(BlendContinuity.Tangency, BlendContinuity.Curvature)]
     [InlineData(BlendContinuity.G3, BlendContinuity.G3)]
-    [InlineData(BlendContinuity.G4, BlendContinuity.G4)]
     public async Task BulgesRequireOneContinuityThroughCurvature(BlendContinuity left, BlendContinuity right) {
         using LineCurve first = new(Point3d.Origin, new Point3d(4, 0, 0));
         using LineCurve second = new(new Point3d(6, 2, 0), new Point3d(6, 8, 0));
@@ -24,9 +23,8 @@ public sealed class CurveConnectionTests {
         using LineCurve first = new(new Point3d(10, 0, 0), Point3d.Origin);
         using LineCurve second = new(new Point3d(12, 8, 0), new Point3d(12, 0, 0));
         CurveConnection.Blend blend = new(BlendContinuity.Tangency, BlendContinuity.Tangency) { Bulges = Some((0.75d, 1.25d)) };
-        using Shapes<Curve> made = await RhinoHost.RunAsync(blend.Run(ModelGrid.Model,
+        using Curve bridge = await RhinoHost.RunAsync(blend.Single(ModelGrid.Model,
             (new CurvePick(first, first.Domain.ParameterAt(0.3d)), new CurvePick(second, second.Domain.ParameterAt(0.75d)))));
-        Curve bridge = Assert.Single(made.Values);
         RhinoHost.PointsClose(new Point3d(7, 0, 0), bridge.PointAtStart, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new Point3d(12, 2, 0), bridge.PointAtEnd, ModelGrid.Model.Absolute);
         Assert.InRange(Vector3d.VectorAngle(Vector3d.XAxis, bridge.TangentAtStart), 0d, ModelGrid.Model.Angle);

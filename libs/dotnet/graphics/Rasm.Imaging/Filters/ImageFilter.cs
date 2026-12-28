@@ -21,10 +21,8 @@ namespace Rasm.Imaging.Filters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PointSpread {
-    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread {
-        [Description("What stands in the opening beside the blades, each bending light its own way")]
-        public LensGlass Glass { get; init; } = LensGlass.Default;
-    }
+    [Description("Star a point in focus becomes as its light bends around the opening and all that stands in it")]
+    public sealed record Diffraction(Cameras.Diffraction Star, Gamut Working) : PointSpread;
     [Description("Light of a point out of focus, by the blur of red, green, blue and alpha in pixels")]
     public sealed record Bokeh(LensPupil Pupil, Vector4 Radii) : PointSpread {
         public LensGlass Glass { get; init; } = LensGlass.Default;
@@ -33,22 +31,26 @@ public closed record PointSpread {
         public float Widest => TensorPrimitives.MaxMagnitude([Radii.X, Radii.Y, Radii.Z, Radii.W]);
     }
 
-    public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border)
+    [Description("Where the light of one pixel lands. The frame is the whole picture, also where a part of it is drawn")]
+    public Fin<Picture> Drawn(PixelExtent frame)
         => (this switch {
             Diffraction => 2 * int.Max(frame.ShortSide / 4, int.Min(frame.ShortSide, 128)) - 1,
             Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(bokeh.Widest) * bokeh.Pupil.Reach),
-        }).Bind(static side => PixelExtent.Validated(side, side))
-            .Map(Picture (spread) => new Picture.Convolved(light, new Picture.Generated(spread, new ProceduralField.Spread(this)), border));
-}
+        }).Bind(static side => PixelExtent.Validated(side, side)).Map(Picture (spread) => new Picture.Generated(spread, new ProceduralField.Spread(this, frame)));
 
-public closed record GlareCause {
-    [Description("The eye, which scatters light over all it sees")]
-    public sealed record Eye(double DegreesPerPixel) : GlareCause {
-        [Description("Age of the eye, which veils more with the years")] public double Years { get; init; }
-    }
-    [Description("Halo out to a radius in pixels, whose light loses Falloff stops with each doubling of its radius")]
-    public sealed record Halo(float Share, double Reach, float Falloff = 0f) : GlareCause {
-        [Description("Pixels around a light over which its halo is even")] public double Core { get; init; } = 1d;
+    public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border) => Drawn(frame).Map(Picture (spread) => new Picture.Convolved(light, spread, border));
+
+    [Description("Where the light of one pixel lands while a shake moves the picture by so many pixels right and down, at an even pace")]
+    public static Fin<Picture> Shaken(Vector2 way) {
+        (int across, int down) = (2 * (int)float.Ceiling(float.Abs(way.X) / 2f) + 1, 2 * (int)float.Ceiling(float.Abs(way.Y) / 2f) + 1);
+        int steps = 2 * int.Max(across, down);
+        Vector2 middle = new(across / 2, down / 2);
+        return from few in Fault.Unless(int.Max(across, down) <= ImageFilter.Deblurred.MostTaps, ImagingReason.Range, way)
+               from drawn in Picture.Table([.. Enumerable.Range(0, across * down).Select(cell => new Vector2(cell % across, cell / across) - middle)
+                   .Select(place => new Vector4(new Vector3(Enumerable.Range(0, steps).Sum(step => Landed(place - way * ((step + 0.5f) / steps - 0.5f)))), 1f))], across)
+               select drawn;
+
+        static float Landed(Vector2 away) => float.Max(0f, 1f - float.Abs(away.X)) * float.Max(0f, 1f - float.Abs(away.Y));
     }
 }
 
@@ -66,14 +68,16 @@ public closed record ImageFilter {
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
     public sealed record NormalScores : ImageFilter;
-    [Description("Light that leaves where it was headed and spreads around it, as its cause scatters it")]
-    public sealed record Glare(GlareCause Cause) : ImageFilter {
-        [Description("Factor on the light that arrives")] public Vector3 Tint { get; init; } = Vector3.One;
-        [Description("Halvings of the picture that hold back single bright texels, whose light is then lost")] public int Restraint { get; init; }
+    [Description("A picture whose light leaves where it was headed and spreads, as the air and the causes of a glare scatter it. Radian is the pixels for each radian in its middle")]
+    public sealed record Glare(GlareScene Scene, double Radian, Gamut Working) : ImageFilter {
+        [Description("Share of its light each place may spread")] public Option<Picture> From { get; init; }
+        [Description("Meters to each surface, which the air reads")] public Option<Picture> Distance { get; init; }
+        [Description("Dirt on the front of the lens")] public Option<Picture> Soil { get; init; }
     }
-    [Description("Light above a threshold, eased in over a knee")] public sealed record BrightPass(float Threshold, float Knee) : ImageFilter;
-    [Description("Images of the whole picture in the glass, the first and the last by their size over that of the picture and their softness in short sides")]
-    public sealed record Ghosts(int Count, Vector2 Sizes, Vector2 Softness, float Modulation, float Shift) : ImageFilter;
+    [Description("Light above a threshold, eased in over a knee. Alpha holds its brightness")]
+    public sealed record BrightPass(float Threshold, float Knee) : ImageFilter {
+        [Description("Share of its light each place may give")] public Option<Picture> From { get; init; }
+    }
     [Description("Light as a lens out of focus spreads it. Radius is the blur in pixels where nothing else states one, and the widest any place takes")]
     public sealed record Defocused(LensPupil Pupil, double Radius) : ImageFilter {
         [Description("Meters to what each place shows, in red, which the lens turns into a blur")]
@@ -133,20 +137,44 @@ public closed record ImageFilter {
         public Option<HazeRemoval> Haze { get; init; }
     }
     public sealed record Extremum(double Radius, ExtremumShape Shape) : ImageFilter;
-    public sealed record NoiseReduction(float Luminance, float Chroma, int Levels, Option<(float Shot, float Read)> Profile = default) : ImageFilter {
-        public float SmoothShare { get; init; } = 0.25f;
-        public float Clipping { get; init; } = float.PositiveInfinity;
+    [Description("Quiets grain of so many sizes, each twice as coarse as the one before. What stands out of the noise stays")]
+    public sealed record NoiseReduction(float Luminance, float Chroma, int Levels) : ImageFilter {
+        [Description("Noise known beforehand, as Measurement.Noise finds it. Measured in the picture where nothing is known")] public Option<NoiseProfile> Profile { get; init; }
+        [Description("Share of the picture smooth enough to show noise alone")] public float SmoothShare { get; init; } = 0.25f;
+        [Description("Light at which a channel stops recording")] public float Clipping { get; init; } = float.PositiveInfinity;
     }
-    public sealed record DefectRepair(DefectBounds Bounds, float Threshold, Gamut Working) : ImageFilter {
-        public float Softness { get; init; } = 0.25f;
-        public float Isolation { get; init; } = 6f;
-        public float Reach { get; init; } = 20f;
-        public float Dark { get; init; } = 1f;
-        public float Bright { get; init; } = 1f;
-        public double Growth { get; init; } = 2d;
-        [Description("Without a donor of its own, a defect between two frames takes them")] public HoleFilling Filling { get; init; } = new();
+    [Description("Marks dust, scratches and dirt as the holes of a repair: dark ones in red, bright ones in green and either in alpha")]
+    public sealed record Defects([property: Description("Stops a defect stands beyond its bounds before it counts")] float Threshold, Gamut Working) : ImageFilter {
+        [Description("The same place in the frame before and in the one after, which bound the picture in place of its own surroundings")]
+        public Option<(Picture Before, Picture After)> Frames { get; init; }
+        [Description("Pixels from the middle to the rim of the widest spot found in a picture alone")] public float Spots { get; init; } = 4f;
+        [Description("Stops over which a mark comes in")] public float Softness { get; init; } = 0.25f;
+        [Description("Times the texture around it a defect has to stand out, where 0 takes every spot")] public float Isolation { get; init; } = 6f;
+        [Description("Pixels around a defect whose texture it is compared with")] public float Reach { get; init; } = 20f;
+        [Description("Share in which dark defects are marked")] public float Dark { get; init; } = 1f;
+        [Description("Share in which bright defects are marked")] public float Bright { get; init; } = 1f;
+        [Description("Pixels by which each mark is widened")] public float Growth { get; init; } = 2f;
     }
-    public sealed record Repair(Picture Holes, HoleFilling Filling) : ImageFilter;
+    [Description("Fills holes: from other pictures, from patches of the picture itself, or from the light around each where neither reaches. Holes hold the share of each pixel to replace, in alpha")]
+    public sealed record Repair(Picture Holes) : ImageFilter {
+        [Description("Pictures a hole is filled from, each pixel taking the one it trusts more. Two without patches, one beside them")] public Seq<RepairDonor> Donors { get; init; }
+        [Description("Looks for what fits in the picture itself")] public Option<PatchSearch> Patches { get; init; }
+        [Description("Where the grain of the picture arose, so grain from a darker place arrives as strong as it has to be")] public RepairStage Stage { get; init; } = RepairStage.Density;
+        [Description("Light below which grain no longer shrinks with the light")] public float Black { get; init; } = 0.002f;
+        [Description("Nearest keeps grain whole. The others place a donor between pixels and soften its grain")] public Sampling Sampling { get; init; } = Sampling.Nearest;
+        [Description("Gives in place of the picture what share of each pixel is its own, was recorded at another moment, was copied from another place, and was left to the light around it")]
+        public bool Evidence { get; init; }
+    }
+    [Description("Undoes a blur. The spread holds where the light of one pixel landed, as PointSpread draws it, no more than 255 pixels a side")]
+    public sealed record Deblurred(Picture Spread) : ImageFilter {
+        public const int MostTaps = 255;
+        [Description("Power of the noise against that of the picture. Detail the blur passed more weakly than this stays blurred")] public float Noise { get; init; } = 0.003f;
+        [Description("Times the noise counts more in the finest detail")] public float Smoothness { get; init; } = 10f;
+        [Description("Times the range of light around it by which a pixel may pass that range. 0 leaves no ringing and keeps points of light dim")] public float Overshoot { get; init; } = 0.5f;
+        [Description("Light at which a channel stopped recording")] public float Clipping { get; init; } = float.PositiveInfinity;
+        [Description("Rounds in which clipped light is found from what it spread over its surroundings")] public int Rounds { get; init; } = 4;
+        public WrapMode Border { get; init; } = WrapMode.Clamp;
+    }
     public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
     public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
     public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter {
@@ -163,9 +191,6 @@ public closed record ImageFilter {
         public const int MostHysteresisPasses = 20;
         public const float GreatestSigma = 16f;
     }
-    public sealed record Lines(
-        float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
-        Option<Picture> Strength = default, Option<Picture> Underlay = default) : ImageFilter;
     public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, Gamut Working, double Smoothing = 1.5d) : ImageFilter {
         [Description("Light below which the paper fills with ink, 0 for lines alone")][Range(0d, 65504d)] public float Fill { get; init; }
     }
@@ -178,7 +203,8 @@ public closed record ImageFilter {
         [Description("Share in which widths are set so that all layers together leave as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
         [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(Hatch_relief Kind, Picture Picture, float Bend)> Relief { get; init; }
         [Description("Near side of every outline in red and its far side in green, both on a drawn line. No row passes")] public Option<Picture> Outlines { get; init; }
-        [Description("Form the rows of each of the first eleven layers follow in place of the shared one, then its share of the tone in red and of its widths in green")]
+        [Description("Least step of lightness or color taken for an outline where none is supplied, 0 to find none")][Range(0f, 1f)] public float Contrast { get; init; }
+        [Description("Form the rows of each layer follow in place of the shared one, then its share of the tone in red and of its widths in green")]
         public Seq<(Option<Picture> Form, Option<Picture> Area)> Grounds { get; init; }
         [Description("Vectors that carry the rows of the frame before, how they read, and the seconds since that frame. Without them every frame is laid anew")]
         public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
@@ -205,7 +231,14 @@ public closed record ImageFilter {
         public ReliefSource Source { get; init; } = new ReliefSource.Heights();
         public Option<ReliefMesh> Mesh { get; init; }
     }
-    public sealed record Outlines(Picture Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
+    [Description("Lines along the marks of other pictures, the first over the others. They lie on a paper or on a picture in linear light, as large as the filtered one")]
+    public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {
+        [Description("Meters to what each place shows, in red. It tells the nearer side of an edge from the farther one, and tapers and widths in the scene need it")] public Option<Picture> Depth { get; init; }
+        [Description("Lens the depth is seen through. Without one it is seen in perspective, and no width can count in the scene")] public Option<Projection> Lens { get; init; }
+        [Description("Light under the lines where no picture lies there")] public Vector4 Paper { get; init; }
+        [Description("Picture under the lines")] public Option<Picture> Under { get; init; }
+        [Description("Share of that picture that stays")][Range(0d, 1d)] public float Kept { get; init; } = 1f;
+    }
     public sealed record Guided(Picture Guide, int Radius, float Tolerance, Gamut Working) : ImageFilter {
         [Description("Weight of a step in color beside a step in light, 0 for light alone")] public float Color { get; init; } = 1f;
         [Description("Light added before the guide is read in stops, 0 to read light as it is")] public float Black { get; init; }
@@ -233,13 +266,16 @@ public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) 
     public float Clipping { get; init; } = float.PositiveInfinity;
 }
 
-public sealed record HoleFilling {
-    [Description("Up to two pictures a hole is filled from, each pixel taking the one it trusts more. The light around the hole where there is none")]
-    public Seq<RepairDonor> Donors { get; init; }
-    public RepairStage Stage { get; init; } = RepairStage.Density;
-    [Description("Light below which grain no longer shrinks with the light")] public float Black { get; init; } = 0.002f;
-    [Description("Nearest keeps grain whole. The others place a donor between pixels and soften its grain")] public Sampling Sampling { get; init; } = Sampling.Nearest;
+[Description("Noise of a camera, a film or a scan at one setting. Measured once, it serves every picture with the same noise and every part of one drawn in windows")]
+public sealed record NoiseProfile(
+    [property: Description("Variance added for each unit of light, from counting photons")][property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Shot,
+    [property: Description("Variance without light, from the electronics")][property: Range(0f, float.MaxValue)] float Read) {
+    [Description("Power left at each size of grain, the finest first. Coarser grain than these stays. Measured in the picture when empty")]
+    public Seq<NoisePower> Sizes { get; init; }
 }
+
+[Description("Power of noise at one size of grain, against that of noise alike at every size")]
+public sealed record NoisePower([property: Range(0f, float.MaxValue)] float Light, [property: Range(0f, float.MaxValue)] float Color);
 
 public sealed record RepairDonor(Picture Picture, [property: Description("The same thing at another moment, in place of something else that looks alike")] bool Recorded) {
     [Description("Pixels right and down from a hole to what fills it")] public Vector2 Offset { get; init; }
@@ -247,19 +283,25 @@ public sealed record RepairDonor(Picture Picture, [property: Description("The sa
     public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
 }
 
-[SmartEnum]
-public sealed partial class RepairStage {
-    [Description("Noise of the electronics, as strong in shadow as in light")] public static readonly RepairStage Light = new();
-    [Description("Grain of counted light, even in the square root")] public static readonly RepairStage Photons = new();
-    [Description("Grain of film and texture of a surface, which are shares of the light")] public static readonly RepairStage Density = new();
+[Description("Patches a hole is filled with, looked for from coarse to fine by how well their surroundings fit")]
+public sealed record PatchSearch(
+    [property: Description("Pixels a patch may lie away")] float Reach,
+    [property: Description("Pixels across the widest hole, which decides how coarse the search starts")] float Widest) {
+    [Description("Direction of the courses patches are taken from, as of brick, clockwise from the right")] public Angle Course { get; init; } = Angle.Zero;
+    [Description("Pixels a patch may lie beside its own course. As far as it may lie away when empty")] public Option<float> Aside { get; init; }
+    [Description("Pixels from the middle of a patch to its side, from 1 to 4")] public int Radius { get; init; } = 3;
+    [Description("Say of a pixel already filled beside a recorded one where patches are compared")] public float Faith { get; init; } = 0.2f;
+    [Description("Mismatch above that of the best patch, as a share of it, at which another keeps 1 / e of its say")] public float Spread { get; init; } = 0.5f;
+    [Description("Rounds of search at each size, from 1 to 8")] public int Rounds { get; init; } = 3;
+    [Description("Where patches may be taken from, above one half in red. Everywhere when empty")] public Option<Picture> Within { get; init; }
+    public uint Seed { get; init; }
 }
 
-public closed record DefectBounds {
-    [Description("Defects narrower than twice the radius, in one picture")]
-    public sealed record Small(double Radius) : DefectBounds;
-
-    [Description("Defects of one frame, against its neighbors moved onto it")]
-    public sealed record Frames(Picture Previous, Picture Next) : DefectBounds;
+[SmartEnum<string>]
+public sealed partial class RepairStage {
+    [Description("Noise of the electronics, as strong in shadow as in light")] public static readonly RepairStage Light = new("light");
+    [Description("Grain of counted light, even in the square root")] public static readonly RepairStage Photons = new("photons");
+    [Description("Grain of film and texture of a surface, which are shares of the light")] public static readonly RepairStage Density = new("density");
 }
 
 [SmartEnum]

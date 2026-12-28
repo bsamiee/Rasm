@@ -21,16 +21,16 @@ class NativeReason(StrEnum):
 
 
 class NativeFailure(msgspec.Struct, frozen=True, kw_only=True):
-    """What a library answered, as the cause of a fault.
+    """What a function of a library answered, as the cause of a fault.
 
     `control` names a refused value of the record, `row` its place in a list, and `least` and `most`
-    the limits it broke. `step` and `role` are the operation of the call and the resource at fault, counted from 0.
+    the limits it broke. `operation` and `role` are the operation of the call and the resource at fault, counted from 0.
     """
 
-    operation: str
+    function: str
     status: str
     message: str
-    step: int | None = None
+    operation: int | None = None
     role: int | None = None
     control: str | None = None
     row: int | None = None

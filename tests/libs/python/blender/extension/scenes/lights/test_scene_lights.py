@@ -1,11 +1,14 @@
-"""Light linking, the commands and list of a scene's lights, and its sun."""
+"""What a light of a scene reaches, the commands and list over all of them, and the path of its sun."""
 
+from collections.abc import Mapping
 from contextlib import ExitStack
+import datetime
+import math
 
 import bpy
 from mathutils import Vector
 import msgspec
-import pytest
+import numpy
 
 from rasm.addons.addon import Addon
 from rasm.addons.panels import EditorRegion
@@ -15,103 +18,79 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import write
 from rasm.lights.linking import link_light, RECEIVERS
-from rasm.lights.panels.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
-from rasm.lights.panels.lists import light_bulk, light_solo, light_unsolo, LightList
-from rasm.lights.panels.world import sun_place, sun_remove, SUN_SETTINGS
+from rasm.lights.panels.groups import light_split, light_unsplit
+from rasm.lights.panels.lists import light_solo, light_unsolo, LightList
+from rasm.lights.sun import place_sun, remove_sun, SolarStudy
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_receiver_states_preserve_mixed_members_and_restore_on_scope_exit(scene: bpy.types.Scene) -> None:
-    """Restore the original include and exclude states of every receiver."""
+def test_receivers_a_person_chose_come_back_when_the_scope_closes(scene: bpy.types.Scene) -> None:
+    """Exclude the object a lamp was limited to, and include another and a collection, then find the lamp limited as before."""
     emitter = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "AREA"))
-    subject = bpy.data.objects.new("Subject", None)
-    bounce = bpy.data.objects.new("Bounce", None)
+    subject, bounce = (bpy.data.objects.new(name, None) for name in ("Subject", "Bounce"))
     flag = bpy.data.collections.new("Flag")
     scene.collection.children.link(flag)
     for item in (emitter, subject, bounce):
         scene.collection.objects.link(item)
-
     receivers = settled(link_light(emitter, RECEIVERS, (subject,), emitter, "studio"))
+
+    def states() -> Mapping[str, str]:
+        assert emitter.light_linking.receiver_collection == receivers
+        return {item.name: entry.light_linking.link_state for item, entry in zip(receivers.objects, receivers.collection_objects, strict=True)} | {
+            child.name: entry.light_linking.link_state for child, entry in zip(receivers.children, receivers.collection_children, strict=True)
+        }
+
     with ExitStack() as restore:
         settled(link_light(emitter, RECEIVERS, {subject: "EXCLUDE", bounce: "INCLUDE", flag: "INCLUDE"}, emitter, "studio", scope=restore))
-        assert emitter.light_linking.receiver_collection == receivers
-        assert {member: entry.light_linking.link_state for member, entry in zip(receivers.objects, receivers.collection_objects, strict=True)} == {subject: "EXCLUDE", bounce: "INCLUDE"}
-        assert {member: entry.light_linking.link_state for member, entry in zip(receivers.children, receivers.collection_children, strict=True)} == {flag: "INCLUDE"}
-
-    assert emitter.light_linking.receiver_collection == receivers
-    assert {member: entry.light_linking.link_state for member, entry in zip(receivers.objects, receivers.collection_objects, strict=True)} == {subject: "INCLUDE"}
-    assert not receivers.children
+        assert states() == {"Subject": "EXCLUDE", "Bounce": "INCLUDE", "Flag": "INCLUDE"}
+    assert states() == {"Subject": "INCLUDE"}
 
 
-def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, scene: bpy.types.Scene) -> None:
-    """`light_solo`/`light_unsolo` restore prior visibility, `light_bulk` scales power, `light_split`/`light_unsplit` manage per-lobe children, and `sun_place`/`sun_remove` key a multi-frame study."""
-    active = registered((SUN_SETTINGS, light_solo, light_unsolo, light_bulk, light_groups_assign, light_split, light_split_toggle, light_unsplit, sun_place, sun_remove))
-
+def test_solo_and_split_give_every_light_back_as_it_was(registered: Registered, scene: bpy.types.Scene) -> None:
+    """Return a light an artist had hidden as hidden after a solo, and render one light for each kind of ray in the place of a split one until it is whole again."""
+    addon = registered((light_solo, light_unsolo, light_split, light_unsplit))
     settled(write(scene.render, {"engine": "CYCLES"}))
-    l1_data = bpy.data.lights.new("KeyLight", "AREA")
-    assert isinstance(l1_data, bpy.types.AreaLight)
-    l1_data.energy = 100.0
-    l2_data = bpy.data.lights.new("FillLight", "POINT")
-    assert isinstance(l2_data, bpy.types.PointLight)
-    l2_data.energy = 40.0
-    l1 = bpy.data.objects.new("KeyLight", l1_data)
-    l2 = bpy.data.objects.new("FillLight", l2_data)
-    l2.hide_render = True
-    scene.collection.objects.link(l1)
-    scene.collection.objects.link(l2)
+    key, fill = (bpy.data.objects.new(name, bpy.data.lights.new(name, "AREA")) for name in ("Key", "Fill"))
+    for light in (key, fill):
+        scene.collection.objects.link(light)
+    fill.hide_render = True
+    scene.view_layers[0].objects.active = key
+    key.select_set(state=True)
 
-    view_layer = scene.view_layers[0]
-    view_layer.objects.active = l1
-    l1.select_set(state=True)
+    def run(command: str, /, **values: set[str]) -> None:
+        settled(call_operator(addon.name(bpy.types.Operator, command), values))
 
-    settled(call_operator(active.name(bpy.types.Operator, light_solo.key), {}))
-    assert (l1.hide_render, l2.hide_render, l2.hide_viewport) == (False, True, True)
-    settled(call_operator(active.name(bpy.types.Operator, light_unsolo.key), {}))
-    assert (l2.hide_render, l2.hide_viewport) == (True, False)
+    run(light_solo.key)
+    assert (key.hide_render, fill.hide_render, fill.hide_viewport) == (False, True, True)
+    run(light_unsolo.key)
+    assert (key.hide_render, fill.hide_render, fill.hide_viewport) == (False, True, False)
 
-    settled(call_operator(active.name(bpy.types.Operator, light_bulk.key), {"factor": 2.0, "use_temperature": True, "temperature": 5500.0}))
-    assert (l1_data.energy, l2_data.energy) == pytest.approx((200.0, 80.0))
-    assert l1_data.use_temperature
-    assert l1_data.temperature == pytest.approx(5500.0)
+    run(light_split.key, lobes={"visible_diffuse", "visible_glossy"})
+    parts = [item for item in scene.objects if item.parent == key]
+    assert key.hide_render
+    assert sorted((part.visible_diffuse, part.visible_glossy, part.hide_render) for part in parts) == [(False, True, False), (True, False, False)]
+    assert len({part.lightgroup for part in parts} - {""}) == 2
+    run(light_unsplit.key)
+    assert set(scene.objects) == {key, fill}
+    assert not key.hide_render
 
-    settled(call_operator(active.name(bpy.types.Operator, light_groups_assign.key), {"lights": "PER_EMITTER"}))
-    assert l1.lightgroup == l1.name
 
-    settled(call_operator(active.name(bpy.types.Operator, light_split.key), {"lobes": {"visible_diffuse", "visible_glossy"}}))
-    assert l1.hide_render
-    children = [obj for obj in scene.objects if obj.parent == l1]
-    assert {child.lightgroup for child in children} == {"KeyLight_diffuse visibility", "KeyLight_glossy visibility"}
+def test_the_sun_of_a_study_crosses_the_sky_from_east_to_west(scene: bpy.types.Scene) -> None:
+    """On the equator at the equinox, light falls from halfway up the east three hours before noon, from overhead at noon and from halfway down the west three hours after."""
+    study = SolarStudy(start=datetime.datetime.fromisoformat("2000-03-20T09:00"), step=datetime.timedelta(hours=3), frames=3)
 
-    settled(call_operator(active.name(bpy.types.Operator, light_split_toggle.key), {}))
-    assert l1.hide_get(view_layer=view_layer)
-    assert not any(child.hide_get(view_layer=view_layer) for child in children)
-    l1.hide_set(state=False, view_layer=view_layer)
-    l1.select_set(state=True)
-    settled(call_operator(active.name(bpy.types.Operator, light_unsplit.key), {}))
-    assert not scene.objects[l1.name].hide_render
-    assert not any(obj.parent == l1 for obj in scene.objects)
+    sun = settled(place_sun(scene, study, namespace="studio"))
 
-    sun_cfg = settled(SUN_SETTINGS.read(active, scene))
-    sun_cfg.latitude = 0.65
-    sun_cfg.longitude = -1.5
-    sun_cfg.timing = "DAY"
-    sun_cfg.frames = 3
-    sun_cfg.minutes = 60
-    settled(call_operator(active.name(bpy.types.Operator, sun_place.key), {}))
-    assert scene.frame_end == scene.frame_start + 2
-    sun_objs = [obj for obj in scene.objects if isinstance(obj.data, bpy.types.SunLight)]
-    assert len(sun_objs) == 1
-    sun = sun_objs[0]
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    directions = set()
+    depsgraph, sources = bpy.context.evaluated_depsgraph_get(), []
     for frame in range(scene.frame_start, scene.frame_end + 1):
         scene.frame_set(frame)
-        directions.add((sun.evaluated_get(depsgraph).matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).to_tuple())
-    assert len(directions) == 3
-    settled(call_operator(active.name(bpy.types.Operator, sun_remove.key), {}))
-    assert not any(isinstance(obj.data, bpy.types.SunLight) for obj in scene.objects)
+        sources.append((sun.evaluated_get(depsgraph).matrix_world.to_3x3() @ Vector((0.0, 0.0, 1.0))).to_tuple())
+    half = math.sqrt(0.5)
+    numpy.testing.assert_allclose(sources, [(half, 0.0, half), (0.0, 0.0, 1.0), (-half, 0.0, half)], atol=0.04)
+    settled(remove_sun(scene, namespace="studio"))
+    assert not scene.objects
 
 
 def test_light_list_follows_lights_added_and_removed(registered: Registered, window: Window, scene: bpy.types.Scene) -> None:

@@ -1,6 +1,6 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
-using Rhino.DocObjects;
+using Rasm.RhinoCommon.Documents.Tables;
 #endif
 using Rasm.RhinoCommon.Documents.Annotation;
 using Xunit;
@@ -27,18 +27,16 @@ public sealed class AnnotationsTests {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
-    public async Task ClearingTheDimensionLayerReturnsNewAnnotationsToTheCurrentLayer() {
+    public async Task AnnotationsTakeTheDimensionLayerAndOnceItIsClearedTheCurrentOne() {
         (int current, int special, int before, int after) = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
-            from layer in use(static () => new Layer { Name = "Measurements" })
-            let alternate = doc.Layers.Add(layer)
-            let original = doc.Layers.CurrentLayerIndex
+            from layer in Layers.Table.Put(doc, "Measurements", [])
             from text in use(() => TextEntity.Create("Depth", Plane.WorldXY, doc.DimStyles.Current, wrapped: false, 0d, 0d))
-            from enabled in Annotations.DimensionLayer(doc, Some(Assert.IsType<Layer>(doc.Layers.FindIndex(alternate)).Id))
+            from enabled in Annotations.DimensionLayer(doc, Some(layer.Id))
             from one in Annotations.Add(doc, text)
             from cleared in Annotations.DimensionLayer(doc, None)
             from two in Annotations.Add(doc, text)
-            select (original, alternate,
-                Assert.IsType<TextObject>(doc.Objects.FindId(one)).Attributes.LayerIndex, Assert.IsType<TextObject>(doc.Objects.FindId(two)).Attributes.LayerIndex))));
+            select (doc.Layers.CurrentLayerIndex, layer.Index, doc.Objects.FindId(one).Attributes.LayerIndex, doc.Objects.FindId(two).Attributes.LayerIndex))));
+
         Assert.NotEqual(current, special);
         Assert.Equal((special, current), (before, after));
     }
@@ -47,15 +45,12 @@ public sealed class AnnotationsTests {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
     public async Task AngularAndOrdinateDimensionsDrawTheirLinesAndArcs() {
-        const double measured = 5d;
-        const double led = 8d;
-        const double radius = 20d;
         ((Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) angle, (Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) ordinate) =
             await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
                 from corner in use(() => AngularDimension.Create(doc.DimStyles.Current, Plane.WorldXY, Vector3d.XAxis, Point3d.Origin,
-                    new Point3d(10d, 0d, 0d), new Point3d(0d, 10d, 0d), new Point3d(radius * Math.Sqrt(0.5d), radius * Math.Sqrt(0.5d), 0d)))
+                    new Point3d(10d, 0d, 0d), new Point3d(0d, 10d, 0d), new Point3d(12d, 16d, 0d)))
                 from offset in use(() => OrdinateDimension.Create(doc.DimStyles.Current, Plane.WorldXY, OrdinateDimension.MeasuredDirection.Xaxis,
-                    Point3d.Origin, new Point3d(measured, 0d, 0d), new Point3d(led, 20d, 0d), 2d, 2d))
+                    Point3d.Origin, new Point3d(5d, 0d, 0d), new Point3d(8d, 20d, 0d), 2d, 2d))
                 from turned in Annotations.Display(corner, doc.DimStyles.Current, 1d)
                 from placed in Annotations.Display(offset, doc.DimStyles.Current, 1d)
                 select (turned, placed))));
@@ -63,11 +58,11 @@ public sealed class AnnotationsTests {
         Assert.Equal(2, angle.Lines.Count);
         Assert.NotEmpty(angle.Arcs);
         Assert.All(angle.Arcs, static arc => {
-            Assert.Equal(0d, arc.Center.DistanceTo(Point3d.Origin), 1e-9d);
-            Assert.Equal(radius, arc.Radius, 1e-9d);
+            RhinoHost.PointsClose(Point3d.Origin, arc.Center, 1e-9d);
+            Assert.Equal(20d, arc.Radius, 1e-9d);
         });
-        Assert.Equal(measured, ordinate.Lines[0].FromX, 1e-9d);
-        Assert.Equal(led, ordinate.Lines[^1].ToX, 1e-9d);
+        Assert.Equal(5d, ordinate.Lines[0].FromX, 1e-9d);
+        Assert.Equal(8d, ordinate.Lines[^1].ToX, 1e-9d);
     }
 #endif
 }

@@ -5,9 +5,9 @@ name    = "rasm-solvers-tests"
 version = "0.1.0"
 
 dependencies = [
-    "msgspec",
+    "expression",
     "pytest",
-    "rasm-bindings",
+    "rasm-records",
     "rasm-solvers",
     "rasm-testing",
 ]

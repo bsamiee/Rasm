@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -18,66 +19,63 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union SceneContentId(uint, Guid);
-
 public sealed record QueuePolicy(bool RespectDisplayAttributes, bool NotifyChanges) {
-    public static QueuePolicy Viewport { get; } = new(RespectDisplayAttributes: true, NotifyChanges: true);
-    public static QueuePolicy Render { get; } = new(RespectDisplayAttributes: false, NotifyChanges: false);
     public bool OriginalObjects { get; init; }
     public Option<ChangeQueue.BakingFunctions> Bake { get; init; }
+
+    [Description("Pixels a texture is baked at, told the object and the material that wear it")]
     public Option<Func<Option<RhinoObject>, Option<RenderMaterial>, TextureType, IO<int>>> BakingSize { get; init; }
-}
 
-public closed record QueueSource {
-    public sealed record Document(RhinoDoc Value, ViewInfo View, Option<DisplayPipelineAttributes> Attributes = default) : QueueSource {
-        internal Func<ViewInfo, uint> Frame { get; init; } = static _ => 0u;
-    }
+    internal Func<ViewInfo, uint> Frame { get; init; } = static _ => 0u;
 
-    public sealed record Preview(CreatePreviewEventArgs Request) : QueueSource;
+    [Description("A viewport follows its display mode, and the model while it is live. A window renders the model as it is")]
+    public static QueuePolicy Of(RenderTarget target)
+        => new(RespectDisplayAttributes: target is RenderTarget.Viewport, NotifyChanges: target is RenderTarget.Viewport { ForCapture: false });
 }
 
 public sealed class SceneQueue : ChangeQueue {
     private sealed record Batches(SceneChanges Collecting, Seq<EnvIO> Held, SceneChanges Pending, Seq<EnvIO> Published,
-        HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments) {
-        internal Batches Publish(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>> snapshot) {
-            HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> changed = snapshot
-                .Map(current => current.Filter((usage, environment) => Environments.Find(usage).Bind(identity) != environment))
-                .IfNone(HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>());
-            return new(SceneChanges.None, [], Pending.Combine(changed.IsEmpty ? Collecting : Collecting with { Environments = changed }), Published + Held, snapshot.IfNone(Environments));
+        HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments, HashSet<Guid> Clipping) {
+        internal static Batches Empty { get; } = new(SceneChanges.None, [], SceneChanges.None, [], [], []);
+
+        internal Batches Publish() {
+            SceneChanges stated = Collecting with {
+                Environments = Collecting.Environments.Filter((usage, environment) => Environments.Find(usage).Bind(identity) != environment),
+                ClippingPlanes = Collecting.ClippingPlanes.Filter((plane, clip) => clip.IsSome || Clipping.Contains(plane)),
+            };
+            return new(SceneChanges.None, [], Pending.Combine(stated), Published + Held, Environments.AddOrUpdateRange(stated.Environments.AsIterable()),
+                stated.ClippingPlanes.AsIterable().Fold(Clipping, static (held, row) => row.Value.IsSome ? held.TryAdd(row.Key) : held.Remove(row.Key)));
         }
     }
 
     private readonly QueuePolicy _policy;
     private readonly Option<IO<Unit>> _wake;
-    private readonly Option<(RhinoDoc Document, Guid Viewport, Func<ViewInfo, uint> Frame)> _viewed;
-    private readonly Ref<Option<Batches>> _batches = Ref(Some(new Batches(SceneChanges.None, [], SceneChanges.None, [], [])));
-    private readonly Atom<Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>>> _environments =
-        Atom(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>>.None);
+    private readonly Option<(RhinoDoc Document, Guid Viewport)> _viewed;
+    private readonly Ref<Option<Batches>> _batches = Ref(Some(Batches.Empty));
 
-    private SceneQueue(Guid plugIn, QueueSource.Document source, QueuePolicy policy, Option<IO<Unit>> wake)
-        : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
-        => (_policy, _wake, _viewed) = (policy, wake, Some((source.Value, source.View.Viewport.Id, source.Frame)));
+    private SceneQueue(Guid plugIn, RhinoDoc doc, ViewInfo view, QueuePolicy policy, Option<DisplayPipelineAttributes> attributes, Option<IO<Unit>> wake)
+        : base(plugIn, doc.RuntimeSerialNumber, view, attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
+        => (_policy, _wake, _viewed) = (policy, wake, Some((doc, view.Viewport.Id)));
 
-    private SceneQueue(Guid plugIn, QueueSource.Preview source, QueuePolicy policy, Option<IO<Unit>> wake) : base(plugIn, source.Request) => (_policy, _wake) = (policy, wake);
+    private SceneQueue(Guid plugIn, CreatePreviewEventArgs request, QueuePolicy policy, Option<IO<Unit>> wake) : base(plugIn, request) => (_policy, _wake) = (policy, wake);
 
-    public static IO<SceneQueue> Of(QueueSource source, QueuePolicy policy, Option<IO<Unit>> wake = default)
+    [Description("Reads a document as a view shows it, until the scope ends. `wake` runs whenever changes can be taken")]
+    public static IO<SceneQueue> Of(RhinoDoc doc, ViewInfo view, QueuePolicy policy, Option<DisplayPipelineAttributes> attributes = default, Option<IO<Unit>> wake = default)
         => from product in IO.lift(static () => Session.Product)
-           from queue in source switch {
-               QueueSource.Document document => use(() => new SceneQueue(product, document, policy, wake), static queue => IO.lift(queue.Dispose).OnMainThread),
-               QueueSource.Preview preview => use(() => new SceneQueue(product, preview, policy, wake)),
-           }
-           from changed in source switch {
-               QueueSource.Document { Value: var doc } when policy.NotifyChanges =>
-                   (Contents.Changes.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Environment, unit))
-                       + ContentEvent.Family.Of<ContentEvent.EnvironmentChosen>().In(doc).Signal())
-                   .PerTurn().Within(_ => queue.Rehashed(doc) >> queue.Drain(environments: true)),
-               QueueSource.Document or QueueSource.Preview => unitIO,
-           }
+           from queue in use(() => new SceneQueue(product, doc, view, policy, attributes, wake), static held => IO.lift(held.Dispose).OnMainThread)
+           from changed in when(policy.NotifyChanges,
+               (Contents.Changes.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Environment, unit))
+                   + ContentEvent.Family.Of<ContentEvent.EnvironmentChosen>().In(doc).Signal())
+               .PerTurn().Within(_ => queue.Rehashed(doc) >> queue.Drain)).As()
            select queue;
+
+    [Description("Reads the scene of a preview Rhino asks a renderer for")]
+    public static IO<SceneQueue> Of(CreatePreviewEventArgs request, QueuePolicy policy, Option<IO<Unit>> wake = default)
+        => IO.lift(static () => Session.Product).Bind(product => use(() => new SceneQueue(product, request, policy, wake)));
 
     // --- [BATCHES]
 
-    public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain(environments: true);
+    public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain;
 
     internal bool HasChanges => _batches.Value.Exists(static current => !current.Pending.IsEmpty);
 
@@ -87,48 +85,49 @@ public sealed class SceneQueue : ChangeQueue {
             from owned in Scopes.Acquired(IO.pure(taken.Published))
             select taken.Pending).Uninterrupted;
 
-    private IO<Unit> Drain(bool environments)
+    private IO<Unit> Drain
         => from flushed in IO.lift(Flush)
-           from snapshot in iff(environments, _environments.ValueIO, IO.pure(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>>.None)).As()
-           from published in atomicIO(() => _batches.Swap(held => held.Map(current => current.Publish(snapshot))))
+           from published in _batches.Exchange(static held => held.Map(static current => current.Publish()))
            from woken in Signal
            select unit;
 
     private IO<Unit> Rehashed(RhinoDoc doc)
-        => _environments.SwapIO(held => held.Map(rows => rows.Map(row => row.Map(environment =>
-            Optional(doc.RenderEnvironments.Find(environment.Id)).Map(live => environment with { RenderHash = live.RenderHash }).IfNone(environment))))).Map(unit);
+        => from live in IO.lift(() => _batches.Value.Map(static current => current.Environments).IfNone([]).Map(row => row.Map(environment =>
+               Optional(doc.RenderEnvironments.Find(environment.Id)).Map(content => environment with { RenderHash = content.RenderHash }).IfNone(environment))))
+           from stated in _batches.Exchange(held => held.Map(current => current with { Collecting = new SceneChanges { Environments = live }.Combine(current.Collecting) }))
+           select unit;
 
     private Option<SceneEnvironment> Environment(Guid id)
-        => Conversions.Present(id).Bind(instance => Optional(EnvironmentFromOriginalInstanceId(instance)).Map(content => {
-            uint hash = content.RenderHash;
-            return new SceneEnvironment(instance, hash) { Instances = toSeq(OriginalInstanceIdsFromEnvironmentId(hash).Order()).Strict() };
-        }));
+        => Conversions.Present(id).Bind(instance => Optional(EnvironmentFromOriginalInstanceId(instance)).Map(content => new SceneEnvironment(instance, content.RenderHash)));
 
     private IO<Unit> Signal => _wake.IfNone(unitIO);
 
     // --- [CONTENT]
 
-    public IO<(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment)> Content(SceneContentId id)
-        => IO.lift(() => id switch {
-            uint crc => (Optional(MaterialFromId(crc)), Optional(TextureForId(crc)), Optional(EnvironmentForid(crc))),
-            Guid instance => _viewed.Bind(viewed => Optional(RenderContent.FromId(viewed.Document, instance))) switch {
-                var original => (
-                    Optional(MaterialFromOriginalInstanceId(instance)) | original.Bind(static held => Optional(held as RenderMaterial)),
-                    Optional(TextureFromOriginalInstanceId(instance)) | original.Bind(static held => Optional(held as RenderTexture)),
-                    Optional(EnvironmentFromOriginalInstanceId(instance)) | original.Bind(static held => Optional(held as RenderEnvironment))),
-            },
-        });
+    [Description("Content by the hash a material, a light, the ground or an environment names")]
+    public IO<(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment)> Content(uint hash)
+        => IO.lift(() => (Optional(MaterialFromId(hash)), Optional(TextureForId(hash)), Optional(EnvironmentForid(hash))));
 
-    public IO<Seq<Guid>> Users(uint content)
-        => IO.lift(() => (Conversions.Rows(OriginalInstanceIdsFromMaterialId(content))
-                + Conversions.Rows(OriginalInstanceIdsFromTextureId(content))
-                + Conversions.Rows(OriginalInstanceIdsFromEnvironmentId(content)))
+    [Description("Content by its id in the document")]
+    public IO<(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment)> Content(Guid id)
+        => from original in IO.lift(() => _viewed.Bind(viewed => Optional(RenderContent.FromId(viewed.Document, id))))
+           from found in IO.lift(() => (
+               Optional(MaterialFromOriginalInstanceId(id)) | original.Bind(static held => Optional(held as RenderMaterial)),
+               Optional(TextureFromOriginalInstanceId(id)) | original.Bind(static held => Optional(held as RenderTexture)),
+               Optional(EnvironmentFromOriginalInstanceId(id)) | original.Bind(static held => Optional(held as RenderEnvironment))))
+           select found;
+
+    [Description("Contents of the document behind a hash")]
+    public IO<Seq<Guid>> Users(uint hash)
+        => IO.lift(() => (Conversions.Rows(OriginalInstanceIdsFromMaterialId(hash))
+                + Conversions.Rows(OriginalInstanceIdsFromTextureId(hash))
+                + Conversions.Rows(OriginalInstanceIdsFromEnvironmentId(hash)))
             .Distinct());
 
     // --- [CHANGES]
 
     protected override void ApplyViewChange(ViewInfo viewInfo)
-        => Collect(IO.lift(() => _viewed.Traverse(viewed => CameraSource.Viewed(viewInfo, viewed.Document).Map(camera => (Camera: camera, Frame: viewed.Frame(viewInfo)))).As())
+        => Collect(IO.lift(() => _viewed.Traverse(viewed => CameraSource.Viewed(viewInfo, viewed.Document).Map(camera => (Camera: camera, Frame: _policy.Frame(viewInfo)))).As())
             .Map(static shown => new SceneChanges { View = shown.Map(static view => view.Camera), Frame = shown.Map(static view => view.Frame) }));
 
     protected override void ApplyLinearWorkflowChanges(LinearWorkflow lw) => Collect(use(() => new LinearWorkflow(lw)).Map(static workflow => new SceneChanges { Workflow = Some(workflow) }));
@@ -143,9 +142,9 @@ public sealed class SceneQueue : ChangeQueue {
             select new SceneChanges { DynamicLights = new(copies.Map(static copy => (copy.Id, copy)), tryAdd: false) });
 
     protected override void ApplyRenderSettingsChanges(RenderSettings rs)
-        => Collect(from resolved in _environments.SwapIO(_ => Some(toHashMap(RenderEnvironments.Assigned(rs).Map(row => (row.Usage, Environment(row.Id))))))
-                   from settings in use(() => new RenderSettings(rs))
-                   select new SceneChanges { Settings = Some(settings) });
+        => Collect(from settings in use(() => new RenderSettings(rs))
+                   from assigned in IO.lift(() => toHashMap(RenderEnvironments.Assigned(rs).Map(row => (row.Usage, Environment(row.Id)))))
+                   select new SceneChanges { Settings = Some(settings), Environments = assigned });
 
     protected override void ApplySkylightChanges(Rhino.Render.ChangeQueue.Skylight skylight)
         => Collect(IO.lift(() => new SceneChanges { Skylight = Some(new SceneSkylight(skylight.Enabled, skylight.UsesCustomEnvironment, skylight.ShadowIntensity)) }));
@@ -158,12 +157,12 @@ public sealed class SceneQueue : ChangeQueue {
             from rows in lightChanges.MapM(light => Copied(light, view))
             select new SceneChanges { Lights = new(rows, tryAdd: false) });
 
-    private static IO<(Guid, Option<SceneLight>)> Copied(Rhino.Render.ChangeQueue.Light light, Option<ViewInfo> view)
+    private static IO<(Guid, Option<(Rhino.Geometry.Light Light, Option<uint> MaterialId)>)> Copied(Rhino.Render.ChangeQueue.Light light, Option<ViewInfo> view)
         => light.ChangeType is Rhino.Render.ChangeQueue.Light.Event.Deleted
-            ? IO.pure((light.Id, Option<SceneLight>.None))
+            ? IO.pure((light.Id, Option<(Rhino.Geometry.Light, Option<uint>)>.None))
             : from data in Calls.Of(() => light.Data)
               from copy in Copied(data, view)
-              select (light.Id, Some(new SceneLight(copy, Conversions.Present(light.MaterialId))));
+              select (light.Id, Some((copy, Conversions.Present(light.MaterialId))));
 
     private static IO<Rhino.Geometry.Light> Copied(Rhino.Geometry.Light light, Option<ViewInfo> view)
         => from copy in Scopes.Acquired(Calls.Copied(light))
@@ -200,18 +199,16 @@ public sealed class SceneQueue : ChangeQueue {
 
     protected override void ApplyMeshInstanceChanges(List<uint> deleted, List<MeshInstance> addedOrChanged)
         => Collect(Scopes.Captured(() => toSeq(addedOrChanged).Map(Copied).Strict(),
-                static rows => rows.Bind(static row => row.Instance.Attributes.ToSeq() + row.Instance.Ancestry.Choose(static ancestor => ancestor.ReferenceAttributes)))
+                static rows => rows.Bind(static Seq<IDisposable> (row) => [.. row.Instance.Attributes.ToSeq(), .. row.Instance.Ancestry]))
             .Map(instances => new SceneChanges { Instances = Changed(deleted, instances) }));
 
     private static (uint Id, SceneInstance Instance) Copied(MeshInstance instance) {
         Option<ObjectAttributes> attributes = Optional(instance.ObjectAttributes);
-        Seq<SceneAncestor> ancestry = toSeq(instance.Ancestry).Map(static record => {
-            using (record)
-                return new SceneAncestor(record.ReferenceId, record.DefinitionId, Optional(record.ReferenceAttributes?.Duplicate()), record.Transform);
-        }).Strict();
+        Seq<MeshInstance.AncestryRecord> ancestry = toSeq(instance.Ancestry);
         Guid owner = Conversions.Present(instance.RootId).IfNone(() => attributes.Map(static held => held.ObjectId).IfNone(instance.MeshId));
         return (instance.InstanceId, new SceneInstance(instance.MeshId, instance.MaterialId, instance.Transform, owner,
-            Conversions.Unset((ancestry.Find(ancestor => ancestor.ReferenceId == owner).Bind(static ancestor => ancestor.ReferenceAttributes) | attributes).Map(static held => held.LayerIndex))) {
+            Conversions.Unset(ancestry.Find(ancestor => ancestor.ReferenceId == owner).Map(static ancestor => ancestor.ReferenceAttributes.LayerIndex)
+                || attributes.Map(static held => held.LayerIndex))) {
             ParentId = Conversions.Present(instance.ParentId),
             Attributes = attributes,
             Ancestry = ancestry,
@@ -225,7 +222,9 @@ public sealed class SceneQueue : ChangeQueue {
 
     protected override void ApplyClippingPlaneChanges(Guid[] deleted, List<ClippingPlane> addedOrModified) => Collect(Clipped(deleted, addedOrModified, Shown));
 
-    protected override void ApplyDynamicClippingPlaneChanges(List<ClippingPlane> changed) => Collect(Clipped([], changed, plane => plane.ViewIds is [] || Shown(plane)));
+    protected override void ApplyDynamicClippingPlaneChanges(List<ClippingPlane> changed) => Collect(Clipped([], changed, plane => plane.ViewIds is []
+        ? _batches.Value.Exists(current => current.Clipping.Contains(plane.Id))
+        : Shown(plane)));
 
     protected override void ApplyDisplayPipelineAttributesChanges(DisplayPipelineAttributes displayPipelineAttributes)
         => Collect(use(() => Copied(displayPipelineAttributes)).Map(static copy => new SceneChanges { Display = Some(copy) }));
@@ -267,9 +266,9 @@ public sealed class SceneQueue : ChangeQueue {
 
     protected override void NotifyBeginUpdates() => ignore(Session.Run(Signal));
 
-    protected override void NotifyEndUpdates() => ignore(Session.Run(Drain(environments: true)));
+    protected override void NotifyEndUpdates() => ignore(Session.Run(Drain));
 
-    protected override void NotifyDynamicUpdatesAreAvailable() => ignore(Session.Run(Drain(environments: false)));
+    protected override void NotifyDynamicUpdatesAreAvailable() => ignore(Session.Run(Drain));
 
     // --- [POLICIES]
 

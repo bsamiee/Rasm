@@ -15,8 +15,8 @@ import OpenImageIO
 
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth
-from rasm.records.faults import accumulated, Outcome
-from rasm.render.cameras.views import render_views
+from rasm.records.faults import accumulated, combined, Outcome
+from rasm.render.cameras import render_views
 from rasm.render.files.nodes import FileItems, FileLabels
 from rasm.render.formats import file_format_owner, OutputFormat
 from rasm.render.paths.images import file_output_path, frame_file, frame_views, image_path, path_suffix
@@ -97,6 +97,14 @@ def node_files(scene: bpy.types.Scene, namespace: str, *, animation: bool) -> Ou
     groups = (effect.node_group for effect in scene.compositor_effects if effect.enable_for_render and effect.node_group is not None) if scene.render.use_compositing else ()
     nodes = (node for tree in nested(groups, muted=False) for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
     return accumulated(_node_files(scene, node, namespace, animation=animation) for node in nodes).map(lambda groups: tuple(chain.from_iterable(groups)))
+
+
+def frame_files(scene: bpy.types.Scene, namespace: str, /, *, animation: bool, own: bool | None = None) -> Outcome[tuple[Written, ...]]:
+    """Returns every file a render writes for the current frame, movies apart: the scene's own output where `own` or else its settings ask for one, then those of its File Output nodes."""
+    settings = scene.render
+    wanted = settings.save_output if own is None else own
+    native = native_files(scene, animation=animation) if wanted and not (animation and settings.is_movie_format) else Ok(())
+    return combined(native, node_files(scene, namespace, animation=animation)).map(lambda first, routed: (*first, *routed))
 
 
 def _node_files(scene: bpy.types.Scene, live: bpy.types.CompositorNodeOutputFile, namespace: str, *, animation: bool) -> Outcome[tuple[Written, ...]]:

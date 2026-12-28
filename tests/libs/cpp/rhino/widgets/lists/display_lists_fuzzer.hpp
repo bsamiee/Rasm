@@ -1,17 +1,17 @@
 #pragma once
 
 #include <cstdint>
-#include <expected>
+#include <optional>
 #include <span>
 
 namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Mismatch : std::uint8_t { input, acceptance, text, depth, result };
+enum class Mismatch : std::uint8_t { acceptance, text, depth, result };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto replay_list(std::span<const std::uint8_t> bytes) -> std::expected<bool, Mismatch>;
+auto violation(std::span<const std::uint8_t> bytes) -> std::optional<Mismatch>;
 
 }

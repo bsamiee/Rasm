@@ -60,7 +60,7 @@ internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Documen
         return source with {
             Targets = (active >> source.Targets).OnMainThread,
             Write = commit => (active >> source.Write(commit)).OnMainThread,
-            Settlement = source.Settlement with { Accept = (active >> source.Settlement.Accept).OnMainThread },
+            Accept = (active >> source.Accept).OnMainThread,
         };
     }
 

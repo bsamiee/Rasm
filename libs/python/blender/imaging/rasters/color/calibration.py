@@ -2,7 +2,7 @@
 
 import functools
 import math
-from typing import Final, Self
+from typing import ClassVar, Final, Self
 
 from expression import Error, NOTHING, Ok, Option
 from expression.extra.result import catch
@@ -39,24 +39,19 @@ class CalibrationReport(ArrayRecord, frozen=True, kw_only=True, eq=False):
     max_delta_e: float
 
     @classmethod
-    def of(cls, config: PyOpenColorIO.Config, working: WorkingSpace | str, predicted: NDArray[numpy.float64], reference: NDArray[numpy.float64], *, terms: int, condition: float) -> Outcome[Self]:
-        """Evaluates per-patch Oklab and Euclidean ΔE residuals between `predicted` and `reference` RGB rows in `working`."""
+    def of(
+        cls, fit: "PolynomialCalibration | Calibration", samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
+    ) -> Outcome[Self]:
+        """Compares what a fit makes of measured patches with their references, by Oklab residuals and Euclidean ΔE in `working`."""
+        source, target = numpy.unstack(numpy.array(samples, dtype=numpy.float64).reshape(-1, 2, 3), axis=1)
 
-        def measured(space_basis: NDArray[numpy.float64], report: type[Self] = cls) -> Self:
-            pred_lab = xyz_to_oklab(predicted @ space_basis.T)
-            ref_lab = xyz_to_oklab(reference @ space_basis.T)
-            residuals = pred_lab - ref_lab
+        def compared(space_basis: NDArray[numpy.float64]) -> Self:
+            residuals = xyz_to_oklab(fit.predict(source) @ space_basis.T) - xyz_to_oklab(target @ space_basis.T)
             delta = numpy.linalg.norm(residuals, axis=-1)
-            return report(
-                terms=terms,
-                condition=condition,
-                oklab_residuals=residuals,
-                delta_e=delta,
-                mean_delta_e=float(delta.sum(dtype=numpy.float64)) / max(delta.size, 1),
-                max_delta_e=float(delta.max(initial=0.0)),
-            )
+            mean, largest = float(delta.sum(dtype=numpy.float64)) / max(delta.size, 1), float(delta.max(initial=0.0))
+            return cls(terms=fit.terms, condition=fit.condition, oklab_residuals=residuals, delta_e=delta, mean_delta_e=mean, max_delta_e=largest)
 
-        return basis(config, working).map(measured)
+        return basis(config, working).map(compared)
 
 
 class PolynomialCalibration(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -92,15 +87,11 @@ class PolynomialCalibration(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """Evaluates the fitted Cheung polynomial on `(..., 3)` RGB rows."""
         return numpy.asarray(colour.characterisation.matrix_augmented_Cheung2004(values, terms=self.terms) @ self.coefficients.T, dtype=numpy.float64)
 
-    def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[CalibrationReport]:
-        """Evaluates per-patch Oklab residuals of this fit against `(measured, reference)` pairs in `working`."""
-        source, target = numpy.unstack(numpy.array(samples, dtype=numpy.float64).reshape(-1, 2, 3), axis=1)
-        return CalibrationReport.of(config, working, self.predict(source), target, terms=self.terms, condition=self.condition)
-
 
 class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     """Invertible 3x3 output-channel RGB rows with factored exposure in stops."""
 
+    terms: ClassVar[int] = 3
     color_matrix: tuple[Rgb, Rgb, Rgb] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
     exposure: Stops = 0.0
 
@@ -115,31 +106,40 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def fit(cls, samples: tuple[tuple[Rgb, Rgb], ...]) -> Outcome[Self]:
         """Returns the Cheung 2004 3x3 linear fit via `scipy.linalg.lstsq`, refusing rank-deficient or ill-conditioned fits with `RANK_DEFICIENT`."""
-        return PolynomialCalibration.fit(samples, terms=3).bind(
+        return PolynomialCalibration.fit(samples, terms=cls.terms).bind(
             lambda poly: catch(lambda: msgspec.convert({"color_matrix": poly.coefficients.tolist()}, cls), exception=ValueError)().map_error(
                 functools.partial(Fault.of, RasterReason.RANK_DEFICIENT, cls)
             )
         )
 
     @property
+    def rows(self) -> NDArray[numpy.float64]:
+        """RGB rows as an array."""
+        return numpy.array(self.color_matrix, dtype=numpy.float64)
+
+    @property
     def condition(self) -> float:
         """Condition number of the RGB rows."""
-        return float(numpy.linalg.cond(numpy.array(self.color_matrix, dtype=numpy.float64)))
+        return float(numpy.linalg.cond(self.rows))
 
     @property
     def inverted(self) -> Self:
         """Calibration undoing this one, its exposure negated."""
-        return msgspec.convert({"color_matrix": numpy.linalg.inv(numpy.array(self.color_matrix, dtype=numpy.float64)).tolist(), "exposure": -self.exposure}, type(self))
+        return msgspec.convert({"color_matrix": numpy.linalg.inv(self.rows).tolist(), "exposure": -self.exposure}, type(self))
 
     @property
     def matrix(self) -> NDArray[numpy.float64]:
         """RGB rows without factored exposure."""
-        return numpy.array(self.color_matrix, dtype=numpy.float64) * math.exp2(-self.exposure)
+        return self.rows * math.exp2(-self.exposure)
 
     @property
     def transform(self) -> PyOpenColorIO.MatrixTransform:
         """OCIO matrix transform with exposure."""
-        return matrix(numpy.array(self.color_matrix, dtype=numpy.float64))
+        return matrix(self.rows)
+
+    def predict(self, values: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+        """Corrects `(..., 3)` RGB rows."""
+        return values @ self.rows.T
 
     def normalized(
         self,
@@ -161,12 +161,6 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
             ).map(lambda exposure: msgspec.structs.replace(self, exposure=exposure))
 
         return combined(basis(config, source_space), basis(config, target_space)).outcome.map(factored)
-
-    def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[CalibrationReport]:
-        """Evaluates per-patch Oklab residuals of this 3x3 calibration against `(measured, reference)` pairs in `working`."""
-        source, target = numpy.unstack(numpy.array(samples, dtype=numpy.float64).reshape(-1, 2, 3), axis=1)
-        predicted = source @ numpy.array(self.color_matrix, dtype=numpy.float64).T
-        return CalibrationReport.of(config, working, predicted, target, terms=3, condition=self.condition)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

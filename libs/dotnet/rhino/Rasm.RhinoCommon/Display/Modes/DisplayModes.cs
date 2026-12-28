@@ -170,14 +170,13 @@ public static class DisplayModes {
     // --- [LIGHTS]
 
     public static IO<T> LightRig<T>(DisplayModeDescription draft, Func<Seq<(Guid Id, Light Light)>, IO<T>> body)
-        => Scopes.Captured(IO.lift(() => ModeStore.ReadLights(draft)), static lights => lights.Select(static entry => entry.Light))
-            .Bind(body).Bracket().OnMainThread;
+        => ModeStore.Read(draft, read => body(read.Lights));
 
     public static Step<DisplayModeDescription> LightRig(Seq<Light> lights)
         => Step.Write<DisplayModeDescription>(draft => lights.Map((light, index) => Conversions.Present(light.Id).IsSome
                 ? IO.pure(light)
                 : Scopes.Acquired(Calls.Copied(light, copy => copy.Id = ModeStore.LightId(draft, index))))
-            .MapM(identity).Bind(rig => IO.lift(() => ModeStore.WriteLights(draft, rig))).Bracket());
+            .MapM(identity).Bind(rig => IO.lift(() => ModeStore.Write(draft, lights: rig))).Bracket());
 
     // --- [VIEWPORTS]
 

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
@@ -93,13 +92,8 @@ public sealed record WaveWarp([property: Range(1, 64)] int Count = 5, [property:
         }, context.Seeded(Seed))) { Sampler = Sampler }.Result;
 }
 
-public sealed record Turbulence(int Seed = 0) : IEffect<Turbulence>, IDomains<Turbulence> {
-    public static Seq<DomainRule<Turbulence>> Domains { get; } = [
-        DomainRule.Of(static (Turbulence state) => state.Noise.DriftY, static _ => Scale.Free with { Usual = Some((-1d, 1d)) }),
-    ];
-
-    public NoiseSource Noise { get; init; } = new(
-        NoiseBasis.Perlin.Default, ShortSideLength.Create(0.05f), ShortSideLength.Create(0.022f), DriftX: 0f, DriftY: 0.35f, Evolution: 0.35f);
+public sealed record Turbulence(int Seed = 0) : IEffect<Turbulence> {
+    public NoiseSource Noise { get; init; } = new(Perlin.Default, ShortSideLength.Create(0.05f), ShortSideLength.Create(0.022f)) { DriftY = 0.35f, Evolution = 0.35f };
 
     [Description("Horizontal and vertical displacement in short sides")][Usual(0d, 0.05d)] public Vector2 Amount { get; init; } = new(0.008f, 0.007f);
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
@@ -125,8 +119,7 @@ public sealed record Turbulence(int Seed = 0) : IEffect<Turbulence>, IDomains<Tu
     public EffectNeeds Needs => !Idle && Noise.Animated ? Clock.Needs : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Noise.Validated().Map(noise =>
-            new Warp(new WarpMap.Drawn(this, context.Seeded(Seed), noise.Animated ? Clock.At(context).Held.TotalSeconds : 0d)) { Sampler = Sampler }.Result);
+        => new Warp(new WarpMap.Drawn(this, context.Seeded(Seed), Noise.Animated ? Clock.At(context).Held.TotalSeconds : 0d)) { Sampler = Sampler }.Result;
 }
 
 public sealed record EdgeCurl(

@@ -95,7 +95,7 @@ class Addon(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def built(held: Manifest, directory: Path) -> "Addon":
             listeners = EventListeners()
             entries = log(package, directory, service=held.id, version=held.version, listeners=listeners)
-            return cls(package=package, manifest=held, folder=directory, log=entries, scheduler=Scheduler(entries.record, listeners=listeners), listeners=listeners)
+            return cls(package=package, manifest=held, folder=directory, log=entries, scheduler=Scheduler(entries.record, listeners), listeners=listeners)
 
         return combined(manifest, folder).map(built)
 
@@ -129,4 +129,4 @@ class Addon(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Addon", "Manifest"]
+__all__ = ["Addon"]

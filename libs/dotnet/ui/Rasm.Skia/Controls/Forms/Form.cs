@@ -248,7 +248,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             return answers || !details.IsEmpty ? Some(Rowed()) : None;
 
             Line Rowed() {
-                FieldRow row = (Style.Rows + RowAppearance.Of(field).Rows).Fold(new FieldRow(name, control) {
+                FieldRow row = (Style.Rows + DrawnAppearance.Of(field.Appearance).Rows).Fold(new FieldRow(name, control) {
                     Key = key,
                     Help = field.Help,
                     Refused = State.Refused.Find(key),
@@ -258,7 +258,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                         .. link.ToSeq(),
                         .. (from more in folded
                            from held in Layout
-                           let chevron = DisclosureState.Of(open).Drawn(Some(held.Unfolded(key).Write(EditPhase.Commit, !open)), new Key.Named(nameof(Field<>.Folded)).Under(key), name)
+                           let chevron = Buttons.Disclosure(open, Some(held.Unfolded(key).Write(EditPhase.Commit, !open)), new Key.Named(nameof(Field<>.Folded)).Under(key), name)
                            select open || more.Rows.Exists(Owner.Configured) ? chevron.WithState(StyleState.Changed) : chevron).ToSeq(),
                         .. field.Action.Filter(action => Owner.Shown(action.Command)).Map(action => {
                             View button = action.Command.Button(State);

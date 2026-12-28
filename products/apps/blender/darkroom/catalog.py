@@ -5,7 +5,7 @@ from typing import Final
 from rasm.compositing.effects.camera.flares import lens_flare, light_rays
 from rasm.compositing.effects.camera.glare import aperture_diffraction, bloom, ghosts, glare, streaks
 from rasm.compositing.effects.camera.glass import glass, raindrops
-from rasm.compositing.effects.camera.lens import chromatic_aberration, defocus, lens_distortion, vignette
+from rasm.compositing.effects.camera.lens import defocus, lens_distortion, vignette
 from rasm.compositing.effects.camera.sensor_noise import sensor_noise
 from rasm.compositing.effects.catalog import Phase
 from rasm.compositing.effects.color.cdl import cdl
@@ -13,10 +13,11 @@ from rasm.compositing.effects.color.colorspace import convert_colorspace, gamut_
 from rasm.compositing.effects.color.curves import curves, hue_curves
 from rasm.compositing.effects.color.display import formed_view, peak_mapping, view_transform
 from rasm.compositing.effects.color.dither import dither
-from rasm.compositing.effects.color.exposure import exposure, flicker, levels, local_exposure
+from rasm.compositing.effects.color.exposure import exposure, flicker, local_exposure
 from rasm.compositing.effects.color.posterize import gradient_map, posterize
 from rasm.compositing.effects.color.primary import channel_mixer, primary_grade, saturation, tonal_zones, white_balance
 from rasm.compositing.effects.color.tone import neutral, photoreceptor, tone_curve, tony
+from rasm.compositing.effects.drawn import contour_halftone, datamosh, film_burn
 from rasm.compositing.effects.film.damage import film_damage, light_leak
 from rasm.compositing.effects.film.grain import film_grain
 from rasm.compositing.effects.film.halation import halation
@@ -33,7 +34,7 @@ from rasm.compositing.effects.patterns.shapes import gradient, letterbox, lightn
 from rasm.compositing.effects.video import analog_damage, digital_glitch, jpeg_damage
 from rasm.compositing.effects.warping.displacement import bulge, displacement_map, turbulent_displace, twirl, wave_warp
 from rasm.compositing.effects.warping.pixel_sort import pixel_sort
-from rasm.compositing.effects.warping.projections import kaleidoscope, panorama, polar_coordinates, tile
+from rasm.compositing.effects.warping.projections import kaleidoscope, panorama, polar_coordinates
 from rasm.compositing.effects.warping.transform import transform
 from rasm.compositing.registration import EffectChain
 from rasm.review.instruments import difference, exposure_contours, matte_view
@@ -67,11 +68,9 @@ effect_chain: Final = EffectChain(
                 raindrops,
                 transform,
                 kaleidoscope,
-                tile,
                 polar_coordinates,
                 panorama,
                 lens_distortion,
-                chromatic_aberration,
                 sharpen,
                 bloom,
                 glare,
@@ -92,7 +91,6 @@ effect_chain: Final = EffectChain(
                 exposure,
                 flicker,
                 white_balance,
-                levels,
                 primary_grade,
                 cdl,
                 tonal_zones,
@@ -114,12 +112,15 @@ effect_chain: Final = EffectChain(
                 posterize,
                 gradient_map,
                 halftone,
+                contour_halftone,
                 ascii_art,
                 pixel_sort,
                 outline,
                 film_damage,
+                film_burn,
                 jpeg_damage,
                 digital_glitch,
+                datamosh,
                 analog_damage,
                 letterbox,
                 (dither,),

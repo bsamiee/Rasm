@@ -109,10 +109,9 @@ def test_a_shortcut_opens_a_panel_that_has_no_place(extension: Extension, window
         drawn.append(context.region_popup is not None)
 
     quick = Panel(key="quick", items=(Label("Quick"), seen))
-    _, region = window.area()
 
     def press(key: "rna_enums.EventTypeItems", value: "rna_enums.EventValueItems") -> None:
-        window.native.event_simulate(type=key, value=value, x=region.x + region.width // 2, y=region.y + region.height // 2)
+        window.send(key, value)
         window.step()
 
     def shortcuts() -> list[tuple[str, str]]:
@@ -210,9 +209,7 @@ def test_undo_during_a_gizmo_drag_keeps_what_it_brought_back(build: Callable[[Ca
     assert bpy.ops.ed.undo_push(message="Placed") == {"FINISHED"}
     area, region = window.area()
     center = region.width // 2, region.height // 2
-    preferences = bpy.context.preferences
-    assert preferences is not None
-    travel = int(preferences.inputs.drag_threshold * preferences.system.ui_scale) + 13
+    travel = window.drag_threshold + 13
     moves: list[float] = []
 
     def moved(distance: float) -> Outcome[None]:
@@ -221,7 +218,7 @@ def test_undo_during_a_gizmo_drag_keeps_what_it_brought_back(build: Callable[[Ca
         return Ok(None)
 
     def point(dx: int, kind: "rna_enums.EventTypeItems" = "MOUSEMOVE", value: "rna_enums.EventValueItems" = "NOTHING") -> None:
-        window.native.event_simulate(type=kind, value=value, x=region.x + center[0] + dx, y=region.y + center[1])
+        window.send(kind, value, dx=dx)
         window.step()
 
     registered((GizmoGroup(key="mover", space="VIEW_3D", gizmos=(build(moved),), read=lambda _addon, _context: Ok(Some((float(center[0]), float(center[1]))))),))

@@ -1,6 +1,6 @@
-"""Surfaces a subject states: the design that forms one or the maps that hold it, with the folders a reference library holds by title."""
+"""Surfaces a word names: the design that forms one or the maps that hold it, with the folders a reference library holds by title."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 import copy
 from functools import cache, reduce
 import math
@@ -11,13 +11,18 @@ from typing import Self
 from expression import Error, Ok
 import msgspec
 
+from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Provenance, Route, Ruler
-from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
+from rasm.mahak.subjects.captures import pictures, Ruler, STILLS, told
+from rasm.mahak.subjects.sources import Lookup, Provenance, Route, Subject
+from rasm.mahak.views.shots import Scale
+from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
-from rasm.textures.materials.texture_sets import texture_files, TextureFile, TextureSet
+from rasm.records.names import words
+from rasm.textures.materials.texture_sets import HeightRange, texture_files, TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -86,20 +91,20 @@ class Design(msgspec.Struct, frozen=True, kw_only=True):
         return Medium.PRINT if self.document.printed else Medium.MATERIAL
 
     @property
-    def description(self) -> str:
+    def lacking(self) -> tuple[str, ...]:
+        """Nothing, as a design states all of itself."""
+        return ()
+
+    def described(self, _medium: Medium | None, /) -> str:
         """The stages and finished materials it lays over each other."""
         stages = " + ".join("/".join(str(stage[key]) for key in ("stage", "base", "chain") if key in stage) for stage in self.document.stages)
         return f"design of {stages}{f' on {len(self.document.variants)} sheets' if self.document.printed and self.document.variants else ''}"
 
-    @property
-    def pieces(self) -> "Outcome[Mapping[str, Design]]":
-        """The things it makes, each by the name of its specimen: a print a sheet for each of its variants, as prints differ from sheet to sheet, and any other design one.
-
-        Returns:
-            The designs, or the fault of an edit whose place the document lacks.
-        """
+    def shown(self, subject: str, form: "Outcome[Callable[[Design, str], Outcome[Drawing]]]", /) -> Outcome[Mapping[str, Drawing]]:
+        """Forms the things it makes, each by the name of its specimen: a print a sheet for each of its variants, as prints differ from sheet to sheet, and any other design one."""
         names = tuple(self.document.variants) if self.document.printed else ()
-        return keyed((name, self.document.variant(name).map(lambda document: copy.replace(self, document=document))) for name in names) if names else Ok({"": self})
+        pieces = keyed((name, self.document.variant(name).map(lambda document: copy.replace(self, document=document))) for name in names) if names else Ok({"": self})
+        return combined(pieces, form).bind(lambda pieces, form: keyed((name, form(piece, subject)) for name, piece in pieces.items()))
 
     def picture(self, name: str, /) -> Outcome[Path]:
         """Finds a picture by its path from the folder of the design, or by the title of its folder in the library, `title/picture.tif`."""
@@ -161,27 +166,29 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
         stated = RecordFile(path=folder / "source.json", decoder=msgspec.json.Decoder(_Stated)).found().map(lambda found: found.default_value(_Stated()))
         return stated.bind(lambda held: combined(Ok(held), TextureSet.read(files)).map(surface))
 
-    @staticmethod
-    def recognized(files: Iterable[Path], /) -> Outcome[bool]:
-        """Whether the names of some pictures tell the maps of one surface: its relief, or a color beside another map. A library whose words for maps are missing is a fault."""
-
-        def surface(files: Mapping[Path, TextureFile | None], /) -> bool:
-            told = tuple(file for file in files.values() if file is not None)
-            return any(file.holds("slope") or file.holds("height") for file in told) or (len(told) > 1 and any(file.holds("base_color") for file in told))
-
-        return texture_files(files).map(surface)
-
     @property
-    def files(self) -> tuple[Path, ...]:
-        """Every map once, a packed one included."""
-        return tuple(self.textures.files)
+    def lacking(self) -> tuple[str, ...]:
+        """What the ledger still needs of its origin."""
+        return self.provenance.lacking
 
-    @property
-    def description(self) -> str:
+    def described(self, _medium: Medium | None, /) -> str:
         """The maps it holds, the meters they span and the files no map was read from."""
         extent = self.provenance.settings.get("width") or ("of unknown width" if self.textures.size is None else f"{self.textures.size[0]:g} m across")
         unread = f"without {', '.join(file.name for file in self.textures.unmatched)}, which names no map" if self.textures.unmatched else ""
         return ", ".join(filter(None, (f"maps of {', '.join(file.suffix.replace('_', ' ') for file in self.textures.files.values())}", extent, unread)))
+
+    def shown(self, _subject: str, _form: object, /) -> Outcome[Mapping[str, Drawing]]:
+        """Measures the set, one without a stated size taken as a meter across. Heights its normal map contradicts stand for nothing."""
+        columns, rows = self.textures.native
+        textures = self.textures if self.textures.size is not None else copy.replace(self.textures, size=(1.0, rows / columns))
+
+        def drawn(found: HeightRange, hashes: tuple[bytes, ...], /) -> Mapping[str, Drawing]:
+            relief = (found.depth if self.relief is None else self.relief) if found.agreement is None or found.agreement >= 0.5 else 0.0
+            name = content_hash(Drawing, textures.size, relief, tuple(zip((file.name for file in textures.files), hashes, strict=True))).hex()
+            scale = Scale.ASSUMED if self.textures.size is None else Scale.STATED
+            return {"": Drawing(name=name, provenance=self.provenance, bounds=textures.size, textures=textures, relief=relief, scale=scale)}
+
+        return combined(textures.relief(), accumulated(map(file_hash, textures.files))).map(drawn)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -209,6 +216,32 @@ def _placed(held: object, steps: Sequence[str], value: object, /) -> object:
             return [*rows[:nth], _placed(rows[nth], rest, value), *rows[nth + 1 :]]
         case _:
             raise ValueError(f"{'.'.join(steps)} goes into a value that holds nothing")
+
+
+# --- [MAPS]
+
+
+def mapped(lookup: Lookup, path: Path, files: tuple[Path, ...], word: str, said: str, /) -> Outcome[Subject] | None:
+    """Recognizes a folder of pictures whose names tell the maps of one surface: its relief, or a color beside another map, unless a person says it holds photographs or renders. A library whose words for maps are missing is a fault."""
+    maps = tuple(file for file in pictures(files) if path.is_dir() and file.suffix.lower() in STILLS and "preview" not in words(file.stem.casefold()))
+    match told(said) if maps else None:
+        case Ok(known) if known.provenance.route not in {Route.PHOTOGRAPH, Route.RENDER}:
+            width = known.captures[0].ruler or known.captures[0].width or lookup.width
+        case Error() as refused:
+            return refused
+        case _:
+            return None
+
+    def subject(own: Maps, /) -> Subject:
+        return Subject(name=f"{path.parent.name}/{path.name}", word=word, source=own, medium=Medium.MATERIAL, reference=own.reference, folder=path)
+
+    match texture_files(maps):
+        case Ok(held):
+            names = tuple(file for file in held.values() if file is not None)
+            tells = any(file.holds("slope") or file.holds("height") for file in names) or (len(names) > 1 and any(file.holds("base_color") for file in names))
+            return Maps.of(path, maps, width).map(subject) if tells else None
+        case Error() as refused:
+            return refused
 
 
 # --- [LIBRARY]

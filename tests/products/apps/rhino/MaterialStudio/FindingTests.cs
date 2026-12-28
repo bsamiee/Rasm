@@ -5,7 +5,7 @@ using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents;
 using Rasm.Storage.Files;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -80,8 +80,8 @@ public sealed class FindingTests {
             Tile = Some(new Key.Named("limewashed_render").Under(new Key.Named("material_plaster"))),
         };
 
-        string saved = JsonSerializer.Serialize(left, DictionaryCodec.Options);
+        string saved = JsonSerializer.Serialize(left, RhinoJson.Options);
 
-        Assert.Equal(left, JsonSerializer.Deserialize<GalleryPosition>(saved, DictionaryCodec.Options));
+        Assert.Equal(left, JsonSerializer.Deserialize<GalleryPosition>(saved, RhinoJson.Options));
     }
 }

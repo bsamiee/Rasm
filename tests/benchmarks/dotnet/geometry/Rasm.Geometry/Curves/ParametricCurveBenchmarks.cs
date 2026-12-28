@@ -17,22 +17,21 @@ public class ParametricCurveBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms = toSeq(new DeterministicLcg(53u).Generate(Harmonics, static (rng, index) => {
-            int frequency = index + 1;
-            (Vector3D<double> cosine, DeterministicLcg next) = rng.NextTriple(-1d, 1d, static (x, y, z) => new Vector3D<double>(x, y, z));
-            return ((frequency, cosine / frequency, cosine.Cross(new Vector3D<double>(0d, 0d, 1d)) / frequency), next);
-        }).Items);
+        Random random = new(53);
+        Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms = toSeq(Enumerable.Range(1, Harmonics)).Map(frequency => {
+            Vector3D<double> cosine = new(Drawn(), Drawn(), Drawn());
+            return (frequency, cosine / frequency, cosine.Cross(new Vector3D<double>(0d, 0d, 1d)) / frequency);
+        }).Strict();
         ParametricCurve curve = ParametricCurve.Harmonic.Validated(terms).ThrowIfFail();
         _curve = curve;
-        _parameters = new DeterministicLcg(54u).Generate(Samples, static (rng, index) => {
-            (double offset, DeterministicLcg next) = rng.NextRange(0d, 1d);
-            return ((index + offset) * double.Tau / Samples, next);
-        }).Items;
+        _parameters = [.. Enumerable.Range(0, Samples).Select(index => (index + random.NextDouble()) * double.Tau / Samples)];
         toSeq(_parameters.Where(static (_, index) => index % 17 is 0)).Iter(at => {
             Vector3D<double> reference = terms.Fold(default(Vector3D<double>), (sum, term) =>
                 sum + term.Cosine * double.Cos(term.Frequency * at) + term.Sine * double.Sin(term.Frequency * at));
             DigestValidator.RequireFiniteInRange(nameof(Evaluate), (curve.At(at) - reference).Length(), 0d, 1e-10d);
         });
+
+        double Drawn() => double.Lerp(-1d, 1d, random.NextDouble());
     }
 
     [Benchmark(OperationsPerInvoke = Samples)]

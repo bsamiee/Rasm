@@ -19,42 +19,34 @@ public closed record ClipParticipation {
 
     public sealed record Except(HashSet<Guid> Objects, HashSet<int> Layers) : ClipParticipation;
 
+    private Option<(HashSet<Guid> Objects, HashSet<int> Layers, bool Excluded)> Listed
+        => this switch {
+            Everything => None,
+            Only only => Some((only.Objects, only.Layers, Excluded: false)),
+            Except except => Some((except.Objects, except.Layers, Excluded: true)),
+        };
+
+    private static ClipParticipation Of(HashSet<Guid> objects, HashSet<int> layers, bool excluded) => excluded ? new Except(objects, layers) : new Only(objects, layers);
+
     public static ClipParticipation Of(ClippingPlaneSurface surface) {
         surface.GetClipParticipation(out System.Collections.Generic.IEnumerable<Guid> objects, out System.Collections.Generic.IEnumerable<int> layers, out bool exclusion);
-        return (surface.ParticipationListsEnabled, exclusion) switch {
-            (false, _) => new Everything(),
-            (true, false) => new Only(toHashSet(objects), toHashSet(layers)),
-            (true, true) => new Except(toHashSet(objects), toHashSet(layers)),
-        };
+        return surface.ParticipationListsEnabled ? Of(toHashSet(objects), toHashSet(layers), exclusion) : new Everything();
     }
 
-    public static IO<ClipParticipation> OnlyLayers(RhinoDoc doc, HashSet<Guid> objects, HashSet<Guid> layerIds)
-        => ResolveLayerIndices(doc, layerIds).Map<ClipParticipation>(indices => new Only(objects, indices));
-
-    public static IO<ClipParticipation> ExceptLayers(RhinoDoc doc, HashSet<Guid> objects, HashSet<Guid> layerIds)
-        => ResolveLayerIndices(doc, layerIds).Map<ClipParticipation>(indices => new Except(objects, indices));
+    public static IO<ClipParticipation> OfLayers(RhinoDoc doc, HashSet<Guid> objects, HashSet<Guid> layerIds, bool excluded = false)
+        => toSeq(layerIds).MapM(id => Layers.Table.Find(doc, id)).Map(rows => Of(objects, toHashSet(rows.Map(static layer => layer.Index)), excluded)).OnMainThread;
 
     public IO<HashSet<Guid>> LayerIds(RhinoDoc doc)
-        => IO.lift(() => this switch {
-            Everything => HashSet<Guid>(),
-            Only only => toHashSet(toSeq(only.Layers).Choose(index => Optional(doc.Layers.FindIndex(index)).Filter(static layer => !layer.IsDeleted).Map(static layer => layer.Id))),
-            Except except => toHashSet(toSeq(except.Layers).Choose(index => Optional(doc.Layers.FindIndex(index)).Filter(static layer => !layer.IsDeleted).Map(static layer => layer.Id))),
-        }).OnMainThread;
+        => IO.lift(() => toHashSet(Listed.ToSeq().Bind(static held => toSeq(held.Layers))
+            .Choose(index => Optional(doc.Layers.FindIndex(index)).Filter(static layer => !layer.IsDeleted).Map(static layer => layer.Id)))).OnMainThread;
+
+    internal Option<ClipParticipation> Moved(int source, int target)
+        => Listed.Filter(held => held.Layers.Contains(source)).Map(held => Of(held.Objects, held.Layers.Remove(source).TryAdd(target), held.Excluded));
 
     internal void Write(ClippingPlaneSurface surface) {
-        Action apply = this switch {
-            Everything => surface.ClearClipParticipationLists,
-            Only only => () => surface.SetClipParticipation(only.Objects, only.Layers, isExclusionList: false),
-            Except except => () => surface.SetClipParticipation(except.Objects, except.Layers, isExclusionList: true),
-        };
-        apply();
-        surface.ParticipationListsEnabled = this is not Everything;
+        _ = Listed.Match(Some: held => surface.SetClipParticipation(held.Objects, held.Layers, held.Excluded), None: surface.ClearClipParticipationLists);
+        surface.ParticipationListsEnabled = Listed.IsSome;
     }
-
-    private static IO<HashSet<int>> ResolveLayerIndices(RhinoDoc doc, HashSet<Guid> layerIds)
-        => toSeq(layerIds).MapM(id => Layers.Table.Find(doc, id))
-            .Map(static layers => toHashSet(layers.Map(static layer => layer.Index)))
-            .OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

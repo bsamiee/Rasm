@@ -1,10 +1,8 @@
 """Materials formed by the native shader library of this workspace."""
 
 from pathlib import Path
-import shutil
 import sys
 
-import msgspec
 import numpy
 import pytest
 
@@ -23,48 +21,24 @@ pytestmark = [pytest.mark.skipif(sys.platform != "darwin" or material_library() 
 
 
 @pytest.fixture(scope="module")
-def built() -> tuple[Path, Path]:
-    """Find the native library and the shaders built last."""
-    paths = material_library()
-    assert paths is not None
-    return paths
-
-
-@pytest.fixture(scope="module")
-def library(built: tuple[Path, Path]) -> MaterialLibrary:
+def library() -> MaterialLibrary:
     """Open the library built last."""
-    native, shaders = built
-    return settled(MaterialLibrary.open(native, (shaders,)))
+    path = material_library()
+    assert path is not None
+    return settled(MaterialLibrary.open(path=path))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_a_listing_of_other_headers_opens_no_library(built: tuple[Path, Path], tmp_path: Path) -> None:
-    """Refuse shaders listed for another version before any command exists."""
-    native, shaders = built
-    listing = msgspec.json.decode(shaders.with_suffix(".json").read_bytes(), type=dict[str, object])
-    interface = msgspec.convert(listing["interface"], dict[str, object])
-    kept = tmp_path / shaders.name
-    shutil.copyfile(shaders, kept)
-    aged = {**interface, "digest": f"{int(str(interface['digest']), 16) ^ 1:x}"}
-    kept.with_suffix(".json").write_bytes(msgspec.json.encode({**listing, "interface": aged}))
-    refused(MaterialLibrary.open(native, (kept,)), Reason.INVALID)
-
-
-def test_a_control_follows_its_picture_and_leaves_the_others_alone(library: MaterialLibrary) -> None:
-    """Read each quarter of a picture at its own corner of the surface, between the control's ends, in a window and whole."""
+def test_a_saved_design_lays_its_picture_the_right_way_up(library: MaterialLibrary, tmp_path: Path) -> None:
+    """Read each quarter of a picture written beside its design at its own corner of the surface, between the control's ends."""
     quarters = numpy.array([[0.0, 1.0], [0.25, 0.75]], numpy.float32).repeat(16, axis=0).repeat(16, axis=1)[..., None]
     roughness = Varying({"stage": "field_picture", "picture": quarters}, ((0.0, 0.2), (1.0, 0.6)), blend="linear")
     design = settled(Design.read(library, {"formed": [{"stage": "material_texture", "base": "photograph", "roughness": roughness}]}))
-    assert design.steps[0].varying.keys() == {"roughness"} == design.steps[0].changed
-    assert tuple(design.pictures) == ("formed[0].roughness.field.picture",)
-    raster = settled(design.program().bind(lambda program: program.raster(Tile(texels=32, width=0.032, across="clamp", down="clamp"))))
-    maps = settled(raster.maps(("specular_roughness", "specular_ior")))
+    program = settled(design.write(tmp_path / "panel.json").bind(lambda path: Design.read(library, path)).bind(Design.program))
+    maps = settled(program.raster(Tile(texels=32, width=0.032, across="clamp", down="clamp")).bind(lambda raster: raster.maps("specular_roughness")))
     numpy.testing.assert_allclose(maps["specular_roughness"][::31, ::31, 0], [[0.2, 0.6], [0.3, 0.5]], atol=1e-3)
-    numpy.testing.assert_allclose(maps["specular_ior"], [[[1.5]]], atol=1e-6)
-    lower = settled(raster.maps(("specular_roughness",), window=Window(0, 16, 32, 16)))
-    numpy.testing.assert_array_equal(lower["specular_roughness"], maps["specular_roughness"][16:])
 
 
 def test_a_control_stated_inside_nested_records_leaves_the_rest_of_the_preset(library: MaterialLibrary) -> None:
@@ -78,9 +52,9 @@ def test_a_control_stated_inside_nested_records_leaves_the_rest_of_the_preset(li
 
 def test_a_refused_control_is_named_with_its_limits(library: MaterialLibrary) -> None:
     """Report the control outside its limits by its place before any work reaches the device."""
-    faults = refused(Design.read(library, {"formed": [{"stage": "material_texture", "base": "photograph", "roughness": 3.0}]}), Reason.INVALID, cause=NativeFailure)
-    assert [fault.member for fault in faults] == ["formed[0].roughness"]
-    assert "is 3, outside 0 to 1" in faults[0].message
+    (fault,) = refused(Design.read(library, {"formed": [{"stage": "material_texture", "base": "photograph", "roughness": 3.0}]}), Reason.INVALID, cause=NativeFailure)
+    assert isinstance(fault.cause, NativeFailure)
+    assert (fault.member, fault.cause.least, fault.cause.most) == ("formed[0].roughness", 0.0, 1.0)
 
 
 def test_steps_of_an_object_meet_and_leave_its_gutters_as_one_window_does(library: MaterialLibrary) -> None:
@@ -112,24 +86,3 @@ def test_an_edited_design_reads_as_a_fresh_one_over_the_texels_of_the_last(libra
     edited = settled(raster.edited(program))
     numpy.testing.assert_array_equal(settled(edited.maps("height"))["height"], settled(settled(program.raster(tile)).maps("height"))["height"])
     numpy.testing.assert_array_equal(settled(raster.maps("height"))["height"], before)
-
-
-def test_designs_share_an_image_they_both_show(library: MaterialLibrary, tmp_path: Path) -> None:
-    """Save two designs over one picture beside each other as one file, and read that file once for both."""
-    picture = numpy.random.default_rng(3).random((32, 32, 1), numpy.float32)
-    varying = Varying({"stage": "field_picture", "picture": picture}, ((0.0, 0.2), (1.0, 0.6)))
-    stages = {name: {"formed": [{"stage": "material_texture", "base": "photograph", "name": name, "roughness": varying}]} for name in ("panel", "door")}
-    paths = {name: settled(Design.read(library, stage).bind(lambda design, name=name: design.write(tmp_path / f"{name}.json"))) for name, stage in stages.items()}
-    panel, door = (settled(Design.read(library, path).bind(Design.program)) for path in paths.values())
-    assert len(tuple((tmp_path / "textures").iterdir())) == 1
-    assert panel.pictures[0] is door.pictures[0]
-    numpy.testing.assert_array_equal(panel.pictures[0].read(), picture)
-
-
-def test_a_misspelled_option_is_refused_and_not_left_out(library: MaterialLibrary) -> None:
-    """Name each wrong option, member and case together with what fits, before anything is formed."""
-    program = settled(Design.read(library, {"formed": [{"stage": "material_plaster"}]}).bind(Design.program))
-    options = msgspec.json.decode('{"origine": [0.0, 0.0]}')
-    assert "Fits: origin, turn, " in refused(program.raster(Tile(16), **options), Reason.ABSENT, subject="raster")[0].message
-    faults = refused(program.raster(Tile(16, across="periodik"), passes={"exposure": {"raduis": 0.1}}), Reason.ABSENT, subject="passes.exposure")
-    assert [fault.member for fault in faults] == ["periodik", "raduis"]

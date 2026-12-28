@@ -5,6 +5,7 @@ using Rasm.Benchmarking;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 using Rasm.Materials.Maps;
 
 namespace Rasm.Materials.Metal.Benchmarks;
@@ -31,13 +32,14 @@ public class MaterialRasterBenchmarks {
         PixelExtent size = PixelExtent.Validated(PictureSide, PictureSide).ThrowIfFail();
         PixelFrame picture = new PixelFrame(default, size, size, new PixelContent.Values(), static _ => { })
             .Sampled(new PixelContent.Values(), static index => new Vector4((float)(index % PictureSide) / (PictureSide - 1)));
-        MaterialField ramp = MaterialField.Of("ramp", new field_picture { sampling = field_sampling.linear },
-            slots: [MaterialSlot.Picture(static (ref field_picture field) => ref field.picture, picture)]);
-        MaterialSurface surface = MaterialSurface.Of(new material_texture { color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), ior = 1.5f },
-                MaterialSlot.Follow(static (ref material_texture stage) => ref stage.roughness, ramp, (0d, 0.25f), (1d, 0.75f)))
-            .Then(new material_displacement { height = Below }).Then(new material_displacement()).Named("cover");
         (MaterialDesign design, MaterialRaster raster) = (from library in MetalMaterials.Default
-                                                          from made in IO.lift(MaterialDesign.Of(surface, library))
+                                                          from made in IO.lift(MaterialDesign.Of("body", new material_texture { color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), ior = 1.5f }, library)
+                                                              .Bind(body => body.Edit(
+                                                                  MaterialEdit.Field("ramp", new field_picture { sampling = field_sampling.linear }),
+                                                                  MaterialEdit.Set($"ramp.{nameof(field_picture.picture)}", picture),
+                                                                  body.Control("body", static (ref material_texture stage) => ref stage.roughness).Follow("ramp", (0d, 0.25f), (1d, 0.75f)),
+                                                                  MaterialEdit.Add("relief", new material_displacement { height = Below }),
+                                                                  MaterialEdit.Add("cover", new material_displacement()))))
                                                           from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
                                                           from program in use(library.Compile(made))
                                                           from held in use(program.Raster(new MaterialDomain.Tile(extent) { Edges = (WrapMode.Clamp, WrapMode.Clamp) }))

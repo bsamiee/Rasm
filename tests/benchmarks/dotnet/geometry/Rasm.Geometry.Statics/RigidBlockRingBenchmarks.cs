@@ -32,10 +32,9 @@ public class RigidBlockRingBenchmarks {
         double measure = sweep * (Outer * Outer - Inner * Inner) / 2d;
         double reach = 2d / 3d * (Outer * Outer * Outer - Inner * Inner * Inner) / (Outer * Outer - Inner * Inner) * double.Sin(sweep / 2d) / (sweep / 2d);
         Seq<double> angles = toSeq(Generate.LinearSpaced(Blocks + 1, double.Pi, 0d));
-        (int loadedBlock, _) = new DeterministicLcg(71u).NextInt(Blocks / 5, Blocks / 3);
         Seq<Seq<Load>> weights = angles.Zip(angles.Tail, static (first, second) => (first + second) / 2d).Map((angle, index) => {
             Load weight = Load.Weight(measure, Complex.FromPolarCoordinates(reach, angle), 1d).ThrowIfFail();
-            return Loading is RingLoading.EccentricPointLoad && index == loadedBlock
+            return Loading is RingLoading.EccentricPointLoad && index == Blocks / 4
                 ? Seq(weight, Load.Weight(measure * Blocks / 8d, Complex.FromPolarCoordinates(Outer, angle), 1d).ThrowIfFail())
                 : Seq(weight);
         }).Strict();

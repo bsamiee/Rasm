@@ -1,5 +1,4 @@
 internal import AccessibilityControl
-internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 public import Applications

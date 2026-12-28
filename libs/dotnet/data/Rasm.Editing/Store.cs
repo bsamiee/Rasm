@@ -96,7 +96,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     private static IO<SourceState> Read(StateSource<T> source)
         => source.Targets.Map(targets => new SourceState(
-            targets.Map(static target => target.Value).Strict(), source.Positional ? None : Some(toHashSet(targets.Map(static target => target.Identity)))));
+            targets.Map(static target => target.Value).Strict(), source.Positional ? None : Some(toHashSet(targets.Map(static target => target.Key)))));
 
     // --- [LIFETIME]
 
@@ -314,10 +314,4 @@ public sealed class Store<T> : IDisposable where T : notnull {
                     Fields = edits.Fold(LanguageExt.HashSet<Key>.Empty, static (fields, row) => fields.Union(row.Edit.Fields).TryAdd(row.Property.Key)),
                 })),
         };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Store {
-    public static IO<Store<T>> Open<T>(StateSource<T> source, QuantityFormat format) where T : notnull => Store<T>.Opened(source, format);
 }

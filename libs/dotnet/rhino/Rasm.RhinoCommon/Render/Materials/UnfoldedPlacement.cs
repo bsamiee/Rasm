@@ -60,9 +60,8 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
     // --- [RENEWAL]
 
     public static IO<Unit> Follow(RhinoDoc doc, string label)
-        => DocumentEvents.ObjectReplaced.In(doc)
-            .Choose(change => Conversions.Present(doc is { UndoActive: false, RedoActive: false }, change.Added.Id)).PerTurn()
-            .Within(ids => Renew(doc, label, ids.Filter(id => doc.Objects.FindId(id) is not null).Strict()).Map(unit));
+        => Commits.Follow(doc, label, DocumentEvents.ObjectReplaced.In(doc).Choose(static change => Some(change.Added.Id)),
+            ids => Renew(doc, label, ids.Filter(id => doc.Objects.FindId(id) is not null).Strict()).Map(unit));
 
     public static IO<int> Renew(RhinoDoc doc, string label, Seq<Guid> objects)
         => (from units in DocumentUnits.Read(doc)

@@ -60,6 +60,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "MaterialsTests",
+        "name": "MaterialsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "RenderingTests",
         "name": "RenderingTests"
       }
@@ -261,6 +268,13 @@
         "containerPath": "container:../..",
         "identifier": "InterfaceTests",
         "name": "InterfaceTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "ViewportTests",
+        "name": "ViewportTests"
       }
     }
   ],

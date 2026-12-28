@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
-from hashlib import file_digest
 from importlib import import_module
 from os.path import relpath
 from pathlib import Path
@@ -16,7 +15,8 @@ from expression.collections import seq
 from rasm.datablocks.errors import bpy_call
 from rasm.records.faults import accumulated, Fault, Faults, Outcome
 from rasm.records.files import atomic_write
-from rasm.records.hashes import content_hash
+from rasm.records.hashes import content_hash, file_hash
+from rasm.records.transactions import unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -58,9 +58,8 @@ def write_layer(
     def staged(layer: Path) -> Outcome[None]:
         with ExitStack() as scope:
             networks = settings["export_materials"] and (settings["generate_preview_surface"] or settings["generate_materialx_network"])
-            hooked = register_hook(scope, hook, scene, settings, reports.__setitem__) if hook is not None and networks else None
-            layered = run(layer) if hooked is None else hooked.bind(lambda _: run(layer))
-            settled = layered.bind(lambda _: accumulated(reports.values()))
+            hooked = register_hook(scope, hook, scene, settings, reports.__setitem__) if hook is not None and networks else Ok(None)
+            settled = hooked.bind(lambda _: run(layer)).bind(lambda _: accumulated(reports.values()))
             if layer.suffix.casefold() == ".usdz":
                 return settled.map(lambda _: None)
             return settled.bind(lambda _: bpy_call(path, publish_dependencies, layer, path, relative=bool(settings["relative_paths"])).bind(identity)).map(placed.extend)
@@ -98,16 +97,11 @@ def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) 
             anchored = (shade.UdimUtils.ResolveUdimPath(identifier, layer) if shade.UdimUtils.IsUdimIdentifier(identifier) else "") or sdf.ComputeAssetPathRelativeToLayer(layer, identifier)
             outer, member = ar.SplitPackageRelativePathOuter(anchored)
             path = Path(outer)
-            if not path.is_absolute():
+            sibling = path.relative_to(directory) if path.is_relative_to(directory) else None
+            if not path.is_absolute() or (sibling is None and Path(original).is_absolute()):
                 return asset
-            local = path.is_relative_to(directory)
-            if not local and Path(original).is_absolute():
-                return asset
-            published = path
-            if local:
-                sibling = path.relative_to(directory)
-                owner = bundle if next(iter(sibling.parts), "") in names else destination.parent
-                published = destination if path == staged else owner / sibling
+            owner = bundle if sibling is not None and names.issuperset(sibling.parts[:1]) else destination.parent
+            published = path if sibling is None else destination if path == staged else owner / sibling
             name = published.as_posix()
             if relative_paths and published.drive == target.drive:
                 reference = Path(relpath(published, target.parent)).as_posix()
@@ -146,11 +140,7 @@ def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) 
 
 
 def _asset_digest(directory: Path, files: Iterable[Path], /) -> str:
-    def entry(path: Path, /) -> tuple[str, bytes]:
-        with path.open("rb") as stream:
-            return path.relative_to(directory).as_posix(), file_digest(stream, "sha256").digest()
-
-    return content_hash(Path, tuple(map(entry, sorted(files)))).hex()
+    return content_hash(Path, tuple((path.relative_to(directory).as_posix(), unwrap(file_hash(path))) for path in sorted(files))).hex()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

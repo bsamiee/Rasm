@@ -73,12 +73,12 @@ public closed record RenderChannel {
                var size => Fault.Of(RhinoReason.Unsupported, (channel.Id, size)),
            }
            from read in Native.Available
-               ? Block<float>(channel, region, bytes, None, block => Received(Borrowed(channel), block), channel)
+               ? Block<float>(channel, region, bytes, block => Received(Borrowed(channel), block), channel)
                : Bounded(region, bytes, channel.Id).Bind(_ => Try.lift(() => Read(channel, region, bytes / sizeof(float), order)).Run())
            select read;
 
     internal static unsafe Fin<Memory2D<float>> Exact(Standard channel, rhino_channel_source source, Rectangle region)
-        => Block<float>(channel, region, channel.PixelBytes, None, pixels => Received(source, pixels), channel);
+        => Block<float>(channel, region, channel.PixelBytes, pixels => Received(source, pixels), channel);
 
     internal static unsafe Fin<Unit> Exact(Standard channel, rhino_channel_source source, Rectangle region, Span2D<float> target)
         => target.Height == region.Height && (long)target.Width * sizeof(float) == (long)region.Width * channel.PixelBytes
@@ -98,23 +98,48 @@ public closed record RenderChannel {
            }
            select unit;
 
+    [Description("Memory for a region, four samples a pixel")]
+    internal static Fin<Memory2D<float>> Blank(Rectangle region)
+        => Fault.Unless((long)region.Width * region.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, region)
+            .Map(_ => new Memory2D<float>(GC.AllocateUninitializedArray<float>(4 * region.Width * region.Height), region.Height, 4 * region.Width));
+
+    [Description("One channel stored as a plane, or one plane for each of its components, as four samples a pixel")]
     internal static Fin<Memory2D<float>> Interleaved(int width, Seq<Memory2D<float>> planes)
         => from first in planes.Head.ToFin(Fault.Of(RhinoReason.Missing, planes.Count))
            from valid in Fault.Unless(width > 0 && first.Height > 0 && (long)width * first.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, (width, first.Height))
-           from aligned in Fault.Unless(planes.ForAll(plane => plane.Height == first.Height && plane.Width > 0 && plane.Width % width is 0),
+           from aligned in Fault.Unless(first.Width > 0 && first.Width % width is 0 && planes.Tail.ForAll(plane => (plane.Height, plane.Width) == (first.Height, width) && first.Width == width),
                RhinoReason.Invalid, planes.Map(static plane => (plane.Height, plane.Width)))
-           let channels = planes.Sum(plane => (long)plane.Width / width)
-           from pixels in channels switch {
+           let lanes = planes.Count is 1 ? first.Width / width : planes.Count
+           from pixels in lanes switch {
                4 when planes.Count is 1 => Fin.Succ(first),
-               1 or 3 or 4 => Woven(planes, width, first.Height, (int)channels),
-               _ => Fault.Of(RhinoReason.Unsupported, channels),
+               1 or 3 or 4 => Laid(planes, width, first.Height, lanes),
+               _ => Fault.Of(RhinoReason.Unsupported, lanes),
            }
            select pixels;
+
+    private static Memory2D<float> Laid(Seq<Memory2D<float>> planes, int width, int height, int lanes) {
+        Memory2D<float> pixels = new(GC.AllocateUninitializedArray<float>(4 * width * height), height, 4 * width);
+        _ = Parallel.For(0, height, row => {
+            Span2D<float> target = pixels.Span.GetRowSpan(row).AsSpan2D(width, 4);
+            if (planes is [var whole]) Widen(whole.Span.GetRowSpan(row).AsSpan2D(width, lanes), target);
+            else {
+                target.GetColumn(3).Fill(1f);
+                for (int lane = 0; lane < lanes; lane++) planes[lane].Span.GetRowSpan(row).CopyTo(target.GetColumn(lane));
+            }
+        });
+        return pixels;
+    }
+
+    [Description("A row for each pixel, laid out as four samples. A lone value fills all three colors, and what holds no alpha is opaque")]
+    internal static void Widen(ReadOnlySpan2D<float> samples, Span2D<float> pixels) {
+        pixels.GetColumn(3).Fill(1f);
+        for (int lane = 0; lane < int.Max(3, samples.Width); lane++) samples.GetColumn(int.Min(lane, samples.Width - 1)).CopyTo(pixels.GetColumn(lane));
+    }
 
     // --- [PIXELS]
 
     internal static unsafe Fin<Memory2D<byte>> Pixels(Custom channel, rhino_channel_source source, Rectangle region)
-        => Block<byte>(channel, region, channel.PixelSize, None, pixels => Received(source, pixels), channel);
+        => Block<byte>(channel, region, channel.PixelSize, pixels => Received(source, pixels), channel);
 
     internal static unsafe Fin<Unit> Pixels<T>(RenderChannel channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<T> pixels) where T : unmanaged
         => from bounds in Bounded(region, channel.PixelBytes, channel)
@@ -127,16 +152,11 @@ public closed record RenderChannel {
         => Bounded(region, channel.PixelSize, channel)
             .Map(bounds => new Memory2D<byte>(new byte[(int)bounds.Bytes], region.Height, (int)bounds.Stride));
 
-    internal static Fin<Memory2D<T>> Block<T>(
-        object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<T>> seed, NativeEntry<rhino_pixels> fill, object held) where T : unmanaged
+    internal static Fin<Memory2D<T>> Block<T>(object subject, Rectangle region, int pixelBytes, NativeEntry<rhino_pixels> fill, object held) where T : unmanaged
         => from bounds in Bounded(region, pixelBytes, subject)
            let width = (int)(bounds.Stride / sizeof(T))
-           from aligned in Fault.Unless(seed.ForAll(source => source.Height == region.Height && source.Width == width), RhinoReason.Mismatched, (subject, region, width))
            let data = GC.AllocateUninitializedArray<T>((int)(bounds.Bytes / sizeof(T)))
-           from filled in Native.Value<Unit>(subject, _ => {
-               seed.Iter(source => source.Span.CopyTo(data));
-               return Filled(data.AsSpan2D(region.Height, width), region, pixelBytes, fill);
-           }, held)
+           from filled in Native.Value<Unit>(subject, _ => Filled(data.AsSpan2D(region.Height, width), region, pixelBytes, fill), held)
            select new Memory2D<T>(data, region.Height, width);
 
     // --- [TRANSFER]
@@ -192,40 +212,13 @@ public closed record RenderChannel {
             return fill(&pixels);
         }
     }
-
-    private static Memory2D<float> Woven(Seq<Memory2D<float>> planes, int width, int height, int channels) {
-        (Memory2D<float> Plane, int Count, int Lane)[] lanes = [.. from plane in planes
-                                                               let count = plane.Width / width
-                                                               from lane in toSeq(Range(0, count))
-                                                               select (plane, count, lane)];
-        Action<int, Span2D<float>> alpha = channels is 4
-            ? (row, target) => CopiedLane(row, width, target, 3, lanes[3])
-            : static (_, target) => target.GetColumn(3).Fill(1f);
-        Memory2D<float> pixels = new(GC.AllocateUninitializedArray<float>(4 * width * height), height, 4 * width);
-        _ = Parallel.For(0, height, row => {
-            Span2D<float> target = pixels.Span.GetRowSpan(row).AsSpan2D(width, 4);
-            CopiedLane(row, width, target, 0, lanes[0]);
-            CopiedLane(row, width, target, 1, lanes[channels is 1 ? 0 : 1]);
-            CopiedLane(row, width, target, 2, lanes[channels is 1 ? 0 : 2]);
-            alpha(row, target);
-        });
-        return pixels;
-    }
-
-    private static void CopiedLane(int row, int width, Span2D<float> target, int at, (Memory2D<float> Plane, int Count, int Lane) source)
-        => source.Plane.Span.GetRowSpan(row).AsSpan2D(width, source.Count).GetColumn(source.Lane).CopyTo(target.GetColumn(at));
 }
 
-public closed record ChannelRequest {
-    public sealed record Automatic : ChannelRequest;
-    public sealed record Listed(params Seq<Guid> Channels) : ChannelRequest;
-
+[Description("Channels a render fills beside its picture. Without a list, those Rhino picks by itself")]
+public sealed record ChannelRequest(Option<Seq<Guid>> Listed = default) {
     public Seq<Guid> Requested
-        => this switch {
-            Automatic => Seq(RenderWindow.StandardChannels.RGBA, RenderWindow.StandardChannels.DistanceFromCamera, RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds)
-                .Map(RenderWindow.ChannelId),
-            Listed { Channels: var ids } => ids,
-        };
+        => Listed.IfNone(static () => Seq(RenderWindow.StandardChannels.RGBA, RenderWindow.StandardChannels.DistanceFromCamera, RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds)
+            .Map(RenderWindow.ChannelId));
 
     private Seq<RenderChannel.Standard> Standards => Requested.Map(static id => new RenderChannel.Standard(RenderWindow.StandardChannelForGuid(id)));
 
@@ -253,20 +246,19 @@ public closed record ChannelRequest {
 
     private Option<ChannelRequest> Added(Seq<RenderChannel> channels) {
         HashSet<Guid> available = Coverage;
-        return channels.ForAll(channel => channel.CoveredBy(available)) ? None : Some<ChannelRequest>(new Listed((Requested + channels.Map(static channel => channel.Id)).Distinct()));
+        return Conversions.Present(!channels.ForAll(channel => channel.CoveredBy(available)), new ChannelRequest(Some((Requested + channels.Map(static channel => channel.Id)).Distinct())));
     }
 
     private static ChannelRequest Decoded(RenderChannels channels)
-        => channels.Mode switch {
-            RenderChannels.Modes.Custom => new Listed(toSeq(channels.CustomList)),
-            RenderChannels.Modes.Automatic => new Automatic(),
-        };
+        => new(channels.Mode switch {
+            RenderChannels.Modes.Custom => Some(toSeq(channels.CustomList)),
+            RenderChannels.Modes.Automatic => None,
+        });
 
-    private Seq<Step<RenderChannels>> Steps => this switch {
-        Automatic => [Mode(RenderChannels.Modes.Automatic)],
-        Listed { Channels: var ids } => [Step.Set(static (RenderChannels held) => held.CustomList, [.. ids]),
-            Mode(RenderChannels.Modes.Custom)],
-    };
+    private Seq<Step<RenderChannels>> Steps
+        => Listed.Match(
+            Some: static ids => Seq(Step.Set(static (RenderChannels held) => held.CustomList, [.. ids]), Mode(RenderChannels.Modes.Custom)),
+            None: static () => Seq(Mode(RenderChannels.Modes.Automatic)));
 
     private static Step<RenderChannels> Mode(RenderChannels.Modes mode) => Step.Set(static (RenderChannels held) => held.Mode, mode);
 }

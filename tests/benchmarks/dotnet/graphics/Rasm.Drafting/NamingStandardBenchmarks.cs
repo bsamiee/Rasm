@@ -37,11 +37,12 @@ public class NamingStandardBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _standard = Schema.Standard;
-        string[] generated = [
+        string[] names = [
             .. Enumerable.Range(0, BatchSize).Select(index =>
                 Schema.Format(NamingStandard.Disciplines[index % NamingStandard.Disciplines.Count].Code, index % 6 + 1, index % 90 + 1)),
         ];
-        _names = new DeterministicLcg(DeterministicLcg.DefaultSeed).Shuffle(generated).Shuffled;
+        new Random(0).Shuffle(names);
+        _names = [.. names];
         _expectedCharacters = _names.Sum(static name => name.Length);
         DigestValidator.Require(nameof(Parse), StandardName.From(_standard, Schema.Broken).IsFail);
         Verify();

@@ -59,22 +59,16 @@ internal static class JointEditor {
 
     internal static Group<StudioState> Joints { get; } = new() {
         Name = nameof(Joints),
-        Shown = static state => state.Finish.Exists(static finish => !Pointed(finish.Design).IsEmpty),
+        Shown = static state => state.Finish.Exists(static finish => !finish.Design.Controls<material_pointing>().IsEmpty),
         Content = static (snapshot, _) => snapshot.Targets.Head.Bind(static state => state.Finish).ToSeq()
-            .Bind(static finish => Pointed(finish.Design).Bind(step => Edited(finish.Design, step)).Map(static Row<StudioState> (row) => row.Under(StudioState.Designed))),
+            .Bind(static finish => finish.Design.Controls<material_pointing>().Bind(pointing => Edited(finish.Design, pointing)).Map(static Row<StudioState> (row) => row.Under(StudioState.Designed))),
     };
 
-    private static Seq<MaterialStep> Pointed(MaterialDesign design) => design.Steps.Filter(static step => step.Record<material_pointing>().IsSome).Strict();
-
-    private static Seq<Row<MaterialDesign>> Edited(MaterialDesign design, MaterialStep step) {
-        MaterialPart<material_joint> joint = design.Part(step.Key, static (ref material_pointing pointing) => ref pointing.joint);
+    private static Seq<Row<MaterialDesign>> Edited(MaterialDesign design, MaterialControl<material_pointing> pointing) {
+        MaterialControl<material_joint> joint = pointing.Control(static (ref material_pointing held) => ref held.joint);
         return [
-            Row.Of<MaterialDesign, MaterialPreset>("Shape", held => from now in held.Step(step.Key)
-                                                                     from entry in now.Entry(nameof(material_pointing.joint))
-                                                                     from preset in entry.Base
-                                                                     from found in Shapes.Find(shape => string.Equals(shape.Name, preset, StringComparison.Ordinal))
-                                                                     select found,
-                (held, shape) => joint.Place.Bind(place => held.Edit(MaterialEdit.Preset(place, shape.Name))), static _ => new Domain<MaterialPreset>.Offered(Shapes),
+            Row.Of<MaterialDesign, MaterialPreset>("Shape", held => joint.Base(held).Bind(static preset => Shapes.Find(shape => string.Equals(shape.Name, preset, StringComparison.Ordinal))),
+                (held, shape) => held.Edit(joint.Set(new MaterialPreset<material_joint>(shape.Name))), static _ => new Domain<MaterialPreset>.Offered(Shapes),
                 Some(new Key.Named(nameof(Shapes)).Under(joint.Property.Key))) with {
                 Face = static (_, shape) => new Item<MaterialPreset>(shape.Title) { Terms = shape.Synonyms, Note = shape.Source },
             },
@@ -82,7 +76,7 @@ internal static class JointEditor {
         ];
     }
 
-    private static Seq<MaterialPreset> Shapes => MaterialListing.Current.Record(nameof(material_joint)).ToSeq().Bind(static record => record.Presets);
+    private static Seq<MaterialPreset> Shapes => MaterialListing.Current.Presets<material_joint>();
 
     private static float Width(MaterialDesign design)
         => (float)UnitLayout.Of(design).Last.Map(static layout => layout.Numbers.Beside).Filter(static width => width > 0d).IfNone(Usual);

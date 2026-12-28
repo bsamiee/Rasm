@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Mapping
 from functools import cached_property, lru_cache, partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, overload
+from typing import Annotated
 
 from bl_operators.presets import AddPresetBase
 import bpy
@@ -14,7 +14,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem
+from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.paths import joined, prefixes
 from rasm.datablocks.rna.structs import BpyStruct, collection_items
 from rasm.datablocks.snapshots.records import Snapshot
@@ -69,13 +69,9 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         """Normalize a preset filename with Blender's naming rules."""
         return str(AddPresetBase.as_filename(name))
 
-    @overload
-    def entries(self, sources: Mapping[str, T | Path]) -> tuple[EnumItem, ...]: ...
-    @overload
-    def entries(self, sources: Mapping[str, T | Path], *, prefix: tuple[EnumItem | IconedItem, ...]) -> tuple[EnumItem | IconedItem, ...]: ...
-    def entries(self, sources: Mapping[str, T | Path], *, prefix: tuple[EnumItem | IconedItem, ...] = ()) -> tuple[EnumItem | IconedItem, ...]:
-        """Returns enum items with a value fixed per stem after supplied native prefix items, stock ones under their names as written."""
-        return enum_items((*prefix, *((stem, file_label(stem), str(source)) if isinstance(source, Path) else (stem, self._stems[stem], "") for stem, source in sources.items())))
+    def entries(self, sources: Mapping[str, T | Path]) -> tuple[EnumItem, ...]:
+        """Returns enum items with a value fixed per stem, stock ones under their names as written."""
+        return enum_items((stem, file_label(stem), str(source)) if isinstance(source, Path) else (stem, self._stems[stem], "") for stem, source in sources.items())
 
     def found(self, addon: Addon, name: str) -> Outcome[T | Path]:
         """Resolve a preset by its file stem or the name it shows, a user file before the stock one."""

@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json;
 using Rasm.Editing.Properties;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
@@ -32,27 +31,49 @@ public sealed partial class EdgeChannel {
     public imaging_measure Measure { get; }
 }
 
+[Description("What a line follows in a picture of its own")]
 public closed record ContourMarks {
+    [Description("The picture is the line itself, wherever any of its colors lies above the level")]
+    public sealed record Mask(float Level) : ContourMarks;
+    [Description("The picture holds a number for each thing in red, whole or as a fraction, and the line runs where it changes")]
     public sealed record Identity : ContourMarks;
-    public sealed record Silhouette(Projection Lens, double Step) : ContourMarks;
-    public sealed record Crease(double Angle) : ContourMarks;
+    [Description("The picture holds normals, and the line runs where they turn by more than the angle")]
+    public sealed record Crease(UnitsNet.Angle Turn) : ContourMarks;
+    [Description("The picture holds meters in red, and the line runs where a surface ends in front of another: where the depth bends by more than this share of itself")]
+    public sealed record Silhouette(float Bend) : ContourMarks;
 }
 
-public sealed record ContourWidth(VaryingNumber Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, Picture Taper)> Taper) {
-    public static Fin<ContourWidth> Of(VaryingNumber pixels, Option<double> world, Option<Camera> camera, Option<(double Near, Picture Taper)> taper)
-        => Fault.Unless(
-                pixels.Value is >= 0f and < float.PositiveInfinity && pixels.Least is >= 0f and < float.PositiveInfinity
-                    && world.ForAll(static meters => meters is >= 0d and < double.PositiveInfinity) && taper.ForAll(static held => held.Near is >= 0d and < double.PositiveInfinity),
-                ImagingReason.Range, (pixels, world, taper))
-            .Bind(_ => pixels.Value is 0f || world.Exists(static meters => meters is 0d)
-                ? new ContourWidth(new VaryingNumber(0f), None, None)
-                : world.Traverse(meters => camera.Map(view => (Meters: meters, Camera: view)).ToFin(Fault.Of(ImagingReason.Missing, camera))).As()
-                    .Map(placed => new ContourWidth(pixels, placed, taper)));
-}
-
+[Description("One line of a drawing along every mark it follows. It keeps what it marks from the lines after it, and lies over them")]
 public sealed record ContourLine(
-    Seq<(ContourMarks Marks, Picture Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color,
-    float Wobble = 0f, float Breaks = 0f, float Spacing = 0f, int Seed = 0);
+    [property: Description("Linear light")] Vector4 Color,
+    [property: Description("Pixels across, and the most a width in the scene takes")] VaryingNumber Width,
+    params Seq<(ContourMarks Marks, Picture Guide)> Sources) {
+    [Description("Width in the scene at the depth of the mark")]
+    public Option<UnitsNet.Length> World { get; init; }
+
+    [Description("Further shares of the width, each whole where its picture is 1, as the strength of an edge or the pressure of a hand")]
+    public Seq<VaryingNumber> Shares { get; init; }
+
+    [Description("Share of the width by the depth of the mark, nearest first. It stays as it is before the first and past the last")]
+    public Seq<(UnitsNet.Length Depth, float Share)> Taper { get; init; }
+
+    [Description("Noise the line swells and thins by, and the share of the width it takes. Its lengths count in short sides of the picture")]
+    public Option<(NoiseSource Noise, HashSeed Seed, float Share)> Unevenness { get; init; }
+
+    [Description("Side of the edge the line lies on, -1 for the nearer surface, 0 for half on each and 1 for the farther one")]
+    public VaryingNumber Alignment { get; init; } = new(0f);
+
+    [Description("Pixels the line strays from its edge")]
+    public VaryingNumber Wobble { get; init; } = new(0f);
+
+    [Description("Share of the line left as gaps")]
+    public VaryingNumber Breaks { get; init; } = new(0f);
+
+    [Description("Pixels from one stray or gap to the next")]
+    public float Spacing { get; init; }
+
+    public uint Seed { get; init; }
+}
 
 [SmartEnum<string>]
 public sealed partial class EdgeOperator {
@@ -131,16 +152,15 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
             None: () => Some<EffectResult>(input.Recolored(Detected(input, context))),
             Some: lines => lines.Fill.IsNone && lines.Width.ForAll(static width => (float)width.Value is 0f) ? Option<EffectResult>.None :
                 from width in lines.Width.Traverse(value => context.Varied(input, value)).As()
-                let ink = context.Encoded(lines.Line)
-                let fill = lines.Fill.Map(context.Encoded)
-                let tone = lines.Toned(input, context, fill, ink, Softening)
-                let strength = Operator == EdgeOperator.Canny && lines.WidthByStrength > 0f
-                    ? Some(EdgeOperator.Sobel.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas)))
-                    : None
-                select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(
-                    Detected(input, context),
-                    new ImageFilter.Lines(lines.Threshold, width.IfNone(static () => new VaryingNumber(0f)), ink, fill.IfNone(ink),
-                        fill.IsSome ? 1f : 0f, lines.WidthByStrength, strength) { Underlay = tone }))));
+                let ink = context.Working.Linear(lines.Line)
+                let fill = lines.Fill.Map(context.Working.Linear)
+                let edges = Detected(input, context)
+                let steepness = Operator == EdgeOperator.Canny ? EdgeOperator.Sobel.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas)) : edges
+                let strongest = new Picture.Positional(steepness, new PositionalOperation.EdgeSource(EdgeChannel.Value, context.Working))
+                select Some<EffectResult>(new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, new ImageFilter.Outlines(
+                    new ContourLine(ink, width.IfNone(static () => new VaryingNumber(0f)), (new ContourMarks.Mask(lines.Threshold), edges)) {
+                        Shares = lines.WidthByStrength > 0f ? [new VaryingNumber(1f, 1f - lines.WidthByStrength, Some<Picture>(strongest))] : [],
+                    }) { Paper = fill.IfNone(Vector4.Zero), Under = lines.Toned(input, context, fill, ink, Softening) })))));
 
     private Picture Detected(Picture input, EffectContext context)
         => Operator.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas),
@@ -159,18 +179,16 @@ public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 
     public float WidthByStrength { get; init; }
     public Option<Varying<ShortSideLength>> Width { get; init; } = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
 
-    internal Option<Picture> Toned(Picture input, EffectContext context, Option<SignalLight> fill, SignalLight ink, Option<ShortSideLength> softening)
+    internal Option<Picture> Toned(Picture input, EffectContext context, Option<Vector4> fill, Vector4 ink, Option<ShortSideLength> softening)
         => fill.Filter(_ => ToneStrength is not 0f).Map<Picture>(paper => {
             Picture luminance = new Picture.Positional(new Picture.Point(input.Straight, context.Signal.Decode),
                 new PositionalOperation.EdgeSource(EdgeChannel.Luma, context.Working));
             Picture bounded = new Picture.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
             double sigma = (ToneSoftening || softening).Pixels(context.Canvas);
             Picture field = sigma is 0d ? bounded : new Picture.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
-            Vector3 start = paper.Linear.AsVector3();
-            Vector3 span = ToneStrength * (ink.Linear.AsVector3() - start);
-            return new Picture.Point(field, ColorTransform.Of([
-                new ColorTransform.Affine(Gamut.Columns(rgb => rgb.X * span) with { Translation = start }), paper.Encoding,
-            ]));
+            Vector3 start = paper.AsVector3();
+            Vector3 span = ToneStrength * (ink.AsVector3() - start);
+            return new Picture.Point(field, new ColorTransform.Affine(Gamut.Columns(rgb => rgb.X * span) with { Translation = start }));
         });
 }
 

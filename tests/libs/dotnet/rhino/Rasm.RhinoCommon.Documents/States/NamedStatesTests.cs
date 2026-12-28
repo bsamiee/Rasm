@@ -5,41 +5,35 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.Traversals;
-using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.States;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class NamedStatesTests(Fixtures fixtures) {
+public sealed class NamedStatesTests {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task CancellingDuringASecondNamedSaveRestoresTheFirstAndSkipsTheRemainingSaves() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        const string first = "Steel";
-        const string second = "Glass";
-        const string third = "Timber";
-
-        await RhinoHost.RunAsync((
+        (Fin<Unit> attempt, Seq<string> reached, string[] names, Guid original, Guid restored) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => (
             from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
             from scope in use(() => EnvIO.New(token: source.Token))
             from original in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from replacement in IO.lift(() => doc.Objects.AddPoint(new Point3d(2d, 3d, 5d)))
-            from seeded in Calls.Accepted(() => doc.NamedSelections.Save(first, [original]))
+            from seeded in Calls.Accepted(() => doc.NamedSelections.Save("Steel", [original]))
             from reached in atomIO(Seq<string>())
-            from attempt in Commits.Write(doc, Seq(first, second, third).IterM(name =>
+            from attempt in Commits.Write(doc, Seq("Steel", "Glass", "Timber").IterM(name =>
                 from read in reached.SwapIO(names => names.Add(name))
-                from canceled in when(name is second, IO.lift(source.Cancel)).As()
+                from canceled in when(name is "Glass", IO.lift(source.Cancel)).As()
                 from saved in new SelectionState(name) { Members = Selection.OfObjects([replacement]) }.Save(doc)
                 select saved)).Scoped(Some(scope)).Try().Run().As()
-            from observed in IO.lift(() => {
-                Assert.True(attempt.RequireFailure().Is(Errors.Cancelled));
-                Assert.Equal(Seq(first, second), reached.Value);
-                Assert.Equal(first, Assert.Single(doc.NamedSelections.Names));
-            })
-            from selected in Calls.Accepted(() => doc.NamedSelections.Select(first) > 0)
-            from restored in IO.lift(() => Assert.Equal(original, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id))
-            select unit).Bracket().OnMainThread);
+            from selected in Calls.Accepted(() => doc.NamedSelections.Select("Steel") > 0)
+            select (attempt, reached.Value, doc.NamedSelections.Names, original,
+                Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id)).Bracket()));
+
+        Assert.True(attempt.RequireFailure().Is(Errors.Cancelled));
+        Assert.Equal(Seq("Steel", "Glass"), reached);
+        Assert.Equal("Steel", Assert.Single(names));
+        Assert.Equal(original, restored);
     }
 }

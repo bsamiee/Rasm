@@ -14,7 +14,7 @@ import msgspec
 from rasm.mahak.comparisons.comparison import Comparison
 from rasm.mahak.judging.judges import Judge, Questionnaire, Reply
 from rasm.mahak.judging.responses import Assessment, Judgment, Usage
-from rasm.mahak.judging.sessions import closer, diagnosis, drawn, Questions, Response, Session
+from rasm.mahak.judging.sessions import closer, diagnosis, drawn, placed, Questions, Response, Session
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Side
 from rasm.records.faults import Fault, Outcome, Reason
@@ -140,7 +140,7 @@ async def _heard[T: Response](comparison: Comparison, judge: Judge, session: Ses
     def read(subject: object, reply: Reply, /) -> Outcome[Heard[T]]:
         answer = catch(msgspec.json.Decoder(session.form).decode, exception=msgspec.DecodeError)(reply.answer).map_error(partial(Fault.of, Reason.INVALID, subject))
         fitting = answer.filter_with(lambda held: not session.flaws(held), lambda held: Fault.of(Reason.INVALID, subject, "; ".join(session.flaws(held))))
-        return fitting.map(lambda held: Heard(session=session, answer=session.placed(comparison, held), reply=reply))
+        return fitting.map(lambda held: Heard(session=session, answer=placed(session, comparison, held), reply=reply))
 
     def settled(found: Option[tuple[object, Reply]], /) -> Outcome[Heard[T]]:
         match found:
@@ -170,6 +170,6 @@ def _pictures(comparison: Comparison, /) -> Path:
     return Path(comparison.home) / "pictures"
 
 
-def _kept(comparison: Comparison, judge: Judge, session: Session[Response], /) -> RecordFile[Answered]:
+def _kept[T: Response](comparison: Comparison, judge: Judge, session: Session[T], /) -> RecordFile[Answered]:
     """The file a study keeps an answer in."""
     return RecordFile(path=Path(comparison.home) / "answers" / judge.name / f"{judge.identity(session)}.json", decoder=msgspec.json.Decoder(Answered))

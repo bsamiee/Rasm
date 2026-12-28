@@ -220,11 +220,11 @@ public sealed class EditTransaction {
         _objects.Add(id, prior);
         _ = writes.Revisions.TryAdd(id, prior.Map(static row => row.Serial).IfNone(0u));
         _restorations.Push(new(Some((id, prior)), Recorded: true, Created: false, IO.lift(() =>
-            RhinoDoc.FromRuntimeSerialNumber(writes.Document) is { IsClosing: false } open ? Restored(open, id, prior, writes) : unit)));
+            RhinoDoc.Live(writes.Document).Map(open => Restored(open, id, prior, writes)).IfNone(unit))));
     }
 
     private IO<Unit> Reselected
-        => IO.lift(() => _writes.Bind(static writes => Optional(RhinoDoc.FromRuntimeSerialNumber(writes.Document))).Filter(static doc => !doc.IsClosing))
+        => IO.lift(() => _writes.Bind(static writes => RhinoDoc.Live(writes.Document)))
             .Bind(open => open.Traverse(doc => toSeq(_objects)
                 .Choose(static row => row.Value.Filter(static prior => prior.Selection > 0 || prior.Grips is not GripSet.Off).Map(prior => (Id: row.Key, Prior: prior))).Strict()
                 .IterM(row => Reselect(doc, row.Id, row.Prior))).As()).Map(unit);
@@ -254,26 +254,17 @@ public sealed class EditTransaction {
     }
 
     private static bool Replaced(RhinoDoc doc, Guid id, Prior prior)
-        => (Optional(RhinoObject.FromRuntimeSerialNumber(prior.Serial)).Map(static held => held.Geometry) || prior.Copy.Map(static copy => copy.Geometry))
-            .Exists(geometry => prior.Replaceable.Exists(held => (held, geometry) switch {
-                (IDefinedObject defined, _) => defined.Renewed(geometry).Exists(renewed => Renewed(doc, id, renewed)),
-                (CustomCurveObject or CustomBrepObject or CustomMeshObject or CustomPointObject, _) => false,
-                (_, InstanceReferenceGeometry placed) => Placed(doc, id, placed),
-                (_, not ClippingPlaneSurface and (Curve or Brep or Surface or Mesh or SubD or Point or PointCloud or AnnotationBase or TextDot or Hatch)) =>
-                    doc.Objects.Replace(id, geometry, ignoreModes: true),
-                _ => false,
+        => (Optional(RhinoObject.FromRuntimeSerialNumber(prior.Serial)).Bind(static held => Optional(held.Geometry)) || prior.Copy.Map(static copy => copy.Geometry))
+            .Exists(geometry => prior.Replaceable.Exists(held => held switch {
+                IDefinedObject defined => defined.Renewed(geometry).Exists(renewed => Renewed(doc, id, renewed)),
+                CustomCurveObject or CustomBrepObject or CustomMeshObject or CustomPointObject => false,
+                _ => ObjectEdits.Swapped(doc, id, geometry, ignoreModes: true),
             }));
 
     private static bool Renewed(RhinoDoc doc, Guid id, RhinoObject renewed) {
         using ObjRef target = new(doc, id);
         using (renewed) return doc.Objects.Replace(target, renewed);
     }
-
-    private static bool Placed(RhinoDoc doc, Guid id, InstanceReferenceGeometry prior)
-        => Optional(doc.InstanceDefinitions.Find(prior.ParentIdefId, ignoreDeletedInstanceDefinitions: true)).Exists(definition =>
-            doc.Objects.FindId(id) is InstanceObject { InstanceXform: var current } live
-            && (live.InstanceDefinition.Id == definition.Id || doc.Objects.ReplaceInstanceObject(id, definition.Index))
-            && (current == prior.Xform || (current.TryGetInverse(out Transform inverse) && doc.Objects.Transform(id, prior.Xform * inverse, deleteOriginal: true) == id)));
 
     private static Fin<Unit> Deleted(RhinoDoc doc, Guid id)
         => Conversions.Required(doc.Objects.FindId(id), subject: id).Bind(live => Fault.Unless(doc.Objects.Delete(live, quiet: true, ignoreModes: true), RhinoReason.Declined, id));

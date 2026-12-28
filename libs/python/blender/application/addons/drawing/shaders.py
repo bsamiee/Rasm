@@ -1,7 +1,6 @@
 """Points, lines, triangles and rectangles on the GPU, and the shaders that draw them."""
 
-from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager, ExitStack
+from collections.abc import Mapping, Sequence
 from functools import cache
 from types import MappingProxyType
 from typing import Final, Literal, Self
@@ -14,8 +13,8 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 
 from rasm.addons.drawing.framebuffer import Blend, blended, mapped
-from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.rectangles import Rect
+from rasm.addons.registration.lifetimes import RELEASED
 from rasm.addons.theme import Color
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -245,18 +244,13 @@ void main() {{
 # --- [LIFETIMES]
 
 
-def releasing(*clears: Callable[[], None]) -> Resource[None]:
-    """Returns a resource that forgets memoized GPU objects when an extension unregisters, while its GPU context still stands."""
-
-    @contextmanager
-    def held(_addon: object) -> Generator[None]:
-        with ExitStack() as stack:
-            for clear in clears:
-                stack.callback(clear)
-            stack.callback(gpu.shader.unbind)
-            yield
-
-    return Resource[None](made=held)
+def _released() -> None:
+    """Forgets the programs and uploads, while the GPU context they were made in still stands."""
+    held = (_compiled, box_program, geometry_program, uploads)
+    if any(made.cache_info().currsize for made in held):
+        gpu.shader.unbind()
+    for made in held:
+        made.cache_clear()
 
 
 @cache
@@ -292,9 +286,9 @@ def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-PROGRAM_CACHES: Final = (_compiled.cache_clear, box_program.cache_clear, geometry_program.cache_clear)
+RELEASED.append(_released)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Geometry", "Shader", "releasing"]
+__all__ = ["Geometry", "Shader"]

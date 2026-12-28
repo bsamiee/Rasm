@@ -15,60 +15,6 @@ use crate::objects::{entry, nested, place, resolved};
 #[derive(Default)]
 struct Resources(BTreeMap<Vec<u8>, BTreeMap<Vec<u8>, Vec<u8>>>);
 
-struct Fields<'assembly, 'source> {
-    structure: &'assembly mut lopdf::Document,
-    occupied: &'assembly mut HashSet<String>,
-    resources: &'source Resources,
-    renames: BTreeMap<String, String>,
-    seen: HashSet<ObjectId>,
-}
-
-impl Fields<'_, '_> {
-    fn root(&mut self, id: ObjectId, quadding: &Object, appearance: Option<&Object>) -> Result<(), lopdf::Error> {
-        let root = self.structure.get_dictionary_mut(id)?;
-        root.as_hashmap_mut().entry(Q.to_vec()).or_insert_with(|| quadding.clone());
-        appearance.into_iter().for_each(|value| {
-            root.as_hashmap_mut().entry(DA.to_vec()).or_insert_with(|| value.clone());
-        });
-        self.rewrite(id, ["", ""])
-    }
-
-    #[stacksafe::stacksafe]
-    fn rewrite(&mut self, id: ObjectId, prefixes: [&str; 2]) -> Result<(), lopdf::Error> {
-        self.seen
-            .insert(id)
-            .then(|| {
-                let structure = &mut *self.structure;
-                let mut node = mem::take(structure.get_dictionary_mut(id)?);
-                let path = match entry(structure, &node, T)?.map(decode_text_string).transpose()? {
-                    Some(partial) => {
-                        let input = qualified(prefixes[0], &partial);
-                        let output = match self.renames.get(&input) {
-                            Some(assigned) => assigned.clone(),
-                            None => {
-                                let name = unique(&partial, |key| self.occupied.contains(&qualified(prefixes[1], key)), |name, ordinal| format!("{name}+{ordinal}"))?;
-                                self.renames.insert(input.clone(), name.clone());
-                                name
-                            }
-                        };
-                        let full = qualified(prefixes[1], &output);
-                        self.occupied.insert(full.clone());
-                        (partial != output).then(|| node.set(T, text_string(&output)));
-                        [input, full]
-                    }
-                    None => prefixes.map(str::to_owned),
-                };
-                let appearance = entry(structure, &node, DA)?.map(|value| self.resources.appearance(value)).transpose()?.flatten();
-                appearance.into_iter().for_each(|value| node.set(DA, value));
-                let children = entry(structure, &node, KIDS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
-                structure.set_object(id, node);
-                children.into_iter().try_for_each(|child| self.rewrite(child, path.each_ref().map(String::as_str)))
-            })
-            .transpose()
-            .map(|_| ())
-    }
-}
-
 impl Resources {
     fn merge(structure: &lopdf::Document, input: &Dictionary, output: &mut Dictionary) -> Result<Self, lopdf::Error> {
         let mut renames = Self::default();
@@ -125,6 +71,60 @@ impl Resources {
     }
 }
 
+struct Fields<'assembly, 'source> {
+    structure: &'assembly mut lopdf::Document,
+    occupied: &'assembly mut HashSet<String>,
+    resources: &'source Resources,
+    renames: BTreeMap<String, String>,
+    seen: HashSet<ObjectId>,
+}
+
+impl Fields<'_, '_> {
+    fn root(&mut self, id: ObjectId, quadding: &Object, appearance: Option<&Object>) -> Result<(), lopdf::Error> {
+        let root = self.structure.get_dictionary_mut(id)?;
+        root.as_hashmap_mut().entry(Q.to_vec()).or_insert_with(|| quadding.clone());
+        appearance.into_iter().for_each(|value| {
+            root.as_hashmap_mut().entry(DA.to_vec()).or_insert_with(|| value.clone());
+        });
+        self.rewrite(id, ["", ""])
+    }
+
+    #[stacksafe::stacksafe]
+    fn rewrite(&mut self, id: ObjectId, prefixes: [&str; 2]) -> Result<(), lopdf::Error> {
+        self.seen
+            .insert(id)
+            .then(|| {
+                let structure = &mut *self.structure;
+                let mut node = mem::take(structure.get_dictionary_mut(id)?);
+                let path = match entry(structure, &node, T)?.map(decode_text_string).transpose()? {
+                    Some(partial) => {
+                        let input = qualified(prefixes[0], &partial);
+                        let output = match self.renames.get(&input) {
+                            Some(assigned) => assigned.clone(),
+                            None => {
+                                let name = unique(&partial, |key| self.occupied.contains(&qualified(prefixes[1], key)), |name, ordinal| format!("{name}+{ordinal}"))?;
+                                self.renames.insert(input.clone(), name.clone());
+                                name
+                            }
+                        };
+                        let full = qualified(prefixes[1], &output);
+                        self.occupied.insert(full.clone());
+                        (partial != output).then(|| node.set(T, text_string(&output)));
+                        [input, full]
+                    }
+                    None => prefixes.map(str::to_owned),
+                };
+                let appearance = entry(structure, &node, DA)?.map(|value| self.resources.appearance(value)).transpose()?.flatten();
+                appearance.into_iter().for_each(|value| node.set(DA, value));
+                let children = entry(structure, &node, KIDS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
+                structure.set_object(id, node);
+                children.into_iter().try_for_each(|child| self.rewrite(child, path.each_ref().map(String::as_str)))
+            })
+            .transpose()
+            .map(|_| ())
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary]) -> Result<Option<Dictionary>, lopdf::Error> {
@@ -166,6 +166,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary]) -> Result<
             }
         }
     })?;
+
     Ok(merged.map(|mut form: Dictionary| {
         drop(form.remove(XFA));
         form.set(FIELDS, fields);

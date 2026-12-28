@@ -8,12 +8,6 @@
         <_BindingGenerators Condition="'$(DesignTimeBuild)' != 'true'">GenerateBindings;WriteInterfaceDigest</_BindingGenerators>
     </PropertyGroup>
 
-    <PropertyGroup Label="Clang">
-        <_BindingLanguage Condition="'$(_BindingLanguage)' == ''">c</_BindingLanguage>
-        <_BindingStandard Condition="'$(_BindingStandard)' == '' and $(_BindingLanguage.EndsWith('++'))">c++2d</_BindingStandard>
-        <_BindingStandard Condition="'$(_BindingStandard)' == ''">c2y</_BindingStandard>
-    </PropertyGroup>
-
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Bindings">
@@ -27,7 +21,7 @@
     <ItemGroup Label="Generator" Condition="'@(BindingHeader)' != ''">
         <NxRuntimeInput Include="ClangSharpPInvokeGenerator --version;clang++ -dumpversion" />
         <_BindingTool Include="ClangSharpPInvokeGenerator;ClangSharpPInvokeGenerator.exe;clang++;clang++.exe" />
-        <_BindingOption Include="--language=$(_BindingLanguage);--std=$(_BindingStandard);--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
+        <_BindingOption Include="--language=c;--std=c2y;--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
         <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--with-constant-folded-value=%2a;--log=exclusions" />
         <_BindingOption Include="--additional=-Denum_extensibility(...)=;--additional=-Dswift_attr(...)=;--additional=-Dswift_name(...)=" />
     </ItemGroup>
@@ -52,49 +46,24 @@
         <_BindingNumericType Include="System.Numerics.Matrix4x4" Declaration="metal_packed_float4x4" />
     </ItemGroup>
 
-    <ItemGroup Label="Function Bodies" Condition="'@(BindingHeader)' != ''">
+    <ItemGroup Label="Function Bodies" Condition="@(BindingHeader->AnyHaveMetadataValue('Bodies', 'true'))">
+        <_BindingFunction Include="Acos;Acosh;Asin;Asinh;Atan;Atan2;Atanh;Cbrt;CopySign;Cos;Cosh;Exp;Exp10;Exp2;ExpM1;Floor;Hypot;Log;Log10;Log2;Pow;Sin;Sinh;Sqrt;Tan;Tanh" Declaration="$([System.String]::Copy('%(Identity)').ToLowerInvariant())f" />
         <_BindingFunction Include="Abs" Declaration="fabsf" />
-        <_BindingFunction Include="Acos" Declaration="acosf" />
-        <_BindingFunction Include="Acosh" Declaration="acoshf" />
-        <_BindingFunction Include="Asin" Declaration="asinf" />
-        <_BindingFunction Include="Asinh" Declaration="asinhf" />
-        <_BindingFunction Include="Atan" Declaration="atanf" />
-        <_BindingFunction Include="Atan2" Declaration="atan2f" />
-        <_BindingFunction Include="Atanh" Declaration="atanhf" />
-        <_BindingFunction Include="Cbrt" Declaration="cbrtf" />
         <_BindingFunction Include="Ceiling" Declaration="ceilf" />
-        <_BindingFunction Include="CopySign" Declaration="copysignf" />
-        <_BindingFunction Include="Cos" Declaration="cosf" />
-        <_BindingFunction Include="Cosh" Declaration="coshf" />
-        <_BindingFunction Include="Exp" Declaration="expf" />
-        <_BindingFunction Include="Exp10" Declaration="exp10f" />
-        <_BindingFunction Include="Exp2" Declaration="exp2f" />
-        <_BindingFunction Include="ExpM1" Declaration="expm1f" />
-        <_BindingFunction Include="Floor" Declaration="floorf" />
         <_BindingFunction Include="FusedMultiplyAdd" Declaration="fmaf" />
-        <_BindingFunction Include="Hypot" Declaration="hypotf" />
         <_BindingFunction Include="Ieee754Remainder" Declaration="remainderf" />
-        <_BindingFunction Include="Log" Declaration="logf" />
-        <_BindingFunction Include="Log10" Declaration="log10f" />
-        <_BindingFunction Include="Log2" Declaration="log2f" />
         <_BindingFunction Include="LogP1" Declaration="log1pf" />
         <_BindingFunction Include="MaxNumber" Declaration="fmaxf" />
         <_BindingFunction Include="MinNumber" Declaration="fminf" />
-        <_BindingFunction Include="Pow" Declaration="powf" />
         <_BindingFunction Include="Round" Declaration="rintf" />
         <_BindingFunction Include="Round" Declaration="roundevenf" />
         <_BindingFunction Include="ScaleB" Declaration="ldexpf" />
-        <_BindingFunction Include="Sin" Declaration="sinf" />
-        <_BindingFunction Include="Sinh" Declaration="sinhf" />
-        <_BindingFunction Include="Sqrt" Declaration="sqrtf" />
-        <_BindingFunction Include="Tan" Declaration="tanf" />
-        <_BindingFunction Include="Tanh" Declaration="tanhf" />
         <_BindingFunction Include="Truncate" Declaration="truncf" />
         <_BindingBody Include="--generate=funcs-with-body=true;--with-using=%2a=System.Runtime.Intrinsics;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=packed_float3.x=X;--remap=packed_float3.y=Y;--remap=packed_float3.z=Z;--remap=packed_float4.x=X;--remap=packed_float4.y=Y;--remap=packed_float4.z=Z;--remap=packed_float4.w=W;--remap=simd_float2.x=GetElement(0);--remap=simd_float2.y=GetElement(1);--remap=simd_uint2.x=GetElement(0);--remap=simd_uint2.y=GetElement(1);--remap=simd_float3.x=GetElement(0);--remap=simd_float3.y=GetElement(1);--remap=simd_float3.z=GetElement(2);--remap=simd_float4.x=GetElement(0);--remap=simd_float4.y=GetElement(1);--remap=simd_float4.z=GetElement(2);--remap=simd_float4.w=GetElement(3);--remap=metal_packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
     </ItemGroup>
 
     <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue(`LibraryScope`, `System`))' != ''">
-        <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.NativeLibrary.cs;$(MSBuildThisFileDirectory)ClangSharp.NativeResource.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.Native*.cs" />
         <Using Include="System;System.IO;System.Threading" />
     </ItemGroup>
 
@@ -105,9 +74,13 @@
     </ItemGroup>
 
     <ItemGroup Label="Generated Sources" Condition="'@(BindingHeader)' != '' and '$(_BindingOutputDir)' != ''">
-        <NxOutput Include="@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).g.cs');@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).Widths.g.cs')" /> <!-- Design-time compiles read the sources a build generated -->
-        <NxOutput Include="@(BindingHeader->HasMetadata('LibraryPath')->'$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs')" />
-        <NxOutput Include="@(BindingHeader->WithMetadataValue('Layout', 'true')->'$(IntermediateOutputPath)layout.digest'->Distinct())" /> <!-- Shader projects read the digest of each reference -->
+        <_BindingSource Include="@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).g.cs'->Distinct());@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).Widths.g.cs'->Distinct())" />
+        <_InterfaceDigestSource Include="@(BindingHeader->HasMetadata('LibraryPath')->'$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs'->Distinct())" />
+        <_ExpectedBinding Include="@(_BindingSource);@(_InterfaceDigestSource)" />
+        <_LayoutHeader Include="@(BindingHeader->WithMetadataValue('Layout', 'true'))" />
+        <_LayoutList Include="@(_LayoutHeader->'$(_BindingOutputDir)%(MethodClassName).headers'->Distinct())" />
+        <_LayoutFile Include="$(IntermediateOutputPath)layout.digest" Condition="'@(_LayoutHeader)' != ''" />
+        <NxOutput Include="@(_ExpectedBinding);@(_LayoutFile)" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -118,8 +91,6 @@
         <ItemGroup>
             <_BindingSet Include="@(BindingHeader->'%(MethodClassName)')" KeepMetadata="MethodClassName;Namespace;Access;LibraryPath;IncludeDirectory;Using;DigestEntry;LibraryScope;Bodies" KeepDuplicates="false" />
             <_BindingLibrary Include="@(_BindingSet->HasMetadata('LibraryPath'))" />
-            <_BindingSource Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).g.cs');@(_BindingSet->'$(_BindingOutputDir)%(Identity).Widths.g.cs')" KeepMetadata="MethodClassName" />
-            <_InterfaceDigestSource Include="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')" />
         </ItemGroup>
     </Target>
 
@@ -329,31 +300,31 @@
         </Task>
     </UsingTask>
 
-    <Target Name="DigestLayout" DependsOnTargets="GenerateBindings" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'"
-            Inputs="@(BindingHeader->WithMetadataValue('Layout', 'true')->'$(_BindingOutputDir)%(MethodClassName).headers'->Distinct());$(MSBuildAllProjects)" Outputs="$(IntermediateOutputPath)layout.digest">
+    <Target Name="DigestLayout" DependsOnTargets="GenerateBindings" Condition="'@(_LayoutHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
+            Inputs="@(_LayoutList);$(MSBuildAllProjects)" Outputs="@(_LayoutFile)">
         <PropertyGroup>
-            <_LayoutRoot>@(BindingHeader->WithMetadataValue('Layout', 'true')->'%(IncludeDirectory)'->Distinct())</_LayoutRoot>
+            <_LayoutRoot>@(_LayoutHeader->'%(IncludeDirectory)'->Distinct())</_LayoutRoot>
         </PropertyGroup>
-        <DigestHeaders Lists="@(BindingHeader->WithMetadataValue('Layout', 'true')->'$(_BindingOutputDir)%(MethodClassName).headers'->Distinct())" Root="$([MSBuild]::NormalizeDirectory('$(_LayoutRoot)').Replace('\', '/'))">
+        <DigestHeaders Lists="@(_LayoutList)" Root="$([MSBuild]::NormalizeDirectory('$(_LayoutRoot)').Replace('\', '/'))">
             <Output TaskParameter="Digest" PropertyName="_LayoutDigest" />
         </DigestHeaders>
-        <WriteLinesToFile File="$(IntermediateOutputPath)layout.digest" Lines="$(_LayoutDigest)" Overwrite="true" />
+        <WriteLinesToFile File="@(_LayoutFile)" Lines="$(_LayoutDigest)" Overwrite="true" />
         <ItemGroup>
-            <FileWrites Include="$(IntermediateOutputPath)layout.digest" />
+            <FileWrites Include="@(_LayoutFile)" />
         </ItemGroup>
     </Target>
 
-    <Target Name="GetLayoutDigest" Returns="@(LayoutDigest)" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != ''">
-        <ReadLinesFromFile File="$(IntermediateOutputPath)layout.digest">
+    <Target Name="GetLayoutDigest" Returns="@(LayoutDigest)" Condition="'@(_LayoutHeader)' != ''">
+        <ReadLinesFromFile File="@(_LayoutFile)">
             <Output TaskParameter="Lines" PropertyName="_LayoutDigest" />
         </ReadLinesFromFile>
-        <Error Condition="'$(_LayoutDigest)' == ''" Text="$(MSBuildProjectName) shares C records with shaders, and its build writes their digest to $([MSBuild]::NormalizePath('$(IntermediateOutputPath)', 'layout.digest')). Build $(MSBuildProjectName) before a project that compiles those shaders" />
+        <Error Condition="'$(_LayoutDigest)' == ''" Text="$(MSBuildProjectName) shares C records with shaders, and its build writes their digest to @(_LayoutFile->'%(FullPath)'). Build $(MSBuildProjectName) before a project that compiles those shaders" />
         <ItemGroup>
             <LayoutDigest Include="$(AssemblyName)" Digest="$(_LayoutDigest)" />
         </ItemGroup>
     </Target>
 
-    <Target Name="StampLayout" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="DigestLayout;GetLayoutDigest" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'">
+    <Target Name="StampLayout" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="DigestLayout;GetLayoutDigest" Condition="'@(_LayoutHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
         <ItemGroup>
             <AssemblyMetadata Include="layout" Value="$(_LayoutDigest)" />
         </ItemGroup>
@@ -366,7 +337,6 @@
             <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         </PropertyGroup>
         <ItemGroup>
-            <_ExpectedBinding Include="@(_BindingSource);@(_InterfaceDigestSource)" />
             <_CompiledBinding Include="@(_ExpectedBinding->Exists())" />
             <_MissingBinding Include="@(_ExpectedBinding)" Condition="'$(DesignTimeBuild)' != 'true'" />
             <_MissingBinding Remove="@(_CompiledBinding)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_MissingBinding)' != '' and '@(_CompiledBinding)' != ''" />

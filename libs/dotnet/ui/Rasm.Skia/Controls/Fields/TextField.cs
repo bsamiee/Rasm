@@ -17,7 +17,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record TextField(Bound<string> Value) : View.Component {
-    private static readonly StyleSheet s_masked = new(HashMap((StyleRole.Field, new ViewStyle { Face = new() { Replacement = '•' } })));
+    private static readonly StyleSheet s_masked = new(HashMap((StyleRole.Field, new ViewStyle { TextStyle = new() { Replacement = '•' } })));
 
     public ControlKind Kind { get; init; } = ControlKind.Text;
     public Option<Icon> Icon { get; init; }

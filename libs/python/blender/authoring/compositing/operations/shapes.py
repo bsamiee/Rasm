@@ -10,9 +10,8 @@ import bpy
 from expression import Option, option
 import msgspec
 
-from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.nodes.expressions.conditions import compare, switch, where
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -29,7 +28,7 @@ class Join(Enum):
     INTERSECTION = (-1.0, -1.0, "MINIMUM")
 
 
-class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class Region(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Signed region distance in greater-side frame shares, negative inside, and the region's local narrowest width."""
 
     distance: Expr
@@ -70,36 +69,50 @@ class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [ROTATION]
-
-
-def turned(frame: FrameSpace, origin: Input, angle: Input[float]) -> Expr:
-    """Returns the frame position about an origin in frame fractions, turned back through angle."""
-    return vector_rotate(frame.point - vector_math("MULTIPLY", origin, frame.extent), angle, inverted=True)
-
-
 # --- [REGIONS]
 
 
-def box(point: Expr, width: Input[float], height: Input[float], roundness: Input[float]) -> Bounded:
+def box(point: Expr, width: Input[float], height: Input[float], roundness: Input[float]) -> Region:
     """Rounded box of full sides, corner radius over the shorter half side."""
     narrow = math("MINIMUM", width, height)
     radius = narrow * roundness * 0.5
     corner = abs(point) - (combine_xyz(width, height) * 0.5 - radius * (1.0, 1.0, 0.0))
     inside = math("MINIMUM", math("MAXIMUM", corner["X"], corner["Y"]), 0.0)
-    return Bounded(distance=vector_math("LENGTH", vector_math("MAXIMUM", corner, (0.0, 0.0, 0.0))) + inside - radius, width=narrow)
+    return Region(distance=vector_math("LENGTH", vector_math("MAXIMUM", corner, (0.0, 0.0, 0.0))) + inside - radius, width=narrow)
 
 
-def stroke(point: Expr, start: Expr, end: Expr, first: Input[float], last: Input[float]) -> Bounded:
+def stroke(point: Expr, start: Expr, end: Expr, first: Input[float], last: Input[float]) -> Region:
     """Segment from start to end with its radius interpolated from `first` to `last`."""
     chord = end - start
     fraction = math("DIVIDE", vector_math("DOT_PRODUCT", point - start, chord), vector_math("DOT_PRODUCT", chord, chord), clamp=True)
     radius = mix(fraction, first, last)
-    return Bounded(distance=vector_math("LENGTH", point - (start + vector_math("SCALE", chord, fraction))) - radius, width=radius * 2.0)
+    return Region(distance=vector_math("LENGTH", point - (start + vector_math("SCALE", chord, fraction))) - radius, width=radius * 2.0)
 
 
-def ellipse(point: Expr, width: Input[float], height: Input[float], exponent: Input[float]) -> Bounded:
-    """Superellipse inside full sides, a diamond at exponent 1 and an ellipse at 2."""
+def ellipse(point: Expr, width: Input[float], height: Input[float]) -> Region:
+    """Ellipse inside full sides, measured to the nearest point of its outline.
+
+    Returns:
+        The region, whose distance is within a thousandth of the feathers a mask takes. Each step
+        turns toward the pixel about the center of the circle that fits the outline there.
+    """
+    half, place = combine_xyz(width, height) * 0.5, vector_math("MAXIMUM", abs(point), (1e-6, 1e-6, 0.0))
+    squares = half * half
+    spread = combine_xyz(squares["X"] - squares["Y"], squares["Y"] - squares["X"]) / half
+
+    def closer(turn: Expr, _step: int) -> Expr:
+        center = spread * turn * turn * turn
+        toward = place - center
+        reached = center + vector_math("SCALE", toward, vector_math("LENGTH", half * turn - center) / vector_math("LENGTH", toward))
+        return vector_math("NORMALIZE", vector_math("MINIMUM", vector_math("MAXIMUM", reached / half, (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0)))
+
+    start = closer(combine_xyz(0.5**0.5, 0.5**0.5), 0)
+    distance = vector_math("LENGTH", place - half * functools.reduce(closer, range(1, 3), start))
+    return Region(distance=where(vector_math("LENGTH", place / half) > 1.0, distance, -distance), width=math("MINIMUM", width, height))
+
+
+def superellipse(point: Expr, width: Input[float], height: Input[float], exponent: Input[float]) -> Region:
+    """Superellipse inside full sides, a diamond at exponent 1 and an ellipse at 2, its distance estimated by the slope of its field."""
     half = combine_xyz(width, height) * 0.5
     normalized = abs(point / half)
     powers = normalized**exponent
@@ -107,17 +120,17 @@ def ellipse(point: Expr, width: Input[float], height: Input[float], exponent: In
     slope = vector_math("LENGTH", normalized ** math("SUBTRACT", exponent, 1.0) / half * level ** math("SUBTRACT", 1.0, exponent))
     narrow = math("MINIMUM", width, height)
     centered = compare("EQUAL", vector_math("LENGTH", point), 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0)
-    return Bounded(distance=where(centered, narrow * -0.5, (level - 1.0) / slope), width=narrow)
+    return Region(distance=where(centered, narrow * -0.5, (level - 1.0) / slope), width=narrow)
 
 
-def cross(point: Expr, length: Input[float], thickness: Input[float], aspect: Input[float], roundness: Input[float]) -> Bounded:
+def cross(point: Expr, length: Input[float], thickness: Input[float], aspect: Input[float], roundness: Input[float]) -> Region:
     """Plus sign of two rounded bars, horizontal arms `aspect` times the vertical."""
     bar = math("MULTIPLY", length, thickness)
     across, up = box(point, math("MULTIPLY", length, aspect), bar, roundness), box(point, bar, length, roundness)
-    return Bounded(distance=math("MINIMUM", across.distance, up.distance), width=math("MAXIMUM", across.width, up.width))
+    return Region(distance=math("MINIMUM", across.distance, up.distance), width=math("MAXIMUM", across.width, up.width))
 
 
-def triangle(point: Expr, a: Input, b: Input, c: Input, roundness: Input[float]) -> Bounded:
+def triangle(point: Expr, a: Input, b: Input, c: Input, roundness: Input[float]) -> Region:
     """Triangle of three vertices rounded toward its incenter by a share of the incircle radius."""
     corners = (a, b, c)
     lengths = tuple(vector_math("DISTANCE", corners[(index + 1) % 3], corners[(index + 2) % 3]) for index in range(3))
@@ -136,10 +149,10 @@ def triangle(point: Expr, a: Input, b: Input, c: Input, roundness: Input[float])
 
     nearest = functools.reduce(lambda held, distance: math("MINIMUM", held, distance), (stroke(point, start, end, 0.0, 0.0).distance for start, end in edges))
     first, *rest = starmap(crossing, edges)
-    return Bounded(distance=where(sum(rest, first) % 2.0, -nearest, nearest) - incircle * roundness, width=incircle * 2.0)
+    return Region(distance=where(sum(rest, first) % 2.0, -nearest, nearest) - incircle * roundness, width=incircle * 2.0)
 
 
-def polygon(point: Expr, radius: Input[float], sides: Input[float], inset: Input[float], roundness: Input[float]) -> Bounded:
+def polygon(point: Expr, radius: Input[float], sides: Input[float], inset: Input[float], roundness: Input[float]) -> Region:
     """Regular polygon of `sides` outer vertices, midpoints pulled toward center into a star by `inset`."""
     rounding = math("MULTIPLY", radius, roundness)
     outer = math("SUBTRACT", radius, rounding)
@@ -150,10 +163,10 @@ def polygon(point: Expr, radius: Input[float], sides: Input[float], inset: Input
     tip, edge_pt = combine_xyz(0.0, outer), vector_math("SCALE", combine_xyz(math("SINE", sector), math("COSINE", sector)), inner)
     chord = edge_pt - tip
     distance = stroke(folded_point, tip, edge_pt, 0.0, 0.0).distance
-    return Bounded(distance=where(chord["X"] * (folded_point["Y"] - outer) - chord["Y"] * folded_point["X"] < 0.0, -distance, distance) - rounding, width=(inner + rounding) * 2.0)
+    return Region(distance=where(chord["X"] * (folded_point["Y"] - outer) - chord["Y"] * folded_point["X"] < 0.0, -distance, distance) - rounding, width=(inner + rounding) * 2.0)
 
 
-def heart(point: Expr, height: Input[float]) -> Bounded:
+def heart(point: Expr, height: Input[float]) -> Region:
     """Heart of a tip-to-lobe height centered on the point's origin."""
     lobe = 2.0**0.5 / 4.0
     span = 0.75 + lobe
@@ -163,10 +176,10 @@ def heart(point: Expr, height: Input[float]) -> Bounded:
     total = folded_pt["X"] + folded_pt["Y"]
     tip = vector_math("LENGTH", folded_pt - math("MAXIMUM", total, 0.0) * 0.5 * (1.0, 1.0, 0.0))
     lower = math("MINIMUM", vector_math("LENGTH", folded_pt - (0.0, 1.0, 0.0)), tip) * math("SIGN", folded_pt["X"] - folded_pt["Y"])
-    return Bounded(distance=where(total > 1.0, vector_math("LENGTH", folded_pt - (0.25, 0.75, 0.0)) - lobe, lower) * scale, width=scale * span)
+    return Region(distance=where(total > 1.0, vector_math("LENGTH", folded_pt - (0.25, 0.75, 0.0)) - lobe, lower) * scale, width=scale * span)
 
 
-def line(point: Expr, length: Input[float], thickness: Input[float], start: Input[float], end: Input[float]) -> Bounded:
+def line(point: Expr, length: Input[float], thickness: Input[float], start: Input[float], end: Input[float]) -> Region:
     """Round-capped horizontal line drawn between two shares of a centered length."""
     first, last = combine_xyz((math("MINIMUM", start, end) - 0.5) * length), combine_xyz((math("MAXIMUM", start, end) - 0.5) * length)
     radius = math("MULTIPLY", thickness, 0.5)
@@ -182,9 +195,9 @@ def lattice(point: Expr, width: Input[float], height: Input[float], offset: Inpu
     return math("MULTIPLY_ADD", thickness, -0.5, math("MINIMUM", distances["X"], distances["Y"])), vector_math("FLOOR", parameter)
 
 
-def grid(point: Expr, width: Input[float], height: Input[float], thickness: Input[float], offset: Input[float]) -> Bounded:
+def grid(point: Expr, width: Input[float], height: Input[float], thickness: Input[float], offset: Input[float]) -> Region:
     """Lattice lines of a line thickness through the point's origin."""
-    return Bounded.of(combine_xyz(lattice(point, width, height, offset, thickness)[0], thickness))
+    return Region.of(combine_xyz(lattice(point, width, height, offset, thickness)[0], thickness))
 
 
 def coverage(distance: Input[float], width: Option[Input[float]], softness: Input[float], pixel: Input[float], growth: Input[float] = 0.0) -> Expr:
@@ -227,8 +240,8 @@ def rectangular(local: Expr, width: Input[float], height: Input[float]) -> Expr:
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
-    "Bounded",
     "Join",
+    "Region",
     "angular",
     "box",
     "coverage",
@@ -244,6 +257,6 @@ __all__ = [
     "radial",
     "rectangular",
     "stroke",
+    "superellipse",
     "triangle",
-    "turned",
 ]

@@ -28,7 +28,8 @@ public class SolidBooleanBenchmarks {
         const double Thickness = 0.3d;
         const double Height = 3.6d;
         Interval opening = new(0.9d, 2.7d);
-        ImmutableArray<double> widths = new DeterministicLcg(311u).Generate(Openings, static (rng, _) => rng.NextRange(0.9d, 2.1d)).Items;
+        Random random = new(311);
+        ImmutableArray<double> widths = [.. Enumerable.Range(0, Openings).Select(_ => double.Lerp(0.9d, 2.1d, random.NextDouble()))];
         _wallBounds = new BoundingBox(0d, 0d, 0d, Openings * Bay, Thickness, Height);
         _voids = toSeq(widths).Map((width, index) => {
             double center = (index + 0.5d) * Bay;

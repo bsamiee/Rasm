@@ -33,34 +33,44 @@ ATTRIBUTE: Final = "material_design"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+def heard(_design: bpy.types.PropertyGroup, _context: bpy.types.Context) -> None:
+    """Has Blender tell of a value a script writes, as it does of one set in a panel, and relate what a pointer reaches."""
+
+
 class MaterialDesign(bpy.types.PropertyGroup):
     """The design of a material, and how it lies on the object that wears it, as `material.material_design`."""
 
     tree: Annotated[
         bpy.types.NodeTree | None,
-        bpy.props.PointerProperty(name="Design", description="Stages and fields that form the material", type=bpy.types.NodeTree, poll=lambda _owner, tree: isinstance(tree, DesignTree)),
+        bpy.props.PointerProperty(name="Design", description="Stages and fields that form the material", type=bpy.types.NodeTree, poll=lambda _owner, tree: isinstance(tree, DesignTree), update=heard),
     ]
-    uv_map: Annotated[str, bpy.props.StringProperty(name="UV Map", description="Blank uses the active UV map")]
+    uv_map: Annotated[str, bpy.props.StringProperty(name="UV Map", description="Blank uses the active UV map", update=heard)]
     space: Annotated[
         Literal["OBJECT", "WORLD"],
         bpy.props.EnumProperty(
-            name="Coordinates", items=enum_items((("OBJECT", "Object", "The pattern moves with the object"), ("WORLD", "World", "The pattern runs on from one object to the next"))), default="OBJECT"
+            name="Coordinates",
+            items=enum_items((("OBJECT", "Object", "The pattern moves with the object"), ("WORLD", "World", "The pattern runs on from one object to the next"))),
+            default="OBJECT",
+            update=heard,
         ),
     ]
-    origin: Annotated[Vector, bpy.props.FloatVectorProperty(name="Origin", subtype="TRANSLATION", size=3)]
-    rotation: Annotated[Euler, bpy.props.FloatVectorProperty(name="Rotation", subtype="EULER", size=3)]
-    columns: Annotated[int, bpy.props.IntProperty(name="Columns", min=16, soft_min=256, soft_max=8192, max=16384, default=Tile().shape[1])]
-    rows: Annotated[int, bpy.props.IntProperty(name="Rows", description="Zero uses the number of columns", min=0, soft_max=8192, max=16384)]
-    pitch: Annotated[float, bpy.props.FloatProperty(name="Pitch", description="Distance per texel, zero measures it from the UV map", min=0.0, subtype="DISTANCE", precision=6)]
-    margin: Annotated[int, bpy.props.IntProperty(name="Margin", description="Texels extended past the edges of the UV map", min=0, default=BakeSettings().padding)]
-    use_surroundings: Annotated[bool, bpy.props.BoolProperty(name="Surroundings", description="Let wear follow the object's own form and the scene around it")]
+    origin: Annotated[Vector, bpy.props.FloatVectorProperty(name="Origin", subtype="TRANSLATION", size=3, update=heard)]
+    rotation: Annotated[Euler, bpy.props.FloatVectorProperty(name="Rotation", subtype="EULER", size=3, update=heard)]
+    columns: Annotated[int, bpy.props.IntProperty(name="Columns", min=16, soft_min=256, soft_max=8192, max=16384, default=Tile().shape[1], update=heard)]
+    rows: Annotated[int, bpy.props.IntProperty(name="Rows", description="Zero uses the number of columns", min=0, soft_max=8192, max=16384, update=heard)]
+    pitch: Annotated[float, bpy.props.FloatProperty(name="Pitch", description="Distance per texel, zero measures it from the UV map", min=0.0, subtype="DISTANCE", precision=6, update=heard)]
+    margin: Annotated[int, bpy.props.IntProperty(name="Margin", description="Texels extended past the edges of the UV map", min=0, default=BakeSettings().padding, update=heard)]
+    use_surroundings: Annotated[bool, bpy.props.BoolProperty(name="Surroundings", description="Let wear follow the object's own form and the scene around it", update=heard)]
     surroundings: Annotated[
-        float, bpy.props.FloatProperty(name="Reach", description="Distance within which the object and the scene hide the sky", min=0.001, soft_max=2.0, default=0.25, subtype="DISTANCE")
+        float, bpy.props.FloatProperty(name="Reach", description="Distance within which the object and the scene hide the sky", min=0.001, soft_max=2.0, default=0.25, subtype="DISTANCE", update=heard)
     ]
     excluded: Annotated[
-        bpy.types.Collection | None, bpy.props.PointerProperty(name="Leave Out", description="Objects that hide no sky from this one, such as scaffolding or people", type=bpy.types.Collection)
+        bpy.types.Collection | None,
+        bpy.props.PointerProperty(name="Leave Out", description="Objects that hide no sky from this one, such as scaffolding or people", type=bpy.types.Collection, update=heard),
     ]
-    use_adaptive_subdivision: Annotated[bool, bpy.props.BoolProperty(name="Adaptive Subdivision", description="Dice the object to two texels when it renders, so relief shows in its outline")]
+    use_adaptive_subdivision: Annotated[
+        bool, bpy.props.BoolProperty(name="Adaptive Subdivision", description="Dice the object to two texels when it renders, so relief shows in its outline", update=heard)
+    ]
     use_live: Annotated[bool, bpy.props.BoolProperty(name="Live", description="Show each change on the active object as it is made", default=True)]
     formed: Annotated[str, bpy.props.StringProperty(description="Bake the material shows, blank for none", options={"HIDDEN"})]
     in_place: Annotated[bool, bpy.props.BoolProperty(description="Whether the next bake goes into the same images", options={"HIDDEN"})]
@@ -81,14 +91,26 @@ class MaterialDesign(bpy.types.PropertyGroup):
         return option.of_optional(material).to_result_with(lambda: Fault.of(Reason.ABSENT, context, member="active material")).bind(cls.of)
 
     @property
+    def material(self) -> bpy.types.Material:
+        """The material that holds the design."""
+        if not isinstance(self.id_data, bpy.types.Material):
+            raise TypeError(self.id_data)
+        return self.id_data
+
+    @property
     def design_tree(self) -> DesignTree | None:
         """The tree, none for a material without a design."""
         return self.tree if isinstance(self.tree, DesignTree) else None
 
     @property
+    def reads(self) -> frozenset[bpy.types.ID]:
+        """The material with the trees, images and drawn curves its design is made of."""
+        return frozenset({self.material}) | (frozenset() if self.design_tree is None else self.design_tree.sources)
+
+    @property
     def required(self) -> Outcome[DesignTree]:
         """The tree, or a fault naming the material that has none."""
-        return option.of_optional(self.design_tree).to_result_with(lambda: Fault.of(Reason.ABSENT, self.id_data, member="material design"))
+        return option.of_optional(self.design_tree).to_result_with(lambda: Fault.of(Reason.ABSENT, self.material, member="material design"))
 
     # --- [WEARING]
 
@@ -121,9 +143,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
         Returns:
             The design of the new material, or a fault for a material without a design.
         """
-        material = self.id_data
-        if not isinstance(material, bpy.types.Material):
-            return Error(Fault.of(Reason.OUTSIDE, material, type(material), member=bpy.types.Material))
+        material = self.material
         slots = tuple(index for index, slot in enumerate(receiver.material_slots) if slot.material == material)
 
         def laid(shared: DesignTree, scope: ExitStack, /) -> Outcome[MaterialDesign]:
@@ -158,7 +178,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
 
     def surface(self, library: MaterialLibrary, receiver: Receiver, /) -> Callable[[SurfaceDomain], Outcome[PlacedDesign]]:
         """What the design forms on any tile of an object, as it stands when the tile is reached."""
-        material = self.id_data
+        material = self.material
 
         def formed(domain: SurfaceDomain, /) -> Outcome[PlacedDesign]:
             over = msgspec.structs.replace(receiver, attributes=domain.attributes)
@@ -176,6 +196,11 @@ class MaterialDesign(bpy.types.PropertyGroup):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def active_item(context: bpy.types.Context, /) -> Outcome[bpy.types.Object]:
+    """The active object of a context, or a fault."""
+    return option.of_optional(context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, context, member="active object"))
 
 
 def scene_unit(context: bpy.types.Context, /) -> float:

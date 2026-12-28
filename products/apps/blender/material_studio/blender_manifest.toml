@@ -1,0 +1,19 @@
+# --- [EXTENSION] ------------------------------------------------------------------------
+
+schema_version      = "1.0.0"
+id                  = "material_studio"
+version             = "0.1.0"
+name                = "Material Studio"
+tagline             = "Design materials at real size, bake and hand them on"
+maintainer          = "Bardia Samiee"
+website             = "https://github.com/bsamiee/Rasm/tree/main/products/apps/blender/material_studio"
+type                = "add-on"
+tags                = ["Bake", "Import-Export", "Material"]
+blender_version_min = "5.4.0"
+license             = ["SPDX:GPL-3.0-or-later"]
+
+# --- [PERMISSIONS] ----------------------------------------------------------------------
+
+[permissions]
+files   = "Reads and writes textures, designs, MaterialX and USD"
+network = "Sends traces to a server you set"

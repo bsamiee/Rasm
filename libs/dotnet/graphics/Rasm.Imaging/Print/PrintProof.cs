@@ -1,0 +1,236 @@
+using System.ComponentModel;
+using System.Drawing;
+using System.Globalization;
+using System.Numerics;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Media;
+using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
+using UnitsNet;
+using Wacton.Unicolour;
+
+namespace Rasm.Imaging.Print;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public closed record Printing : ProceduralField {
+    public sealed record Stage(PrintedSheet Sheet, PrintStage Wanted) : Printing;
+
+    public sealed record Rows(PrintedSheet Sheet, int Field) : Printing;
+
+    public sealed record Bits(PrintedSheet Sheet, PlateSetter Setter, Point First, Seq<Picture> Labels) : Printing;
+
+    public sealed record Overprints(PrintProof Print) : Printing;
+
+    public sealed record Captured(SheetSurface Sheet, Vector2 Size, SheetCapture Capture, uint Page) : Printing;
+
+    public sealed record Form(Seq<BrushStroke> Strokes, Seq<(Structure_source Kind, Picture Picture)> Guides, float Smoothing) : Printing;
+}
+
+public sealed partial record ScannedPicture {
+    public override string ToString() => Presets.Titled(this);
+}
+
+public sealed partial record ScreenMark {
+    public override string ToString() => Presets.Titled(this);
+}
+
+public sealed partial record PrintPlate {
+    [Description("Name the plate and its file carry, that of its ink where left out")]
+    public Option<string> Name { get; init; }
+}
+
+public sealed partial record PagePhotograph {
+    [Description("Lens the page is seen through. The straight one shows what its focus and its sensor take in")]
+    public PanoramaProjection Lens { get; init; } = new PanoramaProjection.Rectilinear();
+
+    [Description("The lens as it draws a photograph of this many pixels")]
+    public Fin<Projection> Projected(PixelExtent extent)
+        => from window in ViewWindow.Centered((float)(Focus.SensorHeight / Focus.FocalLength) * extent.Width / extent.Height, extent)
+           from seen in Lens.Of(new Projection.Rectilinear(extent, window))
+           select seen;
+}
+
+public sealed partial record WholeSheet {
+    internal bool Level
+        => Folds.IsEmpty && Curls.IsEmpty && Rips.IsEmpty && Fasteners.IsEmpty && Paper.Crushing.Count is 0 && Marks.ForAll(static mark => mark.Carrying == Length.Zero);
+
+    [Description("The sheet with one more rip along a line, drawn from the edge it starts at")]
+    public WholeSheet Ripped(PaperRip rip, params Seq<RipPoint> line)
+        => this with { Rips = Rips.Add(rip with { First = (uint)Points.Count, Count = line.Count }), Points = Points + line };
+
+    [Description("The same sheet cut to another size. Folds, rips and fasteners keep their place on it, and their radii, widths and heights stay as they are")]
+    public WholeSheet Sized(Length width, Length height) {
+        (double across, double down) = (width / Paper.SizeWidth, height / Paper.SizeHeight);
+        return this with {
+            Paper = Paper with {
+                SizeWidth = width,
+                SizeHeight = height,
+                PlateMark = Paper.PlateMark with {
+                    CenterAcross = Paper.PlateMark.CenterAcross * across,
+                    CenterDown = Paper.PlateMark.CenterDown * down,
+                    SizeWidth = Paper.PlateMark.SizeWidth * across,
+                    SizeHeight = Paper.PlateMark.SizeHeight * down,
+                },
+                Burn = Paper.Burn with { CenterAcross = Paper.Burn.CenterAcross * across, CenterDown = Paper.Burn.CenterDown * down },
+            },
+            Folds = Folds.Map(fold => fold with { FromX = fold.FromX * across, FromY = fold.FromY * down, ToX = fold.ToX * across, ToY = fold.ToY * down }).Strict(),
+            Curls = Curls.Map(curl => curl with {
+                FromAcross = curl.FromAcross * across,
+                FromDown = curl.FromDown * down,
+                ToAcross = curl.ToAcross * across,
+                ToDown = curl.ToDown * down,
+            }).Strict(),
+            Points = Points.Map(point => point with { PlaceAcross = point.PlaceAcross * across, PlaceDown = point.PlaceDown * down }).Strict(),
+            Fasteners = Fasteners.Map(fastener => fastener with { CenterAcross = fastener.CenterAcross * across, CenterDown = fastener.CenterDown * down }).Strict(),
+        };
+    }
+}
+
+public sealed partial record PrintProof {
+    private const float StepsToARow = 3f;
+    private static readonly Seq<(int Run, int Rise)> s_turns = [(3, 0), (3, 1), (2, 2), (1, 3), (0, 3), (-1, 3), (-2, 2), (-3, 1)];
+
+    public override string ToString() => Presets.Titled(this);
+
+    // --- [PLATES]
+
+    [Description("Plates in print order by the name their files carry, with a number after one that repeats")]
+    public Seq<(string Name, PrintPlate Plate)> Named() {
+        Seq<string> names = Plates.Map(static plate => plate.Name.IfNone(() => PrintInk.Presets.Titled(plate.Ink))).Strict();
+        return names.Map((name, index) => (names.Take(index).Count(earlier => string.Equals(earlier, name, StringComparison.Ordinal)) switch {
+            0 => name,
+            var repeats => string.Create(CultureInfo.InvariantCulture, $"{name} {repeats + 1}"),
+        }, Plates[index])).Strict();
+    }
+
+    public PrintProof EachPlate(Func<PrintPlate, PrintPlate> change) => this with { Plates = Plates.Map(change).Strict() };
+
+    [Description("A plate for each ink, on the screens and press units in place. An ink that already prints neutrals goes on doing so")]
+    public PrintProof Inked(params Seq<PrintInk> inks)
+        => Plates.IsEmpty ? this : this with {
+            Plates = inks.Map((ink, index) => Plates[index % Plates.Count] with {
+                Name = None,
+                Ink = ink,
+                Neutral = Plates.Find(plate => plate.Ink == ink).Map(static plate => plate.Neutral).IfNone(0f),
+            }).Strict(),
+        };
+
+    [Description("Colors on white in place of the inks, first plate first")]
+    public PrintProof Colored(Seq<Unicolour> colors)
+        => this with {
+            Plates = Plates.Map((plate, index) => colors.At(index).Map(color => plate with {
+                Ink = plate.Ink with {
+                    Printed = SampledSpectrum.ReflectanceWhiteBoard,
+                    Sheet = SampledSpectrum.ReflectanceWhiteBoard,
+                    Density = Dye(color),
+                    Fluorescence = plate.Ink.Fluorescence with { Efficiency = 0f },
+                    Metal = plate.Ink.Metal with { Cover = 0f },
+                    Measured = InkMeasurementFlags.None,
+                },
+            }).IfNone(plate)).Strict(),
+        };
+
+    public PrintProof On(Unicolour paper) {
+        Vector3 dye = Dye(paper);
+        return this with {
+            Process = Process with { Stock = Process.Stock with { Reflectance = SampledSpectrum.ReflectanceWhiteBoard, DyeRed = dye.X, DyeGreen = dye.Y, DyeBlue = dye.Z } },
+        };
+    }
+
+    [Description("Inks laid without a fault of the press on a sheet without tooth, as a clean halftone")]
+    public PrintProof Faultless
+        => EachPlate(static plate => plate with {
+            Ink = plate.Ink with { Refusal = 0f },
+            Press = plate.Press with {
+                Raggedness = Length.Zero,
+                Rim = Length.Zero,
+                RimGain = 0f,
+                GapLoss = 0f,
+                Bite = Length.Zero,
+                Starvation = 0f,
+                Dryness = 0f,
+                Wear = Length.Zero,
+                Misregistration = Length.Zero,
+                Skew = Angle.Zero,
+                SlurRight = Length.Zero,
+                SlurDown = Length.Zero,
+                Ghost = 0f,
+                Feed = new(),
+                Mottle = new(),
+                Streaks = new(),
+                Chatter = new(),
+                Wash = new(),
+                Splatter = new(),
+            },
+            OffsetRight = Length.Zero,
+            OffsetDown = Length.Zero,
+            Turn = Angle.Zero,
+            Stretch = 0f,
+        }) with {
+            Process = Process with {
+                Stock = Process.Stock with {
+                    Tooth = Process.Stock.Tooth with { Height = Length.Zero, Mark = Length.Zero },
+                    Formation = 0f,
+                    Flecks = Process.Stock.Flecks with { Scattered = new() },
+                },
+            },
+        };
+
+    private static Vector3 Dye(Unicolour color)
+        => -Vector3.Log(Vector3.Clamp(Gamut.StandardRgb.Linear(color).AsVector3(), new Vector3(1e-3f), Vector3.One)) / float.Log(10f);
+
+    // --- [FORM]
+
+    [Description("Rows of every screen along the form of what is drawn. Plates of one ruling share their rows and so begin and end them together. The leading plate runs along the form, and each other plate keeps its angle to it as nearly as whole steps of those rows allow, so the rosette holds where they bend")]
+    public PrintProof AlongForm(int lead = 0) {
+        HashMap<float, int> fields = toHashMap(Plates.Map(static plate => plate.Screen).Filter(Straight).Map(static screen => screen.Ruling).Distinct()
+            .Map(static (ruling, index) => (ruling, int.Min(index, (int)Screen_tile.fields - 1))));
+        Angle leading = Plates.Skip(lead).Map(static plate => plate.Screen).Find(Straight).Map(static screen => screen.Angle).IfNone(Angle.Zero);
+        return EachPlate(plate => Straight(plate.Screen) ? plate with { Screen = Followed(plate.Screen) } : plate);
+
+        static bool Straight(PrintScreen screen) => screen is { Layout: not ScreenLayout.Form, Ruling: > 0f };
+
+        PrintScreen Followed(PrintScreen screen) {
+            float turned = (float)(screen.Angle - leading).Radians;
+            (int run, int rise) = s_turns.MinBy(turn => float.Abs(float.Ieee754Remainder(turned - float.Atan2(turn.Rise, turn.Run), float.Pi)));
+            return screen with {
+                Layout = ScreenLayout.Form,
+                Field = fields[screen.Ruling],
+                Angle = Angle.Zero,
+                Run = run,
+                Rise = rise,
+                Ruling = screen.Ruling * float.Hypot(run, rise) / StepsToARow,
+            };
+        }
+    }
+
+    [Description("Fields of rows the screens follow, none where every screen stands straight")]
+    internal Seq<int> Fields => Plates.Map(static plate => plate.Screen).Filter(static screen => screen is { Layout: ScreenLayout.Form, Ruling: > 0f }).Map(static screen => screen.Field).Distinct().Strict();
+
+    // --- [WINDOWS]
+
+    [Description("Farthest in meters that the ink of one place is decided by another, for a picture whose corners lie this far from the middle of the sheet")]
+    internal double Reach(double farthest) {
+        const double Deviations = 4d;
+        return Meters(Process.Separation.Trap) + Deviations * Meters(Process.Stock.Spread) + Plates.Map(plate => {
+            PrintPress press = plate.Press;
+            double turned = double.Abs(plate.Turn.Radians) + Deviations * press.Skew.Radians.ToDouble() + float.Abs(plate.Stretch);
+            return Far(plate.OffsetRight, plate.OffsetDown) + Deviations * Meters(press.Misregistration) + turned * farthest + Far(press.SlurRight, press.SlurDown)
+                + double.Max(Meters(press.Spread), 0d) + double.Abs(Meters(plate.Growth))
+                + double.Max(press.Ghost > 0f ? Far(press.GhostOffsetRight, press.GhostOffsetDown) : 0d, press.Feed.Lift > 0f ? Meters(press.Feed.Circumference) : 0d);
+        }).Max(0d);
+
+        static double Meters(Length length) => length.Meters.ToDouble();
+
+        static double Far(Length across, Length down) => double.Hypot(Meters(across), Meters(down));
+    }
+
+    // --- [CHARTS]
+
+    [Description("Color of every combination of solids. The bits of a pixel's number, row by row, say which plates print")]
+    public Fin<Picture> Chart()
+        => PixelExtent.Validated(1 << ((Plates.Count + 1) / 2), 1 << (Plates.Count / 2)).Map(Picture (extent) => new Picture.Generated(extent, new Printing.Overprints(this)));
+}

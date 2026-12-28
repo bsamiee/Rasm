@@ -385,7 +385,7 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 [COMMANDS]:
 - `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes
 - `mahak draw SUBJECT --width 0.02 0.3 --light raking` draws a design or map set for its maker, and `--view sheet hand loupe` as a study shows it
-- `mahak capture SETTINGS` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
+- `mahak capture SHOOT` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
 - `mahak` alone lists the latest grade of each subject and what the scale of each judge is worth
 
 ### [06.1]-[ROUNDS]
@@ -400,7 +400,7 @@ mahak --study stone-1 --judge claude reader:gpt-6.3-astra  # with another panel
 ```
 
 - Comparisons fail apart. One that cannot go on says in one line what stopped it and what to type once that is mended, while the others reach their grade
-- Drawing machines that die are asked again for the pictures they left. A judge out of quota is asked nothing more in that run, and the grade says how many of its questions are left
+- Drawing machines that die are asked again for the pictures they left. A judge out of quota or without credentials is asked nothing more in that run, and the grade says how many of its questions are left
 - Later runs draw, measure and ask what is missing alone. Rows added to the list join, and a mended photograph brings its row back
 - Without `--study` the same candidates and reference come back to the same study, whose name is printed at the start
 - Candidates typed with `--study` state anew what it compares. Without them, each option typed takes the place of the one the study holds
@@ -413,15 +413,17 @@ stone-1/
 ├── comparisons/         # account of each comparison, with the defects a grade marks
 ├── pictures/            # what judges were shown
 ├── answers/             # what each judge answered
-└── judges/              # questions for judges who answer by hand
+├── judges/              # questions for judges who answer by hand
+└── grades.jsonl         # grades given so far, with the judge scales behind them
 ```
 
-- The folder opens on another machine: copy or zip it, then run `mahak --study FOLDER` there
+- The folder opens on another machine: copy or zip it, then run `mahak --study FOLDER` there. What is answered needs no credentials, so whoever is handed a finished study reads the same grade
 - Comparisons are known by their pictures, by what is stated of them and by their settings. Paths and names play no part, so answers hold wherever the pictures lie
 - Where the photographs or the native library are missing, a study goes on from the pictures it holds. A judge's closer look needs the originals
 - Paths below the home folder are kept from there, so a list at the same place on both machines needs no second typing
+- A newer Mahak goes on with the pictures a study has shown, while the photographs and what is stated of them stay the same and a design is of the same `--revision`. Change one of these and it is drawn and asked anew
 - Drawn views and developed photographs lie in the cache folder. Cleaning it costs drawing time and no answer
-- Grades are added to `grades.jsonl` in the state folder, or to the file of `--record`. Judge scales are read from both
+- Grades are added to `grades.jsonl` in the state folder, or to the file of `--record`, and to the one in the study. Judge scales are read from all of them
 
 ### [06.2]-[MANIFESTS]
 
@@ -509,6 +511,7 @@ A study keeps the judges it was opened with, whatever `MAHAK_JUDGE` names. Judge
 
 Any other name is a person or an outside agent, who answers by hand in the folder `judges/<name>` of the study:
 - People open `questions.html` in any browser. It asks one question after another, takes a defect drawn on the picture and keeps every draft, so a judge can stop and go on another day
+- Phones open no pictures beside a page they were sent. Serve the folder with `python -m http.server --directory judges/maria` and open its address on the phone
 - `Save answers` writes `answers.json`. Put it beside the page, or have the judge send it back and put it there
 - Agents answer the numbered folders, each by a fresh session. A folder holds the pictures, `question.txt` and `schema.json`, and takes `answer.json`
 - Name an agent with its model (`reader:gpt-6.3-astra`). A name without a model is a person
@@ -516,7 +519,7 @@ Any other name is a person or an outside agent, who answers by hand in the folde
 
 The next run of `mahak --study NAME` reads the answers. One out of form is refused by its file and field, stays open and says so on the page. Once all blind questions are answered, the folder holds the diagnosis. The grade stands without it.
 
-Models are paid by the picture. A run states the questions and pictures each judge still has to answer before it asks, and each judgment keeps the tokens it took. Answers belong to the judge, its model, the question and the exact pictures, so a photograph added later asks nobody twice.
+Models are paid by the picture. A run states the questions and pictures each judge still has to answer before it asks, and each judgment keeps the tokens it took. Answers belong to the judge, its model, the question and the exact pictures, so a photograph added later asks nobody twice, and forty samples beside one floor ask about the floor once.
 
 ### [06.5]-[DECISION]
 
@@ -565,7 +568,7 @@ brick/sandfaced: 7.8 over 9 of 10, motion not shown, above 7.4 at 95%, provision
   still needs: maria has no settled scale for material
 ```
 
-- Each defect opens as one picture: its place at full size with a ring around it, and the same place of the reference to its right
+- Each defect opens as one picture: its place at full size with a ring around it, and the same place of the reference to its right. Where the photograph was gone before it was made, the place in the file is named alone
 - `seen blind by` names the judges who marked the place before the sides were named. A place nobody marked reads `first named after the reveal`
 - Blind marks reach the maker at once. After the diagnosis, the marks the reference bore out take their place, with causes, and the record lists the others
 - `at least` is the least share of all such specimens the count proves
@@ -599,7 +602,6 @@ Eleven measures of `appearance` together agree with a blind eye ranking in 72 pe
 What each tool gives today:
 - `scene.py`: values not finite, outside limits, black or flat, mean color at 0.25, 1 and 4 mm a texel (limit 0.03) and flicker (limit 0.01)
 - `analysis/texture.py` of `rasm-rasters`: twelve measures, each over what tells two crops of the reference apart
-- `close/measure.py`: sharpness, tone, hue spread and roughness spread of the sets, in `close/measured.json`
 
 What is missing: macro photographs with a known width for `loupe` and `microscope`.
 

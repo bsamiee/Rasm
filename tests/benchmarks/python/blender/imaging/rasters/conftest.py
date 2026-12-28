@@ -1,4 +1,4 @@
-"""Shared scene-linear render inputs."""
+"""Scene-linear render at the size of a delivered frame."""
 
 import numpy
 from numpy.typing import NDArray
@@ -9,17 +9,10 @@ from rasm.testing.arrays import synthetic_hdr_grid
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
-@pytest.fixture(params=((720, 1280), (1080, 1920), (2160, 3840)), ids=lambda shape: f"size={shape[1]}x{shape[0]}")
-def render_size(request: pytest.FixtureRequest) -> tuple[int, int]:
-    """Frame dimensions from preview HD through UHD."""
-    size: tuple[int, int] = request.param
-    return size
-
-
 @pytest.fixture
-def render_plate(render_size: tuple[int, int]) -> NDArray[numpy.float32]:
-    """Associated HDR color with a transparent surround and subpixel coverage."""
-    height, width = render_size
+def render_plate() -> NDArray[numpy.float32]:
+    """Associated 3840 by 2160 HDR color with a transparent surround and subpixel coverage."""
+    height, width = 2160, 3840
     plate = synthetic_hdr_grid(height, width, channels=4, seed=42)
     x = (2 * numpy.arange(width, dtype=numpy.float32) + 1 - width) / width
     y = (2 * numpy.arange(height, dtype=numpy.float32) + 1 - height) / height

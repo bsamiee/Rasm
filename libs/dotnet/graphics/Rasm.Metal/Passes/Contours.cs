@@ -1,15 +1,14 @@
+using System.ComponentModel;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Metal;
-using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Cameras;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -17,92 +16,127 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Contours {
-    private const MPSImageFeatureChannelFormat Labels = MPSImageFeatureChannelFormat.Unorm16;
+    [Description("Most a line swells, in widths of its own")]
+    private const float MostSwell = 8f;
 
-    internal static IO<Unit> Line(Target target, ImageFilter.Lines lines)
-        => (from valid in IO.lift(Fault.Unless(
-                lines.Width.Value is >= 0f and < float.PositiveInfinity && float.IsFinite(lines.Width.Least) && float.IsFinite(lines.Threshold)
-                    && lines.Floor is >= 0f and <= 1f && lines.WidthByStrength is >= 0f and <= 1f,
-                ImagingReason.Range, (lines.Width, lines.Threshold, lines.Floor, lines.WidthByStrength)))
-            from line in target.Scope.Image(ColorKernels.Lit(lines.Line))
-            from under in lines.Underlay.Match(Some: target.Read, None: () => target.Scope.Image(ColorKernels.Lit(lines.Under)))
-            from sites in Sites(target, target.Source, new imaging_distance_transform { threshold = lines.Threshold, first = 0b0111 })
-            from strength in lines.Strength.Traverse(target.Scope.Image).As()
-            from drawn in target.Dispatch(KernelRecord.Of(bind => new imaging_outlines {
-                pixels = lines.Width.Parameters(plane => bind(plane)), narrowing = lines.WidthByStrength, faded = 1f - lines.Floor,
-            }), [Some<MPSImage>(sites), None, Some(line), None, None, Some(strength.IfNone(target.Source)), Some(under)])
-            select drawn).Bracket();
+    private static readonly Seq<field_knot> s_whole = [new(), new() { at = MostSwell, value = new Vector4(MostSwell) }];
 
-    internal static IO<Unit> Outline(Target target, ImageFilter.Outlines outlines)
-        => (from depth in target.Scope.Image(outlines.Depth)
-            from drawn in outlines.Strokes.Filter(static stroke => !stroke.Sources.IsEmpty).FoldM(
-                Option<(MPSTemporaryImage Claims, MPSTemporaryImage Layer)>.None,
-                (state, stroke) => Draw(target, stroke, depth, state))
-            from light in target.Scope.Image(ColorKernels.Lit(outlines.Paper))
-            from sheet in target.Scratch
-            from filled in IO.lift(() => {
-                using MPSImageAdd covered = new(target.Scope.Renderer.Device) {
-                    PrimaryScale = outlines.Paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
-                };
-                covered.EncodeToCommandBuffer(target.Scope.Stream.Settled(), light, light, sheet);
-                return unit;
-            })
-            from composited in drawn.Match(
-                Some: layers => Layers.Draw(target.Scope, [new LaidPicture<MPSImage>(Layers.Stated(BlendingSpace.Scene, BlendingMode.Normal), layers.Layer)], sheet, target.Destination),
-                None: () => target.Scope.Copy(sheet, target.Destination, target.Extent))
-            select composited).Bracket();
-
-    private static IO<Option<(MPSTemporaryImage Claims, MPSTemporaryImage Layer)>> Draw(
-        Target target, ContourLine stroke, MPSImage depth, Option<(MPSTemporaryImage Claims, MPSTemporaryImage Layer)> state)
-        => from valid in IO.lift(Fault.Unless(
-               stroke.Alignment is >= -1f and <= 1f && stroke.Wobble is >= 0f and < float.PositiveInfinity && stroke.Breaks is >= 0f and <= 1f
-                   && (stroke is { Wobble: 0f, Breaks: 0f } || stroke.Spacing is > 0f and < float.PositiveInfinity), ImagingReason.Range, stroke))
-           let passes = toSeq(stroke.Sources.GroupBy(static source => source.Marks.GetType())
-               .SelectMany(static kind => kind.Select(static (source, turn) => (Source: source, Turn: turn)))
-               .GroupBy(static held => held.Turn, static held => held.Source)
-               .OrderBy(static pass => pass.Key))
-           from found in passes.FoldM(Option<MPSTemporaryImage>.None, (prior, guides) => Mark(target, toSeq(guides), depth, prior))
-           from marks in IO.lift(found.ToFin(Fault.Of(ImagingReason.NoSamples, stroke.Sources.Count)))
-           from claims in target.Scratch
-           from claimed in target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingOutlineClaim), claims, [Some<MPSImage>(marks), state.Map(static previous => (MPSImage)previous.Claims)])
-           from freed in IO.lift(marks.Free)
-           from sites in Sites(target, claims, new imaging_distance_transform { first = 0b0001, second = 0b0010 })
-           from light in target.Scope.Image(ColorKernels.Lit(stroke.Color))
-           from taper in stroke.Width.Taper.Traverse(near => target.Scope.Image(near.Taper)).As()
-           from layer in target.Scope.Chain(target.Extent, sites, (read, write) =>
-               target.Scope.Dispatch(
-                   KernelRecord.Of(bind => stroke.Width.World.Fold(
-                       new imaging_outlines {
-                           alignment = stroke.Alignment, pixels = stroke.Width.Pixels.Parameters(plane => bind(plane)),
-                           near = (float)stroke.Width.Taper.Map(static near => near.Near).IfNone(0d),
-                           wobble = stroke.Wobble, breaks = stroke.Breaks, spacing = stroke.Spacing, seed = stroke.Seed,
+    internal static unsafe IO<Unit> Drawn(Target target, ImageFilter.Outlines outlines) {
+        Seq<ContourLine> lines = outlines.Lines.Filter(static line => !line.Sources.IsEmpty).Strict();
+        return from deep in IO.lift(Fault.Unless(outlines.Depth.IsSome || lines.ForAll(static line => line.Taper.IsEmpty && line.World.IsNone), ImagingReason.Missing, nameof(outlines.Depth)))
+               from seen in IO.lift(Fault.Unless(outlines.Lens.IsSome || lines.ForAll(static line => line.World.IsNone), ImagingReason.Missing, nameof(outlines.Lens)))
+               from chains in IO.lift(lines.IsEmpty ? Bare : lines.Traverse(Followed).As())
+               from marks in lines.IsEmpty
+                   ? IO.pure(Seq((Mark: new imaging_contour_mark { limit = float.MaxValue }, Guide: Some(target.Source.Texture))))
+                   : lines.Bind(static line => line.Sources).MapM(source => target.Scope.Texture(source.Guide).Map(guide => (Mark: Marked(source.Marks, guide.PixelFormat), Guide: Some(guide))))
+               from drawn in target.Scope.Record(nameof(Planners.imaging_contours_plan), pins => {
+                   imaging_contour_stroke[] strokes = [.. chains.Map((chain, index) => new imaging_contour_stroke {
+                       line = MemoryMarshal.Read<imaging_contour_line>(chain.Record.Span), marks = (uint)lines.At(index).Map(static line => line.Sources.Count).IfNone(1),
+                       fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes),
+                   })];
+                   return new imaging_contours {
+                       strokes = pins.Of<imaging_contour_stroke>(strokes), stroke_count = (nuint)strokes.Length,
+                       marks = pins.Of<imaging_contour_mark>(marks.Map(static row => row.Mark).ToArray()), mark_count = (nuint)marks.Count,
+                       sheet = new imaging_contour_sheet {
+                           lens = outlines.Lens.Map(static lens => lens.Parameters()).IfNone(default(shading_camera_lens)),
+                           canvas = new imaging_canvas { extent = new Vector2(target.Extent.Width, target.Extent.Height) / target.Extent.ShortSide },
+                           paper = Associated(outlines.Paper), kept = outlines.Kept,
                        },
-                       static (parameters, world) => parameters with { meters = (float)world.Meters, camera = world.Camera.Parameters() })), write,
-                   [Some(read), Some<MPSImage>(claims), Some(light), taper, state.Map(static previous => (MPSImage)previous.Layer)]))
-           from replaced in IO.lift(() => state.Iter(static previous => { _ = previous.Claims.Free(); _ = previous.Layer.Free(); }))
-           select Some((claims, layer));
+                   };
+               }, (imaging_contour_role.drawing, target.Destination), [
+                   (imaging_contour_role.depth, outlines.Depth), (imaging_contour_role.under, outlines.Under),
+                   .. (marks.Map(static row => new PlannedSource(row.Guide)) + chains.Bind(static chain => chain.Pictures).Map(static picture => new PlannedSource(picture)))
+                       .Map(static (source, index) => (imaging_contour_role.guide + (uint)index, source)),
+               ])
+               select drawn;
+    }
 
-    private static IO<Option<MPSTemporaryImage>> Mark(Target target, Seq<(ContourMarks Marks, Picture Guide)> sources, MPSImage depth, Option<MPSTemporaryImage> prior)
-        => from guides in sources.MapM(source => target.Scope.Image(source.Guide).Map(guide => (source.Marks, Guide: guide))).As()
-           from marked in target.Scratch
-           let record = sources.Fold(default(imaging_outline_marks), static (held, source) => source.Marks switch {
-               ContourMarks.Identity => held,
-               ContourMarks.Crease crease => held with { crease = (float)double.Cos(crease.Angle) },
-               ContourMarks.Silhouette silhouette => held with { step = (float)silhouette.Step, orthographic = (silhouette.Lens is Projection.Orthographic).Flag },
-           })
-           from drawn in target.Scope.Dispatch(KernelRecord.Of(record), marked, [
-               Some(depth), prior.Map(static image => (MPSImage)image), Guide<ContourMarks.Identity>(guides), None, None, Guide<ContourMarks.Crease>(guides), Guide<ContourMarks.Silhouette>(guides),
-           ])
-           from freed in IO.lift(() => prior.Iter(static image => image.Free()))
-           select Some(marked);
+    private static Vector4 Associated(Vector4 light) => new(light.AsVector3() * light.W, light.W);
 
-    private static Option<MPSImage> Guide<TMarks>(Seq<(ContourMarks Marks, MPSImage Guide)> guides) where TMarks : ContourMarks
-        => guides.Find(static held => held.Marks is TMarks).Map(static held => held.Guide);
+    // --- [MARKS]
 
-    private static IO<MPSTemporaryImage> Sites(Target target, MPSImage mask, imaging_distance_transform sought)
-        => from sites in target.Scope.Scratch(target.Extent, format: Labels)
-           from found in target.Scope.Record(
-               nameof(Planners.imaging_distance_plan), _ => sought with { across = metal_wrap_mode_code.clamp, down = metal_wrap_mode_code.clamp, texel_size = Vector2.One }, target.Extent,
-               ((uint)imaging_distance_role.sites, sites), [((uint)imaging_distance_role.mask, Some(mask))])
-           select sites;
+    private static imaging_contour_mark Marked(ContourMarks marks, MTLPixelFormat format)
+        => marks switch {
+            ContourMarks.Mask mask => new() { kind = imaging_contour_kind.mask, limit = mask.Level },
+            ContourMarks.Identity => new() { kind = Numbered(format) },
+            ContourMarks.Crease crease => new() { kind = imaging_contour_kind.crease, limit = (float)crease.Turn.Radians },
+            ContourMarks.Silhouette silhouette => new() { kind = imaging_contour_kind.silhouette, limit = silhouette.Bend },
+        };
+
+    private static imaging_contour_kind Numbered(MTLPixelFormat format)
+        => format switch {
+            MTLPixelFormat.R8Uint or MTLPixelFormat.R16Uint or MTLPixelFormat.R32Uint or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG16Uint or MTLPixelFormat.RG32Uint
+                or MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGB10A2Uint or MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA32Uint => imaging_contour_kind.unsigned,
+            MTLPixelFormat.R8Sint or MTLPixelFormat.R16Sint or MTLPixelFormat.R32Sint or MTLPixelFormat.RG8Sint or MTLPixelFormat.RG16Sint or MTLPixelFormat.RG32Sint
+                or MTLPixelFormat.RGBA8Sint or MTLPixelFormat.RGBA16Sint or MTLPixelFormat.RGBA32Sint => imaging_contour_kind.signed,
+            _ => imaging_contour_kind.fraction,
+        };
+
+    // --- [LINES]
+
+    [Description("A line nothing follows, for a sheet that shows its paper alone")]
+    private static Seq<FieldChain<Picture>> Bare => [new(MemoryMarshal.AsBytes<imaging_contour_line>([default]).ToArray(), default, [])];
+
+    [Description("The record of a line, with the chain its numbers follow")]
+    private static Fin<FieldChain<Picture>> Followed(ContourLine line) {
+        float width = line.World.Exists(static across => across == UnitsNet.Length.Zero) ? 0f
+            : line.Shares.Filter(static share => !share.IsVarying).Fold(line.Width.Value, static (held, share) => held * share.Value);
+        imaging_contour_line stated = new() {
+            color = Associated(line.Color), width = width, meters = (float)line.World.Map(static across => across.Meters).IfNone(0d), alignment = line.Alignment.Value,
+            wobble = line.Wobble.Value, breaks = line.Breaks.Value, spacing = line.Spacing, seed = line.Seed,
+        };
+        FieldGraph<Picture> graph = Seq(
+                (Number: line.Alignment, Name: nameof(imaging_contour_line.alignment)), (line.Wobble, nameof(imaging_contour_line.wobble)), (line.Breaks, nameof(imaging_contour_line.breaks)))
+            .Filter(static row => row.Number.IsVarying).Fold(width is 0f ? new FieldGraph<Picture>() : Widened(line, stated), static (held, row) => held with {
+                Fields = held.Fields.Add(FieldNode<Picture>.Over(row.Number.Coverage)),
+                Followers = held.Followers.Add(FieldFollower.Of<imaging_contour_line>((uint)held.Fields.Count + 1u, row.Name, knots: Points(row.Number))),
+            });
+        ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_contour_line>([stated]).ToArray();
+        return graph.Fields.IsEmpty ? new FieldChain<Picture>(record, default, []) : graph.Lowered(record);
+    }
+
+    [Description("Fields both widths of a line follow: its picture, further shares, the depth of the mark and noise along the line, multiplied where there are several")]
+    private static FieldGraph<Picture> Widened(ContourLine line, imaging_contour_line stated) {
+        Seq<(Func<uint, Seq<FieldNode<Picture>>> Fields, Seq<field_knot> Knots)> shares = [
+            .. (line.Width with { Value = 1f }).Cons(line.Shares).Filter(static share => share.IsVarying).Map(static share => (Read(share), Points(share))),
+            .. Some(line.Taper).Filter(static taper => !taper.IsEmpty).Map(static taper => (Ahead(taper[^1].Depth),
+                taper.Map(static place => new field_knot { at = (float)place.Depth.Meters, value = new Vector4(place.Share) }).Strict())).ToSeq(),
+            .. line.Unevenness.Filter(static held => held.Share > 0f).Map(static held => (Swelling(held.Noise.Field(1f, held.Seed), held.Share), s_whole)).ToSeq(),
+        ];
+        return shares switch {
+            [] => new(),
+            [var only] => Following(only.Fields(0u), only.Knots),
+            _ => Following(shares.Fold(Seq<FieldNode<Picture>>(), static (held, share) => {
+                Seq<FieldNode<Picture>> read = held + share.Fields((uint)held.Count);
+                Seq<FieldNode<Picture>> answered = read.Add(FieldNode<Picture>.Of(field_kind.value, new field_value()) with {
+                    Followers = [FieldFollower.Of<field_value>((uint)read.Count, nameof(field_value.value), knots: share.Knots)],
+                });
+                return held.IsEmpty ? answered : answered.Add(Selections.Combined(field_operation.product, (uint)held.Count, (uint)answered.Count));
+            }), s_whole),
+        };
+
+        FieldGraph<Picture> Following(Seq<FieldNode<Picture>> fields, Seq<field_knot> knots)
+            => new(fields) {
+                Followers = Seq((Name: nameof(imaging_contour_line.width), Whole: stated.width), (nameof(imaging_contour_line.meters), stated.meters)).Filter(static row => row.Whole > 0f)
+                    .Map(row => FieldFollower.Of<imaging_contour_line>((uint)fields.Count, row.Name, knots: knots.Map(knot => knot with { value = row.Whole * knot.value }).Strict())),
+            };
+
+        static Func<uint, Seq<FieldNode<Picture>>> Read(VaryingNumber share) => _ => [FieldNode<Picture>.Over(share.Coverage)];
+
+        static Func<uint, Seq<FieldNode<Picture>>> Ahead(UnitsNet.Length farthest)
+            => first => [
+                FieldNode<Picture>.Of(field_kind.ramp, new field_ramp { past = field_repeat.continued, end = Vector3.UnitZ }),
+                Selections.Combined(field_operation.least, first + 1u, other: (float)farthest.Meters),
+            ];
+
+        static Func<uint, Seq<FieldNode<Picture>>> Swelling(field_noise noise, float share)
+            => first => [
+                FieldNode<Picture>.Of(field_kind.noise, noise), Selections.Combined(field_operation.product, first + 1u, other: share),
+                Selections.Combined(field_operation.sum, first + 2u, other: 1f),
+            ];
+    }
+
+    [Description("Answer of a number between its least where the picture is 0 and its whole where the picture is 1")]
+    private static Seq<field_knot> Points(VaryingNumber number)
+        => [new() { value = new Vector4(number.Value * number.Least) }, new() { at = 1f, value = new Vector4(number.Value) }];
 }

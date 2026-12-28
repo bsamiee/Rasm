@@ -29,7 +29,7 @@ def test_remove_middle_grade(benchmark: BenchmarkFixture, extension: Extension, 
     after = settled(before.removed(layers.StackPlace(target.key, target.effects[1].key)))
 
     stack = settled(extension.vendored(SceneStacks)(chain.commands.on(addon, camera_scene)).add(before))
-    tree = settled(stack.tree)
+    tree = settled(stack.group)
     command = chain.stack_editor.layers.operators["edit_layer"]
     params = {"layer": target.key, "effect": target.effects[1].key, "action": "REMOVE"}
 

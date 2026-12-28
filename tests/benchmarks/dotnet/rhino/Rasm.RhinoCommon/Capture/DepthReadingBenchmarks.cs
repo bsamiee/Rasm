@@ -62,10 +62,10 @@ public class DepthReadingBenchmarks {
         => from warmed in DisplayBenchHarness.WarmUp(view)
            let source = new DepthSource.Drawn(new ViewportTarget.Serial(view.RuntimeSerialNumber))
            from pixels in IO.lift(() => view.DisplayPipeline.FrameSize).OnMainThread
-           from expected in DepthReading.Read(document, source, reading => reading.Depths.Map(depths => Expected(depths, pixels, reading.Area)))
+           from expected in DepthReading.Read(document, source, reading => IO.lift(() => Expected(reading.Depths, pixels, reading.Area)))
            let request = source with { Region = expected.Crop }
-           let read = DepthReading.Read(document, request, static reading => reading.Depths)
-           let verify = DepthReading.Read(document, request, reading => reading.Depths.Map(depths => expected.Check(depths, reading.Area)))
+           let read = DepthReading.Read(document, request, static reading => IO.pure(reading.Depths))
+           let verify = DepthReading.Read(document, request, reading => IO.lift(() => expected.Check(reading.Depths, reading.Area)))
            from checkedRead in verify
            select (read, DisplayBenchHarness.Audited(document, nameof(Read), verify));
 
@@ -73,7 +73,7 @@ public class DepthReadingBenchmarks {
         DigestValidator.RequireEqual(nameof(DepthReading.Area), new Rectangle(default, pixels), area);
         DigestValidator.RequireEqual(nameof(Read), pixels, new Size(frame.Width, frame.Height));
         ReadOnlyMemory<double> samples = Pixels(frame);
-        int hit = Enumerable.Range(0, samples.Length).FirstOrDefault(index => samples.Span[index] is >= 0d and < 1d, -1);
+        int hit = Enumerable.Range(0, samples.Length).FirstOrDefault(index => double.IsFinite(samples.Span[index]), -1);
         _ = hit >= 0 ? unit : throw new InvalidDataException("The viewport contains no finite scene depths.");
         int x = hit % frame.Width;
         int y = hit / frame.Width;

@@ -32,10 +32,6 @@ from rasm.records.structs import FieldEnum
 _EFFORT: Final = "medium"
 _PAGE: Final = Path(__file__).with_name("questions.html")
 _ANSWER: Final = "answer.json"
-_LEAD: Final = (
-    "Look at the pictures of this folder, then write your answer to answer.json beside them in the form schema.json gives. "
-    "Answer from these pictures alone. A person can open questions.html one folder up in a browser instead, which asks every question in turn."
-)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -175,8 +171,13 @@ class Questionnaire:
     @cached_property
     def saved(self) -> Outcome[Mapping[str, tuple[Path, msgspec.Raw]]]:
         """The latest answer to each question the page of this folder saved, with the file that holds it."""
-        pages = completed(RecordFile(path=path, decoder=msgspec.json.Decoder(Saved)).read().map(lambda page, path=path: (page, path)) for path in sorted(self.folder.glob("answers*.json")))
-        return pages.map(lambda held: {room: (path.with_name(f"{path.name}#{room}"), answer) for page, path in sorted(held, key=lambda row: row[0].saved) for room, answer in page.answers.items()})
+
+        def page(path: Path, /) -> Outcome[tuple[Saved, Path]]:
+            return RecordFile(path=path, decoder=msgspec.json.Decoder(Saved)).read().map(lambda saved: (saved, path))
+
+        return completed(map(page, sorted(self.folder.glob("answers*.json")))).map(
+            lambda held: {room: (path.with_name(f"{path.name}#{room}"), answer) for page, path in sorted(held, key=lambda row: row[0].saved) for room, answer in page.answers.items()}
+        )
 
     def given(self, room: str, /) -> Outcome[Option[tuple[Path, msgspec.Raw]]]:
         """Finds the answer to the question of a room with the file that holds it: the one written beside it, or the latest a page saved."""
@@ -193,7 +194,11 @@ class Questionnaire:
         def placed(room: Path, session: Session[Response], /) -> Outcome[Path]:
             copies = copy_files((path, room / name) for name, path in session.files(pictures).items())
             form = msgspec.json.format(msgspec.json.encode(session.schema))
-            return copies.bind(lambda _: atomic_write(room / "schema.json", form)).bind(lambda _: atomic_write(room / "question.txt", f"{_LEAD}\n\n{session.question}\n".encode()))
+            lead = (
+                "Look at the pictures of this folder, then write your answer to answer.json beside them in the form schema.json gives. "
+                "Answer from these pictures alone. A person can open questions.html one folder up in a browser instead, which asks every question in turn."
+            )
+            return copies.bind(lambda _: atomic_write(room / "schema.json", form)).bind(lambda _: atomic_write(room / "question.txt", f"{lead}\n\n{session.question}\n".encode()))
 
         rows = tuple(waiting)
         self.questions.update({
@@ -256,11 +261,11 @@ class Judge:
         judge = cls(called, asked, client or Questionnaire(study / "judges" / called), anyio.CapacityLimiter(1 if client is None else 4), closed)
         return Error(Fault.of(Reason.INVALID, text, "a judge's name also names its folder")) if re.fullmatch(r"\w[\w.:+@ -]*", called) is None else Ok(judge)
 
-    def identity(self, session: Session[Response], /) -> str:
+    def identity[T: Response](self, session: Session[T], /) -> str:
         """Names a question together with who is asked, by which its answer is found again."""
         return session.identity(self.name, self.model, _EFFORT)
 
-    async def replied(self, session: Session[Response], pictures: Path, /) -> Outcome[Option[tuple[object, Reply]]]:
+    async def replied[T: Response](self, session: Session[T], pictures: Path, /) -> Outcome[Option[tuple[object, Reply]]]:
         """Asks the service of the judge, and no more once it refused what no wait can mend, or looks into the folder of one who answers by hand.
 
         Returns:

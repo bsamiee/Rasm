@@ -7,7 +7,7 @@ import re
 from types import MappingProxyType
 from typing import Annotated, Final, Literal, Self
 
-from expression import Error, fst, NOTHING, Ok, Option, option
+from expression import Error, fst, Ok, Option, option
 import imagecodecs
 import msgspec
 import numpy
@@ -144,18 +144,18 @@ class Storage(msgspec.Struct, frozen=True, kw_only=True):
     """Stored depth, compression, and the coding of integer depths."""
 
     depth: Depth = Depth.FLOAT
-    compression: Option[Compression] = NOTHING
+    compression: Compression | None = None
     coding: Coding = Coding.ROUNDED
 
     @property
     def attributes(self) -> tuple[tuple[str, OpenImageIO.TypeDesc, str | int], ...]:
         """Spec attributes of compression, none for writer default."""
-        return self.compression.map(lambda compression: compression.attributes).default_value(())
+        return () if self.compression is None else self.compression.attributes
 
     def stored(self, plane: NDArray[numpy.float32], /, *, alpha_channel: int | None = None, straight: bool = False) -> NDArray[Coded]:
         """Returns associated float values as stored: integer depths coded from unassociated values, half floats clipped to the largest half less compression margin."""
         if self.depth is Depth.HALF:
-            bound = float(numpy.finfo(numpy.float16).max) - self.compression.map(lambda compression: compression.margin).default_value(0)
+            bound = float(numpy.finfo(numpy.float16).max) - (0 if self.compression is None else self.compression.margin)
             plane = numpy.clip(plane, -bound, bound)
         return self.depth.coded(plane, self.coding, alpha_channel=alpha_channel, straight=straight)
 
@@ -218,11 +218,10 @@ class Format(msgspec.Struct, frozen=True, kw_only=True):
     def stored[T: (Depth, Storage)](self, encoding: T) -> Outcome[T]:
         """Returns an encoding the writer can apply, or an `OUTSIDE` fault for its depth or codec."""
         depths = self.depths
-        depth, compression = (encoding.depth, encoding.compression) if isinstance(encoding, Storage) else (encoding, NOTHING)
+        depth, compression = (encoding.depth, encoding.compression) if isinstance(encoding, Storage) else (encoding, None)
         if depth not in depths:
             return Error(Fault.of(Reason.OUTSIDE, self.name, depth.name, member=", ".join(member.name for member in depths)))
-        unsupported = compression.filter(lambda codec: self.name not in codec.writers)
-        return unsupported.map(lambda codec: Fault.of(Reason.OUTSIDE, self.name, codec, member="writer compression")).to_result(encoding).swap()
+        return Ok(encoding) if compression is None or self.name in compression.writers else Error(Fault.of(Reason.OUTSIDE, self.name, compression, member="writer compression"))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

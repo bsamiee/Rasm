@@ -12,11 +12,11 @@ import numpy
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.creation import acquire_object
-from rasm.datablocks.objects.geometry import write_mesh
+from rasm.datablocks.objects.meshes import write_mesh
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import Outcome

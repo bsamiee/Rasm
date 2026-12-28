@@ -17,6 +17,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
+from rasm.addons.layout.items import Layout
 from rasm.addons.layout.presets import PresetList
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.lifecycle.callbacks import Handler
@@ -42,7 +43,7 @@ from rasm.image_data.color import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
-from rasm.lighting_design.references.photographs import lighting_of
+from rasm.lighting_design.references.photographs import fitted_lighting
 from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, read_setup, REFERENCES
 from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.placement import Rig
@@ -130,10 +131,11 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def panel(self) -> Panel:
-        """Active rig setup with the place, pick, arrange, and remove buttons in its header."""
+        """Buttons that choose, place and take away the rig of the active object, over how it stands."""
         return Panel(
             key="light_rig",
             items=(
+                Layout.row(Button(rig_pick, text="Choose Rig..."), Button(rig_place, text="Place"), Button(rig_remove, text="", icon="X"), align=True),
                 Form(
                     RIG_SETTINGS,
                     host=DataPath(bpy.types.LayerObjects, "active"),
@@ -141,15 +143,21 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                     controls={"reference": lambda member: Property(member, draw=lambda layout, owner, key, _addon: layout.template_ID_preview(owner, key, open="image.open"))},
                 ),
             ),
-            header=tuple(Button(command) for command in (rig_place, rig_pick, rig_arrange, rig_remove)),
             default_closed=True,
         )
 
     @property
     def references(self) -> Panel:
-        """Menu of stock and saved setups, then the photograph, draw, gel, and apply buttons."""
-        commands = (rig_reference_photograph, rig_reference_draw, rig_reference_gel, rig_reference_apply)
-        return Panel(key="rig_reference", items=(Button(REFERENCE_SETUPS.menu()), *(Button(command) for command in commands)), default_closed=True)
+        """What a matched rig is lit after: a photograph or a setup, tinted by a gel, and the lamps it comes to."""
+        items = (
+            Button(REFERENCE_SETUPS.menu(), text="Setups"),
+            Button(rig_reference_photograph, text="Light of a Photograph..."),
+            Button(rig_reference_draw, text="Random Light..."),
+            Button(rig_reference_gel, text="Gel..."),
+            Button(rig_reference_apply, text="Render Again"),
+            Button(rig_arrange, text="Take Its Lamps"),
+        )
+        return Panel(key="rig_reference", title="Light by Reference", items=items, default_closed=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -284,7 +292,7 @@ def read_photograph(image: bpy.types.Image | None, lamps: int) -> Outcome[Refere
         .of_optional(image)
         .to_result_with(lambda: Fault.of(Reason.ABSENT, "Rig", member="reference image"))
         .bind(lambda held: read_image(held, PyOpenColorIO.GetCurrentConfig(), working=REC709_SCENE))
-        .bind(lambda file: lighting_of(file.rgba(), lamps=lamps))
+        .bind(lambda file: fitted_lighting(file.rgba(), lamps=lamps))
     )
 
 

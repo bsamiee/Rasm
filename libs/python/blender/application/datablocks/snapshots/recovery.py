@@ -6,7 +6,7 @@ import copy
 from enum import auto, IntEnum
 from functools import cache, partial
 from itertools import starmap
-from types import NoneType
+from types import MappingProxyType, NoneType
 from typing import Final, overload
 
 import bpy
@@ -19,18 +19,21 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence, property_ident
 from rasm.datablocks.ids.references import embedding_id
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import joined
-from rasm.datablocks.rna.structs import held_path, RnaOwner, struct_at
-from rasm.datablocks.rna.writes import Address, anchor, Held, held_at, member_at, put, replaced, traced, WriteReport
+from rasm.datablocks.rna.structs import held_path, path_from_id, RnaOwner, struct_at
+from rasm.datablocks.rna.values import scalar_value
+from rasm.datablocks.rna.writes import Address, anchor, Assignable, Held, held_at, Items, member_at, put, replaced, traced, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
 from rasm.records.fields import Identifier
+from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Holder = bpy.types.ID | bpy.types.ViewLayer
 type Edit = tuple[str, bpy.types.ID | None, str]
+type Row = tuple[Edit, object, object, Origin, bool]
 
 
 class Origin(IntEnum):
@@ -46,28 +49,16 @@ class Origin(IntEnum):
         return cls.BLOCK if isinstance(value, bpy.types.ID) else cls.LIBRARY if library_value(*at) == Some(value) else cls.OWN
 
 
-class Change(msgspec.Struct, frozen=True, array_like=True):
-    """Member an edit wrote, or one Blender reset beside it, with what it held before and after."""
+class Change(msgspec.Struct, frozen=True):
+    """What an edit wrote over a member, or what Blender reset beside it, with what the member held before and after."""
 
     edit: Edit
-    block: bpy.types.ID | None
-    path: str
-    before: object
-    after: object
+    before: Held
+    after: Held
     origin: Origin
     reset: bool
 
-    def __post_init__(self) -> None:
-        """Reads the arrays MessagePack hands back as lists in the form a member holds them."""
-        msgspec.structs.force_setattr(self, "before", frozen(self.before))
-        msgspec.structs.force_setattr(self, "after", frozen(self.after))
-
-    @property
-    def at(self) -> tuple[bpy.types.ID | None, str]:
-        """Member the change is of."""
-        return self.block, self.path
-
-    def undone(self, held: object, /) -> object:
+    def undone(self, held: Held, /) -> Held:
         """Returns what a value is without this change. What someone changed since stays, element by element in an array the edit wrote."""
         return self.chosen(held, self.before, held)
 
@@ -77,61 +68,63 @@ class Change(msgspec.Struct, frozen=True, array_like=True):
         origin = self.origin if before == self.before else under.origin if self.before == under.after else Origin.OWN
         return copy.replace(self, before=before, origin=origin)
 
-    def chosen(self, held: object, same: object, other: object, /) -> object:
+    def chosen(self, held: Held, same: Held, other: Held, /) -> Held:
         """Returns `same` where a value is as the change left it and `other` elsewhere."""
         match held, self.after, same, other:
             case tuple(now), tuple(after), tuple(first), tuple(second) if len(now) == len(after) == len(first) == len(second) and not self.reset:
-                return tuple(one if value == left else two for value, left, one, two in zip(now, after, first, second, strict=True))
+                return tuple(scalar_value(one if value == left else two) for value, left, one, two in zip(now, after, first, second, strict=True))
             case _:
                 return same if held == self.after else other
 
 
-class Ledger(msgspec.Struct, frozen=True, array_like=True):
-    """Changes in the order they were made, each resting on the last one of its member, and the edits they belong to with the record each caller keeps."""
+class Ledger(msgspec.Struct, frozen=True):
+    """Changes of each member in the order they were made, each resting on the one before, and the edits they belong to with the record each caller keeps."""
 
-    changes: tuple[Change, ...] = ()
-    edits: tuple[tuple[Edit, object], ...] = ()
+    members: Mapping[Address, tuple[Change, ...]] = MappingProxyType({})
+    edits: Mapping[Edit, object] = MappingProxyType({})
 
-    def without(self, gone: Collection[int], /) -> tuple[tuple[Change, ...], tuple[Change, ...]]:
-        """Takes changes out by position, each later one of a member then resting on what the ones beneath it rested on.
+    def without(self, gone: Collection[Edit], /) -> tuple["Ledger", Mapping[Address, Change]]:
+        """Takes edits out.
 
         Returns:
-            The changes that stay, and for each member no later one covers, the change its live value loses.
+            The edits that stay, and for each member no later change covers, the change its live value loses.
         """
-        kept: list[Change] = []
-        top: dict[tuple[bpy.types.ID | None, str], Change] = {}
-        for index, change in enumerate(self.changes):
-            under = top.pop(change.at, None)
-            rested = change if under is None else change.on(under)
-            if index in gone:
-                top[change.at] = rested
-            else:
-                kept.append(rested)
-        return tuple(kept), tuple(top.values())
+        split = {at: parted(changes, gone) for at, changes in self.members.items()}
+        left = Ledger(members={at: kept for at, (kept, _) in split.items() if kept}, edits={edit: detail for edit, detail in self.edits.items() if edit not in gone})
+        return left, {at: lost for at, (_, lost) in split.items() if lost is not None}
 
     def under(self, live: Mapping[Address, Held], /) -> "Ledger":
         """Lets what someone changed over the last change of a member stand over the earlier ones too, as one of them can have left the same value."""
-        top = {change.at: change for change in self.changes}
 
-        def covered(change: Change) -> Change:
-            before = top[change.at].chosen(live[change.at], change.before, change.after) if change.at in live else change.before
-            return change if before == change.before else copy.replace(change, before=before, origin=Origin.OWN)
+        def covered(at: Address, changes: tuple[Change, ...]) -> tuple[Change, ...]:
+            found = ((change, changes[-1].chosen(live[at], change.before, change.after)) for change in changes)
+            return tuple(change if before == change.before else copy.replace(change, before=before, origin=Origin.OWN) for change, before in found)
 
-        return copy.replace(self, changes=tuple(map(covered, self.changes)))
+        return copy.replace(self, members={at: covered(at, changes) if at in live else changes for at, changes in self.members.items()})
 
-    def stacked(self, edit: Edit, changes: tuple[Change, ...], detail: object, /) -> "Ledger":
+    def stacked(self, edit: Edit, changes: Mapping[Address, Change], detail: object, /) -> "Ledger":
         """Puts changes of an edit on top. A member it changed before keeps what it held then, unless another change lies between."""
-        members = {change.at for change in changes}
-        earlier = {index for index, change in enumerate(self.changes) if change.edit == edit and change.at in members}
-        edits = {edit: None} | dict(self.edits) | ({} if detail is None else {edit: detail})
-        return Ledger(changes=Ledger(changes=(*self.changes, *changes)).without(earlier)[0], edits=tuple(edits.items()))
+
+        def topped(at: Address, change: Change) -> tuple[Change, ...]:
+            kept, lost = parted(self.members.get(at, ()), {edit})
+            return (*kept, change if lost is None else change.on(lost))
+
+        members = dict(self.members) | {at: topped(at, change) for at, change in changes.items()}
+        return Ledger(members=members, edits={edit: None} | dict(self.edits) | ({} if detail is None else {edit: detail}))
+
+
+class Stored(msgspec.Struct, frozen=True, array_like=True):
+    """Ledger as the file holds it. A data-block removed since reads as None."""
+
+    members: tuple[tuple[bpy.types.ID | None, str, tuple[Row, ...]], ...] = ()
+    edits: tuple[tuple[Edit, object], ...] = ()
 
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 NAMESPACE: Final = "datablocks"
 STORE: Final = Ownership(kind=bpy.types.Collection, key="revertible_edits", persistence=Persistence.FAKE_USER)
-RECORD: Final = RecordProperty(name="ledger", decoder=msgspec.msgpack.Decoder(Ledger))
+RECORD: Final = RecordProperty(name="ledger", decoder=msgspec.msgpack.Decoder(Stored))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -161,16 +154,20 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
 
     def pending(self, holder: Holder, /) -> Outcome[bool]:
         """Whether the holder has an edit not yet taken back."""
-        return ledger().map(lambda held: (self.name, *anchor(holder)) in dict(held.edits))
+        return ledger().map(lambda held: self.made(holder) in held.edits)
 
     def detail(self, holder: Holder, /) -> Outcome[Option[T]]:
         """Returns the record a caller kept with a pending edit."""
 
         def read(held: Ledger) -> Outcome[Option[T]]:
-            kept = dict(held.edits).get((self.name, *anchor(holder)))
+            kept = held.edits.get(self.made(holder))
             return Ok(NOTHING) if kept is None else converted_value(self.form, self.name, kept).map(Some)
 
         return ledger().bind(read)
+
+    def made(self, holder: Holder, /) -> Edit:
+        """Tells the edit of a holder from those of others."""
+        return self.name, holder.id_data, path_from_id(holder).default_value("")
 
     def apply(
         self, holder: Holder, writes: Iterable[tuple[RnaOwner, Snapshot]], /, *, detail: T | None = None, scope: ExitStack | None = None, report: Callable[[Outcome[None]], object] = unwrap
@@ -182,7 +179,7 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             What the edit changed by full data path, paths an owner lacks under `skipped`.
         """
-        rows, edit = tuple(writes), (self.name, *anchor(holder))
+        rows, edit = tuple(writes), self.made(holder)
 
         def applied(held: Ledger) -> Outcome[WriteReport]:
             chosen = canonical({at: value for owner, snapshot in rows for at, value in replaced(owner, snapshot.values).items()})
@@ -197,12 +194,14 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
                 interrupted.callback(put_back, held, before)
                 done = WriteReport.join(starmap(write, rows))
                 interrupted.pop_all()
-            changes = tuple(Change(edit, *at, value, after, Origin.of(at, value), reset=at not in chosen) for at, value in before.items() for after in held_at(*at).to_list())
-            match combined(done.outcome, keep(held.under(before).stacked(edit, changes, detail))).outcome:
-                case Error(faults):
+            changes = {at: Change(edit, value, after, Origin.of(at, value), reset=at not in chosen) for at, value in before.items() for after in held_at(*at).to_list()}
+            match combined(done.outcome, keep(held.under(before).stacked(edit, changes, detail))).outcome, scope:
+                case Error(faults), _:
                     return Error((faults[0], *faults[1:], *put_back(held, before).swap().default_value(())))
-                case _ if scope is not None:
-                    scope.callback(lambda: report(put_back(held, before)))
+                case _, ExitStack() as rollback:
+                    rollback.callback(lambda: report(put_back(held, before)))
+                case _:
+                    pass
             return Ok(done)
 
         def held_by(owner: RnaOwner) -> Outcome[bpy.types.ID]:
@@ -219,28 +218,27 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             What went back by full data path, with what someone changed since under `kept`, and under `skipped` what is gone or can no longer hold its value.
         """
-        edit = (self.name, *anchor(holder))
+        edit = self.made(holder)
 
         def reverted(held: Ledger) -> Outcome[WriteReport | None]:
-            gone = {other for other, _ in held.edits if other == edit or other[1] is None or struct_at(other[1], other[2]).is_none()}
+            gone = {other for other in held.edits if other == edit or other[1] is None or struct_at(other[1], other[2]).is_none()}
             if not gone:
                 return Ok(None)
-            taken = {index: change.at for index, change in enumerate(held.changes) if change.edit in gone}
-            live = {at: value for at in dict.fromkeys(taken.values()) for value in held_at(*at).to_list()}
-            _, found = held.without(taken)
-            left, released = held.under(live).without(taken)
-            wanted = {change.at: change.undone(live[change.at]) for change in released if change.at in live}
+            live = {at: value for at, changes in held.members.items() if any(change.edit in gone for change in changes) for value in held_at(*at).to_list()}
+            _, found = held.without(gone)
+            left, released = held.under(live).without(gone)
+            wanted = {at: change.undone(live[at]) for at, change in released.items() if at in live}
             computed = {at: animated(*at) for at in live}
             if scope is not None:
                 scope.callback(lambda: report(put_back(held, live)))
             done = put({at: value for at, value in wanted.items() if value != live[at]})
-            for block in dict.fromkeys(block for (block, _), elements in computed.items() if elements):
+            for block in dict.fromkeys(block for (block, _), elements in computed.items() if elements and isinstance(block, bpy.types.ID)):
                 block.update_tag(refresh={"TIME"})
                 block.update_tag()
-            kept = (change.at for change in found if not change.reset and change.at in live and changed_since(change, live[change.at], computed[change.at]))
-            lost = (change.at for change in released if change.at not in live or (change.origin is Origin.BLOCK and change.before is None))
+            kept = (at for at, change in found.items() if not change.reset and at in live and changed_since(change, live[at], computed[at]))
+            lost = (at for at, change in released.items() if at not in live or (change.origin is Origin.BLOCK and change.before is None))
             answer = copy.replace(done, kept=tuple(map(full_path, kept)), skipped=(*done.skipped, *map(full_path, lost)))
-            return done.outcome.bind(lambda _: keep(Ledger(changes=left, edits=tuple(row for row in held.edits if row[0] not in gone)))).map(lambda _: answer)
+            return done.outcome.bind(lambda _: keep(left)).map(lambda _: answer)
 
         return ledger().bind(reverted)
 
@@ -251,28 +249,43 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
 def ledger() -> Outcome[Ledger]:
     """Reads the edits of the file. Removed data-blocks leave it, and a value an override took from its library is what the library holds now."""
 
-    def followed(held: Ledger) -> Ledger:
-        changes = tuple(
-            copy.replace(change, before=library_value(change.block, change.path).default_value(change.before)) if change.origin is Origin.LIBRARY else change
-            for change in held.changes
-            if change.block is not None
-        )
-        return copy.replace(held, changes=changes)
+    def change(at: Address, row: Row, /) -> tuple[Address, Change]:
+        edit, before, after, origin, reset = row
+        held = decoded(before)
+        return at, Change(edit, library_value(*at).default_value(held) if origin is Origin.LIBRARY else held, decoded(after), origin, reset)
 
-    return STORE.find(NAMESPACE).map(RECORD.read).default_value(Ok(NOTHING)).map(lambda held: held.map(followed).default_with(Ledger))
+    def read(stored: Stored) -> Ledger:
+        return Ledger(members=grouped(change((block, path), row) for block, path, rows in stored.members if block is not None for row in rows), edits=dict(stored.edits))
+
+    return STORE.find(NAMESPACE).map(RECORD.read).default_value(Ok(NOTHING)).map(lambda held: held.map(read).default_with(Ledger))
 
 
 def keep(held: Ledger, /) -> Outcome[None]:
     """Writes the edits of the file to a hidden collection, which goes with the last one."""
     if not held.edits:
         return STORE.remove(NAMESPACE).map(lambda _: None)
-    build = partial(bpy_call, bpy.data.collections, bpy.data.collections.new, f".{STORE.key}")
-    return STORE.acquire(NAMESPACE, build, fill=lambda store: RECORD.write(store, held).map(lambda _: store)).map(lambda _: None)
+    members = tuple(
+        (block, path, tuple((change.edit, change.before, change.after, change.origin, change.reset) for change in changes))
+        for (block, path), changes in held.members.items()
+        if isinstance(block, bpy.types.ID)
+    )
+    stored = Stored(members=members, edits=tuple(held.edits.items()))
+    return STORE.acquire(NAMESPACE, lambda: bpy_call(STORE, bpy.data.collections.new, f".{STORE.key}"), fill=lambda store: RECORD.write(store, stored).map(lambda _: store)).map(lambda _: None)
 
 
 def put_back(held: Ledger, values: Mapping[Address, Held], /) -> Outcome[None]:
     """Returns the file to earlier edits and the values under them."""
     return combined(keep(held), put(values).outcome).map(lambda *_: None)
+
+
+def parted(changes: tuple[Change, ...], gone: Collection[Edit], /) -> tuple[tuple[Change, ...], Change | None]:
+    """Splits the changes of a member into those that stay, each resting on what the ones taken from beneath it rested on, and the one its live value loses."""
+    kept: tuple[Change, ...] = ()
+    lost: Change | None = None
+    for change in changes:
+        rested = change if lost is None else change.on(lost)
+        kept, lost = (kept, rested) if change.edit in gone else ((*kept, rested), None)
+    return kept, lost
 
 
 # --- [MEMBERS]
@@ -317,7 +330,7 @@ def animated(block: RnaOwner, path: str, /) -> frozenset[int]:
     return frozenset()
 
 
-def changed_since(change: Change, held: object, computed: frozenset[int], /) -> bool:
+def changed_since(change: Change, held: Held, computed: frozenset[int], /) -> bool:
     """Whether someone gave an element Blender does not compute a value neither the edit nor what was there before it had."""
     match held, change.before, change.after:
         case tuple(now), tuple(before), tuple(after) if len(now) == len(before) == len(after):
@@ -332,15 +345,23 @@ def full_path(at: Address, /) -> str:
     return joined(repr(block), path)
 
 
-def frozen(value: object, /) -> object:
-    """Returns lists as tuples, at any depth."""
+def decoded(value: object, /) -> Held:
+    """Returns a value of the record as a member holds it, as MessagePack hands arrays back as lists and records as mappings."""
+
+    def single(held: object) -> Assignable:
+        match held:
+            case list() as items:
+                return tuple(map(scalar_value, items))
+            case bpy.types.ID() | bytes() | None:
+                return held
+            case _:
+                return scalar_value(held)
+
     match value:
-        case list(items):
-            return tuple(map(frozen, items))
-        case dict():
-            return {key: frozen(held) for key, held in value.items()}
+        case {"values": dict() as items}:
+            return Items({str(path): single(held) for path, held in items.items()})
         case _:
-            return value
+            return single(value)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

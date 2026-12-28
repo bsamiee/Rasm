@@ -13,15 +13,15 @@ use crate::{Document, PdfError};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+pub(crate) const DPART: &[u8] = b"DPart";
 pub(crate) const DPART_ROOT: &[u8] = b"DPartRoot";
 const DPART_ROOT_NODE: &[u8] = b"DPartRootNode";
-pub(crate) const DPART: &[u8] = b"DPart";
 const DPARTS: &[u8] = b"DParts";
 const DPM: &[u8] = b"DPM";
-const START: &[u8] = b"Start";
 const END: &[u8] = b"End";
-const RECORD_LEVEL: &[u8] = b"RecordLevel";
 const NODE_NAME_LIST: &[u8] = b"NodeNameList";
+const RECORD_LEVEL: &[u8] = b"RecordLevel";
+const START: &[u8] = b"Start";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,74 +32,6 @@ pub struct Parts {
     pub root: Part,
     pub record_level: Option<usize> = None,
     pub level_names: Vec<String> = Vec::new(),
-}
-
-#[derive(Debug, Clone)]
-pub struct Part {
-    pub content: Content,
-    pub metadata: Option<Dictionary> = None,
-    pub properties: Option<Dictionary> = None,
-}
-
-#[derive(Debug, Clone)]
-pub enum Content {
-    Pages(Range<usize>),
-    Children(NEVec<Part>),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum PartError {
-    #[error("leaf ranges must partition the page tree starting at page {0}")]
-    Partition(usize),
-    #[error("page {page} lies outside the part hierarchy from {start} to {end} (exclusive)")]
-    Selection { page: usize, start: usize, end: usize },
-    #[error("the projected page range exceeds the page index representation")]
-    Overflow,
-    #[error("object {id:?} {violation}")]
-    Object { id: ObjectId, violation: Violation },
-    #[error("page {page:?} must refer to its leaf part {part:?}")]
-    Backlink { page: ObjectId, part: ObjectId },
-    #[error("a child array must contain at least one part")]
-    Empty,
-    #[error("part properties cannot replace structural entries, DPM or XMP")]
-    Properties,
-    #[error("record level {level} exceeds the hierarchy depth {depth}")]
-    RecordLevel { level: usize, depth: usize },
-    #[error("node names must supply one XML name token per hierarchy level")]
-    NodeNames,
-    #[error("DPM keys must be XML name tokens")]
-    Key,
-    #[error("DPM contains a value without a PDF metadata representation")]
-    Value,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-pub enum Violation {
-    #[display("occurs more than once in the part hierarchy")]
-    Repeated,
-    #[display("must refer to its immediate parent")]
-    Parent,
-    #[display("must have either a page range or children")]
-    Content,
-    #[display("does not refer to a page in this range")]
-    Endpoint,
-    #[display("must omit its end reference for a single page")]
-    End,
-    #[display("has the wrong part dictionary type")]
-    Type,
-}
-
-impl Content {
-    fn branch(parts: impl Iterator<Item = Result<Part, PdfError>>) -> Result<Self, PdfError> {
-        NEVec::try_from_vec(parts.collect::<Result<_, _>>()?).map(Self::Children).ok_or(PartError::Empty.into())
-    }
-
-    fn children_mut(&mut self) -> Option<slice::IterMut<'_, Part>> {
-        match self {
-            Self::Children(children) => Some(children.iter_mut()),
-            Self::Pages(_) => None,
-        }
-    }
 }
 
 impl Parts {
@@ -145,15 +77,14 @@ impl Parts {
     }
 }
 
-impl Part {
-    #[stacksafe::stacksafe]
-    fn boundary(&self, edge: fn(&NEVec<Self>) -> &Self) -> &Range<usize> {
-        match &self.content {
-            Content::Pages(pages) => pages,
-            Content::Children(children) => edge(children).boundary(edge),
-        }
-    }
+#[derive(Debug, Clone)]
+pub struct Part {
+    pub content: Content,
+    pub metadata: Option<Dictionary> = None,
+    pub properties: Option<Dictionary> = None,
+}
 
+impl Part {
     #[must_use]
     pub fn pages(&self) -> Range<usize> { self.boundary(NEVec::first).start..self.boundary(NEVec::last).end }
 
@@ -162,6 +93,33 @@ impl Part {
             Content::Pages(_) => None,
             Content::Children(children) => child_at(children, page).filter(|child| child.boundary(NEVec::first).start <= page),
         })
+    }
+
+    #[stacksafe::stacksafe]
+    fn boundary(&self, edge: fn(&NEVec<Self>) -> &Self) -> &Range<usize> {
+        match &self.content {
+            Content::Pages(pages) => pages,
+            Content::Children(children) => edge(children).boundary(edge),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Content {
+    Pages(Range<usize>),
+    Children(NEVec<Part>),
+}
+
+impl Content {
+    fn branch(parts: impl Iterator<Item = Result<Part, PdfError>>) -> Result<Self, PdfError> {
+        NEVec::try_from_vec(parts.collect::<Result<_, _>>()?).map(Self::Children).ok_or(PartError::Empty.into())
+    }
+
+    fn children_mut(&mut self) -> Option<slice::IterMut<'_, Part>> {
+        match self {
+            Self::Children(children) => Some(children.iter_mut()),
+            Self::Pages(_) => None,
+        }
     }
 }
 
@@ -199,6 +157,50 @@ impl Projection<'_> {
             )
         }))
     }
+}
+
+// --- [FAILURES]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PartError {
+    #[error("leaf ranges must partition the page tree starting at page {0}")]
+    Partition(usize),
+    #[error("page {page} lies outside the part hierarchy from {start} to {end} (exclusive)")]
+    Selection { page: usize, start: usize, end: usize },
+    #[error("the projected page range exceeds the page index representation")]
+    Overflow,
+    #[error("object {id:?} {violation}")]
+    Object { id: ObjectId, violation: Violation },
+    #[error("page {page:?} must refer to its leaf part {part:?}")]
+    Backlink { page: ObjectId, part: ObjectId },
+    #[error("a child array must contain at least one part")]
+    Empty,
+    #[error("part properties cannot replace structural entries, DPM or XMP")]
+    Properties,
+    #[error("record level {level} exceeds the hierarchy depth {depth}")]
+    RecordLevel { level: usize, depth: usize },
+    #[error("node names must supply one XML name token per hierarchy level")]
+    NodeNames,
+    #[error("DPM keys must be XML name tokens")]
+    Key,
+    #[error("DPM contains a value without a PDF metadata representation")]
+    Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+pub enum Violation {
+    #[display("occurs more than once in the part hierarchy")]
+    Repeated,
+    #[display("must refer to its immediate parent")]
+    Parent,
+    #[display("must have either a page range or children")]
+    Content,
+    #[display("does not refer to a page in this range")]
+    Endpoint,
+    #[display("must omit its end reference for a single page")]
+    End,
+    #[display("has the wrong part dictionary type")]
+    Type,
 }
 
 // --- [DOCUMENTS]
@@ -341,28 +343,6 @@ impl<'document> Tree<'document> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [HIERARCHY]
-
-fn nodes<I>(root: I, target: usize, children: impl Fn(I::Item) -> Option<I>) -> impl Iterator<Item = I::Item>
-where I: Iterator {
-    let mut pending = vec![root];
-    iter::from_fn(move || {
-        let depth = pending.len().checked_sub(1)?;
-        Some(match pending.last_mut()?.next() {
-            Some(part) if depth == target => Some(part),
-            Some(part) => {
-                pending.extend(children(part));
-                None
-            }
-            None => {
-                drop(pending.pop());
-                None
-            }
-        })
-    })
-    .flatten()
-}
-
 // --- [DOCUMENTS]
 
 pub fn read(document: &Document) -> Result<Option<Parts>, PdfError> {
@@ -422,14 +402,36 @@ pub(crate) fn contains(source: &lopdf::Document, id: ObjectId) -> Result<bool, P
     .process_results(|mut ids| ids.any(|node| node == id))
 }
 
-// --- [PAGE_RANGES]
+// --- [HIERARCHY]
 
-fn page_ids(document: &Document) -> Result<Vec<ObjectId>, PdfError> { document.as_ref().pages().iter().map(page_id).collect::<Result<_, _>>().map_err(PdfError::from) }
+fn nodes<I>(root: I, target: usize, children: impl Fn(I::Item) -> Option<I>) -> impl Iterator<Item = I::Item>
+where I: Iterator {
+    let mut pending = vec![root];
+    iter::from_fn(move || {
+        let depth = pending.len().checked_sub(1)?;
+        Some(match pending.last_mut()?.next() {
+            Some(part) if depth == target => Some(part),
+            Some(part) => {
+                pending.extend(children(part));
+                None
+            }
+            None => {
+                drop(pending.pop());
+                None
+            }
+        })
+    })
+    .flatten()
+}
 
 fn child_at(children: &NEVec<Part>, page: usize) -> Option<&Part> {
     let parts = children.iter().as_slice();
     parts.get(parts.partition_point(|child| child.boundary(NEVec::last).end <= page))
 }
+
+// --- [PAGE_REFERENCES]
+
+fn page_ids(document: &Document) -> Result<Vec<ObjectId>, PdfError> { document.as_ref().pages().iter().map(page_id).collect::<Result<_, _>>().map_err(PdfError::from) }
 
 fn backlink(source: &lopdf::Document, updates: &mut lopdf::Document, page: ObjectId, part: Option<ObjectId>) -> Result<(), PdfError> {
     let dictionary = source.get_dictionary(page)?;
@@ -453,6 +455,15 @@ fn directory(source: &lopdf::Document) -> Result<Option<(ObjectId, &Dictionary, 
         .transpose()
 }
 
+fn part_dictionary<'document>(source: &'document lopdf::Document, id: ObjectId, name: &[u8]) -> Result<&'document Dictionary, PdfError> {
+    let dictionary = source.get_dictionary(id)?;
+    let actual = entry(source, dictionary, TYPE)?.map(Object::as_name).transpose()?;
+    actual.is_none_or(|actual| actual == name).ok_or(PartError::Object { id, violation: Violation::Type })?;
+    Ok(dictionary)
+}
+
+fn managed(key: &[u8]) -> bool { matches!(key, TYPE | PARENT | DPARTS | START | END | DPM | METADATA) }
+
 fn reference(dictionary: &Dictionary, key: &[u8]) -> Result<Option<ObjectId>, lopdf::Error> { dictionary.as_hashmap().get(key).filter(|value| !value.is_null()).map(Object::as_reference).transpose() }
 
 fn children<'document>(source: &'document lopdf::Document, dictionary: &'document Dictionary) -> Result<Option<impl Iterator<Item = Result<ObjectId, PdfError>>>, PdfError> {
@@ -469,6 +480,8 @@ fn groups(refs: &[ObjectId]) -> Object {
     Object::Array(refs.chunks(CHILDREN_PER_ARRAY).map(|chunk| Object::Array(chunk.iter().copied().map(Object::Reference).collect())).collect())
 }
 
+// --- [LEVELS]
+
 fn record_level(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Option<usize>, lopdf::Error> {
     entry(source, dictionary, RECORD_LEVEL)?.map(|value| usize::try_from(value.as_i64()?).map_err(lopdf::Error::from)).transpose()
 }
@@ -477,14 +490,7 @@ fn level_names(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Opti
     entry(source, dictionary, NODE_NAME_LIST)?.map(|value| value.as_array()?.iter().map(|name| Ok(str::from_utf8(resolved(source, name)?.as_name()?)?.to_owned())).collect()).transpose()
 }
 
-fn part_dictionary<'document>(source: &'document lopdf::Document, id: ObjectId, name: &[u8]) -> Result<&'document Dictionary, PdfError> {
-    let dictionary = source.get_dictionary(id)?;
-    let actual = entry(source, dictionary, TYPE)?.map(Object::as_name).transpose()?;
-    actual.is_none_or(|actual| actual == name).ok_or(PartError::Object { id, violation: Violation::Type })?;
-    Ok(dictionary)
-}
-
-fn managed(key: &[u8]) -> bool { matches!(key, TYPE | PARENT | DPARTS | START | END | DPM | METADATA) }
+// --- [METADATA]
 
 fn token(name: &str) -> bool { !name.is_empty() && name.chars().all(|character| character.is_xml_name()) }
 

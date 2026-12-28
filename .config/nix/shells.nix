@@ -67,12 +67,12 @@
             CACHE_DIR = "$PRJ_ROOT/.cache/.build";
             CALLER_PLATFORM = "\${CALLER_PLATFORM:-${pkgs.stdenv.hostPlatform.node.platform}}";
             CF_QUIET = "1";
-            CLOUDFLARE_DEV_REGISTRY_PATH = "$PRJ_ROOT/.cache/.build/cloudflare/registry";
+            CLOUDFLARE_DEV_REGISTRY_PATH = "$CACHE_DIR/cloudflare/registry";
             DPRINT_CACHE_DIR = "$XDG_CACHE_HOME/dprint";
             DOPPLER_CONFIG = "dev";
             DOPPLER_PROJECT = "rasm";
             DPRINT_NODE_MODULES_CACHE = "0";
-            HK_CACHE_DIR = "$PRJ_ROOT/.cache/.build/hk";
+            HK_CACHE_DIR = "$CACHE_DIR/hk";
             LANG = "en_US.UTF-8";
             NODE_OPTIONS = "--disable-warning=ExperimentalWarning";
             NX_ISOLATE_PLUGINS = "false";
@@ -105,7 +105,7 @@
           ];
           variables = {
             GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
-            GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=$PRJ_ROOT/.cache/.build/ghidra/cache -Dapplication.tempdir=$PRJ_ROOT/.cache/.build/ghidra/tmp";
+            GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=$CACHE_DIR/ghidra/cache -Dapplication.tempdir=$CACHE_DIR/ghidra/tmp";
             JAVAC_PLUGINS = pkgs.local.javac-plugins.classpath;
           };
         };
@@ -207,7 +207,8 @@
         };
 
         dotnet-diagnostics = {
-          setup.dumps = ''mkdir -p "$PRJ_ROOT/.artifacts/dotnet"'';
+          requires = [ "base" ];
+          setup.dumps = ''mkdir -p "$ARTIFACTS_DIR/dotnet"'';
           packages = [
             pkgs.local.dotnet-dump
             pkgs.local.dotnet-counters
@@ -217,7 +218,7 @@
           ];
           variables = {
             DOTNET_DbgEnableMiniDump = "1";
-            DOTNET_DbgMiniDumpName = "$PRJ_ROOT/.artifacts/dotnet/%e.dmp";
+            DOTNET_DbgMiniDumpName = "$ARTIFACTS_DIR/dotnet/%e.dmp";
             DOTNET_DbgMiniDumpType = "1";
             DOTNET_EnableCrashReport = "1";
           };
@@ -258,7 +259,7 @@
             pkgs.local.swiftlint
           ];
           variables = lib.optionalAttrs isDarwin {
-            METAL_ANALYZER_CACHE_DIR = "$PRJ_ROOT/.cache/.build/metal-analyzer";
+            METAL_ANALYZER_CACHE_DIR = "$CACHE_DIR/metal-analyzer";
           };
           setup = lib.optionalAttrs isDarwin {
             clangd = {
@@ -313,8 +314,8 @@
           };
           packages = lib.optional (isDarwin || isx86_64) pkgs.local.fontspector;
           variables = {
-            FOUNDRY_CACHE_DIR = "$PRJ_ROOT/.cache/.build/foundry";
-            FOUNDRY_OUTPUT_DIR = "$PRJ_ROOT/.artifacts/foundry";
+            FOUNDRY_CACHE_DIR = "$CACHE_DIR/foundry";
+            FOUNDRY_OUTPUT_DIR = "$ARTIFACTS_DIR/foundry";
           };
         };
 
@@ -338,38 +339,35 @@
 
         browser =
           let
-            loader = lib.optional isLinux pkgs.local.playwright-nix-ld;
+            inherit (pkgs.local) playwright-nix-ld;
+            packages = lib.optional isLinux playwright-nix-ld;
+            loader = lib.optionalString isLinux (lib.getExe playwright-nix-ld);
           in
           {
             requires = [
               "base"
               "fonts"
             ];
-            packages = loader;
-            libraries = loader;
+            inherit packages;
+            libraries = packages;
             variables = {
-              PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$PRJ_ROOT/.cache/.build/playwright/transform";
+              PLAYWRIGHT_TRANSFORM_CACHE_DIR = "$CACHE_DIR/playwright/transform";
             }
+            // lib.optionalAttrs isLinux playwright-nix-ld.variables
             // lib.optionalAttrs isDarwin {
-              PLAYWRIGHT_BROWSERS_PATH = "\${PLAYWRIGHT_BROWSERS_PATH:-\${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}";
-            }
-            // lib.mergeAttrsList (map (package: package.variables) loader);
+              PLAYWRIGHT_BROWSERS_PATH = "\${PLAYWRIGHT_BROWSERS_PATH:-$XDG_CACHE_HOME/ms-playwright}";
+            };
             setup.browsers = {
               needs = [ "pnpm" ];
-              run =
-                let
-                  stamp = lib.concatStringsSep ":" (map lib.getExe loader);
-                in
-                ''
-                  browsers="$PLAYWRIGHT_BROWSERS_PATH"
-                  stamp_file="$browsers/.stamp"
-                  key="$(playwright --version):${stamp}"
-                  ${lib.optionalString isLinux ''test -e "$browsers/nix-ld" && ''}test "$(cat "$stamp_file" 2>/dev/null || true)" = "$key" && exit 0
-                  ${
-                    lib.concatLines ([ "playwright install chromium firefox webkit" ] ++ map lib.getExe loader)
-                  }mkdir -p "$browsers"
-                  printf '%s\n' "$key" > "$stamp_file.$$" && mv -f "$stamp_file.$$" "$stamp_file"
-                '';
+              run = ''
+                stamp_file="$PLAYWRIGHT_BROWSERS_PATH/.stamp"
+                key="$(playwright --version):${loader}"
+                ${lib.optionalString isLinux ''test -e "$PLAYWRIGHT_BROWSERS_PATH/nix-ld" && ''}test "$(cat "$stamp_file" 2>/dev/null || true)" = "$key" && exit 0
+                mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+                playwright install chromium firefox webkit
+                ${loader}
+                printf '%s\n' "$key" > "$stamp_file.$$" && mv -f "$stamp_file.$$" "$stamp_file"
+              '';
             };
           };
 

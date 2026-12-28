@@ -3,7 +3,7 @@
   jq,
   runCommand,
 }:
-runCommand "carapace-exports-${carapace.version}.json"
+runCommand "carapace-exports-${carapace.version}"
   {
     nativeBuildInputs = [
       carapace
@@ -13,14 +13,14 @@ runCommand "carapace-exports-${carapace.version}.json"
   }
   ''
     export HOME=$PWD/home
-    mkdir home programs
-    carapace --list >completers.json
+    mkdir -p home "$out/programs"
+    carapace --list | jq --arg version "$(carapace --version)" '{$version, completers: .}' >"$out/release.json"
     jq --raw-output0 '
-      to_entries[] | .key as $name | [.value[].group | select(. != "bridge")] | select(length > 0)
+      .completers | to_entries[] | .key as $name | [.value[].group | select(. != "bridge")] | select(length > 0)
       | $name, (.[1:][] | select(. == "unix") | "\($name)@\(.)")
-    ' completers.json |
-      xargs -0 -r -n 1 -P "$NIX_BUILD_CORES" sh -c 'carapace "$1" export >"programs/$1" || exit 255' _
-    jq -n --arg version "$(carapace --version)" --slurpfile completers completers.json '
-      { release: { $version, completers: $completers[0] }, programs: (reduce inputs as $program ({}; .[input_filename | ltrimstr("programs/")] = $program)) }
-    ' programs/* >"$out"
+    ' "$out/release.json" |
+      xargs -0 -r -n 1 -P "$NIX_BUILD_CORES" sh -c 'carapace "$1" spec >"$out/programs/$1" || exit 255' _
+    cd "$out/programs"
+    grep -ElZ '^ +(-[^ ,]+), \1[!&*=?]*:' -- * |
+      xargs -0 -r -n 1 -P "$NIX_BUILD_CORES" sh -c 'carapace "$1" export >"$1.json" || exit 255' _
   ''

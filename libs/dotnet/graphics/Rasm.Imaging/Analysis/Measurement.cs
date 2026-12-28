@@ -7,6 +7,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Depth;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Wacton.Unicolour;
@@ -114,6 +115,13 @@ public closed record Measurement {
         public Option<(NodaTime.Duration Interval, NodaTime.Duration Settling)> Clip { get; init; }
 
         internal bool Shaped => Within.IsSome || Normals.IsSome || Depth.IsSome;
+    }
+
+    [Description("Noise of the picture at so many sizes of grain, each twice as coarse as the one before, from the parts of it that are smooth. A small picture holds fewer")]
+    public sealed record Noise([property: Range(1, 12)] int Levels = 5) : Measurement, IMeasurement<NoiseProfile> {
+        [Description("Share of the picture smooth enough to show noise alone")] public Fraction Smooth { get; init; } = Fraction.Clamped(0.25f);
+
+        [Description("Light at which a channel stops recording")] public float Clipping { get; init; } = float.PositiveInfinity;
     }
 
     [Description("Mean color of each patch of a chart")]

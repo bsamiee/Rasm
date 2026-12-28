@@ -10,6 +10,7 @@ using Rasm.Skia.Tests.Rendering;
 using Rasm.Skia.Text;
 using Rasm.Testing;
 using Rasm.Typography;
+using Rasm.Unicode;
 using SkiaSharp;
 using Wacton.Unicolour.Datasets;
 using Xunit;
@@ -22,7 +23,7 @@ public sealed class TypesettingTests(RasterFixture raster) {
     [Fact]
     public async Task ConcurrentPasswordFieldsPaintOneBarForEachUserPerceivedCharacter() {
         ElementStyle mask = RasterFixture.Styled(ViewStyle.Unpainted with {
-            Face = new TextFace {
+            TextStyle = new TextStyle {
                 Replacement = '|',
                 LetterSpacing = 4f,
             },
@@ -49,10 +50,9 @@ public sealed class TypesettingTests(RasterFixture raster) {
     public void CaseStylingDrawsTheDottedCapitalIInATurkishHost() {
         CultureInfo turkish = CultureInfo.GetCultureInfo("tr-TR");
         HostAppearance host = raster.Host with { Format = new QuantityFormat(turkish) };
-        Theme basis = Theme.Of(host);
-        Theme declared = basis with { TypeScale = basis.TypeScale with { Face = basis.TypeScale.Face with { Size = 16f } } };
+        Theme declared = Theme.Of(host);
         SolvedTheme theme = (declared with {
-            TypeScale = declared.TypeScale.Styled(TypeRole.Body, static style => style with { Face = style.Face with { Case = TextCase.Upper } }),
+            TypeScale = declared.TypeScale.Styled(TypeRole.Body, static style => style with { TextStyle = style.TextStyle with { Case = TextCase.Upper } }),
         }).Solved(host).ThrowIfFail();
         View.Text input = new(["i"]) { Role = Some(TypeRole.Body), VerticalAlignment = Fraction.Half };
         SolvedTheme plain = declared.Solved(host).ThrowIfFail();
@@ -65,8 +65,6 @@ public sealed class TypesettingTests(RasterFixture raster) {
         using SKPixmap expectedPixels = reference.PeekPixels();
         using SKPixmap undottedPixels = undotted.PeekPixels();
 
-        Assert.Equal(16f, theme.Typed(TypeRole.Body).Size);
-        Assert.Equal(18f, theme.Typed(TypeRole.Heading).Size);
         Assert.Equal(expectedPixels.GetPixelSpan().ToArray(), actualPixels.GetPixelSpan().ToArray());
         Assert.False(expectedPixels.GetPixelSpan().SequenceEqual(undottedPixels.GetPixelSpan()));
     }

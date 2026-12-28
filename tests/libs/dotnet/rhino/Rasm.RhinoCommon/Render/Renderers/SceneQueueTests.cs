@@ -34,7 +34,7 @@ public sealed class SceneQueueTests(Fixtures fixtures) {
             })
             from active in Calls.Of(() => doc.Views.ActiveView)
             from view in use(() => new ViewInfo(active.ActiveViewport))
-            from queue in SceneQueue.Of(new QueueSource.Document(doc, view), QueuePolicy.Viewport, Some(wake))
+            from queue in SceneQueue.Of(doc, view, new QueuePolicy(RespectDisplayAttributes: true, NotifyChanges: true), wake: Some(wake))
             from created in queue.World
             from initial in queue.Take
             let original = Assert.Single(initial.Environments[Usage].ToSeq())

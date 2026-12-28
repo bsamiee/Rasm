@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
@@ -28,6 +29,22 @@ public sealed partial record FilmMarks {
 
 public sealed partial record FilmGauge {
     public override string ToString() => Presets.Titled(this);
+
+    [Description("Whether one frame follows another")]
+    internal bool Runs => Rate != Frequency.Zero;
+
+    [Description("Scene in the gate, which is the one its frame of film began with and stays while the film stands. It is the picture in hand where no frame follows another, and where the shot begins after that frame did")]
+    internal Fin<(Picture Input, EffectContext Context)> Scene(Picture input, EffectContext context, EffectClock clock, Option<FilmStop> stop) {
+        NodaTime.Duration time = clock.At(context).Held;
+        NodaTime.Duration stood = stop.Map(held => held.Stood(time)).IfNone(NodaTime.Duration.Zero);
+        double rate = Rate.Hertz.ToDouble();
+        NodaTime.Duration began = Runs
+            ? NodaTime.Duration.FromSeconds(FilmTypes.film_frame_index(new Film_gauge { rate = (float)rate }, (time - stood).TotalSeconds) / rate)
+            : time - stood;
+        return clock.When(context, began).Filter(shown => (Runs || stood > NodaTime.Duration.Zero) && context.Numbered(shown) != context.Number)
+            .Map(shown => stood > NodaTime.Duration.Zero ? context.At(shown) : context.At(shown).IfFail(_ => (input, context)))
+            .IfNone((input, context));
+    }
 }
 
 public sealed partial record FilmDamage {
@@ -46,7 +63,7 @@ public sealed partial record LightLeak {
 public sealed record FilmWear : IDomains<FilmWear> {
     public static Seq<DomainRule<FilmWear>> Domains { get; } = [
         DomainRule.Of(static (FilmWear state) => state.Damage, static state => FilmDamage.Presets.Offered(state.Damage)),
-        DomainRule.Of(static (FilmWear state) => state.Gate, static state => (FilmGate.Presets.Map(static preset => preset.Value) + state.Gate.ToSeq()).Distinct()),
+        DomainRule.Of(static (FilmWear state) => state.Gate, static state => FilmGate.Presets.Offered(state.Gate.ToSeq())),
     ];
 
     public static FilmWear Default { get; } = new() { Gate = FilmGate.Projector, Marks = [FilmMarks.Dust, FilmMarks.Lint, FilmMarks.Scratches, FilmMarks.Abrasion] };
@@ -101,7 +118,10 @@ public sealed record FilmRun(
 
 [Description("A finished picture as worn film shows it: the light that leaked in, then the age and marks of the strip, then the gate")]
 public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm>, IDomains<WornFilm> {
-    public static Seq<DomainRule<WornFilm>> Domains { get; } = [DomainRule.Of(static (WornFilm state) => state.Gauge, static state => FilmGauge.Presets.Offered(state.Gauge))];
+    public static Seq<DomainRule<WornFilm>> Domains { get; } = [
+        DomainRule.Of(static (WornFilm state) => state.Gauge, static state => FilmGauge.Presets.Offered(state.Gauge)),
+        DomainRule.Of(static (WornFilm state) => state.Stock, static state => FilmStock.Presets.Offered(state.Stock)),
+    ];
 
     public static WornFilm Default { get; } = new(FilmWear.Default);
     public static WornFilm GateHair { get; } = new(FilmWear.GateHair);
@@ -113,6 +133,8 @@ public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm>, IDomains<WornF
     public static WornFilm Leaking { get; } = new(new FilmWear()) { Leaks = [LightLeak.CameraBack] };
 
     [Description("Film the picture lies on")] public FilmGauge Gauge { get; init; } = FilmGauge.Super35;
+
+    [Description("Film whose layers a scratch cuts through")] public FilmStock Stock { get; init; } = FilmStock.Vision2383;
 
     [Description("Whether the marks lie on the negative the picture was printed from, where dust prints white")] public bool Negative { get; init; }
 
@@ -132,7 +154,7 @@ public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm>, IDomains<WornF
 
     public bool Idle => Leaks.IsEmpty && Stop.IsNone && Wear.Gate.IsNone && !Wear.Wears;
 
-    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Clock.Needs + new EffectNeeds { Images = Drawings, Time = Stop.IsSome, Shot = Stop.IsSome };
+    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Clock.Needs + new EffectNeeds { Images = Drawings, Time = Stop.IsSome, Shot = Stop.IsSome || Gauge.Runs };
 
     public Option<EffectReach> Reach(EffectContext context)
         => context.Reads.Filter(_ => Marked.Layers.IsEmpty).Bind(reads =>
@@ -140,8 +162,8 @@ public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm>, IDomains<WornF
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         NodaTime.Duration time = Clock.At(context).Held;
-        return from scene in Stop.Map(stop => stop.Scene(input, context, time)).IfNone((input, context))
-               from guide in Marked.Plane(input, context)
+        return from scene in Gauge.Scene(input, context, Clock, Stop)
+               from guide in Marked.Plane(scene.Input, scene.Context)
                from run in FilmRun.Of(context, time, context.Seeded(Seed), Drawings, guide)
                select Some<EffectResult>(context.Encoded(new Picture.Filtered(scene.Context.Decoded(scene.Input), new ImageFilter.Worn(this, run, context.Working))));
     }

@@ -1,4 +1,4 @@
-"""Viewport shading styles and the camera command beside Blender's own viewport controls."""
+"""Two drawn styles of a 3D View and the camera command, beside Blender's own viewport controls."""
 
 from collections.abc import Mapping
 from contextlib import nullcontext
@@ -9,7 +9,7 @@ from typing import Annotated, Final
 
 from bl_ui.space_view3d import VIEW3D_PT_shading, VIEW3D_PT_view3d_properties
 import bpy
-from expression import Error
+from expression import Error, Option
 
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout
@@ -35,7 +35,7 @@ _STYLES: Final = Resource[dict[AreaRef, EditorState]](made=lambda _addon: nullco
 
 
 class Style(Enum):
-    """Shading settings of one viewport, and the return to what it had."""
+    """Shading of one viewport that Blender has no button for, and the return to what it had."""
 
     CLAY = MappingProxyType({
         "type": "SOLID",
@@ -63,14 +63,11 @@ class Style(Enum):
         "background_type": "VIEWPORT",
         "background_color": (0.03, 0.075, 0.16),
     })
-    WIREFRAME = MappingProxyType({"type": "WIREFRAME", "wireframe_color_type": "THEME"})
-    MATERIAL = MappingProxyType({"type": "MATERIAL"})
     PREVIOUS = MappingProxyType({})
 
-    @property
-    def settings(self) -> Mapping[str, Value]:
-        """RNA writes applied to one viewport's shading."""
-        return {f"shading.{member}": value for member, value in self.value.items()}
+    def __init__(self, shading: Mapping[str, Value]) -> None:
+        """Addresses each shading setting from the 3D View."""
+        self.settings = {f"shading.{member}": value for member, value in shading.items()}
 
 
 class Styled(bpy.types.PropertyGroup):
@@ -84,29 +81,22 @@ class Styled(bpy.types.PropertyGroup):
 
 @Operator.of(Styled, icon="SHADING_SOLID", options=frozenset())
 def set_view_style(call: Call[Styled]) -> Outcome[OperatorResult]:
-    """Change the active viewport's style and retain its prior settings for restoration."""
+    """Draw this viewport as clay or a blueprint, or as it was before."""
     if not isinstance(call.context.space_data, bpy.types.SpaceView3D):
         return Error(Fault.of(Reason.UNMET, "Viewport Style", member="3D View"))
-    choice = Style[call.properties.style]
+    history = _STYLES[call.addon]
 
-    def applied(at: EditorArea, key: AreaRef, settings: EditorState) -> Outcome[OperatorResult]:
-        history = _STYLES[call.addon]
-        original = dict(history.get(key, EditorState()).values)
-        target = EditorState(values=tuple((original | dict(settings.values)).items()))
-
-        def remembered(prior: EditorState) -> OperatorResult:
-            if settings.values:
-                history[key] = EditorState(values=tuple((dict(prior.values) | original).items()))
-            else:
-                history.pop(key, None)
+    def applied(at: EditorArea, key: AreaRef, style: EditorState) -> Outcome[OperatorResult]:
+        def shown(prior: Option[EditorState]) -> OperatorResult:
+            history.update((key, held) for held in prior.to_list() if style.values)
             at.area.tag_redraw()
-            return Finished() if prior.values else Cancelled(reason="Viewport style already matches")
+            return Finished()
 
-        return target.applied(at).map(lambda held: held.map(remembered).default_value(Cancelled(reason="3D View no longer available")))
+        return history.pop(key, EditorState()).applied(at).bind(lambda _: style.applied(at)).map(shown)
 
     return EditorArea.current(call.context).bind(
         lambda at: at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member="viewport")).bind(
-            lambda key: EditorState.of(bpy.types.SpaceView3D, choice.settings).bind(partial(applied, at, key))
+            lambda key: EditorState.of(bpy.types.SpaceView3D, Style[call.properties.style].settings).bind(partial(applied, at, key))
         )
     )
 

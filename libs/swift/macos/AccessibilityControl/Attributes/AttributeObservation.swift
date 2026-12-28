@@ -4,7 +4,6 @@ package import AppKit
 internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import Encoding
-internal import Foundation
 internal import OrderedCollections
 internal import Synchronization
 

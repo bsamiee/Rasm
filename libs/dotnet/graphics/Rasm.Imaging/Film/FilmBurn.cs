@@ -13,10 +13,6 @@ public sealed partial record FilmStop {
     [Description("Time the film has stood in the gate at a time of the shot")]
     public NodaTime.Duration Stood(NodaTime.Duration time)
         => NodaTime.Duration.Max(NodaTime.Duration.Zero, Length > NodaTime.Duration.Zero ? NodaTime.Duration.Min(time - Start, Length) : time - Start);
-
-    [Description("Picture in the gate at a time of the film, which is the one that stopped there while the film stands")]
-    internal Fin<(Picture Input, EffectContext Context)> Scene(Picture input, EffectContext context, NodaTime.Duration time)
-        => context.Time.Filter(_ => Stood(time) > NodaTime.Duration.Zero).Map(now => context.At(now - Stood(time))).IfNone((input, context));
 }
 
 public sealed partial record FilmBurn : IEffect<FilmBurn> {
@@ -41,7 +37,7 @@ public sealed partial record FilmBurn : IEffect<FilmBurn> {
         NodaTime.Duration now = context.Time.IfNone(Stop.Start + Still);
         return Stop.Stood(now) == NodaTime.Duration.Zero
             ? Option<EffectResult>.None
-            : from scene in Stop.Scene(input, context, now)
+            : from scene in context.Time.Map(time => context.At(time - Stop.Stood(time))).IfNone((input, context))
               from burned in Laid(new Picture.Filtered(scene.Context.Decoded(scene.Input), new ImageFilter.Burned(this, now, context.Seeded(Seed))), context)
               select Some<EffectResult>(context.Encoded(burned.Opaque));
     }

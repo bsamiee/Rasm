@@ -10,6 +10,8 @@ use typst_kit::files::FsRoot;
 use typst_library::diag::{FileError, FileResult};
 use typst_syntax::VirtualPath;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug)]
 pub struct Root {
     pub mut(self) path: FsRoot,
@@ -24,6 +26,11 @@ impl Root {
         };
         let directory = Dir::open_ambient_dir(path.path(), ambient_authority()).map_err(|error| FileError::from_io(error, path.path()))?;
         Ok(Self { path, directory })
+    }
+
+    pub(super) fn subdirectory(&self, path: &VirtualPath) -> FileResult<Self> {
+        let directory = self.at(path, |directory, relative| directory.open_dir(relative))?;
+        Ok(Self { path: FsRoot::new(self.path.resolve(path)?), directory })
     }
 
     pub fn read(&self, path: &VirtualPath) -> FileResult<Bytes> { self.at(path, |directory, relative| directory.read(relative)).map(Bytes::new) }
@@ -56,11 +63,6 @@ impl Root {
             })
         })
         .flatten())
-    }
-
-    pub(super) fn subdirectory(&self, path: &VirtualPath) -> FileResult<Self> {
-        let directory = self.at(path, |directory, relative| directory.open_dir(relative))?;
-        Ok(Self { path: FsRoot::new(self.path.resolve(path)?), directory })
     }
 
     pub(super) fn at<T>(&self, path: &VirtualPath, operation: impl FnOnce(&Dir, &Path) -> io::Result<T>) -> FileResult<T> {

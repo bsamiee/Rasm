@@ -60,7 +60,7 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
         CollectionView<T> list = new(items.Member.In(State), Face(items.Face),
             items.Identity.IfNone(static () => static item => Item.KeyOf(item))) {
             Key = items.Member.Key,
-            Arrangement = (Form.Results || items.Arrangement).IfNone(static () => new Arrangement.List()),
+            Arrangement = items.Arrangement.IfNone(static () => new Arrangement.List()),
             Find = Form.Filter,
             Hover = State.Hovered,
             Holds = target.Map(head => par(items.Holds, head)).IfNone(static () => static _ => true),
@@ -79,7 +79,9 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
             Chosen = items.Selected.Bind(selected => selected.Read(new ChosenReader(State))),
             Behavior = Behavior.None with { Menu = Actions },
         };
-        return (target.Fold(list, (made, head) => RowAppearance.Of(items).Lists.Fold(made, (held, change) => change is ListChange<TState, T> own ? own.Change(head, held) : held)), None);
+        CollectionView<T> changed = target.ToSeq().Bind(head => DrawnAppearance.Of(items.Appearance).Lists.Choose(change => change is StateProjection<TState, Delegate> { Read: var read } ? read(head) : None))
+            .Fold(list, static (held, change) => change is Func<CollectionView<T>, CollectionView<T>> own ? own(held) : held);
+        return (Form.Results.Fold(changed, static (held, results) => held with { Arrangement = results }), None);
 
         Option<Func<TInput, TResult>> Bind<TInput, TResult>(Option<Func<TState, TInput, TResult>> action)
             => from head in target from run in action select par(run, head);
@@ -144,7 +146,7 @@ internal sealed record FieldControls {
 
     internal (View Control, Option<View> Link) Build<T>(Bound<T> source, Option<ControlKind> kind, Option<Arrangement> arrangement, Option<Func<T, Item<T>>> face = default,
         Option<Func<Bound<T>, View>> custom = default, Option<ValueSamples<T>> samples = default, Option<Func<Option<View>>> nested = default) where T : notnull {
-        Option<Numbers<T>> numeric = Numbers.Of<T>();
+        Option<Numbers<T>> numeric = Domain.Numbers<T>();
         Option<(Bound<bool> Held, Numbers<T> Numbers)> link =
             from layout in Layout
             from numbers in numeric

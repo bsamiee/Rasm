@@ -40,6 +40,8 @@ public sealed record SliderStyle : Monoid<SliderStyle> {
     public Option<bool> ShowsArrows { get; init; }
     public Option<AxisRange> Band { get; init; }
     public Option<BoxSizing> Thumb { get; init; }
+    [Description("How the track, the span, the handles and the marks of a slider look, by their roles. Other controls that draw with these roles keep their look")]
+    public StyleSheet Rules { get; init; } = StyleSheet.Empty;
 
     public SliderStyle Combine(SliderStyle rhs)
         => new() {
@@ -48,6 +50,7 @@ public sealed record SliderStyle : Monoid<SliderStyle> {
             ShowsArrows = rhs.ShowsArrows | ShowsArrows,
             Band = rhs.Band | Band,
             Thumb = rhs.Thumb | Thumb,
+            Rules = Rules.Combine(rhs.Rules),
         };
 }
 
@@ -88,7 +91,8 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
             Some: measured => Shown(measured, context.Style<SliderStyle>(), context),
             None: () => new Readout<T>(Value).Build(context));
 
-    private View Shown(Measurement<T> value, SliderStyle style, BuildContext context) {
+    private View Shown(Measurement<T> value, SliderStyle stated, BuildContext context) {
+        SliderStyle style = stated with { Rules = stated.Rules.Combine(Style.Rules) };
         Measurement<T> measured = value with {
             Fine = Fine,
             Ordered = Ends,
@@ -151,7 +155,8 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
 
         Sizing Thickness()
             => style.Thumb.Map(thumb => track.Along.Cross.Map(horizontal: thumb.Width, vertical: thumb.Height)).Filter(static size => size is Sizing.Fixed)
-                .IfNone(() => new Sizing.Fixed(new StyleLength(context.Length(StyleRole.Handle, LengthProperty.Extent))));
+                .IfNone(() => new Sizing.Fixed(style.Rules.Resolve(StyleRole.Handle).Lengths.Find(LengthProperty.Extent)
+                    .IfNone(() => new StyleLength(context.Length(StyleRole.Handle, LengthProperty.Extent)))));
 
         View Arrowed(View middle)
             => Value.Settable && style.ShowsArrows.IfNone(true) && (measured.Scale.HasStep || measured.Numbers.Ordered) ? Between(measured, track, middle.Grown(), context) : middle;
@@ -174,7 +179,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                 }).Grown())).IfNone(Behind);
             Seq<View> marks = Filled().ToSeq()
                 + measured.Marked.Map(mark => (View)new Mark(track.Across((float)mark.Share, band)) { Style = mark.Role })
-                + (track is ValueTrack.Arc ? shares.Map(static View (share) => new Mark(track.Across(share, AxisRange.Unit)) { Style = StyleRole.Needle }) : [])
+                + (track is ValueTrack.Arc ? shares.Map(View (share) => new Mark(track.Across(share, AxisRange.Unit)) { Style = StyleRole.Needle }) : [])
                 + center.ToSeq();
             Interaction.Drag<T> drag = measured.Drag(
                 number => track.At((float)scale.Share(number), track is ValueTrack.Arc ? 1f : (float)Fraction.Half),
@@ -185,7 +190,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                     BoxSizing = style.Thumb.IfNone(BoxSizing.Content),
                     Style = new(StyleRole.Handle) { Rules = Primary.Map(index => key == Grips.Keyed(index) ? s_mark : s_soft).IfNone(StyleSheet.Empty) },
                 },
-            }).Drawn(track.Plane, ground + marks);
+            }).Drawn(track.Plane, ground + marks).Styled(ElementStyle.None with { Rules = style.Rules });
             return track is ValueTrack.Line ? drawn.Grown() : drawn with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = track.Plane.Aspect } };
 
             Option<View> Filled()

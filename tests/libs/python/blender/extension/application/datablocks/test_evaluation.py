@@ -26,12 +26,11 @@ def test_curves_read_with_their_points_and_the_domain_of_each_attribute(linked: 
     assert isinstance(enabled, bpy.types.BoolAttribute)
     enabled.data.foreach_set("value", numpy.asarray(flags))
 
-    curves = settled(Geometry.of(linked(hair), bpy.context.evaluated_depsgraph_get(), attributes=("weight", "enabled"))).curves
+    curves = settled(Geometry.of(linked(hair), bpy.context.evaluated_depsgraph_get(), attributes=("position", "weight", "enabled"))).components["CURVE"]
 
-    assert curves is not None
-    numpy.testing.assert_array_equal(curves.positions, positions)
-    numpy.testing.assert_array_equal(curves.curve_offsets, (0, 2, 5))
-    held = {name: (column.domain, column.data_type, tuple(column.values)) for name, column in curves.attributes.items()}
+    numpy.testing.assert_array_equal(curves.attributes["position"].values, positions)
+    numpy.testing.assert_array_equal(curves.offsets, (0, 2, 5))
+    held = {name: (column.domain, column.data_type, tuple(column.values)) for name, column in curves.attributes.items() if name != "position"}
     assert held == {"weight": ("CURVE", "FLOAT", weights), "enabled": ("POINT", "BOOLEAN", flags)}
 
 

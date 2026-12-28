@@ -34,6 +34,7 @@ pub fn text(typesetter: &mut Typesetter, lettering: &Lettering, options: &Option
         };
         let regions = Regions::new(body.size(), nev![body.origin()])?;
         let name: Arc<str> = section.title.map_or_else(|| Arc::from(source.metadata.format.extension()), Arc::from);
+
         let groups = iter::once(ir::Element::PageBreak)
             .chain(section.elements)
             .scan((0, false), |(page, occupied), element| {
@@ -48,6 +49,7 @@ pub fn text(typesetter: &mut Typesetter, lettering: &Lettering, options: &Option
                 Some((*page, element))
             })
             .chunk_by(|(page, _)| *page);
+
         groups.into_iter().try_for_each(|(_, group)| {
             let blocks = group.map(|(_, element)| element).filter(|element| !matches!(element, ir::Element::PageBreak | ir::Element::Image(_) | ir::Element::Endnote(_)));
             let sheets = transcribe(typesetter, lettering, &regions, pages.len(), blocks)?;
@@ -65,6 +67,7 @@ fn transcribe(typesetter: &mut Typesetter, lettering: &Lettering, regions: &Regi
             Either::Left((Point::new(Twip(frame.x_twips).to_pt(), Twip(frame.y_twips).to_pt()), element)),
         _ => Either::Right(element),
     });
+
     let paragraph_text = |blocks: Vec<ir::Element>, placement, max_advance| {
         let content = match &blocks {
             [ir::Element::Heading(heading)] => ir::inline_to_text(&heading.content),
@@ -90,6 +93,7 @@ fn transcribe(typesetter: &mut Typesetter, lettering: &Lettering, regions: &Regi
         move |errors: NEVec<DraftingError>| PdfError::Refused(errors.into_nonempty_iter().map(|source| (Subject::Page(first), PdfError::Typesetting { text: text.clone(), source })).collect())
     };
     let glyph = |run: GlyphRun| Element::Glyphs { run, color: lettering.color.clone(), opacity: lettering.opacity };
+
     let anchored = frames
         .into_iter()
         .map(|(point, element)| {
@@ -99,6 +103,7 @@ fn transcribe(typesetter: &mut Typesetter, lettering: &Lettering, regions: &Regi
         })
         .flatten_ok()
         .collect::<Result<Vec<_>, _>>()?;
+
     let body = paragraph_text(flow, Placement::default(), Some(PositiveFinite::new(regions.size.width)?));
     let sheets = match body.content.as_ref() {
         "" => vec![Vec::new()],
@@ -107,6 +112,7 @@ fn transcribe(typesetter: &mut Typesetter, lettering: &Lettering, regions: &Regi
             paginate(regions, paragraph(typesetter, body, [1, 1]).map_err(locate)?)?
         }
     };
+
     iter::zip(sheets, iter::once(anchored).chain(iter::repeat_with(Vec::new)))
         .enumerate()
         .map(|(offset, (lines, fixed))| {

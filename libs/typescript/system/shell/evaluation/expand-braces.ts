@@ -43,7 +43,7 @@ const count = (bounds: readonly string[], dialect: Dialect): Option.Option<reado
     return stepped && (numeric || letters) ? Option.map(Option.liftPredicate(total, valid), (size) => Array.makeBy(size, format)) : Option.some([`{${bounds.join('..')}}`]);
 };
 const sequence = ({ elems, start, end, lbrace, rbrace }: BraceExp, dialect: Dialect): Alternatives => {
-    const bounds = Option.all(elems.map((word) => Tree.literal(word)));
+    const bounds = Option.all(elems.values().map((word) => Tree.literal(word)));
     const counted = Option.flatMap(bounds, (texts) => count(texts, dialect));
     return Option.map(
         counted,
@@ -51,19 +51,17 @@ const sequence = ({ elems, start, end, lbrace, rbrace }: BraceExp, dialect: Dial
     );
 };
 
-// --- [ALTERNATIVES]
-
 const multiply = <A>(lists: readonly (readonly A[])[]): Option.Option<readonly (readonly A[])[]> =>
     lists.reduce((size, { length }) => size * length, 1) <= MAX_BRACE_WORDS ? Option.some(lists.reduce<readonly (readonly A[])[]>((heads, tails) => Array.cartesianWith(heads, tails, (head, tail): readonly A[] => Array.append(head, tail)), [[]])) : Option.none();
 const alternate = <A = readonly WordPart[]>(parts: readonly WordPart[], reader: Reader, isQuoted: boolean, make: (parts: WordPart[]) => A): Option.Option<readonly A[]> =>
     Option.map(
-        Option.flatMap(Option.all(parts.map((part) => (isQuoted ? unfold : choose)(part, reader))), multiply),
+        Option.flatMap(Option.all(parts.values().map((part) => (isQuoted ? unfold : choose)(part, reader))), multiply),
         Array.map((selection) => make(selection.flat())),
     );
 const choose = (part: WordPart, reader: Reader): Alternatives =>
     Match.value(part).pipe(
         Match.withReturnType<Alternatives>(),
-        Match.when({ type: 'BraceExp' }, (brace) => (brace.sequence ? sequence(brace, reader.dialect) : Option.map(Option.all(brace.elems.map(({ parts }) => alternate(parts, reader, false, (selection): readonly WordPart[] => selection))), Array.flatten))),
+        Match.when({ type: 'BraceExp' }, (brace) => (brace.sequence ? sequence(brace, reader.dialect) : Option.map(Option.all(brace.elems.values().map(({ parts }) => alternate(parts, reader, false, (selection): readonly WordPart[] => selection))), Array.flatten))),
         Match.when({ type: 'Lit', value: (value: string) => reader.dialect.options.braceccl && /\{[^,\{\}]+\}/v.test(value) }, () => Option.none()),
         Match.when({ type: 'DblQuoted' }, (quoted) => {
             const split = reader.dialect.quotesExpandingBraces([quoted]).filter((quote) => Option.isSome(reader.split(quote.quoted)));

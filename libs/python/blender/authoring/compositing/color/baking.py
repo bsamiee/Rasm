@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, option, Some
+from expression import Error, Ok, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -180,7 +180,7 @@ class LutFile(LatticeFields):
     def output(settings: "LutFile", /) -> LutOutput:
         """Returns the writer of the chosen format, sampling at the lattice where the format cannot hold the operations."""
         form = FORMATS[settings.format]
-        return LutOutput(format=form, lattice=NOTHING if form in LutFormat.writable() else Some(LatticeFields.lattice(settings)))
+        return LutOutput(format=form, lattice=None if form in LutFormat.writable() else LatticeFields.lattice(settings))
 
 
 class CorrectionFile(LutFile):
@@ -326,7 +326,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .written(folder / "nodes.exr", Storage(), {}, config)
                 .bind(partial(arranged, scene, folder / "look", (width, height)))
                 .bind(lambda _: call_operator(bpy.ops.render.render, {"scene": scene.name, "animation": True}))
-                .bind(lambda _: read_file(Path(scene.render.frame_path(frame=scene.frame_start)), config, channels=Some((0, 1, 2))))
+                .bind(lambda _: read_file(Path(scene.render.frame_path(frame=scene.frame_start)), config, channels=(0, 1, 2)))
                 .bind(lambda look: converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), look.pixels))
             )
 

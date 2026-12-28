@@ -9,7 +9,6 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.items import Label
-from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.menus import Append
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
@@ -19,10 +18,9 @@ from rasm.datablocks.rna.conditions import Count, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
-from rasm.render.resolution.overscan import add_overscan, remove_overscan
-from rasm.render.resolution.regions import Framing, projected_region, RenderRegion
+from rasm.render.resolution.framing import Framing, projected_region
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -41,7 +39,7 @@ class Overscan(bpy.types.PropertyGroup):
 
 
 def _bordered(scene: bpy.types.Scene, region: Rectangle, /) -> Outcome[OperatorResult]:
-    framing = msgspec.structs.replace(Framing.of(scene.render), extent=RenderRegion(region=region, crop=scene.render.use_crop_to_border))
+    framing = msgspec.structs.replace(Framing.of(scene.render), border=region)
     return Finished.of(framing.snapshot(scene.render.ppm_base).apply(scene.render), unchanged="Render region covers area", reports=(("INFO", "Render region set"),))
 
 
@@ -89,20 +87,9 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the framing a scene renders with its overscan."""
         return FrameSize.attachment.read(addon, scene).map(lambda held: Framing.of(scene.render, held.overscan))
 
-    @staticmethod
-    def grow(addon: Addon, scene: bpy.types.Scene, /) -> Outcome[Framing]:
-        """Grows a scene by its overscan until `remove_overscan`."""
-        return FrameSize.attachment.read(addon, scene).bind(lambda held: add_overscan(scene, held.overscan, addon.manifest.id))
-
-    def declarations(self, addon: Addon, /) -> Declarations:
-        """Registers the commands and readings, and gives scenes back their frame after a session that ended in a render."""
-        return (
-            self.camera_border,
-            self.selection_border,
-            Append(target=RENDER_PT_format, items=(Label(_rendered_size),)),
-            Append(target=RENDER_PT_frame_range, items=(Label(_durations),)),
-            Handler(bpy.app.handlers.load_post, lambda: accumulated(remove_overscan(scene, addon.manifest.id) for scene in bpy.data.scenes).map(lambda _: None)),
-        )
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        """Registers the commands and readings."""
+        return (self.camera_border, self.selection_border, Append(target=RENDER_PT_format, items=(Label(_rendered_size),)), Append(target=RENDER_PT_frame_range, items=(Label(_durations),)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

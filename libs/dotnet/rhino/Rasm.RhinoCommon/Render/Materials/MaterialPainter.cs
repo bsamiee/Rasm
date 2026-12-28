@@ -7,6 +7,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
@@ -38,7 +39,7 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     private sealed record Sample(Rectangle Pixels, PixelExtent Extent, int Spacing, MaterialPoints Points);
 
-    private sealed record Look(ShadingLease Lease, Option<Sample> Seen);
+    private sealed record Look(ShadingSnapshot Snapshot, Option<Sample> Seen);
 
     private sealed record Shown(ulong Generation, Subject Subject, int Spacing);
 
@@ -89,7 +90,7 @@ public sealed class MaterialPainter : ISurfacePainter {
         => appearance is MaterialFinish finish
             ? (from design in DesignMaterial.Resolve(finish.Design, _document)
                from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
-               from stated in Stated(prior => Some(new Subject(design, MaterialForming.Repeat(finish, extent), finish.Projected(finish.Formed), surfaces) { Translucent = prior.Exists(static held => held.Translucent) }))
+               from stated in Stated(prior => Some(new Subject(design, DesignMaps.Repeat(finish, extent), finish.Projected(finish.Formed), surfaces) { Translucent = prior.Exists(static held => held.Translucent) }))
                select surfaces.Rows.Filter(static row => !IsDrawn(row)).Strict())
             : Clear.Map(_ => surfaces.Rows);
 
@@ -106,28 +107,20 @@ public sealed class MaterialPainter : ISurfacePainter {
             select unit).OnMainThread;
 
     private IO<Seq<ShadedSurface>> Shaded(Subject subject)
-        => from shift in IO.lift(() => Shift(subject.Projection))
-           from boxed in subject.Projection is TextureProjection.Mapped ? IO.pure(Option<TextureMapping>.None) : TexturePlacement.WorldBox().Map(static made => Some(made))
+        => from shift in IO.lift(() => subject.Projection.Local(_document))
            let width = subject.Domain.Width.IfNone(subject.Design.Width).Meters.ToDouble()
            let placed = Transform.Translation(0d, width, 0d) * Transform.Diagonal(width, -width, 1d) * shift
-           from rows in subject.Surfaces.Rows.Filter(IsDrawn).Strict().MapM(row => Mapped(subject, row, boxed).Map(mapping => new ShadedSurface(row, mapping, placed, subject.Translucent)))
-           select rows;
+           let rows = subject.Surfaces.Rows.Filter(IsDrawn).Strict()
+           from mappings in toSeq(rows.Map(static row => row.Placed.Object).DistinctBy(static owner => owner.Id)).Strict().MapM(owner => Mapped(subject, owner).Map(mapping => (owner.Id, Mapping: mapping)))
+           let mapped = mappings.ToFrozenDictionary(static row => row.Id, static row => row.Mapping)
+           select rows.Map(row => new ShadedSurface(row, mapped[row.Placed.Object.Id], placed, subject.Translucent)).Strict();
 
-    private Transform Shift(TextureProjection projection) {
-        LengthUnit units = _document.ModelUnits;
-        using SimulatedTexture placement = new(_document);
-        projection.Place(placement, LengthUnit.Scale(in units, in LengthUnit.Meters));
-        using Texture picture = placement.Texture();
-        return picture.UvwTransform;
-    }
-
-    private static IO<TextureMapping> Mapped(Subject subject, ReachedSurface row, Option<TextureMapping> boxed)
-        => (subject.Surfaces.Mappings.Find(row.Placed.Object.Id).Map(static laid => laid.Mapping) || boxed).Match(
+    private static IO<TextureMapping> Mapped(Subject subject, RhinoObject owner)
+        => subject.Surfaces.Mappings.Find(owner.Id).Map(static laid => laid.Mapping).Match(
             Some: IO.pure,
-            None: () => TexturePlacement.Read(row.Placed.Object)
-                .Bind(held => held.Find(placed => subject.Projection is TextureProjection.Mapped { Channel: var channel } && placed.Channel == channel).Match(
-                    Some: static placed => IO.lift(() => Standing(placed)),
-                    None: static () => Scopes.Acquired(Calls.Of(TextureMapping.CreateSurfaceParameterMapping)))));
+            None: () => TexturePlacement.Of(owner, subject.Projection is TextureProjection.Mapped { Channel: var channel } ? channel : 0).Bind(static found => found.Match(
+                Some: static laid => IO.lift(() => Standing(laid)),
+                None: static () => Scopes.Acquired(Calls.Of(TextureMapping.CreateSurfaceParameterMapping)))));
 
     private static Fin<TextureMapping> Standing(TexturePlacement placed) {
         Transform moved = placed.Local.IfNone(Transform.Identity);
@@ -220,15 +213,15 @@ public sealed class MaterialPainter : ISurfacePainter {
     // --- [VIEWS]
 
     private IO<Look> Opened(Former former, Guid view, ulong generation)
-        => _looks.Value.Find(view).Map(static held => held.Value).Filter(held => held.Lease.Generation == generation)
+        => _looks.Value.Find(view).Map(static held => held.Value).Filter(held => held.Snapshot.Generation == generation)
             .Match(Some: IO.pure, None: () => Scopes.Replace(_looks, view, Looked(former, view, None)));
 
     private IO<Look> Looked(Former former, Guid view, Option<int> asked)
-        => from lease in _shading.Lease(view)
-           from seen in lease.Seen
+        => from snapshot in _shading.Snapshot(view)
+           from seen in snapshot.Read()
            from sample in seen.Bind(pixels => Spacing(former.Textures, pixels, asked).Map(spacing => (Pixels: pixels, Spacing: spacing)))
-               .Traverse(found => Sampled(former.Textures, lease, found.Pixels, found.Spacing)).As()
-           select new Look(lease, sample);
+               .Traverse(found => Sampled(former.Textures, snapshot, found.Pixels, found.Spacing)).As()
+           select new Look(snapshot, sample);
 
     private Option<int> Spacing(TexturePool textures, Rectangle pixels, Option<int> asked) {
         double points = (double)pixels.Width * pixels.Height;
@@ -239,12 +232,12 @@ public sealed class MaterialPainter : ISurfacePainter {
             None: () => Some(int.Max(least, _secondsPerPoint.Value.Bind(rate => s_spacings.Find(spacing => rate * points / (spacing * spacing) <= _response.TotalSeconds)).IfNone(s_spacings[^1]))));
     }
 
-    private static IO<Sample> Sampled(TexturePool textures, ShadingLease lease, Rectangle pixels, int spacing)
+    private static IO<Sample> Sampled(TexturePool textures, ShadingSnapshot snapshot, Rectangle pixels, int spacing)
         => from extent in IO.lift(PixelExtent.Validated((pixels.Width + spacing - 1) / spacing, (pixels.Height + spacing - 1) / spacing))
            from places in Leased(textures, extent, MTLPixelFormat.RGBA32Float)
            from steps in Leased(textures, extent, MTLPixelFormat.RGBA16Float)
-           from read in lease.Read(pixels.Location, spacing, places.Texture, steps.Texture)
-           select new Sample(pixels, extent, spacing, new MaterialPoints(places.Texture, steps.Texture) { Spacing = spacing, Contents = (lease.Generation << 3) | (uint)spacing });
+           from read in snapshot.Read((pixels.Location, spacing, places.Texture, steps.Texture))
+           select new Sample(pixels, extent, spacing, new MaterialPoints(new MetalTexture(places), new MetalTexture(steps)) { Spacing = spacing, Contents = (snapshot.Generation << 3) | (uint)spacing });
 
     private static IO<TextureLease> Leased(TexturePool textures, PixelExtent extent, MTLPixelFormat format)
         => use(IO.lift(() => textures.Leased(new TextureShape(extent, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite))));
@@ -253,18 +246,18 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     private IO<Unit> Passed(Former former, Subject subject, Look look)
         => look.Seen.Match(Some: sample => Finished(former, subject, look, sample).Bracket(), None: () => IO.pure(s_spacings[0]))
-            .Bind(spacing => _shown.SwapIO(held => held.AddOrUpdate(look.Lease.Viewport, new Shown(look.Lease.Generation, subject, spacing)))).Map(static _ => unit);
+            .Bind(spacing => _shown.SwapIO(held => held.AddOrUpdate(look.Snapshot.Viewport, new Shown(look.Snapshot.Generation, subject, spacing)))).Map(static _ => unit);
 
     private IO<int> Finished(Former former, Subject subject, Look look, Sample sample)
         => from lanes in _varying.ValueIO
            from targets in toSeq(lanes.Chunk(Lanes)).Strict().MapM(four => Leased(former.Textures, sample.Extent, MTLPixelFormat.RGBA16Float).Map(lease => (Lanes: toSeq(four).Strict(), Lease: lease)))
            from started in IO.lift(_clock.GetTimestamp)
-           from view in former.Sampler.Write(sample.Points, targets.Map(static target => new MaterialPlane(target.Lease.Texture, target.Lanes)).Strict())
+           from view in former.Sampler.Write(sample.Points, targets.Map(static target => new MaterialPlane(new MetalTexture(target.Lease), target.Lanes)).Strict())
            from rated in _secondsPerPoint.SwapIO(_ => Some(_clock.GetElapsedTime(started).TotalSeconds / ((double)sample.Extent.Width * sample.Extent.Height)))
            let varying = s_lit.Filter(lane => Varies(view.Measure, lane)).Take(MostMaps * Lanes).ToFrozenSet()
            from maps in IO.lift(() => targets.Filter(target => target.Lanes.Exists(varying.Contains)).Take(MostMaps)
                .Map(static target => (target.Lease.Detached(), Floats: target.Lanes.Map(static lane => (int)lane.Channel.Property + lane.Index).Strict())).Strict())
-           from shown in look.Lease.Finish(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
+           from shown in look.Snapshot.Show(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
            from kept in _varying.SwapIO(_ => s_lit.Filter(varying.Contains).Strict())
            let translucent = view.Measure.Most.Values(material_property.transmission).W > 0f || view.Measure.Least.Values(material_property.geometry_opacity).X < 1f
            from sorted in unless(translucent == subject.Translucent,

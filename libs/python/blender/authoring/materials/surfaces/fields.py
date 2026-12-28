@@ -1,10 +1,9 @@
 """Properties of a surface as shader terms, in the names of OpenPBR, and layers of them mixed by coverage."""
 
-from collections import ChainMap
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
-from functools import partial, reduce
-from itertools import accumulate, batched, chain, islice
+from functools import cache, reduce
+from itertools import batched, islice
 from math import inf
 from pathlib import Path
 from types import MappingProxyType
@@ -18,13 +17,14 @@ import numpy
 import PyOpenColorIO
 
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.surfaces.closures import Bsdf, bsdf, conductor_bsdf, is_length, mix_shader, ports, usual_value
-from rasm.materials.surfaces.inputs import arithmetic, lanes, product, unit_factor, value_or
+from rasm.materials.surfaces.closures import Bsdf, bsdf, closure_lanes, closures, conductor_bsdf, is_length, mix_shader, usual_value
+from rasm.materials.surfaces.inputs import arithmetic, lanes, ports, product, unit_factor, value_or
 from rasm.materials.surfaces.normals import bump, displacement, geometry_normal, Orientation, tangent_normal, uv_frame, widened_lobe
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_fields, ImagePlane, ImageSource
+from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import Expr, Input, math, mix, socket_type_of, vector_math
-from rasm.rasters.files.bands import BandFile
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, socket_type_of, vector_math
+from rasm.rasters.files.images import BandFile
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, completed, Outcome
 from rasm.records.files import remove_file
@@ -32,7 +32,8 @@ from rasm.records.hashes import content_hash
 from rasm.records.names import label
 from rasm.records.progress import portion
 from rasm.textures.materials.listing import Listing, Plane
-from rasm.textures.materials.maps import MaterialFile, MaterialMaps, Window
+from rasm.textures.materials.maps import beside, COVERAGE, extremes, in_bands, MaterialFile, MaterialMaps, widest, Window
+from rasm.textures.materials.mixtures import Mixture, Part
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -44,20 +45,9 @@ _MIRROR: Final = ("specular_", "thin_film_", "geometry_normal", "geometry_tangen
 _RIM: Final = (6.0 / 7.0) ** 5
 _WHITE: Final = (1.0, 1.0, 1.0, 1.0)
 _SOURCE: Final = "material:source"
-_CHANNELS: Final[Mapping[int, tuple[str, ...]]] = MappingProxyType({1: ("Y",), 2: ("R", "G", "B"), 3: ("R", "G", "B"), 4: ("R", "G", "B", "A")})
 _SCENE_SETTINGS: Final = msgspec.structs.replace(DATA_SETTINGS, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type _Planes = dict[str, Plane]
-type _Limits = dict[str, Plane]
-
-
-class _Pack(msgspec.Struct, frozen=True):
-    """Lanes that share an image, and how it blends between texels."""
-
-    names: tuple[str, ...]
-    interpolation: str
 
 
 class _OpenPBR(msgspec.Struct, frozen=True, kw_only=True):
@@ -182,8 +172,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         def source(pack: tuple[str, ...], settings: ImageSettings, /) -> ImageSource:
             return image(ImagePlane(f"{name} {', '.join(map(label, pack))}", tuple(held[key] for key in pack)), settings)
 
-        terms = _sampled(_spanned(held), _whole(maps.listing), source, _scaled(uv_map or maps.uv_map or "", repeat), extension=beyond)
-        return cls._bound(maps.listing, terms, uv_map or maps.uv_map or "", mesh)
+        limits = {key: extremes(plane) for key, plane in held.items()}
+        return cls._sampled(maps.listing, limits, source, mesh, uv_map=uv_map or maps.uv_map or "", repeat=repeat, extension=beyond)
 
     @classmethod
     def from_tiles(
@@ -217,7 +207,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         if isinstance(surveyed, Error):
             return surveyed
         tiles = _Tiles.of(dict(surveyed.ok), white_luminance, mesh_height)
-        packs, chart = _packs(tiles.limits, _whole(tiles.listing)), uv_map or tiles.uv_map
+        packs = _packs(tiles.limits, tiles.listing)
         place = folder / f"{name}.textures"
         paths = {(tile, pack): place / f"{name}_{index}.{tile}.exr" for index, pack in enumerate(packs) for tile in tiles.files}
         states = {(tile, pack): tiles.identity(tile, pack) for tile, pack in paths}
@@ -229,21 +219,43 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             if isinstance(stored, Error):
                 return stored
         kept = frozenset(paths.values())
-        sources = {pack.names: place / f"{name}_{index}.<UDIM>.exr" for index, pack in enumerate(packs)}
-        terms = _sampled(tiles.limits, _whole(tiles.listing), lambda pack, _: sources[pack], _scaled(chart, grid), extension="EXTEND")
+        sources = {pack: place / f"{name}_{index}.<UDIM>.exr" for index, pack in enumerate(packs)}
+        surface = cls._sampled(tiles.listing, tiles.limits, lambda pack, _: sources[pack], None, uv_map=uv_map or tiles.uv_map, repeat=grid, extension="EXTEND")
         cleared = accumulated(remove_file(path) for path in place.glob(f"{name}_*.*.exr") if path not in kept)
-        return cleared.map(lambda _: (cls._bound(tiles.listing, terms, chart, None), frozenset(path for _, wanted in stale for path, _ in wanted.values())))
+        return cleared.map(lambda _: (surface, frozenset(path for _, wanted in stale for path, _ in wanted.values())))
 
     @classmethod
-    def _bound(cls, listing: Listing, sampled: tuple[dict[str, Input], dict[str, Input[float]], frozenset[str]], uv_map: str, mesh_height: Input[float] | None, /) -> Self:
-        """Puts the sampled terms of a bake on the fields of their names. Their roughness already holds the relief a texel hides."""
-        colors, numbers, varying = sampled
-        held = colors | numbers
-        own = frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", *_FACINGS}
-        facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in varying else None for name in _FACINGS)
+    def _sampled(
+        cls,
+        listing: Listing,
+        limits: dict[str, Plane],
+        source: Callable[[tuple[str, ...], ImageSettings], ImageSource],
+        mesh_height: Input[float] | None,
+        /,
+        *,
+        uv_map: str,
+        repeat: tuple[float, float],
+        extension: str,
+    ) -> Self:
+        """Takes values that are the same everywhere as literals and the rest from the image that holds them. The roughness of a bake already holds the relief a texel hides."""
+        chart, _ = uv_frame(uv_map)
+        coordinates = chart if repeat == (1.0, 1.0) else vector_math("MULTIPLY", chart, (*map(float, repeat), 1.0))
+        level = {name: least.tolist() for name, (least, most) in limits.items() if (least == most).all()}
+        colors: dict[str, Input] = {name: (*lanes, 1.0) for name, lanes in level.items() if len(lanes) == 3}
+        numbers: dict[str, Input[float]] = {name: lanes[0] for name, lanes in level.items() if len(lanes) == 1}
+        for names, interpolation in _packs(limits, listing).items():
+            tinted = limits[names[0]].shape[-1] == 3
+            settings = _SCENE_SETTINGS if tinted and names[0] not in _SIGNED else DATA_SETTINGS
+            image, *lanes = image_fields(source(names, settings), coordinates=coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
+            colors |= {names[0]: image} if tinted else {}
+            numbers |= zip(names[1:], lanes[3:], strict=False) if tinted else zip(names, lanes, strict=False)
+
+        held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", *_FACINGS}
+        facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held and name not in level else None for name in _FACINGS)
         flat = geometry_normal() if "geometry_coat_normal" in held or (facing is not None and "coat_height" in held) else None
         thin = held["geometry_thin_walled"]
-        axes = {f"{lobe}_orientation": (numbers[f"{lobe}_cosine"], numbers[f"{lobe}_sine"]) for lobe in _LOBES}
+        turned = {f"{lobe}_orientation": Orientation(*axis) for lobe in _LOBES if any(axis := (numbers[f"{lobe}_cosine"], numbers[f"{lobe}_sine"]))}
+        stated = {name: term for name, term in held.items() if name in own and (name, term) not in {("thickness", 0.0), ("haze", 0.0)}}
         surface = cls(
             uv_map=uv_map,
             mesh_height=mesh_height,
@@ -251,11 +263,9 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             geometry_coat_normal=value_or(outer, flat),
             bumped=facing is None,
             coat_bumped="geometry_coat_normal" not in held,
-            controls={name: term for name, term in numbers.items() if name in varying and name in listing.channels and name not in own},
+            controls={name: term for name, term in numbers.items() if name not in level and name in listing.channels and name not in own},
         )
-        stated = {name: term for name, term in held.items() if name in own and (name, term) not in {("thickness", 0.0), ("haze", 0.0)}}
-        turned = {name: Orientation(*axis) for name, axis in axes.items() if any(axis)}
-        return msgspec.structs.replace(surface, **stated, **turned, geometry_thin_walled=thin > 0.5 if isinstance(thin, float) else thin)
+        return msgspec.structs.replace(surface, **{**stated, **turned, "geometry_thin_walled": thin > 0.5 if isinstance(thin, float) else thin})
 
     @property
     def outermost(self) -> Input[float]:
@@ -288,7 +298,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         mesh = value_or(mesh_height, _layered(_mixed, factors, tuple(value_or(field.mesh_height, field.outermost) for field in fields)))
         shaders, signals = zip(*(_shaded(field, kind, units, mesh, filter_width) for field in fields), strict=True)
         placed = {"surface": _layered(mix_shader, factors, shaders), "displacement": None if mesh == 0.0 else displacement(mesh, scale=units, space="WORLD"), "mesh_height": mesh}
-        return placed | (signals[0] if len(signals) == 1 else _mixed_properties(kind, factors, signals)) | placed
+        return placed | (signals[0] if len(signals) == 1 else _joined(placed["surface"], factors, fields, signals, meters_per_unit)) | placed
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -391,7 +401,7 @@ def _level(share: Input, /) -> Input[float]:
 # --- [MAPS]
 
 
-def _restated(maps: MaterialMaps, white_luminance: float, /) -> _Planes:
+def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]:
     """States a bake by the fields that take it, its colors in the scene's own color space and each highlight's stretch as double-angle UV axes.
 
     What the whole surface reaches decides which terms there are and how many lanes each has, so its windows agree.
@@ -408,7 +418,7 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> _Planes:
     body, metal, (least, most) = maps.reach("base_color"), maps.reach("conductor")[:, :3], maps.reach("base_metalness")
     parted = least[0] < 1.0 and most[0] > 0.0 and not numpy.array_equal(body[:, :3] * body[:, 3:], metal)
     share, bands = surface.haze[..., :3], maps.reach("haze")
-    terms = surface.terms | ({"base_color": maps.returned, "conductor_color": maps["conductor"][..., :3]} if parted else {})
+    terms = {**surface.terms, **({"base_color": maps.returned, "conductor_color": maps["conductor"][..., :3]} if parted else {})}
     return {
         **{term: converted(plane) if plane.shape[-1] == 3 and term not in _SIGNED else plane for term, plane in terms.items()},
         **{name: maps[name] for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs and name != "coat_height"},
@@ -426,57 +436,13 @@ def _scene_primaries() -> Plane:
     return numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
 
 
-def _whole(listing: Listing, /) -> frozenset[str]:
-    """Names of whole numbers, which no sample may blend."""
-    return frozenset(name for name, channel in listing.channels.items() if channel.most == numpy.iinfo(numpy.uint16).max)
-
-
-def _spanned(planes: _Planes, /) -> _Limits:
-    """Least and most of each lane."""
-    return {key: numpy.stack((plane.min(axis=(0, 1)), plane.max(axis=(0, 1)))) for key, plane in planes.items()}
-
-
-def _scaled(uv_map: str, repeat: tuple[float, float], /) -> Expr:
-    chart, _ = uv_frame(uv_map)
-    return chart if repeat == (1.0, 1.0) else vector_math("MULTIPLY", chart, (*map(float, repeat), 1.0))
-
-
-def _packs(limits: _Limits, whole: frozenset[str], /) -> tuple[_Pack, ...]:
-    """Lays the lanes that vary into images, three lanes with one more in the alpha and other lanes four to an image, never blending whole numbers."""
-    varying = tuple(key for key, (least, most) in limits.items() if (least != most).any())
-    tinted = tuple(key for key in varying if limits[key].shape[-1] == 3)
-    blended = iter([key for key in varying if key not in whole and key not in tinted])
-    return (
-        *(_Pack((key, *islice(blended, 1)), "Linear") for key in tinted),
-        *(_Pack(pack, "Linear") for pack in batched(blended, 4)),
-        *(_Pack(pack, "Closest") for pack in batched(filter(whole.__contains__, varying), 4)),
-    )
-
-
-def _sampled(
-    limits: _Limits, whole: frozenset[str], source: Callable[[tuple[str, ...], ImageSettings], ImageSource], coordinates: Expr, /, *, extension: str
-) -> tuple[dict[str, Input], dict[str, Input[float]], frozenset[str]]:
-    """Reads values that are the same everywhere as literals and the rest from the image that holds them.
-
-    Returns:
-        Values of three lanes, those of one, and the names that vary.
-    """
-    packs = _packs(limits, whole)
-
-    def placed(names: tuple[str, ...], interpolation: str, /) -> tuple[Mapping[str, Expr], Mapping[str, Input[float]]]:
-        wide = limits[names[0]].shape[-1] == 3
-        settings = _SCENE_SETTINGS if wide and names[0] not in _SIGNED else DATA_SETTINGS
-        image, *lanes = image_fields(source(names, settings), coordinates=coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
-        return ({names[0]: image}, dict(zip(names[1:], lanes[3:], strict=False))) if wide else ({}, dict(zip(names, lanes, strict=False)))
-
-    images, scalars = zip(*(placed(pack.names, pack.interpolation) for pack in packs), strict=True) if packs else ((), ())
-    varying = frozenset(chain.from_iterable(pack.names for pack in packs))
-    literals = {key: least.tolist() for key, (least, _) in limits.items() if key not in varying}
-    return (
-        {key: (*lanes, 1.0) for key, lanes in literals.items() if len(lanes) == 3} | dict(ChainMap(*images)),
-        {key: lanes[0] for key, lanes in literals.items() if len(lanes) == 1} | dict(ChainMap(*scalars)),
-        varying,
-    )
+def _packs(limits: dict[str, Plane], listing: Listing, /) -> dict[tuple[str, ...], str]:
+    """Lays the lanes that vary into images, three lanes with one more in the alpha and other lanes four to an image, with how each blends between texels. Whole numbers never do."""
+    varying = tuple(name for name, (least, most) in limits.items() if (least != most).any())
+    whole = tuple(name for name in varying if name in listing.channels and listing.channels[name].most == numpy.iinfo(numpy.uint16).max)
+    tinted = tuple(name for name in varying if limits[name].shape[-1] == 3)
+    others = iter([name for name in varying if name not in whole and name not in tinted])
+    return {**{(name, *islice(others, 1)): "Linear" for name in tinted}, **dict.fromkeys(batched(others, 4), "Linear"), **dict.fromkeys(batched(whole, 4), "Closest")}
 
 
 # --- [TILES]
@@ -491,7 +457,7 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
 
     files: Mapping[int, MaterialFile]
     reaches: Mapping[str, Plane]
-    limits: _Limits
+    limits: dict[str, Plane]
     white_luminance: float
     mesh_height: Callable[[MaterialFile], Outcome[Plane]] | None
 
@@ -501,9 +467,8 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
         summaries = tuple(file.summary for file in files.values())
         channels = summaries[0].listing.channels
         held = dict.fromkeys(name for summary in summaries for name in (*summary.values, *summary.limits))
-        names = tuple(name for name in held if not channels[name].derived or all(name in summary.values or name in summary.limits for summary in summaries))
-        ends = {name: tuple(summary.reach(_present(summary, name)) for summary in summaries) for name in names}
-        reaches = {name: numpy.stack((numpy.min([least for least, _ in rows], axis=0), numpy.max([most for _, most in rows], axis=0))) for name, rows in ends.items()}
+        names = (name for name in held if not channels[name].derived or all(name in summary.values or name in summary.limits for summary in summaries))
+        reaches = {name: widest(summary.reach(_present(summary, name)) for summary in summaries) for name in names}
         joined = cls(files, reaches, {}, white_luminance, mesh_height)
         return msgspec.structs.replace(joined, limits=joined.reached(reaches))
 
@@ -517,18 +482,18 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
         """UV layer the first file states."""
         return next(iter(self.files.values())).summary.uv_map or ""
 
-    def identity(self, tile: int, pack: _Pack, /) -> str:
+    def identity(self, tile: int, pack: tuple[str, ...], /) -> str:
         """Tells an image of a tile from any other: the bake, the lanes it holds, the terms they are among and what scales them."""
         shape = tuple((name, plane.shape[-1]) for name, plane in self.limits.items())
         scale = tuple(self.reaches[name].tolist() for name in ("transmission_color", "scattering", "subsurface_radius_scale") if name in self.reaches)
-        return content_hash(SurfaceFields, self.files[tile].identity, pack.names, self.white_luminance, shape, scale, self.mesh_height is not None, arrays=(_scene_primaries(),)).hex()
+        return content_hash(SurfaceFields, self.files[tile].identity, pack, self.white_luminance, shape, scale, self.mesh_height is not None, arrays=(_scene_primaries(),)).hex()
 
-    def restated(self, maps: MaterialMaps, /) -> _Planes:
+    def restated(self, maps: MaterialMaps, /) -> dict[str, Plane]:
         """Terms of some texels of one tile."""
         held = msgspec.structs.replace(maps, values={name: maps[_present(maps, name)] for name in self.reaches}, limits=self.reaches)
         return _restated(held, self.white_luminance) | ({} if self.mesh_height is None else {"mesh_height": held.outermost})
 
-    def reached(self, reaches: Mapping[str, Plane], /) -> _Limits:
+    def reached(self, reaches: Mapping[str, Plane], /) -> dict[str, Plane]:
         """Finds which terms vary where the properties a tile states reach some limits, from three texels at their ends with neighboring lanes apart in one."""
 
         def texels(least: Plane, most: Plane, /) -> Plane:
@@ -538,37 +503,38 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
         ends = numpy.array(((0.0,), (1.0,)), numpy.float32)
         return {name: plane[0].repeat(2, axis=0) if plane.shape[:2] == (1, 1) else ends.repeat(plane.shape[-1], axis=1) for name, plane in planes.items()}
 
-    def stored(self, tile: int, wanted: Mapping[_Pack, tuple[Path, str]], texels: int, /) -> Generator[float, None, Outcome[None]]:
+    def stored(self, tile: int, wanted: Mapping[tuple[str, ...], tuple[Path, str]], texels: int, /) -> Generator[float, None, Outcome[None]]:
         """Writes some images of a tile in bands, one that holds a single value as one texel."""
         file = self.files[tile]
         rows, columns = file.summary.extent
         limits = self.reached({name: file.summary.reach(name) for name in self.reaches if name in file.summary.values or name in file.summary.limits})
-        flat = frozenset(pack for pack in wanted if all((limits[name][0] == limits[name][1]).all() for name in pack.names))
-        lanes = {pack: sum(limits[name].shape[-1] for name in pack.names) for pack in wanted}
-        coarse = Ok(None) if self.mesh_height is None or not any("mesh_height" in pack.names for pack in wanted.keys() - flat) else self.mesh_height(file)
+        flat = frozenset(pack for pack in wanted if all((limits[name][0] == limits[name][1]).all() for name in pack))
+        lanes = {pack: sum(limits[name].shape[-1] for name in pack) for pack in wanted}
+        coarse = Ok(None) if self.mesh_height is None or not any("mesh_height" in pack for pack in wanted.keys() - flat) else self.mesh_height(file)
 
-        def pixels(pack: _Pack, planes: _Planes, shape: tuple[int, int], /) -> Plane:
-            held = numpy.concatenate([numpy.broadcast_to(planes[name][: shape[0], : shape[1]], (*shape, planes[name].shape[-1])) for name in pack.names], axis=-1, dtype=numpy.float32)
-            return numpy.pad(held, ((0, 0), (0, 0), (0, 1))) if lanes[pack] == 2 else held
+        def written(held: tuple[dict[tuple[str, ...], BandFile], Plane | None], window: Window, /) -> Generator[float, None, Outcome[tuple[dict[tuple[str, ...], BandFile], Plane | None]]]:
+            outputs, height = held
 
-        def written(window: Window, outputs: Mapping[_Pack, BandFile], height: Plane | None, maps: MaterialMaps, /) -> Outcome[None]:
-            band = {} if height is None else {"mesh_height": height[window.top : window.top + window.height]}
-            planes = self.restated(maps) | band
-            shapes = {pack: (1, 1) if pack in flat else (window.height, columns) for pack in outputs if pack not in flat or window.top == 0}
-            return completed(outputs[pack].write(window.top, pixels(pack, planes, shape)) for pack, shape in shapes.items()).map(lambda _: None)
+            def laid(maps: MaterialMaps, /) -> Outcome[object]:
+                planes = self.restated(maps) | ({} if height is None else {"mesh_height": height[window.top : window.top + window.height]})
+                shapes = {pack: (1, 1) if pack in flat else (window.height, columns) for pack in outputs if pack not in flat or window.top == 0}
+                blank = {pack: numpy.zeros((1, 1, int(lanes[pack] == 2)), numpy.float32) for pack in shapes}
+                return completed(
+                    outputs[pack].write(window.top, beside(*(planes[name][:down, :across] for name in pack), blank[pack], shape=(down, across))) for pack, (down, across) in shapes.items()
+                )
+
+            yield 1.0
+            return file.maps(window=window).bind(laid).map(lambda _: held)
 
         with ExitStack() as scope:
             opened = completed(
-                BandFile.open(scope, path, (1, 1) if pack in flat else (rows, columns), _CHANNELS[lanes[pack]], {_SOURCE: state}).map(lambda output, pack=pack: (pack, output))
+                BandFile.open(scope, path, (1, 1) if pack in flat else (rows, columns), ("Y",) if lanes[pack] == 1 else tuple("RGBA"[: max(3, lanes[pack])]), {_SOURCE: state}).map(
+                    lambda output, pack=pack: (pack, output)
+                )
                 for pack, (path, state) in wanted.items()
             )
-            held = combined(opened.map(dict[_Pack, BandFile]), coarse).outcome
-            for window in Window.cut((rows, columns), (max(1, texels // columns), columns)):
-                held = held.bind(lambda state, window=window: file.maps(window=window).bind(partial(written, window, *state)).map(lambda _: state))
-                if held.is_error():
-                    break
-                yield (window.top + window.height) / rows
-            return held.bind(lambda state: completed(output.publish() for output in state[0].values())).map(lambda _: None)
+            done = yield from in_bands((rows, columns), combined(opened.map(dict[tuple[str, ...], BandFile]), coarse).outcome, written, texels=texels)
+            return done.bind(lambda held: completed(output.publish() for output in held[0].values())).map(lambda _: None)
 
 
 def _present(maps: MaterialMaps, name: str, /) -> str:
@@ -584,7 +550,7 @@ def _stated(path: Path, /) -> str:
 # --- [LAYERS]
 
 
-def _mixed(factor: Input[float], first: Input, second: Input, /) -> Input:
+def _mixed(factor: Input, first: Input, second: Input, /) -> Input:
     """Blends terms, equal ones, an end of the range and literals needing no node."""
     return simplified(mix(factor, first, second))
 
@@ -594,70 +560,63 @@ def _layered[T](blend: Callable[[Input[float], T, T], T], factors: tuple[Input[f
     return reduce(lambda lower, layer: blend(layer[0], lower, layer[1]), zip(factors[1:], terms[1:], strict=True), terms[0])
 
 
-def _mixed_properties(kind: Bsdf, factors: tuple[Input[float], ...], phases: tuple[dict[str, Input], ...], /) -> dict[str, Input]:
-    """Averages the properties of layers that share a point, those of a lobe by the area it covers, so a coat over half a point keeps its thickness."""
+def _joined(
+    shader: Expr, factors: tuple[Input[float], ...], fields: tuple[SurfaceFields, ...], layers: tuple[dict[str, Input], ...], meters_per_unit: Input[float], /
+) -> dict[str, Input]:
+    """States layers that share a point as one surface, by the rules that join the closures of a texel in a bake. Anything no closure holds is averaged by area, and a coat over half a point keeps its thickness."""
+    uv_map = next((field.uv_map for field in fields if field.uv_map), "")
 
-    def held(name: str, /) -> tuple[Input, ...]:
-        return tuple(phase[name] if name in phase else _unstated(kind, phase, name) for phase in phases)
+    @cache
+    def settled(term: Expr, /) -> Input:
+        """What a term comes to once everything behind it that decides nothing is left out."""
+        return simplified(msgspec.structs.replace(term, inputs=tuple((address, settled(held) if isinstance(held, Expr) else held) for address, held in term.inputs)))
 
-    def shares(name: str, /) -> tuple[Input[float], ...]:
-        weight = _lobe_weight(name)
-        return factors if weight in {None, name} else _weighted(factors, tuple(map(_level, held(weight))))
+    def known(weight: Input[float], /) -> float:
+        held = settled(weight) if isinstance(weight, Expr) else weight
+        return float(held) if isinstance(held, int | float) else 1.0
 
-    names = dict.fromkeys(name for phase in phases for name in phase if name not in {"conductor_ior", "conductor_extinction"})
-    return {name: _averaged(name, shares(name), held(name)) for name in names}
+    graph = Mixture[Input[float], Input[float]](
+        functions=array_api, lanes=lambda value: lanes(value) if _is_color(value) else (value,), constant=cache(lambda held: held[0] if len(held) == 1 else combine_xyz(*held)), mean=known
+    )
+    mixed = graph.joined(tuple(Part(area, {name: graph.constant(held) for name, held in closure_lanes(closure, uv_map).items()}) for closure, area in closures(shader).items()))
+    metal, reach = mixed["base_metalness"], mixed["subsurface_reach"]
+    farthest = _most(reach)
+    normals = {name: tangent_normal(mixed[name], uv_map=uv_map, signed=True) for name in _FACINGS}
 
+    def turned(lobe: Literal["specular", "coat"], moment: Input, normal: Input, /) -> dict[str, Input]:
+        x, y, _ = lanes(moment)
+        strength = vector_math("LENGTH", moment)
+        stretch = 2.0 / (1.0 + strength + math("SQRT", 1.0 - strength * strength))
+        facing = "geometry_normal" if lobe == "specular" else "geometry_coat_normal"
+        return widened_lobe({f"{lobe}_roughness": mixed[f"{lobe}_roughness"], facing: normal}, lobe, uv_map, Orientation(x, y, stretch), None)
 
-def _lobe_weight(name: str, /) -> str | None:
-    """Property that says how much of a surface has the lobe that another describes, itself for that one."""
-    described = name.removeprefix("geometry_")
-    weights = {lobe: f"{lobe}_weight" for lobe in ("coat", "thin_film", "fuzz", "subsurface", "transmission")} | {"haze": "haze"}
-    return None if name == "coat_height" else next((weight for lobe, weight in weights.items() if described.startswith(lobe)), None)
-
-
-def _weighted(factors: tuple[Input[float], ...], weights: tuple[Input[float], ...], /) -> tuple[Input[float], ...]:
-    """Turns coverage by whole layers into coverage by the share of each layer that `weights` state."""
-    if all(weight == weights[0] for weight in weights[1:]):
-        return factors
-
-    def widened(held: tuple[Input[float], Input[float]], row: tuple[Input[float], Input[float]], /) -> tuple[Input[float], Input[float]]:
-        (_, whole), (factor, weight) = held, row
-        layer = product(factor, weight)
-        total = arithmetic("ADD", product(whole, arithmetic("SUBTRACT", 1.0, factor)), layer)
-        return arithmetic("DIVIDE", layer, total), total
-
-    return tuple(share for share, _ in accumulate(zip(factors[1:], weights[1:], strict=True), widened, initial=(factors[0], weights[0])))
-
-
-def _unstated(kind: Bsdf, phase: Mapping[str, Input], name: str, /) -> Input:
-    """Value a layer has of a property that only others state."""
-    match name:
-        case "geometry_coat_normal":
-            return phase["geometry_normal"]
-        case "geometry_tangent" | "geometry_coat_tangent":
-            return (0.0, 0.0, 0.0)
-        case "coverage":
-            return 1.0
-        case _ if name in _OpenPBR.__struct_fields__:
-            return usual_value(kind, name)
-        case _:
-            return 0.0
-
-
-def _averaged(name: str, factors: tuple[Input[float], ...], terms: tuple[Input, ...], /) -> Input:
-    if all(term == terms[0] for term in terms[1:]):
-        return terms[0]
-    match name:
-        case "specular_roughness" | "coat_roughness" | "haze_roughness":
-            return math("POWER", _layered(_mixed, factors, tuple(math("POWER", term, 4.0) for term in terms)), 0.25)
-        case "specular_ior" | "coat_ior" | "thin_film_ior":
-            amplitude = _layered(_mixed, factors, tuple(math("POWER", math("DIVIDE", math("SUBTRACT", term, 1.0), math("ADD", term, 1.0)), 2.0) for term in terms))
-            root = math("SQRT", amplitude)
-            return math("DIVIDE", math("ADD", 1.0, root), math("SUBTRACT", 1.0, root))
-        case "geometry_normal" | "geometry_coat_normal" | "geometry_tangent" | "geometry_coat_tangent":
-            return vector_math("NORMALIZE", _layered(_mixed, factors, terms))
-        case _:
-            return _layered(_mixed, factors, terms)
+    colors = {
+        **{name: term for name, term in mixed.items() if name.endswith("_color")},
+        "specular_color": _mixed(metal, mixed["specular_color"], mixed["edge_tint"]),
+        "transmission_scatter": mixed["transmission_scatter"],
+        "haze": product(mixed["haze"], mixed["haze_share"]),
+    }
+    surface = {
+        **{name: term for name, term in mixed.items() if name in SurfaceFields.__struct_fields__},
+        **{name: combine_color(*lanes(term)) for name, term in colors.items()},
+        **normals,
+        **turned("specular", mixed["anisotropy"], normals["geometry_normal"]),
+        **turned("coat", mixed["coat_anisotropy"], normals["geometry_coat_normal"]),
+        "specular_weight": _mixed(metal, mixed["specular_weight"], mixed["conductor_weight"]),
+        "transmission_depth": product(mixed["transmission_depth"], meters_per_unit),
+        "transmission_dispersion_scale": mixed["dispersion"],
+        "transmission_dispersion_abbe_number": 1.0,
+        "subsurface_radius": product(farthest, meters_per_unit),
+        "subsurface_radius_scale": arithmetic("DIVIDE", reach, farthest),
+    }
+    shown = reduce(lambda held, factor: (*(product(share, arithmetic("SUBTRACT", 1.0, factor)) for share in held), factor), factors[1:], factors[:1])
+    coats = tuple(product(share, value_or(field.coat_weight, 0.0)) for share, field in zip(shown, fields, strict=True))
+    if any(field.coat_thickness is not None for field in fields):
+        surface["coat_thickness"] = graph.averaged(coats, tuple(value_or(field.coat_thickness, 0.0) for field in fields), 0.0)
+    beyond = dict.fromkeys(name for layer in layers for name in layer if name not in surface and name not in {"conductor_ior", "conductor_extinction", "conductor_share"})
+    rest = {name: tuple(layer.get(name, float(name == COVERAGE)) for layer in layers) for name in beyond}
+    averages = {name: _layered(_mixed, factors, terms) for name, terms in rest.items()}
+    return {name: settled(term) if isinstance(term, Expr) else term for name, term in (surface | averages).items()}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

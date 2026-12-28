@@ -6,7 +6,6 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import Some
 import numpy
 
 from rasm.datablocks.errors import bpy_call
@@ -14,7 +13,7 @@ from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
-from rasm.materials.surfaces.closures import ports
+from rasm.materials.surfaces.inputs import ports
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.graphs import Graph, OUTPUTS
 from rasm.nodes.trees.editing import emptied, tree_of
@@ -63,7 +62,7 @@ def install_surface(
             kind=bpy.types.ShaderNodeOutputMaterial,
             inputs=tuple(ports((name.title(), held.get(name)) for name in ("surface", "volume", "displacement", "thickness")).items()),
             members={"target": target, "is_active_output": True},
-            key=Some(OUTPUTS if target == "ALL" else f"{OUTPUTS}_{target.lower()}"),
+            key=OUTPUTS if target == "ALL" else f"{OUTPUTS}_{target.lower()}",
         )
         for target, held in placed.items()
     )

@@ -192,10 +192,19 @@ public static class PromptOptions {
 
     private sealed record Listing<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed, Option<Func<IO<T>>> AfterOperation, Seq<TState> Targets)
         : CommandReader<TState, Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>>> where TState : notnull {
+        [Description("A field names its choices in a prompt as it does in a panel")]
+        private sealed record Fielded(Listing<TState, T> Owner) : FieldReader<TState, Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>>> {
+            public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read<TValue>(Field<TState, TValue> field)
+                => field.Member.Write.Bind(_ => Lowered(field.Member with { Name = field.Name.IfNone(field.Member.Name) }, Owner.State, Owner.Changed, Owner.Targets,
+                    value => field.Face(Owner.State, value).Name));
+
+            public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read<TItem>(Items<TState, TItem> items) => None;
+        }
+
         internal Seq<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Rows(Row<TState> row)
             => (row switch {
                 Command<TState> command => command.Read(this),
-                Field<TState> field when field.Shown(State) => Property(field.Property with { Name = field.Name.IfNone(field.Property.Name) }),
+                Field<TState> field when field.Shown(State) => field.Read(new Fielded(this)),
                 Field<TState> or Group<TState> or Display<TState> => None,
             }).ToSeq() + (row.Shown(State) ? row.Children.Bind(Rows) : []);
 
@@ -263,7 +272,7 @@ public static class PromptOptions {
         };
 
     private static Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Lowered<TState, TValue, T>(
-        Property<TState, TValue> property, TState state, Func<Commit<TState>, IO<T>> changed, Seq<TState> targets)
+        Property<TState, TValue> property, TState state, Func<Commit<TState>, IO<T>> changed, Seq<TState> targets, Func<TValue, string>? named = null)
         where TState : notnull where TValue : notnull {
         Option<TValue> current = property.Read(state);
         Domain<TValue> domain = property.Domain(state);
@@ -282,7 +291,7 @@ public static class PromptOptions {
                         .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
                             .Bind(value => IO.lift(text.Domain(state).Entered(value, text.Name)))
                             .Bind(value => Committed(text, state, value, doc, changed))))))),
-            (_, _, _, StateShape.Sequence or StateShape.Mapping or StateShape.Maybe or StateShape.Record) => None,
+            (_, _, not Domain<TValue>.Offered, StateShape.Sequence or StateShape.Mapping or StateShape.Maybe or StateShape.Record) => None,
             (_, _, Domain<TValue>.Measured { Scale: var scale }, _) => Some(Row(property, current, (getter, doc, name) =>
                 from space in IO.lift(() => Viewports.SpaceIn((Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport)))
                 from units in DocumentUnits.Read(doc, space)
@@ -299,10 +308,10 @@ public static class PromptOptions {
                 [] => None,
                 [var only] when current.Exists(held => held.Equals(only)) => None,
                 [var only] => Some(Row(property, current, (getter, doc, name) =>
-                    IO.lift(Worded(only)).Bind(word => Plain(getter, name, Some(word.Local), hidden: false, () => Committed(property, state, only, doc, changed))))),
+                    IO.lift(Valued(Named([only], named)[0])).Bind(word => Plain(getter, name, Some(word.Local), hidden: false, () => Committed(property, state, only, doc, changed))))),
                 [var cleared, var set] => Some(Row(property, current, (getter, doc, name) =>
-                    Toggled(getter, name, (Cleared: cleared, Set: set), current.Exists(held => held.Equals(set)), value => Committed(property, state, value, doc, changed)))),
-                var items => Some(Row(property, current, (getter, doc, name) => ListedValues(getter, name, items, current, item => Committed(property, state, item, doc, changed)))),
+                    Toggled(getter, name, (Cleared: cleared, Set: set), current.Exists(held => held.Equals(set)), value => Committed(property, state, value, doc, changed), named))),
+                var items => Some(Row(property, current, (getter, doc, name) => ListedValues(getter, name, items, current, item => Committed(property, state, item, doc, changed), named))),
             },
         };
     }
@@ -337,15 +346,16 @@ public static class PromptOptions {
     // --- [HOLDERS]
 
     private static IO<PromptOption<T>> Toggled<TValue, T>(
-        GetBaseClass getter, LocalizeStringPair name, (TValue Cleared, TValue Set) values, bool current, Func<TValue, IO<T>> chosen) where TValue : notnull
-        => IO.lift((Worded(values.Cleared), Worded(values.Set)).Apply(static (no, yes) => (No: no, Yes: yes)).As())
-            .Bind(words => use(() => new OptionToggle(current, words.No, words.Yes)))
+        GetBaseClass getter, LocalizeStringPair name, (TValue Cleared, TValue Set) values, bool current, Func<TValue, IO<T>> chosen, Func<TValue, string>? named)
+        where TValue : notnull
+        => IO.lift(Named([values.Cleared, values.Set], named).Traverse(static word => Valued(word)).As())
+            .Bind(words => use(() => new OptionToggle(current, words[0], words[1])))
             .Bind(holder => IO.lift(() => Indexed(name, getter.AddOptionToggle(name, ref holder)))
                 .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue).Bind(flag => chosen(flag ? values.Set : values.Cleared)))));
 
-    private static IO<PromptOption<T>> ListedValues<TValue, T>(GetBaseClass getter, LocalizeStringPair name, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen)
-        where TValue : notnull
-        => from words in IO.lift(items.Traverse(static item => Worded(item)).As())
+    private static IO<PromptOption<T>> ListedValues<TValue, T>(GetBaseClass getter, LocalizeStringPair name, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen,
+        Func<TValue, string>? named = null) where TValue : notnull
+        => from words in IO.lift(Named(items, named).Traverse(static word => Valued(word)).As())
            let at = current.Bind(held => items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(held)).Map(static row => row.Index))
            from option in Listed(getter, name, words, at, index => IO.lift(Conversions.Required(items.At(index))).Bind(chosen))
            select option;
@@ -414,6 +424,13 @@ public static class PromptOptions {
         Seq<Option<string>> words = names.Map(static name => ScriptWord.OptionName(name).ToOption().Map(static word => word.English)).Strict();
         return names.Map((name, index) => words[index].Exists(word => words.Count(other => other.Exists(held => string.Equals(held, word, StringComparison.OrdinalIgnoreCase))) is 1)
             ? name : string.Create(CultureInfo.InvariantCulture, $"Item{index + 1}_{name}")).Strict();
+    }
+
+    [Description("The script word of each choice where it has one of its own, and the label it goes by where not")]
+    private static Seq<string> Named<TValue>(Seq<TValue> items, Func<TValue, string>? named) where TValue : notnull {
+        Seq<Option<string>> words = items.Map(static item => ScriptValue.Of(item).Word).Strict();
+        return items.Map((item, index) => words[index].Filter(word => words.Count(other => other == Some(word)) is 1)
+            .IfNone(() => named?.Invoke(item) ?? Item.Named(unit, item).Name)).Strict();
     }
 
     internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull => Valued(NameOf(value));

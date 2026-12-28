@@ -13,9 +13,9 @@ from msgspec.structs import replace
 import numpy
 
 from rasm.datablocks.rna.structs import rna_definition
-from rasm.materials.interchange.models import index_of_refraction, MODELS, Told
-from rasm.materials.interchange.trees import Link, LiveTree, Record, recorded, remember, remembered, Term
-from rasm.materials.interchange.values import converted, Frame, frame_axis, InexpressibleError, Inputs, packed, PortValue, Scene
+from rasm.materials.interchange.models import index_of_refraction, MODELS
+from rasm.materials.interchange.trees import Link, LiveTree, Record, recorded, remember, Term
+from rasm.materials.interchange.values import converted, Frame, frame_axis, InexpressibleError, packed, PortValue, ReadNode
 from rasm.materials.surfaces.closures import bsdf, closure_openpbr, openpbr_term, principled_openpbr, usual_value
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import displacement, geometry_normal
@@ -81,18 +81,13 @@ def shader_writer(
         named: Names what was written of a term.
     """
     network, units = Network(document), length_units()
+    node = network.node
     surface = network.definition(OPENPBR, SURFACE_SHADER_TYPE_STRING)
     reach = frame.meters_per_unit / (1.0 if frame.scene_meters is None else frame.scene_meters)
     shaded: dict[Expr, Link] = {}
 
-    def place(expr: Expr, /) -> str:
-        return live.places.get(expr.occurrence, rna_definition(expr.kind).name)
-
     def told(expr: Expr, member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
-        lost(Fault.of(reason, place(expr), cause, member=member))
-
-    def node(category: str, kind: str, expr: Expr, /, **inputs: Operand | None) -> Node:
-        return network.node(category, kind, place(expr).rpartition(" > ")[2], **{key: held for key, held in inputs.items() if held is not None})
+        lost(Fault.of(reason, live.place(expr), cause, member=member))
 
     def kept(made: Node, expr: Expr, /) -> Node:
         remember(made, recorded(expr, lambda held: shaded.get(held.occurrence) or named(held)), frame.units)
@@ -110,7 +105,7 @@ def shader_writer(
 
     def openpbr(expr: Expr, terms: Mapping[str, Input], /) -> Node:
         """Writes the inputs of OpenPBR that differ from its own defaults, those of a lobe that is off left out."""
-        made = node(OPENPBR, SURFACE_SHADER_TYPE_STRING, expr)
+        made = node(OPENPBR, SURFACE_SHADER_TYPE_STRING, live.label(expr))
         read = {name: term for name, term in terms.items() if all(terms.get(weight, 0.0) not in {None, 0.0} for start, weight in _LOBES.items() if name.startswith(start))}
         for port in surface.getActiveInputs():
             name, kind, unit = port.getName(), port.getType(), OPENPBR_LENGTHS.get(port.getName())
@@ -170,9 +165,9 @@ def shader_writer(
 
         match leaf:
             case Expr(kind=bpy.types.ShaderNodeMixShader, inputs=((_, factor), (_, below), (_, above))):
-                made = node("mix", SURFACE_SHADER_TYPE_STRING, expr, bg=side(below, gain), fg=side(above, gain), mix=value(_share(factor), "float"))
+                made = node("mix", SURFACE_SHADER_TYPE_STRING, live.label(expr), bg=side(below, gain), fg=side(above, gain), mix=value(_share(factor), "float"))
             case Expr(kind=bpy.types.ShaderNodeAddShader, inputs=((_, first), (_, second))):
-                made = node("mix", SURFACE_SHADER_TYPE_STRING, expr, bg=side(first, 2.0 * gain), fg=side(second, 2.0 * gain), mix=0.5)
+                made = node("mix", SURFACE_SHADER_TYPE_STRING, live.label(expr), bg=side(first, 2.0 * gain), fg=side(second, 2.0 * gain), mix=0.5)
             case _:
                 made = closure(expr, leaf, covered, gain, lit)
         kept(made, expr)
@@ -203,15 +198,15 @@ def shader_writer(
                 if native.get("Blackbody Intensity", 0.0) != 0.0:
                     told(expr, "the glow of its temperature", "MaterialX lights a volume by a color", reason=TextureReason.OMITTED)
                 rated = {"absorption": rate(absorption), "scattering": rate(scattering), "anisotropy": value(native.get("Anisotropy", 0.0), "float")}
-                medium = node("anisotropic_vdf", VDF_TYPE_STRING, expr, **rated) if absorption != scattering or absorption is not _NONE else None
+                medium = node("anisotropic_vdf", VDF_TYPE_STRING, live.label(expr), **rated) if absorption != scattering or absorption is not _NONE else None
                 glow = None if light is _NONE else converted(network, rate(light), "color3")
-                return medium, None if glow is None else node("uniform_edf", EDF_TYPE_STRING, expr, color=glow)
+                return medium, None if glow is None else node("uniform_edf", EDF_TYPE_STRING, live.label(expr), color=glow)
             case _:
                 told(expr, "all it fills the volume with", f"MaterialX has no medium like {rna_definition(expr.kind).name}", reason=TextureReason.OMITTED)
                 return None, None
         ports = ("bg", "fg") if category == "mix" else ("in1", "in2")
         lanes = zip((VDF_TYPE_STRING, EDF_TYPE_STRING), *sides, strict=True)
-        return tuple(node(category, kind, expr, **dict(zip(ports, pair, strict=True)), **given) if any(pair) else None for kind, *pair in lanes)
+        return tuple(node(category, kind, live.label(expr), **dict(zip(ports, pair, strict=True)), **given) if any(pair) else None for kind, *pair in lanes)
 
     def filled(term: Input, /) -> tuple[Node | None, Node | None]:
         return filling(term.occurrence) if isinstance(term, Expr) else (None, None)
@@ -219,8 +214,8 @@ def shader_writer(
     def volume(expr: Expr, /) -> Node:
         vdf, edf = filling(expr)
         if vdf is edf is None:
-            raise InexpressibleError(place(expr), "MaterialX has no medium for any part of this volume")
-        return kept(node("volume", VOLUME_SHADER_TYPE_STRING, expr, vdf=vdf, edf=edf), expr)
+            raise InexpressibleError(live.place(expr), "MaterialX has no medium for any part of this volume")
+        return kept(node("volume", VOLUME_SHADER_TYPE_STRING, live.label(expr), vdf=vdf, edf=edf), expr)
 
     # --- [DISPLACEMENT]
 
@@ -237,7 +232,7 @@ def shader_writer(
                 moved = framed(expr, simplified(vector_math("SUBTRACT", native["Vector"], native["Midlevel"])), space.lower())
             case _:
                 scale, moved = reach, framed(expr, expr, "object")
-        made = node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, expr, displacement=moved, scale=value(scale, "float"))
+        made = node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, live.label(expr), displacement=moved, scale=value(scale, "float"))
         if frame.scene_meters is None:
             Network.measure(Network.stated(made, "displacement"), "meter")
         return kept(made, expr)
@@ -246,11 +241,11 @@ def shader_writer(
         """Writes a move in the tangent frame MaterialX reads it in, along the surface, across it and out."""
         offset = value(move, "vector3")
         if space == "tangent":
-            lanes = tuple(node("extract", "float", expr, **{"in": offset}, index=index) for index in (0, 2, 1))
+            lanes = tuple(node("extract", "float", live.label(expr), **{"in": offset}, index=index) for index in (0, 2, 1))
         else:
             axes = (network.node(name, "vector3", name, space=space) for name in ("tangent", "bitangent", "normal"))
-            lanes = tuple(node("dotproduct", "float", expr, in1=offset, in2=axis) for axis in axes)
-        return node("combine3", "vector3", expr, **{f"in{index}": lane for index, lane in enumerate(lanes, 1)})
+            lanes = tuple(node("dotproduct", "float", live.label(expr), in1=offset, in2=axis) for axis in axes)
+        return node("combine3", "vector3", live.label(expr), **{f"in{index}": lane for index, lane in enumerate(lanes, 1)})
 
     outputs: Mapping[str, Callable[[Expr], Node]] = {"Surface": shader, "Volume": volume, "Displacement": relief}
     return lambda output, expr: outputs[output](expr if output == "Displacement" else expr.occurrence)
@@ -340,7 +335,7 @@ def _volume_rates(kind: type[bpy.types.Node], native: Mapping[str, Input], /) ->
 # --- [READING]
 
 
-def read_closure(scene: Scene, category: str, kind: str, inputs: Inputs, node: Node, /) -> Input:
+def read_closure(node: ReadNode, /) -> Input:
     """Places the Blender shader of a MaterialX closure, a surface or a single lobe as Blender's OpenPBR node.
 
     Returns:
@@ -349,16 +344,12 @@ def read_closure(scene: Scene, category: str, kind: str, inputs: Inputs, node: N
     Raises:
         MaterialXError: Blender has no shader like it.
     """
-
-    def told(member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
-        scene.lost(Fault.of(reason, node.getNamePath(), cause, member=member))
-
-    terms = {name: held.term for name, held in inputs.items()}
-    match category:
+    terms, scene = node.terms, node.scene
+    match node.category:
         case "dot":
             return terms["in"]
-        case "mix" | "add" | "multiply" | "layer" if kind == DISPLACEMENT_SHADER_TYPE_STRING:
-            raise MaterialXError(node.getNamePath(), "Blender moves a surface by one displacement")
+        case "mix" | "add" | "multiply" | "layer" if node.kind == DISPLACEMENT_SHADER_TYPE_STRING:
+            raise MaterialXError(node.place, "Blender moves a surface by one displacement")
         case "mix":
             return _shares(terms["mix"], terms["bg"], terms["fg"])
         case "add":
@@ -366,40 +357,43 @@ def read_closure(scene: Scene, category: str, kind: str, inputs: Inputs, node: N
         case "multiply":
             return _dimmed(terms["in1"], terms["in2"])
         case "layer":
-            medium = (port := node.getInput("base")) is not None and port.getType() == VDF_TYPE_STRING
-            if medium:
-                told("the medium below its surface", "Blender fills a volume from its own output", reason=TextureReason.OMITTED)
-            return _layered(terms["top"], None if medium else terms["base"], told)
+            if node.kinds["base"] != VDF_TYPE_STRING:
+                return _layered(node, terms["top"], terms["base"])
+            node.told("the medium below its surface", "Blender fills a volume from its own output", reason=TextureReason.OMITTED)
+            return terms["top"]
         case "surface":
             return _shares(terms["opacity"], _transparent(_WHITE), _sum(terms["bsdf"], terms["edf"]))
         case "surface_unlit":
-            transmission, share = terms["transmission"], arithmetic("SUBTRACT", 1.0, terms["transmission"])
+            passing, share = terms["transmission"], arithmetic("SUBTRACT", 1.0, terms["transmission"])
             emitted = None if share == 0.0 else _emission(terms["emission_color"], product(share, terms["emission"]))
-            passed = None if transmission == 0.0 else _transparent(broadcast(_scaled(terms["transmission_color"], transmission), bpy.types.NodeSocketColor))
+            passed = None if passing == 0.0 else _transparent(broadcast(_scaled(terms["transmission_color"], passing), bpy.types.NodeSocketColor))
             return _shares(terms["opacity"], _transparent(_WHITE), _sum(emitted, passed))
-        case "convert" | "uniform_edf":
-            return _emission(terms["in" if category == "convert" else "color"])
+        case "convert":
+            return _emission(terms["in"])
+        case "uniform_edf":
+            return _emission(terms["color"])
         case "conical_edf" | "measured_edf":
-            told("the direction it sends light in", "Blender's emission leaves a surface evenly")
+            node.told("the direction it sends light in", "Blender's emission leaves a surface evenly")
             return _emission(terms["color"])
         case "generalized_schlick_edf":
             if terms["color90"] != _WHITE or terms["color0"] != _WHITE:
-                told("the light it gives off toward its edge", "Blender's emission leaves a surface evenly")
+                node.told("the light it gives off toward its edge", "Blender's emission leaves a surface evenly")
             return _dimmed(terms["base"], terms["color0"])
         case "absorption_vdf" | "anisotropic_vdf":
-            rates = {f"{name} Coefficients": _scaled(terms.get(port, (0.0, 0.0, 0.0)), scene.meters_per_unit) for name, port in (("Absorption", "absorption"), ("Scatter", "scattering"))}
+            rates = {f"{name} Coefficients": _scaled(terms.get(port, _NONE), scene.meters_per_unit) for name, port in (("Absorption", "absorption"), ("Scatter", "scattering"))}
             given = rates | {"Anisotropy": terms.get("anisotropy", 0.0)}
             return Expr(kind=bpy.types.ShaderNodeVolumeCoefficients, inputs=tuple(given.items()), members={"phase": "HENYEY_GREENSTEIN"}, socket="Volume", socket_type=bpy.types.NodeSocketShader)
         case "volume":
             return _sum(terms["vdf"], _dimmed(terms["edf"], scene.meters_per_unit))
         case "displacement":
-            return _displaced(scene, inputs)
-        case _ if (model := MODELS.get(category)) is not None:
-            found, origin = model(scene, inputs, told), remembered(node, None)
-            principled = isinstance(origin, Record) and origin.node == rna_definition(bpy.types.ShaderNodeBsdfPrincipled).identifier and _is_principled(found)
-            return replace(bsdf(found), members=origin.members) if principled else _dimmed(_surface(found), terms.get("weight", 1.0))
-        case _:
-            raise MaterialXError(node.getNamePath(), "Blender has no shader like it", category)
+            return _displaced(node)
+        case category if (model := MODELS.get(category)) is not None:
+            found, principled = model(node), rna_definition(bpy.types.ShaderNodeBsdfPrincipled).identifier
+            if isinstance(node.origin, Record) and node.origin.node == principled and _is_principled(found):
+                return replace(bsdf(found), members=node.origin.members)
+            return _dimmed(_surface(found), terms.get("weight", 1.0))
+        case category:
+            raise MaterialXError(node.place, "Blender has no shader like it", category)
 
 
 def _is_principled(terms: Mapping[str, Input], /) -> bool:
@@ -418,13 +412,14 @@ def _surface(terms: Mapping[str, Input], /) -> Expr:
     return bsdf({**terms, **along}, kind=bpy.types.ShaderNodeBsdfOpenPBR)
 
 
-def _displaced(scene: Scene, inputs: Inputs, /) -> Expr:
+def _displaced(node: ReadNode, /) -> Expr:
     """Reads a move along the normal by a height, or in the tangent frame by a vector."""
-    height, scale = inputs["displacement"], product(inputs["scale"].term, scene.distance(PortValue(1.0, unit=inputs["displacement"].unit), scene.meters_per_unit))
-    if not isinstance(height.term, tuple) and not (isinstance(height.term, Expr) and height.term.socket_type is bpy.types.NodeSocketVector):
+    height, unit = node.inputs["displacement"], node.scene.meters_per_unit
+    scale = product(node.terms["scale"], node.scene.distance(PortValue(1.0, unit=height.unit), unit))
+    if node.width("displacement") == 1:
         return displacement(height.term, scale=scale)
     along, across, out = map(height.channel, range(3))
-    given = (("Vector", packed((along, out, across), color=False).term), ("Midlevel", 0.0), ("Scale", scale))
+    given = (("Vector", packed((along, out, across)).term), ("Midlevel", 0.0), ("Scale", scale))
     return Expr(kind=bpy.types.ShaderNodeVectorDisplacement, inputs=given, members={"space": "TANGENT"}, socket="Displacement", socket_type=bpy.types.NodeSocketVector)
 
 
@@ -484,7 +479,7 @@ def _tinted(tint: Input, terms: dict[str, Input], /) -> dict[str, Input]:
     return terms | {name: broadcast(simplified(vector_math("MULTIPLY", terms.get(name, usual(name)), tint)), bpy.types.NodeSocketColor) for name in names}
 
 
-def _layered(top: Input, base: Input, told: Told, /) -> Input:
+def _layered(node: ReadNode, top: Input, base: Input, /) -> Input:
     """Lays a fiber or a clear highlight over a surface as its fuzz, its own highlight or its coat."""
     weight, lobe = (top.inputs[0][1], top.inputs[-1][1]) if isinstance(top, Expr) and top.kind is bpy.types.ShaderNodeMixShader and len(top.inputs) == 2 else (1.0, top)
     held = {openpbr_term(str(name)): term for name, term in lobe.inputs} if isinstance(lobe, Expr) and lobe.kind is bpy.types.ShaderNodeBsdfOpenPBR else {}
@@ -493,10 +488,10 @@ def _layered(top: Input, base: Input, told: Told, /) -> Input:
     if held.get("base_metalness") == 1.0 and isinstance(facing := held["base_color"], tuple):
         if facing[1] > _MIRROR:
             return top
-        told("how much its upper layer reflects toward the edge", "OpenPBR takes an index of refraction")
+        node.told("how much its upper layer reflects toward the edge", "OpenPBR takes an index of refraction")
         held |= {"base_weight": 0.0, "specular_color": _WHITE, "specular_ior": index_of_refraction(facing[1])}
     if held.get("base_weight") != 0.0:
-        told("the light its upper layer keeps from the lower one", "Blender adds shaders at full strength")
+        node.told("the light its upper layer keeps from the lower one", "Blender adds shaders at full strength")
         return _sum(top, base)
 
     def laid(terms: dict[str, Input], /) -> Mapping[str, Input]:

@@ -14,6 +14,7 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
 using Rasm.Storage.Digests;
@@ -52,6 +53,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Volumes on the graphics card that settings name by number, counted from 1, as solved smoke in a box or a plume among the clouds of a sky")]
     public Seq<VolumeGrid> Volumes { get; init; }
+
+    [Description("Light around the scene past the edges of the picture, which water, rain and wet ground mirror: the map a rendered scene is lit by, with the turn that leads from the world to it. A photographic studio without it")]
+    public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
 
     [Description("Shot the picture is a frame of. Where none is given, every frame is the picture in hand")]
     public Option<Shot> Shot { get; init; }
@@ -94,6 +98,16 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Matrix3x2 Shares(FieldPlacement placement)
         => Window.Fold(placement.Shares(Canvas), (shares, held) => shares * Matrix3x2.CreateScale(held.Extent.Width, held.Extent.Height)
             * Matrix3x2.CreateTranslation(-held.Origin.X, -held.Origin.Y) * Matrix3x2.CreateScale(1f / Extent.Width, 1f / Extent.Height));
+
+    [Description("Camera that faces a picture nobody took a camera for. The origin of its world stands at the placement, z runs up the picture, y into it, and the short side spans a distance")]
+    internal Fin<Camera> Flat(FieldPlacement placement, UnitsNet.Length side) {
+        float meters = (float)side.Meters;
+        Matrix3x2 frame = Frame(placement with { Rotation = UnitsNet.Angle.Zero }) * Matrix3x2.CreateScale(meters);
+        Vector2 last = Vector2.Transform(new Vector2(Extent.Width, Extent.Height), frame);
+        return ViewWindow.Validated((frame.Translation + last) / 2f, Vector2.Abs(last - frame.Translation)).Map(window => new Camera(
+            Matrix4x4.CreateRotationZ(-(float)placement.Rotation.Radians) * new Matrix4x4(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, -8f * meters, 0f, 1f),
+            new Projection.Orthographic(Extent, window), None));
+    }
 
     // --- [READS]
 
@@ -203,31 +217,18 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Picture Diffused(Picture layer, Picture input, Option<ShortSideLength> radius)
         => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp))));
 
-    internal Fin<Option<EffectResult>> Spread(
-        Picture input, Coverage source, float strength, float threshold, float knee, Func<Picture, PixelExtent, Fin<Picture>> scatter, double radius = 0d) {
-        int step = source.Layers.IsEmpty ? 1 : int.Clamp(int.CreateSaturating(radius / 2d), 1, int.Max(1, Extent.ShortSide / 2));
-        return strength switch {
-            0f => Option<EffectResult>.None,
-            _ when strength is not (>= 0f and <= 1f) || threshold is not (>= 0f and < float.PositiveInfinity) || knee is not (>= 0f and < float.PositiveInfinity)
-                => Fault.Of(ImagingReason.Range, (strength, threshold, knee)),
-            _ => from size in PixelExtent.Validated(Extent.Width / step, Extent.Height / step)
-                 from masks in source.Masks(input, this)
-                 let bright = Glare.Bright(input, threshold, knee, masks)
-                 let sampled = size == Extent ? bright : new Picture.Filtered(bright, new ImageFilter.Scale(size, Sampling.Lanczos))
-                 from light in scatter(sampled, size)
-                 let spread = size == Extent && masks.IsEmpty && threshold is 0f && knee is 0f
-                     ? light.WithAlpha(input)
-                     : new Picture.Filtered(input, new ImageFilter.Residual(bright, light))
-                 select BlendingMode.Normal.Mixed(input, spread, strength, []).Map(static EffectResult (mixed) => mixed),
-        };
-    }
-
     // --- [COLORS]
 
     public EffectContext Shown(DisplayDevice display)
         => this with { Display = display, Working = display.Encoding.Gamut, Signal = display.Encoding.Transfer, DisplayReferred = true };
 
     public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
+
+    [Description("Transfer from light to the code values a codec or a damaged signal works on")]
+    public Transfer Codes => DisplayReferred ? new Transfer.Linear() : Display.Encoding.Transfer;
+
+    [Description("A picture sent through a step that takes and gives light, or code values where the picture holds those")]
+    internal Fin<Picture> Transmitted(Picture input, Func<Picture, Fin<Picture>> step) => DisplayReferred ? step(input) : step(Decoded(input)).Map(sent => Encoded(sent));
 
     internal Picture Decoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Point(pass, Signal.Decode);
 
@@ -268,6 +269,10 @@ public sealed record EffectClock(NodaTime.Duration Clock, float Pace) {
         (NodaTime.Duration held, uint period) = Hold.Map(hold => hold.At(time)).IfNone((time, 0u));
         return (time, held, period);
     }
+
+    [Description("Time of the shot at which this clock reads another time. None for a clock that stands still, and for a picture without a time")]
+    public Option<NodaTime.Duration> When(EffectContext context, NodaTime.Duration time)
+        => context.Time.Filter(_ => Pace is not 0f).Map(now => now - (At(context).Time - time) / Pace);
 }
 
 [ValueObject<NodaTime.Duration>(SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None,

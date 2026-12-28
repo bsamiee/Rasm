@@ -15,6 +15,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.materials.baking.positions import uv_densities
+from rasm.materials.interchange.trees import float_values
 from rasm.records.iterables import grouped
 from rasm.textures.errors import MaterialXError
 
@@ -141,11 +142,6 @@ class BoundMeshes(Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [CHARTS]
-
-
-def float_values(value: object, /) -> tuple[float, ...]:
-    """Flattens numbers into a tuple of floats."""
-    return tuple(numpy.asarray(value, dtype=numpy.float64).ravel().tolist())
 
 
 def sample_times(times: Iterable[float], /, *, include_default: bool = False) -> tuple[object, ...]:

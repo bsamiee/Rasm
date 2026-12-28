@@ -46,7 +46,7 @@ public abstract class FramePassBenchmarks {
     private protected virtual Option<Picture> Equivalent(int slot) => None;
     private protected abstract Picture PassAt(int slot);
 
-    private protected virtual FramePixels Source(uint seed) => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
+    private protected virtual FramePixels Source(int seed) => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
 
     // --- [LIFECYCLE]
 
@@ -64,16 +64,16 @@ public abstract class FramePassBenchmarks {
             TextureLease AllocateTarget()
                 => use(IO.lift(() => renderer.Textures.Leased(Output, 4, TargetKind.Written, MTLStorageMode.Shared))).Run(scope);
 
-            FrameTextures PreparedSource(uint seed) {
+            FrameTextures PreparedSource(int seed) {
                 FramePixels source = Source(seed);
                 PixelFrame frame = source.Frame.IfNone(static () => throw new InvalidOperationException(nameof(FramePixels.Frame)));
                 return new FrameTextures(Upload(frame), AllocateTarget(),
                     source.Guides.AsIterable().ToFrozenDictionary(static guide => guide.Key, guide => (FrameTexture)Upload(guide.Value)));
             }
 
-            FrameTextures first = PreparedSource(DeterministicLcg.DefaultSeed);
+            FrameTextures first = PreparedSource(seed: 0);
             _frames = [.. Enumerable.Range(0, RingDepth).Select(index => (PassAt(index), index is 0 ? first
-                : ReusesSource ? first with { Write = AllocateTarget() } : PreparedSource(DeterministicLcg.DefaultSeed + (uint)index)))];
+                : ReusesSource ? first with { Write = AllocateTarget() } : PreparedSource(index)))];
 
             _ = toSeq(_frames).Iter(_ => ignore(SubmitNextFrame()));
             _ = Retire(submitted: null);

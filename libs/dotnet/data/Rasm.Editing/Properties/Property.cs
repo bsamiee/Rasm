@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
 using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 
 namespace Rasm.Editing.Properties;
 
@@ -18,6 +20,8 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
     public Option<string> Help { get; init; }
 
     public abstract StateShape Shape { get; }
+
+    public abstract bool Settable { get; }
 
     public abstract Seq<TState> Across(TState state, int count);
 
@@ -79,12 +83,15 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     public override StateShape Shape => ResolvedShape.IfNone(StateShape.Of<T>);
 
+    public override bool Settable => Write.IsSome;
+
     public override Bound<T> In(Snapshot<TState> state, bool primary = false) {
         Option<TState> first = state.Targets.Head;
         Seq<Option<T>> values = state.Targets.Map(Read).Strict();
         Option<T> value = values.Head.Bind(static current => current);
         bool mixed = values.Tail.Exists(current => current != value);
         bool settable = Write.IsSome && !state.Locked.Exists(Key.Within);
+        Domain<T> domain = first.Map(Domain).IfNone(static () => new Domain<T>.Any());
         Option<T> sharedDefault = state.Default.Bind(Read);
         Option<T> DefaultAt(TState target) => sharedDefault || Default.Bind(read => read(target));
         Edit<TState> Lifted(Edit<T> edit) => edit.In(Read, (target, next) => Written(target, next, state.Targets, edit.Phase));
@@ -102,9 +109,9 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Settable = settable,
             Mixed = mixed,
             Observed = mixed ? values : [],
-            Refused = state.Refused.Find(Key),
+            Refused = state.Refused.Find(Key).Map(refusal => domain.Refused(refusal, state.Format)),
             Format = state.Format,
-            Domain = first.Map(Domain).IfNone(static () => new Domain<T>.Any()),
+            Domain = domain,
             Default = sharedDefault || first.Bind(DefaultAt),
             Restored = Write.Map(_ => IO.lift(() => state.Edited(this, new Edit<TState>(EditPhase.Commit,
                 target => DefaultAt(target).Match(Some: rest => Written(target, rest), None: () => target)))).Flatten()),
@@ -133,7 +140,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
         => Read(state).Map(value => {
             Domain<T> domain = Domain(state);
             return format.Listed([$"{Name} {domain.Written(format, value)}",
-                .. domain.LandmarkAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq()]);
+                .. domain.DetentAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq()]);
         }).IfNone(Name);
 
     public override Option<double> Number(TState state) => Read(state).Bind(Domain<T>.Number);
@@ -233,7 +240,7 @@ public static class Property {
 
         internal Property<TState> Property
             => Rest.Head.Match(
-                Some: next => Shape.Member(next).Bind(static member => member is StateMember<TOwner> owned ? Some(owned) : None)
+                Some: next => Shape.Member(next).Bind(static member => member is IMember<TOwner> owned ? Some(owned) : None)
                     .Map(member => member.Read(this))
                     .IfNone(() => Fault.Of(EditingReason.Missing, (Shape.Type, next)).Throw<Property<TState>>()),
                 None: () => {
@@ -301,6 +308,15 @@ public static class Property {
                 Domain = state => property.Domain(state) is Domain<Option<T>>.Offered { Items: var items } ? new Domain<T>.Offered(items.Somes()) : inside.Domain(state),
             };
         }
+    }
+
+    extension<TState, T>(Property<TState, Alternatives<T>> property) where TState : notnull where T : notnull {
+        [Description("The chosen case as a setting, where each case returns with what it was set to")]
+        public Property<TState, T> Chosen
+            => new Property<Alternatives<T>, T>(new Key.Path([]), "", static held => Some(held.Value)) {
+                Write = Some<Func<Alternatives<T>, T, Fin<Alternatives<T>>>>(static (held, value) => held.With(value)),
+                Domain = static _ => StateShape.Of<T>() is StateShape.Cases { Instances: var seeds } ? new Domain<T>.Offered(toSeq(seeds.OfType<T>())) : new Domain<T>.Any(),
+            }.Under(property) with { Default = property.Default.Map<Func<TState, Option<T>>>(static rest => state => rest(state).Map(static held => held.Value)) };
     }
 
     // --- [MEMBERS]

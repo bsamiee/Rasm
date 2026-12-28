@@ -104,7 +104,7 @@ impl Options {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PAGES]
+// --- [DRAWINGS]
 
 #[stacksafe::stacksafe]
 pub fn author<I>(pages: I, options: &Options) -> Result<Document, PdfError>
@@ -120,6 +120,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
     let mut marks = Marks::new(&options.structure)?;
     let mut document = opened(settings, options)?;
     let mut drawing = Drawing::new(options);
+
     let groups = sheets
         .clone()
         .enumerate()
@@ -133,6 +134,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
                 .map(|viewport| pages::paper(viewport.clone()))
                 .collect::<Validated<Vec<_>, _>>()
                 .map_err(|errors| errors.into_nonempty_iter().flat_map(convert::identity).map(|error| located(error.into())).collect());
+
             let linked = page
                 .links
                 .iter()
@@ -145,6 +147,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
                     annotation.map_err(located)
                 })
                 .collect::<Validated<Vec<_>, _>>();
+
             let (layout, paper, links) = sized.map3(paper, linked, |layout, paper, links| (layout, paper, links)).ok()?;
             let mut canvas = document.start_page_with(layout);
             let mut surface = canvas.surface();
@@ -177,6 +180,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
                 .collect::<Validated<Vec<_>, _>>();
             surface.pop();
             surface.finish();
+
             links.into_iter().enumerate().for_each(|(position, link)| match marks.link([index, position]) {
                 Some((_, id)) => *id = Some(canvas.add_tagged_annotation(link)),
                 None => canvas.add_annotation(link),
@@ -207,6 +211,8 @@ fn annotated(link: &Link, scale: f64, held: &[impl Borrow<Page>], navigation: &N
     Ok(Annotation::new_link(LinkAnnotation::new_with_quad_points(vec![quad.into()], target), Some(description.map_or(alt, str::to_owned))))
 }
 
+// --- [SCANS]
+
 pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
     let settings = standards::settings(options, false)?;
     let required = settings.configuration.validators().prohibits(&ValidationError::MissingTagging).is_some();
@@ -233,6 +239,8 @@ pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
     (!options.structure.is_empty()).then(|| marks.tree(&options.structure).map(|tree| document.set_tag_tree(tree))).transpose()?;
     closed(document, [], &[], options)
 }
+
+// --- [PAGE_SETTINGS]
 
 pub(crate) fn extent(size: Size) -> Result<geom::Size, PdfError> { geom::Size::from_wh(size.width.cast::<f32>(), size.height.cast::<f32>()).ok_or(PdfError::Area(size.to_rect())) }
 
@@ -285,12 +293,14 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
     let measured = options.measurement_unit.filter(|_| sheets.clone().into_iter().any(|page| !page.viewports.is_empty()));
     let fields = sheets.clone().into_iter().any(|page| !page.fields.is_empty()).then(|| application.zip(options.created).ok_or(PdfError::PageFields)).transpose()?;
     let press = options.standards.press.as_ref();
+
     let bytes = authored.finish()?;
     let placement = |(index, page): (usize, &'page Page)| {
         let scale = page.unit.get::<point_computer>();
         let height = options.page_settings.get(&index).and_then(|paper| paper.surface).map_or_else(|| (page.size.height * scale).cast::<f32>(), |surface| surface.height());
         (page, Affine::scale_non_uniform(scale, -scale).then_translate(Vec2::new(0.0, f64::from(height))))
     };
+
     let edit = |input: &[u8]| {
         let mut structure = lopdf::Document::load_mem(input)?;
         let identifiers = structure.page_iter().collect::<Vec<_>>();

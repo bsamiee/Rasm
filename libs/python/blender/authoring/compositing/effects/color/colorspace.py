@@ -14,9 +14,8 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.compositing.color import transforms
 from rasm.compositing.color.luts import reloaded, TILES
 from rasm.compositing.color.transform_nodes import transform_nodes
-from rasm.compositing.color.transforms import converted_color
+from rasm.compositing.color.transforms import converted_color, pointwise_color
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, FromFile, Mix
-from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.compositing.panels.fields import FilePath
@@ -40,7 +39,8 @@ class ConvertColorspace(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        return converted_color("conversion", inputs.config, self.source, self.target, inputs.color)
+        """Encodes straight color. Light at zero alpha keeps its encoding too, so that converting back returns it."""
+        return pointwise_color("conversion_scope", inputs.color, partial(converted_color, "conversion", inputs.config, self.source, self.target))
 
 
 class CompressionLimits(StrEnum):
@@ -89,7 +89,7 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
         edges = (self.cyan, self.magenta, self.yellow)
         cyan, magenta, yellow = (edge.limit for edge in edges)
         cyan_threshold, magenta_threshold, yellow_threshold = (edge.threshold for edge in edges)
-        custom = transforms.gamut_compression(inputs.color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=self.power)
+        custom = transforms.gamut_compressed(inputs.color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=self.power)
         return (
             reference(inputs.config, self.space)
             .bind(lambda transform: transform_nodes("reference", "Reference Gamut Compression", inputs.config, transform, inputs.color))
@@ -135,13 +135,13 @@ def reference(config: PyOpenColorIO.Config, space: str, /) -> Outcome[PyOpenColo
 
 def reload_lut(call: Call[EffectForm]) -> Outcome[OperatorResult]:
     """Read the file of this effect again."""
-    rebuilt = EffectForm.placed(call, lut).bind(PlacedEffect.rebuild)
+    rebuilt = EffectForm.placed(call, lut).bind(lambda placed: placed.rebuild())
     return rebuilt.map(lambda changed: Finished() if changed else Cancelled(reason=f"The file of {call.properties.name} has not changed"))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-convert_colorspace: Final = CompositorEffect(ConvertColorspace, mix=Mix.STRAIGHT, pointwise=True, synonyms=("colorspace", "color space", "convert", "ocio", "interop", "gamut", "transform"))
+convert_colorspace: Final = CompositorEffect(ConvertColorspace, pointwise=True, synonyms=("colorspace", "color space", "convert", "ocio", "interop", "gamut", "transform"))
 
 gamut_compression: Final = CompositorEffect(
     GamutCompression,

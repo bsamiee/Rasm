@@ -1,7 +1,7 @@
 """Cryptomatte manifests, their ranks per view, and the coverage of the objects they name."""
 
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from copy import replace
 from functools import partial
 import itertools
@@ -19,7 +19,7 @@ from scipy.ndimage import find_objects
 
 from rasm.rasters.files.buffers import by_rows
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -41,23 +41,20 @@ class Ranks(ArrayRecord, frozen=True, kw_only=True, eq=False):
     weights: NDArray[numpy.float32]
 
     @classmethod
-    def of(cls, ids: Mapping[str, int], planes: tuple[NDArray[numpy.float32], ...]) -> Self:
-        """Matches the ID codes of RGBA rank pairs with a manifest."""
+    def of(cls, ids: Mapping[str, int], shape: tuple[int, int, int], planes: Iterable[Outcome[NDArray[numpy.float32]]]) -> Outcome[Self]:
+        """Matches the ID codes of RGBA rank pairs with a manifest, holding one of the pairs at a time. `shape` is rows, columns and ranks."""
         order = sorted(ids, key=ids.__getitem__)
         known = numpy.fromiter((ids[name] for name in order), dtype=numpy.uint32, count=len(order))
-        height, width = planes[0].shape[:2]
-        objects = numpy.empty((height, width, 2 * len(planes)), numpy.int32)
-        weights = numpy.empty(objects.shape, numpy.float32)
+        objects, weights = numpy.empty(shape, numpy.int32), numpy.empty(shape, numpy.float32)
 
-        def match(rows: "slice[int, int, None]") -> None:
-            for index, plane in enumerate(planes):
-                codes = numpy.ascontiguousarray(plane[rows]).view(numpy.uint32)[..., 0::2]
-                nearest = numpy.minimum(numpy.searchsorted(known, codes), max(len(known) - 1, 0))
-                objects[rows][..., 2 * index : 2 * index + 2] = numpy.where(known[nearest] == codes, nearest, -1) if len(known) else -1
-                weights[rows][..., 2 * index : 2 * index + 2] = plane[rows][..., 1::2]
+        def match(first: int, plane: NDArray[numpy.float32], rows: "slice[int, int, None]") -> None:
+            codes = numpy.ascontiguousarray(plane[rows]).view(numpy.uint32)[..., 0::2]
+            nearest = numpy.minimum(numpy.searchsorted(known, codes), max(len(known) - 1, 0))
+            objects[rows][..., first : first + 2] = numpy.where(known[nearest] == codes, nearest, -1) if len(known) else -1
+            weights[rows][..., first : first + 2] = plane[rows][..., 1::2]
 
-        by_rows(match, height, 4 * width * len(planes))
-        return cls(names=tuple(order), objects=objects, weights=weights)
+        matched = (plane.map(lambda held, first=first: by_rows(partial(match, first, held), shape[0], 4 * shape[1])) for first, plane in zip(itertools.count(step=2), planes))
+        return completed(matched).map(lambda _: cls(names=tuple(order), objects=objects, weights=weights))
 
     def coverage(self, names: Collection[str]) -> NDArray[numpy.float32]:
         """Returns the summed `(height, width)` coverage of named objects, unknown names adding nothing."""
@@ -156,7 +153,8 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Ranks answering for any object, or `UNREADABLE` fault.
         """
-        return self.file.planes((rank, rank.channels) for rank in self.ranks).map(partial(Ranks.of, self.ids))
+        spec = self.file.parts[self.ranks[0].part]
+        return Ranks.of(self.ids, (spec.height, spec.width, 2 * len(self.ranks)), (self.file.plane(rank, rank.channels) for rank in self.ranks))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

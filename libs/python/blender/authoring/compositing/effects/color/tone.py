@@ -17,7 +17,7 @@ import PyOpenColorIO
 
 from rasm.compositing.color import tone_curves
 from rasm.compositing.color.luts import tabled, TILES
-from rasm.compositing.color.tone_curves import Hable, Logarithmic, PiecewisePower, Reinhard, Rendering, Sigmoid
+from rasm.compositing.color.tone_curves import Drago, Hable, PiecewisePower, Reinhard, Rendering, Sigmoid
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
@@ -53,24 +53,35 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
     """Maps scene light to display light on each rendering channel."""
 
     curve: Annotated[Input[Curve], msgspec.Meta(description="Curve each rendering channel takes")] = Curve.SIGMOID
-    measure_white: Annotated[Input[bool], msgspec.Meta(description="Take scene white from the brightest part of the picture, for the curves that have one")] = False
+    measure_white: Annotated[Input[bool], msgspec.Meta(description="Take scene white from the brightest part of the picture, for the curves that have one. A black picture keeps the stated white")] = (
+        False
+    )
     space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_SCENE_LINEAR
     sigmoid: Sigmoid = Sigmoid()
     piecewise_power: PiecewisePower = PiecewisePower()
-    logarithmic: Logarithmic = Logarithmic()
+    logarithmic: Drago = Drago()
     reinhard: Reinhard = Reinhard()
     hable: Hable = Hable()
     rendering: Rendering = Rendering()
 
     @property
-    def curves(self) -> Mapping[Curve, tone_curves.ToneCurve]:
+    def curves(self) -> Mapping[Curve, tone_curves.ToneScale]:
         """Controls of every curve."""
         return MappingProxyType({Curve.SIGMOID: self.sigmoid, Curve.PIECEWISE_POWER: self.piecewise_power, Curve.LOGARITHMIC: self.logarithmic, Curve.REINHARD: self.reinhard, Curve.HABLE: self.hable})
 
     @property
+    def whitening(self) -> Drago | Reinhard | Hable | None:
+        """Chosen curve where it has a scene white."""
+        match self.curve:
+            case Curve() as chosen if isinstance(held := self.curves[chosen], Drago | Reinhard | Hable):
+                return held
+            case _:
+                return None
+
+    @property
     @override
     def has_preparation(self) -> bool:
-        return self.measure_white is True
+        return self.measure_white is True and self.whitening is not None
 
     @property
     @override
@@ -88,19 +99,19 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
-        """Measures the chosen curve's scene white in the entering image."""
-        if self.measure_white is not True:
-            return Ok(NOTHING)
-        measured = pixels(stage.image).bind(partial(scene_white, stage.config))
-        return measured.bind(lambda stops: self.whitened(stops).map(lambda _: Some({item_key(self.curve, "white"): stops})))
+        """Measures the chosen curve's scene white in the entering image, a black one leaving it as stated."""
+
+        def entered(stops: float | None) -> Option[Prepared]:
+            return NOTHING if stops is None else Some({item_key(self.curve, "white"): stops})
+
+        return pixels(stage.image).bind(partial(scene_white, stage.config)).map(entered) if self.has_preparation else Ok(NOTHING)
 
     def whitened(self, stops: float, /) -> Outcome[Self]:
         """Returns the record with the chosen curve's scene white in stops from 1.0, refusing a curve without one."""
-        match self.curve:
-            case Curve() as chosen if isinstance(held := self.curves[chosen], Logarithmic | Reinhard | Hable):
-                return Ok(msgspec.structs.replace(self, **{chosen.value: msgspec.structs.replace(held, white=stops)}))
-            case curve:
-                return Error(Fault.of(Reason.ABSENT, curve, member="scene white"))
+        held = self.whitening
+        if held is None:
+            return Error(Fault.of(Reason.ABSENT, self.curve, member="scene white"))
+        return Ok(msgspec.structs.replace(self, **{item_key(self.curve): msgspec.structs.replace(held, white=stops)}))
 
 
 class KhronosPBRNeutral(CompositorRecord, frozen=True, kw_only=True):
@@ -161,21 +172,19 @@ def tony_table() -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
         )
 
 
-def scene_white(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Outcome[float]:
-    """Brightest covered light of a scene-linear picture in stops from 1.0, refusing a picture without any."""
-    refused = partial(Fault.of, Reason.OUTSIDE, "Scene white", member="covered pixels holding finite luminance")
-    return (
-        Samples
-        .of(config, plane)
-        .bind(lambda samples: samples.percentile(Extent.percentile).to_result_with(partial(refused, str(plane.shape))))
-        .filter_with(lambda white: white > 0.0, refused)
-        .map(log2)
-    )
+def scene_white(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], /) -> Outcome[float | None]:
+    """Brightest covered light of a scene-linear picture in stops from 1.0, none for a picture without any."""
+    return Samples.of(config, plane).map(lambda samples: samples.percentile(Extent.percentile).filter(lambda white: white > 0.0).map(log2).to_optional())
 
 
 def measure_scene_white(placed: PlacedEffect[ToneCurve], file: ImageFile, /) -> Outcome[bool]:
     """Measure scene white in the picture entering the curve."""
-    return scene_white(PyOpenColorIO.GetCurrentConfig(), file.pixels).bind(lambda stops: placed.change(lambda record: record.whitened(stops)))
+
+    def entered(stops: float | None) -> Outcome[bool]:
+        dark = Fault.of(Reason.OUTSIDE, "Scene white", str(file.pixels.shape), member="a picture that holds light")
+        return Error(dark) if stops is None else placed.change(lambda record: record.whitened(stops))
+
+    return scene_white(PyOpenColorIO.GetCurrentConfig(), file.pixels).bind(entered)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

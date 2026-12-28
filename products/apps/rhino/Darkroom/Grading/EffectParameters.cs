@@ -5,13 +5,10 @@ using Darkroom.Pictures;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
-using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Painting;
-using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
@@ -37,26 +34,14 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 } : Field;
     }
 
-    private static readonly Notation.Number s_stops = CoverageControls.Stops with { Decimals = 2 };
-
-    private static readonly Property<Effect, Option<float>> s_threshold = Effect.Setting(static (Bloom state) => state.Threshold);
-    private static readonly Property<Effect, ShortSideLength> s_spread = Effect.Setting(static (Bloom state) => state.Size);
+    private static readonly Seq<Key> s_glare = [
+        Effect.Setting(static (GlareScene state) => state.Glare.Threshold).Key, Effect.Setting(static (GlareScene state) => state.Highlights).Key,
+        Effect.Setting(static (GlareScene state) => state.Causes).Key,
+    ];
 
     private static readonly Seq<Group<Motion>> s_motion =
         Group.Derived<MotionCurve>().Map(static group => group.Under<Motion>(static held => Some(held.Curve), static (held, curve) => held with { Curve = curve }))
         + Group.Derived<EffectClock>().Map(static group => group.Under<Motion>(static held => Some(held.Clock), static (held, clock) => held with { Clock = clock }));
-
-    private static readonly Property<Effect, float> s_cutoff = new(s_threshold.Key, s_threshold.Name,
-        static held => s_threshold.Read(held).Bind(identity)) {
-        Write = Some<Func<Effect, float, Fin<Effect>>>(static (held, threshold) => s_threshold.Written(held, Some(threshold))),
-        Domain = static _ => new Domain<float>.Measured(new Scale(s_stops) { Step = 0.01d, Usual = (-4d, 4d) }),
-    };
-
-    private static readonly Property<Effect, float> s_radius = s_spread.Mapped<float>(static size => size, static share =>
-        ShortSideLength.TryCreate(share, out ShortSideLength? size, out Fault<ImagingReason>? fault) ? size : fault) with {
-        Name = Wording.Write(LocalText.Culture, "Picture.Spread"),
-        Domain = static _ => new Domain<float>.Measured(Scale.Percent with { High = double.PositiveInfinity, Usual = (0d, 1d) }),
-    };
 
     public override Seq<Group<Effect>> Read<T>(Effect<T> effect) {
         Seq<(Key Setting, string Name)> settings = effect.Kind.Mixes ? Motion.Settings(effect.State) : [];
@@ -68,7 +53,6 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 static held => held is Effect<T> own ? Some(own.State) : None,
                 static (held, state) => held is Effect<T> own ? own with { State = state } : Fault.Of(FinishingReason.Missing, held.Id)))
             .Rewritten((Field<Effect> field) => field switch {
-                Field<Effect, float> { Member.Key: Key.Path { Segments.IsEmpty: true } } when Room.IsSome && effect is Effect<Bloom> => None,
                 Field<Effect, float> {
                     Member.Key: Key.Named { Name: nameof(Vignette.Outline.Roundness) }
                         or Key.Path { Segments: [.., Key.Named { Name: nameof(Vignette.Outline.Roundness) }] },
@@ -85,14 +69,9 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                             held with { Motions = held.Motions.Add(new Motion(setting.Setting, MotionCurve.Wander.Default)) })),
                 }),
             });
-        bool bloom = Room.IsSome && effect is Effect<Bloom>;
-        Seq<Key> bloomSettings = [s_threshold.Key, s_spread.Key, .. effect.Kind.Main.Map(static property => property.Key).ToSeq()];
-        Seq<Row<Effect>> rows = derived.Bind(static group => group.Rows).Strict();
-        Seq<Group<Effect>> groups = bloom
-            ? [new Group<Effect>(bloomSettings.Choose(key => rows.Find(row => row.Key == Some(key)))
-                .Bind(row => row.Key == Some(s_threshold.Key) ? Seq(AllLight(), row) : Seq(row)))]
-            : derived;
-        Seq<Row<Effect>> rest = bloom ? rows.Filter(row => !row.Key.Exists(key => bloomSettings.Exists(setting => setting == key))) : [];
+        Seq<Key> chosen = Room.IsSome && effect is Effect<GlareScene> ? s_glare : [];
+        (Seq<Row<Effect>> first, Seq<Row<Effect>> rest) = chosen.IsEmpty ? ([], []) : derived.Bind(static group => group.Rows).Partition(row => row.Key.Exists(key => chosen.Exists(setting => setting == key)));
+        Seq<Group<Effect>> groups = chosen.IsEmpty ? derived : [new Group<Effect>(first)];
         Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = Wording.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];
         Seq<Group<Effect>> hue = Room.Filter(workspace => workspace.Picture.Frame.IsSome && effect.AroundHue().IsSome).ToSeq().Map(workspace => new Group<Effect>(
             Tool(workspace, Wording.Write(LocalText.Culture, "Picture.PickHue"), new PictureTool.HuePick(effect.Id)) with {
@@ -147,11 +126,6 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> samples = paired ? None : EffectRows.Samples(workspace, effect, setting);
                 Field<Effect> control = field switch {
                     _ when paired => Endpoints(pair) with { Name = field.Name, Folded = field.Folded, Actions = field.Actions },
-                    Field<Effect, Option<float>> when effect is Effect<Bloom> && setting == s_threshold.Key => new Field<Effect, float>(s_cutoff) {
-                        Help = s_threshold.Help,
-                        Shown = static held => s_cutoff.Read(held).IsSome,
-                    }.Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
-                    Field<Effect, ShortSideLength> when effect is Effect<Bloom> && setting == s_spread.Key => new Field<Effect, float>(s_radius).Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
                     _ => field.Property.Open(new Parameter(workspace, field.Property, effect, field, samples.IsSome)),
                 };
                 return control.Sampled(samples) with {
@@ -163,19 +137,13 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
     private static View EffectLooks(Workspace workspace, Effect target) {
         CultureInfo culture = LocalText.Culture;
         return new Group<Unit>(workspace.Looks.Fitting(target.Kind).Map<Row<Unit>>(look => Row.Run<Unit>(
-            Wording.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", Wording.Place(look.Place, culture))),
-            _ => LookLibrary.Apply(workspace.Document, look, target.Id, Wording.AppliedLook(look.DisplayName(culture), culture))))) {
+            Wording.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", Wording.Place(look.Location, culture))),
+            _ => LookLibrary.Apply(workspace.Document, look, target.Id)))) {
             Key = new Key.Named(nameof(EffectLooks)).Under(PanelInterface.KeyOf(target.Id)),
             Name = Wording.Write(culture, "Picture.ApplyEffectLook"),
             Folded = true,
         }.Button();
     }
-
-    private static Field<Effect, bool> AllLight()
-        => new Field<Effect, bool>(s_threshold.Mapped(static held => held.IsNone, static all => all ? Option<float>.None : Some(0f)) with {
-            Key = new Key.Named(nameof(AllLight)),
-            Name = Wording.Write(LocalText.Culture, "Picture.AllLight"),
-        }).Styled(control: ControlKind.Check);
 
     private static Field<Effect, float> Mix(Property<Effect, float> mix)
         => new Field<Effect, float>(mix).Drawn(static bound => GradeTrack.Of(bound));

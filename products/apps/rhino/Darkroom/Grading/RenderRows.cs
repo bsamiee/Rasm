@@ -1,8 +1,6 @@
 using System.Globalization;
 using Darkroom.Pictures;
 using Darkroom.Queue;
-using Darkroom.Queue.Planning;
-using Darkroom.Queue.Runs;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
@@ -55,7 +53,7 @@ internal static class RenderRows {
 
     internal static Command<Workspace>.Run RenderAction(Workspace workspace, CultureInfo culture)
         => Row.Run<Workspace>(Wording.Write(culture, workspace.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
-            static state => QueueRun.Act(state.Document, new RunAct.RenderView(state.Now))).Styled(icon: Overlays.IconFor("Render")) with {
+            static state => RenderPreview.Render(state.Document, state.Now)).Styled(icon: Overlays.IconFor("Render")) with {
             Shown = static state => state.CanRender,
         };
 
@@ -143,8 +141,8 @@ internal static class RenderRows {
         return [
             Overlays.Said(Wording.Write(culture, "Pill.ChangesTitle", ("count", workspace.Picture.Changes.Count))),
             .. patch.Map<Row<Workspace>>(plan => Row.Run<Workspace>(Wording.Write(culture, "Pill.Patch"), held =>
-                QueueRun.Act(held.Document, new RunAct.Repair(held.Now, plan.Source, plan.Region)))).ToSeq(),
-            Row.Run<Workspace>(All(), static held => QueueRun.Act(held.Document, new RunAct.RenderView(held.Now with { Region = new RenderRegion.Full() }))),
+                QueueRun.Repair(held.Document, held.Now, plan.Source, plan.Region))).ToSeq(),
+            Row.Run<Workspace>(All(), static held => RenderPreview.Render(held.Document, held.Now with { Region = new RenderRegion.Full() })),
             Row.Change<Workspace>(Wording.Write(culture, "Pill.Leave"), static held => held.Tooled(None)),
         ];
     }

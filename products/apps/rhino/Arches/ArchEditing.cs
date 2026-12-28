@@ -9,9 +9,10 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -53,12 +54,10 @@ internal static class ArchEditing {
 
     // --- [VALUES]
 
-    private static readonly Domain<ArchType>.Offered s_profiles = new(toSeq(ArchType.Items));
-
     private static readonly HashSet<Key> s_ofRow = HashSet(ArchParameters.Bays.Key, ArchParameters.Piers.Key, ArchParameters.Heading.Key, ArchParameters.Tilt.Key, ArchParameters.Thrust.Key);
 
-    private static readonly Seq<Handle<ArchState>> s_values = ArchParts.All.Filter(static handle => handle.Value.Key != ArchParameters.Pier.Key).Map(static handle =>
-        handle is Handle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict();
+    private static readonly Seq<PropertyHandle<ArchState>> s_values = ArchParts.All.Filter(static handle => handle.Value.Key != ArchParameters.Pier.Key).Map(static handle =>
+        handle is PropertyHandle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => ArchParameters.Types } } : handle).Strict();
 
     internal static Seq<Property<ArchState>> Values { get; } = s_values.Map(static handle => handle.Value).Strict();
 
@@ -78,10 +77,9 @@ internal static class ArchEditing {
         => IO.lift(() => ids.Choose(id => Optional(doc.Objects.FindId(id))).Bind(ArchObjects.Definition.ObjectIds).Strict())
             .Bind(parts => Selection.OfObjects(parts).Select(doc, SelectionChange.Replaced));
 
-    internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source,
-        Func<Commit<ArchState>, IO<Unit>> written) => [
+    internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source, Func<Commit<ArchState>, IO<Unit>> written) => [
         new Command<ArchState>.Run(_ =>
-            from targets in source.Targets.Map(static rows => toHashSet(rows.Map(static row => row.Identity)))
+            from targets in source.Targets.Map(static rows => toHashSet(rows.Map(static row => row.Key)))
             from rail in Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
                 Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsNone), PreSelect = false,
                 DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
@@ -134,15 +132,13 @@ internal static class ArchEditing {
                        .Map(static held => new GumballSubject(held.Id) { RuntimeSerial = Some(held.RuntimeSerialNumber) })).As())).As()
                    .Map(static groups => groups.Flatten().Distinct().Strict()))
                from frame in GumballFrames.Resolve(doc, subjects, placement)
-               from moved in Viewports.With(doc, target, row => Prompt.Of(name, GumballRequest.For(frame) with {
-                   Steps = None,
-                   Preview = Some<Func<GumballMove, Widget>>(move => move.ObjectTransform.Map(transform => preview(transform, row.Viewport)).IfNone(Widget.Empty)),
-               }).Ask(doc))
+               from moved in Viewports.With(doc, target, row => Prompt.Of(name, GumballRequest.For(frame)
+                   .Previewed(move => move.ObjectTransform.Map(transform => preview(transform, row.Viewport)).IfNone(Widget.Empty)) with { Steps = None }).Ask(doc))
                from changed in moved.ObjectTransform.Filter(static transform => !transform.IsIdentity).Traverse(transform =>
                    from accepted in GumballFrames.Resolve(doc, subjects, placement)
-                   from placed in WallOpening.Following(doc, name, ObjectEdits.Transform(doc,
+                   from placed in Commits.Commit(doc, name, ObjectEdits.Transform(doc,
                        new ObjectTarget.Serials(accepted.Subjects.Choose(static subject => subject.RuntimeSerial)), transform,
-                       deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)))
+                       deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews(Deferred: true))
                    select placed).As()
                select unit;
     }
@@ -151,11 +147,9 @@ internal static class ArchEditing {
 
     public static CommandDefinition Thrust { get; } = new("ArchThrust", static run =>
         from request in new Stages<ThrustVisibility, (Seq<Guid> Ids, ThrustVisibility Shown)>(ThrustVisibility.Toggle, shown => Arches(run)
-            .Bind(ids => IO.pure<StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>>(new StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>.Done((ids, shown)))) with {
-            Options = PromptOptions.Choose(toSeq(Enum.GetValues<ThrustVisibility>()).Map(choice => (choice.ToString(),
-                fun((RhinoDoc _) => IO.pure<StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>>(
-                    new StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>.Next(choice) { Undoable = false })))).Strict()),
-        }).Ask(run.Document)
+            .Bind(ids => IO.pure<StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>>(new StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>.Done((ids, shown))))) {
+            Rows = [.. Enum.GetValues<ThrustVisibility>().Select(static choice => Row.Change<ThrustVisibility>(choice.ToString(), _ => choice))],
+        }.Ask(run.Document)
         from arches in IO.lift(() => request.Ids.Choose(id => Optional(run.Document.Objects.FindId(id)).Bind(static owner => ArchObjects.Definition.State(owner).ToOption())
             .Filter(static arch => arch.Ring.IsSome).Map(arch => (Id: id, Arch: WallOpening.Current(run.Document, id, arch)))).Strict())
         from available in IO.lift(() => Fault.Unless(!arches.IsEmpty, ArchReason.NoStones, request.Ids))
@@ -173,7 +167,7 @@ internal static class ArchEditing {
     };
 
     private static IO<string> Pushed(Arch arch, QuantityFormat format)
-        => arch.Standard.Map(bay => ThrustSolutions.Solve(bay).Map(standing => ThrustReadout.Sentence(standing, format, bay))
+        => arch.Standard.Map(bay => ThrustSolutions.Solve(bay).Map(standing => ThrustSolutions.Sentence(standing, format, bay))
             | @catch(static error => error.IsExpected && !error.IsCancellation, error => IO.pure(ThrustSolutions.Unavailable(bay, error)))).IfNone(IO.pure(ArchReason.NoStones.Message))
             .Map(said => $"{ArchState.Titled(arch.Shape)} · {said}");
 
@@ -197,16 +191,13 @@ internal static class ArchEditing {
     };
 
     private static string Said(int count)
-        => count switch {
-            1 => "1 stone, grouped and numbered",
-            _ => string.Create(CultureInfo.InvariantCulture, $"{count} stones, grouped and numbered"),
-        };
+        => count is 1 ? "1 stone, grouped and numbered" : string.Create(CultureInfo.InvariantCulture, $"{count} stones, grouped and numbered");
 
     private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members)> Cut(
         RhinoDoc doc, Tolerances tolerances, Guid id, bool keep, Func<double, string> measured)
         => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
-           from arch in IO.lift(() => ArchObjects.Definition.State(owner)).OnMainThread
-           from linked in IO.lift(() => Fault.Unless(keep || !WallOpening.CutExists(doc, id, arch), ArchReason.OpeningHeld, id)).OnMainThread
+           from arch in IO.lift(() => ArchObjects.Definition.State(owner).Bind(held =>
+               Fault.Unless(keep || !WallOpening.CutExists(doc, id, held), ArchReason.OpeningHeld, id).Map(_ => held))).OnMainThread
            from members in IO.lift(() => keep ? Seq<RhinoObject>() : ArchObjects.Definition.ObjectIds(owner)
                .Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece).Bind(member =>
                    Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))

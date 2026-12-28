@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.Intrinsics;
-using System.Text.Json;
 using System.Xml.Linq;
 using Rasm.Imaging;
 using Rasm.Imaging.Files;
@@ -28,13 +27,12 @@ public sealed record MaterialX : MaterialFormat {
     public override Seq<material_property> Properties => FidelityTable.OpenPbr.Stated;
 
     public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps)
-        => from composition in Composed(maps, "")
-           from rows in FidelityTable.OpenPbr.Of(maps)
-           select rows.Map(row => (row.Rule.Fidelity, composition.Carries(row.Property)) switch {
-               (_, true) when Profile.Joins && TextureProfile.Haze.Contains(row.Property) => row with { Rule = TextureProfile.OneHighlight(row.Property, row.Rule.As) },
+        => from stored in maps.Stored
+           from composition in Composed(stored, "")
+           select FidelityTable.OpenPbr.Rows(stored).Map(row => (row.Rule.Fidelity, composition.Carries(row.Property)) switch {
                (Interchange.Fidelity.Dropped, _) => row,
-               (_, false) => row with { Rule = new FidelityRule(Interchange.Fidelity.Dropped) { Reason = $"The {Profile.Name} packing has no channel for this" } },
-               _ => row,
+               (_, false) => row with { Rule = FidelityTable.Textures.Otherwise },
+               _ => Profile.Shares(row.Property) ? row with { Rule = FidelityTable.Textures.Rule(stored, row.Property) with { As = row.Rule.As } } : row,
            }).Strict();
 
     // --- [WRITING]
@@ -65,60 +63,20 @@ public sealed record MaterialX : MaterialFormat {
 
     private readonly record struct Folding(bool Split, bool Merged, bool Joined, Option<float> White) {
         internal material_texel Folded(material_texel texel) {
-            metal_surface_properties surface = texel.surface;
-            float metal = surface.conductor[3];
-            Vector4 reflecting = new(surface.conductor.AsVector3() * (Merged ? surface.conductor_weight : 1f), 1f);
-            Vector4 matte = new(surface.@base.AsVector3() * surface.Returned, surface.@base[3]);
-            Vector4 body = metal switch {
-                <= 0f => matte,
-                >= 1f => reflecting,
-                _ => new Vector4(Vector3.Lerp(matte.AsVector3() * matte.W, reflecting.AsVector3(), metal), 1f),
-            };
-            Vector4 gloss = Vector4.Lerp(surface.specular.AsVector4(), new Vector4(surface.edge, Merged ? 1f : surface.conductor_weight), metal);
-            material_highlight core = material_highlight_resolved(Joined ? surface.Highlight : surface.Core, texel.slope_variance, texel.slope_covariance);
-            material_highlight wide = material_highlight_resolved(surface.Haze, texel.slope_variance, texel.slope_covariance);
-            material_highlight outer = material_highlight_resolved(surface.Coat, texel.coat_slope_variance, texel.coat_slope_covariance);
-            (Vector3 color, float depth, Vector3 scattered) = Medium(surface);
-            float pooled = float.Max(texel.coat_height - texel.height, 0f);
-            float layers = surface.coat_thickness > 0f && pooled > 0f ? pooled / surface.coat_thickness : 1f;
-            Vector4 light = White.Map(white => Dimmed(surface.emission.AsVector4(), white)).IfNone(surface.emission.AsVector4());
-            return texel with {
+            metal_surface_properties own = texel.surface;
+            material_texel folded = material_open_pbr(Merged ? texel with {
+                surface = own with { conductor = (own.conductor * own.conductor_weight).WithElement(3, own.conductor[3]), conductor_weight = 1f },
+            } : texel, Split);
+            metal_surface_properties surface = folded.surface;
+            material_highlight one = surface.Highlight;
+            return folded with {
                 surface = surface with {
-                    @base = (Split ? matte : body).AsVector128(),
-                    conductor = Split ? surface.conductor : (body with { W = metal }).AsVector128(),
-                    conductor_weight = Split ? surface.conductor_weight : 1f,
-                    specular = Split ? surface.specular : gloss.AsVector128(),
-                    roughness = core.roughness,
-                    anisotropy = Vector64.Create(core.moment.X, core.moment.Y),
-                    haze = Joined ? material_texel.Unformed.surface.haze : surface.haze.WithElement(3, surface.haze[3] * (1f - surface.haze_within)),
-                    haze_within = 0f,
-                    subsurface = new Vector4(surface.subsurface.AsVector3() * surface.Returned, surface.subsurface[3]).AsVector128(),
-                    haze_roughness = wide.roughness,
-                    haze_anisotropy = Vector64.Create(wide.moment.X, wide.moment.Y),
-                    transmission = new Vector4(color, surface.transmission[3]).AsVector128(),
-                    transmission_depth = depth,
-                    scattering = new Vector4(scattered, surface.scattering[3]).AsVector128(),
-                    coat = new Vector4(Each(surface.coat.AsVector3(), tint => float.Pow(tint, layers)), surface.coat[3]).AsVector128(),
-                    coat_roughness = outer.roughness,
-                    coat_anisotropy = Vector64.Create(outer.moment.X, outer.moment.Y),
-                    emission = light.AsVector128(),
+                    roughness = Joined ? one.roughness : surface.roughness,
+                    anisotropy = Joined ? Vector64.Create(one.moment.X, one.moment.Y) : surface.anisotropy,
+                    haze = Joined ? material_texel.Unformed.surface.haze : surface.haze,
+                    emission = White.Map(white => Dimmed(surface.emission.AsVector4(), white).AsVector128()).IfNone(surface.emission),
                 },
-                slope_variance = 0f,
-                slope_covariance = Vector2.Zero,
-                coat_slope_variance = 0f,
-                coat_slope_covariance = Vector2.Zero,
             };
-        }
-
-        private static (Vector3 Color, float Depth, Vector3 Scattered) Medium(metal_surface_properties surface) {
-            return surface.transmission_depth > 0f ? Bounded() : (surface.transmission.AsVector3(), 0f, Vector3.Zero);
-
-            (Vector3 Color, float Depth, Vector3 Scattered) Bounded() {
-                Vector3 clear = Vector3.Max(surface.transmission.AsVector3(), new Vector3(float.ScaleB(1f, -126)));
-                Vector3 scattered = Vector3.Clamp(surface.scattering.AsVector3(), Vector3.Zero, Vector3.One) * Each(clear, static lane => -float.Log(lane));
-                float strongest = float.Max(1f, MetallicRoughness.Largest(scattered));
-                return (Each(clear, lane => float.Pow(lane, 1f / strongest)), surface.transmission_depth / strongest, scattered / strongest);
-            }
         }
     }
 
@@ -199,12 +157,13 @@ public sealed record MaterialX : MaterialFormat {
         }
 
         internal static Composition Of(MaterialMaps maps, TextureProfile profile, string stem) {
-            bool parts = !maps.Varies(material_property.conductor) || profile.Properties.Exists(static property => property is material_property.conductor);
+            bool merged = profile.Properties.Exists(static property => property is material_property.color);
+            bool parts = !merged && (!maps.Varies(material_property.conductor) || profile.Properties.Exists(static property => property is material_property.conductor));
             bool tinted = !profile.Joins && maps.Matters(material_property.haze) && maps.Meets(FidelityCondition.Tinted, material_property.haze);
             bool strength = profile.States(material_property.emission, 3);
             LaneRange light = maps.Range(material_property.emission);
             Folding folding = new(parts && (maps.Mixed || (tinted && maps.Reaches(material_property.conductor, 3))),
-                profile.Properties.Exists(static property => property is material_property.color), profile.Joins, Some(light.Most.W).Filter(_ => !strength && light.Varies(3)));
+                merged, profile.Joins, Some(light.Most.W).Filter(_ => !strength && light.Varies(3)));
             Seq<Fold> measured = toSeq(Folds(folding).Values).Filter(fold => fold.Reads.Exists(maps.Matters))
                 + folding.White.Map(static _ => new Fold(material_property.emission, [])).ToSeq();
             return new Composition(maps, profile, stem, folding, measured.ToFrozenDictionary(static fold => fold.Property,
@@ -334,7 +293,7 @@ public sealed record MaterialX : MaterialFormat {
         private Seq<(string Port, MaterialExpression Value)> Radius {
             get {
                 Vector3 reach = Range(material_property.subsurface_radius).Most.AsVector3();
-                float longest = MetallicRoughness.Largest(reach);
+                float longest = SurfaceModel.Largest(reach);
                 return (Whole(material_property.subsurface_radius)
                     || Triple(material_property.subsurface_radius).Map(radius => (Source: radius.Constant.Match(
                         Some: _ => Value(longest > 0f ? reach / longest : Vector3.One), None: () => Apply("ND_divide_color3FA", "relative_radius", radius, Value(longest))), Peak: longest)))
@@ -407,17 +366,14 @@ public sealed record MaterialX : MaterialFormat {
                 return Named("ND_surfacematerial", $"material_{identifier}", [
                     ("surfaceshader", surface),
                     .. Given("displacementshader", Scalar(Displaced).Map(static height => Apply("ND_displacement_float", "relief", height.Distance()))),
-                ]).Document(_pictures.Map(static picture => picture.Source), Statement);
+                ]).Document(_pictures.Map(static picture => picture.Source), FidelityTable.OpenPbr.Statement(_maps, finish: false));
             }
         }
 
         private static MaterialExpression Tinted(string name, Option<MaterialExpression> own, MaterialExpression tint)
             => own.Match(Some: held => Apply("ND_multiply_color3", $"haze_{name}", held, tint), None: () => tint);
 
-        private string Statement => JsonSerializer.Serialize(MaterialExr.Fields(_maps, _maps.Values.Omitted([]).Filter(static row => !FidelityTable.OpenPbr.States(row.Channel.Property)))
-            .ToSeq().ToImmutableSortedDictionary(static row => row.Key, static row => row.Value, StringComparer.Ordinal), JsonSerializerOptions.Strict);
-
         internal Seq<(string Name, BlobSource Source)> Images
-            => _pictures.Map(picture => (picture.Texture.File.FileName(_stem), (BlobSource)new BlobSource.Writer(stream => picture.Texture.Write(FileMetadata.Empty with { Density = _maps.Pitch.Map(static pitch => 1d / (double)pitch.Inches) }, stream)))).Strict();
+            => _pictures.Map(picture => (picture.Texture.File.FileName(_stem), (BlobSource)new BlobSource.Writer(stream => picture.Texture.Write(FileMetadata.Empty, stream)))).Strict();
     }
 }

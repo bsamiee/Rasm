@@ -219,7 +219,7 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
             (double x, double y, double outX, double outY) = (port.At.X, port.At.Y, port.Outward.X, port.Outward.Y);
             double half = breadth * 0.5d;
             return CurveFactory.CreateRectangle(new Rectangle(
-                new(x - outX * hitWidth - outY * half, y - outY * hitWidth - outX * half), new(x + outY * half, y + outX * half)));
+                new Microsoft.Msagl.Core.Geometry.Point(x - outX * hitWidth - outY * half, y - outY * hitWidth - outX * half), new(x + outY * half, y + outX * half)));
         }
     }
 }

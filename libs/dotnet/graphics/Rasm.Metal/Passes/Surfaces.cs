@@ -1,5 +1,6 @@
+using System.ComponentModel;
 using System.Numerics;
-using Metal;
+using System.Runtime.CompilerServices;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
@@ -9,7 +10,6 @@ using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
-using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -22,33 +22,36 @@ internal static class Surfaces {
 
     private static unsafe IO<Unit> Shaded(CommandScope scope, Shading shading, MPSImage destination)
         => shading switch {
-            Shading.Occlusion pass => Planned(scope, nameof(Planners.viewport_occlusion_plan), _ => Hidden(pass.View, pass.Settings, pass.Period), pass.View,
-                ((uint)viewport_occlusion_role.picture, destination), ((uint)viewport_occlusion_role.scene, pass.Scene)),
-            Shading.Openness pass => Planned(scope, nameof(Planners.viewport_occlusion_plan), _ => Hidden(pass.View, pass.Settings, pass.Period), pass.View,
-                ((uint)viewport_occlusion_role.open, destination)),
-            Shading.Bounce pass => Planned(scope, nameof(Planners.viewport_occlusion_plan), _ => Hidden(pass.View, pass.Settings, pass.Period), pass.View,
-                ((uint)viewport_occlusion_role.bounced, destination), ((uint)viewport_occlusion_role.light, Some(pass.Light))),
-            Shading.Shadow pass => Planned(scope, nameof(Planners.viewport_shadow_plan), _ => Cast(pass), pass.View,
-                ((uint)viewport_shadow_role.picture, destination), ((uint)viewport_shadow_role.scene, pass.Scene)),
-            Shading.Reflection pass => Planned(scope, nameof(Planners.viewport_reflection_plan), _ => Mirrored(pass), pass.View,
-                ((uint)viewport_reflection_role.picture, destination), ((uint)viewport_reflection_role.scene, Some(pass.Scene))),
-            Shading.Relief pass => Planned(scope, nameof(Planners.viewport_relief_plan), _ => new viewport_relief {
+            Shading.Occlusion pass => scope.Record(nameof(Planners.viewport_occlusion_plan), _ => Hidden(pass.View, pass.Settings, pass.Period),
+                (viewport_occlusion_role.picture, destination), [.. Seen<viewport_occlusion_role>(pass.View), (viewport_occlusion_role.scene, pass.Scene)]),
+            Shading.Openness pass => scope.Record(nameof(Planners.viewport_occlusion_plan), _ => Hidden(pass.View, pass.Settings, pass.Period),
+                (viewport_occlusion_role.open, destination), Seen<viewport_occlusion_role>(pass.View)),
+            Shading.Bounce pass => scope.Record(nameof(Planners.viewport_occlusion_plan), _ => Hidden(pass.View, pass.Settings, pass.Period),
+                (viewport_occlusion_role.bounced, destination), [.. Seen<viewport_occlusion_role>(pass.View), (viewport_occlusion_role.light, pass.Light)]),
+            Shading.Shadow pass => scope.Record(nameof(Planners.viewport_shadow_plan), _ => Cast(pass),
+                (viewport_shadow_role.picture, destination), [.. Seen<viewport_shadow_role>(pass.View), (viewport_shadow_role.scene, pass.Scene)]),
+            Shading.Reflection pass => scope.Record(nameof(Planners.viewport_reflection_plan), _ => Mirrored(pass),
+                (viewport_reflection_role.picture, destination), [.. Seen<viewport_reflection_role>(pass.View), (viewport_reflection_role.scene, pass.Scene)]),
+            Shading.Relief pass => scope.Record(nameof(Planners.viewport_relief_plan), _ => new viewport_relief {
                 camera = pass.View.Camera.Metric(), pixel = 1f, ridge = pass.Settings.Ridge, valley = pass.Settings.Valley, edge = pass.Settings.Depth,
                 reach = (float)pass.Settings.Reach.Meters, near_radius = pass.Radii.Near, far_radius = pass.Radii.Far, far_share = pass.Settings.Broad,
-            }, pass.View, ((uint)viewport_relief_role.picture, destination), ((uint)viewport_relief_role.color, Some(pass.Scene))),
-            Shading.Toned pass => Planned(scope, nameof(Planners.viewport_tone_plan), pins => new viewport_toning {
+            }, (viewport_relief_role.picture, destination), [.. Seen<viewport_relief_role>(pass.View), (viewport_relief_role.color, pass.Scene)]),
+            Shading.Toned pass => scope.Record(nameof(Planners.viewport_tone_plan), pins => new viewport_toning {
                 table = new viewport_tone_table {
                     camera = pass.View.Camera.Metric(), across = Followed(pass.Across), down = Followed(pass.Down), light = Vector3.Normalize(pass.Light), turn = (float)pass.Turn.Radians,
                     material = pass.Kept, highlight = pass.Highlight, shininess = pass.Shininess, colors = (uint)pass.Materials.Count,
                 },
                 colors = pins.Of<Vector4>(pass.Materials.ToArray()),
-            }, pass.View, ((uint)viewport_tone_role.picture, destination), ((uint)viewport_tone_role.table, pass.Table), ((uint)viewport_tone_role.color, pass.Color),
-                ((uint)viewport_tone_role.measure, pass.Measure), ((uint)viewport_tone_role.tint, pass.Tint)),
-            Shading.Measured pass => Planned(scope, nameof(Planners.viewport_measure_plan), pins => Read(pass, pins), pass.View,
-                ((uint)viewport_measure_role.picture, destination), ((uint)viewport_measure_role.scene, pass.Reading is SurfaceReading.Hidden hidden ? Some(hidden.Scene) : None)),
-            Shading.Fitted pass => Planned(scope, nameof(Planners.viewport_normal_plan),
-                _ => new viewport_normal_fit { camera = pass.View.Camera.Metric(), reach = (float)pass.Reach.Meters, samples = (uint)pass.Samples }, pass.View,
-                ((uint)viewport_normal_role.picture, destination)),
+            }, (viewport_tone_role.picture, destination), [
+                .. Seen<viewport_tone_role>(pass.View), (viewport_tone_role.table, pass.Table), (viewport_tone_role.color, pass.Color),
+                (viewport_tone_role.measure, pass.Measure), (viewport_tone_role.tint, pass.Tint),
+            ]),
+            Shading.Measured pass => scope.Record(nameof(Planners.viewport_measure_plan), pins => Read(pass, pins), (viewport_measure_role.picture, destination), [
+                .. Seen<viewport_measure_role>(pass.View), (viewport_measure_role.scene, pass.Reading is SurfaceReading.Hidden hidden ? Some(hidden.Scene) : None),
+            ]),
+            Shading.Fitted pass => scope.Record(nameof(Planners.viewport_normal_plan),
+                _ => new viewport_normal_fit { camera = pass.View.Camera.Metric(), reach = (float)pass.Reach.Meters, samples = (uint)pass.Samples },
+                (viewport_normal_role.picture, destination), Seen<viewport_normal_role>(pass.View)),
         };
 
     private static viewport_occlusion Hidden(ViewSurface view, AmbientOcclusion settings, uint period)
@@ -137,8 +140,9 @@ internal static class Surfaces {
         };
 
     private static unsafe IO<Unit> Marked(CommandScope scope, Drafting.SurfaceMarks drawn, MPSImage destination)
-        => Planned(scope, nameof(Planners.viewport_mark_plan), pins => Laid(drawn, pins), drawn.View, ((uint)viewport_mark_role.picture, destination),
-            ((uint)viewport_mark_role.tone, drawn.Tone.Map(static tone => tone.Picture)));
+        => scope.Record(nameof(Planners.viewport_mark_plan), pins => Laid(drawn, pins), (viewport_mark_role.picture, destination), [
+            .. Seen<viewport_mark_role>(drawn.View), (viewport_mark_role.tone, drawn.Tone.Map(static tone => tone.Picture)),
+        ]);
 
     private static unsafe viewport_marking Laid(Drafting.SurfaceMarks drawn, PinnedMemory pins) {
         MarkPaper paper = drawn.Paper;
@@ -197,8 +201,9 @@ internal static class Surfaces {
     private static unsafe IO<Unit> Banded(CommandScope scope, Drafting.Bands bands, MPSImage destination)
         => from scalar in scope.Texture(bands.Scalar)
            from page in IO.lift(destination.Dimensions)
-           from drawn in Planned(scope, nameof(Planners.chart_scaled_plan), pins => Scaled(bands, ((uint)scalar.Width, (uint)scalar.Height), page, pins), None, ((uint)chart_scaled_role.picture, destination),
-               ((uint)chart_scaled_role.values, Some(bands.Scalar)), ((uint)chart_scaled_role.labels, bands.LabelMask), ((uint)chart_scaled_role.tones, bands.Relief.Map(static relief => relief.Picture)))
+           from drawn in scope.Record(nameof(Planners.chart_scaled_plan), pins => Scaled(bands, ((uint)scalar.Width, (uint)scalar.Height), page, pins), (chart_scaled_role.picture, destination), [
+               (chart_scaled_role.values, bands.Scalar), (chart_scaled_role.labels, bands.LabelMask), (chart_scaled_role.tones, bands.Relief.Map(static relief => relief.Picture)),
+           ])
            select drawn;
 
     private static unsafe chart_scaled_drawing Scaled(Drafting.Bands bands, (uint Columns, uint Rows) cells, PixelExtent page, PinnedMemory pins) {
@@ -226,21 +231,10 @@ internal static class Surfaces {
         };
     }
 
-    // --- [PLANS]
+    // --- [ROLES]
 
-    private static unsafe IO<Unit> Planned<T>(
-        CommandScope scope, string planner, Func<PinnedMemory, T> record, Option<ViewSurface> view, (uint Role, MPSImage Image) written, params Seq<(uint Role, Option<Picture> Picture)> read)
-        where T : unmanaged
-        => from extent in IO.lift(written.Image.Dimensions)
-           from held in (view.ToSeq().Bind(static held => Seen(held)) + read).MapM(row => row.Picture.Traverse(scope.Texture).As().Map(texture => (row.Role, Texture: texture)))
-           from drawn in scope.Record([
-               new PlannedOperation(BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), extent, [
-                   .. held.Choose(static row => row.Texture.Map(texture => new PlannedResource(row.Role, Some<IMTLResource>(texture), Filled: true))),
-                   new PlannedResource(written.Role, Some<IMTLResource>(written.Image.Texture), Filled: false),
-               ]) { Wanted = 1UL << (int)written.Role },
-           ], planner)
-           select unit;
-
-    private static Seq<(uint Role, Option<Picture> Picture)> Seen(ViewSurface view)
-        => [((uint)viewport_surface_role.positions, Some(view.Positions)), ((uint)viewport_surface_role.normals, view.Normals), ((uint)viewport_surface_role.identities, view.Identities)];
+    [Description("What a view shows, in the roles every plan over a surface begins with")]
+    private static Seq<(TRole Role, PlannedSource Source)> Seen<TRole>(ViewSurface view) where TRole : unmanaged, Enum
+        => Seq((Role: viewport_surface_role.positions, Picture: Some(view.Positions)), (viewport_surface_role.normals, view.Normals), (viewport_surface_role.identities, view.Identities))
+            .Map(static row => (Unsafe.BitCast<viewport_surface_role, TRole>(row.Role), new PlannedSource(row.Picture)));
 }

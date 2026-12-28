@@ -8,18 +8,14 @@ use typst_utils::Numeric as _;
 use self::balance::Series;
 use super::{enclose, occupied_bounds};
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod balance;
 pub(crate) mod pagination;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Columns {
-    pub count: NonZero<u32> = NonZero::<u32>::MIN,
-    pub minimum: Rel<Abs>,
-    pub gutter: Abs,
-    pub gap: Abs,
-    pub height: Option<Rel<Abs>>,
-    pub direction: Dir = Dir::LTR,
-}
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [ALLOCATION]
 
 #[derive(Debug, Clone, Hash)]
 pub enum Group<C = Frame, B = Fragment> {
@@ -39,6 +35,18 @@ pub struct Allocation {
 pub struct Plan {
     pub allocations: Vec<Allocation>,
     pub fragment: Fragment,
+}
+
+// --- [COLUMN_LAYOUT]
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Columns {
+    pub count: NonZero<u32> = NonZero::<u32>::MIN,
+    pub minimum: Rel<Abs>,
+    pub gutter: Abs,
+    pub gap: Abs,
+    pub height: Option<Rel<Abs>>,
+    pub direction: Dir = Dir::LTR,
 }
 
 impl Columns {
@@ -124,12 +132,7 @@ impl Columns {
     }
 }
 
-fn occupied(frame: Frame) -> Frame {
-    let bounds = occupied_bounds(&frame);
-    enclose(frame, bounds)
-}
-
-fn occupied_fragment(fragment: Fragment) -> Fragment { Fragment::frames(fragment.into_iter().map(occupied).collect()) }
+// --- [REGION_TRAVERSAL]
 
 #[derive(Clone, Copy)]
 struct Cursor<'regions> {
@@ -162,3 +165,12 @@ impl Cursor<'_> {
         Allocation { groups: group..group + 1, page: self.page, column: None, bounds: Rect::from_pos_size(origin, Size::new(self.regions.size.x.max(size.x), size.y)) }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn occupied(frame: Frame) -> Frame {
+    let bounds = occupied_bounds(&frame);
+    enclose(frame, bounds)
+}
+
+fn occupied_fragment(fragment: Fragment) -> Fragment { Fragment::frames(fragment.into_iter().map(occupied).collect()) }

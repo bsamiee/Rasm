@@ -15,7 +15,7 @@ from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.iterables import grouped
 from rasm.records.transactions import commit
-from rasm.render.cameras.views import render_cameras
+from rasm.render.cameras import render_cameras
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -55,13 +55,13 @@ public class DisplayListBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        ImmutableArray<double> initialOffsets = new DeterministicLcg(352u).Generate(Grips, static (rng, _) => rng.NextRange(1d, 2.5d)).Items;
-        _initialOffset = initialOffsets[0];
-        BaySpan initial = new(toSeq(initialOffsets).Map(static offset => new BaySlot(offset)).Strict());
+        Random random = new(352);
+        BaySpan initial = new(toSeq(Enumerable.Range(0, Grips)).Map(_ => new BaySlot(double.Lerp(1d, 2.5d, random.NextDouble()))).Strict());
+        _initialOffset = initial.Slots[0].Offset;
         _scope = RhinoBenchHost.OpenSession(
             DisplayBenchHarness.InDocument(document =>
                 from source in IO.lift(() => StateSource.Held(initial))
-                from store in Scopes.Acquired(Editing.Store.Open(source, RhinoQuantities.Of(document)))
+                from store in Scopes.Acquired(source.Open(RhinoQuantities.Of(document)))
                 from fonts in Scopes.Acquired(IO.lift(static () => new FontCollection()))
                 let history = new WidgetHistory()
                 let drawn = new WidgetSource<BaySpan>.State(source, new WidgetHost.Drawn(document)) { Together = store.Together }
@@ -98,7 +98,6 @@ public class DisplayListBenchmarks {
             rhino_display_event moved = new() {
                 kind = rhino_display_event_kind.moved,
                 values = &value,
-                value_count = 1u,
                 held = component,
                 parts = &component,
                 part_count = 1u,
@@ -130,7 +129,7 @@ public class DisplayListBenchmarks {
         WidgetPart marker = Regime switch {
             DragFrameRegime.ValuesOnly => new WidgetPart(new Primitive.Path(
                 new ScalarPoint(0d, MarkerElevation, 0d), new ScalarPoint(end, MarkerElevation, 0d))) {
-                Motions = [new Motion.Translate(bounds[0], Plane.WorldXY, Axes.Y)],
+                Motions = [new PartMotion.Translate(bounds[0], Plane.WorldXY, Axes.Y)],
             },
             DragFrameRegime.ShapeChanged => new WidgetPart(new Primitive.Path(new Point3d(0d, elevation, 0d), new Point3d(end, elevation, 0d))),
         };

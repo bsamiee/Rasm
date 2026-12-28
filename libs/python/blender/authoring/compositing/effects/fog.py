@@ -12,7 +12,6 @@ from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.filters import antialiased, blurred
-from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.optics import camera_object, to_camera_space, view_ray
 from rasm.compositing.operations.procedural import TextureBasis
 from rasm.datablocks.rna.enums import DescribedEnum
@@ -21,10 +20,10 @@ from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha, vec
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.color.processors import GRAY
-from rasm.rasters.sampling.noise import Seed, stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.cameras.views import camera_type
+from rasm.render.cameras import camera_type
 from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -74,9 +73,7 @@ class Patches(msgspec.Struct, frozen=True, kw_only=True):
 
     use: PanelToggle = False
     variation: Annotated[Input[Unit], msgspec.Meta(description="Largest share of the fog the texture removes")] = 1.0
-    seed: Input[Seed] = 0
     texture: TextureBasis = TextureBasis()
-    clock: Clock = Clock(speed=0.0)
 
 
 class Cutoff(msgspec.Struct, frozen=True, kw_only=True):
@@ -121,7 +118,7 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         thickness = length * switch(height.use, 1.0, thinning) * math("DIVIDE", log(20.0), self.visibility)
         transmitted = math("EXPONENT", -thickness)
         kept = antialiased(where(math("MULTIPLY", self.cutoff.use, along > self.cutoff.distance), 1.0, transmitted))
-        (density, _) = patches.texture.sampled(frame.point, patches.clock.time(), patches.seed, stream=stream(Patches.texture))
+        (density, _) = patches.texture.sampled(frame.point, stream=stream(Patches.texture))
         coverage = (1.0 - kept) * (1.0 - switch(patches.use, 0.0, density * patches.variation))
 
         spread = blurred(color, frame.pixel_size(self.diffused.radius))

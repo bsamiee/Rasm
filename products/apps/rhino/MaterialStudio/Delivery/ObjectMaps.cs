@@ -36,7 +36,7 @@ internal static class ObjectMaps {
     internal static IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> Read(RhinoDoc doc, RhinoObject found, ComponentIndex part, DeliverySettings asked, Seq<material_property> properties)
         => (from material in new SurfaceTarget(found.Id, part).Material(doc, asked.Side)
             from read in material switch {
-                DesignMaterial or FormedMaterial when asked.Side is BakeSide.Front && DesignMaterial.Forming.IsSucc => Formed(doc, new ReachedSurface(found, part.IsSet ? Seq(part) : []), material, asked.Texels, properties),
+                DesignMaterial or FormedMaterial when asked.Side is BakeSide.Front && FormedMaterial.Forming.IsSucc => Formed(doc, new ReachedSurface(found, part.IsSet ? Seq(part) : []), material, asked.Texels, properties),
                 FormedMaterial held when asked.Side is BakeSide.Front && held.Shown.IsSome => Saved(doc, found, held),
                 _ => from maps in Pictured(found, material, asked)
                      from shape in Shape(doc, found, None)

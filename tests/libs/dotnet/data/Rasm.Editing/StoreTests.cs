@@ -27,7 +27,7 @@ public sealed class StoreTests {
     [InlineData(9d, 8d)]
     public void CancellingAnOverflowClearsTheRefusalWithoutWritingTheDisplayedLimit(double attempted, double limit) {
         StateSource<Level> source = StateSource.Held(new Level(1.5d, 4));
-        using Store<Level> store = Store.Open(source, s_invariant).Run();
+        using Store<Level> store = source.Open(s_invariant).Run();
         Bound<double> gain = s_gain.In(store.Now.Run());
 
         _ = (gain.Write(EditPhase.Begin, 1.5d) >> gain.Write(EditPhase.Preview, attempted)).Run();
@@ -48,7 +48,7 @@ public sealed class StoreTests {
     [Fact]
     public void AValidPreviewClearsItsOwnErrorWithoutCommittingUntilRelease() {
         StateSource<Level> source = StateSource.Held(new Level(1d, 3));
-        using Store<Level> store = Store.Open(source, s_invariant).Run();
+        using Store<Level> store = source.Open(s_invariant).Run();
         Bound<double> gain = s_gain.In(store.Now.Run());
         _ = (gain.Write(EditPhase.Begin, 1d) >> gain.Write(EditPhase.Preview, -9d)).Run();
         Assert.True(store.Now.Run().Refused.ContainsKey(s_gain.Key));
@@ -70,14 +70,14 @@ public sealed class StoreTests {
             StateSource<Level> source = StateSource.Held(new Level(0d, 10));
             StateSource<Level> deferred = StateSource.Deferred(source);
             Property<Level, int> number = Property.Of(static (Level state) => state.Channel);
-            using (Store<Level> store = Store.Open(deferred, s_invariant).Run()) {
+            using (Store<Level> store = deferred.Open(s_invariant).Run()) {
                 Snapshot<Level> snapshot = store.Now.Run();
                 _ = toSeq(steps).MapM(step => snapshot.Edited(number, new Edit<Level>(EditPhase.Step, value => value with { Channel = value.Channel + step }))).Run();
-                _ = snapshot.Edited(number, Edit.To(EditPhase.Preview, new Level(0d, 100))).Run();
+                _ = snapshot.Edited(number, new Edit<Level>(EditPhase.Preview, new Level(0d, 100))).Run();
             }
 
             Assert.Equal(10, Assert.Single(source.Read.Run()).Channel);
-            _ = deferred.Settlement.Accept.Run();
+            _ = deferred.Accept.Run();
             Assert.Equal(10 + steps.Sum(), Assert.Single(source.Read.Run()).Channel);
         }, iter: 32);
 
@@ -89,9 +89,9 @@ public sealed class StoreTests {
         Commit<int> doubleSmall = new("Double", static value => value <= 2 ? value * 2 : Fault.Of(EditingReason.Range, value));
         _ = (pending.Write(increment) >> pending.Write(doubleSmall) >> source.Write(increment)).Run();
 
-        Expect.FailedReason(pending.Settlement.Accept.RunSafe(), EditingReason.Range);
+        Expect.FailedReason(pending.Accept.RunSafe(), EditingReason.Range);
         Assert.Equal(3, Assert.Single(source.Read.Run()));
-        _ = (source.Write(new Commit<int>("Subtract", static value => value - 1)) >> pending.Settlement.Accept).Run();
+        _ = (source.Write(new Commit<int>("Subtract", static value => value - 1)) >> pending.Accept).Run();
         Assert.Equal(4, Assert.Single(source.Read.Run()));
     }
 
@@ -104,7 +104,7 @@ public sealed class StoreTests {
 
         _ = await Expect.FailReasonAsync(deferred.Write(refusedAtThree), EditingReason.Range);
         CancellationToken token = TestContext.Current.CancellationToken;
-        await (source.Write(new Commit<int>(nameof(StateSource.Held), static _ => 2)) >> deferred.Settlement.Accept).RunAsync(token);
+        await (source.Write(new Commit<int>(nameof(StateSource.Held), static _ => 2)) >> deferred.Accept).RunAsync(token);
 
         Assert.Equal(2, Assert.Single(await source.Read.RunAsync(token)));
     }
@@ -117,8 +117,8 @@ public sealed class StoreTests {
         Commit<int> raise = new("Raise", static value => value < 3 ? value + 1 : Fault.Of(EditingReason.Range, value));
         _ = (draft.Write(raise) >> last.Write(raise)).Run();
 
-        Expect.FailedReason(draft.Settlement.Accept.RunSafe(), EditingReason.Range);
-        _ = (last.Write(new Commit<int>("Lower", static value => value - 1)) >> draft.Settlement.Accept).Run();
+        Expect.FailedReason(draft.Accept.RunSafe(), EditingReason.Range);
+        _ = (last.Write(new Commit<int>("Lower", static value => value - 1)) >> draft.Accept).Run();
 
         Assert.Equal(2, Assert.Single(first.Read.Run()));
         Assert.Equal(3, Assert.Single(last.Read.Run()));
@@ -131,7 +131,7 @@ public sealed class StoreTests {
         StateSource<Level> source = StateSource.Revertible(StateSource.Merged([first, other]));
         _ = source.Write(new Commit<Level>("Mute", static level => level with { Gain = 0d })).Run();
         Assert.Equal<double>([0d, 0d], source.Read.Run().Map(static level => level.Gain));
-        _ = source.Settlement.Discard.Run();
+        _ = source.Discard.Run();
 
         Assert.Equal(1d, Assert.Single(first.Read.Run()).Gain);
         Assert.Equal(3d, Assert.Single(other.Read.Run()).Gain);
@@ -167,7 +167,7 @@ public sealed class StoreTests {
             await first;
         }
 
-        await (source.Write(new Commit<int>("Double", static value => value * 2)) >> source.Settlement.Accept).RunAsync(token);
+        await (source.Write(new Commit<int>("Double", static value => value * 2)) >> source.Accept).RunAsync(token);
         Assert.Equal(2, Assert.Single(await held.Read.RunAsync(token)));
     }
 
@@ -192,7 +192,7 @@ public sealed class StoreTests {
             static key => key is Key.Ordinal { Index: < 8 and var index } ? (int)index : Fault.Of(EditingReason.Missing, key));
         Level[] original = [new(2d, 5), new(6d, 1)];
         StateSource<Level> source = StateSource.Merged(toSeq(original.Select(static target => StateSource.Held(target))));
-        using Store<Level> store = Store.Open(source, s_invariant).Run();
+        using Store<Level> store = source.Open(s_invariant).Run();
         Key absent = new Key.Named("missing");
 
         _ = mapped.In(store.Now.Run()).Write(EditPhase.Commit, absent).Run();
@@ -212,7 +212,7 @@ public sealed class StoreTests {
 
         _ = joined.Write(new Commit<(int Number, int Other)>("Raise", static pair => (pair.Number + 3, pair.Other))).Run();
         Assert.Equal(10, Assert.Single(number.Read.Run()));
-        _ = (other.Write(new Commit<int>("Lower", static value => value - 1)) >> joined.Settlement.Discard).Run();
+        _ = (other.Write(new Commit<int>("Lower", static value => value - 1)) >> joined.Discard).Run();
 
         Assert.Equal((7, 22), Assert.Single(joined.Read.Run()));
     }

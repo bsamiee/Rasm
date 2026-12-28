@@ -176,7 +176,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
                 Key = command.Key,
                 Terms = command.Terms,
                 Help = command.Help,
-                Appearance = new RowAppearance { Icon = Some(command.Icon), Keys = command.Keys },
+                Appearance = new DrawnAppearance { Icon = Some(command.Icon), Picture = command.Picture, Keys = command.Keys },
                 Emphasis = command.Emphasis,
             });
 }

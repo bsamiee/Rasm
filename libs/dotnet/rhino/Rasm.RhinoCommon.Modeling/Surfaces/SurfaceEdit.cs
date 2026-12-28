@@ -61,8 +61,6 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
         public Seq<(SurfaceAddress At, double Distance)> Varied { get; init; }
     }
 
-    public sealed record Smooth(Smoothing Smoothing) : SurfaceEdit;
-
     public sealed record SoftMove(SurfaceAddress At, Vector3d Delta, double UFalloff, double VFalloff) : SurfaceEdit {
         public bool FixEdges { get; init; }
     }
@@ -121,7 +119,6 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
                     ? surface.VariableOffset(raised[0], raised[1], raised[2], raised[3], conditions.Tolerances.Absolute)
                     : surface.VariableOffset(raised[0], raised[1], raised[2], raised[3], inner.Map(static row => row.At), inner.Map(static row => row.Distance), conditions.Tolerances.Absolute))
                 select made),
-            Smooth { Smoothing: var smoothing } => smoothing.Surfaces,
             SoftMove { At: var at, Delta: var delta, UFalloff: var uFalloff, VFalloff: var vFalloff, FixEdges: var fixEdges } =>
                 Step.Then<Surface>(surface => IO.lift(() => surface.Parameter(at)).Bind(uv =>
                     Calls.Of(() => Surface.CreateSoftEditSurface(surface, uv, delta, uFalloff, vFalloff, conditions.Tolerances.Absolute, fixEdges)))),

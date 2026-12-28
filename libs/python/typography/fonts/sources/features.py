@@ -135,7 +135,7 @@ def _chained[L: (Substitution, Adjustment)](
         glyphs: ast.GlyphClassDefinition(f"{name}_{index}", ast.GlyphClass(list(glyphs))) for index, glyphs in enumerate(glyphs for glyphs, count in counted.items() if count > 1 and len(glyphs) > 1)
     }
     classes = {glyphs: ast.GlyphClassName(shared[glyphs]) if glyphs in shared else ast.GlyphClass(list(glyphs)) for glyphs in counted}
-    return tuple(*blocks), (
+    return tuple(*held for held in blocks), (
         *shared.values(),
         *(
             *(

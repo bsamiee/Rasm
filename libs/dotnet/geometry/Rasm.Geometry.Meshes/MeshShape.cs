@@ -1,18 +1,29 @@
 using System.ComponentModel;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using Rasm.ClangSharp;
+using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed unsafe class MeshShape : MeshHandle {
+public sealed unsafe class MeshShape : IDisposable {
+    private readonly NativeResource _shape;
     private readonly int _corners;
 
     public (double X, double Y, double Z) Origin { get; }
 
-    private MeshShape(nint shape, MeshBody body) : base(shape) => (_corners, Origin) = (body.Triangles.Length, body.Origin);
+    private MeshShape(nint shape, MeshBody body) => (_shape, _corners, Origin) = (
+        new NativeResource(shape, static address => NativeMethods.mesh_shape_destroy((mesh_shape*)address)), body.Triangles.Length, body.Origin);
 
-    private protected override void Destroy(nint value) => NativeMethods.mesh_shape_destroy((mesh_shape*)value);
+    public void Dispose() => _shape.Dispose();
+
+    internal IO<nint> Held => use(() => {
+        bool held = false;
+        _shape.DangerousAddRef(ref held);
+        return _shape.DangerousGetHandle();
+    }, _ => IO.lift(_shape.DangerousRelease));
 
     public static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies, Option<IProgress<double>> progress = default)
         => (from token in cancelToken
@@ -24,14 +35,14 @@ public sealed unsafe class MeshShape : MeshHandle {
                 nint[] made = Rows<nint>(stated.Length);
                 nuint refused = 0;
                 nuint* at = &refused;
-                return Watched(token, progress, (cancelled, share) => Checked(
+                return NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => Checked(
                         NativeMethods.mesh_shapes_create(First(stated), (nuint)stated.Length, cancelled, share, at, (mesh_shape**)First(made)), nameof(MeshBody), (int)*at))
                     .Map(_ => bodies.Map((body, index) => new MeshShape(made[index], body)).Strict());
             }).MapFail(Absent)
             select shapes).Bracket();
 
     public Fin<(ReadOnlyMemory<mesh_edge> Edges, ReadOnlyMemory<uint> Sides)> Edges
-        => Retained(shape => {
+        => _shape.Retained(shape => {
             mesh_edge* first = null;
             nuint count = 0;
             uint* sides = null;
@@ -42,10 +53,10 @@ public sealed unsafe class MeshShape : MeshHandle {
 
     [Description("Lower left corners of the texture tiles the mapping of a material slot covers, by rising v and then u")]
     public Fin<ReadOnlyMemory<Vector2>> Tiles(uint slot = uint.MaxValue)
-        => Retained(shape => Listed<Vector2>((rows, capacity, count) => NativeMethods.mesh_shape_tiles_read((mesh_shape*)shape, slot, rows, capacity, count), nameof(Tiles)));
+        => _shape.Retained(shape => Listed<Vector2>((rows, capacity, count) => NativeMethods.mesh_shape_tiles_read((mesh_shape*)shape, slot, rows, capacity, count), nameof(Tiles)));
 
     public IO<MeshAtlas> Atlas(mesh_raster raster)
-        => IO.lift(() => Retained(shape => {
+        => IO.lift(() => _shape.Retained(shape => {
             mesh_raster stated = raster;
             mesh_atlas* made = null;
             mesh_atlas** atlas = &made;
@@ -53,4 +64,35 @@ public sealed unsafe class MeshShape : MeshHandle {
             float* spanned = &pitch;
             return Checked(NativeMethods.mesh_atlas_create((mesh_shape*)shape, &stated, spanned, atlas), raster).Map(_ => new MeshAtlas((nint)(*atlas), raster, *spanned));
         }));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static unsafe class MeshCalls {
+    internal delegate mesh_status Listing<T>(T* rows, nuint capacity, nuint* count) where T : unmanaged;
+
+    public static T[] Rows<T>(int count) where T : unmanaged => GC.AllocateUninitializedArray<T>(count, pinned: true);
+
+    public static T* First<T>(T[] pinned) where T : unmanaged => (T*)Marshal.UnsafeAddrOfPinnedArrayElement(pinned, 0);
+
+    public static Fin<Unit> Checked(mesh_status status, object subject, Option<int> index = default)
+        => status switch {
+            mesh_status.done => unit,
+            mesh_status.cancelled => Errors.Cancelled,
+            mesh_status.invalid => Fault.Of(MeshReason.Invalid, subject, index),
+            mesh_status.missing => Fault.Of(MeshReason.Missing, subject),
+            mesh_status.out_of_memory => Fault.Of(MeshReason.OutOfMemory, subject),
+            mesh_status.failed => Fault.Of(MeshReason.Failed, subject),
+        };
+
+    public static Fin<ReadOnlyMemory<T>> Listed<T>(Listing<T> call, object subject) where T : unmanaged {
+        nuint[] count = Rows<nuint>(1);
+        return Checked(call(null, 0, First(count)), subject).Bind(_ => {
+            T[] rows = Rows<T>(checked((int)count[0]));
+            return Checked(call(First(rows), (nuint)rows.Length, First(count)), subject).Map(_ => (ReadOnlyMemory<T>)rows);
+        });
+    }
+
+    public static Error Absent(Error error)
+        => error.HasException<DllNotFoundException>() ? Fault.Of(MeshReason.Missing, typeof(NativeMethods), inner: error) : error;
 }

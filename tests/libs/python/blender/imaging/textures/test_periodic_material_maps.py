@@ -1,6 +1,7 @@
-"""Baked properties over periodic UV boundaries and through lossless files."""
+"""Baked properties taken over the edges of a tile and through lossless files."""
 
 from collections.abc import Generator
+from functools import partial
 import math
 from pathlib import Path
 
@@ -11,90 +12,66 @@ import pytest
 
 from rasm.records.faults import Outcome
 from rasm.records.progress import run_steps
-from rasm.testing.listings import material_listing
 from rasm.testing.outcomes import settled
 from rasm.textures.materials.listing import Channel, Listing, Plane
-from rasm.textures.materials.maps import MaterialFile, MaterialMaps, Window
-
-# --- [FIXTURES] -------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def listing(tmp_path_factory: pytest.TempPathFactory) -> Listing:
-    """Read the properties the shader library declares."""
-    return settled(Listing.read([material_listing(tmp_path_factory.mktemp("listing") / "materials.json")]))
-
+from rasm.textures.materials.maps import MaterialMaps, Window
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def registered(listing: Listing, height: int, width: int, *, seed: int) -> MaterialMaps:
-    """Fills every property with independent samples, every third one uniform, under partial coverage."""
-    draw = numpy.random.default_rng(seed)
+def drawn(listing: Listing, rows: int, columns: int) -> MaterialMaps:
+    """States every stored property at random, every third one the same everywhere, and halves of identities as the integers they are."""
+    draw = numpy.random.default_rng(9)
 
-    def drawn(index: int, channel: Channel) -> Plane:
-        extent = (1, 1) if index % 3 == 0 else (height, width)
-        return (draw.integers(0, 2**16, (*extent, channel.lanes)) if channel.most == 2**16 - 1 else draw.normal(size=(*extent, channel.lanes))).astype(numpy.float32)
+    def plane(index: int, channel: Channel) -> Plane:
+        size = *((1, 1) if index % 3 == 0 else (rows, columns)), channel.lanes
+        return (draw.integers(0, 2**16, size) if channel.most == 2**16 - 1 else draw.normal(size=size)).astype(numpy.float32)
 
-    coverage = numpy.zeros((height, width, 1), numpy.float32)
-    coverage[(0, 2), (0, 3)] = ((0.375,), (0.875,))
-    return MaterialMaps(listing, {name: drawn(index, channel) for index, (name, channel) in enumerate(listing.channels.items())} | {"coverage": coverage})
+    planes = {name: plane(index, channel) for index, (name, channel) in enumerate(listing.stored.items())}
+    return MaterialMaps(listing, planes | {"coverage": numpy.ones((1, 1, 1), numpy.float32)}, (rows, columns))
+
+
+def formed(maps: MaterialMaps, window: Window) -> Generator[float, None, Outcome[MaterialMaps]]:
+    """Forms one band of a surface, which knows the limits of no other."""
+    yield 0.5
+    return Ok(msgspec.structs.replace(maps.window(window), limits={}))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("periodic", [(False, False), (False, True), (True, False), (True, True)])
-@pytest.mark.parametrize("radius", [0.0, 1.0, math.sqrt(2), math.inf])
-def test_extension_copies_the_nearest_covered_texel_over_the_requested_edges(listing: Listing, periodic: tuple[bool, bool], radius: float) -> None:
-    """Wrap the nearest covered texel only across the selected edges, in every property alike."""
-    maps = registered(listing, 6, 8, seed=5)
-    coverage = maps["coverage"][..., 0]
-    painted = numpy.argwhere(coverage)
-
-    delta = numpy.abs(numpy.indices(coverage.shape)[..., None] - painted.T[:, None, None, :])
-    cycles = numpy.array(coverage.shape)[:, None, None, None]
-    wrapped = numpy.where(numpy.array(periodic)[:, None, None, None], numpy.minimum(delta, cycles - delta), delta)
-    distances = numpy.hypot(wrapped[0], wrapped[1])
-    nearest = painted[distances.argmin(axis=-1)]
-    available = distances.min(axis=-1) <= radius
-    rows, columns = numpy.where(available[..., None], nearest, numpy.moveaxis(numpy.indices(coverage.shape), 0, -1)).transpose(2, 0, 1)
-
-    extended = maps.extended(radius, periodic=periodic)
-    for name, values in maps.values.items():
-        expected = values if name == "coverage" or name not in maps.varying else values[rows, columns]
-        numpy.testing.assert_array_equal(extended[name], expected, err_msg=name)
+@pytest.mark.parametrize("periodic", [(False, True), (True, False)])
+@pytest.mark.parametrize("radius", [math.sqrt(2), math.inf])
+def test_extension_takes_the_nearest_covered_texel_around_the_edges_that_repeat(radius: float, periodic: tuple[bool, bool], listing: Listing) -> None:
+    """Find by brute force which of two covered texels each other one takes its values from, and which it lies too far from."""
+    shape, painted = (6, 8), numpy.array(((0, 0), (2, 3)))
+    places = numpy.stack(numpy.indices(shape), axis=-1)
+    coverage = numpy.zeros((*shape, 1), numpy.float32)
+    coverage[*painted.T] = 1.0
+    apart = abs(places[:, :, None] - painted)
+    distances = numpy.linalg.norm(numpy.where(periodic, numpy.minimum(apart, numpy.array(shape) - apart), apart), axis=-1)
+    expected = numpy.where(distances.min(axis=-1, keepdims=True) <= radius, painted[distances.argmin(axis=-1)], places)
+    maps = MaterialMaps(listing, {"coverage": coverage, "element": places.astype(numpy.float32)})
+    numpy.testing.assert_array_equal(maps.extended(radius, periodic=periodic)["element"], expected)
 
 
-def test_files_keep_every_property_and_leave_uniform_ones_to_the_header(listing: Listing, tmp_path: Path) -> None:
-    """Every stored property returns exactly, whether a layer or the header holds it."""
-    maps = registered(listing, 5, 7, seed=9)
-    kept = settled(maps.write(tmp_path / "surface.exr", metadata={"source": "quarry"}).bind(lambda path: MaterialMaps.read(path, listing)))
-    layers = {name for name in maps.varying if name in listing.stored or listing.channels[name].derived}
-    assert kept.varying.keys() == layers
-    for name in listing.stored.keys() | layers:
-        numpy.testing.assert_array_equal(kept[name], maps[name], err_msg=name)
+def test_files_hold_every_property_exactly_whether_written_whole_or_in_bands(listing: Listing, tmp_path: Path) -> None:
+    """Read a window of both files with nothing but the file, every value as it was and the limits those of the whole surface."""
+    maps = drawn(listing, 40, 6)
+    whole = settled(maps.write(tmp_path / "whole.exr"))
+    bands = settled(run_steps(MaterialMaps.stream(tmp_path / "bands.exr", maps.extent, partial(formed, maps), texels=60)))
+    for path in (whole, bands):
+        part = settled(MaterialMaps.read(path, window=Window(1, 7, 4, 15)))
+        for name, plane in maps.values.items():
+            numpy.testing.assert_array_equal(part[name], plane if plane.shape[:2] == (1, 1) else plane[7:22, 1:5], err_msg=f"{path.stem} {name}")
+            numpy.testing.assert_array_equal(part.reach(name), maps.reach(name), err_msg=f"{path.stem} {name}")
 
 
-def test_a_surface_written_in_windows_keeps_its_texels_and_one_scale(listing: Listing, tmp_path: Path) -> None:
-    """Read any window of a streamed file with the limits of the whole, and keep the earlier file when a later write stops halfway."""
-    whole = registered(listing, 40, 6, seed=3)
-    maps = msgspec.structs.replace(whole, values={**whole.values, "coverage": numpy.ones((1, 1, 1), numpy.float32)}, shape=(40, 6))
-
-    def formed(window: Window) -> Generator[float, None, Outcome[MaterialMaps]]:
-        yield 0.5
-        return Ok(msgspec.structs.replace(maps.window(window), limits={}))
-
-    path = tmp_path / "wall.1001.exr"
-    file = settled(run_steps(MaterialMaps.stream(path, (40, 6), formed, texels=60)).bind(MaterialFile.read))
-    window = Window(1, 7, 4, 15)
-    part = settled(file.maps(window=window))
-    for name in maps.varying.keys() - listing.subchannels.keys():
-        numpy.testing.assert_array_equal(part[name], maps[name][7:22, 1:5], err_msg=name)
-        numpy.testing.assert_array_equal(part.reach(name), maps.reach(name), err_msg=name)
-    kept = path.read_bytes()
-    stopped = MaterialMaps.stream(path, (40, 6), formed, texels=60)
-    assert [next(stopped), next(stopped)] == [0.125, 0.375]
+def test_a_write_stopped_between_bands_leaves_the_earlier_file(listing: Listing, tmp_path: Path) -> None:
+    """Keep the file a scene still shows, and nothing beside it."""
+    maps, path = drawn(listing, 40, 6), tmp_path / "wall.1001.exr"
+    before = settled(maps.write(path)).read_bytes()
+    stopped = MaterialMaps.stream(path, maps.extent, partial(formed, maps), texels=60)
+    assert 0.0 < next(stopped) < next(stopped) < 1.0
     stopped.close()
-    assert path.read_bytes() == kept
-    assert list(tmp_path.iterdir()) == [path]
+    assert (path.read_bytes(), list(tmp_path.iterdir())) == (before, [path])

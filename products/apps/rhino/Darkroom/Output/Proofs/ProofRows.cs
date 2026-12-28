@@ -259,7 +259,7 @@ internal static class ProofRows {
 
     private static Item<LayerKey> PlannedSheet(Workspace workspace, PlannedFile.Print print, OutputTarget target, EffectChain stack,
         Option<Seq<RenderChannel>> channels, LayerKey layer, string title, CultureInfo culture) {
-        bool omitted = target.SupportsLayers && target.Omissions.Contains(layer);
+        bool omitted = target.SupportsLayers && target.Omitted.Contains(layer);
         Option<string> note = layer switch {
             LayerKey.Matte => "Files.Layer.MatteEach",
             LayerKey.Raw => "Files.Layer.AsRendered",
@@ -278,7 +278,7 @@ internal static class ProofRows {
                 Row.Run<LayerKey>(Wording.Write(culture, omitted ? "Undo.Files.IncludeLayer" : "Undo.Files.OmitLayer", ("layer", title)),
                     next => FileRows.UpdateTarget(workspace, "Files.Layers", target, live => {
                         OutputTarget changed = live.ToggledLayer(next);
-                        return Fault.Unless(live.Layers(stack, channels).Exists(key => !changed.Omissions.Contains(key)), FinishingReason.Missing, nameof(OutputTarget.Layers))
+                        return Fault.Unless(live.Layers(stack, channels).Exists(key => !changed.Omitted.Contains(key)), FinishingReason.Missing, nameof(OutputTarget.Layers))
                             .Map(_ => Some(changed));
                     }))).ToSeq(),
         }.Styled(picture: Some<ItemPicture>(new ItemPicture.Drawn(ProofImages.Displayed(

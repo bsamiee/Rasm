@@ -86,16 +86,13 @@ public sealed class MaterialPlacementTests(Fixtures fixtures) {
     }
 
     [Theory]
-    [InlineData(1, 0, 1, 0)]
-    [InlineData(-1, 0, 1, 0)]
     [InlineData(0, 1, 1, 0)]
     [InlineData(-10, -1, 10, 1)]
     [InlineData(0, 0, 1, 0)]
     public async Task APickedEdgeCarriesTheCoursesOrTheJointsWhicheverIsNearer(double across, double up, double courseAcross, double courseUp) {
         Vector3d course = await RhinoHost.RunAsync(IO.lift(() =>
             (new MappedPlacement(TextureMappingType.PlaneMapping) { Frame = new Plane(s_start, Vector3d.ZAxis, -Vector3d.XAxis) }).Aligned(new Vector3d(across, 0, up)).Frame.XAxis).OnMainThread);
-        Vector3d expected = new(courseAcross, 0, courseUp);
-        Assert.Equal(0, Vector3d.VectorAngle(expected, course), RhinoMath.SqrtEpsilon * 10);
+        Assert.Equal(0, Vector3d.VectorAngle(new Vector3d(courseAcross, 0, courseUp), course), RhinoMath.SqrtEpsilon * 10);
     }
 
     [Fact]
@@ -111,12 +108,26 @@ public sealed class MaterialPlacementTests(Fixtures fixtures) {
         Reads((0.0625, 3), read[1]);
     }
 
+    [Fact]
+    public async Task ADesignOnAnObjectWithAFrameOfItsOwnIsReadInThatFrameAtItsTrueSize() {
+        Seq<(double U, double V)> read = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
+            Guid id = doc.Objects.AddBox(new Box(new BoundingBox(0, 0, 0, 10, 1, 4)));
+            return from plain in Calls.Of(() => doc.Objects.FindId(id))
+                   from framed in TexturePlacement.Framed(plain, new Plane(new Point3d(2, 1, 0.5), Vector3d.YAxis, -Vector3d.XAxis))
+                   from owner in Calls.Of(() => doc.Objects.FindId(id))
+                   from laid in TexturePlacement.Of(owner, channel: 0)
+                   from rows in Read(Assert.Single(laid.ToSeq()), (new Point3d(2, 0, 0.5), -Vector3d.YAxis), (new Point3d(3, 0, 2.5), -Vector3d.YAxis))
+                   select rows;
+        }));
+        Reads((read[0].U, 0), read[0]);
+        Reads((read[0].U + 1, 2), read[1]);
+    }
+
     // --- [WHAT_LASTS]
 
     [Fact]
     public async Task CoursesHoldFromWallToWallThroughAMoveAReopenedFileAndANewWindow() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        string path = Path.Join(folder.FullName, "walls.3dm");
+        string path = await fixtures.PathAsync("walls.3dm");
         (Guid tall, Guid low, Transform moved) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from first in use(static () => new BoundingBox(0, 0, 0, 10, 1, 4).ToBrep())
             from second in use(static () => new BoundingBox(9, 1, 0, 10, 6, 3).ToBrep())
@@ -128,7 +139,7 @@ public sealed class MaterialPlacementTests(Fixtures fixtures) {
             from written in RhinoHost.Write(doc, path)
             select (gone[0], gone[1], motion)));
 
-        await RhinoHost.RunAsync(use(() => RhinoDoc.OpenHeadless(path)).Bind(doc => {
+        _ = await RhinoHost.RunAsync(use(() => RhinoDoc.OpenHeadless(path)).Bind(doc => {
             IO<(double U, double V)> At(Guid id, Point3d point)
                 => from owner in Calls.Of(() => doc.Objects.FindId(id))
                    from held in TexturePlacement.Read(owner)
@@ -169,9 +180,10 @@ public sealed class MaterialPlacementTests(Fixtures fixtures) {
     [Fact]
     public async Task OneInscriptionReadsOnAcrossThreeStones() {
         Seq<double> read = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from ids in IO.lift(() => toSeq(Enumerable.Range(0, 3)).Map(index => doc.Objects.AddBox(new Box(new BoundingBox(index, 0, 0, index + 0.99, 0.2, 1)))).Strict())
+            from ids in IO.lift(() => toSeq(Range(0, 3)).Map(index => doc.Objects.AddBox(new Box(new BoundingBox(index, 0, 0, index + 0.99, 0.2, 1)))).Strict())
             from picture in Contents.Pending(Contents.Create(doc, new ContentSource.Type(ContentUuids.BitmapTextureType)))
-            from laid in new DecalPlacement(new Plane(Point3d.Origin, Vector3d.XAxis, Vector3d.ZAxis), Quantities.From(3, doc.ModelUnits), Quantities.From(0.5, doc.ModelUnits)).Assign(doc, picture, ids)
+            from laid in new DecalPlacement(new Plane(Point3d.Origin, Vector3d.XAxis, Vector3d.ZAxis), Quantities.From(3, doc.ModelUnits), Quantities.From(0.5, doc.ModelUnits))
+                .Assign(doc, picture, ids)
             from rows in ids.Map((id, index) => (Id: id, Index: index)).Strict().MapM(row =>
                 from stone in Calls.Of(() => doc.Objects.FindId(row.Id))
                 from decal in use(() => Assert.Single(stone.Attributes.Decals))

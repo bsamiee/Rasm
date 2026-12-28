@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -79,6 +80,14 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
 }
 
 public sealed record ReachedSurface(PlacedObject Placed, Seq<ComponentIndex> Faces) {
+    [Description("The object whose material the surface shows: its own, or the instance around it that hands one down")]
+    public RhinoObject Wearer
+        => Placed.Within.Rev().Fold(Placed.Object, static (held, outer) => held.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromParent ? outer : held);
+
+    public IO<RenderMaterial> Material(RhinoDoc doc)
+        => IO.lift(() => Faces.Head.Filter(face => Conversions.Rows(Placed.Object.SubobjectMaterialComponents).Exists(part => part == face)).Match(
+            Some: face => new SurfaceTarget(Placed.Object.Id, face), None: () => SurfaceTarget.Whole(Wearer.Id))).Bind(shown => shown.Material(doc)).OnMainThread;
+
     public IO<GeometryBase> Shape
         => Placed.Object.Geometry.DuplicateFaces(Faces).Bind(part => Scopes.Transfer(() => part.Duplicate(), copy =>
                 (Placed.Placement.IsIdentity ? IO.pure(copy) : Step.Transformed<GeometryBase>(Placed.Placement).Run(copy))
@@ -98,7 +107,7 @@ public closed record MaterialTarget {
 
     public sealed record Ground : MaterialTarget;
 
-    public sealed record Uses(Guid Material) : MaterialTarget;
+    public sealed record Uses(params Seq<Guid> Materials) : MaterialTarget;
 
     private static readonly ObjectTarget s_placeable = ObjectTarget.All.InSpace(ActiveSpace.None, SurfaceTarget.Shapes | ObjectType.InstanceReference);
 
@@ -170,15 +179,12 @@ public closed record MaterialTarget {
             }),
             ByLayer { Rows: var rows } => rows.MapM(row => Layers.Table.Find(doc, row)).Map(static layers => new Change { Layers = layers.Map(static layer => layer.Index).ToFrozenSet() }),
             Ground => IO.pure(new Change { Grounded = true }),
-            Uses { Material: var material } => from worn in IO.lift(() => Contents.Listed<RenderMaterial>(doc).Filter(held => held is IAppearanceContent { Follows: var followed } && followed == Some(material))
-                                                   .Map(static held => held.Id).Add(material).ToFrozenSet())
-                                               from rows in IO.lift(() => toSeq(doc.Materials)
-                                                   .Filter(row => !row.IsDeleted && !row.IsReference && worn.Contains(row.RenderMaterialInstanceId)).Map(static row => row.Index).ToFrozenSet())
-                                               from grounded in RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(ground => ground.MaterialInstanceId == material).Bracket())
-                                               select new Change {
-                                                   Materials = rows, Grounded = grounded,
-                                                   Layers = Conversions.Rows(doc.Layers).Filter(layer => !layer.IsDeleted && rows.Contains(layer.RenderMaterialIndex)).Map(static layer => layer.Index).ToFrozenSet(),
-                                               },
+            Uses { Materials: var materials } => from rows in IO.lift(() => Contents.Assigned(doc, materials).Map(static row => row.Index).ToFrozenSet())
+                                                 from grounded in RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, ground => Fin.Succ(materials.Exists(id => id == ground.MaterialInstanceId)))
+                                                 select new Change {
+                                                     Materials = rows, Grounded = grounded,
+                                                     Layers = Conversions.Rows(doc.Layers).Filter(layer => !layer.IsDeleted && rows.Contains(layer.RenderMaterialIndex)).Map(static layer => layer.Index).ToFrozenSet(),
+                                                 },
         };
 
     private IO<Seq<RhinoObject>> Owners(RhinoDoc doc)

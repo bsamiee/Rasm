@@ -1,6 +1,6 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using CsCheck;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -25,19 +25,14 @@ namespace Rasm.Grasshopper.Tests.Parameters;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 internal closed record Wear {
-    [Description("The same wear everywhere.")]
     public sealed record Even(double Share) : Wear;
 
-    [Description("Wears beside the curve.")]
     public sealed record Beside(Curve Path, double Reach = 0.1) : Wear;
 
-    [Description("Wears around all of the points.")]
     public sealed record Around(Seq<Point3d> Points) : Wear;
 
-    [Description("Reads the picture in this file.")]
     public sealed record Pictured(FilePath Image) : Wear;
 
-    [Description("Wears along the edges.")]
     public sealed record Edged(Brep Body) : Wear;
 
     public Interval Depth { get; init; } = new(0, 1);
@@ -59,7 +54,7 @@ internal sealed class WearType : IDefined<TypeDefinition> {
 internal sealed class Weathering : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x0c4e8d61, 0x7f25, 0x4b93, 0xa8, 0x1e, 0x35, 0xd2, 0x96, 0x7b, 0x40, 0xef),
-        static ([Description("Where the wall has worn.")] Wear wear) => (Low: wear.Depth.T0, High: wear.Depth.T1, Kind: wear.GetType().Name)) {
+        static (Wear wear) => (Low: wear.Depth.T0, High: wear.Depth.T1, Kind: wear.GetType().Name)) {
         Ports = static ports => ports.With<Wear>(Side.Input, "wear", static port => port with { Settings = [WearType.Depth.At(new Interval(0, 0.004))] }),
     };
 }
@@ -68,6 +63,10 @@ internal sealed class FormerWeathering : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0xd17a35b8, 0x94c6, 0x4f02, 0x8b, 0x5d, 0xe9, 0x4c, 0x28, 0x71, 0xa6, 0x03),
         static (double wear) => (Low: 0d, High: wear, Kind: nameof(FormerWeathering)));
+}
+
+internal sealed class SequenceType : IDefined<TypeDefinition> {
+    public static TypeDefinition Definition { get; } = new TypeDefinition<SequenceNumber>(new(0x127db764, 0xce60, 0x40a9, 0xb3, 0xb7, 0xb4, 0xc7, 0x01, 0x28, 0x26, 0xe3));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -84,6 +83,8 @@ public sealed class ConversionTests {
         return Assert.Single(socket.PersistentData.NonNullItems);
     }
 
+    // --- [CONVERSIONS]
+
     [Fact]
     public Task OneSocketTurnsEachKindOfInputIntoTheCaseThatTakesIt()
         => RhinoHost.RunAsync(Socket.Bind(static socket => IO.lift(() => {
@@ -93,10 +94,13 @@ public sealed class ConversionTests {
             Assert.Equal(5d, Assert.IsType<Wear.Beside>(Taken(socket, Garden.TreeFromList([new Line(Point3d.Origin, s_top)]))).Path.GetLength(), ModelGrid.Model.Absolute);
             Assert.Equal(12, Assert.IsType<Wear.Edged>(Taken(socket, Garden.TreeFromList([new Box(Plane.WorldXY, new(0, 1), new(0, 2), new(0, 3))]))).Body.Edges.Count);
             Assert.Equal(image, Assert.IsType<Wear.Pictured>(Taken(socket, Garden.TreeFromList([image.To()]))).Image);
+            using Mesh painted = Mesh.CreateFromPlane(Plane.WorldXY, new(0, 1), new(0, 1), 1, 1);
+            Assert.True(painted.VertexColors.CreateMonotoneMesh(System.Drawing.Color.Black));
+            Assert.Equal(new Wear.Even(1), Taken(socket, Garden.TreeFromList([painted])));
         })).Bracket().OnMainThread);
 
     [Fact]
-    public Task EachBranchOfPointsBecomesOneValueAndKeepsWhatItsPointsHaveInCommon()
+    public Task TheMatchingItemsOfABranchBecomeOneValueWithTheMetadataTheyShare()
         => RhinoHost.RunAsync(Socket.Bind(static socket => IO.lift(() => {
             socket.PersistentDataWeak = Garden.TreeFromArrays([[Point3d.Origin, s_corner, s_top], [s_top]],
                 [[new(("Face", 2), ("Order", 0)), new(("Face", 2), ("Order", 1)), new(("Face", 2), ("Order", 2))], [MetaData.Empty]], [[false, true, false], [false]]);
@@ -104,30 +108,26 @@ public sealed class ConversionTests {
             Pear<Wear> first = socket.PersistentData.NonNullPears.First();
             Assert.Equal([Point3d.Origin, s_top], Assert.IsType<Wear.Around>(first.Item).Points);
             Assert.True(first.Meta.Get("Face", out int face));
-            Assert.Equal(2, face);
-            Assert.False(first.Meta.ContainsName("Order"));
-        })).Bracket().OnMainThread);
+            Assert.Equal((2, false), (face, first.Meta.ContainsName("Order")));
 
-    [Fact]
-    public Task PointsBesideANumberInOneBranchStillBecomeOneValue()
-        => RhinoHost.RunAsync(Socket.Bind(static socket => IO.lift(() => {
             socket.PersistentDataWeak = Garden.ITreeFromIPears([Garden.IPear(Point3d.Origin), Garden.IPear(0.5), Garden.IPear(s_corner)]);
-            Assert.Equal([nameof(Wear.Around), nameof(Wear.Even)], socket.PersistentData.NonNullItems.Select(static wear => wear.GetType().Name));
-            Assert.Equal([Point3d.Origin, s_corner], Assert.IsType<Wear.Around>(socket.PersistentData.NonNullItems.First()).Points);
+            Assert.Collection(socket.PersistentData.NonNullItems,
+                static around => Assert.Equal([Point3d.Origin, s_corner], Assert.IsType<Wear.Around>(around).Points),
+                static even => Assert.Equal(new Wear.Even(0.5), even));
         })).Bracket().OnMainThread);
 
     [Fact]
-    public Task TheTooltipOfASocketSaysWhatHappensToEachKindOfInput()
-        => RhinoHost.RunAsync(Socket.Bind(static socket => IO.lift(() => {
-            string[] lines = socket.Nomen.Info.Split(Environment.NewLine);
-            Assert.Equal("Where the wall has worn.", lines[0]);
-            Assert.Equal(
-                new[] {
-                    "Wears where the vertices are painted dark.", "The same wear everywhere.", "Wears beside the curve.", "Wears around all of the points.",
-                    "Reads the picture in this file.", "Wears along the edges.",
-                }.Order(StringComparer.Ordinal),
-                lines[1..].Select(static line => line[(line.IndexOf(": ", StringComparison.Ordinal) + 2)..]).Order(StringComparer.Ordinal));
-        })).Bracket().OnMainThread);
+    public Task AWholeNumberKeyRoundsHalfAwayFromZeroAndRejectsBothEndsOutsideItsRange()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Gen.Int[0, int.MaxValue - 1].Sample(static lower => {
+                Assert.True(ConversionServer.ConvertTQ(double.BitDecrement(lower + 0.5), out SequenceNumber below));
+                Assert.True(ConversionServer.ConvertTQ(lower + 0.5, out SequenceNumber tie));
+                Assert.Equal((lower, lower + 1), ((int)below, (int)tie));
+            });
+            Assert.All([-0.5, int.MaxValue + 0.5], static outside => Assert.False(ConversionServer.ConvertTQ<double, SequenceNumber>(outside, out _)));
+        }));
+
+    // --- [STORED_SOCKETS]
 
     [Fact]
     public Task ASocketThatWasANumberKeepsItsWireValueAndLabelWhenTheComponentReopens()

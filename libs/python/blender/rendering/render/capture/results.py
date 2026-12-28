@@ -1,5 +1,6 @@
 """Finished renders of a file, the slots that hold them, and who finishes and reads them."""
 
+from collections import Counter
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from dataclasses import dataclass, field
@@ -7,6 +8,7 @@ from enum import auto, Enum
 from functools import partial, reduce
 from itertools import count
 from pathlib import Path
+from shutil import copyfile
 from tempfile import TemporaryDirectory
 from threading import current_thread, main_thread
 from typing import Final, Self
@@ -30,15 +32,13 @@ from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
-from rasm.render.capture.files import consume_capture, rewrite_exr, save_canonical, save_render, write_codes_file
-from rasm.render.capture.frames import CompletedRender, Consume, FrameCapture, picture_hash, source_file
-from rasm.render.capture.slots import active_slot, selected, shown_slot, slot_picture, slots_of
+from rasm.render.capture.frames import CompletedRender, FrameCapture, picture_hash, RenderOrigin, source_file
+from rasm.render.capture.slots import active_slot, save_lossless, save_render, selected, shown_slot, slot_picture, slots_of
 from rasm.render.execution.render import private_scenes, rendering
-from rasm.render.files.written import native_files, node_files, Written
+from rasm.render.files.written import frame_files, Written
 from rasm.render.formats import EXR, OutputFormat
 from rasm.render.paths.templates import path_version
-from rasm.render.resolution.overscan import base_framing
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import base_framing, Framing
 from rasm.render_jobs.outputs import Output
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -59,7 +59,7 @@ class ResultRead(msgspec.Struct, frozen=True, kw_only=True):
     `queued` also hands over what a queue worker renders, before the frame is reported finished.
     """
 
-    capture: Callable[[bpy.types.Scene, PyOpenColorIO.Config], Outcome[Consume]]
+    capture: Callable[[bpy.types.Scene, PyOpenColorIO.Config], Outcome[Callable[[CompletedRender], Outcome[None]]]]
     codes: bool = False
     queued: Queued = Queued.NONE
 
@@ -69,12 +69,15 @@ class ResultRead(msgspec.Struct, frozen=True, kw_only=True):
         return (RENDERS,)
 
     def declarations(self, addon: Addon) -> AbstractContextManager[Declarations]:
-        """Subscribes the consumer for the lifetime of its registration."""
+        """Hands it the renders for as long as it is registered."""
         return _registered(RENDERS[addon].readers, self)
 
 
 class Finish(msgspec.Struct, frozen=True, kw_only=True):
-    """Finishing operation and written storage classes it consumes."""
+    """Change to each file a render wrote, of the kinds, depths and formats it takes, before anyone reads it.
+
+    A file goes through the finishes in the order they registered, `file.display` naming the window of the camera without overscan.
+    """
 
     run: Callable[[bpy.types.Scene, Written, Addon], Outcome[None]]
     outputs: frozenset[Output] = frozenset(Output)
@@ -82,26 +85,8 @@ class Finish(msgspec.Struct, frozen=True, kw_only=True):
     depths: frozenset[Depth] = frozenset(Depth)
 
     def accepts(self, file: Written) -> bool:
-        """Matches the file's output kind, channel depth, and optional format restriction."""
+        """Whether the file is of a kind, depth and format it takes."""
         return file.output in self.outputs and file.depth in self.depths and (self.formats is None or file.format.file_format in self.formats)
-
-
-class Finishing(msgspec.Struct, frozen=True, kw_only=True):
-    """Finishes scene output files and labeled compositor files in declaration order."""
-
-    rows: tuple[Finish, ...]
-
-    def windowed(self, scene: bpy.types.Scene, files: tuple[Written, ...], addon: Addon) -> Outcome[None]:
-        """Applies each matching operation in order under the original camera display window."""
-
-        def finished(base: Option[Framing]) -> Outcome[None]:
-            display = base.map(lambda held: held.bounds[1])
-            displayed = (msgspec.structs.replace(file, display=display) for file in files)
-            return accumulated(reduce(lambda done, row: done.bind(lambda _: row.run(scene, file, addon)), (row for row in self.rows if row.accepts(file)), Ok(None)) for file in displayed).map(
-                lambda _: None
-            )
-
-        return base_framing(scene, addon.manifest.id).map(option.of_optional).bind(finished) if files else Ok(None)
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
@@ -109,7 +94,7 @@ class Finishing(msgspec.Struct, frozen=True, kw_only=True):
         return (RENDERS,)
 
     def declarations(self, addon: Addon) -> AbstractContextManager[Declarations]:
-        """Attaches finishing operations for the lifetime of their registration."""
+        """Finishes the files for as long as it is registered."""
         return _registered(RENDERS[addon].finishers, self)
 
 
@@ -133,13 +118,13 @@ class Renders:
         addon: Add-on whose finishers and readers take the renders.
         defer: Runs a step once Blender is free again, in an editor or the one open then, and closes its scope after.
         readers: Readers of each picture, in the order they registered.
-        finishers: Operations on the files of each frame, in the order they registered.
+        finishers: Changes to the files of each frame, in the order they registered.
     """
 
     addon: Addon
-    defer: Callable[[Callable[[], Outcome[Option[str]]], ExitStack, CapturedContext | None], None]
+    defer: Callable[[Callable[[], Outcome[None]], ExitStack, CapturedContext | None], None]
     readers: list[ResultRead] = field(default_factory=list)
-    finishers: list[Finishing] = field(default_factory=list)
+    finishers: list[Finish] = field(default_factory=list)
     _fresh: Iterator[int] = field(default_factory=partial(count, 1), init=False)
     _started: dict[int, int] = field(default_factory=dict, init=False)
     _numbers: dict[int, int | None] = field(default_factory=dict, init=False)
@@ -149,9 +134,10 @@ class Renders:
     # --- [SLOTS]
 
     @property
-    def held(self) -> frozenset[int]:
-        """Numbers of the captured renders some slot still holds."""
-        return frozenset(number for number in self._live().values() if number is not None)
+    def held(self) -> Mapping[int, RenderOrigin]:
+        """What made each captured render some slot still holds, by its number."""
+        self._live()
+        return {number: capture.origin for number, capture in self._captures.items()}
 
     def number(self, slot: bpy.types.RenderSlot, /) -> int | None:
         """Returns the number of the captured render a slot holds, `None` for a picture nobody captured."""
@@ -180,7 +166,7 @@ class Renders:
         def saved(capture: FrameCapture, place: int, folder: Path) -> Outcome[CompletedRender]:
             def opened(scene: bpy.types.Scene) -> Outcome[Multilayer]:
                 with selected(scene, place) as shown:
-                    return shown.bind(lambda _: save_canonical(scene.render.image_settings, partial(save_render, scene), folder / "render.exr", ())).bind(Multilayer.read)
+                    return shown.bind(lambda _: save_lossless(scene, folder / "render.exr")).bind(Multilayer.read)
 
             def completed(file: Multilayer) -> Outcome[CompletedRender]:
                 return option.of_optional(self._pictures.get(number)).map(Ok).default_with(lambda: picture_hash(file, capture.finished_layer(file))).map(partial(capture.completed, file))
@@ -204,11 +190,10 @@ class Renders:
         self._pictures = {number: picture for number, picture in self._pictures.items() if number in kept}
         return self._numbers
 
-    def _identified(self, handle: IdReference[bpy.types.Scene], address: int, /) -> Outcome[Option[str]]:
-        def named(picture: ContentHash) -> Option[str]:
+    def _identified(self, handle: IdReference[bpy.types.Scene], address: int, /) -> Outcome[None]:
+        def named(picture: ContentHash) -> None:
             self._numbers[address] = max((number for number, known in self._pictures.items() if known == picture), default=None)
             AreaQuery(space=bpy.types.SpaceImageEditor).redraw()
-            return NOTHING
 
         return handle.resolve().bind(lambda scene: slot_picture(scene, address)).map(named)
 
@@ -244,13 +229,18 @@ class Renders:
         return active_slot(scene).map(lambda slot: self._observed(scene, slot.as_pointer(), effects)).default_value(Ok(None))
 
     def finishes_animation(self, scene: bpy.types.Scene, /) -> Outcome[bool]:
-        """Reports whether a file an animation writes needs a registered finisher."""
-        settings, rows = scene.render, tuple(finish for row in self.finishers for finish in row.rows)
-        native = native_files(scene, animation=True) if settings.save_output and not settings.is_movie_format else Ok(())
-        return combined(native, node_files(scene, self.addon.manifest.id, animation=True)).map(lambda own, routed: any(finish.accepts(file) for file in (*own, *routed) for finish in rows))
+        """Whether a registered finish takes a file an animation writes."""
+        return frame_files(scene, self.addon.manifest.id, animation=True).map(lambda files: any(finish.accepts(file) for file in files for finish in self.finishers))
 
     def _finished(self, scene: bpy.types.Scene, files: tuple[Written, ...], /) -> Outcome[None]:
-        return reduce(lambda done, row: done.bind(lambda _: row.windowed(scene, files, self.addon)), self.finishers, Ok(None))
+        def finished(file: Written) -> Outcome[None]:
+            return reduce(lambda done, finish: done.bind(lambda _: finish.run(scene, file, self.addon)), (finish for finish in self.finishers if finish.accepts(file)), Ok(None))
+
+        def displayed(framing: Framing | None) -> Outcome[None]:
+            display = option.of_optional(framing).map(lambda held: held.bounds[1])
+            return accumulated(finished(msgspec.structs.replace(file, display=display)) for file in files).map(lambda _: None)
+
+        return base_framing(scene, self.addon.manifest.id).bind(displayed) if files and self.finishers else Ok(None)
 
     def _delivered(self, scene: bpy.types.Scene, files: tuple[Written, ...], request: _Request, /) -> Outcome[None]:
         if scene.session_uid in private_scenes():
@@ -277,19 +267,27 @@ class Renders:
             return FrameCapture.of(scene, config, number=number, blend_file=source, version=version, effects=effects, layer=request.layer)
 
         settings = scene.render.image_settings
-        wants_codes = any(codes and consumer.is_ok() for codes, consumer in prepared) and OutputFormat.stored(settings).depth in {Depth.UINT8, Depth.UINT16}
+        wants_codes = any(codes and reader.is_ok() for codes, reader in prepared) and OutputFormat.stored(settings).depth in {Depth.UINT8, Depth.UINT16}
         preview = tuple(file for file in files if file.output is Output.PREVIEW)
 
         def saved(frame: FrameCapture, temporary: TemporaryDirectory[str]) -> Outcome[None]:
             self._captures[frame.number] = frame
             with ExitStack() as scope:
-                folder, save = Path(scope.enter_context(temporary)), partial(save_render, scene)
-                codes = finished.bind(lambda _: write_codes_file(scene, folder, save, partial(self._finished, scene), preview)) if wants_codes else Ok(None)
-                exr = save_canonical(settings, save, folder / "render.exr", preview)
-                consume = partial(consume_capture, frame, tuple(consumer for _, consumer in prepared), self._pictures.__setitem__, codes, files, exr)
+                folder = Path(scope.enter_context(temporary))
+                codes = finished.bind(lambda _: _codes_file(scene, folder, preview, partial(self._finished, scene))) if wants_codes else Ok(None)
+                exr = _lossless_file(scene, folder / "render.exr", preview)
+
+                def handed(file: Multilayer, picture: ContentHash) -> Outcome[None]:
+                    self._pictures[frame.number] = picture
+                    completed = frame.completed(file, picture, codes=codes, written=files)
+                    return accumulated(reader.bind(lambda take: take(completed)) for _, reader in prepared).map(lambda _: None)
+
+                def read() -> Outcome[None]:
+                    return exr.bind(Multilayer.read).bind(lambda file: picture_hash(file, frame.finished_layer(file)).bind(partial(handed, file)))
+
                 if request.queued is not None:
-                    return consume().map(lambda _: None)
-                self.defer(consume, scope.pop_all(), request.origin)
+                    return read()
+                self.defer(read, scope.pop_all(), request.origin)
                 return Ok(None)
 
         directory = catch(lambda: TemporaryDirectory(dir=bpy.app.tempdir), exception=OSError)
@@ -330,8 +328,8 @@ class Renders:
         return Ok(None)
 
     def _ended(self, scene: bpy.types.Scene, /) -> Outcome[None]:
-        def later(handle: IdReference[bpy.types.Scene], slot: int) -> Outcome[Option[str]]:
-            return handle.resolve().bind(lambda live: self._observed(live, slot, render_effects(live))).map(lambda _: NOTHING)
+        def later(handle: IdReference[bpy.types.Scene], slot: int) -> Outcome[None]:
+            return handle.resolve().bind(lambda live: self._observed(live, slot, render_effects(live)))
 
         match self._started.pop(scene.session_uid, None):
             case int(slot) if _steady():
@@ -365,13 +363,70 @@ def _steady() -> bool:
     return current_thread() is main_thread() or context_member(bpy.context, bpy.types.WindowManager).to_option().filter(lambda manager: manager.is_interface_locked).is_some()
 
 
+# --- [FILES]
+
+
+def _copied(file: Written, path: Path, /) -> Outcome[Path]:
+    return catch(copyfile, exception=OSError)(file.path, path).map_error(partial(Fault.of, Reason.UNREADABLE, file.path)).map(lambda _: path)
+
+
+def _codes_file(scene: bpy.types.Scene, folder: Path, files: tuple[Written, ...], finish: Callable[[tuple[Written, ...]], Outcome[None]], /) -> Outcome[Path | None]:
+    """Returns the integer file a frame was written to, or writes one in the scene's format, `None` for a movie."""
+    render = scene.render
+    match files:
+        case (file,):
+            return _copied(file, folder / f"codes{Path(file.path).suffix}")
+        case (_, _, *_):
+            return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one written file for all camera views"))
+        case _ if render.is_movie_format:
+            return Ok(None)
+        case _ if render.use_multiview and render.image_settings.views_format == "INDIVIDUAL":
+            return Error(Fault.of(Reason.UNMET, scene, member="one written file for all camera views"))
+        case _:
+            return save_render(scene, folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, NOTHING),))).map(lambda _: path))
+
+
+def _lossless_file(scene: bpy.types.Scene, path: Path, files: tuple[Written, ...], /) -> Outcome[Path]:
+    """Copies the file a frame was written to where that holds every pixel as it is, or saves the slot."""
+    match files:
+        case (file,) if (
+            file.format.layered
+            and file.depth is Depth.FLOAT
+            and file.format.values.items() >= {"exr_codec": "ZIP", "use_exr_interleave": False, "color_management": "FOLLOW_SCENE"}.items()
+            and file.view.is_none()
+            and Path(file.path).is_file()
+        ):
+            return _copied(file, path)
+        case _:
+            return save_lossless(scene, path)
+
+
+def _renamed(_scene: bpy.types.Scene, file: Written, _addon: Addon, /) -> Outcome[None]:
+    """Gives the channels of an EXR the names and precision their File Output items ask for."""
+
+    def channels(names: tuple[str, ...]) -> tuple[str, ...]:
+        layers = tuple(name.rpartition(".")[0] for name in names)
+        counts = Counter(layers)
+        return tuple(
+            file.passes
+            .try_find(layer)
+            .bind(lambda source: option.of_optional(file.channels.get(source)))
+            .filter(lambda _: counts[layer] == 1)
+            .map(lambda channel: f"{layer}.{channel}" if layer else channel)
+            .default_value(name)
+            for name, layer in zip(names, layers, strict=True)
+        )
+
+    return Multilayer.rewritten(Path(file.path), file.display.to_optional(), channels).map(lambda _: None)
+
+
 @contextmanager
 def _renders(addon: Addon) -> Generator[Renders]:
-    def run(step: Callable[[], Outcome[Option[str]]], scope: ExitStack, _origin: CapturedContext | None, /) -> Outcome[Option[str]]:
+    def run(step: Callable[[], Outcome[None]], scope: ExitStack, _origin: CapturedContext | None, /) -> Outcome[Option[str]]:
         with scope:
-            return step()
+            return step().map(lambda _: NOTHING)
 
-    def abandoned(_step: Callable[[], Outcome[Option[str]]], scope: ExitStack, _origin: CapturedContext | None, /) -> None:
+    def abandoned(_step: Callable[[], Outcome[None]], scope: ExitStack, _origin: CapturedContext | None, /) -> None:
         scope.close()
 
     with addon.scheduler.deferred(run, abandon=abandoned, captured=lambda _step, _scope, origin: origin) as defer, Renders(addon=addon, defer=defer).listening() as renders:
@@ -382,8 +437,8 @@ def _renders(addon: Addon) -> Generator[Renders]:
 
 RENDERS: Final = Resource[Renders](made=_renders, renewed=Renders.renewed)
 
-rewrite: Final = Finish(run=rewrite_exr, formats=EXR, depths=frozenset({Depth.HALF, Depth.FLOAT}))
+rewrite: Final = Finish(run=_renamed, formats=EXR, depths=frozenset({Depth.HALF, Depth.FLOAT}))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RENDERS", "Finish", "Finishing", "Queued", "ResultRead", "rewrite"]
+__all__ = ["RENDERS", "Finish", "Queued", "ResultRead", "rewrite"]

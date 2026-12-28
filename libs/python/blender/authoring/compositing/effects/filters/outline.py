@@ -144,7 +144,7 @@ class Paper(msgspec.Struct, frozen=True, kw_only=True):
     use: PanelToggle = False
     color: Annotated[Input[DisplayColor], msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
     underlay: Annotated[Input[Unit], msgspec.Meta(description="Share of the picture's softened luminance showing through")] = 0.0
-    softening: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius of that luminance over greater frame side")] = 1 / 128
+    blur: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius of that luminance over greater frame side")] = 1 / 128
 
 
 class Outline(CompositorRecord, frozen=True, kw_only=True):
@@ -170,7 +170,7 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
         surface = world_scale(nearest, orthographic, inputs.frame.scale)
         kept = ramp(self.taper.width, math("MULTIPLY", self.taper.near, nearest, clamp=True))
         tapered = Expr(kind=bpy.types.CompositorNodeSeparateColor, inputs=(("Image", kept),), members={"mode": "HSV"}, socket="Blue")
-        level = clamp(blurred(grayscale(source), frame.pixel_size(paper.softening), socket_type=bpy.types.NodeSocketFloat))
+        level = clamp(blurred(grayscale(source), frame.pixel_size(paper.blur), socket_type=bpy.types.NodeSocketFloat))
         canvas = switch(paper.use, source, mix(paper.underlay, paper.color, combine_color(level, level, level)))
 
         def reach(line: LineStyle) -> Expr:

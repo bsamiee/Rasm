@@ -215,7 +215,7 @@ public sealed class CustomObjectDefinition<T>(
                 },
                 None: () => owners)).OnMainThread;
         return new(
-            selected.Map(owners => owners.Map(row => new Target<TRow>(row.Identity, shown(row.Owner.Id, row.State))).Strict()),
+            selected.Map(owners => owners.Map(row => new Entry<TRow>(row.Identity, shown(row.Owner.Id, row.State))).Strict()),
             (DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()
                 + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal() + CopiedGroups(doc).Signal()).PerTurn().Signal().Feed,
             commit => Commits.Commit(doc, commit.Name,
@@ -487,12 +487,12 @@ public sealed class CustomObjectDefinition<T>(
             let finished = HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
                 .Choose(args => Conversions.Present(args.DocumentRuntimeSerialNumber == document, args.CommandId))
             from ended in finished.Subscribe(_ => pending.Value.Transform.Iter(transform => CopyEnded(pending, document, transform.Serial)))
-            from settled in finished.Choose(static id => Conversions.Present(Conversions.Rows(Command.GetCommandStack()).ForAll(id.Equals), unit)).Within(_ => Settled(pending, document))
+            from settled in Commits.Closing(doc).Within(_ => Settled(pending, document))
             from restored in DocumentEvents.ObjectUndeleted.In(doc).Subscribe(args =>
                 Optional(args.TheObject).Filter(member => Copied(member).IsSome).Iter(member => QueueCopy(doc, member.RuntimeSerialNumber)))
             select unit);
 
-    [Description("Groups what an edit copied and puts back parts it deleted alone. An edit that copies runs it last, inside its own undo step. Otherwise it waits for the command to end")]
+    [Description("Groups what an edit copied and puts back parts it deleted alone. In a document under Observe, the undo step of the edit does it as it closes")]
     public IO<Unit> Settled(RhinoDoc doc) => Settled(Pending(doc), doc.RuntimeSerialNumber);
 
     private Option<Copy> Copied(RhinoObject member)

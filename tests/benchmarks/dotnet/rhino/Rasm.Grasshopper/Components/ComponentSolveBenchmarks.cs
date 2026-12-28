@@ -80,12 +80,9 @@ public class ComponentSolveBenchmarks {
     }
 
     private SolveCase Configured(Document document) {
-        ImmutableArray<StructuralBay> bays = new DeterministicLcg(419u).Generate(Items, static (rng, _) => {
-            (double span, DeterministicLcg next) = rng.NextRange(3d, 12d);
-            (double depth, DeterministicLcg afterDepth) = next.NextRange(0.3d, 1.2d);
-            (double load, DeterministicLcg after) = afterDepth.NextRange(5d, 40d);
-            return (new StructuralBay(span, depth, load), after);
-        }).Items;
+        Random random = new(419);
+        ImmutableArray<StructuralBay> bays = [.. Enumerable.Range(0, Items).Select(_ => new StructuralBay(
+            double.Lerp(3d, 12d, random.NextDouble()), double.Lerp(0.3d, 1.2d, random.NextDouble()), double.Lerp(5d, 40d, random.NextDouble())))];
         ModularComponent component = Dispatch switch {
             SolveDispatch.PerItem => Hosting.Create<PerItemBay, ModularComponent>().ThrowIfFail(),
             SolveDispatch.WholeTree => Hosting.Create<WholeTreeBay, ModularComponent>().ThrowIfFail(),

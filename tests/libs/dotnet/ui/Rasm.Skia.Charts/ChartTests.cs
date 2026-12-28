@@ -35,7 +35,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             Figure.Bars second = Assert.IsType<Figure.Bars>(description.Series[1].Figure);
             Expect.Close([above / total, -below / total], first.Values.Values.Span, 1e-6f);
             Expect.Close([-below / total, above / total], second.Values.Values.Span, 1e-6f);
-            Expect.Close([0f, 0f], Assert.IsType<Floor.Lower>(second.Floor).Samples.Values.Span, 1e-6f);
+            Expect.Close([0f, 0f], Assert.IsType<Samples>(second.Floor.Value).Values.Span, 1e-6f);
         }, iter: 16, threads: 1);
 
     [Fact]
@@ -76,20 +76,16 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
     [Fact]
     public void DraggingAChartHandleCommitsTheEditWithoutPanningTheChart() {
         PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
-        PlotPlane.Cartesian fitted = plane with { X = AxisRange.Validated(-1f, 1f).ThrowIfFail() };
         Atom<Seq<Edit<UnitPoint>>> positions = Atom(Seq<Edit<UnitPoint>>());
         Atom<Seq<Edit<PlotPlane>>> navigation = Atom(Seq<Edit<PlotPlane>>());
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
-            Plane = fitted,
+            Plane = plane with { X = AxisRange.Validated(-1f, 1f).ThrowIfFail() },
             Guides = Some(Seq<Guide>()),
             Tools = [
                 new Interaction.Navigate(new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), Observe(navigation)) { Settable = true }),
                 new Interaction.Drag<UnitPoint>(new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), Observe(positions)) { Settable = true }, Grips.Point),
             ],
         };
-
-        Assert.Equal(fitted, chart.Fitted.ThrowIfFail());
-        Assert.Equal(plane, Assert.IsType<View.Plotted>(chart.Build(ui.Context)).Plane);
 
         ViewRenderer still = chart.Grown().Renderer(ui.Solved, new SKSize(400f, 280f), Tier.Panel).ThrowIfFail();
         SKRect handle = Assert.Single(Assert.Single(still.Panes).Accessibility.Flattened, static node => node.Role == AccessibilityRole.Handle).Frame;

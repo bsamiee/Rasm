@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Drafting.Sheets;
 using UnitsNet;
 
@@ -49,6 +50,13 @@ public sealed partial class LineType {
 
     public IterableNE<UnitsNet.Length> Pattern(LineWidth width, LineCap cap) => _pattern.Map(multiple => width.Width * cap.Drawn(multiple));
 
+    [Description("Factor on a dash pattern that ends a line of this many periods on a mark of this share of a period. Without a mark the line holds whole periods")]
+    public static double Fit(double periods, double mark = 0d, int minimum = 1) {
+        double shorter = double.Max(double.Floor(periods - mark), mark > 0d ? minimum : int.Max(minimum, 1)) + mark;
+        double longer = shorter + 1d;
+        return periods / (periods * periods <= shorter * longer ? shorter : longer);
+    }
+
     public UnitsNet.Length Period(LineWidth width, LineCap cap)
         => IsContinuous ? UnitsNet.Length.Zero : width.Width * _pattern.Fold(QuantityValue.Zero, (total, multiple) => total + QuantityValue.Abs(cap.Drawn(multiple)));
 }
@@ -67,16 +75,10 @@ public sealed record StrokeStyle(LineType Type, LineWidth Width, LineCap Cap) {
 
     public IterableNE<UnitsNet.Length> PatternAt(DrawingScale scale) => Pattern.Map(scale.ToModel);
 
-    public Option<QuantityValue> FitScale(UnitsNet.Length span, int minimumCycles = 1)
+    [Description("Factor on the pattern that lets a line of this span open and close on its first mark, or a closed one hold whole periods")]
+    public Option<QuantityValue> FitScale(UnitsNet.Length span, int minimumCycles = 1, bool closed = false)
         => !IsContinuous && minimumCycles >= 0 && SheetBounds.Positive(span)
-            ? Some(Period).Filter(SheetBounds.Positive).Map(period => {
-                UnitsNet.Length dash = Pattern.Head;
-                int minimum = dash > UnitsNet.Length.Zero ? minimumCycles : int.Max(minimumCycles, 1);
-                QuantityValue floor = QuantityValue.Round((span - dash) / period, MidpointRounding.ToNegativeInfinity);
-                UnitsNet.Length shorter = period * (floor > minimum ? floor : minimum) + dash;
-                UnitsNet.Length longer = shorter + period;
-                UnitsNet.Area squared = span * span;
-                return span / (squared <= shorter * longer ? shorter : longer);
-            })
+            ? Some(Period).Filter(SheetBounds.Positive).Map(period => (QuantityValue)LineType.Fit(
+                (span / period).ToDouble(), closed ? 0d : (UnitMath.Max(UnitsNet.Length.Zero, Pattern.Head) / period).ToDouble(), minimumCycles))
             : None;
 }

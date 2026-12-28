@@ -14,12 +14,33 @@ interface StopOptions<E, R> extends Pick<ChildProcess.KillOptions, 'forceKillAft
     readonly run: (argv: typeof Executable.Service, options: { readonly stdin: string }) => Effect.Effect<{ readonly exitCode: number; readonly stdout?: string; readonly stderr: string }, E, R>;
 }
 
-class DetachedProcess extends Schema.Class<DetachedProcess, { readonly brand: unique symbol }>('@rasm/process/detached/DetachedProcess')(Supervision.cases.Wait.fields.process) {
+class DetachedProcess extends Schema.Class<DetachedProcess, { readonly brand: unique symbol }>('@rasm/process/detached/DetachedProcess')(Supervision.Request.cases.Wait.fields.process) {
     static executable(argv: typeof Executable.Service) {
         return Context.make(Executable, argv);
     }
 
-    static readonly start = Effect.fn('DetachedProcess.start')(function* ({ command, args, options: { cwd, env, extendEnv, shell = false, additionalFds, stdin, stdout, stderr } }: ChildProcess.StandardCommand, folder: string) {
+    // --- [RESERVATIONS]
+
+    static reserve(folder: string) {
+        return FileSystem.FileSystem.use((fs) => fs.writeFileString(Supervision.reservation(folder), '', { flag: 'wx' }));
+    }
+
+    static pending(folder: string) {
+        return FileSystem.FileSystem.use((fs) => Effect.flatMap(fs.exists(Supervision.reservation(folder)), (reserved) => (reserved ? Effect.succeed(true) : fs.exists(folder))));
+    }
+
+    static cancel(folder: string) {
+        return FileSystem.FileSystem.use((fs) =>
+            fs.remove(Supervision.reservation(folder)).pipe(
+                Effect.as(true),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.map(fs.exists(folder), (exists) => !exists)),
+            ),
+        );
+    }
+
+    // --- [LAUNCH]
+
+    static readonly start = Effect.fn('DetachedProcess.start')(function* ({ command, args, options: { cwd, env, extendEnv, shell = false, additionalFds, stdin, stdout, stderr } }: ChildProcess.StandardCommand, folder: typeof Supervision.Request.cases.Start.Type.folder) {
         const streams = Record.filter({ stdin, stdout, stderr }, (config) => {
             const stream = Predicate.hasProperty(config, 'stream') ? config.stream : config;
             return stream !== undefined && stream !== 'pipe' && stream !== 'ignore';
@@ -28,14 +49,15 @@ class DetachedProcess extends Schema.Class<DetachedProcess, { readonly brand: un
         yield* Array.isReadonlyArrayEmpty(unsupported) ? Effect.void : PlatformError.badArgument({ module: 'DetachedProcess', method: 'start', description: `Detached processes cannot use caller-owned streams or descriptors (${unsupported.join(', ')})` });
         const operands = args.map(reveal);
         const binary = shell === true ? '/bin/sh' : shell;
-        return yield* send({
-            _tag: 'Start',
-            ...(binary === false || binary === '' ? { command, args: operands } : { command: binary, args: ['-c', command, binary, ...operands] }),
-            folder,
-            cwd,
-            env: UndefinedOr.map(env, (variables) => Record.map(variables, (word) => UndefinedOr.map(word, reveal) ?? null)),
-            extendEnv: env === undefined || extendEnv === true,
-        }).pipe(Effect.flatMap(decodeReceipt));
+        return yield* send(
+            Supervision.Request.cases.Start.make({
+                ...(binary === false || binary === '' ? { command, args: operands } : { command: binary, args: ['-c', command, binary, ...operands] }),
+                folder,
+                cwd,
+                env: UndefinedOr.map(env, (variables) => Record.map(variables, (word) => UndefinedOr.map(word, reveal) ?? null)),
+                extendEnv: env === undefined || extendEnv === true,
+            }),
+        ).pipe(Effect.flatMap(decodeReceipt));
     });
 
     static readonly read = Effect.fn('DetachedProcess.read')(function* (folder: string) {
@@ -61,32 +83,33 @@ class DetachedProcess extends Schema.Class<DetachedProcess, { readonly brand: un
     // --- [SUPERVISION]
 
     wait() {
-        return send({ _tag: 'Wait', process: this }).pipe(Effect.flatMap(decodeExit), Effect.withSpan('DetachedProcess.wait'));
+        return send(Supervision.Request.cases.Wait.make({ process: this })).pipe(Effect.flatMap(decodeExit), Effect.withSpan('DetachedProcess.wait'));
     }
 
     signal(signal: ChildProcess.Signal) {
-        return send({ _tag: 'Signal', process: this, signal }).pipe(Effect.asVoid, Effect.withSpan('DetachedProcess.signal'));
+        return send(Supervision.Request.cases.Signal.make({ process: this, signal })).pipe(Effect.asVoid, Effect.withSpan('DetachedProcess.signal'));
     }
 
     stop<E, R>(options: StopOptions<E, R>): Effect.Effect<void, ProcessError | Schema.SchemaError | E, R>;
     stop(options?: Pick<ChildProcess.KillOptions, 'forceKillAfter'>): Effect.Effect<void, ProcessError | Schema.SchemaError | PlatformError.PlatformError, ChildProcessSpawner.ChildProcessSpawner>;
     stop<E, R>({ forceKillAfter = '5 seconds', run }: Partial<StopOptions<E, R>> = {}) {
-        const grace = Math.max(0, Duration.toMillis(forceKillAfter));
-        return send({ _tag: 'Stop', process: this, ...(Number.isFinite(grace) && { grace }) }, run).pipe(Effect.asVoid, Effect.withSpan('DetachedProcess.stop'));
+        return send(Supervision.Request.cases.Stop.make({ process: this, grace: Duration.fromInputUnsafe(forceKillAfter) }), run).pipe(Effect.asVoid, Effect.withSpan('DetachedProcess.stop'));
     }
 
-    release() {
-        return send({ _tag: 'Release', process: this }).pipe(Effect.asVoid, Effect.withSpan('DetachedProcess.release'));
+    release<E, R>(options: Pick<StopOptions<E, R>, 'run'>): Effect.Effect<void, ProcessError | Schema.SchemaError | E, R>;
+    release(): Effect.Effect<void, ProcessError | Schema.SchemaError | PlatformError.PlatformError, ChildProcessSpawner.ChildProcessSpawner>;
+    release<E, R>(options?: Pick<StopOptions<E, R>, 'run'>) {
+        return send(Supervision.Request.cases.Release.make({ process: this }), options?.run).pipe(Effect.asVoid, Effect.withSpan('DetachedProcess.release'));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const reveal = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
-const encode = Schema.encodeEffect(Schema.fromJsonString(Supervision));
+const encode = Schema.encodeEffect(Schema.fromJsonString(Supervision.Request));
 const decodeReceipt = Schema.decodeEffect(Schema.fromJsonString(DetachedProcess));
-const decodeExit = Schema.decodeEffect(Schema.fromJsonString(Schema.OptionFromNullOr(Schema.Struct({ code: Schema.Int, end: Schema.DateTimeUtcFromMillis }))));
-const send = Effect.fnUntraced(function* <E = never, R = never>(request: typeof Supervision.Type, run?: StopOptions<E, R>['run']) {
+const decodeExit = Schema.decodeEffect(Schema.fromJsonString(Schema.OptionFromNullOr(Supervision.Exit)));
+const send = Effect.fnUntraced(function* <E = never, R = never>(request: typeof Supervision.Request.Type, run?: StopOptions<E, R>['run']) {
     const argv = yield* Executable;
     const stdin = yield* encode(request);
     const result = yield* run?.(argv, { stdin }) ?? runProcess(argv, { stdin: Stream.encodeText(Stream.succeed(stdin)) });

@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/materials/texel.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
@@ -19,7 +20,7 @@
     const device uint* lanes [[buffer(3)]],
     device float* values [[buffer(4)]]) {
     const uint2 position = grid_position();
-    const float4 color = reflectance.read(position);
+    const float4 color = unpremultiply(reflectance.read(position));
     const float4 shape = relief.read(position);
     const float4 mirror = specular.read(position);
     const float4 behind = transmission.read(position);

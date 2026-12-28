@@ -1,10 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using BitFaster.Caching.Lru;
 using MathNet.Numerics.RootFinding;
 using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
+using Rasm.Skia.Rendering;
 using Rasm.Typography;
 using SkiaSharp;
 using SuperLinq;
@@ -18,7 +18,7 @@ namespace Rasm.Skia.Styling;
 public sealed record SolvedTheme {
     private static readonly Seq<Cvd> s_cvds = [.. Enum.GetValues<Cvd>()];
     private static readonly ConditionalWeakTable<SolvedTheme, Lazy<Seq<Unicolour>>> s_series = [];
-    private static readonly ConditionalWeakTable<SolvedTheme, FastConcurrentLru<(Tier Tier, Option<LuminanceRange> Beneath), PaneColors>> s_panes = [];
+    private static readonly DerivedCache<SolvedTheme, (Tier Tier, Option<LuminanceRange> Beneath), PaneColors> s_panes = new(capacity: 64);
 
     public Theme Theme { get; }
     public HostAppearance Host { get; }
@@ -108,7 +108,7 @@ public sealed record SolvedTheme {
     // --- [PANES]
 
     public PaneColors Over(Tier tier, Option<LuminanceRange> beneath)
-        => s_panes.GetValue(this, static _ => new(capacity: 64)).GetOrAdd((tier, beneath), static (key, theme) => theme.Colored(key.Tier, key.Beneath), this);
+        => s_panes.GetOrAdd(this, (tier, beneath), static (key, theme) => theme.Colored(key.Tier, key.Beneath));
 
     private PaneColors Colored(Tier tier, Option<LuminanceRange> beneath) {
         TierStyle style = Tiered(tier);
@@ -140,10 +140,10 @@ public sealed record SolvedTheme {
     }
 }
 
-public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking) {
+public sealed record SolvedType(TextStyle TextStyle, float Size, Ink Ink, float Tracking) {
     internal Fin<float> Stem(FontCollection fonts)
-        => Face.Family.ToFin(Fault.Of(SkiaReason.Missing, Face)).Bind(family => {
-            using SKFont font = fonts.Font(Face with { Size = Size });
+        => TextStyle.Family.ToFin(Fault.Of(SkiaReason.Missing, TextStyle)).Bind(family => {
+            using SKFont font = fonts.Font(TextStyle with { Size = Size });
             using SKPath? outline = font.GetGlyph('l') is > 0 and var stem ? font.GetGlyphPath(stem) : null;
             return (Optional(outline).Map(static path => path.TightBounds.Width).Filter(Positive)
                     || Optional(font.Metrics.UnderlineThickness).Filter(Positive))
@@ -158,7 +158,7 @@ public sealed record PaneColors {
     private const int Iterations = 100;
     private const double FallbackChroma = 0.14d;
 
-    private static readonly ConditionalWeakTable<PaneColors, FastConcurrentLru<Unicolour, PaneColors>> s_filled = [];
+    private static readonly DerivedCache<PaneColors, Unicolour, PaneColors> s_filled = new(capacity: 16);
 
     private readonly int _hash;
 
@@ -201,7 +201,7 @@ public sealed record PaneColors {
             : tone == StyleState.Disabled ? 0d : Fills.Resting);
 
     public PaneColors On(Unicolour fill)
-        => s_filled.GetValue(this, static _ => new(capacity: 16)).GetOrAdd(fill, static (added, under) => {
+        => s_filled.GetOrAdd(this, fill, static (added, under) => {
             Unicolour pigment = added.ConvertToConfiguration(under.Gamut).MapToRgbGamut();
             return LuminanceRange.Covering(Seq(Covered(under.Grounds.Darkest), Covered(under.Grounds.Lightest)))
                 .Filter(grounds => grounds != under.Grounds).Map(Raised).IfNone(under);
@@ -216,7 +216,7 @@ public sealed record PaneColors {
 
                 Unicolour Reaching(Unicolour color, double floor) => Adjusted(color, grounds, floor, under.Gamut).Shade;
             }
-        }, this);
+        });
 
     public double Contrast(Unicolour foreground) {
         Unicolour mapped = foreground.ConvertToConfiguration(Gamut).MapToRgbGamut();

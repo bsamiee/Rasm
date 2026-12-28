@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Geometry.Curves;
 using Rasm.Traversals;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Typography;
@@ -107,7 +108,7 @@ public sealed class TextLayout {
 
     public FontCollection Fonts => Paragraph.Fonts;
     public Seq<TextRun> Runs => Paragraph.Runs;
-    public TextFace Face => Paragraph.Face;
+    public TextStyle TextStyle => Paragraph.TextStyle;
     public CultureInfo Culture => Paragraph.Culture;
     public ParagraphStyle Style => Paragraph.Style;
     public string Text => Paragraph.Text;
@@ -158,7 +159,7 @@ public sealed class TextLayout {
         => _letters.GetOrAdd(Optional(surface).Map(static held => (held.PixelGeometry, held.IsUseDeviceIndependentFonts)),
             _ => Glyphs.Choose(held => held.Run.Blob(surface).Map(blob => {
                 (Seq<SKRect> through, Seq<SKRect> under) = held.Run.Source.Match(
-                    Some: run => held.Run.Lines(Runs[run].Face.IfNone(Face), blob),
+                    Some: run => held.Run.Lines(Runs[run].TextStyle.IfNone(TextStyle), blob),
                     None: static () => (Seq<SKRect>(), Seq<SKRect>()));
                 return new Letters(held.Run.Source, blob, held.Origin, Moved(through), Moved(under));
 

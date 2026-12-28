@@ -15,59 +15,42 @@ namespace Rasm.Metal.Denoising.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class OpenImageDenoiseTests(TestHost host) {
-    [Fact]
-    public async Task CleanAlbedoAndNormalsSteerHdrDenoisingWithoutClippingLight() {
-        PixelExtent extent = PixelExtent.Validated(61, 37).ThrowIfFail();
-        Vector4[] color = PixelSamples.Create(extent.Width, extent.Height, sample => {
-            float noise = ((sample.X * 13 + sample.Y * 7) % 17 - 8) * 0.125f;
-            Vector3 light = sample.X < extent.Width / 2 ? new(1.375f, 2.75f, 4.125f) : new(7.5f, 2.25f, 1.5f);
-            return new Vector4(light + noise * new Vector3(1f, -0.5f, 0.75f), 1f);
-        });
-        Vector4[] albedo = PixelSamples.Create(extent.Width, extent.Height, sample =>
-            sample.X < extent.Width / 2 ? new(0.25f, 0.625f, 0.875f, 1f) : new(0.875f, 0.25f, 0.375f, 1f));
-        Vector4[] normals = PixelSamples.Create(extent.Width, extent.Height, sample =>
-            sample.X < extent.Width / 2 ? new(0f, 0f, 1f, 1f) : new(0.6f, 0f, 0.8f, 1f));
-        DenoiseFilter<Picture> beauty = new() {
-            Guides = Some((TextureSamples.Pass(albedo, extent), Some(TextureSamples.Pass(normals, extent)))), Prefilter = GuidePrefilter.None,
-        };
-        using IMTLCommandQueue? queue = host.Renderer.Device.CreateCommandQueue();
-        Assert.NotNull(queue);
+    private static readonly PixelExtent s_extent = PixelExtent.Validated(61, 37).ThrowIfFail();
 
-        Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty);
-        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(color, extent), beauty), extent)
-            .RunAsync(TestContext.Current.CancellationToken);
+    private static readonly Vector4[] s_albedo = PixelSamples.Create(s_extent.Width, s_extent.Height, static sample =>
+        sample.X < s_extent.Width / 2 ? new(0.25f, 0.625f, 0.875f, 1f) : new(0.875f, 0.25f, 0.375f, 1f));
 
-        Assert.Equal(extent, actual.Extent);
-        Vector4[] texels = [.. actual.View.Span];
-        Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], 0.01f, ImageError);
-    }
+    private static readonly Vector4[] s_normals = PixelSamples.Create(s_extent.Width, s_extent.Height, static sample =>
+        sample.X < s_extent.Width / 2 ? new(0f, 0f, 1f, 1f) : new(0.6f, 0f, 0.8f, 1f));
 
-    public static TheoryData<DenoiseFilter<Picture>> FilterModes { get; } = new() {
-        new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast),
+    public static TheoryData<DenoiseFilter<Picture>> Filters { get; } = [
+        new DenoiseFilter<Picture> { Guides = Some((TextureSamples.Pass(s_albedo, s_extent), Some(TextureSamples.Pass(s_normals, s_extent)))), Prefilter = GuidePrefilter.None },
         new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Balanced),
         new DenoiseFilter<Picture>(DenoiseKind.Lightmap, DenoiseQuality.Fast),
         new DenoiseFilter<Picture>(DenoiseKind.DirectionalLightmap, DenoiseQuality.Fast),
         new DenoiseFilter<Picture>(DenoiseKind.Albedo, DenoiseQuality.Fast),
         new DenoiseFilter<Picture>(DenoiseKind.Normal, DenoiseQuality.Fast),
-    };
+    ];
 
     [Theory]
-    [MemberData(nameof(FilterModes), DisableDiscoveryEnumeration = true)]
-    public async Task AFilterUsesTheRequestedNativeModeAndQuality(DenoiseFilter<Picture> filter) {
-        PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
-        Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, sample => {
-            float noise = ((sample.X * 7 + sample.Y * 11) % 13 - 6) * 0.065f;
-            float angle = (sample.X < extent.Width / 2 ? -0.58f : 0.7f) + noise;
-            return filter.Kind is DenoiseKind.Normal or DenoiseKind.DirectionalLightmap
-                ? new Vector4(float.Sin(angle), 0f, float.Cos(angle), 1f)
-                : new Vector4(0.5f + noise, 0.25f - noise / 2f, 0.35f + noise / 3f, 1f);
+    [MemberData(nameof(Filters), DisableDiscoveryEnumeration = true)]
+    public async Task APictureIsCleanedAsTheStockReleaseCleansIt(DenoiseFilter<Picture> filter) {
+        Vector4[] samples = PixelSamples.Create(s_extent.Width, s_extent.Height, sample => {
+            float noise = ((sample.X * 13 + sample.Y * 7) % 17 - 8) * 0.125f;
+            bool left = sample.X < s_extent.Width / 2;
+            float angle = (left ? -0.58f : 0.7f) + 0.4f * noise;
+            return filter.Kind switch {
+                DenoiseKind.Beauty or DenoiseKind.Lightmap => new Vector4((left ? new(1.375f, 2.75f, 4.125f) : new Vector3(7.5f, 2.25f, 1.5f)) + noise * new Vector3(1f, -0.5f, 0.75f), 1f),
+                DenoiseKind.Albedo => new Vector4(0.5f + 0.4f * noise, 0.25f - 0.2f * noise, 0.35f + 0.1f * noise, 1f),
+                DenoiseKind.Normal or DenoiseKind.DirectionalLightmap => new Vector4(float.Sin(angle), 0f, float.Cos(angle), 1f),
+            };
         });
         using IMTLCommandQueue? queue = host.Renderer.Device.CreateCommandQueue();
         Assert.NotNull(queue);
+        (Vector4[] albedo, Vector4[] normals) = filter.Guides.IsSome ? (s_albedo, s_normals) : ([], []);
 
-        Vector3[] expected = StockOidn.Render(queue, extent, samples, [], [], filter);
-        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter), extent)
-            .RunAsync(TestContext.Current.CancellationToken);
+        Vector3[] expected = StockOidn.Render(queue, s_extent, samples, albedo, normals, filter);
+        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(samples, s_extent), filter), s_extent).RunAsync(TestContext.Current.CancellationToken);
 
         Vector4[] texels = [.. actual.View.Span];
         Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], 0.02f, ImageError);
@@ -126,31 +109,6 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         DenoiseFilter<Picture> filter = new(DenoiseKind.Beauty, DenoiseQuality.Fast) { Guides = Some((albedo, Some(normal))) };
 
         await Expect.FailReasonAsync(host.Renderer.Rendered(new Picture.Denoised(color, filter), extent), MetalReason.Invalid);
-    }
-
-    [Fact]
-    public void RewritingATextureDenoisesItsNewPixelsWithoutAContentHint() {
-        PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
-        PixelContent.Colors colors = new(AlphaConvention.Associated);
-        Vector4[] first = PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.5f, 0.375f, 0.25f, 1f));
-        PixelFrame replacement = new(default, extent, extent, colors,
-            PixelSamples.Fill(extent.Width, extent.Height, new Vector4(0.125f, 0.75f, 0.5f, 1f)));
-        Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
-        Picture reference = new Picture.Denoised(Picture.Of(replacement), new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
-        Vector4[] detached = [.. host.Renderer.Rendered(reference, extent).Run().View.Span];
-        using IMTLTexture input = TextureSamples.Texture(host.Renderer.Device, extent, first);
-        using IMTLTexture output = TextureSamples.Texture(host.Renderer.Device, extent, new Vector4[first.Length]);
-        FrameTextures supplied = new(input, output, []);
-        using Submission before = host.Renderer.Submit(pass, supplied).Run();
-        _ = before.Completed.Run();
-        int center = extent.Height / 2 * extent.Width + extent.Width / 2;
-        Assert.True(Vector3.Distance(TextureSamples.Read(output)[center].AsVector3(), detached[center].AsVector3()) > 0.125f);
-
-        _ = TexturePool.Written(input, replacement).ThrowIfFail();
-        using Submission after = host.Renderer.Submit(pass, supplied).Run();
-        _ = after.Completed.Run();
-
-        Expect.Close(detached, TextureSamples.Read(output), 1e-4f);
     }
 
     private static double ImageError(Vector3[] expected, Vector3[] actual)

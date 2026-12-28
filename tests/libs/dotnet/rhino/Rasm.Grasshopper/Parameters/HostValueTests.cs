@@ -33,41 +33,35 @@ internal sealed class ReverseRotation : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+[Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
 public sealed class HostValueTests {
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task AnAsymmetricCageKeepsItsQuadraticAxisOnBothSidesOfTheComponent() {
-        Cage cage = new(2, 3, 2, [
-            [new(0, 0, 0), new(0, 0, 20)], [new(0, 0, 0), new(0, 0, 20)], [new(0, 12, 0), new(0, 12, 20)],
-            [new(8, 0, 0), new(8, 0, 20)], [new(8, 0, 0), new(8, 0, 20)], [new(8, 12, 0), new(8, 12, 20)],
-        ]);
-        await RhinoHost.RunAsync((
-            from graph in Definition.With<Sampling>(Garden.TreeFromList([cage]))
-            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+    public Task AnAsymmetricCageKeepsItsQuadraticAxisOnBothSidesOfTheComponent()
+        => RhinoHost.RunAsync((
+            from solved in DocumentSolutions.Solve<Sampling>([Garden.TreeFromList([new Cage(2, 3, 2, [
+                [new(0, 0, 0), new(0, 0, 20)], [new(0, 0, 0), new(0, 0, 20)], [new(0, 12, 0), new(0, 12, 20)],
+                [new(8, 0, 0), new(8, 0, 20)], [new(8, 0, 0), new(8, 0, 20)], [new(8, 12, 0), new(8, 12, 20)],
+            ])])])
+            from sampled in IO.lift(solved.Output<Point3d>())
+            from enlarged in IO.lift(solved.Output<Cage>(1))
             from observed in IO.lift(() => {
-                Point3d sample = Assert.Single(Definition.Output<Point3d>(graph.Component).AllItems);
-                RhinoHost.PointsClose(new Point3d(2, 3, 15), sample, ModelGrid.Model.Absolute);
-                Cage enlarged = Assert.Single(Definition.Output<Cage>(graph.Component, 1).AllItems);
-                Assert.Equal((2, 3, 2), (enlarged.UCount, enlarged.VCount, enlarged.WCount));
-                RhinoHost.PointsClose(new Point3d(12, 1.5, 20), enlarged.PointAt(0.75, 0.25, 0.5), ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new Point3d(2, 3, 15), Assert.Single(sampled.AllItems), ModelGrid.Model.Absolute);
+                Cage cage = Assert.Single(enlarged.AllItems);
+                Assert.Equal((2, 3, 2), (cage.UCount, cage.VCount, cage.WCount));
+                RhinoHost.PointsClose(new Point3d(12, 1.5, 20), cage.PointAt(0.75, 0.25, 0.5), ModelGrid.Model.Absolute);
             })
             select unit).Bracket());
-    }
 
     [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AScaleCannotMasqueradeAsARotationOrDiscardTheAdjacentQuarterTurn()
         => RhinoHost.RunAsync((
-            from graph in Definition.With<ReverseRotation>(Garden.TreeFromList([
-                Transform.Scale(Point3d.Origin, 2), Transform.Rotation(Math.PI / 2, Vector3d.ZAxis, Point3d.Origin),
-            ]))
-            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve<ReverseRotation>([Garden.TreeFromList([
+                Transform.Scale(Point3d.Origin, 2), Transform.Rotation(double.Pi / 2, Vector3d.ZAxis, Point3d.Origin),
+            ])])
+            from reversed in IO.lift(solved.Output<Transform>())
             from observed in IO.lift(() => {
-                (IDocumentObject Object, Message Message) problem = Assert.Single(solved.Messages, static row => row.Message.Level is MessageLevel.Error);
-                Assert.Same(graph.Component, problem.Object);
-                Assert.Contains(RhinoReason.Mismatched.Message, problem.Message.Text, StringComparison.Ordinal);
-                Transform reverse = Assert.Single(Definition.Output<Transform>(graph.Component).NonNullItems);
-                RhinoHost.PointsClose(new Point3d(0, -1, 0), reverse * new Point3d(1, 0, 0), ModelGrid.Model.Absolute);
+                Assert.Contains(RhinoReason.Mismatched.Message, Assert.Single(Definition.Messages(solved.Report, MessageLevel.Error)).Text, StringComparison.Ordinal);
+                RhinoHost.PointsClose(new Point3d(0, -1, 0), Assert.Single(reversed.NonNullItems) * new Point3d(1, 0, 0), ModelGrid.Model.Absolute);
             })
             select unit).Bracket());
 }

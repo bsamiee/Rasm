@@ -7,12 +7,13 @@ from typing import Annotated, Self
 import bpy
 import msgspec
 
-from rasm.compositing.operations.coordinates import FrameSpace, uv_mapped
+from rasm.compositing.operations.coordinates import FrameSpace, uv_mapped, WarpSampling
+from rasm.compositing.operations.filters import statistic
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import compare, switch
-from rasm.nodes.expressions.matrices import invert_matrix, project_point
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math, vector_rotate
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, invert_matrix, math, positive, project_point, set_alpha, vector_math, vector_rotate
+from rasm.nodes.expressions.zones import repeat_zone
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.rasters.arithmetic import Namespace
 from rasm.rasters.camera.panoramas import ImagePoint
@@ -57,6 +58,13 @@ class ProjectedPoint(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         local = to_camera_space(switch(direction, located - camera_object("Location", bpy.types.NodeSocketVector), axis))
         position = projected(local, camera_info("Projection Matrix"))
         return cls(position=position, ahead=position["Z"], depth=switch(direction, -local["Z"], camera_info("Clip End")))
+
+
+class Dispersion(msgspec.Struct, frozen=True, kw_only=True):
+    """Light summed so far over the spectrum, with its coverage."""
+
+    light: Expr
+    coverage: Expr
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -131,12 +139,39 @@ def chief_ray(image: Expr, /) -> Expr:
 
 def lens_mapped(frame: FrameSpace, transform: PointMap) -> Expr:
     """Maps displayed frame positions through a radial lens map of unit aspect, displayed offsets from the frame center entering as fractions about 0.5."""
-    held = vector_math("ADD", frame.point - frame.extent * 0.5, (0.5, 0.5, 1.0))
+    held = vector_math("ADD", frame.about(), (0.5, 0.5, 1.0))
     s, t, coverage = transform((held["X"], held["Y"], held["Z"]), array_api)
     fraction = vector_math("DIVIDE", combine_xyz(s - 0.5, t - 0.5) + frame.extent * 0.5, frame.extent)
     return combine_xyz(fraction["X"], fraction["Y"], coverage)
 
 
+def dispersed(image: Expr, seen: Callable[[Input[float]], Expr], frame: FrameSpace, sampling: WarpSampling, /) -> Expr:
+    """Sums an image over the spectrum, every color read at a place of its own.
+
+    Args:
+        image: Picture before the lens parts its colors.
+        seen: Frame fractions a color is read from, with their coverage in Z. Red is -1, green 0 and blue 1.
+        frame: Frame the picture fills.
+        sampling: What lies past its edges, and how it is read between pixels.
+
+    Returns:
+        The picture with a color for each pixel of its widest fringe, up to 64, so that a fringe is as smooth at 16K as in a preview.
+    """
+    red, blue = seen(-1.0), seen(1.0)
+    fringe = vector_math("LENGTH", (blue - red) * frame.extent) * red["Z"] * blue["Z"]
+    pairs = clamp(math("CEIL", statistic(frame.pixels(fringe), "Maximum") * 0.5), 1.0, 32.0)
+    count = pairs * 2.0
+
+    def summed(index: Expr, held: Dispersion) -> Dispersion:
+        color = (index * 2.0 + 1.0) / count - 1.0
+        weight = combine_xyz(positive(-color) * 2.0, 1.0 - abs(color), positive(color) * 2.0) / pairs
+        sample = sampling.read(image, seen(color), frame)
+        return Dispersion(light=vector_math("MULTIPLY_ADD", sample, weight, held.light), coverage=held.coverage + sample["Alpha"] / count)
+
+    spectrum = repeat_zone(count, Dispersion(light=combine_xyz(), coverage=positive(0.0)), summed, key="spectrum")
+    return set_alpha(spectrum.light, spectrum.coverage)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Iris", "ProjectedPoint", "camera_info", "camera_object", "chief_ray", "confusion", "lens_mapped", "projected", "to_camera_space", "turned_camera", "view_ray"]
+__all__ = ["Iris", "ProjectedPoint", "camera_info", "camera_object", "chief_ray", "confusion", "dispersed", "lens_mapped", "projected", "to_camera_space", "turned_camera", "view_ray"]

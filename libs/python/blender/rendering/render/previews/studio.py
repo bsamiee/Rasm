@@ -10,8 +10,7 @@ from typing import Final
 
 import bmesh
 import bpy
-from expression import Ok
-from expression.extra.result import catch
+from expression import Error, Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -22,12 +21,11 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.images import load_image
-from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
 from rasm.records.names import label
-from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -127,60 +125,44 @@ SUN_OBJECT: Final[PreviewObject[bpy.types.Light]] = PreviewObject(
 )
 
 
-class White(Case, frozen=True):
-    """Uniform white ambient light."""
-
-
-class Studio(Case, frozen=True, kw_only=True):
-    """Blender studio light environment."""
-
-    name: str = "forest.exr"
-
-
-type Ambient = White | Studio
-
-
 class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):
-    """Preview surface, ambient, its strength, and the key sun's strength and rotation."""
+    """Surface of a preview without a picture or an object of its own, and what lights it.
+
+    Attributes:
+        surface: Shape that fills the frame.
+        ambient: Name of a world studio light of Blender, a world of the file, or `None` for uniform white.
+        strength: Strength of the ambient light.
+        key: Strength of the key sun.
+        aim: Rotation of the key sun.
+    """
 
     surface: PreviewMesh = PreviewMesh.SPHERE
-    ambient: Ambient = Studio()
+    ambient: str | IdName | None = "forest.exr"
     strength: NonNegative = 1.0
     key: NonNegative = 2.0
     aim: tuple[float, float, float] = (0.9, 0.15, 0.5)
 
-    def prepared(self) -> Outcome[tuple[Graph, tuple[bpy.types.Image, ...]]]:
-        """Builds the world graph over its actual studio image or flat white backdrop."""
+    def image(self) -> Outcome[bpy.types.Image | None]:
+        """Loads the picture of the studio light, None for any other ambient light."""
 
-        def graphed(color: Input, images: tuple[bpy.types.Image, ...]) -> Outcome[tuple[Graph, tuple[bpy.types.Image, ...]]]:
+        def found(preferences: bpy.types.Preferences) -> Outcome[bpy.types.Image]:
+            lights, name = preferences.studio_lights, str(self.ambient)
+            light = next((held for held in lights if held.name == name and held.type == "WORLD"), None)
+            return Error(Fault.of(Reason.ABSENT, lights, member=name)) if light is None else load_image(light.path)
+
+        return context_member(bpy.context, bpy.types.Preferences).bind(found) if isinstance(self.ambient, str) else Ok(None)
+
+    def graph(self) -> Outcome[Graph]:
+        """Builds the world of the studio light or of uniform white."""
+
+        def lit(image: bpy.types.Image | None) -> Outcome[Graph]:
+            color = (1.0, 1.0, 1.0, 1.0) if image is None else Expr(kind=bpy.types.ShaderNodeTexEnvironment, members={"image": IdName.of(image)}, socket="Color", socket_type=bpy.types.NodeSocketColor)
             background = Expr(kind=bpy.types.ShaderNodeBackground, inputs=(("Color", color), ("Strength", self.strength)), socket="Background")
-            output = Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", background),), members={"is_active_output": True})
-            return Graph.of(bpy.types.ShaderNodeTree, output).map(lambda graph: (graph, images))
+            return Graph.of(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", background),), members={"is_active_output": True}))
 
-        match self.ambient:
-            case White():
-                return graphed((1.0, 1.0, 1.0, 1.0), ())
-            case Studio(name=name):
-                return (
-                    context_member(bpy.context, bpy.types.Preferences)
-                    .bind(
-                        lambda preferences: (
-                            catch(lambda: preferences.studio_lights[name], exception=KeyError)()
-                            .map_error(partial(Fault.of, Reason.ABSENT, preferences.studio_lights, member=name))
-                            .filter_with(lambda light: light.type == "WORLD", lambda _: Fault.of(Reason.ABSENT, preferences.studio_lights, member=name))
-                            .map(lambda light: light.path)
-                        )
-                    )
-                    .bind(load_image)
-                    .bind(lambda image: graphed(Expr(kind=bpy.types.ShaderNodeTexEnvironment, members={"image": IdName.of(image)}, socket="Color", socket_type=bpy.types.NodeSocketColor), (image,)))
-                )
-
-    @property
-    def sun(self) -> Mapping[str, Value]:
-        """Key sun at key strength and aim as light object members."""
-        return {"data.energy": self.key, "rotation_euler": self.aim}
+        return self.image().bind(lit)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Ambient", "CameraPose", "PreviewLighting", "PreviewMesh", "Studio", "White"]
+__all__ = ["CameraPose", "PreviewLighting", "PreviewMesh"]

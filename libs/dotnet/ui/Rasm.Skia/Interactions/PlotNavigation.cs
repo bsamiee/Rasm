@@ -49,7 +49,7 @@ internal sealed record PlotWindow(Interaction.Navigate Navigate, PlotPlane Plane
     internal Option<PlotPlane> Stepped(int notches) => Zoomed(Plane.Center, Math.Pow((float)Navigate.Notch, notches)).Bind(Contained);
 
     internal Option<PlotPlane> Zoomed(Vector2 about, double factor)
-        => from rooms in Movable.Traverse(Room).As()
+        => from rooms in Movable.Traverse(free => Room(free)).As()
            let range = rooms.Fold((Least: 0d, Most: double.PositiveInfinity),
                static (limits, room) => (double.Max(limits.Least, room.Least), double.Min(limits.Most, room.Most)))
            where !rooms.IsEmpty && range.Least <= range.Most && factor >= 0d

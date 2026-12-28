@@ -16,51 +16,13 @@ use typst::visualize::{ImageElem, ImageFormat, VectorFormat};
 
 use super::Diagram;
 
-// --- [IMAGE] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Svg(Arc<SvgOutput>);
 
 impl AsRef<str> for Svg {
     fn as_ref(&self) -> &str { self.0.svg() }
 }
-
-impl Diagram {
-    pub(super) fn new(svg: SvgOutput, source: &str, control: &OperationControl) -> OperationControlResult<Self> {
-        let svg = Arc::new(svg);
-        let data = Bytes::from_string(Svg(svg.clone()));
-        let image = ImageElem::new(Derived::new(DataSource::Bytes(data.clone()), Loaded::new(Spanned::new(LoadSource::Bytes, Span::detached()), data)))
-            .with_format(Smart::Custom(ImageFormat::Vector(VectorFormat::Svg)))
-            .with_alt(Some(description(svg.svg(), source, control)?));
-        Ok(Self { svg, image })
-    }
-}
-
-fn parse(svg: &str) -> Option<Document<'_>> { Document::parse(svg).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "cannot parse rendered SVG")).ok() }
-
-fn description(svg: &str, source: &str, control: &OperationControl) -> OperationControlResult<EcoString> {
-    #[derive(Deserialize)]
-    struct Metadata {
-        description: Option<String>,
-    }
-    let description = (svg.contains("<desc") || svg.contains("<title")).then(|| parse(svg)).flatten().and_then(|tree| {
-        ["desc", "title"].into_iter().find_map(|name| tree.root_element().children().find(|node| node.has_tag_name(name))?.text().filter(|text| !text.is_empty()).map(EcoString::from))
-    });
-    let text = match description {
-        None if source.trim_start().starts_with("---") => decode_frontmatter_controlled(source, control)?.and_then(|decoded| {
-            let front = decoded.result.inspect_err(|message| tracing::warn!({ EXCEPTION_MESSAGE } = message, "cannot decode Mermaid frontmatter")).ok()?;
-            serde_path_to_error::deserialize::<_, Metadata>(front.fields)
-                .inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "invalid Mermaid description"))
-                .ok()
-                .and_then(|fields| fields.description)
-                .or(front.title)
-                .map(EcoString::from)
-        }),
-        text => text,
-    };
-    Ok(text.unwrap_or_else(|| source.into()))
-}
-
-// --- [SANKEY] --------------------------------------------------------------------------
 
 pub(super) struct SankeyLabels;
 
@@ -92,3 +54,41 @@ impl SvgPostprocessor for SankeyLabels {
         Ok(amended.map_or(svg, Cow::Owned))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl Diagram {
+    pub(super) fn new(svg: SvgOutput, source: &str, control: &OperationControl) -> OperationControlResult<Self> {
+        let svg = Arc::new(svg);
+        let data = Bytes::from_string(Svg(svg.clone()));
+        let image = ImageElem::new(Derived::new(DataSource::Bytes(data.clone()), Loaded::new(Spanned::new(LoadSource::Bytes, Span::detached()), data)))
+            .with_format(Smart::Custom(ImageFormat::Vector(VectorFormat::Svg)))
+            .with_alt(Some(description(svg.svg(), source, control)?));
+        Ok(Self { svg, image })
+    }
+}
+
+fn description(svg: &str, source: &str, control: &OperationControl) -> OperationControlResult<EcoString> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        description: Option<String>,
+    }
+    let description = (svg.contains("<desc") || svg.contains("<title")).then(|| parse(svg)).flatten().and_then(|tree| {
+        ["desc", "title"].into_iter().find_map(|name| tree.root_element().children().find(|node| node.has_tag_name(name))?.text().filter(|text| !text.is_empty()).map(EcoString::from))
+    });
+    let text = match description {
+        None if source.trim_start().starts_with("---") => decode_frontmatter_controlled(source, control)?.and_then(|decoded| {
+            let front = decoded.result.inspect_err(|message| tracing::warn!({ EXCEPTION_MESSAGE } = message, "cannot decode Mermaid frontmatter")).ok()?;
+            serde_path_to_error::deserialize::<_, Metadata>(front.fields)
+                .inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "invalid Mermaid description"))
+                .ok()
+                .and_then(|fields| fields.description)
+                .or(front.title)
+                .map(EcoString::from)
+        }),
+        text => text,
+    };
+    Ok(text.unwrap_or_else(|| source.into()))
+}
+
+fn parse(svg: &str) -> Option<Document<'_>> { Document::parse(svg).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "cannot parse rendered SVG")).ok() }

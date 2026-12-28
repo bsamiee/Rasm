@@ -1,231 +1,200 @@
-"""Compare native shape fields and compositor pixels with geometric and array references."""
+"""Shapes, placements and filters of the compositor against geometry and plain array code."""
 
 from collections.abc import Callable
-from functools import partial
+from contextlib import ExitStack
 from math import pi
+from typing import override
 
 import bpy
-from expression import Some
+from expression import Ok, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
 
 from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.telemetry import Telemetry
+from rasm.addons.registration.declarations import Registration
+from rasm.blender_host.compositing import PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.compositing.effects.declaration import Mix
+from rasm.blender_host.plugin import Extension
+from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations import filters, shapes
 from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
-from rasm.compositing.operations.filters import bilateral, block_mean
-from rasm.compositing.operations.shapes import Join
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, vector_math
-from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.geometry.fields import named_attribute
 from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import Outcome
+from rasm.render.previews.scene import PreviewScene
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type EvaluateGraph = Callable[[Callable[[GraphInputs], Expr | Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]]
+type EvaluateGraph = Callable[[Callable[[GraphInputs], Expr], NDArray[numpy.float32]], NDArray[numpy.float32]]
+
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def eval_graph(extension: Extension, scene: bpy.types.Scene) -> EvaluateGraph:
+    """Evaluate a graph as an effect without controls that replaces the picture."""
+
+    def evaluate(graph: Callable[[GraphInputs], Expr], plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+        class GraphSample(CompositorRecord, frozen=True, kw_only=True):
+            @override
+            def graph(self, inputs: GraphInputs) -> Outcome[Expr]:
+                return Ok(graph(inputs))
+
+        preview = PreviewScene()
+        effect: CompositorEffect = CompositorEffect(GraphSample, mix=Mix.REPLACE)
+        with Registration(extension.package, (preview, effect.ownership), log=Telemetry).opened() as opened, ExitStack() as scope:
+            addon = settled(opened)
+            catalog = EffectCatalog(phases=(Phase(key="sample", members=(effect,)),))
+            settled(SceneEffects(scene, catalog, addon.manifest.id).place(Entry(GraphSample()), scope=scope))
+            return PreviewSampler(addon, scene, preview)(tuple(scene.compositor_effects), plane)
+
+    return evaluate
+
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(addon: Addon) -> None:
-    """Compare signed distances, coverage, gradients, and smooth joins with analytic values."""
-    pts = numpy.array([[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.25, 0.25, 0.0], [1.5, 0.0, 0.0], [0.4, 0.2, 0.0], [0.25, 0.7, 0.0]], dtype=numpy.float32)
-    p = named_attribute("p", bpy.types.NodeSocketVector)
-    box = shapes.box(p, combine_xyz(0.8)["X"], combine_xyz(0.4)["X"], combine_xyz(0.0)["X"])
-    ellipse = shapes.ellipse(p, combine_xyz(1.0)["X"], combine_xyz(1.0)["X"], combine_xyz(2.0)["X"])
-    heart = shapes.heart(p, combine_xyz(1.0)["X"])
-    lattice_distance, cell = shapes.lattice(p, combine_xyz(0.5)["X"], combine_xyz(0.5)["X"], combine_xyz(0.5)["X"], combine_xyz(0.1)["X"])
-    grid = shapes.grid(p, combine_xyz(0.5)["X"], combine_xyz(0.5)["X"], combine_xyz(0.1)["X"], combine_xyz(0.5)["X"])
-    joined = tuple(box.joined(ellipse, combine_xyz(0.1)["X"], join).distance for join in (Join.UNION, Join.INTERSECTION, Join.DIFFERENCE))
-    cases = (
-        ("box", box.distance, (0, 1), (-0.2, 0.1), 1e-4),
-        ("ellipse", ellipse.distance, (0, 1), (-0.5, 0.0), 1e-4),
-        ("stroke", shapes.stroke(p, combine_xyz(-0.2, 0.0), combine_xyz(0.2, 0.0), 0.1, 0.1).distance, (0, 1), (-0.1, 0.2), 1e-4),
-        ("cross", shapes.cross(p, combine_xyz(1.0)["X"], combine_xyz(0.2)["X"], combine_xyz(1.0)["X"], combine_xyz(0.0)["X"]).distance, (0, 4), (-0.1, 1.0), 1e-4),
-        ("triangle", shapes.triangle(p, combine_xyz(-0.5, -0.5), combine_xyz(0.5, -0.5), combine_xyz(0.0, 0.5), combine_xyz(0.0)["X"]).distance, (0, 4), (-0.2236068, 1.118034), 1e-4),
-        ("polygon", shapes.polygon(p, combine_xyz(0.5)["X"], 4.0, combine_xyz(0.0)["X"], combine_xyz(0.0)["X"]).distance, (0, 1, 4), (-0.3535534, 0.0, 1.0), 1e-4),
-        ("line", shapes.line(p, combine_xyz(1.0)["X"], combine_xyz(0.2)["X"], combine_xyz(0.0)["X"], combine_xyz(1.0)["X"]).distance, (0,), (-0.1,), 1e-4),
-        ("coverage", shapes.coverage(box.distance, Some(box.width), 0.0, 0.02), (0, 4, 5), (1.0, 0.0, 0.5), 1e-5),
-        ("linear", shapes.linear(p, combine_xyz(1.0)["X"], combine_xyz(0.0)["X"]), (1,), (0.5,), 1e-5),
-        ("radial", shapes.radial(p, combine_xyz(1.0)["X"], combine_xyz(1.0)["X"]), (1,), (0.5,), 1e-5),
-        ("angular", shapes.angular(p), (2,), (0.25,), 1e-5),
-        ("diamond", shapes.diamond(p, combine_xyz(1.0)["X"]), (3,), (0.5,), 1e-5),
-        ("rectangular", shapes.rectangular(p, combine_xyz(0.5)["X"], combine_xyz(0.5)["X"]), (1,), (1.0,), 1e-5),
-    )
-    *values, heart_distance, mortar, grid_distance, cells, union, intersection, difference = settled(
-        evaluate_fields(addon.manifest.id, {"p": pts}, *(expr for _, expr, _, _, _ in cases), heart.distance, lattice_distance, grid.distance, cell, *joined)
-    )
-    for (label, _, indices, expected, atol), value in zip(cases, values, strict=True):
-        numpy.testing.assert_allclose(value[list(indices)], expected, atol=atol, err_msg=label)
-
-    assert heart_distance[0] < -0.3
-    assert heart_distance[4] > 0.9
-    expected_mortar = (-0.05, -0.05, -0.05, 0.2, -0.05, 0.05, -0.05)
-    numpy.testing.assert_allclose(mortar, expected_mortar, atol=1e-5)
-    numpy.testing.assert_allclose(grid_distance, expected_mortar, atol=1e-5)
-    numpy.testing.assert_array_equal(cells, [[0, 0, 0], [1, 0, 0], [-1, 1, 0], [0, 0, 0], [3, 0, 0], [0, 0, 0], [0, 1, 0]])
-
-    delta = 0.5 - numpy.hypot(0.4, 0.2)
-    correction = (0.1 - delta) ** 2 / 0.4
-    numpy.testing.assert_allclose((union[5], intersection[5], difference[5]), (-delta - correction, correction, delta + correction), atol=1e-5)
-    numpy.testing.assert_allclose((union[4], intersection[4], difference[4]), (1.0, 1.1, 1.1), atol=1e-5)
+def test_shapes_and_gradients_measure_the_distances_geometry_gives(addon: Addon) -> None:
+    """Distances to each outline at points worked out by hand, below zero inside, and the round seam a smooth join adds."""
+    middle, right, top, inner, far, off, low, lobe = range(8)
+    points = numpy.array([[0.0, 0.0], [0.5, 0.0], [0.0, 0.5], [0.25, 0.25], [1.5, 0.0], [0.4, 0.2], [0.0, -0.5], [0.226541, 0.5]])
+    point = named_attribute("point", bpy.types.NodeSocketVector)
+    box, circle = shapes.box(point, 0.8, 0.4, 0.0), shapes.ellipse(point, 1.0, 1.0, 2.0)
+    mortar, cell = shapes.lattice(point, 0.5, 0.5, 0.5, 0.1)
+    radial = float(numpy.hypot(0.4, 0.2)) - 0.5
+    seam = (0.1 + radial) ** 2 / 0.4
+    cases: dict[str, tuple[Expr, dict[int, float]]] = {
+        "box": (box.distance, {middle: -0.2, right: 0.1}),
+        "circle": (circle.distance, {middle: -0.5, right: 0.0, far: 1.0}),
+        "stroke": (shapes.stroke(point, combine_xyz(-0.2), combine_xyz(0.2), 0.1, 0.1).distance, {middle: -0.1, right: 0.2}),
+        "cross": (shapes.cross(point, 1.0, 0.2, 1.0, 0.0).distance, {middle: -0.1, far: 1.0}),
+        "triangle": (shapes.triangle(point, combine_xyz(-0.5, -0.5), combine_xyz(0.5, -0.5), combine_xyz(0.0, 0.5), 0.0).distance, {middle: -0.2236068, far: 1.118034}),
+        "square": (shapes.polygon(point, 0.5, 4.0, 0.0, 0.0).distance, {middle: -0.3535534, right: 0.0, far: 1.0}),
+        "heart": (shapes.heart(point, 1.0).distance, {middle: -0.3535534, low: 0.0, lobe: 0.0}),
+        "coverage": (shapes.coverage(box.distance, Some(box.width), 0.0, 0.02), {middle: 1.0, far: 0.0, off: 0.5}),
+        "grid": (shapes.grid(point, 0.5, 0.5, 0.1, 0.5).distance, {middle: -0.05, inner: 0.2, off: 0.05}),
+        "bricks": (mortar, {middle: -0.05, inner: 0.2, off: 0.05}),
+        "union": (box.joined(circle, 0.1, shapes.Join.UNION).distance, {off: radial - seam, far: 1.0}),
+        "intersection": (box.joined(circle, 0.1, shapes.Join.INTERSECTION).distance, {off: seam, far: 1.1}),
+        "difference": (box.joined(circle, 0.1, shapes.Join.DIFFERENCE).distance, {off: seam - radial, far: 1.1}),
+        "linear": (shapes.linear(point, 1.0, 0.0), {right: 0.5}),
+        "radial": (shapes.radial(point, 1.0, 1.0), {right: 0.5}),
+        "angular": (shapes.angular(point), {top: 0.25}),
+        "diamond": (shapes.diamond(point, 1.0), {inner: 0.5}),
+        "rectangular": (shapes.rectangular(point, 0.5, 0.5), {right: 1.0}),
+    }
+    fields = numpy.column_stack((points, numpy.zeros(len(points))))
+    *found, cells = settled(evaluate_fields(addon.manifest.id, {"point": fields}, *(expression for expression, _ in cases.values()), cell))
+    for (name, (_, expected)), values in zip(cases.items(), found, strict=True):
+        numpy.testing.assert_allclose(values[list(expected)], list(expected.values()), atol=1e-4, err_msg=name)
+    numpy.testing.assert_array_equal(cells[[middle, right, top, far]], [[0, 0, 0], [1, 0, 0], [-1, 1, 0], [3, 0, 0]])
 
 
-@pytest.mark.parametrize(
-    "border, expected, coverage",
-    [
-        (Border.BLACK, (0.0, 0.3, 1.0, 1.0), (0.0, 1.0, 0.0, 0.0)),
-        (Border.CLAMP, (0.0, 0.3, 1.0, 1.0), (1.0, 1.0, 1.0, 1.0)),
-        (Border.PERIODIC, (0.75, 0.3, 0.25, 0.75), (1.0, 1.0, 1.0, 1.0)),
-        (Border.MIRROR, (0.25, 0.3, 0.75, 0.75), (1.0, 1.0, 1.0, 1.0)),
-    ],
-)
-def test_folded_border_coordinates(addon: Addon, border: Border, expected: tuple[float, ...], coverage: tuple[float, ...]) -> None:
-    """Check folded coordinates and coverage across four border modes."""
-    coords = numpy.array([-0.25, 0.3, 1.25, 2.75], dtype=numpy.float32)
-    folded_coord, mask = folded(border, named_attribute("u"))
-    out, visible = settled(evaluate_fields(addon.manifest.id, {"u": coords}, folded_coord, combine_xyz(mask)["X"]))
-    numpy.testing.assert_allclose(out, expected, atol=1e-5)
-    numpy.testing.assert_allclose(visible, coverage, atol=1e-5)
+def test_borders_repeat_a_picture_as_openimageio_wraps_it(addon: Addon, eval_graph: EvaluateGraph) -> None:
+    """Coordinates past an edge fold back, and a row read half a frame further on continues by black, its last pixel, itself or its mirror."""
+    borders = {
+        Border.BLACK: ((0.0, 0.3, 1.0, 1.0), (0.0, 1.0, 0.0, 0.0), (0.6, 0.8, 0.0, 0.0)),
+        Border.CLAMP: ((0.0, 0.3, 1.0, 1.0), (1.0,) * 4, (0.6, 0.8, 0.8, 0.8)),
+        Border.PERIODIC: ((0.75, 0.3, 0.25, 0.75), (1.0,) * 4, (0.6, 0.8, 0.2, 0.4)),
+        Border.MIRROR: ((0.25, 0.3, 0.75, 0.75), (1.0,) * 4, (0.6, 0.8, 0.8, 0.6)),
+    }
+    place = named_attribute("place")
+    terms = tuple(combine_xyz(*folded(border, place)) for border in borders)
+    found = settled(evaluate_fields(addon.manifest.id, {"place": numpy.array([-0.25, 0.3, 1.25, 2.75])}, *terms))
+    row = numpy.tile(numpy.asarray([(red, 0.0, 0.0, 1.0) for red in (0.2, 0.4, 0.6, 0.8)], dtype=numpy.float32), (4, 1, 1))
+
+    def shifted(border: Border, inputs: GraphInputs) -> Expr:
+        space = inputs.space
+        return extended(inputs.color, space.sampled(vector_math("ADD", space.fraction, (0.5, 0.0, 0.0))), border, clipped=False, interpolation="Nearest")
+
+    for (border, (coordinates, coverage, reds)), field in zip(borders.items(), found, strict=True):
+        numpy.testing.assert_allclose(field[:, :2], numpy.column_stack((coordinates, coverage)), atol=1e-5, err_msg=border.name)
+        picture = eval_graph(lambda inputs, border=border: shifted(border, inputs), row)
+        assert_pixels_close(picture[..., 0], numpy.tile(numpy.array(reds, dtype=numpy.float32), (4, 1)), label=border.name)
 
 
-def test_corner_pin_maps_both_directions_and_preserves_coverage(addon: Addon) -> None:
-    """Project points through a known homography in both directions."""
+def test_corner_pin_projects_both_ways(addon: Addon) -> None:
+    """Points go through a known projection and back, with their coverage."""
     matrix = numpy.array([[0.72, 0.06, 0.12], [-0.04, 0.7, 0.19], [0.24, -0.15, 1.0]])
 
-    def project(points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-        homogeneous = points @ matrix.T
-        return numpy.asarray(homogeneous[:, :2] / homogeneous[:, 2, None], dtype=numpy.float64)
+    def projected(points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+        lifted = numpy.column_stack((points, numpy.ones(len(points)))) @ matrix.T
+        return numpy.asarray(lifted[:, :2] / lifted[:, 2:], dtype=numpy.float64)
 
-    unit_corners = numpy.array([[0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
-    rows = pin_rows(settled(Homography.of(Quad.of(project(unit_corners)))))
+    rows = pin_rows(settled(Homography.of(Quad.of(projected(numpy.array([[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]))))))
     first, second, third = (combine_xyz(*msgspec.convert(rows[name], tuple[float, float, float])) for name in ("first", "second", "third"))
-    corners = (first, second, third)
-    unit = numpy.array([[0.2, 0.3, 1.0], [0.7, 0.4, 1.0], [0.5, 0.8, 1.0]])
-    coverage = numpy.array([1.0, 0.25, 0.0])
-    mapped = numpy.column_stack((project(unit), coverage))
-    unit[:, 2] = coverage
-    vector_type = bpy.types.NodeSocketVector
-
-    forward, inverse = settled(
-        evaluate_fields(
-            addon.manifest.id,
-            {"unit": unit, "warped": mapped},
-            pinned(named_attribute("unit", vector_type), corners, forward=True),
-            pinned(named_attribute("warped", vector_type), corners, forward=False),
-        )
-    )
-    numpy.testing.assert_allclose(forward, mapped, atol=1e-5)
-    numpy.testing.assert_allclose(inverse, unit, atol=1e-5)
+    places, coverage = numpy.array([[0.2, 0.3], [0.7, 0.4], [0.5, 0.8]]), numpy.array([1.0, 0.25, 0.0])
+    flat, warped = numpy.column_stack((places, coverage)), numpy.column_stack((projected(places), coverage))
+    sides = (pinned(named_attribute(name, bpy.types.NodeSocketVector), (first, second, third), forward=forward) for name, forward in (("flat", True), ("warped", False)))
+    forward, inverse = settled(evaluate_fields(addon.manifest.id, {"flat": flat, "warped": warped}, *sides))
+    numpy.testing.assert_allclose(forward, warped, atol=1e-5)
+    numpy.testing.assert_allclose(inverse, flat, atol=1e-5)
 
 
-def test_framespace_placed_svd_reflection_and_singular_transparency(eval_graph: EvaluateGraph) -> None:
-    """Compare native reflection, rotation, and singular placement with an asymmetric plate."""
-    plane = numpy.zeros((4, 4, 4), dtype=numpy.float32)
-    plane[0, 0] = (1.0, 0.2, 0.1, 1.0)
-    plane[0, 3] = (0.1, 1.0, 0.2, 1.0)
-    plane[3, 0] = (0.2, 0.1, 1.0, 1.0)
-    plane[3, 3] = (0.8, 0.8, 0.1, 1.0)
-    plane[1, 2] = (1.7, 0.15, 0.4, 0.25)
+def test_a_mirrored_or_turned_picture_keeps_its_pixels_and_a_flat_one_is_clear(eval_graph: EvaluateGraph) -> None:
+    """A size below zero mirrors, half a turn reverses both sides, and a size of zero leaves nothing."""
+    plate = numpy.random.default_rng(23).uniform(size=(4, 4, 4)).astype(numpy.float32)
+    plate[..., 3] = 1.0
+    for rotation, scale, expected in ((0.0, 0.0, numpy.zeros_like(plate)), (0.0, -1.0, plate[:, ::-1]), (pi, 1.0, plate[::-1, ::-1])):
 
-    def placed(shell: GraphInputs, rotation: float, scale: float) -> Expr:
-        space = shell.space
-        transform = space.placement((0.0, 0.0, 0.0), rotation, (scale, 1.0, 1.0), (0.0, 0.0, 0.0), (0.5, 0.5, 0.0))
-        return space.placed(shell.color, transform)
+        def placed(inputs: GraphInputs, rotation: float = rotation, scale: float = scale) -> Expr:
+            space = inputs.space
+            return space.placed(inputs.color, space.placement((0.0, 0.0, 0.0), rotation, (scale, 1.0, 1.0), (0.0, 0.0, 0.0), (0.5, 0.5, 0.0)))
 
-    cases = ((0.0, 0.0, numpy.zeros_like(plane), 1e-5, "svd-singular-transparent"), (0.0, -1.0, plane[:, ::-1, :], 2e-2, "svd-reflection-x"), (pi, 1.0, plane[::-1, ::-1, :], 2e-2, "svd-rotate-pi"))
-
-    for rotation, scale, expected, tolerance, label in cases:
-        assert_pixels_close(eval_graph(partial(placed, rotation=rotation, scale=scale), plane, Mix.REPLACE), expected, atol=tolerance, label=label)
+        assert_pixels_close(eval_graph(placed, plate), expected, atol=2e-2, label=f"turned {rotation} at {scale}")
 
 
-@pytest.mark.parametrize(
-    "border, expected_red, expected_alpha",
-    [
-        (Border.BLACK, (0.6, 0.8, 0.0, 0.0), (1.0, 1.0, 0.0, 0.0)),
-        (Border.CLAMP, (0.6, 0.8, 0.8, 0.8), (1.0,) * 4),
-        (Border.PERIODIC, (0.6, 0.8, 0.2, 0.4), (1.0,) * 4),
-        (Border.MIRROR, (0.6, 0.8, 0.8, 0.6), (1.0,) * 4),
-    ],
-)
-def test_extended_samples_the_full_shifted_row(eval_graph: EvaluateGraph, border: Border, expected_red: tuple[float, ...], expected_alpha: tuple[float, ...]) -> None:
-    """Compare shifted compositor samples across the entire data window."""
-    ramp = numpy.tile(numpy.asarray(tuple((red, 0.0, 0.0, 1.0) for red in (0.2, 0.4, 0.6, 0.8)), dtype=numpy.float32), (4, 1, 1))
-
-    def graph(shell: GraphInputs) -> Expr:
-        space = shell.space
-        uv = space.sampled(vector_math("ADD", space.fraction, (0.5, 0.0, 0.0)))
-        return extended(shell.color, uv, border, clipped=False, interpolation="Nearest")
-
-    expected = numpy.zeros_like(ramp)
-    expected[..., 0], expected[..., 3] = expected_red, expected_alpha
-    assert_pixels_close(eval_graph(graph, ramp, Mix.REPLACE), expected, atol=1e-4, label=border.name)
-
-
-@pytest.mark.parametrize("rank", [1, 3, 5])
-def test_ranked_matches_signed_order_statistics_at_each_pixel(eval_graph: EvaluateGraph, rank: int) -> None:
-    """Rank signed samples while excluding taps outside the image."""
+def test_ranked_finds_the_order_statistics_of_the_pixels_around(eval_graph: EvaluateGraph) -> None:
+    """The second and fourth largest of five signed neighbors, those outside the picture left out, and how many there were."""
     values = numpy.random.default_rng(19).uniform(-0.9, 0.9, size=(5, 7)).astype(numpy.float32)
-    plane = numpy.stack([values, values, values, numpy.ones_like(values)], axis=-1)
     offsets = ((0, 0), (-1, 0), (2, 0), (0, -1), (1, 1))
 
-    def graph(shell: GraphInputs) -> Expr:
-        value, count = filters.ranked(shell.color["Red"], offsets, rank)
-        return combine_color(value, count, 0.0, 1.0)
+    def graph(inputs: GraphInputs) -> Expr:
+        (second, count), (fourth, _) = (filters.ranked(inputs.color["Red"], offsets, rank) for rank in (2, 4))
+        return combine_color(second, fourth, count)
 
-    height, width = values.shape
-    y, x = numpy.indices(values.shape)
-    taps = numpy.stack([
-        numpy.where((x + dx >= 0) & (x + dx < width) & (y - dy >= 0) & (y - dy < height), values[numpy.clip(y - dy, 0, height - 1), numpy.clip(x + dx, 0, width - 1)], -numpy.inf) for dx, dy in offsets
-    ])
-    ordered = numpy.sort(taps, axis=0)[-rank]
-    out = eval_graph(graph, plane, Mix.REPLACE)
-    numpy.testing.assert_allclose(out[..., 0], numpy.where(numpy.isfinite(ordered), ordered, 0.0), atol=1e-4)
-    numpy.testing.assert_array_equal(out[..., 1], numpy.isfinite(taps).sum(axis=0))
+    padded = numpy.pad(values, 2, constant_values=-numpy.inf)
+    around = numpy.sort(numpy.stack([numpy.roll(padded, (dy, -dx), axis=(0, 1))[2:-2, 2:-2] for dx, dy in offsets]), axis=0)[::-1]
+    expected = numpy.stack((*(numpy.where(numpy.isfinite(around[rank - 1]), around[rank - 1], 0.0) for rank in (2, 4)), numpy.isfinite(around).sum(axis=0)), axis=-1)
+    plane = numpy.stack((values, values, values, numpy.ones_like(values)), axis=-1)
+    assert_pixels_close(eval_graph(graph, plane)[..., :3], expected)
 
 
-def test_bilateral_preserves_constants_and_edges_and_block_mean_averages_quadrants(eval_graph: EvaluateGraph) -> None:
-    """Keep guide edges sharp and average rectangular pixel blocks."""
+def test_bilateral_smooths_within_an_edge_and_never_across_it(eval_graph: EvaluateGraph) -> None:
+    """Two even areas come back as they were, and a pixel off its area moves toward it."""
 
-    def filtered(shell: GraphInputs) -> Expr:
-        value = bilateral(shell.color["Red"], shell.color["Green"], shell.color["Alpha"], shell.space, 0.0, bounds=(0.0, 1.0), pairs=2, radius=0.5)
-        return combine_color(value, value, value, 1.0)
-
-    const = numpy.full((4, 4, 4), (0.35, 0.35, 0.35, 1.0), dtype=numpy.float32)
-    assert_pixels_close(eval_graph(filtered, const, Mix.REPLACE)[..., 0], const[..., 0], atol=1e-3, label="bilateral-constant")
+    def graph(inputs: GraphInputs) -> Expr:
+        value = filters.bilateral(inputs.color["Red"], inputs.color["Green"], inputs.color["Alpha"], inputs.space, 0.0, bounds=(0.0, 1.0), pairs=2, radius=0.5)
+        return combine_color(value, value, value)
 
     step = numpy.full((8, 8, 4), (0.2, 0.2, 0.0, 1.0), dtype=numpy.float32)
     step[:, 4:, :2] = 0.8
+    assert_pixels_close(eval_graph(graph, step)[..., 0], step[..., 0], atol=1e-3)
     step[4, 2, 0] = 0.26
-    bi_edge = eval_graph(filtered, step, Mix.REPLACE)[..., 0]
-    assert float(bi_edge[4, 2]) < 0.23
-    assert float(bi_edge[4, 5] - bi_edge[4, 2]) > 0.5
+    assert float(eval_graph(graph, step)[4, 2, 0]) < 0.23
 
-    def averaged(shell: GraphInputs, length: float, scale: float = 1.0) -> Expr:
-        frame = shell.space if scale == 1.0 else FrameSpace.of(shell.color, 1.0, scale)
-        return block_mean(frame, shell.color, length)
 
-    def reference_block_mean(plane: NDArray[numpy.float32], length: float, scale: float, /) -> NDArray[numpy.float32]:
-        height, width = plane.shape[:2]
-        shape = numpy.array((height, width))
-        centers = numpy.indices((height, width), dtype=numpy.float64).reshape(2, -1).T + 0.5
-        origin = shape * (1.0 - scale) / 2.0
-        span = max(height, width) * scale * length
-        tiles = numpy.floor((centers - origin) / span)
-        _, index, counts = numpy.unique(tiles, axis=0, return_inverse=True, return_counts=True)
-        means = numpy.stack(tuple(numpy.bincount(index, weights=channel) / counts for channel in plane[::-1].reshape(-1, plane.shape[-1]).T), axis=-1)
-        return means[index].reshape(plane.shape)[::-1].astype(numpy.float32)
+def test_block_mean_averages_the_pixels_whose_centers_lie_in_each_block(eval_graph: EvaluateGraph) -> None:
+    """Blocks of a fractional side, started within a cropped frame or at the corner of a whole one, hold the mean of their pixels."""
+    generator = numpy.random.default_rng(41)
+    for shape, length, scale in (((5, 7, 4), 0.45, 0.8), ((7, 7, 4), 3.0 / 7.0, 1.0)):
+        plane = generator.uniform(0.05, 2.5, size=shape).astype(numpy.float32)
+        side, corner = max(shape[:2]) * scale * length, numpy.array(shape[:2]) * (1.0 - scale) / 2.0
+        blocks = numpy.floor((numpy.indices(shape[:2]).reshape(2, -1).T + 0.5 - corner) / side)
+        _, index, counts = numpy.unique(blocks, axis=0, return_inverse=True, return_counts=True)
+        rows = plane[::-1].reshape(-1, 4)
+        means = numpy.stack([numpy.bincount(index, weights=channel) / counts for channel in rows.T], axis=-1)
+        expected = means[index].reshape(plane.shape)[::-1].astype(numpy.float32)
 
-    rng = numpy.random.default_rng(41)
+        def graph(inputs: GraphInputs, length: float = length, scale: float = scale) -> Expr:
+            return filters.block_mean(FrameSpace.of(inputs.color, 1.0, scale), inputs.color, length)
 
-    cases = ((0.1, 2.5, (5, 7, 4), 0.45, 0.8, "block-mean-fractional-origin"), (0.05, 1.8, (7, 7, 4), 3.0 / 7.0, 1.0, "block-mean-odd-span"))
-    for low, high, shape, length, scale, label in cases:
-        plane = rng.uniform(low, high, size=shape).astype(numpy.float32)
-        out = eval_graph(partial(averaged, length=length, scale=scale), plane, Mix.REPLACE)
-        assert_pixels_close(out, reference_block_mean(plane, length, scale), atol=2e-3, label=label)
+        assert_pixels_close(eval_graph(graph, plane), expected, atol=2e-3, label=f"{shape} at {scale}")

@@ -301,10 +301,7 @@ public static unsafe class Grips {
                 DocumentNative.rhino_grips_drag(doc.RuntimeSerialNumber, motion.Viewport, motion.Pointer, motion.By, indices, (nuint)serials.Count, refused)))).Map(static _ => unit);
         })).OnMainThread;
 
-    public static IO<Unit> Move(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion)
-        => Move(doc, grips, motion, GripOrigin.Original);
-
-    public static IO<Unit> Move(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin)
+    public static IO<Unit> Move(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin = GripOrigin.Original)
         => PlanMotion(doc, grips, motion, origin).Bind(edits => IO.lift(() => ApplyMotion(doc, edits, static _ => unit))).OnMainThread;
 
     public static IO<Committed<GripPublication>> PublishMotion(

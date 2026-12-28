@@ -1,43 +1,94 @@
-"""One choice of patches carried through every property of the exemplars."""
+"""One choice of patches, read in windows of any property the exemplars hold."""
 
-from collections.abc import Callable, Generator, Mapping, Sequence
-from functools import cached_property
+from collections.abc import Generator, Mapping, Sequence
+from functools import cache
 import math
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Self
 
 from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from scipy.fft import irfft2, rfft2
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import distance_transform_edt, median
+from scipy.sparse import coo_array
+from scipy.sparse.linalg import splu, SuperLU
 
 from rasm.rasters.files.buffers import by_rows
-from rasm.records.faults import Outcome
+from rasm.records.faults import completed, Outcome
 from rasm.records.progress import portion
-from rasm.textures.materials.listing import Plane, Transform
-from rasm.textures.materials.maps import MaterialMaps
-from rasm.textures.synthesis.exemplars import Exemplar, Grid, Placement
-from rasm.textures.synthesis.seams import Seams
+from rasm.textures.materials.listing import Channel, Plane, Transform
+from rasm.textures.materials.maps import COVERAGE, Window
+from rasm.textures.materials.programs import Raster, stepped
+from rasm.textures.synthesis.exemplars import Exemplar, Patchwork, Placement, Scan, stretched
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _DARKEST: Final = 1e-3
+_FORMED: Final = 2**21
 _RELIEF: Final[Mapping[str, str]] = MappingProxyType({"slope": "height", "geometry_normal": "height", "coat_slope": "coat_height", "geometry_coat_normal": "coat_height"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Reader = Callable[[int, NDArray[numpy.intp], NDArray[numpy.intp]], tuple[Plane, NDArray[numpy.bool]]]
+
+class _Cells(msgspec.Struct, frozen=True, eq=False):
+    """The part of each patch in each cell of a grid over the target, which leveling shifts as one.
+
+    - `keys`: Cell and patch of each part as one number, in order
+    - `area`: Texels of each, and `row` and `column` one of them
+    """
+
+    extent: tuple[int, int]
+    grid: tuple[int, int]
+    keys: NDArray[numpy.int64]
+    area: NDArray[numpy.int64]
+    row: NDArray[numpy.intp]
+    column: NDArray[numpy.intp]
+
+    @classmethod
+    def of(cls, owners: NDArray[numpy.int32], extent: tuple[int, int], side: int, /) -> Self:
+        """Divides a target into cells of about `side` texels."""
+        grid = max(1, extent[0] // side), max(1, extent[1] // side)
+
+        def parted(band: "slice[int, int, None]", /) -> NDArray[numpy.int64]:
+            rows, columns = (owners[band] >= 0).nonzero()
+            rows += band.start
+            found, first, count = numpy.unique(_key(rows, columns, grid, extent, owners[rows, columns]), return_index=True, return_counts=True)
+            return numpy.stack((found, count, rows[first], columns[first]))
+
+        parts, counts, rows, columns = numpy.concatenate(by_rows(parted, owners.shape[0], owners.shape[1]), axis=1)
+        keys, first, member = numpy.unique(parts, return_index=True, return_inverse=True)
+        return cls(extent, grid, keys, numpy.bincount(member, counts), rows[first], columns[first])
+
+    def part(self, rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], patches: NDArray[numpy.int32], extent: tuple[int, int] | None = None, /) -> NDArray[numpy.intp]:
+        """Part of patches in cells by row and column, or in those under texels of an `extent`, -1 where a patch has none."""
+        keys = _key(rows, columns, self.grid, extent or self.grid, patches)
+        place = numpy.minimum(numpy.searchsorted(self.keys, keys), len(self.keys) - 1)
+        return numpy.where(self.keys[place] == keys, place, -1)
+
+    def beside(self, down: int, across: int, /) -> NDArray[numpy.intp]:
+        """Part of the same patch a few cells away from every part, -1 where it has none."""
+        row, column = numpy.divmod(self.keys >> 32, self.grid[1])
+        return self.part(row + down, column + across, (self.keys & (2**32 - 1)).astype(numpy.int32))
+
+    def around(self, patches: NDArray[numpy.int32], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> tuple[NDArray[numpy.intp], Plane]:
+        """The parts whose shifts a texel of a patch takes, `(4, texels)`, with the share of each, so shifts run smoothly over the cells the patch reaches."""
+        at = numpy.stack([(texels + 0.5) * count / size - 0.5 for texels, count, size in zip((rows, columns), self.grid, self.extent, strict=True)])
+        low = numpy.floor(at).astype(numpy.int64)
+        (below, right), corners = at - low, ((0, 0), (0, 1), (1, 0), (1, 1))
+        parts = numpy.stack([self.part(low[0] + down, low[1] + across, patches) for down, across in corners])
+        shares = (parts >= 0) * numpy.stack([(below if down else 1.0 - below) * (right if across else 1.0 - right) for down, across in corners])
+        return parts, (shares / shares.sum(axis=0)).astype(numpy.float32)
 
 
-class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Patches chosen for a target, each texel naming the one it shows.
 
+    - `placements`: Patches by number, some of them covered whole by others
     - `owners`: `(rows, columns)` index into `placements`, -1 where the target is left bare
     - `pitch`: Meters between texels
     - `period`: Meters right and down after which the patches come round again. A target that does not repeat ends before it
-    - `reach`: Meters from a seam over which a difference in tone or height between its patches fades out, 0 to leave it
+    - `reach`: Meters from a seam over which a difference in tone between its patches fades out, 0 to leave it and that in height
     - `feather`: Meters over which two patches mix across their seam
     - `held`: An earlier plan of the same extent, and the texels that show what it showed
     """
@@ -51,198 +102,270 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     feather: float = 0.0
     held: tuple["PatchPlan", NDArray[numpy.bool]] | None = None
 
-    def maps(self, exemplars: Sequence[Exemplar] = (), /) -> Generator[float, None, Outcome[MaterialMaps]]:
-        """Carries every property all exemplars hold over the target. Other exemplars of the same sizes take the places of those the plan was made from.
+    @property
+    def extent(self) -> tuple[int, int]:
+        """Rows and columns after which the patches come round again."""
+        return round(self.period[1] / self.pitch), round(self.period[0] / self.pitch)
+
+    def raster(self, exemplars: Sequence[Exemplar] = (), /) -> Raster:
+        """Returns the target as a surface to read whole, in windows or in steps, bare texels as uncovered ones.
+
+        It holds every property all exemplars hold. Other exemplars of the same sizes take the places of those the plan was made from.
+        """
+        sources, readings = tuple(exemplars) or self.exemplars, dict[tuple[str, ...], Outcome[_Reading]]()
+        listing, (rows, columns) = sources[0].maps.listing, self.owners.shape
+
+        def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+            stated = sources[0].maps.values if listing.stored.keys() <= properties.keys() else ()
+            wanted = (name for name in dict.fromkeys((*properties, *stated)) if _held(sources, name) or (name in properties and listing.channels[name].derived))
+            planes = {name: [item.maps[name] for item in sources] for name in wanted}
+            even = {name: held[0] for name, held in planes.items() if all(plane.shape[:2] == (1, 1) and numpy.array_equal(plane, held[0]) for plane in held)}
+            names, begun = tuple(name for name in planes if name not in even), 0.0
+            if names not in readings:
+                readings[names], begun = (yield from portion(_Reading.of(self, sources, names), start=0.0, share=0.3)), 0.3
+            match readings[names]:
+                case Ok(reading):
+
+                    def formed(area: Window, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+                        yield 0.0
+                        shown, laid = reading.shown(area)
+                        covered = even.get(COVERAGE, shown.get(COVERAGE, numpy.ones((1, 1, 1), numpy.float32)))
+                        held = {**{name: shown[name] for name in names}, **even, COVERAGE: covered if laid.all() else covered * laid[..., None]}
+                        return Ok({name: _reduced(plane, reduction, listing.channels[name].transform) for name, plane in held.items()})
+
+                    return (yield from portion(stepped(formed, window, reduction, rows=_FORMED // (window.width * reduction)), start=begun, share=1.0 - begun))
+                case Error(faults):
+                    return Error(faults)
+
+        return Raster(listing=listing, shape=(rows, columns), texel=self.pitch, repeats=(rows == self.extent[0], columns == self.extent[1]), read=read)
+
+
+class _Reading(msgspec.Struct, frozen=True, eq=False):
+    """A plan ready to show some properties anywhere.
+
+    - `lanes`: Place of each property among those the patchwork reads side by side
+    - `shifts`: What leveling adds to a property in every part of a patch, a height with its rise to the right and down
+    - `earlier`: The same of the plan whose texels stay, with those texels
+    """
+
+    plan: PatchPlan
+    work: Patchwork
+    lanes: Mapping[str, "slice[int, int, None]"]
+    cells: _Cells
+    shifts: Mapping[str, Plane]
+    earlier: "tuple[_Reading, NDArray[numpy.bool]] | None"
+
+    @classmethod
+    def of(cls, plan: PatchPlan, sources: tuple[Exemplar, ...], names: tuple[str, ...], /) -> Generator[float, None, Outcome[Self]]:
+        """Reads the exemplars at the pitch of the target and levels patches until they meet at one tone and one height.
+
+        Each seam takes out what its patches usually differ by there, and shifts change slowly inside a
+        patch. A tone fades back to that of the exemplar over the reach, and a height over the whole
+        target alone, as nothing says where its zero lies. Texels that stay keep the shift they had.
 
         Returns:
-            Maps of the target at its pitch.
+            The plan with what it takes to read it, or the fault of an exemplar.
 
         Yields:
-            Share done. Closing the generator stops the work.
+            Share done.
         """
-        sources = tuple(exemplars) or self.exemplars
-        listing = sources[0].maps.listing
-        shared = [name for name in sources[0].maps.values if all(item.maps.sampled(name) is not None for item in sources)]
-        earlier, begun = None, 0.0
-        if self.held is not None:
-            shown = yield from portion(self.held[0].maps(sources), start=0.0, share=0.5)
-            if isinstance(shown, Error):
-                return shown
-            earlier, begun = shown.ok, 0.5
-        made: dict[str, Plane] = {}
-        rises: dict[str, Plane] = {}
-        for index, name in enumerate(sorted(shared, key=lambda name: listing.channels[name].transform is not Transform.HEIGHT)):
-            planes = [item.maps[name] for item in sources]
-            if all(plane.shape[:2] == (1, 1) and numpy.array_equal(plane, planes[0]) for plane in planes):
-                made[name] = planes[0]
-                continue
-            share = (1.0 - begun) / len(shared)
-            plane = yield from portion(self._projected(sources, name, rises, None if earlier is None else earlier[name]), start=begun + index * share, share=share)
-            if isinstance(plane, Error):
-                return plane
-            made[name] = plane.ok
-        return Ok(MaterialMaps.of(listing, made.items(), metadata=sources[0].maps.metadata, pitch=self.pitch))
+        channels, shape = sources[0].maps.listing.channels, (plan.owners.shape[0], plan.owners.shape[1])
+        named = tuple(dict.fromkeys((*names, *(_RELIEF[name] for name in names if name in _RELIEF and _held(sources, _RELIEF[name])))))
+        scans, earlier = completed(Scan.of(item, plan.pitch, named) for item in sources), None
+        if isinstance(scans, Error):
+            return scans
+        if plan.held is not None:
+            before, mask = plan.held
+            over = before if before.owners.shape == shape else msgspec.structs.replace(before, owners=stretched(before.owners, shape), pitch=plan.pitch)
+            read = yield from portion(cls.of(over, sources, names), start=0.0, share=0.4)
+            if isinstance(read, Error):
+                return read
+            earlier = read.ok, mask
+        ends = numpy.cumsum((0, *(channels[name].lanes for name in named))).tolist()
+        cells = _Cells.of(plan.owners, plan.extent, max(1, round(plan.reach / plan.pitch / 8.0), max(plan.extent) // 256))
+        work = Patchwork(scans.ok, plan.placements, plan.pitch, plan.period)
+        reading = cls(plan, work, dict(zip(named, map(slice, ends, ends[1:]), strict=False)), cells, {}, earlier)
+        toned = [name for name in named if channels[name].transform in {Transform.HEIGHT, Transform.NONE} and name != COVERAGE and plan.reach > 0.0 and len(cells.keys)]
+        return Ok(msgspec.structs.replace(reading, shifts=(yield from portion(reading.leveled(toned), start=0.4, share=0.6)) if toned else {}))
 
-    @property
-    def periodic(self) -> tuple[bool, bool]:
-        """Whether the rows and the columns repeat."""
-        rows, columns = (round(length / self.pitch) for length in reversed(self.period))
-        return self.owners.shape[0] == rows, self.owners.shape[1] == columns
+    def leveled(self, names: list[str], /) -> Generator[float, None, dict[str, Plane]]:
+        """Finds the shift of every part of a patch in each tone and height, yielding the share done."""
+        yield 0.0
+        cells, lanes, channels, reach = self.cells, self.lanes, self.work.scans[0].channels, self.plan.reach / self.plan.pitch
+        rows, columns, patches = seams(self.plan.owners, cells.extent)
+        (one, first), (other, second) = (self.work.read(numpy.tile(side, 2), rows.ravel(), columns.ravel(), order=1) for side in patches)
+        both, count = first & second, len(cells.keys)
+        begins, ends = (cells.part(rows[side], columns[side], patches[side], cells.extent) for side in (0, 1))
+        joints, member, meetings = numpy.unique(begins * count + ends, return_inverse=True, return_counts=True)
+        within, onward, diagonal = numpy.tile(member, 2)[both], [cells.beside(1, 0), cells.beside(0, 1)], numpy.arange(count)
+        tails = numpy.concatenate((joints // count, *(numpy.flatnonzero(part >= 0) for part in onward)))
+        heads = numpy.concatenate((joints % count, *(part[part >= 0] for part in onward)))
+        weights = numpy.concatenate((meetings, numpy.ones(len(tails) - len(joints))))
+        places = numpy.concatenate((tails, heads, tails, heads, diagonal)), numpy.concatenate((heads, tails, tails, heads, diagonal))
+        stays, kept = numpy.zeros(0, numpy.intp), dict[str, Plane]()
+        if self.earlier is not None:
+            before, mask = self.earlier
+            stays = numpy.flatnonzero(stretched(mask, (self.plan.owners.shape[0], self.plan.owners.shape[1]))[cells.row, cells.column])
+            near = before.cells.around((cells.keys[stays] & (2**32 - 1)).astype(numpy.int32), cells.row[stays], cells.column[stays])
+            kept = {name: _taken(shift, *near) for name, shift in before.shifts.items()}
 
-    @cached_property
-    def _seams(self) -> Seams:
-        found = Seams.of(self.owners)
-        rows, columns, patches = found.rows, found.columns, found.patches
-        inside = (self.periodic[0] | (rows[:, 0] <= rows[:, 1])) & (self.periodic[1] | (columns[:, 0] <= columns[:, 1]))
-        return Seams(rows[inside], columns[inside], patches[inside])
+        @cache
+        def system(fading: float, /) -> SuperLU:
+            screen = cells.area / fading**2
+            screen[stays] = 1e6
+            matrix = coo_array((numpy.concatenate((-weights, -weights, weights, weights, screen)), places), shape=(count, count)).tocsc()
+            return splu(matrix, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options={"SymmetricMode": True})
 
-    @cached_property
-    def _mixture(self) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32], Plane] | None:
-        """Texels close to a seam with the patch beyond it and its share there."""
-        if self.feather <= 0.0:
-            return None
-        rows, columns, patches = self._seams.rows, self._seams.columns, self._seams.patches
-        beyond = numpy.full(self.owners.shape, -1, numpy.int32)
-        beyond[rows[:, 0], columns[:, 0]], beyond[rows[:, 1], columns[:, 1]] = patches[:, 1], patches[:, 0]
-        down, across = distance_transform_edt(beyond < 0, return_distances=False, return_indices=True)
-        distance = numpy.hypot(down - numpy.arange(len(down))[:, None], across - numpy.arange(across.shape[1]))
-        near = (distance * self.pitch < self.feather / 2.0) & (self.owners[down, across] == self.owners)
-        share = 0.5 - distance[near] * self.pitch / self.feather
-        return *near.nonzero(), beyond[down, across][near], (share * share * (3.0 - 2.0 * share)).astype(numpy.float32)
+        def shifted(name: str, /) -> Plane:
+            channel, lane = channels[name], lanes[name]
+            apart = _dense(one[both, lane], channel) - _dense(other[both, lane], channel)
+            steps = numpy.nan_to_num(numpy.stack([median(values, within, numpy.arange(len(joints))) for values in apart.T], axis=1)) * meetings[:, None]
+            aims = numpy.zeros((count, channel.lanes))
+            numpy.add.at(aims, joints % count, steps)
+            numpy.subtract.at(aims, joints // count, steps)
+            aims[stays] = 1e6 * kept[name][:, : channel.lanes] if name in kept else 0.0
+            if channel.transform is not Transform.HEIGHT:
+                return system(reach).solve(aims).astype(numpy.float32)
+            shift = system(max(cells.extent)).solve(aims)
 
-    @cached_property
-    def _surroundings(self) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp], Plane]:
-        """Nearest held texel to each texel, and how much of what holding changed there still counts."""
-        kept = numpy.zeros(self.owners.shape, numpy.bool) if self.held is None else self.held[1]
-        around = [min(size, math.ceil(self.reach / self.pitch)) * wraps for size, wraps in zip(kept.shape, self.periodic, strict=True)]
-        down, across = distance_transform_edt(~numpy.pad(kept, [(pad, pad) for pad in around], mode="wrap"), return_distances=False, return_indices=True)[
-            :, around[0] : around[0] + kept.shape[0], around[1] : around[1] + kept.shape[1]
-        ]
-        apart = numpy.hypot(down - around[0] - numpy.arange(kept.shape[0])[:, None], across - around[1] - numpy.arange(kept.shape[1])) * self.pitch
-        share = numpy.clip(1.0 - apart / max(self.reach, self.pitch), 0.0, 1.0)
-        return (down - around[0]) % kept.shape[0], (across - around[1]) % kept.shape[1], (share * share * (3.0 - 2.0 * share))[..., None].astype(numpy.float32)
+            def rise(down: int, across: int, length: float, /) -> Plane:
+                ends = [cells.beside(way * down, way * across) for way in (1, -1)]
+                ahead, behind = (numpy.where(part[:, None] >= 0, shift[part], shift) for part in ends)
+                return (ahead - behind) / (length * numpy.maximum(1, sum((part >= 0).astype(int) for part in ends)))[:, None]
 
-    def _projected(self, sources: tuple[Exemplar, ...], name: str, rises: dict[str, Plane], earlier: Plane | None, /) -> Generator[float, None, Outcome[Plane]]:
-        """One property over the target. Heights leave in `rises` what leveling added to their slope, which slopes and normals then take on."""
-        channel = sources[0].maps.listing.channels[name]
-        case = channel.transform
-        grids: list[Grid] = []
-        for item in sources:
-            sampled = item.grid(item.plane(name), self.pitch, labels=case is Transform.IDENTITY)
-            if isinstance(sampled, Error):
-                return sampled
-            grids.append(sampled.ok)
-            yield 0.4 * len(grids) / len(sources)
-        limits = [(grid.values.min(axis=(0, 1)), grid.values.max(axis=(0, 1))) for grid in grids]
-        order = 0 if case is Transform.IDENTITY else 3
+            sides = rise(0, 1, self.plan.period[0] / cells.grid[1]), rise(1, 0, self.plan.period[1] / cells.grid[0])
+            return numpy.concatenate((shift, *sides), axis=1, dtype=numpy.float32)
 
-        def read(patch: int, rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> tuple[Plane, NDArray[numpy.bool]]:
-            placement = self.placements[patch]
-            values, usable = grids[placement.source].under(placement.located(rows, columns, self.pitch, self.period), order=order)
-            return placement.carried(case, numpy.clip(values, *limits[placement.source])), usable
+        found = dict[str, Plane]()
+        for name in names:
+            yield 0.2 + 0.8 * len(found) / len(names)
+            found[name] = shifted(name)
+        return found
 
-        plane = numpy.zeros((*self.owners.shape, channel.lanes), numpy.float32)
+    def shown(self, window: Window, /) -> tuple[dict[str, Plane], NDArray[numpy.bool]]:
+        """Forms every property over a window, with the texels a patch covers. Patches mix over the feather once leveled, and labels keep a sharp seam."""
+        plan, channels, shape = self.plan, self.work.scans[0].channels, (window.height, window.width)
+        corner, margin = numpy.asarray(((window.top,), (window.left,))), math.ceil(plan.feather / 2.0 / plan.pitch) + 1 if plan.feather > 0.0 else 0
+        owners = around(plan.owners, plan.extent, *(first + numpy.arange(-margin, count + margin) for first, count in zip(corner[:, 0], shape, strict=True)))
+        inner = numpy.s_[margin : margin + window.height, margin : margin + window.width]
+        laid = owners[inner] >= 0
+        if not channels:
+            return {}, laid
 
-        def show(band: "slice[int, int, None]", /) -> None:
-            owners = self.owners[band]
-            for patch in numpy.unique(owners[owners >= 0]).tolist():
-                rows, columns = (owners == patch).nonzero()
-                plane[rows + band.start, columns] = read(patch, rows + band.start, columns)[0]
+        def leveled(patches: NDArray[numpy.int32], texels: NDArray[numpy.intp], met: NDArray[numpy.intp], /) -> tuple[Plane, NDArray[numpy.bool]]:
+            """What patches show at texels of the window, shifted as where each is met."""
+            values, usable = self.work.read(patches, *(texels + corner))
+            if self.shifts:
+                near = self.cells.around(patches, *(met + corner))
+                for name, lane in self.lanes.items():
+                    if (source := name if name in self.shifts else _RELIEF.get(name, "")) in self.shifts:
+                        values[:, lane] = _shifted(values[:, lane], channels[name], _taken(self.shifts[source], *near))
+            return values, usable
 
-        by_rows(show, len(plane), plane[0].size)
-        yield 0.6
-        if self._mixture is not None and case is not Transform.IDENTITY:
-            rows, columns, beyond, share = self._mixture
-            for patch in numpy.unique(beyond).tolist():
-                here = beyond == patch
-                values, usable = read(patch, rows[here], columns[here])
-                plane[rows[here], columns[here]] += (share[here] * usable)[:, None] * (values - plane[rows[here], columns[here]])
-            yield 0.7
-        match case:
-            case Transform.HEIGHT if self.reach > 0.0:
-                plane, rises[name] = self._leveled(plane, read)
-            case Transform.NONE if self.reach > 0.0:
-                tinted = 3 * channel.color
-                plane = _light(self._leveled(_density(plane, tinted), lambda *texels: _dense(read(*texels), tinted))[0], tinted)
-                numpy.clip(plane, channel.least, channel.most, out=plane)
-            case Transform.GRADIENT | Transform.DIRECTION_UP if (rise := rises.get(_RELIEF.get(name, ""))) is not None:
-                plane = _tilted(plane, rise, case)
-            case _:
-                pass
-        if earlier is not None and self.held is not None and self.held[1].any():
-            yield 0.9
-            if case in {Transform.HEIGHT, Transform.NONE}:
-                down, across, share = self._surroundings
-                change = (earlier - plane)[down, across] * share
-                plane += change
-                if case is Transform.HEIGHT:
-                    rises[name] = rises.get(name, 0.0) + _rise(change[..., 0], self.pitch)
-            plane = numpy.where(self.held[1][..., None], earlier, plane)
-        return Ok(plane)
-
-    def _leveled(self, plane: Plane, read: _Reader, /) -> tuple[Plane, Plane]:
-        """Shifts both sides of every seam until they meet, less with distance from it.
-
-        A step between two patches is taken out as far as it holds along their seam. What a few texels
-        alone differ by belongs to the pattern and stays.
-
-        Returns:
-            Shifted values, and what the shift adds to the rise of the first lane to the right and down.
-        """
-        rows, columns = self._seams.rows, self._seams.columns
-        crossing = numpy.zeros((len(rows), plane.shape[2]), numpy.float32)
-        for (first, second), part in self._seams.grouped():
-            turned = self._seams.patches[part, 0] != first
-            near, far = turned.astype(numpy.intp), 1 - turned
-            here, there = ((rows[part, side], columns[part, side]) for side in (near, far))
-            own, other = plane[here], plane[there]
-            (beyond, seen), (before, shown) = read(first, *there), read(second, *here)
-            total = numpy.maximum(1.0, seen.astype(numpy.float32) + shown)[:, None]
-            missing = ((beyond - own) * seen[:, None] + (other - before) * shown[:, None]) / total - (other - own)
-            middle = numpy.median(missing, axis=0)
-            spread = 2.0 * numpy.median(abs(missing - middle), axis=0)
-            crossing[part] = numpy.clip(missing, middle - spread, middle + spread) * numpy.where(turned, -1.0, 1.0)[:, None]
-        shape = plane.shape[:2]
-        size = tuple(extent if wraps else extent + math.ceil(4.0 * self.reach / self.pitch) for extent, wraps in zip(shape, self.periodic, strict=True))
-        around = 2.0 * numpy.cos(2.0 * numpy.pi * numpy.fft.fftfreq(size[0]))[:, None] + 2.0 * numpy.cos(2.0 * numpy.pi * numpy.fft.rfftfreq(size[1])) - 4.0 - (self.pitch / self.reach) ** 2
-        shift = numpy.empty_like(plane)
-        for lane in range(plane.shape[2]):
-            sources = numpy.zeros(size, numpy.float32)
-            numpy.add.at(sources, (rows[:, 0], columns[:, 0]), crossing[:, lane])
-            numpy.subtract.at(sources, (rows[:, 1], columns[:, 1]), crossing[:, lane])
-            shift[..., lane] = irfft2(rfft2(sources, workers=-1) / around.astype(numpy.float32), s=size, workers=-1)[: shape[0], : shape[1]]
-        rise = _rise(shift[..., 0], self.pitch)
-        rise[rows[:, 0], columns[:, 0], (rows[:, 0] != rows[:, 1]).astype(numpy.intp)] -= crossing[:, 0] / self.pitch
-        return plane + shift, rise
+        plane = numpy.concatenate([numpy.broadcast_to(numpy.float32(channel.unformed), (*shape, channel.lanes)) for channel in channels.values()], axis=2)
+        texels = numpy.stack(laid.nonzero())
+        plane[laid] = leveled(owners[inner][laid], texels, texels)[0]
+        if margin:
+            texels, met, beyond, share = _mixture(owners, plan.feather / plan.pitch, inner)
+            values, usable = leveled(beyond, texels, met - margin)
+            mixes = numpy.concatenate([numpy.full(channel.lanes, channel.transform is not Transform.IDENTITY) for channel in channels.values()])
+            plane[*texels] += (share * usable)[:, None] * mixes * (values - plane[*texels])
+        planes = {name: plane[..., lane] for name, lane in self.lanes.items()}
+        if self.earlier is None:
+            return planes, laid
+        before, mask = self.earlier
+        rows = numpy.s_[window.top : window.top + window.height]
+        kept = stretched(mask, (plan.owners.shape[0], plan.owners.shape[1]), rows)[:, window.left : window.left + window.width, None]
+        held = before.shown(window)[0] if kept.any() else planes
+        return {name: numpy.where(kept, held[name], own) for name, own in planes.items()}, laid
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _density(values: Plane, tinted: int, /) -> Plane:
-    """Logarithm of the first lanes, in which light that falls off across a photograph is a shift."""
-    return numpy.concatenate((numpy.log(numpy.maximum(values[..., :tinted], _DARKEST)), values[..., tinted:]), axis=-1)
+def around(owners: NDArray[numpy.int32], extent: tuple[int, int], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> NDArray[numpy.int32]:
+    """Owners at rows and columns of a target that comes round after `extent`, -1 past what it covers."""
+    down, across = rows % extent[0], columns % extent[1]
+    found = owners[numpy.ix_(numpy.minimum(down, owners.shape[0] - 1), numpy.minimum(across, owners.shape[1] - 1))]
+    return numpy.where((down < owners.shape[0])[:, None] & (across < owners.shape[1]), found, -1)
 
 
-def _dense(found: tuple[Plane, NDArray[numpy.bool]], tinted: int, /) -> tuple[Plane, NDArray[numpy.bool]]:
-    return _density(found[0], tinted), found[1]
+def seams(owners: NDArray[numpy.int32], extent: tuple[int, int], /) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32]]:
+    """Finds every meeting of two patches on a target that comes round after `extent` rows and columns.
+
+    Returns:
+        Rows, columns and patches of the texels that meet, each `(2, meetings)`, the first texel above or to the left of the second.
+    """
+
+    def met(band: "slice[int, int, None]", /) -> NDArray[numpy.intp]:
+        here = around(owners, extent, numpy.arange(band.start, band.stop + 1), numpy.arange(extent[1] + 1))
+        first, found = here[:-1, :-1], []
+        for second, down, across in ((here[1:, :-1], 1, 0), (here[:-1, 1:], 0, 1)):
+            rows, columns = ((first != second) & (first >= 0) & (second >= 0)).nonzero()
+            below, right = (rows + band.start + down) % extent[0], (columns + across) % extent[1]
+            found.append(numpy.stack((rows + band.start, below, columns, right, first[rows, columns], second[rows, columns])))
+        return numpy.concatenate(found, axis=1)
+
+    rows, columns, patches = numpy.split(numpy.concatenate(by_rows(met, owners.shape[0], extent[1]), axis=1), 3)
+    return rows, columns, patches.astype(numpy.int32)
 
 
-def _light(density: Plane, tinted: int, /) -> Plane:
-    return numpy.concatenate((numpy.exp(density[..., :tinted]), density[..., tinted:]), axis=-1)
+def _held(sources: tuple[Exemplar, ...], name: str, /) -> bool:
+    return all(item.maps.sampled(name) is not None for item in sources)
 
 
-def _rise(height: Plane, pitch: float, /) -> Plane:
-    """Meters gained for each meter right and down on a target that repeats."""
-    return numpy.stack([(numpy.roll(height, -1, axis=axis) - height) / numpy.float32(pitch) for axis in (1, 0)], axis=2)
+def _key(rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], grid: tuple[int, int], extent: tuple[int, int], patches: NDArray[numpy.int32], /) -> NDArray[numpy.int64]:
+    """Cell of a grid under places of an extent, with a patch, as one number."""
+    return ((rows % extent[0] * grid[0] // extent[0] * grid[1] + columns % extent[1] * grid[1] // extent[1]) << 32) + patches
 
 
-def _tilted(values: Plane, rise: Plane, case: Transform, /) -> Plane:
-    """Adds a rise to the right and down to a gradient, or tips a normal by it."""
-    if case is Transform.GRADIENT:
-        return values + rise
-    tipped = numpy.concatenate((values[..., :2] + values[..., 2:] * rise * (-1.0, 1.0), values[..., 2:]), axis=2, dtype=numpy.float32)
-    return tipped / numpy.maximum(numpy.linalg.norm(tipped, axis=2, keepdims=True), 1e-12)
+def _taken(shifts: Plane, parts: NDArray[numpy.intp], shares: Plane, /) -> Plane:
+    return numpy.einsum("ct,ctl->tl", shares, shifts[parts])
+
+
+def _mixture(
+    owners: NDArray[numpy.int32], feather: float, inner: "tuple[slice[int, int, None], slice[int, int, None]]", /
+) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32], Plane]:
+    """Texels of the inner part of a window close to a seam, the texel of the window at which each meets the patch beyond it, and that patch with its share."""
+    beyond = numpy.full(owners.shape, -1, numpy.int32)
+    for first, second in ((numpy.s_[:-1], numpy.s_[1:]), (numpy.s_[:, :-1], numpy.s_[:, 1:])):
+        apart = (owners[first] != owners[second]) & (owners[first] >= 0) & (owners[second] >= 0)
+        beyond[first][apart], beyond[second][apart] = owners[second][apart], owners[first][apart]
+    if not (beyond >= 0).any():
+        return numpy.zeros((2, 0), numpy.intp), numpy.zeros((2, 0), numpy.intp), numpy.zeros(0, numpy.int32), numpy.zeros(0, numpy.float32)
+    distance, nearest = distance_transform_edt(beyond < 0, return_indices=True)
+    near = ((distance < feather / 2.0) & (owners[*nearest] == owners))[inner]
+    met, share = nearest[:, *inner][:, near], 0.5 - distance[inner][near] / feather
+    return numpy.stack(near.nonzero()), met, beyond[*met], (share * share * (3.0 - 2.0 * share)).astype(numpy.float32)
+
+
+def _dense(values: Plane, channel: Channel, /) -> Plane:
+    """Logarithm of a color, in which light that falls off across a photograph is a shift."""
+    return numpy.concatenate((numpy.log(numpy.maximum(values[:, :3], _DARKEST)), values[:, 3:]), axis=1) if channel.color else values
+
+
+def _shifted(values: Plane, channel: Channel, shift: Plane, /) -> Plane:
+    """Adds what leveling found to a tone or a height, or the rise of that height to its slope or normal."""
+    match channel.transform:
+        case Transform.HEIGHT:
+            return values + shift[:, :1]
+        case Transform.GRADIENT:
+            return values + shift[:, 1:]
+        case Transform.DIRECTION_UP:
+            tipped = numpy.concatenate((values[:, :2] + values[:, 2:] * shift[:, 1:] * numpy.float32((-1.0, 1.0)), values[:, 2:]), axis=1)
+            return tipped / numpy.maximum(numpy.linalg.norm(tipped, axis=1, keepdims=True), 1e-12)
+        case _:
+            tone = numpy.concatenate((values[:, :3] * numpy.exp(shift[:, :3]), values[:, 3:] + shift[:, 3:]), axis=1) if channel.color else values + shift
+            return tone.clip(channel.least, channel.most)
+
+
+def _reduced(plane: Plane, reduction: int, transform: Transform, /) -> Plane:
+    """Mean of each square of texels, or the label in its middle."""
+    if reduction == 1 or plane.shape[:2] == (1, 1):
+        return plane
+    if transform is Transform.IDENTITY:
+        return plane[reduction // 2 :: reduction, reduction // 2 :: reduction]
+    return plane.reshape(plane.shape[0] // reduction, reduction, plane.shape[1] // reduction, reduction, plane.shape[2]).mean(axis=(1, 3))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

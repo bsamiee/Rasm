@@ -9,9 +9,9 @@ import msgspec
 from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.operations.filters import blurred, Highlights
+from rasm.compositing.operations.filters import add_light, blurred, Highlights
 from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
+from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
@@ -47,7 +47,7 @@ class Halation(CompositorRecord, frozen=True, kw_only=True):
         light = self.highlights.isolated(inputs.color)
         size = inputs.space.pixel_size(math("DIVIDE", self.radius, menu_switch(self.gauge, {gauge: gauge.value for gauge in FilmGauge})))
         halo = vector_math("MULTIPLY_ADD", blurred(light, size * 2.0), self.second_bounce, blurred(light, size))
-        return Ok(mix(1.0, inputs.color, vector_math("SCALE", vector_math("MULTIPLY", halo, self.color), self.strength), blend="ADD"))
+        return Ok(add_light(inputs.color, halo, color=self.color, strength=self.strength))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

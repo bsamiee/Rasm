@@ -10,10 +10,14 @@ use crate::{Document, PdfError};
 // --- [MODULES] -------------------------------------------------------------------------
 
 #[cfg(feature = "geospatial")]
+mod coordinates;
+#[cfg(feature = "geospatial")]
 pub mod geospatial;
 pub mod rectilinear;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PROJECTION]
 
 pub(crate) fn promote(document: &mut lopdf::Document, ids: impl RangeBounds<ObjectId>) -> Result<(), PdfError> {
     let edited = projected(document, document.objects.range(ids))?;
@@ -42,6 +46,8 @@ fn projected<'object>(source: &lopdf::Document, objects: impl Iterator<Item = (&
     };
     objects.filter_map(|(&id, value)| graph::changed(value, &mut convert).transpose().map(|result| result.map(|updated| (id, updated)))).collect()
 }
+
+// --- [VIEWPORTS]
 
 fn append_viewports(document: &Document, additions: Vec<(ObjectId, Dictionary)>, configure: impl FnOnce(&lopdf::Document) -> Result<Option<Dictionary>, PdfError>) -> Result<Document, PdfError> {
     match additions {

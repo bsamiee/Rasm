@@ -19,7 +19,7 @@ namespace MsbuildAnalyzer;
 
 internal sealed record Reference(string Root, string Declared, bool Linked, bool Copied, bool NamedOutput);
 
-internal sealed record Implicit(string Name, bool Linked, bool Copied);
+internal sealed record Implicit(string Name, string Configuration, bool Linked, bool Copied);
 
 internal sealed record Tracking(string Shipped, string Unshipped);
 
@@ -379,7 +379,7 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                     .Order(StringComparer.Ordinal)],
                 [.. instances
                     .Bind(static instance => toSeq(instance.GetItems("NxImplicitDependency")))
-                    .Map(static item => new Implicit(item.EvaluatedInclude, Kept(item, "ReferenceOutputAssembly"), Kept(item, "Private")))
+                    .Map(static item => new Implicit(item.EvaluatedInclude, item.GetMetadataValue("Configuration"), Kept(item, "ReferenceOutputAssembly"), Kept(item, "Private")))
                     .Distinct()
                     .OrderBy(static named => named.Name, StringComparer.Ordinal)],
                 Sorted(natives.Filter(asset => asset.Loaded && Under(asset.Path, root)).Map(asset => Relative(root, asset.Path))),

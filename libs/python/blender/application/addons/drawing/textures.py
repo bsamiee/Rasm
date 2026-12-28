@@ -1,15 +1,11 @@
-"""Image pixels on the GPU, uploaded, shared with Blender, or kept by key."""
+"""Image pixels on the GPU, uploaded or shared with Blender."""
 
-from collections import OrderedDict
-from collections.abc import Hashable, Mapping
 from enum import auto, Flag
 from functools import partial
-from itertools import islice
-from types import MappingProxyType
-from typing import Final, Literal
+from typing import Literal
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option
 from expression.extra.result import catch
 import gpu
 import numpy
@@ -17,10 +13,6 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.records.faults import Fault, Outcome
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_CHANNELS: Final[Mapping[str, int]] = MappingProxyType({"RGBA16F": 4, "R16F": 1})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -32,47 +24,6 @@ class TexelEncoding(Flag):
     LINEAR_REC709 = auto()
     SCENE_LINEAR = auto()
     STRAIGHT_ALPHA = auto()
-
-
-class TextureCache[M]:
-    """Half-float textures by key with a value kept beside each, dropping those shown longest ago."""
-
-    __slots__ = ("held",)
-
-    def __init__(self) -> None:
-        """Holds no texture."""
-        self.held: OrderedDict[Hashable, tuple[gpu.types.GPUTexture, M]] = OrderedDict()
-
-    @property
-    def memory(self) -> int:
-        """Bytes the held pixels take, mip levels left out."""
-        return sum(texture.width * texture.height * _CHANNELS[texture.format] for texture, _ in self.held.values()) * numpy.dtype(numpy.float16).itemsize
-
-    def shown(self, key: Hashable) -> Option[tuple[gpu.types.GPUTexture, M]]:
-        """Returns the texture of a key and marks it most recent."""
-        entry = self.held.get(key)
-        if entry is None:
-            return NOTHING
-        self.held.move_to_end(key)
-        return Some(entry)
-
-    def stored(self, key: Hashable, plane: NDArray[numpy.float32], limit: int, kept: frozenset[Hashable], *, metadata: M) -> Outcome[tuple[gpu.types.GPUTexture, M]]:
-        """Uploads rows of RGBA or of single numbers, highlights above 1 included, then drops the oldest textures past `limit` that `kept` leaves out."""
-
-        def published(texture: gpu.types.GPUTexture) -> tuple[gpu.types.GPUTexture, M]:
-            entry = self.held[key] = texture, metadata
-            self.held.move_to_end(key)
-            for victim in tuple(islice((held for held in self.held if held not in kept), max(0, len(self.held) - limit))):
-                del self.held[victim]
-            return entry
-
-        return uploaded(plane).map(published)
-
-    def cleared(self) -> int:
-        """Drops every texture and returns how many it held."""
-        count = len(self.held)
-        self.held.clear()
-        return count
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -124,4 +75,4 @@ def ensure_gpu() -> Outcome[None]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TexelEncoding", "TextureCache", "ensure_gpu", "image_texture", "uploaded"]
+__all__ = ["TexelEncoding", "ensure_gpu", "image_texture", "uploaded"]

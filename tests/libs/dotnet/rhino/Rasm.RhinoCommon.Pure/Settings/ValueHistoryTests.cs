@@ -18,16 +18,15 @@ public sealed class ValueHistoryTests {
 
     [Fact]
     public void TheUndoWindowSlidesWithTheLastEditButExcludesItsUpperEndpoint() {
-        const int Capacity = 10;
         NodaTime.Duration window = NodaTime.Duration.FromSeconds(5);
         Instant start = Instant.FromUnixTimeSeconds(0);
         Instant last = start + window - NodaTime.Duration.Epsilon;
         ValueSet zero = ValueSet.Fields("gain", 0);
         ValueSet one = ValueSet.Fields("gain", 1);
         ValueSet two = ValueSet.Fields("gain", 2);
-        ValueHistory merged = ValueHistory.Initial.Committed(zero.Diff(one), start, Capacity, window).Committed(one.Diff(two), last, Capacity, window);
-        Assert.Equal(ValueHistory.Initial, merged.Committed(two.Diff(zero), start + window, Capacity, window));
-        ValueHistory split = merged.Committed(two.Diff(zero), last + window, Capacity, window);
+        ValueHistory merged = ValueHistory.Initial.Committed(zero.Diff(one), start, capacity: 10, window).Committed(one.Diff(two), last, capacity: 10, window);
+        Assert.Equal(ValueHistory.Initial, merged.Committed(two.Diff(zero), start + window, capacity: 10, window));
+        ValueHistory split = merged.Committed(two.Diff(zero), last + window, capacity: 10, window);
         Assert.Equal(Seq((2, 0), (0, 2)), split.Done.Map(static entry => (
             entry.Diff.Before().Recalled("gain", -1).ThrowIfFail(),
             entry.Diff.After().Recalled("gain", -1).ThrowIfFail())));
@@ -47,6 +46,20 @@ public sealed class ValueHistoryTests {
 
     private HistoryBinding History(params Seq<ValueBinding> bindings)
         => new(Guid.NewGuid(), nameof(Exposure), Monoid.combine(bindings), IO.lift(_clock.GetCurrentInstant));
+
+    [Fact]
+    public async Task APartialPresetKeepsEachCamerasBiasAndUndoRestoresEachOriginalGain() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Seq<Exposure.Manual> cameras = [new(2, 3), new(7, 11), new(5, 13)];
+        Seq<StateSource<Exposure.Manual>> states = cameras.Map(static camera => StateSource.Held(camera)).Strict();
+        HistoryBinding history = History(states.Map((state, index) => ValueBinding.Of("camera", Guid.NewGuid(), cameras[index], state)).Strict());
+
+        ValueDiff changed = await history.Commit(ValueSet.Fields("camera", new { Gain = 5 }), []).RunAsync(token);
+        Assert.Equal(2, changed.Changes.Count);
+        Assert.Equal(cameras.Map(static camera => camera with { Gain = 5 }), await StateSource.Merged(states).Read.RunAsync(token));
+        await history.Undo.RunAsync(token);
+        Assert.Equal(cameras, await StateSource.Merged(states).Read.RunAsync(token));
+    }
 
     [Fact]
     public async Task RevertingOneFieldIsItselfUndoableWithoutLosingALaterChangeToItsSibling() {
@@ -103,35 +116,28 @@ public sealed class ValueHistoryTests {
     [Fact(Timeout = 30_000)]
     public async Task ConcurrentEditsUndoInReversePublicationOrder() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        const int Initial = 1;
-        const int FirstValue = 5;
-        const int SecondValue = 9;
-        Atom<int> current = Atom(Initial);
+        Atom<int> current = Atom(1);
         TaskCompletionSource published = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Preference<int> gain = Preference.Of(current.ValueIO, value => writeIO(current, value).Map(unit)
-            >> when(value == FirstValue, IO.liftAsync(async () => {
+            >> when(value is 5, IO.liftAsync(async () => {
                 published.TrySetResult();
                 await resume.Task.WaitAsync(token).ConfigureAwait(false);
                 return unit;
             })).As());
-        HistoryBinding history = History(ValueBinding.Of(nameof(gain), Guid.NewGuid(), Initial, gain.State));
-        Task<Fin<ValueDiff>> first = Expect.RunSafeAsync(history.Commit(ValueSet.Fields(nameof(gain), FirstValue), []));
-        Task<Fin<ValueDiff>> second;
-        try {
-            await published.Task.WaitAsync(token);
-            _clock.Advance(history.Window.ToTimeSpan());
-            second = Expect.RunSafeAsync(history.Commit(ValueSet.Fields(nameof(gain), SecondValue), []));
-        } finally {
-            resume.TrySetResult();
-        }
+        HistoryBinding history = History(ValueBinding.Of("gain", Guid.NewGuid(), 1, gain.State));
 
-        Fin<ValueDiff>[] edits = await Task.WhenAll(first, second).WaitAsync(token);
-        Assert.All(edits, static edit => Assert.NotEqual(ValueDiff.Unchanged, edit.ThrowIfFail()));
-        Assert.Equal(SecondValue, current.Value);
+        Task<Fin<ValueDiff>> first = Expect.RunSafeAsync(history.Commit(ValueSet.Fields("gain", 5), []));
+        await published.Task.WaitAsync(token);
+        _clock.Advance(history.Window.ToTimeSpan());
+        Task<Fin<ValueDiff>> second = Expect.RunSafeAsync(history.Commit(ValueSet.Fields("gain", 9), []));
+        resume.SetResult();
+
+        Assert.All(await Task.WhenAll(first, second).WaitAsync(token), static edit => edit.ThrowIfFail());
+        Assert.Equal(9, current.Value);
         await history.Undo.RunAsync(token);
-        Assert.Equal(FirstValue, current.Value);
+        Assert.Equal(5, current.Value);
         await history.Undo.RunAsync(token);
-        Assert.Equal(Initial, current.Value);
+        Assert.Equal(1, current.Value);
     }
 }

@@ -43,12 +43,6 @@ pub struct Project<F = Cache<Files>> {
     pub now: ZonedDateTime,
 }
 
-impl<F> fmt::Debug for Project<F> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Project").field("main", &self.main).field("now", &self.now).finish_non_exhaustive() }
-}
-
-// --- [CONSTRUCTION] --------------------------------------------------------------------
-
 impl Project {
     pub fn open(directory: impl Into<PathBuf>, main: VirtualPath, now: ZonedDateTime) -> FileResult<Self> {
         let root = Root::open(FsRoot::new(directory.into()))?;
@@ -80,14 +74,16 @@ where L: FileLoader
         Self::from_library(library, fonts::embedded(), Cache::new(files), main, now)
     }
 
-    pub fn revise_files<R>(&mut self, edit: impl FnOnce(&mut L) -> R) -> R { self.files.revise(edit) }
-
     pub fn dependencies(&mut self) -> (&L, impl Iterator<Item = FileId> + '_) { self.files.dependencies() }
+
+    pub fn revise_files<R>(&mut self, edit: impl FnOnce(&mut L) -> R) -> R { self.files.revise(edit) }
 }
 
 impl<F> Project<F> {
     #[must_use]
     pub fn from_library(library: Library, fonts: Arc<FontStore>, files: F, main: FileId, now: ZonedDateTime) -> Self { Self { library: extend(library), fonts, files, main, now } }
+
+    // --- [SCOPE]
 
     pub fn revise_scope<R>(&mut self, edit: impl FnOnce(&mut Scope) -> R) -> R {
         let library = Arc::make_mut(&mut self.library);
@@ -104,6 +100,8 @@ impl<F> Project<F> {
         });
     }
 
+    // --- [STORAGE]
+
     #[must_use]
     pub fn map_storage<G>(self, map: impl FnOnce(F) -> G) -> Project<G> { Project { files: map(self.files), ..self } }
 
@@ -115,11 +113,11 @@ impl<F> Project<F> {
     pub(crate) fn with_storage<G>(&self, files: G) -> Project<G> { Project { library: self.library.clone(), fonts: self.fonts.clone(), files, main: self.main, now: self.now.clone() } }
 }
 
-// --- [EDITING AND COMPILATION] ---------------------------------------------------------
-
 impl<F> Project<F>
 where F: Storage
 {
+    // --- [EDITING]
+
     #[must_use]
     pub fn editor(&self) -> Project<Editor<&F>> { self.borrowed().into_editor() }
 
@@ -130,6 +128,8 @@ where F: Storage
     pub fn format_utf16(&self, file: FileId, selection: Option<core::ops::Range<usize>>, style: &typstyle_core::Typstyle) -> Result<Option<Change<'static>>, TypstError> {
         crate::ide::format_utf16(&self.files, file, selection, style)
     }
+
+    // --- [COMPILATION]
 
     pub fn compile<T>(&self) -> Result<Document<T>, TypstError>
     where T: Output {
@@ -154,6 +154,8 @@ where F: Storage
         (observed.map_storage(Observations::finish), result)
     }
 
+    // --- [RECORDS]
+
     pub fn records<T, R>(&self, mut configure: impl FnMut(&mut Project<Editor<&F>>, &R) -> Result<(), TypstError>) -> impl FnMut(R) -> (R, Result<Document<T>, TypstError>)
     where T: Output {
         move |record| {
@@ -168,8 +170,6 @@ where F: Storage
         Ok(project)
     }
 }
-
-// --- [WORLD] ---------------------------------------------------------------------------
 
 impl<F> World for Project<F>
 where F: Storage
@@ -207,4 +207,8 @@ where F: Storage
             VirtualRoot::Package(spec) => format!("{spec}{}", id.vpath().get_with_slash()),
         }
     }
+}
+
+impl<F> fmt::Debug for Project<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Project").field("main", &self.main).field("now", &self.now).finish_non_exhaustive() }
 }

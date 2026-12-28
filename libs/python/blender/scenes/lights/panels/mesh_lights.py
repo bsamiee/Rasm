@@ -6,14 +6,13 @@ from typing import Annotated, ClassVar
 
 from bl_ui.space_view3d import VIEW3D_MT_light_add
 import bpy
-from expression import NOTHING, Option
+from expression import NOTHING, Ok, Option
 from mathutils import Color
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
-from rasm.addons.layout.properties import DataPath
 from rasm.addons.menus import Append
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
@@ -25,12 +24,14 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.objects.collections import active_collection
 from rasm.datablocks.objects.creation import create_object
 from rasm.datablocks.objects.state import ObjectState
 from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.lights.emitters import TEMPERATURE, tinted, write_panel
+from rasm.lights.panels.lists import active_item
 from rasm.nodes.expressions.values import Expr
 from rasm.records.faults import combined, Outcome
 from rasm.records.history import Retention
@@ -72,8 +73,13 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def panel(self) -> Panel:
-        """Settings of the active mesh light."""
-        return Panel(key="mesh_light", items=(Form(MeshLights.attachment, host=DataPath(bpy.types.LayerObjects, "active"), retention=self.retention),), default_closed=True)
+        """Settings of the active mesh light, hidden while another object is active."""
+        return Panel(
+            key="mesh_light",
+            data=lambda addon: Ok(lambda context, _data: tuple(active_item(addon, context).filter(lambda item: self.light.tag(addon.manifest.id, item).is_some()).to_list())),
+            items=(Form(MeshLights.attachment, retention=self.retention),),
+            default_closed=True,
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -121,7 +127,11 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Finished]:
             bpy_call(name, bpy.data.meshes.new, name), lambda mesh: MeshLights.light.acquire(addon.manifest.id, lambda: create_object(name, mesh, collection), fill=partial(configured, scene))
         )
 
-    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.Collection)).bind(made).map(lambda item: Finished(reports=(("INFO", f"Added {item.name}"),)))
+    return (
+        combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer).bind(active_collection))
+        .bind(made)
+        .map(lambda item: Finished(reports=(("INFO", f"Added {item.name}"),)))
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

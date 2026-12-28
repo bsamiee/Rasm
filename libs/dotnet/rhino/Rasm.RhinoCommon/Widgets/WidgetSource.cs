@@ -37,7 +37,7 @@ public closed record WidgetSource<TState> where TState : notnull {
         public bool Follows { get; init; }
         public Option<Keys> InspectionKey { get; init; }
         public Atom<Option<PanelView>> Panel { get; init; } = Atom(Option<PanelView>.None);
-        public Option<Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
+        public Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>> Drafted { get; init; } = static _ => unitIO;
 
         internal Option<Key> Held { get; init; }
         internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
@@ -81,11 +81,11 @@ public static class WidgetSource {
                     .PerTurn().Distinct(static _ => unit, _ => Current().Map(static row => (row.Owner.RuntimeSerialNumber, row.Target))).Signal().Feed,
                 commit => commit.Selection.Exists(static keys => keys.IsEmpty) ? unitIO
                     : IO.lift(() => {
-                        Option<(RhinoObject Owner, Target<TState> Target)> target = Current();
-                        return Fault.Unless(commit.Selection.ForAll(keys => keys.Count is 1 && target.Exists(row => keys.Contains(row.Target.Identity))),
+                        Option<(RhinoObject Owner, Entry<TState> Target)> target = Current();
+                        return Fault.Unless(commit.Selection.ForAll(keys => keys.Count is 1 && target.Exists(row => keys.Contains(row.Target.Key))),
                             RhinoReason.Mismatched, commit.Selection).Map(_ => target);
                     }).Bind(selected => selected.Map(held => Commits.Commit(doc, commit.Name,
-                        objects.Edit(doc, held.Owner, value => commit.Change(held.Target.Identity, value)),
+                        objects.Edit(doc, held.Owner, value => commit.Change(held.Target.Key, value)),
                         new Redraw.AllViews(Deferred: true))).IfNone(unitIO)).OnMainThread) { Atomic = true };
             return multipart ? new WidgetSource<TState>.State(source, new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) })
                 : new WidgetSource<TState>.State(source, new WidgetHost.Grips(doc, id)) {
@@ -101,12 +101,12 @@ public static class WidgetSource {
             (uint Epoch, Option<uint> Serial) Installed(uint serial)
                 => installed.SwapMaybe(held => Conversions.Present(held.Serial != Some(serial), (unchecked(held.Epoch + 1u), Some(serial))));
 
-            Option<(RhinoObject Owner, Target<TState> Target)> Current()
+            Option<(RhinoObject Owner, Entry<TState> Target)> Current()
                 => from owner in Owner()
                    from state in objects.State(owner).ToOption()
                    let serial = owner.RuntimeSerialNumber
                    let epoch = (pending.Value == Some(serial) ? Installed(serial) : installed.Value).Epoch
-                   select (Owner: owner, Target: new Target<TState>(epoch is 0u ? root : new Key.Ordinal(epoch).Under(root), state));
+                   select (Owner: owner, Target: new Entry<TState>(epoch is 0u ? root : new Key.Ordinal(epoch).Under(root), state));
         });
 
     private static bool Live(RhinoObject owner) => !owner.IsDeleted && !owner.IsInstanceDefinitionGeometry;

@@ -1,13 +1,18 @@
-"""One surface from several that share a texel, each stated in the terms of OpenPBR."""
+"""One surface from several that share a point, each stated in the terms of OpenPBR, by one set of rules over texels and shader nodes."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
+from functools import reduce
+from itertools import starmap
+from operator import add, mul
 from types import MappingProxyType
 from typing import Final
 
 import msgspec
 import numpy
+from numpy.typing import NDArray
 
-from rasm.textures.materials.listing import Plane
+from rasm.rasters import arithmetic
+from rasm.rasters.arithmetic import Elementwise, Namespace
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -59,159 +64,250 @@ a vector at twice its angle, y up. `subsurface_reach` is the free path of each b
 of the Abbe number, and `conductor_weight` the specular weight of a metal, for a surface that dims it apart.
 """
 _TINY: Final = 1e-6
+_TRACE: Final = 1e-12
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Part(msgspec.Struct, frozen=True, eq=False):
+class Part[V](msgspec.Struct, frozen=True, eq=False):
     """One of the surfaces.
 
-    - `area`: Share of each texel it covers, `(texels, 1)`, or `(1, 1)` where that is the same everywhere
-    - `terms`: Lanes of what it states, laid out the same way. One that states light alone gives it off and covers nothing
+    - `area`: Share of the point it covers
+    - `terms`: What it states. One that states light alone gives it off and covers nothing
     """
 
-    area: Plane
-    terms: Mapping[str, Plane]
+    area: V
+    terms: Mapping[str, V]
+
+
+class Mixture[V: Elementwise, B](msgspec.Struct, frozen=True):
+    """What surfaces are mixed in: lanes of texels, or a graph.
+
+    - `functions`: Elementwise functions under their Array API names
+    - `lanes`: Takes a value apart into its lanes
+    - `constant`: Puts numbers beside each other as one value that is the same everywhere
+    - `mean`: Mean of a weight over the whole surface, 1 for one nothing tells of
+    """
+
+    functions: Namespace[V, B]
+    lanes: Callable[[V], tuple[V, ...]]
+    constant: Callable[[tuple[float, ...]], V]
+    mean: Callable[[V], float]
+
+    def averaged(self, weights: tuple[V, ...], values: tuple[V, ...], usual: V, /) -> V:
+        """Mean by weight, the usual value where nothing weighs anything on the whole surface.
+
+        A point where nothing weighs takes what weighs elsewhere, so samples between two texels keep their color.
+        """
+        rows = tuple((weight, mean, value) for weight, value in zip(weights, values, strict=True) if (mean := self.mean(weight)) > 0.0)
+        if not rows or _same(tuple(value for *_, value in rows)):
+            return rows[0][2] if rows else usual
+        held = tuple(weight + (mean * _TRACE + _TRACE**2) for weight, mean, _ in rows)
+        return _sum(weight * value for weight, (*_, value) in zip(held, rows, strict=True)) / _sum(held)
+
+    def joined(self, parts: tuple[Part[V], ...], /) -> dict[str, V]:
+        """Joins what shares a point into one surface.
+
+        Parts side by side divide it by area, and what none of them covers is black. Parts laid over one
+        another add up to more than the whole, so each takes the share of it that its light needs. A metal
+        and a body keep a color each, and highlights of unlike width stay two, the wider one as the haze.
+
+        Returns:
+            Terms by name. A metal has `conductor_color` and `edge_tint` of its own, and a second highlight
+            takes `haze_share` of the light in its strongest band, `haze` of that in each. `anisotropy` holds
+            the moment of the slopes of a highlight, y up.
+        """
+        ns, usual = self.functions, {name: self.constant(lanes) for name, lanes in TERMS.items()}
+        none, one, white = self.constant((0.0,)), self.constant((1.0,)), self.constant((1.0, 1.0, 1.0))
+        bodies = tuple(part for part in parts if part.terms.keys() - LIGHT) or (Part(one, {"base_weight": none, "specular_weight": none}),)
+
+        def held(name: str, among: tuple[Part[V], ...] = bodies, /) -> tuple[V, ...]:
+            return tuple(part.terms.get(name, usual[name]) for part in among)
+
+        def divided(whole: tuple[V, ...], share: tuple[V, ...], /) -> tuple[tuple[V, ...], tuple[V, ...]]:
+            return _each(mul, whole, share), _each(lambda weight, part: weight * (1.0 - part), whole, share)
+
+        def over(weights: tuple[V, ...], *names: str) -> dict[str, V]:
+            return {name: self.averaged(weights, held(name), usual[name]) for name in names}
+
+        metal, through, below, covering = (_each(self._unit, held(name)) for name in ("base_metalness", "transmission_weight", "subsurface_weight", "geometry_opacity"))
+        shown, shine, ior = _each(mul, held("base_weight"), held("base_color")), held("specular_weight"), held("specular_ior")
+        solid, bare = divided(tuple(part.area for part in bodies), covering)
+
+        ores, clays = divided((one,) * len(bodies), metal)
+        faces = _each(lambda weight, index: self._unit(weight * _facing(index)), shine, ior)
+        mirrored = _each(add, _each(_product, ores, shown, held("conductor_weight")), _each(_product, clays, faces, held("specular_color")))
+        inner, outer = divided(clays, through)
+        fleshes, mattes = divided(outer, below)
+        returned = _each(mul, inner, held("transmission_color")), _each(mul, fleshes, held("subsurface_color")), _each(mul, mattes, shown)
+        sent = _each(lambda *lights: _sum(lights), mirrored, *returned)
+        opacity = self._unit(ns.maximum(1.0 - _sum(bare), self._most(_sum(map(mul, solid, sent)))))
+
+        whole = _each(lambda share: share / ns.maximum(opacity, _TINY), solid)
+        light = _each(lambda share, given: share * self._most(given), whole, sent)
+        total, needed = _sum(whole), _sum(light)
+        crowded = ns.logical_and(ns.greater(total, 1.0 + 1e-3), ns.greater(needed, _TINY))
+        share = _each(lambda area, given: ns.where(crowded, given / ns.maximum(needed, _TINY), area / ns.maximum(total, _TINY)), whole, light)
+        gain = _each(lambda area, part: ns.where(ns.greater(part, _TINY), area / ns.maximum(part, _TINY), 1.0), whole, share)
+
+        ore, clay = divided(share, metal)
+        clearing, opaque = divided(clay, through)
+        fleshy, matte = divided(opaque, below)
+        reflecting = _each(lambda weight, more, level: weight * (more * level + _TINY), clay, gain, shine)
+        strength, index = self.averaged(clay, _each(mul, gain, shine), one), self.averaged(reflecting, ior, usual["specular_ior"])
+        root = ns.sqrt(ns.minimum(strength * _facing(index), 0.8))
+        core, broad, (haze, haze_share) = self._highlights(_each(mul, whole, mirrored), held("specular_roughness"), held("stretch"))
+        coated, dusted, filmed = (_each(mul, whole, held(name)) for name in ("coat_weight", "fuzz_weight", "thin_film_weight"))
+        varnish = self._seen_as_one(coated, held("coat_roughness"), held("coat_stretch"))
+        given = parts or bodies
+        glow = _sum(map(_product, (part.area for part in given), *(held(name, given) for name in ("geometry_opacity", "emission_luminance", "emission_color"))))
+        glow_color, luminance = self._apart(glow / ns.maximum(opacity, _TINY))
+        return {
+            "geometry_opacity": opacity,
+            "base_color": self.averaged(_each(mul, matte, held("base_weight")), held("base_color"), usual["base_color"]),
+            "base_weight": ns.minimum(self.averaged(matte, _each(mul, gain, held("base_weight")), one), 1.0),
+            "conductor_color": self.averaged(ore, _each(mul, gain, shown), white),
+            "base_metalness": _sum(ore),
+            "edge_tint": self.averaged(ore, held("specular_color"), white),
+            "specular_color": self.averaged(reflecting, held("specular_color"), white),
+            "specular_weight": ns.minimum(strength, 1.0),
+            "specular_ior": ns.where(ns.greater(strength, 1.0), (1.0 + root) / (1.0 - root), index),
+            "specular_roughness": core[0],
+            "anisotropy": core[1],
+            "haze": haze,
+            "haze_share": haze_share,
+            "haze_roughness": broad[0],
+            "haze_anisotropy": broad[1],
+            "transmission_color": ns.minimum(self.averaged(clearing, _each(mul, gain, held("transmission_color")), white), 1.0),
+            "transmission_weight": self.averaged(clay, through, none),
+            "subsurface_color": ns.minimum(self.averaged(fleshy, _each(mul, gain, held("subsurface_color")), white), 1.0),
+            "subsurface_weight": self.averaged(opaque, below, none),
+            "coat_roughness": varnish[0],
+            "coat_anisotropy": varnish[1],
+            **{name: ns.minimum(_sum(weights), 1.0) for name, weights in (("coat_weight", coated), ("fuzz_weight", dusted), ("thin_film_weight", filmed))},
+            "emission_color": glow_color,
+            "emission_luminance": luminance,
+            **over(share, "geometry_normal"),
+            **over(ore, "conductor_weight"),
+            **over(clay, "geometry_thin_walled"),
+            **over(opaque, "base_diffuse_roughness"),
+            **over(clearing, "transmission_depth", "transmission_scatter", "transmission_scatter_anisotropy", "dispersion"),
+            **over(fleshy, "subsurface_reach", "subsurface_scatter_anisotropy"),
+            **over(coated, "coat_color", "coat_ior", "coat_darkening", "geometry_coat_normal"),
+            **over(dusted, "fuzz_color", "fuzz_roughness"),
+            **over(filmed, "thin_film_thickness", "thin_film_ior"),
+        }
+
+    # --- [LANES]
+
+    def _unit(self, value: V, /) -> V:
+        return self.functions.minimum(self.functions.maximum(value, 0.0), 1.0)
+
+    def _most(self, color: V, /) -> V:
+        """Brightest band of a color."""
+        return reduce(self.functions.maximum, self.lanes(color))
+
+    def _apart(self, color: V, /) -> tuple[V, V]:
+        """Takes the brightest band out of a color, white where there is no light."""
+        most = self._most(color)
+        return self.functions.where(self.functions.greater(most, _TINY), color / self.functions.maximum(most, _TINY), 1.0), most
+
+    # --- [HIGHLIGHTS]
+
+    def _seen_as_one(self, weights: tuple[V, ...], roughness: tuple[V, ...], stretch: tuple[V, ...], /) -> tuple[V, V]:
+        """Roughness and moment of highlights nobody tells apart. The mean square of both widths of a highlight adds up, and so does the moment of its slopes."""
+        ns = self.functions
+
+        def leaning(way: V, /) -> V:
+            amount = ns.minimum(ns.sqrt(_sum(map(_square, self.lanes(way)))), 0.999)
+            narrow = _square(1.0 - amount)
+            return way * ((1.0 - narrow) / (1.0 + narrow) / ns.maximum(amount, _TINY))
+
+        power = _each(lambda width: _square(_square(self._unit(width))), roughness)
+        moment = self.averaged(_each(mul, weights, power), _each(leaning, stretch), self.constant((0.0, 0.0)))
+        rough = self.averaged(weights, roughness, roughness[0]) if _same(roughness) else ns.sqrt(ns.sqrt(self.averaged(weights, power, power[0])))
+        return rough, moment
+
+    def _highlights(self, light: tuple[V, ...], roughness: tuple[V, ...], stretch: tuple[V, ...], /) -> tuple[tuple[V, V], tuple[V, V], tuple[V, V]]:
+        """Divides highlights into a narrow and a wide group where their widths fall apart most, by the light of each band.
+
+        Returns:
+            Roughness and moment of both groups, the same where one highlight is all there is to see, and the color and share of the light the wide one takes.
+        """
+        ns, white, none = self.functions, self.constant((1.0, 1.0, 1.0)), self.constant((0.0,))
+        weight = tuple(_sum(bands) * (1.0 / len(bands)) for bands in map(self.lanes, light))
+        one = self._seen_as_one(weight, roughness, stretch)
+        if _same(roughness):
+            return one, one, (white, none)
+        width = tuple(_square(self._unit(rough)) for rough in roughness)
+        seen, spread = _sum(weight), _sum(map(mul, weight, width))
+
+        def kept(values: tuple[V, ...], border: V, /) -> tuple[V, ...]:
+            return tuple(ns.where(ns.less_equal(wide, border), value, 0.0) for value, wide in zip(values, width, strict=True))
+
+        def apart(border: V, /) -> V:
+            """How far the highlights up to a width lie from the wider ones."""
+            near = kept(weight, border)
+            count, first = _sum(near), _sum(map(mul, near, width))
+            return _square(first) / ns.maximum(count, _TINY) + _square(spread - first) / ns.maximum(seen - count, _TINY)
+
+        def farther(best: tuple[V, V], row: tuple[V, V], /) -> tuple[V, V]:
+            found = ns.greater(row[0], best[0])
+            return ns.where(found, row[0], best[0]), ns.where(found, row[1], best[1])
+
+        border = ns.minimum(*width) if len(width) == 2 else reduce(farther, zip(map(apart, width), width, strict=True))[1]
+        near = kept(weight, border)
+        core, broad = (self._seen_as_one(held, roughness, stretch) for held in (near, tuple(held - close for held, close in zip(weight, near, strict=True))))
+        bands = _sum(light)
+        taken = (bands - _sum(kept(light, border))) / ns.maximum(bands, _TINY)
+        color, share = self._apart(taken)
+        unlike = ns.logical_and(ns.greater_equal(broad[0] - core[0], 0.02), ns.greater_equal(share, 1.0 / 256.0))
+        parted = ns.logical_and(unlike, ns.less_equal(reduce(ns.minimum, self.lanes(taken)), 255.0 / 256.0))
+
+        def seen_as(group: tuple[V, V], /) -> tuple[V, V]:
+            return ns.where(parted, group[0], one[0]), one[1] if group[1] is one[1] else ns.where(parted, group[1], one[1])
+
+        return seen_as(core), seen_as(broad), (ns.where(parted, color, 1.0), ns.where(parted, share, 0.0))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def joined(parts: tuple[Part, ...], /) -> dict[str, Plane]:
-    """Joins what shares some texels into one surface.
-
-    Parts side by side divide a texel by area, and what none of them covers is black. Parts laid over one
-    another add up to more than the texel, so each takes the share of it that its light needs. A metal and
-    a body keep a color each, and highlights of unlike width stay two, the wider one as the haze.
-
-    Returns:
-        Lanes by listed property, with `transmission_scatter`, `subsurface_reach` and the normals as the terms state them.
-    """
-    none = numpy.zeros((1, 1), numpy.float32)
-    bodies = tuple(part for part in parts if part.terms.keys() - LIGHT) or (Part(none, {"base_weight": none, "specular_weight": none}),)
-
-    def held(name: str, among: tuple[Part, ...] = bodies, /) -> Plane:
-        """Lanes of one term, `(parts, texels, lanes)`."""
-        return numpy.stack(numpy.broadcast_arrays(*(part.terms.get(name, numpy.array([TERMS[name]], numpy.float32)) for part in among)))
-
-    metal, through, below = (numpy.clip(held(name), 0.0, 1.0) for name in ("base_metalness", "transmission_weight", "subsurface_weight"))
-    white, tint, shine, ior = (held(name) for name in ("base_weight", "specular_color", "specular_weight", "specular_ior"))
-    base, glass, flesh = (held(name) for name in ("base_color", "transmission_color", "subsurface_color"))
-    area, covering, plain = numpy.stack(numpy.broadcast_arrays(*(part.area for part in bodies))), held("geometry_opacity"), 1.0 - metal
-    mirrored = metal * white * base * held("conductor_weight") + plain * numpy.clip(shine * ((ior - 1.0) / (ior + 1.0)) ** 2, 0.0, 1.0) * tint
-    reflected = mirrored + plain * (through * glass + (1.0 - through) * (below * flesh + (1.0 - below) * white * base))
-    solid, clear = area * covering, (area * (1.0 - covering)).sum(axis=0)
-    opacity = numpy.clip(numpy.maximum(1.0 - clear, (solid * reflected).sum(axis=0).max(axis=-1, keepdims=True)), 0.0, 1.0)
-
-    whole = solid / numpy.maximum(opacity, _TINY)
-    total, light = whole.sum(axis=0), whole * reflected.max(axis=-1, keepdims=True)
-    needed = light.sum(axis=0)
-    share = numpy.where((total > 1.0 + 1e-3) & (needed > _TINY), light / numpy.maximum(needed, _TINY), whole / numpy.maximum(total, _TINY))
-    gain = numpy.where(share > _TINY, whole / numpy.maximum(share, _TINY), 0.0)
-
-    def over(weights: Plane, values: Plane, among: Plane | None = None, /) -> Plane:
-        """Mean of values by weight, `among` naming another sum to divide by. Texels where nothing weighs take the mean of the others, so samples between two texels keep their color."""
-        divisor, summed = (weights if among is None else among).sum(axis=0), (weights * values).sum(axis=0)
-        usual = summed.mean(axis=0) / divisor.mean(axis=0) if divisor.any() else values.mean(axis=(0, 1))
-        return numpy.where(divisor > _TINY, summed / numpy.maximum(divisor, _TINY), usual)
-
-    def of(weights: Plane, *names: str) -> dict[str, Plane]:
-        return {name: over(weights, held(name)) for name in names}
-
-    ore, clay = share * metal, share * plain
-    clearing, opaque = clay * through, clay * (1.0 - through)
-    matte, fleshy = opaque * (1.0 - below), opaque * below
-    metalness, metallic = ore.sum(axis=0), over(ore * gain, white * base, ore)
-    strength, index = over(clay * gain, shine, clay), over(clay * shine if (clay * shine).any() else clay, ior)
-    root = numpy.sqrt(numpy.clip(strength * ((index - 1.0) / (index + 1.0)) ** 2, 0.0, 0.8))
-    core, broad, haze = _highlights(whole * mirrored, *_moments(held("specular_roughness"), held("stretch")))
-    coated, dusted, filmed = (whole * held(name) for name in ("coat_weight", "fuzz_weight", "thin_film_weight"))
-    varnish = _mean(coated, *_moments(held("coat_roughness"), held("coat_stretch")))
-    given = parts or bodies
-    lit = numpy.stack(numpy.broadcast_arrays(*(part.area for part in given))) * held("geometry_opacity", given) * held("emission_luminance", given)
-    glow = (lit * held("emission_color", given)).sum(axis=0) / numpy.maximum(opacity, _TINY)
-    brightest = glow.max(axis=-1, keepdims=True)
-
-    def shared(weights: Plane, /) -> Plane:
-        return numpy.minimum(weights.sum(axis=0), 1.0)
-
-    return {
-        "geometry_opacity": opacity,
-        "base_color": _beside(numpy.where(opaque.sum(axis=0) > _TINY, over(matte * white, base), metallic), numpy.minimum(over(matte * gain, white, matte), 1.0)),
-        "conductor": _beside(numpy.where(metalness > _TINY, metallic, over(share, base)), metalness),
-        "edge_tint": over(ore, tint),
-        "specular_color": _beside(over(clay * gain * shine, tint), numpy.minimum(strength, 1.0)),
-        "specular_ior": numpy.where(strength > 1.0, (1.0 + root) / (1.0 - root), index),
-        "specular_roughness": core[0],
-        "anisotropy": core[1],
-        "haze": haze,
-        "haze_roughness": broad[0],
-        "haze_anisotropy": broad[1],
-        "transmission_color": _beside(numpy.minimum(over(clearing * gain, glass, clearing), 1.0), over(clay, through)),
-        "subsurface_color": _beside(numpy.minimum(over(fleshy * gain, flesh, fleshy), 1.0), over(opaque, below)),
-        "coat_color": _beside(over(coated, held("coat_color")), shared(coated)),
-        "coat_roughness": varnish[0],
-        "coat_anisotropy": varnish[1],
-        "fuzz_color": _beside(over(dusted, held("fuzz_color")), shared(dusted)),
-        "thin_film_weight": shared(filmed),
-        "emission_color": _beside(numpy.where(brightest > 0.0, glow / numpy.maximum(brightest, _TINY), 1.0), brightest),
-        **of(share, "geometry_normal"),
-        **of(ore, "conductor_weight"),
-        **of(clay, "geometry_thin_walled"),
-        **of(opaque, "base_diffuse_roughness"),
-        **of(clearing, "transmission_depth", "transmission_scatter", "transmission_scatter_anisotropy", "dispersion"),
-        **of(fleshy, "subsurface_reach", "subsurface_scatter_anisotropy"),
-        **of(coated, "coat_ior", "coat_darkening", "geometry_coat_normal"),
-        **of(dusted, "fuzz_roughness"),
-        **of(filmed, "thin_film_thickness", "thin_film_ior"),
-    }
+def _same(values: tuple[object, ...], /) -> bool:
+    return all(value is values[0] for value in values)
 
 
-# --- [HIGHLIGHTS]
+def _each[V](compute: Callable[..., V], /, *rows: tuple[V, ...]) -> tuple[V, ...]:
+    """Computes a value for every part, once where all of them hold the same."""
+    return (compute(*(row[0] for row in rows)),) * len(rows[0]) if all(map(_same, rows)) else tuple(starmap(compute, zip(*rows, strict=True)))
 
 
-def _moments(roughness: Plane, stretch: Plane, /) -> tuple[Plane, Plane]:
-    """Fourth power of the width a round highlight of the same light has, and the moment of its slopes with y down, both of which add up."""
-    amount = numpy.clip(numpy.linalg.norm(stretch, axis=-1, keepdims=True), 0.0, 0.999)
-    narrow = (1.0 - amount) ** 2
-    strength = (1.0 - narrow) / (1.0 + narrow)
-    direction = stretch / numpy.maximum(amount, _TINY) * numpy.array((1.0, -1.0), numpy.float32)
-    return numpy.clip(roughness, 0.0, 1.0) ** 4 / numpy.sqrt(1.0 - strength**2), direction * strength
+def _sum[V: Elementwise](values: Iterable[V], /) -> V:
+    return reduce(add, values)
 
 
-def _mean(weights: Plane, power: Plane, moment: Plane, /) -> tuple[Plane, Plane]:
-    """Roughness and moment of highlights seen as one."""
-    whole = weights.sum(axis=0)
-    mean = numpy.where(whole > _TINY, (weights * power).sum(axis=0) / numpy.maximum(whole, _TINY), power.mean(axis=0))
-    leaning = (weights * power * moment).sum(axis=0) / numpy.maximum(whole * mean, _TINY**2)
-    return numpy.minimum(mean, 1.0) ** 0.25, numpy.where(whole > _TINY, leaning, 0.0)
+def _product[V: Elementwise](*values: V) -> V:
+    return reduce(mul, values)
 
 
-def _highlights(light: Plane, power: Plane, moment: Plane, /) -> tuple[tuple[Plane, Plane], tuple[Plane, Plane], Plane]:
-    """Divides highlights into a narrow and a wide group where their widths fall apart most, by the light of each band.
-
-    Returns:
-        Roughness and moment of both groups, the same where one highlight is all there is to see, and the color and share of the light the wide one takes.
-    """
-    weight, width = light.mean(axis=-1, keepdims=True), numpy.sqrt(power)
-    order = numpy.argsort(numpy.broadcast_to(width, numpy.broadcast_shapes(width.shape, weight.shape)), axis=0)
-    rows = order.shape[:2]
-    light, weight, power, moment, width = (numpy.take_along_axis(numpy.broadcast_to(held, (*rows, held.shape[-1])), order, axis=0) for held in (light, weight, power, moment, width))
-    count, first = (numpy.cumsum(weight * width**degree, axis=0) for degree in (0, 1))
-    apart = first**2 / numpy.maximum(count, _TINY) + (first[-1] - first) ** 2 / numpy.maximum(count[-1] - count, _TINY)
-    narrow = numpy.arange(len(order))[:, None, None] <= apart.argmax(axis=0)
-    one, core, broad = _mean(weight, power, moment), _mean(weight * narrow, power, moment), _mean(weight * ~narrow, power, moment)
-    taken = (light * ~narrow).sum(axis=0) / numpy.maximum(light.sum(axis=0), _TINY)
-    most = taken.max(axis=-1, keepdims=True)
-    single = (broad[0] - core[0] < 0.02) | (most < 1.0 / 256.0) | (taken.min(axis=-1, keepdims=True) > 255.0 / 256.0)
-    parted = tuple(tuple(numpy.where(single, whole, part) for whole, part in zip(one, group, strict=True)) for group in (core, broad))
-    return parted[0], parted[1], numpy.where(single, numpy.array((1.0, 1.0, 1.0, 0.0), numpy.float32), _beside(taken / numpy.maximum(most, _TINY), most))
+def _square[V: Elementwise](value: V, /) -> V:
+    return value * value
 
 
-def _beside(color: Plane, weight: Plane, /) -> Plane:
-    texels = max(len(color), len(weight))
-    return numpy.concatenate((numpy.broadcast_to(color, (texels, color.shape[-1])), numpy.broadcast_to(weight, (texels, 1))), axis=-1)
+def _facing[V: Elementwise](index: V, /) -> V:
+    """Share of the light a dielectric reflects head-on."""
+    return _square((index - 1.0) / (index + 1.0))
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+TEXELS: Final = Mixture[NDArray[numpy.float64], NDArray[numpy.bool]](
+    functions=arithmetic.ARRAYS,
+    lanes=lambda plane: tuple(plane[..., lane : lane + 1] for lane in range(plane.shape[-1])),
+    constant=lambda lanes: numpy.array([[lanes]], numpy.float64),
+    mean=lambda weight: float(weight.mean()),
+)
+"""Mixes planes of `(rows, columns, lanes)`, one texel standing for all where a value is the same everywhere."""
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

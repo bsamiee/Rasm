@@ -168,10 +168,10 @@ internal sealed class Desktop : IDisposable {
                     .Bind(static item => item.Checkpoint)
                     .Match<string?>(
                         Some: static progress => {
-                            JsonElement[] receipts = [.. progress.GetProperty("Progress").GetProperty("Receipts").EnumerateArray()];
-                            Assert.Equal(Scene.FrameCount, receipts.Length);
-                            Assert.Equal(Scene.FrameCount - 1, receipts[^1].GetProperty("Number").GetInt32());
-                            return $"[{string.Join(',', receipts.Select(static receipt => receipt.GetProperty("Timing").GetRawText()))}]";
+                            JsonElement[] rendered = [.. progress.GetProperty("Rendered").EnumerateArray()];
+                            Assert.Equal(Scene.FrameCount, rendered.Length);
+                            Assert.Equal(Scene.FrameCount - 1, rendered[^1].GetProperty("Number").GetInt32());
+                            return $"[{string.Join(", ", rendered.Select(static frame => frame.GetProperty("Render").GetString()))}]";
                         },
                         None: static () => null);
             }, host, cancellation).ConfigureAwait(false);

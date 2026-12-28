@@ -46,17 +46,12 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
             from written in entered.GotDefault ? unitIO : basis.Write(EditPhase.Commit, entered.Value)
             select written);
 
-    public static StateEdit Gumball<T>(RhinoDoc document, Bound<T> field, Func<T, IO<GumballRequest>> request, Func<T, GumballMove, Fin<T>> change,
-        Option<Func<T, Widget>> preview = default) where T : notnull
+    public static StateEdit Gumball<T>(RhinoDoc document, Bound<T> field, Func<T, IO<GumballRequest>> request, Func<T, GumballMove, Fin<T>> change) where T : notnull
         => new((_, _, viewport) =>
             from _ in Writable(field)
             from initial in IO.lift(field.Value.ToFin(Fault.Of(RhinoReason.Missing, field.Key)))
             from asked in request(initial)
-            let scoped = InViewport(asked, viewport) with {
-                Preview = preview.Map<Func<GumballMove, Widget>>(show => move => asked.Preview.Map(draw => draw(move)).IfNone(Widget.Empty)
-                    + change(initial, move).Map(show).IfFail(Widget.Empty)) | asked.Preview,
-            }
-            from moved in Prompt.Of(field.Name, scoped).Ask(document)
+            from moved in Prompt.Of(field.Name, InViewport(asked, viewport)).Ask(document)
             from written in moved.Resting ? unitIO : field.Edited(new Edit<T>(EditPhase.Commit, current =>
                 EqualityComparer<T>.Default.Equals(current, initial) ? change(initial, moved) : Fault.Of(RhinoReason.Taken, field.Key)))
             select written);
@@ -403,7 +398,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
     private IO<TState> Now => Source.Read.Bind(static states => IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))));
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TState, IO<T>> answered)
-        => (from store in use(Editing.Store.Open(Source, RhinoQuantities.Of(doc))).OnMainThread
+        => (from store in use(Source.Open(RhinoQuantities.Of(doc))).OnMainThread
             from shown in Definition.Show(
                 new WidgetSource<TState>.State(Source, new WidgetHost.Overlay { Document = Some(doc) }) { Held = Holding.Map(static value => value.Key) }, store)
             from answer in Holding.Match(Some: value => Held(doc, prompt, answered, value, shown, store), None: () => Asking(doc, prompt, answered, shown))
@@ -422,7 +417,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
                .IfNone(() => (new WidgetPart(), value.In(state, primary: true), new Drag()))
            from owner in IO.lift(static () => new object())
            let scope = shown.Edits.Map(edits => edits.Scoped(ScalarScope.Still, owner)).IfNone(ScalarScope.Still)
-           let feedback = shown.Edits.Bind(edits => edits.Feedback(owner))
+           let feedback = shown.Edits.Map(edits => edits.Feedback(owner))
            let anchor = target.Part.Anchor(scope)
            let release = shown.Edits.Map(edits => edits.Release(owner).Map(unit)).IfNone(unitIO)
            let accept = new Func<IO<Unit>, IO<Option<T>>>(edit => edit >> store.Now.Bind(next =>

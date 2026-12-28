@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from difflib import get_close_matches
 from functools import cached_property
 from pathlib import Path
+import sys
 from typing import Self
 
 from expression import Error, Ok
@@ -18,7 +19,7 @@ from rasm.records.files import RecordFile
 
 
 class NativeType(msgspec.Struct, frozen=True):
-    """C type and the number of pointer indirections over it, a function pointer being a pointer to `void`."""
+    """C type and the number of pointer indirections over it."""
 
     type: str
     pointer: int
@@ -30,11 +31,13 @@ class Parameter(NativeType, frozen=True):
     name: str
 
 
-class Field(Parameter, frozen=True, tag="field", tag_field="kind"):
-    """Storage of a single value or an array in a native record."""
+class Field(Parameter, frozen=True, kw_only=True):
+    """Storage of a single value or an array in a native record. A pointer to a function is one to `void`."""
 
-    offset: int
-    count: int
+    type: str = "void"
+    pointer: int = 1
+    offset: int = 0
+    count: int = 1
 
 
 class Signature(msgspec.Struct, frozen=True, kw_only=True):
@@ -45,36 +48,21 @@ class Signature(msgspec.Struct, frozen=True, kw_only=True):
     roles: str | None = None
 
 
-class Function(Signature, frozen=True, kw_only=True, tag="function", tag_field="kind"):
-    """One function pointer in a table of functions."""
-
-    name: str
-    offset: int
-
-
 class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Native record layout, absent for an opaque type."""
 
     size: int | None = None
     alignment: int | None = None
-    fields: tuple[Field | Function, ...] = ()
+    fields: tuple[Field, ...] = ()
 
     @cached_property
     def members(self) -> Mapping[str, Field]:
-        """Data fields a caller fills, by their names in the native declaration."""
-        return {field.name: field for field in self.fields if isinstance(field, Field) and field.name != "reserved"}
-
-    @cached_property
-    def functions(self) -> Mapping[str, Function]:
-        """Functions of a table a library hands out, by their names in it."""
-        return {field.name: field for field in self.fields if isinstance(field, Function)}
+        """Fields a caller fills, by their names in the native declaration."""
+        return {field.name: field for field in self.fields if field.name != "reserved"}
 
 
 class Interface(msgspec.Struct, frozen=True, kw_only=True):
-    """Declarations and measured representations a library was built with.
-
-    `functions` holds what it exports by name. A library that hands out a table of functions states it among `records`.
-    """
+    """Declarations and measured representations a library was built with, its exported functions by name."""
 
     digest: str
     records: Mapping[str, Record]
@@ -155,8 +143,8 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @classmethod
     def read(cls, path: Path, /) -> Outcome[Self]:
-        """Reads the listing beside a library."""
-        return RecordFile(path=path, decoder=msgspec.json.Decoder(cls)).read()
+        """Reads the listing beside a library, or where `installed` finds it."""
+        return RecordFile(path=installed(path), decoder=msgspec.json.Decoder(cls)).read()
 
     @cached_property
     def descriptions(self) -> Mapping[str, Description]:
@@ -165,6 +153,13 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def installed(path: Path, /) -> Path:
+    """Finds a file of a package, which an editable install puts into its environment and not beside the modules it links to."""
+    roots = tuple(map(Path, sys.path))
+    places = (root / path.relative_to(base) for base in roots if path.is_relative_to(base) for root in roots)
+    return next(filter(Path.is_file, (path, *places)), path)
 
 
 def named[T](held: Mapping[str, T], name: str, subject: object, /) -> Outcome[T]:
@@ -181,4 +176,4 @@ def named[T](held: Mapping[str, T], name: str, subject: object, /) -> Outcome[T]
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Choice", "Control", "Description", "Interface", "Listing", "Preset", "Record", "named"]
+__all__ = ["Choice", "Control", "Description", "Interface", "Listing", "Preset", "Record", "installed", "named"]

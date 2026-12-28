@@ -9,6 +9,7 @@ from gpu_extras.batch import batch_for_shader
 import numpy
 import pytest
 
+from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.offscreen import Offscreen
@@ -17,7 +18,7 @@ from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.drawing.text import visual_order
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.theme import CLEAR, Metrics
+from rasm.addons.theme import CLEAR
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import BlendFile
@@ -58,7 +59,7 @@ def test_image_no_editor_has_shown_is_drawn_with_its_straight_alpha(tmp_path: Pa
     """An image loaded from a PNG file, whose alpha is straight, covers an empty target by its alpha."""
     texel = numpy.asarray((200, 100, 50, 128), dtype=numpy.float32) / 255.0
     made = bpy.data.images.new("Leaf", 4, 4, alpha=True)
-    made.pixels.foreach_set(numpy.tile(texel, 16))
+    made.pixels.foreach_set(memoryview(numpy.tile(texel, 16)))
     made.filepath_raw, made.file_format = str(tmp_path / "leaf.png"), "PNG"
     made.save()
     image = bpy.data.images.load(made.filepath_raw)
@@ -116,12 +117,13 @@ def test_text_is_drawn_in_visual_order(text: str, drawn: str) -> None:
 def test_drawing_under_the_pointer_survives_file_reload(registered: Registered, window: Window, blend_file: BlendFile) -> None:
     """A drawing under the pointer is drawn again in the window of a reopened file."""
     drawn: list[bool] = []
-    registered((Overlay(area=AreaQuery(space=bpy.types.SpaceView3D), read=lambda _metrics: Ok(Some(True)), draw=lambda state, _canvas: drawn.append(state), respect_overlays=False, cursor="VIEW_3D"),))
+    registered((
+        Overlay(area=AreaQuery(space=bpy.types.SpaceView3D), read=lambda _addon, _context: Ok(Some(True)), draw=lambda state, _canvas: drawn.append(state), respect_overlays=False, cursor="VIEW_3D"),
+    ))
 
     def pointed() -> None:
         drawn.clear()
-        _, region = window.area()
-        window.native.event_simulate(type="MOUSEMOVE", value="NOTHING", x=region.x + region.width // 2, y=region.y + region.height // 2)
+        window.send("MOUSEMOVE")
         window.until(lambda: bool(drawn))
 
     pointed()
@@ -136,7 +138,7 @@ def test_drawing_is_erased_once_its_condition_ends(registered: Registered, windo
     redrawn: list[bool] = []
     signal = RedrawSignal()
 
-    def seen(_metrics: Metrics) -> Outcome[Option[bool]]:
+    def seen(_addon: Addon, _context: bpy.types.Context) -> Outcome[Option[bool]]:
         redrawn.append(True)
         return Ok(NOTHING)
 
@@ -144,7 +146,7 @@ def test_drawing_is_erased_once_its_condition_ends(registered: Registered, windo
     falling = AreaQuery(space=bpy.types.SpaceView3D, shows=Equals(descriptor=Descriptor.of(bpy.types.Scene, "use_gravity", bpy.types.BoolProperty)))
     registered((
         Overlay(area=views, read=seen, draw=lambda _state, _canvas: None, respect_overlays=False),
-        Overlay(area=falling, read=lambda _metrics: Ok(Some(True)), draw=lambda state, _canvas: drawn.append(state), triggers=(signal,), respect_overlays=False),
+        Overlay(area=falling, read=lambda _addon, _context: Ok(Some(True)), draw=lambda state, _canvas: drawn.append(state), triggers=(signal,), respect_overlays=False),
     ))
     settled(signal.fired())
     window.until(lambda: bool(drawn))

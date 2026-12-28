@@ -52,7 +52,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public Option<uint> Series { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
     public PartFrame Frame { get; init; } = s_world;
-    public Seq<Motion> Motions { get; init; }
+    public Seq<PartMotion> Motions { get; init; }
     public PartInput Input { get; init; } = s_passive;
     public Option<StateEdit> Secondary { get; init; }
     public Option<StateEdit> Click { get; init; }
@@ -109,7 +109,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     // --- [PLACEMENT]
 
     internal Fin<Transform> Placed(ScalarScope scope)
-        => Motion.Placement(scope, Motions).Map(moved => moved * Frame switch {
+        => PartMotion.Placement(scope, Motions).Map(moved => moved * Frame switch {
             PartFrame.Model { Plane: var plane } => Transform.PlaneToPlane(Plane.WorldXY, plane),
             PartFrame.Sized { Plane: var plane } => Transform.PlaneToPlane(Plane.WorldXY, plane),
             PartFrame.Facing { Origin: var origin } => Transform.Translation(origin.Value(scope) - Point3d.Origin),

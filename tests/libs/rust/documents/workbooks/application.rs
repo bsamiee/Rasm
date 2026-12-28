@@ -43,12 +43,16 @@ fn text(value: &str) -> LiteralValue { Text(value.to_owned()) }
 
 fn sums_days() -> Formula { Formula { expression: "=SUM(Durations)".into(), bindings: [("Durations".to_owned(), DAYS)].into() } }
 
-fn catalog() -> Result<Workspace, ModelError> {
-    let open_loans = Relation {
+fn outstanding() -> Relation {
+    Relation {
         sort: Vec::new(),
         via: vec![Link::Reverse(RACK), Link::Match { from: BARCODE, to: SCAN }],
         filter: Filter::Compare { field: RETURNED, comparison: Comparison::Equal, value: Boolean(false) },
-    };
+    }
+}
+
+fn catalog() -> Result<Workspace, ModelError> {
+    let open_loans = outstanding();
     let borrowers = Relation { sort: Vec::new(), via: [open_loans.via.as_slice(), &[Link::Forward(BORROWER)]].concat(), filter: Filter::default() };
     let racks = Sheet::new("Storage racks", [
         (CHECKED_OUT, Field::new("Open loans", FieldKind::Count(open_loans.clone()))),
@@ -131,10 +135,9 @@ fn matched_loan_batches_update_rack_rollups_and_keep_group_drill_down_by_id() ->
     assert_eq!(workspace.value(EAST, LOAN_DAYS)?.as_serial_number(), Some(0.0));
     assert_eq!(workspace.value(WEST, LOAN_DAYS)?.as_serial_number(), Some(f64::from(total)));
 
-    let FieldKind::Count(open_loans) = &workspace.field(RACKS, CHECKED_OUT)?.kind else { return Err(Location::caller().into()) };
     let view = View { fields: Some(vec![PURPOSE, DAYS]), sort: vec![Sort { field: DAYS, descending: true, blanks_first: false }], group: vec![GroupBy::Value(PURPOSE)], ..View::default() };
     assert_eq!(workspace.rows(LOANS)?.next(), Some(loan(*requests.end())));
-    let grouped = view.select_related(&workspace, WEST, open_loans)?;
+    let grouped = view.select_related(&workspace, WEST, &outstanding())?;
     let field = text("Field");
     let field_members = grouped.groups.get(&vec![Content::Value(&field)]).ok_or(Location::caller())?;
     let field_days = requests.clone().filter(|days| days % 3 == 0).sum::<u32>();
@@ -193,8 +196,8 @@ fn interrupted_ingest_discards_a_partially_applied_stream() -> Result<(), Failur
     {
         let source = scan().chain(stream::pending());
         let mut transaction = pin!(workspace.ingest(source, apply));
-        assert_matches!(transaction.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Pending);
-    }
+        assert_matches!(transaction.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Pending)
+    };
     assert_eq!(staged.get(), 1);
     assert_eq!(workspace.snapshot(), initial);
     assert_eq!(workspace.value(EAST, CHECKED_OUT)?, &Int(0));

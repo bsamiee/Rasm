@@ -59,6 +59,9 @@ public sealed record HatchedDrawing(
     [Description("Direction of the hand, for straight rows and wherever nothing shows a form")]
     public Angle Hand { get; init; } = Angle.Zero;
 
+    [Description("Least step of lightness or color that rows stop at as at an outline. 0 lets them pass")]
+    [Range(0f, 1f)] public float Contrast { get; init; }
+
     [Description("Share in which strokes swell until all layers leave as much ink as the picture is dark")]
     [Range(0f, 1f)] public float Toning { get; init; }
 
@@ -88,7 +91,7 @@ public sealed record HatchedDrawing(
                from map in Map.Traverse(context.Image).As()
                from form in Form.Traverse(guides => guides.Measured(seen, 0.5f * closest, context)).As()
                let drawn = new Picture.Filtered(seen, new ImageFilter.Hatched(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
-                   Hand = Hand, Form = form, Following = form.IsSome ? Following : 0f, Toning = Toning, Seed = uint.CreateTruncating(Seed),
+                   Hand = Hand, Form = form, Following = form.IsSome ? Following : 0f, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
                    Relief = map.Map(frame => (Relief.Map(height: Hatch_relief.height, normal: Hatch_relief.normal), Picture.Of(frame), Bend)),
                })
                select Some<EffectResult>(drawn.Converted(light, context.Encoding));

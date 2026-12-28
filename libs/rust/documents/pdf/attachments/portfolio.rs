@@ -10,7 +10,7 @@ use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, text_string};
 use pdf_oxide::viewer::{Collection, CollectionValue};
 
-use super::{directory_root_mut, names};
+use super::names;
 use crate::objects::trees::{self, Kind, Leaf, Slot};
 use crate::objects::{entry, nested, place, resolved};
 use crate::{Document, PdfError};
@@ -171,6 +171,31 @@ fn sort_by(structure: &lopdf::Document, schema: &Dictionary, previous: Option<&D
 
 // --- [ITEMS]
 
+fn assign<'data>(structure: &mut lopdf::Document, schema: &Dictionary, slot: Slot, values: impl IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str>)>) -> Result<(), lopdf::Error> {
+    let file = slot.read(structure, Kind::Names, |source| nested(source, source.catalog()?, &[NAMES, EMBEDDED_FILES])?.ok_or_else(|| lopdf::Error::DictKey("EmbeddedFiles".to_owned())))?.clone();
+    let updated = collection_item(structure, &file, |structure, mut item| {
+        values.into_iter().try_for_each(|(key, value, prefix)| {
+            let prior = match entry(structure, &item, key)? {
+                Some(Object::Dictionary(fields)) => Some(fields),
+                _ => None,
+            };
+            let value = cell(structure, schema, key, value, prefix, prior)?;
+            item.set(key, value);
+            Ok::<_, lopdf::Error>(())
+        })?;
+        Ok(item)
+    })?;
+    updated
+        .map(|updated| {
+            slot.edit(structure, Kind::Names, names::directory_root_mut, |entry| {
+                *entry = updated;
+                Ok(())
+            })
+        })
+        .transpose()
+        .map(|_| ())
+}
+
 fn collection_item(
     structure: &mut lopdf::Document,
     specification: &Object,
@@ -196,31 +221,6 @@ fn collection_item(
             Ok(Some(revised.into()))
         }
     }
-}
-
-fn assign<'data>(structure: &mut lopdf::Document, schema: &Dictionary, slot: Slot, values: impl IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str>)>) -> Result<(), lopdf::Error> {
-    let file = slot.read(structure, Kind::Names, |source| nested(source, source.catalog()?, &[NAMES, EMBEDDED_FILES])?.ok_or_else(|| lopdf::Error::DictKey("EmbeddedFiles".to_owned())))?.clone();
-    let updated = collection_item(structure, &file, |structure, mut item| {
-        values.into_iter().try_for_each(|(key, value, prefix)| {
-            let prior = match entry(structure, &item, key)? {
-                Some(Object::Dictionary(fields)) => Some(fields),
-                _ => None,
-            };
-            let value = cell(structure, schema, key, value, prefix, prior)?;
-            item.set(key, value);
-            Ok::<_, lopdf::Error>(())
-        })?;
-        Ok(item)
-    })?;
-    updated
-        .map(|updated| {
-            slot.edit(structure, Kind::Names, directory_root_mut, |entry| {
-                *entry = updated;
-                Ok(())
-            })
-        })
-        .transpose()
-        .map(|_| ())
 }
 
 fn cell(structure: &lopdf::Document, schema: &Dictionary, key: &str, value: CollectionValue, prefix: Option<&str>, prior: Option<&Dictionary>) -> Result<Object, lopdf::Error> {

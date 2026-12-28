@@ -6,6 +6,7 @@ version = "0.1.0"
 
 dependencies = [
     "msgspec",
+    "numpy",
     "pytest",
     "rasm-bindings",
     "rasm-records",

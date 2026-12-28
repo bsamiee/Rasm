@@ -46,7 +46,7 @@ internal static class MaskTool {
         => source switch {
             CoverageSource.Materials materials => materials.Ids,
             CoverageSource.Objects objects => objects.Ids,
-            CoverageSource.Ramp or CoverageSource.Shape or CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Light
+            CoverageSource.Ramp or CoverageSource.Shape or CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Light
                 or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Sky or CoverageSource.Distance or CoverageSource.Elevation or CoverageSource.Facing
                 or CoverageSource.Subject => [],
         };

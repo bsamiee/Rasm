@@ -607,9 +607,8 @@ skip-magic-trailing-comma = true
 # --- [TARGET_VERSIONS]
 
 [tool.ruff.per-file-target-version]
-"tests/libs/python/graphics/imaging-stubs/*.py"                                                                       = "py313"
 "{libs/python/{data,graphics,observability,terminal},products/developer/refurb,tests/support/python/testing}/**/*.py" = "py313" # Distributions both uv roots install
-"products/cli/mahak/**/*.py"                                                                                          = "py313" # Member of the Blender uv root, whose libraries it measures with
+"{products/cli/mahak,tests/libs/python/graphics/imaging-stubs}/**/*.py"                                               = "py313"
 "{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py"                                               = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 # --- [LINT]
@@ -747,7 +746,7 @@ select = ["ALL"]
 # --- [PLUGINS]
 
 flake8-bandit             = { check-typed-exception = true }
-flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter"] }
+flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter", "rasm.nodes.expressions.values.Expr.of"] }
 flake8-import-conventions = { aliases = {}, banned-from = ["builtins"] }
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-self               = { extend-ignore-names = ["_PropertyDeferred"] }                                                                                                              # Blender's deferred property type
@@ -769,6 +768,7 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 
 "libs/python/blender/authoring/{compositing/{color,effects},materials/weathering}/**/*.py" = ["function-call-in-parameter-default"] # Node groups take their controls as frozen records, and ruff reads no `frozen=True`
 "libs/python/blender/imaging/rasters/files/buffers.py"                                     = ["banned-api"]                         # Pixel operations are plain calls with no event loop, so a thread pool of their own shares the rows
+"libs/python/blender/rendering/render_jobs/workers/supervision.py"                         = ["banned-api"]                         # A supervisor runs in no event loop, and one thread tells of its changes in order
 "libs/python/observability/telemetry/logs.py"                                              = ["banned-api"]                         # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
 "libs/python/observability/telemetry/process.py"                                           = ["banned-api", "import-private-name"]  # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
 
@@ -784,12 +784,11 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 
 # --- [TESTS]
 
-"**/tests/**"                                               = ["assert", "implicit-namespace-package"] # pytest imports each test file by rootdir path, a test root holds no package
-"tests/libs/python/observability/telemetry/test_process.py" = ["banned-api"]                           # Cases log through third-party stdlib loggers and read the logger class the scope restores
-"tests/libs/python/observability/telemetry/test_records.py" = ["banned-api"]                           # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/support/python/blender_host/bootstrap.py"            = ["import-outside-top-level"]             # Packages of the test environment join `sys.path` before pytest loads
-"tests/support/python/blender_host/plugin.py"               = ["pytest-fixture-autouse"]               # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
-"tests/support/python/testing/telemetry.py"                 = ["banned-api", "pytest-fixture-autouse"] # The fixture surrounds every test and restores third-party process logging and structlog configuration
+"**/tests/**"                                                         = ["assert", "implicit-namespace-package"] # pytest imports each test file by rootdir path, a test root holds no package
+"tests/libs/python/observability/telemetry/test_{process,records}.py" = ["banned-api"]                           # Cases log through third-party stdlib loggers and read the logger class the scope restores
+"tests/support/python/blender_host/bootstrap.py"                      = ["import-outside-top-level"]             # Packages of the test environment join `sys.path` before pytest loads
+"tests/support/python/blender_host/plugin.py"                         = ["pytest-fixture-autouse"]               # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
+"tests/support/python/testing/telemetry.py"                           = ["banned-api", "pytest-fixture-autouse"] # The fixture surrounds every test and restores third-party process logging and structlog configuration
 
 # --- [IMPORTS]
 
@@ -941,7 +940,7 @@ exclude         = [
     "products/cli/mahak/",
     "tests/**/blender*/",
     "tests/libs/python/graphics/imaging-stubs/",
-    "tests/support/python/testing/ocio.py",
+    "**/testing/ocio.py",
 ]                                                # Blender folders and templates and the 3.13-only OCIO plugin resolve through the Blender uv root
 exclude-scripts = true                           # PEP 723 scripts check through their own inline environments
 

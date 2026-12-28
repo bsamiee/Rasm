@@ -321,14 +321,16 @@ public sealed record SolvedMotion(IMTLTexture Texture, [property: Description("H
 }
 
 public sealed unsafe class FluidSimulation : SimulationSolver {
-    private FluidSimulation(MetalRenderer renderer, SimulationLibrary library, nint fluid)
-        : base(renderer, library, fluid, static address => NativeMethods.simulation_fluid_destroy((simulation_fluid*)address)) { }
+    public SimulationDomain Domain { get; }
+
+    private FluidSimulation(MetalRenderer renderer, SimulationLibrary library, nint fluid, SimulationDomain domain)
+        : base(renderer, library, fluid, static address => NativeMethods.simulation_fluid_destroy((simulation_fluid*)address)) => Domain = domain;
 
     internal static IO<FluidSimulation> Of(SimulationWorld world, SimulationLibrary library, SimulationDomain domain, FluidResolution resolution, FluidScene scene)
         => scene.Bound(world.Renderer).Bind(bound => world.Made<simulation_fluid, FluidSimulation>(nameof(FluidSimulation), (native, fluid, error) => bound.Stated(stated => {
             (simulation_domain box, simulation_resolution cells) = (domain.Record, resolution.Record);
             return NativeMethods.simulation_fluid_create(native, &box, &cells, stated, fluid, error);
-        }), (renderer, fluid) => new FluidSimulation(renderer, library, fluid)));
+        }), (renderer, fluid) => new FluidSimulation(renderer, library, fluid, domain)));
 
     [Description("Holds from the next frame the world solves. Earlier ones keep the scenes they ran with")]
     public IO<Unit> Edit(FluidScene scene)

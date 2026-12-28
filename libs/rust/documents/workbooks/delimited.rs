@@ -9,6 +9,8 @@ use crate::{RowError, WorkbooksError};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [DECODING]
+
 pub fn read(reader: &mut Reader<impl Read>, (top, left): (u32, u32)) -> Result<Range<Data>, WorkbooksError> {
     let mut record = StringRecord::new();
     let mut cells = Vec::new();
@@ -32,14 +34,17 @@ fn append(cells: &mut Vec<Cell<Data>>, (row, left): (u64, u64), record: &StringR
     })
 }
 
+// --- [ENCODING]
+
 pub fn write(writer: &mut Writer<impl Write>, range: &Range<impl CellType + DataType>) -> Result<(), WorkbooksError> {
     rows(writer, range.start().unwrap_or_default(), range.rows().map(Ok::<_, !>)).map(drop).map_err(WorkbooksError::from)
 }
 
-pub fn rows<D, E>(writer: &mut Writer<impl Write>, (top, left): (u32, u32), source: impl IntoIterator<Item = Result<impl AsRef<[D]>, E>>) -> Result<Option<Dimensions>, RowError<E>> where D: DataType {
+pub fn rows<D, E>(writer: &mut Writer<impl Write>, (top, left): (u32, u32), input: impl IntoIterator<Item = Result<impl AsRef<[D]>, E>>) -> Result<Option<Dimensions>, RowError<E>>
+where D: DataType {
     let mut record = ByteRecord::new();
     let mut scratch = Vec::new();
-    iter::zip(u64::from(top).., source).try_fold(None::<Dimensions>, |extent, (row, cells)| {
+    iter::zip(u64::from(top).., input).try_fold(None::<Dimensions>, |extent, (row, cells)| {
         let row = u32::try_from(row).map_err(|source| WorkbooksError::Coordinate { cell: (row, u64::from(left)), source })?;
         let cells = cells.map_err(|source| RowError::Source { row, source })?;
         let cells = cells.as_ref();
@@ -61,9 +66,9 @@ pub fn rows<D, E>(writer: &mut Writer<impl Write>, (top, left): (u32, u32), sour
 }
 
 fn field(record: &mut ByteRecord, scratch: &mut Vec<u8>, value: Value<'_>) -> io::Result<()> {
-    let mut render = |value: fmt::Arguments<'_>| {
+    let mut render = |arguments: fmt::Arguments<'_>| {
         scratch.clear();
-        scratch.write_fmt(value)?;
+        scratch.write_fmt(arguments)?;
         record.push_field(scratch);
         Ok(())
     };

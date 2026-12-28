@@ -71,8 +71,8 @@ internal readonly record struct PresentKey(PassAttachments Pass, string Vertex, 
 }
 
 internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
-    private const string RunFunction = "color_run";
-    private const string StepFunction = "next_step";
+    private const string RunFunction = "imaging_color_steps";
+    private const string StepFunction = "imaging_next_step";
     private const int PipelineCapacity = 256;
 
     private readonly ConcurrentDictionary<(Assembly Library, string Entry), bool> _stitchable = new();
@@ -101,7 +101,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target)
         => IO.lift(() => Cached(_draws, (record.Library, Entry: record.Function, record.Constants, record.Steps, Target: target),
             key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (library, archive, function, linked) => {
-                return Described(library, "present_vertex").Bind(Linked);
+                return Described(library, KernelRecord.Kernel(ShaderFunction.ImagingPresentVertex).Entry).Bind(Linked);
 
                 Fin<IMTLRenderPipelineState> Linked(MTL4FunctionDescriptor triangle) {
                     using MTL4RenderPipelineDescriptor descriptor = new() { Label = key.Entry, VertexFunctionDescriptor = triangle, FragmentFunctionDescriptor = function };

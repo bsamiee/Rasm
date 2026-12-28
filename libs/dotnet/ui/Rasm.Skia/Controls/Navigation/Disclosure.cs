@@ -14,29 +14,6 @@ namespace Rasm.Skia.Controls.Navigation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class DisclosureState {
-    public static readonly DisclosureState Leaf = new(None);
-    public static readonly DisclosureState Closed = new(expanded: false);
-    public static readonly DisclosureState Open = new(expanded: true);
-
-    internal Option<bool> Expanded { get; }
-
-    public static View Spacer { get; } = new View.Layers { Style = new(StyleRole.Chevron) { Opacity = Fraction.MinValue } };
-
-    public static DisclosureState Of(bool open) => open ? Open : Closed;
-
-    internal static HashSet<StyleState> Marks(bool expanded, bool enabled)
-        => HashSet<StyleState>().Union(expanded ? [StyleState.Chosen] : []).Union(enabled ? [] : [StyleState.Disabled]);
-
-    public View Drawn(Option<IO<Unit>> toggle, Option<Key> owner = default, Option<string> label = default)
-        => Expanded.Map(shown => CommandAppearance.Chevron(UnitPoint.Trailing, Marks(shown, toggle.IsSome)) with {
-            Key = owner.Map(static key => new Key.Named(nameof(Disclosure)).Under(key)),
-            Accessibility = new() { Role = AccessibilityRole.Disclosure, Label = label, Expanded = shown },
-            Behavior = Behavior.None with { Interaction = toggle.Map(static run => (Interaction)new Interaction.Press(_ => run)) },
-        }).IfNone(Spacer);
-}
-
 public sealed record Disclosure(Heading Header, Func<View> Content) : View.Component {
     public Disclosure(string title, Bound<bool> open, Func<View> content) : this(new Heading(title), content) => Open = open;
 
@@ -74,7 +51,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
         };
 
         View Trigger(Bound<bool> bound, Seq<View> face) {
-            HashSet<StyleState> marks = DisclosureState.Marks(open, bound.Settable).Union(HeaderStyle.States);
+            HashSet<StyleState> marks = CommandAppearance.Folds(open, bound.Settable).Union(HeaderStyle.States);
             View chevron = CommandAppearance.Chevron(UnitPoint.Trailing, marks);
             AccessibilityProperties spoken = new AccessibilityProperties {
                 Role = AccessibilityRole.Disclosure,

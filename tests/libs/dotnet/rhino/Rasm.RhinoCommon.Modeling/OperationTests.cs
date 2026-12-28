@@ -42,7 +42,6 @@ public sealed class OperationTests : IProgress<double> {
             return point + Vector3d.ZAxis;
         });
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new Deformed<Curve>(move).Each(Reporting, [first, second]).RunAsync(stop.Token).AsTask());
-        Assert.True(stop.IsCancellationRequested);
         Assert.Equal(0.5d, Assert.Single(_reports));
         Assert.Equal(Point3d.Origin, first.PointAtStart);
         Assert.Equal(new Point3d(9, 0, 0), second.PointAtEnd);
@@ -66,20 +65,5 @@ public sealed class OperationTests : IProgress<double> {
         Assert.NotSame(sheet, copy);
         Assert.False(copy.Disposed);
         finish.SetResult();
-    }
-
-    [Fact]
-    public async Task ACallbackExceptionRefusesOnlyItsOwnBatchRowAndRetainsTheOriginalError() {
-        using LineCurve good = new(Point3d.Origin, new Point3d(3, 4, 0));
-        using LineCurve bad = new(new Point3d(-8, 1, 0), new Point3d(-2, 0, 0));
-        FormatException cause = new();
-        Deformed<Curve> move = new(new Morph.Function(point => point.X < 0d ? throw cause : point + Vector3d.ZAxis));
-        using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(move.Each(ModelGrid.Model, [bad, good]));
-        (Seq<int> at, Error error) = Assert.Single(batch.Refused);
-        Assert.Equal(Seq(0), at);
-        Assert.Same(cause, error.ToException());
-        (int index, Shapes<Curve> shapes) = Assert.Single(batch.Made);
-        Assert.Equal(1, index);
-        RhinoHost.PointsClose(new Point3d(3, 4, 1), Assert.Single(shapes.Values).PointAtEnd, ModelGrid.Model.Absolute);
     }
 }

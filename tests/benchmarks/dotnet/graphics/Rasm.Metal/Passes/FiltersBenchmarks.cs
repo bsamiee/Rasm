@@ -35,7 +35,7 @@ public class FiltersBenchmarks : FramePassBenchmarks {
     private protected override Picture PassAt(int slot)
         => Regime switch {
             FilterRegime.GaussianPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
-            FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Glare(new GlareCause.Halo(6f / 7f, 128d))),
+            FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Glare(GlareScene.Bloom, Radian: 1d, Gamut.Acescg)),
             FilterRegime.LocalToneSurrounds => new Picture.Filtered(new Picture.Frame(), new ImageFilter.LocalTone([(Extent.Share(1d), 0.1f), (Extent.Share(2d), 0f)], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
             FilterRegime.Defocused => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Defocused(LensPupil.SevenBlades with { AxialColor = 0.05f }, 16d) {
                 Share = Some<Picture>(new Picture.Generated(Extent, new ProceduralField.Focus(
@@ -45,14 +45,14 @@ public class FiltersBenchmarks : FramePassBenchmarks {
 
     private (int Dark, int Bright) Probes => (Extent.Width / 4, 3 * Extent.Width / 4);
 
-    private protected override FramePixels Source(uint seed)
+    private protected override FramePixels Source(int seed)
         => Regime switch {
             FilterRegime.GaussianPyramid => new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated),
                 PixelSamples.Fill(Extent.Width, Extent.Height, at => new Vector4(
-                    at.X < Extent.Width / 2 ? 0f : 1f, at.Y < Extent.Height / 2 ? 0f : 1f, (float)(at.X + at.Y + seed % 3u) / Extent.Width, 1f))),
+                    at.X < Extent.Width / 2 ? 0f : 1f, at.Y < Extent.Height / 2 ? 0f : 1f, (float)(at.X + at.Y + seed % 3) / Extent.Width, 1f))),
             FilterRegime.LocalToneSurrounds => new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Straight),
                 PixelSamples.Fill(Extent.Width, Extent.Height, at => {
-                    int stops = 3 + (int)(seed % 3u);
+                    int stops = 3 + seed % 3;
                     bool probe = at.Y == Extent.Height / 2 && (at.X == Probes.Dark || at.X == Probes.Bright);
                     float level = float.ScaleB(Metering.MiddleGray, probe ? 0 : at.X < Extent.Width / 2 ? -stops : stops);
                     return new Vector4(2f * level, level, level / 2f, at.Y % 2 is 0 ? 1f : 0.5f);

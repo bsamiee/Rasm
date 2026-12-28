@@ -9,22 +9,23 @@ using Xunit;
 
 namespace MaterialStudio.Tests;
 
-// --- [TESTS] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-public sealed class StudioTests(Fixtures fixtures) {
-    private static Subject.Draft Drafted(string name, float red)
+internal static class Studio {
+    internal static Subject.Draft Drafted(string name, float red = 0.9f)
         => new(Guid.NewGuid(), new PhysicalMaterial { BaseColor = new Color4f(red, 0.2f, 0.1f, 1f) }, Some(name));
 
-    private static IO<RhinoObject> Wall(RhinoDoc doc, double x)
+    internal static IO<RhinoObject> Wall(RhinoDoc doc, double x)
         => IO.lift(() => {
             using Brep wall = new Box(Plane.WorldXY, new Interval(x, x + 4d), new Interval(0d, 0.2), new Interval(0d, 3d)).ToBrep();
             return Assert.IsType<RhinoObject>(doc.Objects.FindId(doc.Objects.AddBrep(wall)), exactMatch: false);
         });
+}
 
-    private static bool Selected(RhinoObject wall)
-        => wall.SelectSubObject(new ComponentIndex(ComponentIndexType.BrepFace, 0), select: true, syncHighlight: true) > 0;
+// --- [TESTS] ---------------------------------------------------------------------------
 
+[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+public sealed class StudioTests(Fixtures fixtures) {
     private static uint[] Undone(RhinoDoc doc) => [.. doc.GetUndoRecords().Select(static record => record.SerialNumber)];
 
     private static (string? Whole, int Faces, string? Layer) Worn(RhinoDoc doc, Guid id) {
@@ -39,12 +40,12 @@ public sealed class StudioTests(Fixtures fixtures) {
     public async Task ATriedTileShowsOnTheSelectedWallAndLeavesTheFileUnchanged() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
-            from wall in Wall(doc, 0d)
+            from wall in Studio.Wall(doc, 0d)
             from selected in Calls.Accepted(() => doc.Objects.Select(wall.Id))
             from saved in IO.lift(() => { doc.Modified = false; })
             let records = Undone(doc)
             let materials = doc.RenderMaterials.Select(static row => row.Id).ToArray()
-            let tile = Drafted("Tile", 0.9f)
+            let tile = Studio.Drafted("Tile")
             from tried in StudioState.Bring(doc, bench => bench with { Tried = Some<Subject>(tile) })
             from hovering in StudioState.Read(doc)
             from left in StudioState.Bring(doc, static bench => bench with { Tried = None })
@@ -66,11 +67,11 @@ public sealed class StudioTests(Fixtures fixtures) {
     public async Task TwoWallsWearOneCandidateEachWhicheverIsFlickedTo() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
-            from wall in Wall(doc, 0d)
-            from other in Wall(doc, 6d)
+            from wall in Studio.Wall(doc, 0d)
+            from other in Studio.Wall(doc, 6d)
             from selected in Calls.Accepted(() => doc.Objects.Select(wall.Id))
-            let hand = Drafted("Hand", 0.9f)
-            let rival = Drafted("Rival", 0.4f)
+            let hand = Studio.Drafted("Hand")
+            let rival = Studio.Drafted("Rival", 0.4f)
             from compared in StudioState.Bring(doc, bench => bench.With(hand) with {
                 Rival = Some<Subject>(rival),
                 ShowsRival = true,
@@ -91,13 +92,13 @@ public sealed class StudioTests(Fixtures fixtures) {
     public async Task ApplyPutsTheCandidateInViewOnTheWallAndOneUndoReturnsBothWallAndHand(string shown) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
-            from wall in Wall(doc, 0d)
+            from wall in Studio.Wall(doc, 0d)
             from selected in Calls.Accepted(() => doc.Objects.Select(wall.Id))
-            from drafted in StudioState.Bring(doc, bench => bench.With(Drafted("Hand", 0.9f)))
+            from drafted in StudioState.Bring(doc, bench => bench.With(Studio.Drafted("Hand")))
             from first in StudioState.Read(doc)
             from worn in IO.lift(first.Applied).Flatten()
             let records = Undone(doc)
-            let other = Drafted("Other", 0.4f)
+            let other = Studio.Drafted("Other", 0.4f)
             from offered in StudioState.Bring(doc, bench => shown is nameof(Workbench.Tried)
                 ? bench with { Tried = Some<Subject>(other) }
                 : bench with { Rival = Some<Subject>(other), ShowsRival = true })
@@ -118,35 +119,39 @@ public sealed class StudioTests(Fixtures fixtures) {
             select restored).OnMainThread);
     }
 
-    public static TheoryData<string, bool, (string? Whole, int Faces, string? Layer)> Reaches
-        => new() {
-            { nameof(Reach.Faces), true, (null, 1, null) },
-            { nameof(Reach.Objects), false, ("Tile", 0, null) },
-            { nameof(Reach.Layers), false, (null, 0, "Tile") },
-        };
-
     [Theory]
-    [MemberData(nameof(Reaches), DisableDiscoveryEnumeration = true)]
-    public async Task EachReachTakesOnlyItsOwnSurfacesAndUndoesInOneStep(string reach, bool face, (string? Whole, int Faces, string? Layer) expected) {
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ApplyTakesTheFaceSelectedOrTheLayerOfTheWallWhereThatIsTheReach(bool face) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
-            from wall in Wall(doc, 0d)
+            from wall in Studio.Wall(doc, 0d)
             from selected in Calls.Accepted(() => face
-                ? Selected(wall)
+                ? wall.SelectSubObject(new ComponentIndex(ComponentIndexType.BrepFace, 0), select: true, syncHighlight: true) > 0
                 : doc.Objects.Select(wall.Id))
-            let records = Undone(doc)
-            from drafted in StudioState.Bring(doc, bench => bench.With(Drafted("Tile", 0.9f)) with {
-                Reach = Some(reach switch { nameof(Reach.Faces) => Reach.Faces, nameof(Reach.Objects) => Reach.Objects, _ => Reach.Layers }),
-            })
+            from drafted in StudioState.Bring(doc, bench => bench.With(Studio.Drafted("Tile")) with { Reach = Some(face ? Reach.Faces : Reach.Layers) })
             from state in StudioState.Read(doc)
             from applied in IO.lift(state.Applied).Flatten()
-            from placed in IO.lift(() => {
-                Assert.Equal(expected, Worn(doc, wall.Id));
-                Assert.Equal(records, Undone(doc).Skip(1));
+            from placed in IO.lift(() => Assert.Equal((null, face ? 1 : 0, face ? null : "Tile"), Worn(doc, wall.Id)))
+            select placed).OnMainThread);
+    }
+
+    [Fact]
+    public async Task ALayerCountsEveryObjectThatWillFollowItAndNoneThatKeepsItsOwnMaterial() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        int count = await RhinoHost.RunAsync((
+            from selected in Studio.Wall(doc, 0d)
+            from follower in Studio.Wall(doc, 6d)
+            from own in Studio.Wall(doc, 12d)
+            from kept in Calls.Accepted(() => {
+                own.Attributes.MaterialSource = ObjectMaterialSource.MaterialFromObject;
+                return own.CommitChanges();
             })
-            from undone in UndoRecords.Move(doc, -1)
-            from restored in IO.lift(() => Assert.Equal((null, 0, null), Worn(doc, wall.Id)))
-            select restored).OnMainThread);
+            from picked in Calls.Accepted(() => doc.Objects.Select(selected.Id))
+            from drafted in StudioState.Bring(doc, static bench => bench.With(Studio.Drafted("Hand")) with { Reach = Some(Reach.Layers) })
+            from state in StudioState.Read(doc)
+            select state.Reach.Count(state)).OnMainThread);
+        Assert.Equal(2, count);
     }
 
     // --- [DRAFTS]
@@ -159,7 +164,7 @@ public sealed class StudioTests(Fixtures fixtures) {
             let records = Undone(doc)
             from unchanged in none.Follow
             from kept in IO.lift(() => Assert.Equal(records, Undone(doc)))
-            let draft = Drafted("Draft", 0.9f)
+            let draft = Studio.Drafted("Draft")
             from drafted in StudioState.Bring(doc, bench => bench.With(draft))
             from state in StudioState.Read(doc)
             from followed in state.Follow

@@ -6,7 +6,7 @@
         <Description>xUnit v3 fixtures of database, key-value and object store servers in containers, on pinned images</Description>
 
         <TargetFramework />
-        <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
+        <TargetFrameworks>$(SharedTargetFrameworks)</TargetFrameworks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

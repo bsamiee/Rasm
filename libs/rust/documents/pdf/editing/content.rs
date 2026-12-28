@@ -101,6 +101,7 @@ impl<'source> Graphics<'source> {
                         })
                         .transpose()
                 };
+
                 let before = write(background)?;
                 let after = write(foreground)?;
                 let contents = iter::chain(before, original).chain(after).map(Object::Reference).collect::<Vec<_>>();
@@ -134,6 +135,7 @@ fn revision(document: &Document, selected: &IndexMap<usize, Vec<Addition<'_>>>) 
             let mut groups = selected.values().flatten().filter_map(|addition| addition.group).peekable();
             let registered = groups.peek().map(|_| layers::identifiers(prior)).transpose()?.into_iter().flatten().collect::<Result<HashSet<_>, _>>()?;
             groups.try_for_each(|group| registered.contains(&group).ok_or(PdfError::Group(group)))?;
+
             let artwork = import_pages(updated, Some(document), selected.values().flatten().map(|addition| &addition.artwork))?;
             selected.iter().try_for_each(|(&index, additions)| {
                 let page = document.page(index)?;
@@ -146,6 +148,7 @@ fn revision(document: &Document, selected: &IndexMap<usize, Vec<Addition<'_>>>) 
                     let operations = iter::once(artifact).chain(placement.paint(to_user, name)?).chain([Operation::new("EMC", Vec::new())]);
                     graphics.layered(stacking, [group], operations).map_err(PdfError::from)
                 })?;
+
                 let sheet = graphics.finish(updated)?;
                 updated.set_object(id, sheet);
                 Ok::<_, PdfError>(())

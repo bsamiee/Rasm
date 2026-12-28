@@ -42,8 +42,3 @@ def test_pens_keep_their_width_at_any_distance_and_dash_what_is_hidden(camera_sc
     assert hidden.any()
     assert not hidden.all()
     assert settled(LineArt.read(drawing, "probe")) == pens
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ()

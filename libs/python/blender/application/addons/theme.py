@@ -7,7 +7,6 @@ import math
 from typing import Final, Literal, Self, SupportsFloat, TYPE_CHECKING
 
 import bpy
-from expression import Option, Some
 import gpu
 import mathutils
 import msgspec
@@ -214,7 +213,7 @@ def display_color(values: Shade) -> Color:
             raise ValueError(values)
 
 
-def label_color(context: bpy.types.Context, emboss: Literal["NORMAL", "NONE", "NONE_OR_STATUS", "PULLDOWN_MENU", "PIE_MENU"], widget: Option[WidgetRole], /, *, selected: bool) -> Color:
+def label_color(context: bpy.types.Context, emboss: Literal["NORMAL", "NONE", "NONE_OR_STATUS", "PULLDOWN_MENU", "PIE_MENU"], widget: WidgetRole | None, /, *, selected: bool) -> Color:
     """Returns the text color a layout gives a label, from its embossed role or the region it sits in."""
     metrics = Metrics.read(context)
     ui = metrics.theme.user_interface
@@ -223,7 +222,7 @@ def label_color(context: bpy.types.Context, emboss: Literal["NORMAL", "NONE", "N
             colors = ui.wcol_menu_item
         case "PIE_MENU", _, _, _:
             colors = ui.wcol_pie_menu
-        case "NORMAL", Some(role), _, _:
+        case "NORMAL", role, _, _ if role is not None:
             colors = role(ui)
         case _, _, bpy.types.Area(type=space), bpy.types.Region(type=kind):
             theme = Theme(space=space, region=kind, preferences=metrics.preferences)
@@ -289,4 +288,4 @@ def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItem
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Spacing", "Theme", "display_color", "hdr_active"]
+__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Spacing", "display_color", "hdr_active"]

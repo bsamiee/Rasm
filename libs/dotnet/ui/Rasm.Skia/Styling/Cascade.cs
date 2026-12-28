@@ -1,9 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
-using BitFaster.Caching.Lru;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
+using Rasm.Skia.Rendering;
 using Rasm.Typography;
 using SkiaSharp;
 using UnitsNet;
@@ -16,7 +15,7 @@ namespace Rasm.Skia.Styling;
 internal sealed record RoleStyle {
     private static readonly ColorValue s_inherited = new ColorValue.Current(ContextColor.Text);
     private static readonly Shape s_rounded = new Shape.Rounded();
-    private static readonly ConditionalWeakTable<RoleStyle, FastConcurrentLru<(ColorValue Ink, Option<ColorValue> Data), Option<(Unicolour Pigment, Lazy<SKColorF> Color)>>> s_inks = [];
+    private static readonly DerivedCache<RoleStyle, (ColorValue Ink, Option<ColorValue> Data), Option<(Unicolour Pigment, Lazy<SKColorF> Color)>> s_inks = new(capacity: 64);
 
     private readonly int _hash;
 
@@ -26,13 +25,12 @@ internal sealed record RoleStyle {
     internal Phase Phase { get; }
     internal ViewStyle Cascaded { get; }
     internal SolvedType Type { get; }
-    internal TextFace Face { get; }
+    internal TextStyle TextStyle { get; }
     internal TextPaint TextPaint { get; }
     internal MotionLevel Motion { get; }
     internal float Opacity { get; }
     internal float Overhang { get; }
     internal float HalfStroke { get; }
-    internal float StrokeOffset { get; }
     private bool Faded { get; }
     private Phase Shown { get; }
     private ViewStyle Basis { get; }
@@ -44,6 +42,7 @@ internal sealed record RoleStyle {
     private HashMap<LengthProperty, StyleLength> Lengths { get; }
 
     internal Option<ColorValue> Solid { get; }
+    internal Option<ColorValue> Lead { get; }
     internal PaintInputs Inputs { get; }
     internal PaintInputs FilterInputs { get; }
     internal PaintInputs BackdropInputs { get; }
@@ -76,28 +75,18 @@ internal sealed record RoleStyle {
             * (float)(ownsRole || !enclosing.Exists(held => held.Cascaded.Opacity == Cascaded.Opacity) ? Cascaded.Opacity.IfNone(Fraction.MaxValue) : Fraction.MaxValue);
         Lengths = enclosing.Map(static held => held.Lengths.Filter(static (length, _) => length.Inherited)).IfNone([])
             .Union(Cascaded.Lengths, Merge: static (_, _, over) => over);
-        Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
+        TextStyle = enclosing.Map(static held => held.TextStyle).IfNone(TextStyle.Empty).Combine(Cascaded.TextStyle);
         TextPaint = enclosing.Map(static held => held.TextPaint).IfNone(TextPaint.Empty).Combine(Cascaded.TextPaint);
         Type = ((type || Cascaded.Type).Map(theme.Typed) || enclosing.Map(static held => held.Type)).IfNone(() => theme.Typed(TypeRole.Body));
         Solid = ContextColor.Fill.Colors(Cascaded).Head;
-        HalfStroke = Strokes.IsEmpty ? 0f : this[LengthProperty.Stroke] / 2f;
+        Lead = ContextColor.Stroke.Colors(Cascaded).Head || Solid;
+        HalfStroke = Strokes.Map(Weight).Max(0f) / 2f;
         FilterInputs = PaintInputs.Of(Filters.Map(static filter => filter.Inputs));
         BackdropInputs = PaintInputs.Of(Backdrop.Map(static held => held.Effects).IfNone([]).Map(static filter => filter.Inputs));
-        PaintInputs inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs)
-            + [FilterInputs, BackdropInputs, new(Strokes.Exists(static stroke => stroke.Timed), Pointing: false, [])]);
+        PaintInputs inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs) + Strokes.Map(static stroke => stroke.Inputs) + [FilterInputs, BackdropInputs]);
         Inputs = inputs with { Timed = inputs.Timed && Motion == MotionLevel.Full };
-        StrokeOffset = role == StyleRole.FocusRing ? this[LengthProperty.Gap] + HalfStroke : -HalfStroke;
-        Overhang = float.Max(Shadow.Outset(Shadows), Strokes.Map(stroke => {
-            using SKPaint paint = new() {
-                Style = SKPaintStyle.Stroke, StrokeWidth = this[LengthProperty.Stroke], StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, StrokeMiter = stroke.MiterLimit,
-            };
-            return stroke.Patterns.Add([]).Map(pattern => {
-                using SKPathEffect? effect = PathEffect.Compose(pattern, paint.StrokeWidth, clock: 0f).ValueUnsafe();
-                paint.PathEffect = effect;
-                return paint.GetFastBounds(SKRect.Empty, out SKRect reach)
-                    ? float.Max(float.Max(-reach.Left, reach.Right), float.Max(-reach.Top, reach.Bottom)) : HalfStroke;
-            }).Max(HalfStroke) + float.Max(0f, StrokeOffset);
-        }).Max(0f));
+        Overhang = float.Max(Shadow.Outset(Shadows + TextPaint.Shadows.IfNone([])),
+            Strokes.Map(stroke => stroke.Reach(Weight(stroke)) + float.Max(0f, Rim(stroke))).Max(0f));
         _hash = HashCode.Combine(role, Phase.Tone, Phase.Marks.Count, Accent, Motion, Opacity, Type, background);
     }
 
@@ -105,7 +94,7 @@ internal sealed record RoleStyle {
         => ReferenceEquals(this, other)
             || (other is not null && _hash == other._hash && ReferenceEquals(Role, other.Role)
                 && Faded == other.Faded && Motion == other.Motion && Accent == other.Accent && Opacity.CompareTo(other.Opacity) is 0
-                && Shown == other.Shown && States == other.States && Type == other.Type && Face == other.Face && TextPaint == other.TextPaint
+                && Shown == other.Shown && States == other.States && Type == other.Type && TextStyle == other.TextStyle && TextPaint == other.TextPaint
                 && Basis == other.Basis && Background == other.Background && Colors == other.Colors && Beneath == other.Beneath
                 && Solved == other.Solved && Enclosing == other.Enclosing);
 
@@ -146,11 +135,19 @@ internal sealed record RoleStyle {
         => (Lengths.Find(length)
             || (length == LengthProperty.Extent && Shape.Weighted ? Lengths.Find(LengthProperty.Icon) || LengthProperty.Icon.Default : None)
             || length.Default)
-            .Map(stated => Solved.Points(Phase.Has(StyleState.Compact) ? stated.Scaled((float)Solved.Theme.Metrics.Compact) : stated));
+            .Map(Points);
+
+    internal float Weight(Stroke stroke) => stroke.Width.Match(Some: Points, None: () => this[LengthProperty.Stroke]);
+
+    internal float Rim(Stroke stroke) => stroke.Alignment.Side * (Weight(stroke) / 2f + Points(stroke.Offset));
+
+    private float Points(StyleLength stated) => Solved.Points(Phase.Has(StyleState.Compact) ? stated.Scaled((float)Solved.Theme.Metrics.Compact) : stated);
 
     // --- [COLORS]
 
     internal Option<SKColorF> Color(ColorValue value) => Color(value, None);
+
+    internal Seq<(Shadow Shadow, SKColorF Color)> Cast(Seq<Shadow> shadows) => shadows.Choose(shadow => Color(shadow.Color).Map(color => (Shadow: shadow, Color: color))).Strict();
 
     internal Option<SKColorF> Color(ColorValue value, Option<ColorValue> data)
         => Resolved(value, data).Map(static held => held.Color.Value);
@@ -159,8 +156,8 @@ internal sealed record RoleStyle {
         => Resolved(value, data).Map(static held => held.Pigment);
 
     private Option<(Unicolour Pigment, Lazy<SKColorF> Color)> Resolved(ColorValue value, Option<ColorValue> data)
-        => s_inks.GetValue(this, static _ => new(capacity: 64)).GetOrAdd((value, data), static (input, style) =>
-            style.Pigment(input.Ink, input.Data, [], style.Shown).Map(pigment => (pigment, new Lazy<SKColorF>(() => pigment.Mapped(style.Solved.Theme.ColorScheme.Gamut)))), this);
+        => s_inks.GetOrAdd(this, (value, data), static (input, style) =>
+            style.Pigment(input.Ink, input.Data, [], style.Shown).Map(pigment => (pigment, new Lazy<SKColorF>(() => pigment.Mapped(style.Solved.Theme.ColorScheme.Gamut)))));
 
     private Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
         Seq<ColorValue> next = value.Cons(path);
@@ -190,18 +187,15 @@ internal sealed record RoleStyle {
 }
 
 internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet Sheet, RoleStyle Enclosing, SKColorF Background) {
-    private const int RootCapacity = 64;
-    private const int ScopeCapacity = 1024;
-
-    private static readonly ConditionalWeakTable<SolvedTheme, FastConcurrentLru<(PaneColors Colors, Tier Tier), Cascade>> s_roots = [];
-    private static readonly ConditionalWeakTable<SolvedTheme, FastConcurrentLru<(Cascade Scope, Option<StyleRole> Role, HashSet<StyleState> States, Option<Fraction> Surface,
-        Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type), Cascade>> s_entered = [];
+    private static readonly DerivedCache<SolvedTheme, (PaneColors Colors, Tier Tier), Cascade> s_roots = new(capacity: 64);
+    private static readonly DerivedCache<SolvedTheme, (Cascade Scope, Option<StyleRole> Role, HashSet<StyleState> States, Option<Fraction> Surface,
+        Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type), Cascade> s_entered = new(capacity: 1024);
 
     internal static Cascade Root(SolvedTheme theme, PaneColors colors, Tier tier)
-        => s_roots.GetValue(theme, static _ => new(RootCapacity)).GetOrAdd((colors, tier), static (key, solved) => {
+        => s_roots.GetOrAdd(theme, (colors, tier), static (key, solved) => {
             SKColorF background = key.Colors.Ground.ToSKColorF().WithAlpha((float)key.Colors.Opacity);
             return new(solved, key.Colors, solved.Sheet, new(solved, key.Colors, key.Colors, solved.Sheet, key.Tier.Role, [], None, None, None, None, background), background);
-        }, theme);
+        });
 
     public bool Equals([NotNullWhen(true)] Cascade? other)
         => ReferenceEquals(this, other)
@@ -223,7 +217,7 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
     }
 
     private Cascade Entered(Option<StyleRole> role, HashSet<StyleState> states, Option<Fraction> surface, Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type)
-        => s_entered.GetValue(Theme, static _ => new(ScopeCapacity)).GetOrAdd((this, role, states, surface, tint, motion, type), static entry => {
+        => s_entered.GetOrAdd(Theme, (this, role, states, surface, tint, motion, type), static (entry, _) => {
             Cascade scope = entry.Scope;
             (PaneColors own, SKColorF ground) = entry.Role.IsSome ? (scope.Colors, scope.Background) : (scope.Enclosing.Colors, scope.Enclosing.Background);
             RoleStyle style = new(scope.Theme, own, scope.Colors, scope.Sheet, entry.Role.IfNone(scope.Enclosing.Role), entry.States, scope.Enclosing,

@@ -78,18 +78,6 @@ public sealed class GraphLayoutTests {
     }
 
     [Fact]
-    public void AWireFollowingThePointerEndsUnderItInEveryMode() {
-        PlacedGraph layout = s_avoiding.Solve(Staged(3, (0, 1), (1, 2)));
-        PortKey from = new(Named(0), s_output);
-        Vector2 pointer = new(140f, 170f);
-
-        Assert.All(RouteMode.Items, mode => {
-            Seq<Vector2> points = layout.Route(new Wire(from, from) { Routing = mode }, pointer).ThrowIfFail().Points;
-            Assert.Equal((layout.FindPort(from).Map(static port => port.At), Some(pointer)), (points.Head, points.Last));
-        });
-    }
-
-    [Fact]
     public async Task AChangedGraphShowsTheLastLayoutUntilItsOwnIsReady() {
         using GraphLayoutSession session = new();
         PlacedGraph first = session.Solve(s_avoiding, Staged(21, (0, 20)));

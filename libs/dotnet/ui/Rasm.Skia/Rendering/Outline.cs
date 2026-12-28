@@ -12,7 +12,7 @@ namespace Rasm.Skia.Rendering;
 internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curve, SKRect Frame, float Offset, float Inset, float Turn, bool Mirrored, int Weight) {
     internal static OutlineKey Of(Shape shape, LayoutNode layout, SKRect frame, float offset)
         => new(shape, layout.Corners, layout.Style.Curve, frame, offset, layout.Style[LengthProperty.Inset], layout.Style.Cascaded.Turn.IfNone(0f), layout.Mirrors && shape is Shape.Icon { Mirrors: true },
-            shape.Weighted ? layout.Style.Type.Face.Combine(layout.Style.Face).Weight.IfNone((int)SKFontStyleWeight.Normal) : (int)SKFontStyleWeight.Normal);
+            shape.Weighted ? layout.Style.Type.TextStyle.Combine(layout.Style.TextStyle).Weight.IfNone((int)SKFontStyleWeight.Normal) : (int)SKFontStyleWeight.Normal);
 
     internal static OutlineKey Glyph(Shape.Icon shape, LayoutNode layout, SKRect box) => Of(shape, layout, box, 0f) with { Inset = 0f, Turn = 0f };
 }
@@ -22,6 +22,8 @@ internal abstract class Outline : IDisposable {
         private readonly SKRoundRect _shape = Radii(key.Corners, key.Frame, key.Offset);
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(_shape, paint);
+
+        internal override SKPath Dashed(StrokeLine line) => Built(path => path.AddRoundRect(_shape, SKPathDirection.Clockwise)).Using(line.Fitted);
 
         internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipRoundRect(_shape, operation, antialias: true);
 
@@ -53,6 +55,8 @@ internal abstract class Outline : IDisposable {
         internal SKPath Path => path;
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(Path, paint);
+
+        internal override SKPath Dashed(StrokeLine line) => line.Fitted(Path);
 
         internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipPath(Path, operation, antialias: true);
 
@@ -100,6 +104,8 @@ internal abstract class Outline : IDisposable {
     // --- [DRAWING]
 
     internal abstract void Draw(SKCanvas canvas, SKPaint paint);
+
+    internal abstract SKPath Dashed(StrokeLine line);
 
     internal abstract void Clip(SKCanvas canvas, SKClipOperation operation);
 

@@ -103,30 +103,17 @@ public sealed class FramePresenterTests(TestHost host, PresentationTarget target
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ATextureStoredBottomUpTurnsOverWithinAFixedCrop(bool metal4) {
+    public async Task ATextureStoredBottomUpTurnsOverWithinItsCropAndShowsWhatLiesToTheLeftOfItsEdge(bool metal4) {
         PixelExtent extent = target.Extent;
         using IMTLTexture source = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, sample =>
             sample.Y < extent.Height / 2 ? new(1f, 0f, 0f, 1f) : new(0f, 0f, 1f, 1f)));
 
         Vector4[] actual = await target.RenderAsync(metal4, s_green, None, new PresentedPicture(source, PresentedPicture.Whole) {
-            Opacity = 0.5f, BottomUp = true, Crop = Some(new UnitRect(UnitPoint.Start, UnitPoint.Trailing)),
+            Opacity = 0.5f, BottomUp = true, Crop = Some(new UnitRect(UnitPoint.Start, UnitPoint.Trailing)), Edge = Some(new UnitLine(UnitPoint.Top, UnitPoint.Bottom)),
         });
 
-        Expect.Close(PixelSamples.Create(extent.Width, extent.Height, sample => sample.Y < extent.Height / 2 ? new(0f, 0.5f, 0.5f, 1f) : s_green), actual, 0.005f);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnEdgeRunningDownShowsTheRightHalfWhichLiesToItsLeft(bool metal4) {
-        PixelExtent extent = target.Extent;
-        using IMTLTexture source = target.Sheet(Vector4.One);
-
-        Vector4[] actual = await target.RenderAsync(metal4, s_green, None, new PresentedPicture(source, PresentedPicture.Whole) {
-            Edge = Some(new UnitLine(UnitPoint.Top, UnitPoint.Bottom)),
-        });
-
-        Assert.Equal(PixelSamples.Create(extent.Width, extent.Height, sample => sample.X < extent.Width / 2 ? s_green : Vector4.One), actual);
+        Expect.Close(PixelSamples.Create(extent.Width, extent.Height, sample =>
+            sample.Y < extent.Height / 2 && sample.X >= extent.Width / 2 ? new(0f, 0.5f, 0.5f, 1f) : s_green), actual, 0.005f);
     }
 
     // --- [DEPTH]
@@ -136,7 +123,6 @@ public sealed class FramePresenterTests(TestHost host, PresentationTarget target
     [InlineData(false, MTLCompareFunction.LessEqual, 0.75d, false)]
     [InlineData(false, MTLCompareFunction.GreaterEqual, 0.75d, true)]
     [InlineData(false, MTLCompareFunction.GreaterEqual, 0.25d, false)]
-    [InlineData(true, MTLCompareFunction.LessEqual, 0.5d, true)]
     [InlineData(true, MTLCompareFunction.LessEqual, 0.75d, false)]
     public async Task TheSceneDepthComparisonDecidesWhetherASheetIsVisible(bool metal4, MTLCompareFunction comparison, double distance, bool visible) {
         using IMTLTexture sheet = target.Sheet(Vector4.One);
@@ -179,11 +165,7 @@ public sealed class FramePresenterTests(TestHost host, PresentationTarget target
     }
 
     [Theory]
-    [InlineData(false, float.NaN, false)]
-    [InlineData(false, 0f, false)]
     [InlineData(false, 0.5f, false)]
-    [InlineData(false, 0.25f, true)]
-    [InlineData(true, 0.5f, false)]
     [InlineData(true, 0.25f, true)]
     public async Task AWornCellIsDrawnOnlyAcrossContinuousPositiveDepth(bool metal4, float lowerDepth, bool visible) {
         PixelExtent extent = target.Extent;

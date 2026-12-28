@@ -1,22 +1,17 @@
-"""Records of a shader listing by path, and their controls as Blender properties in scene units."""
+"""What a stage holds by path, and its controls as Blender properties in scene units."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from functools import lru_cache, reduce
-from itertools import starmap
 from math import floor, log10
-import re
 from typing import Final, TYPE_CHECKING
 
-from expression import option
-from expression.collections import seq
-from idprop.types import IDPropertyUIManager
+from idprop.types import IDPropertyArray
 import msgspec
 import numpy
 
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.records.iterables import grouped
 from rasm.records.names import label
-from rasm.textures.materials.listing import Choice, Control, Listing, Part, Preset, SlotKind, Stage, Value
+from rasm.textures.materials.listing import Control, Part, path_steps, Slot, SlotKind, Stage, Value
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -28,38 +23,26 @@ _SUBTYPES: Final[Mapping[str, "rna_enums.PropertySubtypeItems"]] = {"m": "DISTAN
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Outline(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Everything a stage holds at given list sizes, by whole path."""
+class Outline(msgspec.Struct, frozen=True, eq=False):
+    """Everything a stage holds at given list lengths, by whole path."""
 
     controls: Mapping[str, Control]
     parts: Mapping[str, Part]
-    pictures: tuple[str, ...]
-    guides: tuple[str, ...]
-    lists: Mapping[str, str]
-    responses: tuple[str, ...]
-    fields: tuple[str, ...]
-    surfaces: tuple[str, ...]
+    slots: Mapping[str, Slot]
 
-    def usual(self, bases: Mapping[str, str], /) -> Mapping[str, Value]:
-        """Value of every control under the presets of the records around it, the nearest one deciding."""
-        presets = {path: preset for path, base in bases.items() if path in self.parts and (preset := self.parts[path].bases.get(base)) is not None}
+    def paths(self, kind: SlotKind, /) -> tuple[str, ...]:
+        """Paths of the slots of one kind."""
+        return tuple(path for path, slot in self.slots.items() if slot.kind is kind)
 
-        def stated(control: Control, /) -> Value:
-            around = max((path for path in presets if not path or control.path.startswith(f"{path}.")), key=len, default="")
-            preset, path = presets.get(around, Preset("")), control.path.removeprefix(f"{around}.") if around else control.path
-            return preset.names.get(path, "") if control.named else control.stated(preset.values.get(path, (0,) * control.lanes))
-
-        return {path: stated(control) for path, control in self.controls.items()}
+    def control(self, path: str, /) -> Control | None:
+        """The control at a path, or the one that `color[1]` names a lane of."""
+        whole = self.controls.get(path.rpartition("[")[0])
+        return self.controls.get(path, None if whole is None else msgspec.structs.replace(whole, lanes=1, kind="number"))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [PATHS]
-
-
-def path_steps(path: str, /) -> tuple[str | int, ...]:
-    """Splits a control path into the names and positions it passes."""
-    return tuple(int(step[1:-1]) if step.startswith("[") else step for step in re.findall(r"[^.\[\]]+|\[\d+\]", path))
+# --- [DOCUMENTS]
 
 
 def stated(document: object, path: str, /) -> object:
@@ -77,83 +60,54 @@ def stated(document: object, path: str, /) -> object:
     return reduce(entered, path_steps(path), document)
 
 
-def nested(rows: Iterable[tuple[tuple[str | int, ...], object]], /) -> object:
-    """Builds the document object that holds each value at its path, a run of positions as a list."""
-    held = grouped((steps[0], (steps[1:], value)) for steps, value in rows)
-    built = {step: within[0][1] if not within[0][0] else nested(within) for step, within in held.items()}
-    positions = sorted(step for step in built if isinstance(step, int))
-    return [built[position] for position in positions] if positions else built
-
-
-def records(part: Part, listing: Listing, sizes: Mapping[str, int], prefix: str = "", /) -> Iterator[tuple[str, Part]]:
-    """Yields the prefix and the part of a stage's own record and of every entry in its lists."""
-    yield prefix, part
-    for slot in part.slots:
-        if slot.kind is SlotKind.ROWS:
-            for index in range(sizes.get(f"{prefix}{slot.path}", 0)):
-                yield from records(listing.parts[slot.part], listing, sizes, f"{prefix}{slot.path}[{index}].")
-
-
-def preset_sizes(stage: Stage, listing: Listing, base: str, sizes: tuple[tuple[str, int], ...] = (), /) -> tuple[tuple[str, int], ...]:
-    """Counts the entries a preset gives every list of a stage, lists inside entries after those around them."""
-    preset = stage.bases.get(base, Preset(""))
-    paths = (*preset.values, *preset.names)
-    found = tuple((path, max((int(held[len(path) + 1 :].partition("]")[0]) + 1 for held in paths if held.startswith(f"{path}[")), default=0)) for path in outline(stage, listing, sizes).lists)
-    return found if found == sizes else preset_sizes(stage, listing, base, found)
-
-
-def document_sizes(stage: Stage, listing: Listing, document: Mapping[str, object], sizes: tuple[tuple[str, int], ...] = (), /) -> tuple[tuple[str, int], ...]:
+def list_lengths(stage: Stage, document: Mapping[str, object], /) -> tuple[tuple[str, int], ...]:
     """Counts the entries of every list a record states, lists inside entries after those around them."""
-    found = tuple((path, len(rows) if isinstance(rows := stated(document, path), list) else 0) for path in outline(stage, listing, sizes).lists)
-    return found if found == sizes else document_sizes(stage, listing, document, found)
+
+    def walked(part: Part, prefix: str, /) -> Iterator[tuple[str, int]]:
+        for slot in part.slots:
+            if slot.kind is SlotKind.ROWS and slot.record is not None:
+                path, rows = f"{prefix}{slot.path}", stated(document, f"{prefix}{slot.path}")
+                count = len(rows) if isinstance(rows, list) else 0
+                yield path, count
+                for index in range(count):
+                    yield from walked(slot.record, f"{path}[{index}].")
+
+    return tuple(walked(stage, ""))
 
 
 @lru_cache(maxsize=512)
-def outline(stage: Stage, listing: Listing, sizes: tuple[tuple[str, int], ...] = (), /) -> Outline:
-    """Reads what a stage holds from its listing once for each set of list sizes."""
-    held = tuple(records(stage, listing, dict(sizes)))
+def outline(stage: Stage, lengths: tuple[tuple[str, int], ...] = (), /) -> Outline:
+    """Reads what a stage holds from its listing, once for each set of list lengths."""
+    counts = dict(lengths)
 
-    def slots(kind: SlotKind, /) -> tuple[str, ...]:
-        return tuple(f"{prefix}{slot.path}" for prefix, part in held for slot in part.slots if slot.kind is kind)
+    def records(part: Part, prefix: str, /) -> Iterator[tuple[str, Part]]:
+        yield prefix, part
+        for slot in part.slots:
+            if slot.kind is SlotKind.ROWS and slot.record is not None:
+                for index in range(counts.get(f"{prefix}{slot.path}", 0)):
+                    yield from records(slot.record, f"{prefix}{slot.path}[{index}].")
 
+    held = tuple(records(stage, ""))
+    inside = ((f"{prefix}{member.path}", member.record) for prefix, part in held for member in part.parts if member.record is not None)
     return Outline(
-        controls={path: msgspec.structs.replace(control, path=path) for prefix, part in held for control in part.controls for path in (f"{prefix}{control.path}",)},
-        parts={path: part for prefix, part in held for path, part in ((prefix.removesuffix("."), part), *((f"{prefix}{member.path}", listing.parts[member.part]) for member in part.parts))},
-        pictures=slots(SlotKind.PICTURE),
-        guides=slots(SlotKind.GUIDE),
-        lists={f"{prefix}{slot.path}": slot.part for prefix, part in held for slot in part.slots if slot.kind is SlotKind.ROWS},
-        responses=slots(SlotKind.RESPONSE),
-        fields=slots(SlotKind.FIELD),
-        surfaces=slots(SlotKind.SURFACE),
+        controls={f"{prefix}{control.path}": control for prefix, part in held for control in part.controls},
+        parts={**{prefix.removesuffix("."): part for prefix, part in held}, **dict(inside)},
+        slots={f"{prefix}{slot.path}": slot for prefix, part in held for slot in part.slots},
     )
 
 
-@lru_cache(maxsize=8)
-def answer_choices(listing: Listing, /) -> Mapping[str, Control]:
-    """Choices an answer to a field holds beside its points, such as how it blends and where the field is read."""
-    interface = listing.interface
-    members = (member for name in ("field_response", "field_control") if name in interface.records for member in interface.records[name].members.values())
-    return {
-        member.name: Control(path=member.name, offset=member.offset, scalar="uint32", lanes=1, code="1", color=False, cases=tuple(starmap(Choice, interface.cases[member.type].items())))
-        for member in members
-        if member.type.startswith("field_") and member.type in interface.cases
-    }
-
-
-# --- [CONVERSION]
+# --- [PROPERTIES]
 
 
 def property_value(control: Control, value: Value, unit: float, /) -> Value:
     """Returns a value as Blender holds it, a length in scene units and a choice as the position of its item."""
     match value:
-        case str() if control.cases:
-            return next(index for index, case in enumerate(control.cases) if case.name == value)
         case str():
-            return value
+            return next((index for index, case in enumerate(control.cases) if case.name == value), 0) if control.cases else value
         case tuple():
-            return tuple(_lane(control, unit, lane) for lane in value)
+            return tuple(_lane(control, lane, unit) for lane in value)
         case _:
-            return _lane(control, unit, value)
+            return _lane(control, value, unit)
 
 
 def control_value(control: Control, held: object, unit: float, /) -> Value:
@@ -167,51 +121,56 @@ def control_value(control: Control, held: object, unit: float, /) -> Value:
     return lanes if numbers.ndim else lanes[0]
 
 
-def _lane(control: Control, unit: float, value: float, /) -> float:
-    number = control.number(value)
-    if control.cases:
-        return next((index for index, case in enumerate(control.cases) if case.value == number), 0)
-    if control.code == "m":
-        return number / unit
-    return float(number) if isinstance(number, int) and control.scalar == "uint32" else number
+def plain(value: Value, /) -> Value:
+    """Returns the number a constant field gives in all of its lanes, and any other value as it is."""
+    return value[0] if isinstance(value, tuple) and len(set(value)) == 1 else value
 
 
-# --- [PROPERTIES]
+def plain_value(held: object, /) -> object:
+    """Returns a custom property as a document states it."""
+    return held.to_list() if isinstance(held, IDPropertyArray) else held
 
 
 def hold(holder: BpyStruct, key: str, control: Control, value: Value, usual: Value, unit: float, /) -> None:
     """Writes a control on a holder, with its limits, menu and meaning, and its usual value as the one Blender resets to."""
-    held = property_value(control, value, unit)
-    if not equal(holder.get(key), held):
+    held, standard = property_value(control, value, unit), property_value(control, usual, unit)
+    if key not in holder or not _equal(holder[key], held):
         holder[key] = held
-    seq.iter(lambda shown: _described(shown, control, property_value(control, usual, unit), unit))(option.of_optional(holder.id_properties_ui(key)).to_list())
+    shown = holder.id_properties_ui(key)
+    if shown is None:
+        return
+    shown.clear()
+    if control.cases:
+        shown.update(items=[(case.name, case.title or label(case.name), case.meaning) for case in control.cases], default=standard, description=control.meaning)
+    elif isinstance(standard, str):
+        shown.update(default=standard, description=control.meaning)
+    else:
+        least, most, soft_least, soft_most = (None if bound is None else _lane(control, bound, unit) for bound in (control.least, control.most, control.usual_least, control.usual_most))
+        subtype = "COLOR" if control.color else _SUBTYPES.get(control.code, "NONE")
+        shown.update(min=least, max=most, soft_min=soft_least, soft_max=soft_most, subtype=subtype, default=standard, description=control.meaning)
+        if numpy.dtype(control.scalar).kind == "f":
+            numbers = numpy.abs(numpy.atleast_1d(standard))
+            shown.update(precision=min(numpy.finfo(numpy.float32).precision, max(3, 2 - floor(log10(numpy.min(numbers, initial=1.0, where=numbers > 0.0))))))
 
 
 def is_usual(holder: BpyStruct, key: str, /) -> bool:
     """Whether a control holds the value its preset gives it, as an absent one does."""
-    return key not in holder or any(equal(holder[key], shown.as_dict().get("default")) for shown in option.of_optional(holder.id_properties_ui(key)).to_list())
+    shown = holder.id_properties_ui(key) if key in holder else None
+    return shown is None or _equal(holder[key], shown.as_dict().get("default"))
 
 
-def equal(held: object, wanted: object, /) -> bool:
+def _lane(control: Control, value: float, unit: float, /) -> float:
+    number = control.number(value)
+    if control.cases:
+        return next((index for index, case in enumerate(control.cases) if case.value == number), 0)
+    return number / unit if control.code == "m" else float(number) if control.scalar == "uint32" else number
+
+
+def _equal(held: object, wanted: object, /) -> bool:
     """Compares properties at the precision a shader reads."""
-    if isinstance(held, str) or isinstance(wanted, str) or held is None or wanted is None:
+    if isinstance(held, str) or isinstance(wanted, str) or wanted is None:
         return held == wanted
     return numpy.array_equal(numpy.asarray(held, numpy.float32), numpy.asarray(wanted, numpy.float32))
-
-
-def _described(shown: IDPropertyUIManager, control: Control, usual: Value, unit: float, /) -> None:
-    shown.clear()
-    if control.cases:
-        shown.update(items=[(case.name, label(case.name), "") for case in control.cases], default=usual, description=control.meaning)
-    elif isinstance(usual, str):
-        shown.update(default=usual, description=control.meaning)
-    else:
-        least, most, soft_least, soft_most = (None if bound is None else _lane(control, unit, bound) for bound in (control.least, control.most, control.usual_least, control.usual_most))
-        subtype = "COLOR" if control.color else _SUBTYPES.get(control.code, "NONE")
-        shown.update(min=least, max=most, soft_min=soft_least, soft_max=soft_most, subtype=subtype, default=usual, description=control.meaning)
-        if numpy.dtype(control.scalar).kind == "f":
-            stated = numpy.abs(numpy.atleast_1d(usual))
-            shown.update(precision=min(numpy.finfo(numpy.float32).precision, max(3, 2 - floor(log10(numpy.min(stated, initial=1.0, where=stated > 0.0))))))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

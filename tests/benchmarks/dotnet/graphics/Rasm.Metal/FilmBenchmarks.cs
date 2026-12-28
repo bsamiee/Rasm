@@ -16,7 +16,7 @@ public class FilmBenchmarks {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(1920, 1080).ThrowIfFail();
     private static readonly FilmPhotograph s_film = FilmPhotograph.Damaged with { Gauge = FilmGauge.Super16 };
 
-    private readonly Picture _street = Picture.Of(Plates.Hdr(s_extent, new PixelContent.Colors(AlphaConvention.Associated), DeterministicLcg.DefaultSeed, static pixel => pixel with { W = 1f }));
+    private readonly Picture _street = Picture.Of(Plates.Hdr(s_extent, new PixelContent.Colors(AlphaConvention.Associated), map: static pixel => pixel with { W = 1f }));
     private MetalRenderer? _renderer;
     private int _next;
 

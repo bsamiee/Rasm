@@ -576,7 +576,7 @@ auto digest_of(std::ranges::input_range auto&& values, std::uint64_t seed) -> st
 auto name_of(const Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const Rows& rows = reader.rows();
     const auto space = format_space(reader.evaluation().viewport);
-    const auto labelled = magnet.landmark.transform([&rows](std::uint32_t landmark) { return text_of(rows, rows.landmarks[landmark].name); }).or_else([&] {
+    const auto labelled = magnet.detent.transform([&rows](std::uint32_t detent) { return text_of(rows, rows.detents[detent].name); }).or_else([&] {
         return magnet.ruler.and_then([&](std::uint32_t primitive) {
             const rhino_ruler& ruler = *as<rhino_ruler>(rows.primitives[primitive]);
             const double station = Calibration::of(reader, ruler, magnet.component).station_of(magnet.value);
@@ -627,10 +627,10 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
             })
         };
         const Anchors& anchors = current(drag.anchors, key, [&](const Anchor_key&) {
-            const auto landmarks = [&rows](rhino_range range, double side) {
-                return indices_of(range) | std::views::transform([&rows, side](std::uint32_t index) { return Snap_candidate{.value = side * rows.landmarks[index].at, .landmark = index}; });
+            const auto detents = [&rows](rhino_range range, double side) {
+                return indices_of(range) | std::views::transform([&rows, side](std::uint32_t index) { return Snap_candidate{.value = side * rows.detents[index].at, .detent = index}; });
             };
-            const auto opposite = scale_of(row).mirrored ? row.landmarks : rhino_range{};
+            const auto opposite = scale_of(row).mirrored ? row.detents : rhino_range{};
             const auto marks = [&](std::uint32_t primitive) {
                 return stations_of(reader, primitive)
                        | std::views::transform([calibration = Calibration::of(base, *as<rhino_ruler>(rows.primitives[primitive]), component), primitive](const Ruler_station& station) {
@@ -645,10 +645,10 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
                     std::ranges::transform(read, values.begin(), [&](std::uint32_t index) { return index == component ? candidate.value : trial[index]; });
                     return motion_of(base, motion, std::span{values}.first(read.size()));
                 };
-                return Snap_candidate{.value = candidate.value, .landmark = candidate.landmark, .ruler = candidate.ruler, .point = projected(motion_xform_of(varied, changed))};
+                return Snap_candidate{.value = candidate.value, .detent = candidate.detent, .ruler = candidate.ruler, .point = projected(motion_xform_of(varied, changed))};
             };
-            return std::views::concat(landmarks(row.landmarks, 1.0),
-                       landmarks(opposite, -1.0),
+            return std::views::concat(detents(row.detents, 1.0),
+                       detents(opposite, -1.0),
                        rest | std::views::transform([](double value) { return Snap_candidate{.value = value}; }),
                        drag.candidates | std::views::transform(marks) | std::views::join)
                    | std::views::filter([&limit](const Snap_candidate& candidate) { return limit.Includes(candidate.value); })
@@ -663,10 +663,10 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
             });
         return closest.transform([&](const auto& found) {
             const Snap_candidate& pull = found.second;
-            return Magnet{.rows = key.rows, .landmark = pull.landmark, .ruler = pull.ruler, .component = component, .value = pull.value};
+            return Magnet{.rows = key.rows, .detent = pull.detent, .ruler = pull.ruler, .component = component, .value = pull.value};
         });
     };
-    return row.landmarks.count != 0U || rest.has_value() || !drag.candidates.empty() ? nearest() : std::nullopt;
+    return row.detents.count != 0U || rest.has_value() || !drag.candidates.empty() ? nearest() : std::nullopt;
 }
 
 // --- [STEPS]

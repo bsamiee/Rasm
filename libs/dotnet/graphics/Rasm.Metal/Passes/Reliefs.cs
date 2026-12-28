@@ -1,7 +1,6 @@
 using System.Numerics;
 using Foundation;
 using Metal;
-using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
@@ -22,23 +21,15 @@ internal static class Reliefs {
         => Fault.Unless(halvings >= 0 && halvings <= int.Log2(int.Max(source.Width, source.Height)), ImagingReason.Range, (source, halvings))
             .Bind(_ => PixelExtent.Validated(int.Max(source.Width >> halvings, 1), int.Max(source.Height >> halvings, 1)));
 
-    internal static unsafe IO<Unit> Measured(Target target, ImageFilter.ReliefMap relief) {
+    internal static IO<Unit> Measured(Target target, ImageFilter.ReliefMap relief) {
         (imaging_relief_role role, imaging_relief asked, Seq<(imaging_relief_role Role, Option<Picture> Picture)> beside) = Asked(relief);
         imaging_relief_role source = relief.Source is ReliefSource.Normals ? imaging_relief_role.normals : imaging_relief_role.heights;
         int halvings = relief.Measure.Halved;
         return (from other in IO.lift(Fault.Unless(role != source, ImagingReason.Unsupported, relief.Measure))
-                from read in beside.MapM(row => row.Picture.Traverse(target.Scope.Texture).As().Map(texture => (row.Role, Texture: texture)))
-                from made in target.Scope.Record([
-                    new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_relief_plan)), pins => (nint)pins.Of<imaging_relief>(new[] { asked }), target.Extent, [
-                        Held(source, target.Source.Texture),
-                        .. read.Choose(static row => row.Texture.Map(texture => Held(row.Role, texture))),
-                        new PlannedResource((uint)role, halvings is 0 ? Some<IMTLResource>(target.Destination.Texture) : None, Filled: false),
-                    ]) { Wanted = 1UL << (int)role },
-                ], relief.Measure)
-                from placed in halvings is 0 ? IO.pure(unit) : Placed(target, made.Find((0, (uint)role)), halvings)
+                from made in target.Scope.Record(nameof(Planners.imaging_relief_plan), _ => asked, target.Extent, [(role, Some(target.Destination).Filter(_ => halvings is 0))],
+                    [(source, target.Source), .. beside.Map(static row => (row.Role, new PlannedSource(row.Picture)))])
+                from placed in halvings is 0 ? IO.pure(unit) : Placed(target, made.Find(role), halvings)
                 select placed).Bracket();
-
-        static PlannedResource Held(imaging_relief_role role, IMTLTexture texture) => new((uint)role, Some<IMTLResource>(texture), Filled: true);
     }
 
     private static IO<Unit> Placed(Target target, Option<IMTLResource> made, int level)
@@ -46,7 +37,7 @@ internal static class Reliefs {
                .Bind(levels => Optional(levels.CreateTextureView(levels.PixelFormat, MTLTextureType.k2D, new NSRange(level, 1), new NSRange(0, 1))))
                .ToFin(Fault.Of(MetalReason.Refused, (nameof(imaging_relief), level)))))
            from image in target.Scope.Wrap(view)
-           from copied in target.Scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), target.Destination, [image])
+           from copied in target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), target.Destination, [image])
            select copied;
 
     // --- [RECORDS]

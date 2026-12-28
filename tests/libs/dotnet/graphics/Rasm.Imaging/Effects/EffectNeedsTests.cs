@@ -14,7 +14,7 @@ namespace Rasm.Imaging.Tests.Effects;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EffectNeedsTests {
-    private static readonly LensFlare s_dark = LensFlare.Default with { Source = new FlareSource.Sun(), Hotspot = None, Starburst = None, Bar = None, Ring = None, Ghosts = None };
+    private static readonly FlareScene s_dark = new() { Lamps = [new FlareSource.Sun()], Elements = [] };
 
     public static TheoryData<IEffect> Idle => new() {
         new SceneExposure(),
@@ -37,10 +37,10 @@ public sealed class EffectNeedsTests {
 
     [Fact]
     public void OneLitPartOfAFlareAsksForTheDepthThatHidesTheSunAndRefusesASceneWithoutLights() {
-        EffectChain chain = EffectSamples.Chain(s_dark with { Hotspot = Some(-2f) });
+        EffectChain chain = EffectSamples.Chain(s_dark with { Elements = [FlareElement.Glow] });
 
         Assert.Equal<PlaneRole>([PlaneRole.Depth], chain.Needs.Guides);
-        Assert.Equal(s_dark.Source, Expect.FailedReason(
+        Assert.Equal(s_dark.Lamps[0], Expect.FailedReason(
             chain.Graph(new Picture.Frame(), EffectSamples.Context(), EffectFiles.Create()).RunSafe(), ImagingReason.Missing).Subject);
     }
 
@@ -48,8 +48,8 @@ public sealed class EffectNeedsTests {
     public void OnlyActiveRaysRequestTheirSourceAndDestinationMattes() {
         Guid light = Guid.NewGuid();
         Guid owner = Guid.NewGuid();
-        Effect rays = EffectSamples.Entry(LightRays.Default with {
-            Source = new FlareSource.Light(light) { Occlusion = false },
+        Effect rays = EffectSamples.Entry(FlareScene.Beams with {
+            Lamps = [new FlareSource.Light(light) { Foremost = true }],
             From = new CoverageSource.Objects([owner]),
         }) with { Where = new CoverageSource.Subject() };
         Effect suppressed = EffectSamples.Entry(GeometryOutline.Default) with { Mix = 0f };

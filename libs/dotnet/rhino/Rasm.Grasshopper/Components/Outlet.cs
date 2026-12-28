@@ -203,7 +203,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
         => Projected([
             (map.Index.Read(new Column(slot.Under(map.Type, nameof(KeyValuePair<,>.Key)))), static pairs => pairs.Map(static row => Some(row.Key)).Strict()),
             (map.Element.Read(new Column(slot.Under(map.Type, nameof(KeyValuePair<,>.Value)))), static pairs => pairs.Map(static row => Optional(row.Value)).Strict()),
-        ], value => Conversions.Required(value, subject: slot.Key).Bind(map.Indexed.ToEntries).Map(static entries => entries.Strict()));
+        ], value => Conversions.Required(value, subject: slot.Key).Bind(map.ToEntries).Map(static entries => entries.Strict()));
 
     private static Outlet Members(Slot slot, Seq<StateMember> members) {
         Outlet result = Projected(members.Filter(member => !slot.Holds(member.Shape.Type))

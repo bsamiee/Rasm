@@ -4,11 +4,11 @@ schema_version      = "1.0.0"
 id                  = "darkroom"
 version             = "0.1.0"
 name                = "Darkroom"
-tagline             = "Post-production from raw render to finished image"
+tagline             = "Light a scene, grade its renders and deliver the files"
 maintainer          = "Bardia Samiee"
 website             = "https://github.com/bsamiee/Rasm/tree/main/products/apps/blender/darkroom"
 type                = "add-on"
-tags                = ["Compositing", "Render", "Sequencer"]
+tags                = ["Compositing", "Lighting", "Render", "Sequencer"]
 blender_version_min = "5.4.0"
 license             = ["SPDX:GPL-3.0-or-later", "SPDX:MIT"]
 

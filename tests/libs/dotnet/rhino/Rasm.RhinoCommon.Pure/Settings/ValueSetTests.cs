@@ -1,8 +1,5 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using CsCheck;
-using NodaTime;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
@@ -24,10 +21,7 @@ internal abstract record Exposure {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class ValueSetsTests {
-    private static readonly Gen<ValueSet> s_values =
-        Gen.Int[0, 4].Select(Gen.Int[0, 4]).Array[0, 6].Select(static pairs => new ValueSet(HashMap<EntryKey, string>().AddOrUpdateRange(
-            pairs.Select(static pair => (EntryKey.Named("owner", pair.Item1.ToString(CultureInfo.InvariantCulture)), pair.Item2.ToString(CultureInfo.InvariantCulture))))));
+public sealed class ValueSetTests {
 
     // --- [OVERLAYS]
 
@@ -39,34 +33,37 @@ public sealed class ValueSetsTests {
     }
 
     [Fact]
-    public Task APartialPresetKeepsEachCamerasBiasAndUndoRestoresEachOriginalGain()
-        => Gen.Int.Select(Gen.Int, static (gain, bias) => new Exposure.Manual(gain, bias)).Array[2, 12]
-            .Select(Gen.Int).SampleAsync(static async (cameras, gain) => {
-                CancellationToken token = TestContext.Current.CancellationToken;
-                Seq<StateSource<Exposure.Manual>> states = toSeq(cameras).Map(static camera => StateSource.Held(camera)).Strict();
-                IO<Seq<Exposure.Manual>> selection = StateSource.Merged(states).Read;
-                ValueBinding bound = Monoid.combine(states.Map((state, index) => ValueBinding.Of("camera", Guid.NewGuid(), cameras[index], state)));
-                HistoryBinding history = new(Guid.NewGuid(), nameof(Exposure), bound, IO.pure(Instant.FromUnixTimeSeconds(0)));
-                ValueDiff changed = await history.Commit(ValueSet.Fields("camera", new { Gain = gain }), []).RunAsync(token);
-                Assert.Equal(cameras.Count(camera => camera.Gain != gain), changed.Changes.Count);
-                Assert.Equal(cameras.Select(camera => camera with { Gain = gain }), await selection.RunAsync(token));
-                await history.Undo.RunAsync(token);
-                Assert.Equal(cameras, await selection.RunAsync(token));
-            });
+    public void JoinedEditsKeepOnlyTheFieldsTheyLeaveDifferent() {
+        ValueSet start = ValueSet.Read("""{"gain":2,"iso":400,"look":"dusk"}""").ThrowIfFail();
+        ValueSet middle = ValueSet.Read("""{"gain":5,"iso":800}""").ThrowIfFail();
+        ValueSet end = ValueSet.Read("""{"gain":7,"iso":400,"camera":{"Bias":1}}""").ThrowIfFail();
+        ValueDiff joined = start.Diff(middle).Then(middle.Diff(end));
+
+        Assert.Equal("""[{"gain":2,"look":"dusk"},{"camera":{"Bias":1},"gain":7}]""", JsonSerializer.Serialize(joined));
+        Assert.Equal("""[{"camera":{"Bias":1},"gain":7},{"gain":2,"look":"dusk"}]""", JsonSerializer.Serialize(joined.Inverse()));
+    }
+
+    // --- [MATCHES]
 
     [Fact]
-    public void SerializedUndoContainsOnlyFieldsThatDifferFromTheStartingValues()
-        => s_values.Select(s_values, s_values).Sample(static (start, middle, end) => {
-            ValueDiff composed = start.Diff(middle).Then(middle.Diff(end));
-            using JsonDocument undo = JsonDocument.Parse(JsonSerializer.Serialize(composed.Inverse()));
-            EntryKey[] changed = [.. start.Entries.Keys.Concat(end.Entries.Keys).Distinct().Where(key => start.Entries.Find(key) != end.Entries.Find(key))];
+    public void ASharedPresetMustMatchEveryUnlockedCamera() {
+        Guid dim = Guid.NewGuid();
+        Guid bright = Guid.NewGuid();
+        ValueSet selected = new(HashMap((new EntryKey("gain", [], dim), "2"), (new EntryKey("gain", [], bright), "7")));
+        ValueSet preset = ValueSet.Fields("gain", 2);
+        Assert.False(preset.Matches(selected, []));
+        Assert.True(preset.Matches(selected, HashSet(new EntryKey("gain", [], bright))));
+        Assert.False(preset.Matches(selected, HashSet(new EntryKey("gain", []))));
+    }
 
-            Assert.Collection(undo.RootElement.EnumerateArray().Select(static fields => toHashMap(fields.EnumerateObject()
-                    .SelectMany(static owner => owner.Value.EnumerateObject()
-                        .Select(field => (EntryKey.Named(owner.Name, field.Name), field.Value.GetRawText()))))),
-                before => Assert.Equal(end.Entries.Intersect(changed), before),
-                after => Assert.Equal(start.Entries.Intersect(changed), after));
-        });
+    [Fact]
+    public void AMatchingPresetNeedsAtLeastOneUnlockedFieldInCommon() {
+        ValueSet current = ValueSet.Read("""{"gain":2,"iso":400}""").ThrowIfFail();
+        ValueSet preset = ValueSet.Read("""{"gain":2,"iso":800,"unknown":1}""").ThrowIfFail();
+        Assert.True(preset.Matches(current, HashSet(new EntryKey("iso", []))));
+        Assert.False(preset.Matches(current, HashSet(new EntryKey("gain", []))));
+        Assert.False(preset.Matches(current, HashSet(new EntryKey("iso", []), new EntryKey("gain", []))));
+    }
 
     // --- [WRITES]
 

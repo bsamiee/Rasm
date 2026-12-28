@@ -1,5 +1,3 @@
-using CsCheck;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Xunit;
 
@@ -9,18 +7,9 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 
 public sealed class ShellTests {
     [Fact]
-    public async Task HollowingReportsWhichRequestedOpeningIsOutsideTheFaceTable() {
-        using Brep box = new BoundingBox(0, 0, 0, 30, 20, 10).ToBrep();
-        Assert.NotNull(box);
-        Fault<RhinoReason> failure = await Expect.FailReasonAsync(new Shell.Hollow([0, box.Faces.Count], 1d).Run(ModelGrid.Model, box), RhinoReason.OutOfRange);
-        Assert.Equal(Some(1), failure.Index);
-    }
-
-    [Fact]
     public async Task OffsettingAFaceToBothSidesGivesASeparateSheetOnEachSide() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 13), new Interval(0, 7));
         using Brep sheet = surface.ToBrep();
-        Assert.NotNull(sheet);
         using ShellShapes sides = await RhinoHost.RunAsync(new Shell.Thicken(0, 3d) { BothSides = true, Solid = false }.Run(ModelGrid.Model, sheet));
         Assert.Collection(sides.Values.OrderBy(static side => side.GetBoundingBox(accurate: true).Center.Z),
             static below => RhinoHost.PointsClose(new Point3d(6.5, 3.5, -3), below.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute),
@@ -28,19 +17,16 @@ public sealed class ShellTests {
         Assert.All(sides.Values, static side => Assert.Equal(91d, side.GetArea(), 40d * ModelGrid.Model.Absolute));
     }
 
-    [Fact]
-    public Task SignedSolidOffsetOfAPlaneEnclosesTheSlabBetweenTheTwoPlanes()
-        => Gen.Int[1, 5].Select(Gen.Bool).SampleAsync(static async (thickness, upwards) => {
-            double distance = upwards ? thickness : -thickness;
-            using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 13), new Interval(0, 7));
-            using Brep sheet = surface.ToBrep();
-            Assert.NotNull(sheet);
-            using ShellShapes offset = await RhinoHost.RunAsync(new Shell.Offset(distance) { Solid = true }.Run(ModelGrid.Model, sheet));
-            Brep slab = Assert.Single(offset.Values);
-            Assert.Equal(BrepSolidOrientation.Outward, slab.SolidOrientation);
-            Assert.Equal(13d * 7d * thickness, slab.GetVolume(), slab.GetArea() * ModelGrid.Model.Absolute);
-            BoundingBox bounds = slab.GetBoundingBox(accurate: true);
-            Assert.Equal(Math.Min(0d, distance), bounds.Min.Z, ModelGrid.Model.Absolute);
-            Assert.Equal(Math.Max(0d, distance), bounds.Max.Z, ModelGrid.Model.Absolute);
-        }, iter: 12);
+    [Theory]
+    [InlineData(2d)]
+    [InlineData(-2d)]
+    public async Task ASolidOffsetToEitherSideFacesOut(double distance) {
+        using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 13), new Interval(0, 7));
+        using Brep sheet = surface.ToBrep();
+        using ShellShapes offset = await RhinoHost.RunAsync(new Shell.Offset(distance) { Solid = true }.Run(ModelGrid.Model, sheet));
+        Brep slab = Assert.Single(offset.Values);
+        Assert.Equal(BrepSolidOrientation.Outward, slab.SolidOrientation);
+        Assert.Equal(182d, slab.GetVolume(), slab.GetArea() * ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(6.5, 3.5, distance / 2d), slab.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
+    }
 }

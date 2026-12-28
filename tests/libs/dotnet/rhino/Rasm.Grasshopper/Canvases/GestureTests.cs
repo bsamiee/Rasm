@@ -1,7 +1,5 @@
 using Eto.Drawing;
 using Eto.Forms;
-using Grasshopper2.Parameters;
-using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Canvases;
@@ -24,60 +22,33 @@ internal sealed class Counter : IDefined<ObjectDefinition> {
 
 public sealed class GestureTests {
     [Fact]
-    public Task RadioChoicesFollowTheStoredEnumAcrossUndoEvenWhenTheMenuOrderDiffers()
-        => RhinoHost.RunAsync((
-            from document in GrasshopperHost.Inert
-            let relay = new Relay()
-            from placed in IO.lift(() => Assert.True(document.Objects.Add(relay)))
-            let state = relay.Preference(new StoredValueKey<Access>(nameof(Access)), Access.Item, relay.Nomen)
-            let choices = Assert.IsType<CanvasAction.Choice>(CanvasCommand.Choose(relay.Nomen, state, [
-                (new(nameof(Access.Tree), ""), Access.Tree),
-                (new(nameof(Access.Twig), ""), Access.Twig),
-                (new(nameof(Access.Item), ""), Access.Item),
-            ]).Action)
-            from selected in choices.Items[0].Select
-            from stored in state.Read
-            from after in choices.Checked.Read
-            from undone in IO.lift(document.Undo.Undo)
-            from before in choices.Checked.Read
-            from observed in IO.lift(() => {
-                Assert.Equal(Access.Tree, stored);
-                Assert.Equal((true, false, false), (after(0), after(1), after(2)));
-                Assert.Equal((false, false, true), (before(0), before(1), before(2)));
-            })
-            select unit).Bracket().OnMainThread);
-
-    [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public Task EscapeRestoresThePressedFrameAndALateMouseUpCannotCommitTheCancelledDrag()
         => RhinoHost.RunAsync((
             from control in use(static () => new FlexControl())
             let positions = Atom(Seq<RectangleF>())
             let start = new RectangleF(15, 25, 100, 60)
+            let dragged = new RectangleF(35, 25, 100, 60)
             let prior = control.ResponsivesBackwards.ToArray()
             from dragging in (
-                from attached in CanvasDrag.Frame(control, start, start.Size, start.Size,
-                    bounds => IO.lift(() => positions.Swap(rows => rows.Add(bounds))).Map(unit))
+                from attached in CanvasDrag.Frame(control, start, start.Size, start.Size, bounds => IO.lift(() => positions.Swap(rows => rows.Add(bounds))).Map(unit))
                 let responder = Assert.Single(control.ResponsivesBackwards.Except(prior)).Responder
+                let press = Mouse(MouseButtons.Primary, start.Center)
+                let move = Mouse(MouseButtons.Primary, new PointF(85, 55))
+                let release = Mouse(MouseButtons.None, new PointF(85, 55))
                 from observed in IO.lift(() => {
-                    ResponseMouseArgs press = new(new MouseEventArgs(MouseButtons.Primary, Keys.None, start.Center));
-                    ResponseMouseArgs move = new(new MouseEventArgs(MouseButtons.Primary, Keys.None, new PointF(85, 55)));
-                    ResponseMouseArgs release = new(new MouseEventArgs(MouseButtons.None, Keys.None, new PointF(85, 55)));
-                    Assert.Equal(Response.Capture, responder.MouseDown(press));
-                    Assert.Equal(Response.Handled, responder.MouseDown(press));
-                    Assert.Equal(Response.Handled, responder.MouseDrag(move));
-                    Assert.Equal(Response.Release, responder.KeyDown(new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown)));
-                    Assert.Equal(Response.Ignored, responder.MouseUp(release));
-                    Assert.Equal([new RectangleF(35, 25, 100, 60), start], positions.Value);
-                    Assert.Equal(Response.Capture, responder.MouseDown(press));
-                    Assert.Equal(Response.Handled, responder.MouseDrag(move));
-                    Assert.Equal(Response.Release, responder.MouseUp(release));
-                    Assert.Equal(Response.Ignored, responder.KeyDown(new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown)));
-                    Assert.Equal(new RectangleF(35, 25, 100, 60), responder.RegionBoundary);
+                    Assert.Equal((Response.Capture, Response.Handled, Response.Release, Response.Ignored), (responder.MouseDown(press), responder.MouseDrag(move),
+                        responder.KeyDown(new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown)), responder.MouseUp(release)));
+                    Assert.Equal([dragged, start], positions.Value);
+                    Assert.Equal((Response.Capture, Response.Handled, Response.Release, Response.Ignored), (responder.MouseDown(press), responder.MouseDrag(move),
+                        responder.MouseUp(release), responder.KeyDown(new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown))));
+                    Assert.Equal(dragged, responder.RegionBoundary);
                 })
                 select unit).Bracket()
             from detached in IO.lift(() => Assert.Equal(prior, control.ResponsivesBackwards))
             select unit).Bracket().OnMainThread);
+
+    private static ResponseMouseArgs Mouse(MouseButtons buttons, PointF at) => new(new MouseEventArgs(buttons, Keys.None, at));
 
     [Fact]
     public Task TwoDragsOnOneControlUndoSeparatelyAndRedoTheirFinalValuesUnderTheAuthorsVerb()
@@ -86,23 +57,18 @@ public sealed class GestureTests {
             let counter = new CanvasObjectHost<Counter, int>()
             from placed in document.Edit(("Place", nameof(Counter)), DocumentEdit.Place(counter, PointF.Empty))
             let source = counter.Source<int>().ThrowIfFail()
-            let stored = source.Targets.Map(static targets => Assert.Single(targets).Value)
+            let moved = fun((System.Action move) => IO.lift(move).Bind(_ => source.Targets).Map(static targets => Assert.Single(targets).Value))
             let name = new VerbNoun("Increase", nameof(Counter))
             let first = Guid.NewGuid()
-            let second = Guid.NewGuid()
             from started in counter.Modify(Counter.Count, static value => Some(value.IfNone(5) + 3), name, first)
-            from moved in counter.Modify(Counter.Count, static value => value.Map(static count => count * 2), name, first)
-            from changed in counter.Modify(Counter.Count, static value => value.Map(static count => count + 7), name, second)
+            from doubled in counter.Modify(Counter.Count, static value => value.Map(static count => count * 2), name, first)
+            from changed in counter.Modify(Counter.Count, static value => value.Map(static count => count + 7), name, Guid.NewGuid())
             from unchanged in counter.Modify(Counter.Count, static value => value, name, Guid.NewGuid())
             let newest = document.Undo.FirstUndo.Record.Name
-            from undone in IO.lift(document.Undo.Undo)
-            from prior in stored
-            from reversed in IO.lift(document.Undo.Undo)
-            from initial in stored
-            from replayed in IO.lift(document.Undo.Redo)
-            from intermediate in stored
-            from redone in IO.lift(document.Undo.Redo)
-            from final in stored
+            from prior in moved(document.Undo.Undo)
+            from initial in moved(document.Undo.Undo)
+            from intermediate in moved(document.Undo.Redo)
+            from final in moved(document.Undo.Redo)
             from observed in IO.lift(() => {
                 Assert.Equal((name.Verbs, name.Nouns), (newest.Verbs, newest.Nouns));
                 Assert.Equal((16, 5, 16, 23), (prior, initial, intermediate, final));

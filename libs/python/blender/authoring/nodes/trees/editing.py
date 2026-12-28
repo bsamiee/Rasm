@@ -20,21 +20,14 @@ from rasm.records.transactions import commit, remove_on_exit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-NATIVE_NODES: Final[Mapping[type[bpy.types.NodeTree], Mapping[type[bpy.types.Node], type[bpy.types.Node]]]] = MappingProxyType({
-    bpy.types.ShaderNodeTree: MappingProxyType(dict[type[bpy.types.Node], type[bpy.types.Node]]()),
-    bpy.types.CompositorNodeTree: MappingProxyType({
-        bpy.types.ShaderNodeSeparateColor: bpy.types.CompositorNodeSeparateColor,
-        bpy.types.ShaderNodeCombineColor: bpy.types.CompositorNodeCombineColor,
-        bpy.types.ShaderNodeGroup: bpy.types.CompositorNodeGroup,
-        bpy.types.ShaderNodeTexImage: bpy.types.CompositorNodeImage,
-    }),
-    bpy.types.GeometryNodeTree: MappingProxyType({
-        bpy.types.ShaderNodeSeparateColor: bpy.types.FunctionNodeSeparateColor,
-        bpy.types.ShaderNodeCombineColor: bpy.types.FunctionNodeCombineColor,
-        bpy.types.ShaderNodeGroup: bpy.types.GeometryNodeGroup,
-        bpy.types.ShaderNodeTexImage: bpy.types.GeometryNodeImageTexture,
-    }),
-})
+BUILT_TREES: Final = (bpy.types.ShaderNodeTree, bpy.types.GeometryNodeTree, bpy.types.CompositorNodeTree)
+COUNTERPARTS: Final = (
+    (bpy.types.ShaderNodeSeparateColor, bpy.types.FunctionNodeSeparateColor, bpy.types.CompositorNodeSeparateColor),
+    (bpy.types.ShaderNodeCombineColor, bpy.types.FunctionNodeCombineColor, bpy.types.CompositorNodeCombineColor),
+    (bpy.types.ShaderNodeGroup, bpy.types.GeometryNodeGroup, bpy.types.CompositorNodeGroup),
+    (bpy.types.ShaderNodeTexImage, bpy.types.GeometryNodeImageTexture, bpy.types.CompositorNodeImage),
+)
+"""Nodes that have a class of their own in each of those trees, in their order. Every other node one tree shares with another has one class for both."""
 
 TREES: Final[Mapping[type[bpy.types.Node], type[bpy.types.NodeTree]]] = MappingProxyType({
     bpy.types.CompositorNode: bpy.types.CompositorNodeTree,
@@ -53,13 +46,10 @@ def tree_class(kind: type[bpy.types.Node]) -> type[bpy.types.NodeTree]:
 
 
 def node_class(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcome[type[bpy.types.Node]]:
-    """Returns the class a `tree` builds for a shader-tree node class, refusal fault for an unsupported tree."""
-    return (
-        option
-        .of_optional(NATIVE_NODES.get(tree))
-        .map(lambda table: table.get(kind, kind))
-        .to_result_with(lambda: Fault.of(Reason.OUTSIDE, "tree", tree.__name__, member=", ".join(each.__name__ for each in NATIVE_NODES)))
-    )
+    """Returns the class a tree builds for a node class of any of them, a fault for a tree expressions have no nodes for."""
+    if tree not in BUILT_TREES:
+        return Error(Fault.of(Reason.OUTSIDE, "tree", tree.__name__, member=", ".join(each.__name__ for each in BUILT_TREES)))
+    return Ok(next((kinds[BUILT_TREES.index(tree)] for kinds in COUNTERPARTS if kind in kinds), kind))
 
 
 def new_node[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outcome[N]:

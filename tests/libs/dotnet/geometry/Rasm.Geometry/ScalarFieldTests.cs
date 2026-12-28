@@ -29,7 +29,7 @@ public sealed class ScalarFieldTests {
     public void AUnionFindsTheDeepestContainingSolidEvenWithAnUnboundedOperand()
         => Gen.Int[1, 40].Array[2, 24].Select(Gen.Int[-25, 25]).Sample(static (radii, x) => {
             ScalarField plane = ScalarField.HalfSpace.Validated(new(7, 0, 0), new(1e200, 0, 0)).ThrowIfFail();
-            Seq<ScalarField> balls = toSeq(radii).Map(static ScalarField (radius, index) => ScalarField.Sphere.Validated(new(index, 0, 0), radius).ThrowIfFail());
+            Seq<ScalarField> balls = toSeq(radii).Map(static ScalarField (radius, index) => ScalarField.Sphere(new(index, 0, 0), radius).ThrowIfFail());
             ScalarField solid = ScalarField.Combined.Validated(plane.Cons(balls), Combination.Union).ThrowIfFail();
             int nearest = radii.Select((radius, index) => int.Abs(index - x) - radius).Append(x - 7).Min();
 
@@ -39,8 +39,8 @@ public sealed class ScalarFieldTests {
     [Fact]
     public void AConcentricCavityLeavesTheCuttersInteriorOutsideTheBody()
         => Gen.Double[0d, 4d].Sample(static x => {
-            ScalarField body = ScalarField.Sphere.Validated(default, 10).ThrowIfFail();
-            ScalarField cutter = ScalarField.Sphere.Validated(default, 3).ThrowIfFail();
+            ScalarField body = ScalarField.Sphere(default, 10).ThrowIfFail();
+            ScalarField cutter = ScalarField.Sphere(default, 3).ThrowIfFail();
 
             Assert.Equal(3d - x, Without(body, cutter).Distance(new(x, 0, 0)), 1e-12);
         });
@@ -55,7 +55,7 @@ public sealed class ScalarFieldTests {
                 sampled++;
                 return (point - center).Length() - 1d;
             }, Some(extent), MinimumSlope: 1d);
-            return Without(body, ScalarField.Sphere.Validated(center, 0.5d).ThrowIfFail());
+            return Without(body, ScalarField.Sphere(center, 0.5d).ThrowIfFail());
         }).Strict();
         ScalarField row = ScalarField.Combined.Validated(bored, Combination.Union).ThrowIfFail();
 
@@ -67,7 +67,7 @@ public sealed class ScalarFieldTests {
     public void ARepeatedCellMeasuresTheSameAsItsNearestCopy()
         => Gen.Double[-40d, 40d].Select(Gen.Double[-40d, 40d]).Sample(static (x, z) => {
             Vector3D<double> center = new(1d, 0d, -0.5d);
-            ScalarField screen = ScalarField.Repeated.Validated(ScalarField.Sphere.Validated(center, 1d).ThrowIfFail(), new(5d, 0d, 4d)).ThrowIfFail();
+            ScalarField screen = ScalarField.Repeated.Validated(ScalarField.Sphere(center, 1d).ThrowIfFail(), new(5d, 0d, 4d)).ThrowIfFail();
             double nearest = Enumerable.Range(-12, 25).SelectMany(_ => Enumerable.Range(-12, 25), (across, up) =>
                 double.Hypot(x - (center.X + 5d * across), z - (center.Z + 4d * up)) - 1d).Min();
 
@@ -79,7 +79,7 @@ public sealed class ScalarFieldTests {
     [Fact]
     public void AScaledShellIncludesItsOuterSkinOnBothSidesOfTheTranslatedCenter()
         => Gen.Int[1, 10].Select(Gen.Int[1, 6], Gen.Int[2, 8]).Sample(static (radius, halfThickness, scale) => {
-            ScalarField.Shell shell = new(ScalarField.Sphere.Validated(default, radius).ThrowIfFail(), new ScalarField.Constant(2 * halfThickness));
+            ScalarField.Shell shell = new(ScalarField.Sphere(default, radius).ThrowIfFail(), new ScalarField.Constant(2 * halfThickness));
             AffineMap map = AffineMap.Validated(new(0, -scale, 0), new(-scale, 0, 0), new(0, 0, scale), new(13, 5, -7)).ThrowIfFail();
             ScalarField placed = ScalarField.Transformed.Validated(shell, map, 1e-9).ThrowIfFail();
             Bounds bounds = placed.BoundsAt().ToFin().ThrowIfFail();
@@ -92,7 +92,7 @@ public sealed class ScalarFieldTests {
     [Fact]
     public void TheBoundsOfBlendedCoincidentSpheresReachTheirNewZeroSurface()
         => Gen.Int[1, 20].Select(Gen.Int[1, 20]).Sample(static (radius, width) => {
-            ScalarField ball = ScalarField.Sphere.Validated(default, radius).ThrowIfFail();
+            ScalarField ball = ScalarField.Sphere(default, radius).ThrowIfFail();
             ScalarField blend = ScalarField.Combined.Validated([ball, ball], Combination.Union, width).ThrowIfFail();
 
             Assert.Equal(radius + width / 4d, blend.BoundsAt().ToFin().ThrowIfFail().Max.Z);

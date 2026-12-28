@@ -90,13 +90,8 @@ class UserConfig(msgspec.Struct, frozen=True, kw_only=True):
 
         def staged(stage: Path) -> Outcome[object]:
             prior = kept if kept.is_dir() else folder
-            return (
-                self
-                ._merged()
-                .bind(lambda parts: parts[1].staged(parts[0], stage))
-                .bind(lambda config: atomic_write(stage / _FILE, config.serialize().encode()))
-                .bind(lambda _: copy_files(((prior, stage / namespace),)) if prior.is_dir() else make_folder(stage / namespace))
-            )
+            written = self._merged(stage).bind(lambda config: atomic_write(stage / _FILE, config.serialize().encode()))
+            return written.bind(lambda _: copy_files(((prior, stage / namespace),)) if prior.is_dir() else make_folder(stage / namespace))
 
         return atomic_write(folder, staged).map(lambda written: written / _FILE)
 
@@ -107,16 +102,17 @@ class UserConfig(msgspec.Struct, frozen=True, kw_only=True):
             return Error(Fault.of(Reason.ABSENT, folder, member=f"configuration kept for {namespace}"))
         return atomic_write(folder, lambda stage: copy_files(((kept, stage),))) if any(kept.iterdir()) else remove_folder(folder)
 
-    def _merged(self) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
+    def _merged(self, stage: Path, /) -> Outcome[PyOpenColorIO.Config]:
+        """Returns Blender's configuration with the build, its views and those an earlier install added, the files it reads in `stage`."""
         earlier = self.folder / _FILE
 
         def read(path: Path) -> Outcome[PyOpenColorIO.Config]:
             return called(PyOpenColorIO.Config.CreateFromFile, path, str(path))
 
-        def merged(config: PyOpenColorIO.Config, prior: PyOpenColorIO.Config | None) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
-            rows = accumulated(view.built(config) for view in self.views)
-            build = rows.map(lambda held: msgspec.structs.replace(self.build, view_transforms=(*self.build.view_transforms, *held)))
-            return build.bind(lambda held: held.keeping(config, prior) if prior is not None else Ok(held)).map(lambda held: (config, held))
+        def merged(config: PyOpenColorIO.Config, prior: PyOpenColorIO.Config | None) -> Outcome[PyOpenColorIO.Config]:
+            views = accumulated(view.built(config) for view in self.views)
+            build = views.map(lambda held: msgspec.structs.replace(self.build, view_transforms=(*self.build.view_transforms, *held)))
+            return build.bind(lambda held: held.keeping(config, prior) if prior is not None else Ok(held)).bind(lambda held: held.staged(config, stage))
 
         return combined(bundled_config().bind(read), read(earlier) if earlier.is_file() else Ok(None)).bind(merged)
 
@@ -174,17 +170,10 @@ def image_editor_view(context: bpy.types.Context, image: bpy.types.Image, config
 
 def sample_curves(mapping: bpy.types.CurveMapping, /, *, samples: int = 1024, domain: tuple[float, float] = (0.0, 1.0)) -> NDArray[numpy.float32]:
     """Samples a curve mapping over a domain, as RGB rows, or as one column for the master curve of a film-like tone."""
-    curves = tuple(mapping.curves)
-    grid = numpy.linspace(*domain, samples).tolist()
-    master = partial(mapping.evaluate, curves[3]) if len(curves) > 3 else float
-    table = (
-        numpy.fromiter(map(master, grid), dtype=numpy.float32, count=samples)
-        if mapping.tone == "FILMLIKE"
-        else numpy.stack(
-            tuple(numpy.fromiter((master(mapping.evaluate(curve, value)) for value in grid), dtype=numpy.float32, count=samples) for curve in (curves[:3] if len(curves) >= 3 else curves[:1] * 3)),
-            axis=-1,
-        )
-    )
+    curves, grid = tuple(mapping.curves), numpy.linspace(*domain, samples).tolist()
+    colors, master = curves[:3] if len(curves) >= 3 else curves[:1] * 3, partial(mapping.evaluate, curves[3]) if len(curves) > 3 else float
+    rows = [master(value) for value in grid] if mapping.tone == "FILMLIKE" else [[master(mapping.evaluate(curve, value)) for curve in colors] for value in grid]
+    table = numpy.array(rows, dtype=numpy.float32)
     table.setflags(write=False)
     return table
 

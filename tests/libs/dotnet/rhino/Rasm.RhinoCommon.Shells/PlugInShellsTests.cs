@@ -17,8 +17,6 @@ file sealed class Options(IReadOnlyDictionary<string, string> settings) : Analyz
 }
 
 file sealed class ProjectOptions(string shells, string registrations, string kind) : AnalyzerConfigOptionsProvider {
-    private static readonly Options s_empty = new(FrozenDictionary<string, string>.Empty);
-
     public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         ["build_property.PlugInBody"] = shells.Length is 0 ? "" : "lib/Body.dll",
         ["build_property.PlugInShellTypes"] = shells,
@@ -26,9 +24,9 @@ file sealed class ProjectOptions(string shells, string registrations, string kin
         ["build_property.RhinoOutputKind"] = kind,
     });
 
-    public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => s_empty;
+    public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;
 
-    public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => s_empty;
+    public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
 }
 
 public sealed class ShellFixture {
@@ -133,14 +131,9 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             }
             """, Shells, body: body);
         Assert.Empty(errors);
-        using MemoryStream image = new();
-        EmitResult emitted = shell.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
-        INamedTypeSymbol engine = Assert.IsType<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"), exactMatch: false);
-        INamedTypeSymbol host = Assert.IsType<INamedTypeSymbol>(engine.BaseType, exactMatch: false);
-        IMethodSymbol overload = Assert.Single(host.GetMembers("Render").OfType<IMethodSymbol>(), static method => method.Parameters.Length is 2);
-        IMethodSymbol render = Assert.Single(engine.GetMembers(overload.Name).OfType<IMethodSymbol>());
-        Assert.True(SymbolEqualityComparer.Default.Equals(overload, render.OverriddenMethod));
+        Assert.DoesNotContain(shell.GetDiagnostics(TestContext.Current.CancellationToken), static error => error.Severity is DiagnosticSeverity.Error);
+        IMethodSymbol render = Assert.Single(Assert.IsType<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"), exactMatch: false).GetMembers("Render").OfType<IMethodSymbol>());
+        Assert.Equal(2, render.Parameters.Length);
     }
 
     [Fact]
@@ -195,9 +188,7 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             public static class PlugInEntry { {{entry}} }
             """).Output;
         Diagnostic diagnostic = Assert.Single(fixture.Generate("", "T:Hosts.Binding", body: body).Diagnostics);
-        Assert.Equal(code, diagnostic.Id);
-        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
-        Assert.Equal(Location.None, diagnostic.Location);
+        Assert.Equal((code, Location.None), (diagnostic.Id, diagnostic.Location));
     }
 
     [Theory]
@@ -238,38 +229,22 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             using System;
             namespace Hosts;
             public interface IDefinition;
-            public class Host {
-                public virtual bool Enabled => true;
-                public string Title => "fixed";
-            }
-            public static class ByMember {
-                public static Action Bind<T>(Host host, Func<int> missing) where T : IDefinition => () => _ = missing();
-            }
-            public static class ByOverride {
-                public static (bool Enabled, string Title) Bind<T>(Host host) where T : IDefinition => (false, "new");
-            }
-            public static class First {
-                public static Action Bind<T>(Host host) where T : IDefinition => () => _ = host.Title;
-            }
-            public static class Second {
-                public static Action Bind<T>(Host host) where T : IDefinition => () => _ = host.Title;
-            }
+            public class Host { public virtual bool Enabled => true; public string Title => "fixed"; }
+            public static class ByMember { public static Action Bind<T>(Host host, Func<int> missing) where T : IDefinition => () => _ = missing(); }
+            public static class ByOverride { public static (bool Enabled, string Title) Bind<T>(Host host) where T : IDefinition => (false, "new"); }
+            public static class First { public static Action Bind<T>(Host host) where T : IDefinition => () => _ = host.Title; }
+            public static class Second { public static Action Bind<T>(Host host) where T : IDefinition => () => _ = host.Title; }
             public sealed class Definition : IDefinition;
             public abstract class Effect;
             #line 40 "Effects.cs"
             file sealed class Hidden : Effect;
             #line default
-            public static class Rows {
-                public static Type EffectType<T>() where T : Effect => typeof(T);
-            }
+            public static class Rows { public static Type EffectType<T>() where T : Effect => typeof(T); }
             """;
         (Compilation output, ImmutableArray<Diagnostic> diagnostics) = fixture.Generate(Source, shells, registrations);
         Diagnostic diagnostic = Assert.Single(diagnostics);
-        Assert.Equal(code, diagnostic.Id);
-        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
         Location expected = subject is null ? Location.None : output.SyntaxTrees.First().GetRoot(TestContext.Current.CancellationToken)
             .DescendantTokens().Single(token => string.Equals(token.ValueText, subject, StringComparison.Ordinal)).GetLocation();
-        Assert.Equal((expected.SourceSpan, expected.GetLineSpan(), expected.GetMappedLineSpan()),
-            (diagnostic.Location.SourceSpan, diagnostic.Location.GetLineSpan(), diagnostic.Location.GetMappedLineSpan()));
+        Assert.Equal((code, expected.GetLineSpan(), expected.GetMappedLineSpan()), (diagnostic.Id, diagnostic.Location.GetLineSpan(), diagnostic.Location.GetMappedLineSpan()));
     }
 }

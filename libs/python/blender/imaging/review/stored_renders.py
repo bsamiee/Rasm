@@ -17,51 +17,30 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.lifecycle.logs import Log
-from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 from rasm.records.files import atomic_write, copy_files, make_folder, read_with, RecordFile, remove_folder, Update
 from rasm.records.hashes import ContentHash
 from rasm.records.locks import with_lock
 from rasm.records.names import label
-from rasm.render.capture.frames import RenderSource
+from rasm.render.capture.frames import RenderOrigin, RenderSource
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class RenderOrigin(msgspec.Struct, frozen=True, kw_only=True):
-    """When a render finished, and the scene, camera and engine that made it.
+class StoredRender(msgspec.Struct, frozen=True, kw_only=True):
+    """Finished render with the encoding of its pixels, when it finished, what made it and the note someone wrote on it.
 
     `session` names the scene for as long as its file stays open, so a render from before the file was first saved stays with its scene. It is empty where no open scene is known.
-    `version` is the number of the output path it rendered under, `None` for a path without one.
     """
-
-    moment: Annotated[datetime, msgspec.Meta(tz=True)]
-    session: str
-    blend_file: str
-    scene_name: str
-    camera_name: str
-    engine: str
-    version: int | None = None
-
-    def shares_scene(self, other: "RenderOrigin", /) -> bool:
-        """Whether the same open scene made both, or the scene of one name in one saved file."""
-        return (bool(self.session) and self.session == other.session) or (bool(self.blend_file) and (self.blend_file, self.scene_name) == (other.blend_file, other.scene_name))
-
-    def shares_view(self, other: "RenderOrigin", /) -> bool:
-        """Whether one camera of the same scene made both."""
-        return self.camera_name == other.camera_name and self.shares_scene(other)
-
-
-class StoredRender(msgspec.Struct, frozen=True, kw_only=True):
-    """Finished render with the encoding of its pixels, where it came from and the note someone wrote on it."""
 
     key: ContentHash
     picture: ContentHash
     space: str
     raw: RenderSource | None
-    sample: SceneFrame | None
     size: tuple[int, int]
+    moment: Annotated[datetime, msgspec.Meta(tz=True)]
+    session: str
     origin: RenderOrigin
     note: str = ""
 
@@ -79,8 +58,12 @@ class StoredRender(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def made(self) -> str:
         """Its scene, frame and local time."""
-        frame = () if self.sample is None else (f"frame {self.sample.frame}",)
-        return ", ".join((self.origin.scene_name, *frame, f"{self.origin.moment.astimezone():%Y-%m-%d %H:%M:%S}"))
+        frame = () if self.origin.sample is None else (f"frame {self.origin.sample.frame}",)
+        return ", ".join((self.origin.scene_name, *frame, f"{self.moment.astimezone():%Y-%m-%d %H:%M:%S}"))
+
+    def shares_scene(self, session: str, origin: RenderOrigin, /) -> bool:
+        """Whether an open scene made it, or the scene of one name in one saved file."""
+        return (bool(session) and self.session == session) or (bool(origin.blend_file) and (self.origin.blend_file, self.origin.scene_name) == (origin.blend_file, origin.scene_name))
 
 
 class RenderFiles(msgspec.Struct, frozen=True):
@@ -171,11 +154,13 @@ class StoredRenders:
 
     def before(self, shown: StoredRender, /) -> Option[StoredRender]:
         """Returns the last render one camera of the same scene made before this one."""
-        return option.of_optional(next((render for render in self.renders if render.origin.moment < shown.origin.moment and render.origin.shares_view(shown.origin)), None))
+        camera = shown.origin.camera_name
+        earlier = (render for render in self.renders if render.moment < shown.moment and render.origin.camera_name == camera and render.shares_scene(shown.session, shown.origin))
+        return option.of_optional(next(earlier, None))
 
-    def latest(self, scene: RenderOrigin, /) -> tuple[StoredRender, ...]:
+    def latest(self, session: str, scene: RenderOrigin, /) -> tuple[StoredRender, ...]:
         """Returns the last render of each camera of a scene, by camera name."""
-        views = {render.origin.camera_name: render for render in reversed(self.renders) if render.origin.shares_scene(scene)}
+        views = {render.origin.camera_name: render for render in reversed(self.renders) if render.shares_scene(session, scene)}
         return tuple(views[name] for name in sorted(views))
 
     def files(self, key: ContentHash, /) -> RenderFiles:
@@ -196,7 +181,7 @@ class StoredRenders:
 
         def listed(modified: int | None, names: Iterable[str]) -> _Listing:
             entries = dict(entry for name in names for entry in held(name).to_list())
-            renders = sorted((render for _, found in entries.values() for render in found.to_list()), key=lambda render: (render.origin.moment, render.key), reverse=True)
+            renders = sorted((render for _, found in entries.values() for render in found.to_list()), key=lambda render: (render.moment, render.key), reverse=True)
             return _Listing(modified=modified, settled=modified == prior.modified, checked=monotonic(), entries=entries, renders=tuple(renders))
 
         def look(folder: Path) -> _Listing:
@@ -274,10 +259,10 @@ class StoredRenders:
         self._looked_again()
         return removed.map(lambda _: None)
 
-    def trim(self, capacity: int, scene: RenderOrigin, /) -> Outcome[None]:
+    def trim(self, capacity: int, session: str, scene: RenderOrigin, /) -> Outcome[None]:
         """Removes the oldest renders without a note past a number of them. The last render of each camera of `scene` stays with the one before it, however many cameras there are."""
         unnoted = tuple(render for render in self._looked_again() if not render.note)
-        kept = {held.key for render in self.latest(scene) for held in (render, *self.before(render).to_list())}
+        kept = {held.key for render in self.latest(session, scene) for held in (render, *self.before(render).to_list())}
         return self.remove(tuple(render.key for render in islice(unnoted, capacity, None) if render.key not in kept))
 
     def clear(self) -> Outcome[int]:
@@ -301,4 +286,4 @@ def _linked(source: Path, target: Path, /) -> Outcome[Path]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RenderFiles", "RenderOrigin", "StoredRender", "StoredRenders"]
+__all__ = ["RenderFiles", "StoredRender", "StoredRenders"]

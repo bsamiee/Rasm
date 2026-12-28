@@ -1,7 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Metal;
 using ObjCRuntime;
@@ -44,7 +42,7 @@ public sealed class MetalFrameInfo {
     public Size FramebufferSize => new(_pass.framebuffer_width, _pass.framebuffer_height);
     public double DpiScale => _pass.dpi_scale;
     public Option<Transform> WorldToClip => Conversions.Present(_pass.world_to_clip.IsValid, _pass.world_to_clip);
-    public ReadOnlyMemory<Point4d> ClippingPlanes { get; }
+    public Seq<Point4d> ClippingPlanes { get; }
     public Fin<ReadOnlyMemory<Vector4>> MetalClipping { get; }
     public Size Pixels => new(_pass.frame_width, _pass.frame_height);
     public uint Channel => _pass.channel;
@@ -66,31 +64,19 @@ public sealed class MetalFrameInfo {
     public MTLPixelFormat StencilFormat => (MTLPixelFormat)_frame.stencil_pixel_format;
     public nuint SampleCount => _frame.raster_sample_count;
 
-    internal MetalFrameInfo(rhino_frame frame, rhino_frame_pass pass) {
-        (_frame, _pass) = (frame, pass);
-        ClippingPlanes = pass.clip_plane_count == 0 ? ReadOnlyMemory<Point4d>.Empty : CopiedPlanes(pass);
-        MetalClipping = ClippingPlanes.IsEmpty ? ReadOnlyMemory<Vector4>.Empty
+    internal MetalFrameInfo(rhino_frame frame, rhino_frame_pass pass, Seq<Point4d> planes = default) {
+        (_frame, _pass, ClippingPlanes) = (frame, pass, planes);
+        MetalClipping = planes.IsEmpty ? ReadOnlyMemory<Vector4>.Empty
             : WorldToClip.ToFin(Fault.Of(RhinoReason.Missing, Viewport)).Bind(world => ToMetalPlanes(FrameScreenPort.RhinoToMetalClip * world));
-    }
-
-    private static unsafe ReadOnlyMemory<Point4d> CopiedPlanes(rhino_frame_pass pass) {
-        ReadOnlySpan<rhino_frame_plane> native = new(pass.clip_planes, checked((int)pass.clip_plane_count));
-        Point4d[] planes = new Point4d[native.Length];
-        for (int index = 0; index < native.Length; index++) {
-            rhino_frame_plane plane = native[index];
-            planes[index] = new Point4d(plane.x, plane.y, plane.z, plane.w);
-        }
-
-        return planes;
     }
 
     private Fin<ReadOnlyMemory<Vector4>> ToMetalPlanes(Transform worldToMetal) {
         if (!worldToMetal.TryGetInverse(out Transform inverse))
             return Fault.Of(RhinoReason.Invalid, Viewport);
         Transform transpose = inverse.Transpose();
-        Vector4[] planes = new Vector4[ClippingPlanes.Length];
+        Vector4[] planes = new Vector4[ClippingPlanes.Count];
         for (int index = 0; index < planes.Length; index++) {
-            Point4d plane = ClippingPlanes.Span[index];
+            Point4d plane = ClippingPlanes[index];
             plane.Transform(transpose);
             double scale = double.Max(double.Max(double.Abs(plane.X), double.Abs(plane.Y)), double.Max(double.Abs(plane.Z), double.Abs(plane.W)));
             if (!(scale > 0d && double.IsFinite(scale)))
@@ -125,29 +111,19 @@ public readonly ref struct MetalFrame {
         descriptor.RasterSampleCount = Facts.SampleCount;
     }
 
-    public static unsafe IO<MetalFrameInfo> Read(DisplayPipeline pipeline, double tolerance)
-        => IO.lift(() => Native.Value<(rhino_frame Facts, rhino_frame_pass Pass)>(pipeline,
-                read => HostNative.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), tolerance, &read->Facts, &read->Pass), pipeline)
-            .Map(static read => new MetalFrameInfo(read.Facts, read.Pass))).OnMainThread;
+    public static IO<MetalFrameInfo> Read(DisplayPipeline pipeline, double tolerance)
+        => IO.lift(() => Read(pipeline, tolerance, draws: false).Map(static read => read.Facts)).OnMainThread;
 
-    public static unsafe Fin<T> Draw<T>(DisplayPipeline pipeline, double tolerance, Func<MetalFrame, Fin<T>> draw) {
-        Option<Fin<T>> result = None;
-        using GCHandle<object> context = new(new Action<rhino_frame, rhino_frame_pass>((facts, pass) =>
-            result = Some(Try.lift(Fin<T> () => (Runtime.GetINativeObject<IMTLDevice>((nint)facts.device, owns: false),
-                Runtime.GetINativeObject<IMTLCommandQueue>((nint)facts.command_queue, owns: false),
-                Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)facts.render_encoder, owns: false)) switch {
-                    ( { } device, { } queue, { } encoder) => draw(new MetalFrame(new MetalFrameInfo(facts, pass), device, queue, encoder, (nint)facts.print_info)),
-                    _ => Fault.Of(RhinoReason.Missing, pass.viewport),
-                }).Run())));
-        return Native.Value<Unit>(pipeline, _ => HostNative.rhino_frame_draw((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), tolerance, new rhino_frame_drawer {
-            context = (void*)GCHandle<object>.ToIntPtr(context), on = &Drawing,
-        }), pipeline).Bind(_ => result.IfNone(() => Fault.Of(RhinoReason.Missing, pipeline)));
-    }
+    public static unsafe Fin<T> Draw<T>(DisplayPipeline pipeline, double tolerance, Func<MetalFrame, Fin<T>> draw)
+        => Read(pipeline, tolerance, draws: true).Bind(read => Try.lift(Fin<T> () => (Runtime.GetINativeObject<IMTLDevice>((nint)read.Frame.device, owns: false),
+            Runtime.GetINativeObject<IMTLCommandQueue>((nint)read.Frame.command_queue, owns: false),
+            Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)read.Frame.render_encoder, owns: false)) switch {
+                ( { } device, { } queue, { } encoder) => draw(new MetalFrame(read.Facts, device, queue, encoder, (nint)read.Frame.print_info)),
+                _ => Fault.Of(RhinoReason.Missing, read.Facts.Viewport),
+            }).Run());
 
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe rhino_status Drawing(void* context, rhino_frame* facts, rhino_frame_pass* pass)
-        => Native.Dispatch<Action<rhino_frame, rhino_frame_pass>>(context, draw => {
-            draw(*facts, *pass);
-            return rhino_status.done;
-        });
+    private static unsafe Fin<(rhino_frame Frame, MetalFrameInfo Facts)> Read(DisplayPipeline pipeline, double tolerance, bool draws)
+        => Native.Rows<(rhino_frame Frame, rhino_frame_pass Pass), rhino_frame_plane, Point4d>(pipeline, static plane => new Point4d(plane.x, plane.y, plane.z, plane.w),
+            (read, planes) => HostNative.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), tolerance, draws, &read->Frame, &read->Pass, planes), pipeline)
+            .Map(static read => (read.Value.Frame, new MetalFrameInfo(read.Value.Frame, read.Value.Pass, read.Rows)));
 }
