@@ -68,7 +68,7 @@ public sealed class SceneFrame : IDisposable {
     public IO<PixelFrame> Pixels
         => (from floating in IO.lift(Fault.Unless(Picture.Shape.Format is MTLPixelFormat.RGBA32Float, MetalReason.Unsupported, Picture.Shape.Format))
             from held in use(_renderer.Mapped(Picture))
-            from frame in IO.lift(() => MaterialProgram.Read(held.Texture, held.Shape.Extent, 4, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb)))
+            from frame in IO.lift(() => new PixelFrame(default, held.Shape.Extent, held.Shape.Extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb), pixels => held.Texels<float>().CopyTo(pixels)))
             select frame).Bracket();
 
     public void Dispose() => Picture.Dispose();

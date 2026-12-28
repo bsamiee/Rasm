@@ -1,7 +1,6 @@
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.Versioning;
-using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Files;
@@ -59,10 +58,10 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
 
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Formed(TexturePool textures, MaterialProgram program, LaidObject surface, PixelExtent extent, LaidChart chart, Seq<material_property> properties, Stream stream)
-        => (from rows in chart.Rows
-            from points in Filled(textures, chart.Extent, MTLPixelFormat.RGBA32Float, rows.Points)
-            from shape in Filled(textures, chart.Extent, MTLPixelFormat.RGBA32Float, rows.Shape)
-            from supply in Filled(textures, chart.Extent, MTLPixelFormat.RG32Float, rows.Supply)
+        => (from points in Mapped(textures, chart.Extent, MTLPixelFormat.RGBA32Float)
+            from shape in Mapped(textures, chart.Extent, MTLPixelFormat.RGBA32Float)
+            from supply in Mapped(textures, chart.Extent, MTLPixelFormat.RG32Float)
+            from laid in chart.Write(new ChartRows(points.Texels<Vector4>, shape.Texels<Vector4>, supply.Texels<Vector2>))
             from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points.Texture, surface.Texel(extent))) {
                 Instance = MaterialInstance.Of(surface.Units.On(new LayoutWall())) with { Strokes = chart.Strokes },
                 Surroundings = new() { Mesh = Some(shape.Texture), Supply = Some(supply.Texture) },
@@ -70,8 +69,8 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
             from written in raster.Archive(stream, properties, s_kept)
             select written).Bracket();
 
-    private static IO<TextureLease> Filled<T>(TexturePool textures, PixelExtent extent, MTLPixelFormat format, ReadOnlyMemory<T> rows) where T : unmanaged
-        => use(IO.lift(() => textures.Leased(new TextureShape(extent, format, MTLTextureUsage.ShaderRead), rows.Span.AsSpan2D(extent.Height, extent.Width))));
+    private static IO<TextureLease> Mapped(TexturePool textures, PixelExtent extent, MTLPixelFormat format)
+        => use(IO.lift(() => textures.Mapped(new TextureShape(extent, format, MTLTextureUsage.ShaderRead))));
 
     public IO<Unit> Write(MaterialFinish finish, int texels, Stream stream)
         => (from library in MetalMaterials.For(finish.Design)

@@ -128,12 +128,9 @@ public sealed class TexturePool : IDisposable {
         Fin<TextureLease> lease = TexelBytes(shape.Format)
             .Bind(texel => Fault.Unless((height, bytes) == (shape.Extent.Height, (long)shape.Extent.Width * texel), ImagingReason.Range, (height, bytes, shape.Extent, shape.Format)))
             .Bind(_ => Mapped(shape));
-        if (lease is Fin<TextureLease>.Succ({ Texture: var texture })) {
-            using NSAutoreleasePool pool = new();
-            using IMTLBuffer? storage = texture.Buffer;
+        if (lease is Fin<TextureLease>.Succ(var filled))
             for (int y = 0; y < height; y++)
-                rows.GetRowSpan(bottomUp ? height - 1 - y : y).CopyTo(Values<T>(storage, texture.BufferOffset + (nuint)y * texture.BufferBytesPerRow, rows.Width));
-        }
+                rows.GetRowSpan(bottomUp ? height - 1 - y : y).CopyTo(filled.Texels<T>().GetRowSpan(y));
 
         return lease;
     }
@@ -204,11 +201,11 @@ public sealed class TexturePool : IDisposable {
     public Fin<BufferLease> Leased<T>(ReadOnlySpan<T> contents) where T : unmanaged {
         Fin<BufferLease> lease = Leased((nuint)contents.Length * (nuint)Unsafe.SizeOf<T>(), MTLResourceOptions.StorageModeShared | MTLResourceOptions.HazardTrackingModeTracked);
         if (lease is Fin<BufferLease>.Succ({ Buffer: var buffer }))
-            contents.CopyTo(Values<T>(buffer, 0, contents.Length));
+            contents.CopyTo(Values<T>(buffer, contents.Length));
         return lease;
     }
 
-    private static unsafe Span<T> Values<T>(IMTLBuffer? buffer, nuint offset, int length) where T : unmanaged => new((byte*)(buffer?.Contents ?? 0) + offset, length);
+    private static unsafe Span<T> Values<T>(IMTLBuffer buffer, int length) where T : unmanaged => new((void*)buffer.Contents, length);
 
     // --- [ALLOCATION]
 
@@ -319,7 +316,7 @@ public sealed class TexturePool : IDisposable {
            from fits in Fault.Unless(length > 0 && length <= Device.MaxBufferLength, MetalReason.Oversize, (shape, length))
            select (stride, (long)length);
 
-    private static Fin<int> TexelBytes(MTLPixelFormat format) => format switch {
+    internal static Fin<int> TexelBytes(MTLPixelFormat format) => format switch {
         MTLPixelFormat.A8Unorm or MTLPixelFormat.R8Unorm or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.R8Snorm or MTLPixelFormat.R8Uint or MTLPixelFormat.R8Sint => 1,
         MTLPixelFormat.RG8Unorm or MTLPixelFormat.RG8Unorm_sRGB or MTLPixelFormat.RG8Snorm or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG8Sint
             or MTLPixelFormat.R16Unorm or MTLPixelFormat.R16Snorm or MTLPixelFormat.R16Uint or MTLPixelFormat.R16Sint or MTLPixelFormat.R16Float

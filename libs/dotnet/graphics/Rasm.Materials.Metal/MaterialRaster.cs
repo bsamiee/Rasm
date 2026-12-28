@@ -429,7 +429,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
                     Planes = targets.Map(static target => new MaterialPlane(target.Lease.Texture, MaterialPlane.Every(target.Property))).Strict(), First = window.Location,
                 }, Part(progress, window, area), targets.Map(static target => target.Lease))
                 from planes in IO.lift(() => targets.Traverse(target =>
-                    PropertyPlane.Of(target.Property, Extent, window, MaterialProgram.Samples(target.Lease.Texture, size, target.Property.Channel.Lanes), covered(target.Property))).As())
+                    PropertyPlane.Of(target.Property, Extent, window, () => target.Lease.Texels<float>(), covered(target.Property))).As())
                 from part in IO.lift(MaterialMaps.Of(constants, planes))
                 from laid in IO.lift(() => held.With(part))
                 select laid).Bracket())

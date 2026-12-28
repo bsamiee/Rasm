@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
@@ -139,30 +138,4 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     internal static TextureShape Shape(PixelExtent extent, int lanes)
         => new(extent, lanes switch { 1 => MTLPixelFormat.R32Float, 2 => MTLPixelFormat.RG32Float, _ => MTLPixelFormat.RGBA32Float }, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
-
-    private static int Stored(int lanes) => lanes switch { 3 => 4, _ => lanes };
-
-    internal static Func<ReadOnlySpan2D<float>> Samples(IMTLTexture texture, PixelExtent extent, int lanes) {
-        nint address = texture.Buffer!.Contents + (nint)texture.BufferOffset;
-        int width = extent.Width * Stored(lanes);
-        int pitch = (int)texture.BufferBytesPerRow / sizeof(float) - width;
-        return () => new ReadOnlySpan2D<float>((void*)address, extent.Height, width, pitch);
-    }
-
-    internal static PixelFrame Read(IMTLTexture texture, PixelExtent size, int lanes, PixelContent content) {
-        int stored = Stored(lanes);
-        Func<ReadOnlySpan2D<float>> samples = Samples(texture, size, lanes);
-        return new(default, size, size, content, stored switch {
-            4 => pixels => samples().CopyTo(pixels),
-            _ => Expanded,
-        });
-
-        void Expanded(Span<float> pixels) {
-            ReadOnlySpan2D<float> rows = samples();
-            Span2D<float> target = pixels.AsSpan2D(size.Width * size.Height, 4);
-            target[.., stored..].Clear();
-            for (int row = 0; row < size.Height; row++)
-                rows.GetRowSpan(row).AsSpan2D(size.Width, stored).CopyTo(target.Slice(row * size.Width, 0, size.Width, stored));
-        }
-    }
 }

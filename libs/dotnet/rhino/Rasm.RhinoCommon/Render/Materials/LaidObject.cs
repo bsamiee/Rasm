@@ -24,17 +24,17 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What a chart hands to the stages of a design, row by row from the top left")]
+[Description("Where a chart is written for the stages of a design, row by row from the top left and as large as the chart. Textures the CPU writes in place take no copy beside them")]
 public sealed record ChartRows(
     [property: Description("Point of the material in meters, x along its courses and y down. W is the share of the texel the chart covers, and below 0 where the surface goes on past its border")]
-    ReadOnlyMemory<Vector4> Points,
-    [property: Description("Largest and smallest convexity of the object in 1/m, then the open share of its sky")] ReadOnlyMemory<Vector4> Shape,
-    [property: Description("Rain against the same face in the open, and the share of falling matter")] ReadOnlyMemory<Vector2> Supply);
+    Func<Span2D<Vector4>> Points,
+    [property: Description("Largest and smallest convexity of the object in 1/m, then the open share of its sky")] Func<Span2D<Vector4>> Shape,
+    [property: Description("Rain against the same face in the open, and the share of falling matter")] Func<Span2D<Vector2>> Supply);
 
 [Description("One flat or smoothly curved piece of an object, upright, with its place in the picture of the whole")]
 public sealed record LaidChart(
     [property: Description("Changes when anything that forms the chart does, and never because of another chart")] UInt128 Identity,
-    Rectangle Window, PixelExtent Extent, IO<ChartRows> Rows) {
+    Rectangle Window, PixelExtent Extent, [property: Description("Writes every texel of these rows")] Func<ChartRows, IO<Unit>> Write) {
     [Description("Strokes painted on the object, where the chart sees them. One round a corner lies behind it at its true distance")]
     public HashMap<string, Seq<field_waypoint>> Strokes { get; init; }
 }
@@ -158,10 +158,10 @@ public sealed record LaidObject {
                 from parts in Windows(read.Charts, measured).MapM(window =>
                     from faces in IO.lift(() => Faces(ground, window))
                     let open = Open(ground, faces)
-                    from seen in Rows(ground, coarse, 1, window, open)
                     let place = new Rectangle(finer * window.X, finer * window.Y, finer * window.Width, finer * window.Height)
                     from size in IO.lift(PixelExtent.Validated(place.Width, place.Height))
-                    from maps in form(new LaidChart(Identity(seen, size), place, size, Rows(ground, fine, finer, window, open)) {
+                    from identity in Identity(ground, coarse, window, open, size)
+                    from maps in form(new LaidChart(identity, place, size, rows => Written(ground, fine, finer, window, open, rows)) {
                         Strokes = Strokes.Rows.IsEmpty ? [] : Strokes.On(Placing(faces)),
                     })
                     select (place, maps))
@@ -169,9 +169,12 @@ public sealed record LaidObject {
                 select laid).Bracket();
     }
 
-    private UInt128 Identity(ChartRows seen, PixelExtent size)
-        => ContentKeys.Of(nameof(LaidChart), hash => Stated(hash).Integer(size.Width).Integer(size.Height).Bytes(MemoryMarshal.AsBytes(seen.Points.Span))
-            .Bytes(MemoryMarshal.AsBytes(seen.Shape.Span)).Bytes(MemoryMarshal.AsBytes(seen.Supply.Span)));
+    private IO<UInt128> Identity(Ground ground, MeshAtlas atlas, Rectangle window, float open, PixelExtent size)
+        => from held in IO.lift(() => (Points: new Vector4[window.Width * window.Height], Shape: new Vector4[window.Width * window.Height], Supply: new Vector2[window.Width * window.Height]))
+           from written in Written(ground, atlas, 1, window, open, new ChartRows(
+               () => new Span2D<Vector4>(held.Points, window.Height, window.Width), () => new Span2D<Vector4>(held.Shape, window.Height, window.Width), () => new Span2D<Vector2>(held.Supply, window.Height, window.Width)))
+           select ContentKeys.Of(nameof(LaidChart), hash => Stated(hash).Integer(size.Width).Integer(size.Height)
+               .Bytes(MemoryMarshal.AsBytes(held.Points.AsSpan())).Bytes(MemoryMarshal.AsBytes(held.Shape.AsSpan())).Bytes(MemoryMarshal.AsBytes(held.Supply.AsSpan())));
 
     private static Seq<Rectangle> Windows(ReadOnlyMemory<uint> charts, PixelExtent extent)
         => toSeq(Enumerable.Range(0, charts.Length).Where(index => charts.Span[index] > 0u)
@@ -233,24 +236,25 @@ public sealed record LaidObject {
         return facing.LengthSquared() > 0f ? _measures.OpenRain(Vector3.Normalize(facing)) : 0f;
     }
 
-    private IO<ChartRows> Rows(Ground ground, MeshAtlas atlas, int finer, Rectangle window, float open) {
-        (int width, int height) = (finer * window.Width, finer * window.Height);
-        return from read in atlas.Sites(0, new mesh_window { x = (uint)(finer * window.X), y = (uint)(finer * window.Y), width = (uint)width, height = (uint)height })
-               from rows in IO.lift(environment => {
-                   (Vector4[] points, Vector4[] shape, Vector2[] supply) = (new Vector4[width * height], new Vector4[width * height], new Vector2[width * height]);
-                   _ = Parallel.For(0, height, new ParallelOptions { CancellationToken = environment.Token }, row => {
-                       ReadOnlySpan<mesh_site> sites = read.Sites.Span;
-                       for (int index = row * width; index < (row + 1) * width; index++)
-                           if (sites[index].coverage is not 0f) {
-                               Vector2 at = On(ground.Shares, sites[index]);
-                               points[index] = new(On(_places.AsSpan(), sites[index]), 0f, sites[index].coverage);
-                               shape[index] = new(Sampled(ground.Planes[0].Span, at, 0f), Sampled(ground.Planes[1].Span, at, 0f), Sampled(ground.Planes[2].Span, at, 1f), 0f);
-                               supply[index] = new(open > 0f ? Sampled(ground.Planes[3].Span, at, open) / open : 0f, 1f);
-                           }
-                   });
-                   return new ChartRows(points, shape, supply);
-               })
-               select rows;
+    private IO<Unit> Written(Ground ground, MeshAtlas atlas, int finer, Rectangle window, float open, ChartRows rows) {
+        const int Band = 1 << 22;
+        int width = finer * window.Width;
+        return toSeq(Enumerable.Range(0, finer * window.Height).Chunk(int.Max(1, Band / width))).IterM(band =>
+            from read in atlas.Sites(0, new mesh_window { x = (uint)(finer * window.X), y = (uint)((finer * window.Y) + band[0]), width = (uint)width, height = (uint)band.Length })
+            from written in IO.lift(environment => ignore(Parallel.ForEach(band, new ParallelOptions { CancellationToken = environment.Token }, row =>
+                Written(ground, read.Sites.Span.Slice((row - band[0]) * width, width), open, rows.Points().GetRowSpan(row), rows.Shape().GetRowSpan(row), rows.Supply().GetRowSpan(row)))))
+            select written);
+    }
+
+    private void Written(Ground ground, ReadOnlySpan<mesh_site> sites, float open, Span<Vector4> points, Span<Vector4> shape, Span<Vector2> supply) {
+        for (int column = 0; column < sites.Length; column++) {
+            mesh_site site = sites[column];
+            Vector2 at = On(ground.Shares, site);
+            (points[column], shape[column], supply[column]) = site.coverage is 0f ? default : (
+                new Vector4(On(_places.AsSpan(), site), 0f, site.coverage),
+                new Vector4(Sampled(ground.Planes[0].Span, at, 0f), Sampled(ground.Planes[1].Span, at, 0f), Sampled(ground.Planes[2].Span, at, 1f), 0f),
+                new Vector2(open > 0f ? Sampled(ground.Planes[3].Span, at, open) / open : 0f, 1f));
+        }
     }
 
     private static Vector2 On(ReadOnlySpan<Vector2> corners, mesh_site site) {

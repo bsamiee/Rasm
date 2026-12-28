@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -54,6 +56,7 @@ internal sealed class ResourceHold<T> : IDisposable where T : class, IMTLResourc
 
 public sealed class TextureLease : IGpuResource, IDisposable {
     private readonly ResourceHold<IMTLTexture> _hold;
+    private readonly Lazy<(nint Start, int Stride)> _mapped;
 
     public IMTLTexture Texture => _hold.Resource;
     public TextureShape Shape { get; }
@@ -63,7 +66,11 @@ public sealed class TextureLease : IGpuResource, IDisposable {
 
     Option<UInt128> IGpuResource.Version => Digest;
 
-    internal TextureLease(ResourceHold<IMTLTexture> hold, TextureShape shape, Option<UInt128> digest = default) => (_hold, Shape, Digest) = (hold, shape, digest);
+    internal TextureLease(ResourceHold<IMTLTexture> hold, TextureShape shape, Option<UInt128> digest = default) {
+        (_hold, Shape, Digest) = (hold, shape, digest);
+        _mapped = new(() => hold.Resource is { Buffer: { } storage } texture ? (storage.Contents + (nint)texture.BufferOffset, (int)texture.BufferBytesPerRow)
+            : throw Fault.Of(MetalReason.Mismatch, (shape, hold.Resource.StorageMode)).ToErrorException());
+    }
 
     [Description("Lease of a texture its caller owns, which no pool takes back. Kernels take one of two or three dimensions, in any format their shader reads")]
     public static TextureLease Lent(IMTLTexture texture, Option<UInt128> digest = default)
@@ -71,6 +78,12 @@ public sealed class TextureLease : IGpuResource, IDisposable {
             new TextureShape(PixelExtent.Validated((int)texture.Width, (int)texture.Height).ThrowIfFail(), texture.PixelFormat, texture.Usage), digest);
 
     public Option<TextureLease> Retain() => _hold.Retained().Map(hold => new TextureLease(hold, Shape, Digest));
+
+    [Description("Rows of a mapped texture, which the CPU reads and writes in place while no command uses it. A row holds whole texels, or their lanes one by one where T is one lane")]
+    public unsafe Span2D<T> Texels<T>() where T : unmanaged {
+        int width = Shape.Extent.Width * TexturePool.TexelBytes(Shape.Format).ThrowIfFail() / Unsafe.SizeOf<T>();
+        return new((void*)_mapped.Value.Start, Shape.Extent.Height, width, _mapped.Value.Stride / Unsafe.SizeOf<T>() - width);
+    }
 
     [Description("The texture, kept out of its pool until these commands end")]
     public IMTLTexture UsedBy(GpuCommands commands) => _hold.UsedBy(commands);
