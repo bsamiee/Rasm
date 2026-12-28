@@ -1,38 +1,72 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
+using Rasm.Skia.Input;
+using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
+using Rasm.Skia.Styling;
 using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record CompositionPane(Painting Painting, SKRect Frame, float Opacity) {
-    public Option<SKRect> Clip { get; init; }
-}
-
-public sealed record Composition {
+[Description("Views drawn without a window, as they stand at one moment")]
+public sealed record ViewRenderer {
+    private static readonly Key s_pane = new Key.Named(nameof(ViewRenderer));
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
     private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_encoded = [];
     private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_linear = [];
     private static readonly SKSamplingOptions s_sampling = new(SKFilterMode.Linear);
-    private static readonly SKImageInfo s_document = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul);
 
-    public SKSize Size { get; init; }
-    public Seq<CompositionPane> Panes { get; init; }
+    private readonly Mount _mount;
+    private readonly Option<Key> _region;
+    private readonly Presentation _shown;
+
+    public SKRect Bounds { get; }
+    public Seq<PresentedPane> Panes { get; }
+    [Description("Picture that glass and blur sample")]
     public Option<SKImage> Behind { get; init; }
+    [Description("Blends in linear light, on pixels of half floats")]
     public bool Linear { get; init; }
 
-    public Composition(SKSize size, params Seq<(Painting Painting, SKRect Frame, float Opacity)> panes)
-        : this(size, panes.Map(static pane => new CompositionPane(pane.Painting, pane.Frame, pane.Opacity)).Strict()) { }
+    public SKSize Size => Bounds.Size;
 
-    private Composition(SKSize size, Seq<CompositionPane> layers) => (Size, Panes) = (size, layers);
+    internal ViewRenderer(Mount mount, Option<Key> region = default) {
+        Option<SKRect> window = mount.Stage.Detached(region);
+        SKRect bounds = region.Bind(key => mount.Stage.Regions.Find(held => held.Key == key)).Map(static held => held.Frame).IfNone(mount.Stage.Bounds);
+        (_mount, _region, _shown, Bounds) = (mount, region, mount.Presenting(mount, Presentation.Empty, [], animates: false), bounds);
+        Panes = _shown.Panes.Filter(pane => pane.Visible && mount.Stage.Detached(pane.Region) == window && pane.Clip.IntersectsWith(bounds)).Strict();
+    }
 
-    public static Composition Mounted(SKSize size, Seq<MountedPane> panes, SKPoint origin = default)
-        => new(size, panes.Map(pane => new CompositionPane(pane.Painting, Offset(pane.Frame, origin), pane.Opacity) { Clip = Offset(pane.Clip, origin) }).Strict());
+    internal static Fin<ViewRenderer> Of(View view, SolvedTheme theme, SKSize offered, Tier tier) {
+        LayoutPass pass = new([], [], theme.Host.Fonts, theme.Host.Format, tier, offered.Width) { Height = offered.Height };
+        SKSize natural = float.IsFinite(offered.Width) && float.IsFinite(offered.Height) ? offered
+            : Layouts.Preferred(pass, Layouts.Built(pass, Cascade.Root(theme, theme.Over(tier, None), tier), Seq(s_pane), view, None, Some(offered)), offered);
+        SKRect bounds = SKRect.Create(float.IsFinite(offered.Width) ? offered.Width : natural.Width, float.IsFinite(offered.Height) ? offered.Height : natural.Height);
+        return from sized in Fault.Unless(bounds is { Width: > 0f, Height: > 0f }, SkiaReason.Refused, offered)
+               from shown in Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, theme, theme.Host.Fonts)
+                   .Show([new PaneContent(s_pane, new Place.Panel(), tier, view) { Width = Sizing.Fill, Entrance = Some<Entrance>(new Entrance.Cut()) }], NodaTime.Duration.Zero)
+               select new ViewRenderer(shown.Next);
+    }
 
-    private static SKRect Offset(SKRect frame, SKPoint origin) => SKRect.Create(frame.Location - origin, frame.Size);
+    // --- [TRANSITIONS]
+
+    [Description("What the views show after these events, and the work the events ask for")]
+    public (ViewRenderer Next, IO<Unit> Work) Send(params Seq<InputEvent> events)
+        => events.Fold((Next: this, Work: unitIO), static (held, input) => held.Next.Stepped(
+            held.Next._mount.Received(held.Next._shown, input, None, held.Next._mount.Laid.LastTick), held.Work));
+
+    [Description("What the views show at this time, for the frames of a moving view")]
+    public (ViewRenderer Next, IO<Unit> Work) At(NodaTime.Duration time) => Stepped(_mount.Advance(time), unitIO);
+
+    private (ViewRenderer Next, IO<Unit> Work) Stepped((Mount Next, Dispatch Dispatch) step, IO<Unit> before)
+        => (new ViewRenderer(step.Next, _region) { Behind = Behind, Linear = Linear }, step.Dispatch.Effects.Fold(before, static (prior, next) => prior >> next));
 
     // --- [FORMATS]
 
@@ -45,7 +79,7 @@ public sealed record Composition {
             : SKSizeI.Empty;
 
     private SKImageInfo Format(SKImageInfo format, SKSizeI pixels) {
-        Option<CompositionPane> extendedPane = Panes.Find(static pane => pane.Painting.Extended);
+        Option<PresentedPane> extendedPane = Panes.Find(static pane => pane.Painting.Extended);
         bool extended = extendedPane.IsSome
             || Behind.Exists(static image => image.ColorType is SKColorType.RgbaF16 or SKColorType.RgbaF32 || image.ColorSpace is { IsSrgb: false });
         SKColorSpace sourceSpace = (Optional(format.ColorSpace)
@@ -58,35 +92,35 @@ public sealed record Composition {
             : s_encoded.GetOrAdd(sourceSpace, static space => space.GammaIsLinear ? space.ToSrgbGamma() : space);
         SKImageInfo precise = extended || Linear
             ? format.WithColorType(format.ColorType is SKColorType.RgbaF32 ? SKColorType.RgbaF32 : SKColorType.RgbaF16).WithAlphaType(SKAlphaType.Premul)
-            : format.ColorType is SKColorType.Unknown ? format.WithColorType(s_document.ColorType).WithAlphaType(SKAlphaType.Premul) : format;
+            : format.ColorType is SKColorType.Unknown ? format.WithColorType(SKColorType.Rgba8888).WithAlphaType(SKAlphaType.Premul) : format;
         return precise.WithColorSpace(targetSpace).WithSize(pixels);
     }
 
     // --- [OUTPUTS]
 
-    public IO<SKImage> Image(SKImageInfo format, float scale, Option<SKPath> clip = default)
+    public IO<SKImage> Image(SKImageInfo format = default, float scale = 1f, Option<SKPath> clip = default)
         => Rendered(format, scale, (info, cache, resources) => Rasterized(info, canvas => {
             canvas.Scale(scale);
             clip.Iter(path => canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true));
-            return Composed(canvas, cache, resources);
+            return Drawn(canvas, cache, resources);
         }), detached: false);
 
-    public IO<SKPicture> Picture(SKImageInfo format, float scale)
+    public IO<SKPicture> Picture(SKImageInfo format = default, float scale = 1f)
         => Rendered(format, scale, (info, cache, resources) => {
             using SKPictureRecorder recorder = new();
             SKCanvas canvas = recorder.BeginRecording(info.Rect, useRTree: true);
             canvas.Scale(scale);
-            return Composed(canvas, cache, resources).Map(_ => recorder.EndRecording());
+            return Drawn(canvas, cache, resources).Map(_ => recorder.EndRecording());
         });
 
-    public IO<Unit> Pdf(Stream stream, SKDocumentPdfMetadata metadata, float scale)
-        => Rendered(s_document, scale, (_, cache, resources) => {
+    public IO<Unit> Pdf(Stream stream, SKDocumentPdfMetadata metadata, float scale = 1f)
+        => Rendered(default, scale, (_, cache, resources) => {
             float dpi = metadata.RasterDpi > 0f ? metadata.RasterDpi : SKDocument.DefaultRasterDpi;
             using SKDocument? document = SKDocument.CreatePdf(stream, metadata with { RasterDpi = dpi * scale });
             return Optional(document).ToFin(Fault.Of(SkiaReason.Refused, Size)).Bind(owned => {
                 Fin<Unit> PaintPage()
                     => Optional(owned.BeginPage(Size.Width, Size.Height)).ToFin(Fault.Of(SkiaReason.Refused, Size))
-                        .Bind(page => Composed(page, cache, resources, scale));
+                        .Bind(page => Drawn(page, cache, resources, scale));
 
                 return Try.lift(PaintPage).Run().BiMap(
                     Succ: _ => {
@@ -101,21 +135,24 @@ public sealed record Composition {
             });
         });
 
-    public IO<Unit> Svg(Stream stream, float scale)
-        => Rendered(s_document, scale, (info, cache, resources) => {
+    public IO<Unit> Svg(Stream stream, float scale = 1f)
+        => Rendered(default, scale, (info, cache, resources) => {
             SKRect bounds = SKRect.Create(Size);
             using SKCanvas? created = SKSvgCanvas.Create(bounds, stream);
             return Optional(created).ToFin(Fault.Of(SkiaReason.Refused, bounds)).Bind(canvas =>
-                VisiblePanes.FoldM(unit, (_, pane) => RequiresRaster(pane)
+                Panes.FoldM(unit, (_, pane) => RequiresRaster(pane)
                     ? Rasterized(info, raster => {
                         raster.Scale(scale);
-                        return Placed(raster, cache, resources, pane);
+                        return PaneRenderer.Painted(raster, cache, resources, Seq(pane), Bounds, Behind);
                     }).Map(flat => flat.Using(held => {
                         canvas.DrawImage(held, SKRect.Create(info.Width / scale, info.Height / scale), s_sampling);
                         return unit;
                     }))
-                    : Placed(canvas, cache, resources, pane, scale)).As());
+                    : PaneRenderer.Painted(canvas, cache, resources, Seq(pane), Bounds, Behind, scale)).As());
         });
+
+    [Description("Draws with the top left corner at the origin of the canvas, which may belong to a window, a picture or a document")]
+    public IO<Unit> Draw(SKCanvas canvas, SKImageInfo format = default) => Rendered(format, 1f, (_, cache, resources) => Drawn(canvas, cache, resources));
 
     private IO<T> Rendered<T>(SKImageInfo format, float scale, Func<SKImageInfo, PaintCache, ResourceLease, Fin<T>> render, bool detached = true) {
         return IO.lift(Capture);
@@ -132,7 +169,7 @@ public sealed record Composition {
         }
     }
 
-    private static bool RequiresRaster(CompositionPane pane)
+    private static bool RequiresRaster(PresentedPane pane)
         => pane.Opacity < 1f || pane.Painting.Blends || !pane.Painting.Backed.IsEmpty
             || pane.Painting.Roots.Exists(root => root.Preorder.Exists(node =>
                 node.Alpha < 1f || !node.Filters.IsEmpty || (node.View.Style.Role.IsSome && !node.Style.Shadows.IsEmpty)
@@ -146,23 +183,12 @@ public sealed record Composition {
 
     // --- [DRAWING]
 
-    private Seq<CompositionPane> VisiblePanes
-        => Panes.Filter(static pane => pane.Opacity > 0f && pane.Clip.ForAll(static clip => clip is { Width: > 0f, Height: > 0f })).Strict();
-
     private static Fin<SKImage> Rasterized(SKImageInfo info, Func<SKCanvas, Fin<Unit>> paint) {
         using SKSurface? surface = SKSurface.Create(info, s_scaled);
         return Optional(surface).ToFin(Fault.Of(SkiaReason.Refused, info)).Bind(owned =>
             paint(owned.Canvas).Bind(_ => Optional(owned.Snapshot()).ToFin(Fault.Of(SkiaReason.Refused, info))));
     }
 
-    private Fin<Unit> Composed(SKCanvas canvas, PaintCache cache, ResourceLease resources, float requestScale = 1f)
-        => VisiblePanes.FoldM(unit, (_, pane) => Placed(canvas, cache, resources, pane, requestScale)).As();
-
-    private Fin<Unit> Placed(SKCanvas canvas, PaintCache cache, ResourceLease resources, CompositionPane pane, float requestScale = 1f) {
-        using CanvasScope placed = new(canvas);
-        pane.Clip.Iter(clip => canvas.ClipRect(clip, antialias: true));
-        canvas.Translate(pane.Frame.Location);
-        return PaneRenderer.Painted(canvas, cache, resources, pane.Painting, Some((Behind, SKRect.Create(SKPoint.Empty - pane.Frame.Location, Size))),
-            pane.Opacity, requestScale: requestScale);
-    }
+    private Fin<Unit> Drawn(SKCanvas canvas, PaintCache cache, ResourceLease resources, float requestScale = 1f)
+        => PaneRenderer.Painted(canvas, cache, resources, Panes, Bounds, Behind, requestScale);
 }

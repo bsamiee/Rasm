@@ -33,7 +33,7 @@ public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TSt
         ]);
     }
 
-    public PaneContent Content(View view, Option<Spot> anchor = default)
+    internal PaneContent Content(View view, Option<Spot> anchor = default)
         => new(Key, Place.Anchored(anchor), Tier.IfNone(Styling.Tier.Card), view) {
             Width = Width, Height = Height, Entrance = Entrance, WhileHeld = WhileHeld, Captured = Captured,
         };

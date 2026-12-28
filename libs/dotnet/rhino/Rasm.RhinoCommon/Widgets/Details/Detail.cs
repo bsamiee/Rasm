@@ -192,7 +192,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
             .Bind(drawing => {
                 (View Drawing, SolvedTheme Theme, float Side, float Dpi) key = (drawing, layout.Theme, (float)(2d * Radius), (float)layout.Screen.Dpi);
                 return s_pictures.TryGet(key, out DisplayImage.Pixels? cached) ? cached
-                    : ModelStyles.Picture(layout.Theme, layout.Theme.Host.Fonts, drawing, new SKSize(key.Side, key.Side), Some(key.Dpi)).RunSafe()
+                    : ModelStyles.Picture(layout.Theme, drawing, new SKSize(key.Side, key.Side), Some(key.Dpi)).RunSafe()
                         .Map(pixels => {
                             s_pictures.AddOrUpdate(key, pixels);
                             return pixels;

@@ -58,12 +58,12 @@ public sealed class MountTests(RasterFixture raster) {
         };
         Mount closed = Over(height: 100f).Show([inspector], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
-        Assert.DoesNotContain(closed.Panes, held => held.Pane == pane);
+        Assert.DoesNotContain(closed.Panes, held => held.Key == pane);
         Mount refusedFocus = closed.Focus(Some(edit.Under(pane)), NodaTime.Duration.Zero).Next;
         Assert.True(refusedFocus.Focused.IsNone);
 
         Mount reopened = refusedFocus.Measured(new Stage(SKRect.Create(360f, 240f), 1f), raster.Solved, NodaTime.Duration.FromSeconds(1)).Next;
-        Assert.Equal(140f, Assert.Single(reopened.Panes, held => held.Pane == pane).Frame.Height, 0.01f);
+        Assert.Equal(140f, Assert.Single(reopened.Panes, held => held.Key == pane).Frame.Height, 0.01f);
         Assert.Equal(Some(edit.Under(pane)), reopened.Focus(Some(edit.Under(pane)), NodaTime.Duration.FromSeconds(2)).Next.Focused);
     }
 
@@ -83,7 +83,7 @@ public sealed class MountTests(RasterFixture raster) {
         Assert.Equal(Some(docked), Assert.Single(mounted.Panes).Region);
 
         Mount activated = mounted.Measured(stage with { Regions = [apart, main] }, raster.Solved, NodaTime.Duration.FromSeconds(1)).Next;
-        MountedPane placed = Assert.Single(activated.Advance(NodaTime.Duration.FromSeconds(10)).Next.Panes);
+        PresentedPane placed = Assert.Single(activated.Advance(NodaTime.Duration.FromSeconds(10)).Next.Panes);
 
         Assert.Equal(Some(torn), placed.Region);
         Assert.Equal(SKRect.Create(760f, 180f, 80f, 40f), placed.Frame);
@@ -127,8 +127,8 @@ public sealed class MountTests(RasterFixture raster) {
         Mount before = hovered.Advance(entered + delay - NodaTime.Duration.FromMilliseconds(1)).Next;
         Mount due = before.Advance(entered + delay).Next;
 
-        Assert.DoesNotContain(before.Panes, held => held.Pane == popup);
-        Assert.Contains(due.Panes, held => held.Pane == popup);
+        Assert.DoesNotContain(before.Panes, held => held.Key == popup);
+        Assert.Contains(due.Panes, held => held.Key == popup);
     }
 
     [Fact]
@@ -507,7 +507,7 @@ public sealed class MountTests(RasterFixture raster) {
 
         (Mount settled, Dispatch finish) = moving.Advance(NodaTime.Duration.FromSeconds(30));
 
-        Assert.Equal(pane, Assert.Single(settled.Panes).Pane);
+        Assert.Equal(pane, Assert.Single(settled.Panes).Key);
         Assert.IsType<FrameSchedule.Event>(finish.Schedule);
     }
 

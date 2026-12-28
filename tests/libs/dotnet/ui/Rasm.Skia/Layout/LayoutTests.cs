@@ -313,7 +313,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         PaneContent menu = new(RasterFixture.Pane, new Place.Beside(Some(anchor)), Tier.Menu, new View.Layers()) { Width = Fixed(80f), Height = Fixed(40f) };
 
         Mount open = ui.Over(stage).Show([menu], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        MountedPane placed = Assert.Single(open.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
+        PresentedPane placed = Assert.Single(open.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
 
         Assert.True(placed.Frame.Bottom < point.Y);
         Assert.Equal(PanePlane.Framed, placed.Plane);
@@ -333,7 +333,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         };
 
         Mount open = ui.Over(stage).Show([pane], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        MountedPane placed = Assert.Single(open.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
+        PresentedPane placed = Assert.Single(open.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
 
         Assert.Equal(Some(free), placed.Region);
         Assert.Equal(new SKPoint(available.MidX, available.MidY), new SKPoint(placed.Frame.MidX, placed.Frame.MidY));

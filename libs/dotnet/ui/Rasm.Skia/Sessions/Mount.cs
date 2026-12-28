@@ -19,7 +19,7 @@ namespace Rasm.Skia.Sessions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PaneContent(Key Pane, Place Place, Tier Tier, View Content) {
+internal sealed record PaneContent(Key Pane, Place Place, Tier Tier, View Content) {
     public Sizing Height { get; init; } = Sizing.Content;
     public Sizing Width { get; init; } = Sizing.Content;
     public Option<Entrance> Entrance { get; init; }
@@ -28,14 +28,8 @@ public sealed record PaneContent(Key Pane, Place Place, Tier Tier, View Content)
     public Option<Bound<SessionLayout>> Layout { get; init; }
 }
 
-public sealed record MountedPane(Key Pane, PanePlane Plane, SKRect Frame, SKRect Clip, float Opacity, Painting Painting) {
-    public Option<Key> Region { get; init; }
-    public Seq<BackdropShape> Backdrops { get; init; }
-    public bool Captured { get; init; }
-}
-
-public sealed record Mount {
-    public Seq<MountedPane> Panes { get; private init; }
+internal sealed record Mount {
+    public Seq<PresentedPane> Panes { get; private init; }
 
     internal StageLayout Laid { get; init; }
     internal Pointers Pointers { get; init; } = Pointers.Idle;
@@ -120,8 +114,6 @@ public sealed record Mount {
         => Completed(Begun.Refocused(node.Bind(Laid.Resolved)), now);
 
     public Option<SKSize> Preferred(Key pane, SKSize offered) => Laid.Preferred(pane, offered);
-
-    public Painting Painted(Key pane, View view, NodaTime.Duration now) => Laid.Painted(pane, view, now);
 
     internal Fin<Mount> Arranged(NodaTime.Duration now, bool resizing = false)
         => Laid.Arranged(Pointers, Live, NodaTime.Duration.Max(now, Laid.LastTick), resizing).Map(Arranging);
@@ -269,7 +261,7 @@ public sealed record Mount {
 
     private (Mount Next, Dispatch Dispatch) Emitted(Mount prior, NodaTime.Duration now) {
         HashSet<LiveState> active = Active(Laid);
-        Seq<MountedPane> panes = Laid.Mounted(active, Keys.Focus, Pointers, Keys.Entering, now);
+        Seq<PresentedPane> panes = Laid.Presented(active, Keys.Focus, Pointers, Keys.Entering, now);
         CursorShape cursor = Pointers.Pointing(Laid);
         FrameSchedule schedule = (Laid.Stage.Phase != StagePhase.Hidden && Theme.Motion != MotionLevel.None
             && (Laid.HasVisibleMotion || Laid.IsFading(now) || !Laid.Clocks.IsEmpty || !Laid.Closing.IsEmpty || !Pointers.Coasts.IsEmpty || !Busy.IsEmpty)) switch {
@@ -283,7 +275,7 @@ public sealed record Mount {
     internal Presentation Presenting(Mount prior, Presentation before, HashMap<Key, Damage> damaged, bool animates) {
         bool shown = Stage.Phase != StagePhase.Hidden;
         bool revealed = shown && prior.Stage.Phase == StagePhase.Hidden;
-        return new Presentation(Panes.Map(Presented).Strict()) {
+        return new Presentation(Panes.Map(Filled).Strict()) {
             Cursor = Pointers.Cursor,
             Focused = Keys.Pane,
             FocusedElement = Focused,
@@ -291,24 +283,20 @@ public sealed record Mount {
             Animates = animates,
         };
 
-        PresentedPane Presented(MountedPane pane) {
-            Option<PresentedPane> was = before.Find(pane.Pane).Filter(held => held.Plane == pane.Plane);
-            Option<PaneTree> tree = Laid.Map.Sampled.Find(pane.Pane) | Laid.Trees.Find(pane.Pane);
-            Option<PaneTree> live = tree.Filter(_ => Laid.Content(pane.Pane).IsSome);
-            bool placed = live.Exists(laid => prior.Laid.Map.Presented(pane.Pane).Exists(earlier => ReferenceEquals(earlier, laid)));
-            Seq<SKRect> area = damaged.Find(pane.Pane).Bind(damage => tree.Map(laid => damage.Sampled(laid).Areas.Strict())).IfNone([]);
+        PresentedPane Filled(PresentedPane pane) {
+            Option<PresentedPane> was = before.Find(pane.Key).Filter(held => held.Plane == pane.Plane);
+            Option<PaneTree> tree = Laid.Map.Sampled.Find(pane.Key) | Laid.Trees.Find(pane.Key);
+            Option<PaneTree> live = tree.Filter(_ => Laid.Content(pane.Key).IsSome);
+            bool placed = live.Exists(laid => prior.Laid.Map.Presented(pane.Key).Exists(earlier => ReferenceEquals(earlier, laid)));
+            Seq<SKRect> area = damaged.Find(pane.Key).Bind(damage => tree.Map(laid => damage.Sampled(laid).Areas.Strict())).IfNone([]);
             Option<Painting> held = was.Filter(_ => !revealed).Map(static earlier => earlier.Painting);
             bool repaints = shown && !area.IsEmpty;
-            return new PresentedPane(pane.Pane, pane.Plane, pane.Frame, held.Filter(_ => !repaints).IfNone(pane.Painting)) {
-                Region = pane.Region,
-                Clip = pane.Clip,
-                Opacity = pane.Opacity,
-                Captured = pane.Captured,
+            return pane with {
+                Painting = held.Filter(_ => !repaints).IfNone(pane.Painting),
                 Damage = held.Filter(_ => repaints).Map(since => (since, area)),
-                Backdrops = pane.Backdrops,
                 Touches = was.Filter(_ => placed).Map(static earlier => earlier.Touches).IfNone(() => live.Map(static laid => laid.Touching().Strict()).IfNone([])),
                 Controls = tree.Map(static laid => laid.Placed).IfNone([]),
-                Spoken = (Laid.Spoken.Find(pane.Pane) | was.Map(static earlier => earlier.Spoken)).IfNone(AccessibilityTree.Empty),
+                Spoken = (Laid.Spoken.Find(pane.Key) | was.Map(static earlier => earlier.Spoken)).IfNone(AccessibilityTree.Empty),
             };
         }
     }

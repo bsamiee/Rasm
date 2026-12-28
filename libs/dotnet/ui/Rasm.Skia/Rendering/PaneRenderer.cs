@@ -34,13 +34,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
         }));
 
     public IO<ResourceLease> Render(SKCanvas canvas, Seq<PresentedPane> panes, SKRect bounds, Option<SKImage> behind = default)
-        => IO.lift(() => Retaining(resources => panes.Filter(static pane => pane.Visible).FoldM(unit, (_, pane) => {
-            using CanvasScope placed = new(canvas);
-            canvas.Translate(SKPoint.Empty - bounds.Location);
-            canvas.ClipRect(pane.Clip, antialias: true);
-            canvas.Translate(pane.Frame.Location);
-            return Painted(canvas, _cache, resources, pane.Painting, Some((behind, SKRect.Create(pane.Local(bounds.Location), bounds.Size))), float.Clamp(pane.Opacity, 0f, 1f));
-        }).As()));
+        => IO.lift(() => Retaining(resources => Painted(canvas, _cache, resources, panes, bounds, behind)));
 
     private Fin<ResourceLease> Retaining(Func<ResourceLease, Fin<Unit>> draw) {
         lock (_drawGate) {
@@ -82,6 +76,17 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     }
 
     // --- [PANES]
+
+    internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, ResourceLease resources, Seq<PresentedPane> panes, SKRect bounds, Option<SKImage> behind,
+        float requestScale = 1f)
+        => panes.Filter(static pane => pane.Visible).FoldM(unit, (_, pane) => {
+            using CanvasScope placed = new(canvas);
+            canvas.Translate(SKPoint.Empty - bounds.Location);
+            canvas.ClipRect(pane.Clip, antialias: true);
+            canvas.Translate(pane.Frame.Location);
+            return Painted(canvas, cache, resources, pane.Painting, Some((behind, SKRect.Create(pane.Local(bounds.Location), bounds.Size))),
+                float.Clamp(pane.Opacity, 0f, 1f), requestScale: requestScale);
+        }).As();
 
     internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, ResourceLease resources, Painting painting,
         Option<(Option<SKImage> Image, SKRect Frame)> backdrop, float opacity = 1f, Option<Seq<SKRect>> damage = default, float requestScale = 1f,
