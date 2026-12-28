@@ -243,12 +243,11 @@ internal sealed record FieldControls {
                 }).Find(item => string.Equals(bound.Domain.Written(bound.Format, item), typed, StringComparison.OrdinalIgnoreCase)))
             .Match<Fin<IO<Unit>>>(
                 Some: value => bound.Write(EditPhase.Commit, value),
-                None: () => from numbers in Numbers.Of<T>().ToFin(Fault.Of(SkiaReason.Unreadable, typed))
-                            let scale = bound.Domain.EffectiveScale
+                None: () => from measured in bound.Measured().ToFin(Fault.Of(SkiaReason.Unreadable, typed))
                             from basis in (bound.Value || bound.Reference).ToFin(Fault.Of(SkiaReason.Missing, bound.Key))
-                            from accepted in numbers.Parsed(basis, scale, bound.Format, typed)
+                            from accepted in measured.Parsed(basis, typed)
                             select bound.Mixed
-                                ? bound.Edited(new Edit<T>(EditPhase.Commit, current => numbers.Parsed(current, scale, bound.Format, typed)))
+                                ? bound.Edited(new Edit<T>(EditPhase.Commit, current => measured.Parsed(current, typed)))
                                 : bound.Write(EditPhase.Commit, accepted));
 
     // --- [CHOICE]

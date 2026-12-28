@@ -178,7 +178,8 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public Fin<T> FromBaseCoordinates(T value)
         => Domain.Times(CoordinateScale).Map(times => Domain<T>.Multiplied(value, times)).IfNone(() => value);
 
-    public Option<Measurement<T>> Measured(QuantityFormat fallback) => Numbers.Of<T>().Map(numbers => new Measurement<T>(this, numbers, Formatted(fallback)));
+    public Option<Measurement<T>> Measured(Option<QuantityFormat> fallback = default)
+        => Numbers.Of<T>().Map(numbers => new Measurement<T>(this, numbers, fallback.Map(Formatted).IfNone(() => Format)));
 
     public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 
