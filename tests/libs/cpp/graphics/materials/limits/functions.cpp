@@ -8,6 +8,7 @@
 #include "graphics/materials/weathering/fading.h"
 #include "graphics/materials/wood/sawing.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/surfaces/folding.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/properties.h"
 
@@ -84,5 +85,21 @@ auto damp_height(const Wall wall, const float years) -> float {
 }
 
 auto fading_dose(const float lightfastness, const float filtered) -> float { return material_fading_dose(lightfastness, filtered); }
+
+auto folded(const std::span<const Crease> creases, const float relaxation, const std::array<float, 2> at, const float texel) -> Folded_sheet {
+    const Sheet_stiffness stiffness{.thickness = 1.0e-4F, .relaxation = relaxation, .crossing = 3.0e-3F};
+    const Creased_sheet flat = Creased_sheet::laid(Dual<2>(at[0], float2(texel, 0.0F)), Dual<2>(at[1], float2(0.0F, texel)));
+    const Creased_sheet found = fold(Steps<most_rounds>(uint(creases.size())), flat, [&](const uint index, const Creased_sheet held) {
+        const Crease crease = creases[index];
+        const Sheet_crease made{.from = packed_float2(crease.from[0], crease.from[1]),
+            .to = packed_float2(crease.to[0], crease.to[1]),
+            .angle = crease.angle,
+            .taper = crease.taper,
+            .band = 5.0e-4F,
+            .crossing = Sheet_crossing(crease.crossing)};
+        return creased(held, made, stiffness);
+    });
+    return {found.height.value, {found.height.slope.x / texel, found.height.slope.y / texel}, {found.drawn.x, found.drawn.y}};
+}
 
 }
