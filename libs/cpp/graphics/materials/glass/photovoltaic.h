@@ -149,7 +149,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const bool mounted = modules.size.x > 0.0F;
     const Surface_state panel = recessed(modules.laid(held));
     const Surface_location middle = mounted ? panel.unit.within * wall_axes : held.site;
-    const float2 counts(columns, rows);
+    const float2 counts = float2(columns, rows);
     const float2 pitch = cells.size + cells.joint;
     const float2 field = 0.5F * counts * pitch;
     const float across_middle = metal::copysign(metal::min(metal::abs(middle.point.y), 0.5F * parting), middle.point.y);
