@@ -385,7 +385,7 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
     const auto& library = *program->library;
     const auto& catalog = *library.catalog;
     const auto& [nodes, fields] = std::tie(program->surfaces.nodes, program->surfaces.fields);
-    const auto texel = recorder.domain.texel();
+    const auto texel = recorder.domain.bounds.placement.texel;
     const auto repeats = [&](const Node& node) {
         auto earlier = node.before > 0U ? nodes[node.before - 1U] : Node{};
         earlier.before = node.before;

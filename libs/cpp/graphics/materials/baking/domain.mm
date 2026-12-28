@@ -166,7 +166,6 @@ auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin co
         .continued = continued,
         .stride = stride,
         .stretch = bounds.stretch,
-        .footprint = footprint,
         .slot = bounds.slot,
         .object = owner.object,
         .instance = owner.instance,

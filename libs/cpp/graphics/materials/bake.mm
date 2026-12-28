@@ -142,9 +142,9 @@ auto graphics::materials::unchanged_stages(const Program& earlier, const Program
 
 // --- [VALIDATION]
 
-auto graphics::materials::validate_program(const Program& program, const material_domain& domain, float footprint) -> std::expected<void, Failure> {
+auto graphics::materials::validate_program(const Program& program, const material_domain& domain) -> std::expected<void, Failure> {
     const auto& library = *program.library;
-    const bool measures = program.measures("material_weathering") || (!(footprint > 0.0F) && program.measures("material_shelter", "material_curvature", "material_edge"));
+    const bool measures = program.measures("material_weathering", "material_shelter", "material_curvature", "material_edge");
     return graphics::scheduling::valid(
         {{.holds = library.state_size > 0U, .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
             {.holds = !measures || (domain.placement.texel > 0.0F && std::max(domain.width, domain.height) <= library.longest_side()),
@@ -227,20 +227,19 @@ auto material_bake::create(const material_program& program,
     const material_domain& domain,
     std::optional<const material_environment&> environment,
     float memory,
-    scheduling_pace pace,
-    float footprint) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, Failure> {
+    scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, Failure> {
     const auto around = environment ? *environment : material_environment{};
     const auto made = [&](std::shared_ptr<const Program> stated) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, Failure> {
         const auto share = static_cast<double>(memory > 0.0F ? std::min(memory, 1.0F) : usual_memory);
         const auto bytes = share * static_cast<double>(graphics::materials::available(stated->library->device()));
         std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>> bake{
-            new material_bake{std::move(stated), Domain{.bounds = domain, .footprint = footprint, .owner = owner_of(instance)}, Environment{around}, bytes, pace}
+            new material_bake{std::move(stated), Domain{.bounds = domain, .owner = owner_of(instance)}, Environment{around}, bytes, pace}
         };
         bake->fit(1U);
         const auto outcome = bake->recorder.storing.outcome;
         return outcome.transform([&] { return std::move(bake); });
     };
-    return validate_program(*program.state, domain, footprint)
+    return validate_program(*program.state, domain)
         .and_then([&] { return validate_domain(*program.state->library, domain, around); })
         .and_then([&] { return instanced(program.state, instance); })
         .and_then(made);
@@ -265,9 +264,9 @@ auto material_bake::plan_overview() -> void {
     surveys.storms = nullptr;
     const auto& bounds = domain.bounds;
     const bool drawn = environment.outline && environment.outlines == nil;
-    const bool coarsens = domain.covers_all() && bounds.charts == nullptr && !drawn && domain.footprint <= 0.0F;
+    const bool coarsens = domain.covers_all() && bounds.charts == nullptr && !drawn;
     const auto storm = crosses_ && supplied_.empty() ? surveys.pitch() : 0.0F;
-    const bool weathers = coarsens && storm >= 2.0F * domain.texel();
+    const bool weathers = coarsens && storm >= 2.0F * bounds.placement.texel;
     const auto pitch = weathers ? storm : seams.pitch();
     const auto over = coarsens && std::isfinite(pitch) ? domain.at_pitch(pitch) : domain;
     const bool coarser = over.all().texels() < domain.all().texels() && std::min(over.extent.x, over.extent.y) >= Seams::least_side;
@@ -488,7 +487,7 @@ auto material_bake::begin_writing(const material_window& window, bool returns) -
         return recorder.storing.outcome;
     };
     const auto started = [&] {
-        surveys.ask(domain.relief.texel_size.x > 0.0F && domain.footprint <= 0.0F ? wanted.measures() : graphics::materials::Wanted_measures{});
+        surveys.ask(domain.relief.texel_size.x > 0.0F ? wanted.measures() : graphics::materials::Wanted_measures{});
         return fitted(wanted.reduction, delivery.padding_bytes(wanted)).and_then([&] { return contain(queued); });
     };
     const auto* const held = std::get_if<Output>(&request_);
@@ -618,7 +617,7 @@ auto material_bake::compare(const material_program& program, std::optional<const
                 {.holds = independent(std::array<id<MTLTexture> _Nullable, 1U>{difference}, inputs(), own.images, program.state->images),
                     .reason = "the texture of a comparison overlaps a material input"}});
     };
-    return compatible().and_then([&] { return validate_program(*program.state, bounds, domain.footprint); }).and_then([&] { return instanced(program.state, instance); }).and_then(compared);
+    return compatible().and_then([&] { return validate_program(*program.state, bounds); }).and_then([&] { return instanced(program.state, instance); }).and_then(compared);
 }
 
 // --- [EDITING]
@@ -649,7 +648,7 @@ auto material_bake::edit(const material_program& program, std::optional<const ma
         fit(1U);
         return recorder.storing.outcome;
     };
-    const auto compatible = [&](std::shared_ptr<const Program> stated) { return validate_program(*stated, domain.bounds, domain.footprint).transform([&] { return std::move(stated); }); };
+    const auto compatible = [&](std::shared_ptr<const Program> stated) { return validate_program(*stated, domain.bounds).transform([&] { return std::move(stated); }); };
     return instanced(program.state, instance).and_then(compatible).and_then(taken);
 }
 

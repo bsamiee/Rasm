@@ -51,7 +51,7 @@ auto holds_guide(const Definition& definition) -> bool;
 
 auto unchanged_stages(const Program& earlier, const Program& later) -> std::size_t;
 
-auto validate_program(const Program& program, const material_domain& domain, float footprint) -> std::expected<void, scheduling::Failure>;
+auto validate_program(const Program& program, const material_domain& domain) -> std::expected<void, scheduling::Failure>;
 
 auto validate_domain(const Library& library, const material_domain& domain, const material_environment& environment) -> std::expected<void, scheduling::Failure>;
 
@@ -72,8 +72,7 @@ struct material_bake {
         const material_domain& domain,
         std::optional<const material_environment&> environment,
         float memory,
-        scheduling_pace pace,
-        float footprint = 0.0F) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, graphics::scheduling::Failure>;
+        scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, graphics::scheduling::Failure>;
 
     auto edit(const material_program& program, std::optional<const material_instance&> instance) -> std::expected<void, graphics::scheduling::Failure>;
 

@@ -39,7 +39,6 @@ typedef struct Material_region {
     uint32_t margin;
     float spacing MEANING("Meters from one place of the cut to the next");
     float stretch MEANING("Most a regular spacing may change by to close the tile");
-    float footprint;
     float finest MEANING("Smallest radius the shape of the relief is measured at, 0 for a flat surface");
     uint32_t whole;
     uint32_t lane MEANING("Lane of the property water carried off");

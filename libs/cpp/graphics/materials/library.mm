@@ -1,12 +1,10 @@
 #include "library.hpp"
 
 #import <Metal/MTLTexture.h>
-#include <simd/vector_types.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -20,7 +18,6 @@
 #include <utility>
 #include <vector>
 
-#include "baking/bake.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "fields/types.hpp"
@@ -44,7 +41,6 @@ using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
-using graphics::scheduling::texture;
 using graphics::scheduling::viewed;
 
 namespace graphics::materials {
@@ -253,49 +249,5 @@ auto material_design_compile(const material_design* design,
 }
 
 auto material_program_graph_read(const material_program* program) noexcept -> const material_graph* { return &program->state->surfaces.graph; }
-
-auto material_program_sample(
-    material_program* program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
-    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
-        constexpr auto largest_batch = 1UZ << 16U;
-        const auto capacity = std::clamp(count, 1UZ, largest_batch);
-        const auto width = static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(capacity))));
-        const auto height = (capacity + width - 1U) / width;
-        const auto image = [&] { return texture(program->state->library->device(), {.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(width, height, 1U)}, MTLResourceStorageModeShared); };
-        const auto measured = [&](id<MTLTexture> positions, id<MTLTexture> output) {
-            std::vector<simd_float4> held(width * height);
-            void* const destination = values;
-            const auto result = viewed(static_cast<std::byte*>(destination), count * sizeof(packed_float4));
-            const material_domain domain{
-                .positions = (__bridge void*)positions,
-                .width = static_cast<std::uint32_t>(width),
-                .height = static_cast<std::uint32_t>(height),
-                .across = metal_wrap_mode_code_clamp,
-                .down = metal_wrap_mode_code_clamp
-            };
-            const material_plane plane{.texture = (__bridge void*)output, .lanes = {{.property = property}}};
-            const material_window window{.planes = &plane, .plane_count = 1U};
-            return material_bake::create(*program, {}, domain, {}, 1.0F, scheduling_pace_shared, footprint).and_then([&](const auto& bake) {
-                return each(std::views::indices(1U + (count - 1U) / held.size()), [&](std::size_t index) {
-                    const auto first = index * held.size();
-                    const auto size = std::min(held.size(), count - first);
-                    std::ranges::transform(viewed(points, count).subspan(first, size), held.begin(), [](const packed_float3& point) static { return simd_float4{point.x, point.y, point.z, 1.0F}; });
-                    std::ranges::fill(std::span{held}.subspan(size), simd_float4{});
-                    graphics::materials::fill(positions, std::as_bytes(std::span{held}));
-                    return bake->write(window).transform([&] {
-                        graphics::materials::read(output, std::as_writable_bytes(std::span{held}));
-                        std::ranges::copy(std::as_bytes(std::span{held}.first(size)), result.subspan(first * sizeof(packed_float4)).begin());
-                    });
-                });
-            });
-        };
-        const bool measures = program->state->measures("material_weathering", "material_shelter", "material_curvature", "material_edge", "material_identity", "field_picture");
-        return count == 0U                                        ? std::expected<void, Failure>{}
-               : !(footprint > 0.0F) || !std::isfinite(footprint) ? failure(Cause::invalid, "a sample states the finite width it covers in meters")
-               : measures ? failure(Cause::unsupported, "the program needs a prepared raster for its measurements or field coordinates")
-                          : image().and_then([&](id<MTLTexture> positions) { return image().and_then([&](id<MTLTexture> output) { return measured(positions, output); }); });
-    }));
-}
 
 auto material_program_destroy(material_program* _Nullable program) noexcept -> void { std::default_delete<material_program>{}(program); }

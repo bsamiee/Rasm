@@ -99,7 +99,6 @@ struct Host_object {
 
 struct Domain {
     material_domain bounds;
-    float footprint{};
     Host_object owner{};
     Relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
     Texels extent{.x = bounds.width, .y = bounds.height};
@@ -108,8 +107,6 @@ struct Domain {
     auto covers_all() const -> bool { return bounds.positions == nullptr && bounds.slots == nullptr; }
 
     auto all() const -> Window { return {.size = extent}; }
-
-    auto texel() const -> float { return footprint > 0.0F ? footprint : bounds.placement.texel; }
 
     auto size() const -> simd_float2 { return simd_float2{static_cast<float>(extent.x), static_cast<float>(extent.y)} * relief.texel_size; }
 
