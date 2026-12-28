@@ -5,6 +5,7 @@ using System.Resources;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Rasm.Editing.Values;
 
 namespace Rasm.Imaging.Analysis;
 
@@ -14,21 +15,15 @@ namespace Rasm.Imaging.Analysis;
 
 public enum StudioRole { Key, Fill, Rim, Top, Accent }
 
-public closed record StudioEmitter {
-    [Description("Round softbox that faces the subject")]
-    public sealed record Disc : StudioEmitter;
-
-    [Description("Square softbox that faces the subject")]
-    public sealed record Square : StudioEmitter;
-
-    [Description("Light within a cone, which fades toward the edge over a share of its width")]
-    public sealed record Spot(UnitsNet.Angle Beam, float Blend) : StudioEmitter;
-
-    public sealed record Bulb : StudioEmitter;
-
-    [Description("So far away that its light comes from one direction")]
-    public sealed record Sun : StudioEmitter;
+public enum StudioEmitter {
+    [Description("Round softbox that faces the subject")] Disc,
+    [Description("Square softbox that faces the subject")] Square,
+    Bulb,
+    [Description("So far away that its light comes from one direction")] Sun,
 }
+
+[Description("Cone a lamp's light stays within, fading toward the edge over a share of its width")]
+public sealed record StudioBeam(UnitsNet.Angle Angle, Fraction Blend);
 
 [Description("A lamp by the angles at which it stands around a subject")]
 public sealed record StudioLamp(
@@ -38,7 +33,10 @@ public sealed record StudioLamp(
     [property: Description("Above the level of the subject")] UnitsNet.Angle Elevation,
     [property: Description("Angle the lamp covers, seen from the subject")] UnitsNet.Angle Size,
     [property: Description("Light on a card that faces the lamp, in doublings over the illuminance of the rig")] float Stops,
-    Option<UnitsNet.Temperature> Temperature);
+    Option<UnitsNet.Temperature> Temperature) {
+    [Description("None for a lamp that lights every way its shape faces")]
+    public Option<StudioBeam> Beam { get; init; }
+}
 
 [Description("A card that holds light back or returns it, facing the subject")]
 public sealed record StudioCard(
@@ -69,12 +67,13 @@ public sealed record StudioRig(
         public float Blend { get; init; } = 0.15f;
 
         internal StudioLamp Lamp => new(Role, (Kind, Shape) switch {
-            (Kind.Panel, Shape.Ellipse) => new StudioEmitter.Disc(),
-            (Kind.Panel, Shape.Rectangle) => new StudioEmitter.Square(),
-            (Kind.Spot, _) => new StudioEmitter.Spot(Degrees(Beam), Blend),
-            (Kind.Bulb, _) => new StudioEmitter.Bulb(),
-            (Kind.Sun, _) => new StudioEmitter.Sun(),
-        }, Degrees(Azimuth), Degrees(Elevation), Degrees(Size), Stops, Optional(Kelvin).Map(static kelvin => UnitsNet.Temperature.FromKelvins(kelvin)));
+            (Kind.Panel or Kind.Spot, Shape.Ellipse) => StudioEmitter.Disc,
+            (Kind.Panel or Kind.Spot, Shape.Rectangle) => StudioEmitter.Square,
+            (Kind.Bulb, _) => StudioEmitter.Bulb,
+            (Kind.Sun, _) => StudioEmitter.Sun,
+        }, Degrees(Azimuth), Degrees(Elevation), Degrees(Size), Stops, Optional(Kelvin).Map(static kelvin => UnitsNet.Temperature.FromKelvins(kelvin))) {
+            Beam = Kind is Kind.Spot ? Some(new StudioBeam(Degrees(Beam), Fraction.Create(Blend))) : None,
+        };
     }
 
     private sealed record CardRow(decimal Azimuth, decimal Elevation, decimal Size, float Distance, float[] Color) {

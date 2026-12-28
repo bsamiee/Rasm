@@ -128,7 +128,7 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
     internal const float Radius = 0.5f;
     private const int ConeSteps = 1024;
 
-    private static readonly Func<StudioEmitter.Spot, PixelFrame> s_cone = memoUnsafe<StudioEmitter.Spot, PixelFrame>(Cone);
+    private static readonly Func<StudioBeam, PixelFrame> s_cone = memoUnsafe<StudioBeam, PixelFrame>(Cone);
 
     internal static Vector3 Around(UnitsNet.Angle azimuth, UnitsNet.Angle elevation) {
         (float right, float back) = float.SinCos((float)azimuth.Radians);
@@ -141,13 +141,13 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
         (float sine, float side) = (float.Sin(half), 2f * distance * float.Tan(half));
         float seen = lamp.Emitter is StudioEmitter.Square ? 4f / float.Pi * sine * float.Atan(sine) : sine * sine;
         return new SceneLamp(lamp.Emitter switch {
-            StudioEmitter.Disc or StudioEmitter.Spot => new LampShape.Ellipse(side, side),
+            StudioEmitter.Disc => new LampShape.Ellipse(side, side),
             StudioEmitter.Square => new LampShape.Rectangle(side, side),
             StudioEmitter.Bulb => new LampShape.Sphere(distance * sine),
             StudioEmitter.Sun => new LampShape.Distant(lamp.Size / 2),
         }, float.Exp2(lamp.Stops) / seen * lamp.Temperature.Map(Glow).IfNone(Vector3.One)) {
             Position = distance * Around(lamp.Azimuth, lamp.Elevation),
-            Beam = lamp.Emitter is StudioEmitter.Spot spot ? new LightPicture(s_cone(spot)) : 0f,
+            Beam = lamp.Beam.Map<LampBeam>(static beam => new LightPicture(s_cone(beam))).IfNone(static () => 0f),
             Masks = masks,
             Spectrum = lamp.Temperature.Map<LampSpectrum>(static temperature => new LampSpectrum.Thermal(temperature)),
         }.Aimed(Vector3.Zero, Vector3.UnitY);
@@ -158,9 +158,9 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
         return color / Vector3.Dot(Gamut.StandardRgb.Luminance, color);
     }
 
-    private static PixelFrame Cone(StudioEmitter.Spot spot) {
-        float edge = float.Cos(0.5f * (float)spot.Beam.Radians);
-        float fade = float.Max((1f - edge) * spot.Blend, float.Epsilon);
+    private static PixelFrame Cone(StudioBeam beam) {
+        float edge = float.Cos(0.5f * (float)beam.Angle.Radians);
+        float fade = float.Max((1f - edge) * (float)beam.Blend, float.Epsilon);
         return PixelFrame.Row([.. Enumerable.Range(0, ConeSteps).Select(at => {
             float share = float.Clamp((float.CosPi((at + 0.5f) / ConeSteps) - edge) / fade, 0f, 1f);
             return new Vector4(new Vector3(share * share * (3f - 2f * share)), 1f);
