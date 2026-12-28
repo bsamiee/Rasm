@@ -27,7 +27,7 @@
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
             {
-                "stage": "material_painted_metal",
+                "stage": "material_protective_paint",
                 "base": "weathered_steel",
                 "paint": {
                     "coats": [

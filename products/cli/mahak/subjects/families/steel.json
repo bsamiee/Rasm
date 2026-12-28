@@ -34,7 +34,7 @@
         "name": "riveted-plate-distressed",
         "reference": "Distressed Riveted Steel Plate, Dark Grey_12605_Poliigon",
         "width": 2.5,
-        "formed": [{ "chain": "riveted_bands" }, { "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_painted_metal", "base": "distressed_black" }]
+        "formed": [{ "chain": "riveted_bands" }, { "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_protective_paint", "base": "distressed_black" }]
     },
     {
         "name": "hammered",

@@ -114,7 +114,7 @@
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
             {
-                "stage": "material_painted_metal",
+                "stage": "material_protective_paint",
                 "base": "weathered_steel",
                 "paint": {
                     "coats": {
@@ -145,7 +145,7 @@
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
             {
-                "stage": "material_painted_metal",
+                "stage": "material_protective_paint",
                 "base": "weathered_steel",
                 "paint": {
                     "coats": {
@@ -180,7 +180,7 @@
         "weathered": [
             { "stage": "material_weathering", "base": "wall_rain", "run": 0.0 },
             {
-                "stage": "material_painted_metal",
+                "stage": "material_protective_paint",
                 "base": "scored_enamel",
                 "paint": {
                     "coats": {

@@ -725,11 +725,11 @@
                 { "stage": "material_metal_finish", "base": "hand_rub", "seed": 362, "name": "third" }
             ]
         },
-        "peeling_painted_steel": { "synonyms": ["flaking paint on steel", "rusty painted metal"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "peeling_steel" }] },
-        "weathered_painted_steel": { "synonyms": ["old painted steel"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "weathered_steel" }] },
-        "scored_painted_steel": { "synonyms": ["scratched painted steel"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "scored_enamel" }] },
-        "chipped_enameled_steel": { "synonyms": ["chipped enamelware", "old enamel sign"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "chipped_enamel" }] },
-        "distressed_black_steel": { "synonyms": ["worn black paint on steel"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "distressed_black" }] },
+        "peeling_painted_steel": { "synonyms": ["flaking paint on steel", "rusty painted metal"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "peeling_steel" }] },
+        "weathered_painted_steel": { "synonyms": ["old painted steel"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "weathered_steel" }] },
+        "scored_painted_steel": { "synonyms": ["scratched painted steel"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "scored_enamel" }] },
+        "chipped_enameled_steel": { "synonyms": ["chipped enamelware", "old enamel sign"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "chipped_enamel" }] },
+        "distressed_black_steel": { "synonyms": ["worn black paint on steel"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "distressed_black" }] },
         "pickled_steel": {
             "synonyms": ["2D stainless", "dull pickled stainless"],
             "source": "Waterworth, Huddersfield 2006, eprints.hud.ac.uk/385: 2D, cold rolled, annealed and pickled, matt and of low reflectance",
@@ -774,11 +774,65 @@
                 { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }
             ]
         },
-        "removed_sign_steel": { "synonyms": ["ghost of a sign", "bolt holes with rust runs"], "width": 0.7, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "removed_sign" }] },
-        "salt_blistered_steel": { "synonyms": ["blistered paint", "paint blisters by the sea"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "salt_blistered" }] },
-        "stone_chipped_steel": { "synonyms": ["chipped car paint", "gravel-chipped paint"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "stone_chipped" }] },
-        "overpainted_rusty_steel": { "synonyms": ["paint over rust"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "overpainted_rust" }] },
-        "peeling_galvanized_steel": { "synonyms": ["paint peeling off zinc"], "width": 0.5, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_painted_metal", "base": "peeling_galvanized" }] },
+        "removed_sign_steel": { "synonyms": ["ghost of a sign", "bolt holes with rust runs"], "width": 0.7, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "removed_sign" }] },
+        "salt_blistered_steel": { "synonyms": ["blistered paint", "paint blisters by the sea"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "salt_blistered" }] },
+        "stone_chipped_steel": { "synonyms": ["chipped car paint", "gravel-chipped paint"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "stone_chipped" }] },
+        "overpainted_rusty_steel": { "synonyms": ["paint over rust"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "flash_rust", "age": 6.0 }, { "stage": "material_protective_paint", "base": "overpainted_rust" }] },
+        "scribed_gray_steel": {
+            "synonyms": ["salt spray test panel", "scribed paint panel", "rust creep from a scratch"],
+            "source": "FHWA-HRT-11-046, a cut of 50.8 mm through gray paint to blasted steel. Its slope and its place are those of the eight panels, its width of 0.8 mm and its depth in the steel are read by eye. One line opens the paint, starts the band and the blisters beside it, and feeds the run at its lower end",
+            "width": 0.08,
+            "fields": {
+                "scribe": {
+                    "stage": "field_stroke",
+                    "waypoints": [
+                        { "name": "lower", "position": [0.0258, 0.061, 0.0], "width": 0.0004, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 4294967295, "smoothness": 0.0 },
+                        { "name": "upper", "position": [0.0542, 0.0189, 0.0], "width": 0.0004, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 0, "smoothness": 0.0 }
+                    ],
+                    "width": 1.0,
+                    "reach": 0.04
+                }
+            },
+            "stages": [
+                { "chain": "grit_blasted_steel" },
+                { "stage": "material_engraving", "tools": [{ "name": "scriber", "cut": { "feed": 0.0005, "flat": 0.0004, "flank": 1.5, "nose": 2e-5, "runout": 5e-6, "burr": 1.5e-5, "burr_width": 8e-5 }, "share": 1.0, "removal": 5e-5 }], "figure": { "field": "scribe" }, "roughness": 0.35, "seed": 401 },
+                {
+                    "stage": "material_protective_paint",
+                    "base": "salt_fogged_gray",
+                    "paint": {
+                        "loss": {
+                            "fronts": {
+                                "starts": {
+                                    "field": "scribe",
+                                    "knots": [
+                                        [0.0, 1.0],
+                                        [0.003, 1.0],
+                                        [0.006, 0.01]
+                                    ],
+                                    "blend": "linear"
+                                },
+                                "line": { "distance": { "field": "scribe" }, "arrival": { "knots": [[0.0, 0.18]] } }
+                            },
+                            "torn": {
+                                "share": {
+                                    "field": "scribe",
+                                    "knots": [
+                                        [0.0, 0.999],
+                                        [0.0002, 0.0]
+                                    ],
+                                    "blend": "linear"
+                                },
+                                "size": 0.0006,
+                                "hurst": 0.7,
+                                "seed": 93
+                            }
+                        }
+                    },
+                    "leaks": { "sources": { "line": { "distance": { "field": "scribe" } } }, "springs": [{ "name": "lower_end", "place": [0.0258, 0.061], "size": 1.0, "load": 1.0 }] }
+                }
+            ]
+        },
+        "peeling_galvanized_steel": { "synonyms": ["paint peeling off zinc"], "width": 0.5, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_protective_paint", "base": "peeling_galvanized" }] },
         "flash_rusted_steel": { "synonyms": ["flash rust", "fresh orange rust"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "flash_rust" }] },
         "pitted_rusted_steel": { "synonyms": ["pitting rust", "seaside rust"], "width": 0.3, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "pitted_rust" }] },
         "rusted_steel": { "synonyms": ["layered rust", "scaling rust", "old rusty iron"], "width": 0.3, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "layered_rust" }] },

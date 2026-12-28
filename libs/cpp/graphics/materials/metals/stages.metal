@@ -4,8 +4,8 @@
 #include "graphics/materials/forming.h"
 #include "heat.h"
 #include "mail.h"
-#include "painted.h"
 #include "pattern_welding.h"
+#include "protective_paint.h"
 #include "sheet.h"
 #include "solidification.h"
 
@@ -22,7 +22,6 @@ MATERIAL_STAGE(material_mesh);
 MATERIAL_SPACINGS(material_mesh);
 MATERIAL_LOSS(material_metal_finish);
 MATERIAL_SPACINGS(material_metal_finish);
-MATERIAL_STAGE(material_painted_metal, &material_painted_metal::leaks);
 MATERIAL_STAGE(material_parting_line);
 MATERIAL_SPACINGS(material_parting_line);
 MATERIAL_STAGE(material_pattern_weld);
@@ -30,6 +29,7 @@ MATERIAL_SPACINGS(material_pattern_weld);
 MATERIAL_STAGE(material_pool);
 MATERIAL_STAGE(material_profile);
 MATERIAL_SPACINGS(material_profile);
+MATERIAL_STAGE(material_protective_paint, &material_protective_paint::leaks);
 MATERIAL_STAGE(material_stamping);
 MATERIAL_SPACINGS(material_stamping);
 MATERIAL_STAGE(material_tarnish);
