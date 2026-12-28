@@ -169,11 +169,21 @@ public sealed class EffectCatalog {
         Registered("local-tone", EffectStage.SceneLight, EffectFamily.Detail,
             ["clarity", "texture", "structure", "shadows", "highlights", "local contrast", "detail bands"], static (LocalTone state) => state.Clarity),
         Registered("equalize", EffectStage.SceneLight, EffectFamily.Detail, ["clahe", "histogram", "adaptive contrast"], static (Equalize state) => state.Amount),
-        Registered("noise-removal", EffectStage.SceneLight, EffectFamily.Detail, ["denoise", "grain", "iso", "chroma noise"], static (NoiseRemoval state) => state.Luminance) with { Fine = true },
+        Registered("noise-removal", EffectStage.SceneLight, EffectFamily.Detail, ["denoise", "grain", "iso", "chroma noise", "night", "high iso"], static (NoiseRemoval state) => state.Luminance) with {
+            Fine = true,
+            Controls = [Effect.Setting(static (NoiseRemoval state) => state.Luminance), Effect.Setting(static (NoiseRemoval state) => state.Chroma)],
+        },
         Registered<Healing>("healing", EffectStage.SceneLight, EffectFamily.Detail,
-            ["dust", "scratches", "spots", "hair", "restore", "remove object", "retouch", "clone stamp", "content-aware fill", "spot healing", "inpaint", "wire removal"]) with { Fine = true },
-        Registered("deblurring", EffectStage.SceneLight, EffectFamily.Detail,
-            ["deconvolution", "refocus", "shake", "camera shake", "out of focus", "sharpen"], static (Deblurring state) => state.Overshoot) with { Fine = true },
+            ["dust", "scratches", "spots", "hair", "restore", "remove object", "retouch", "clone stamp", "content-aware fill", "spot healing", "inpaint", "wire removal"]) with {
+            Fine = true,
+            Main = Dusted(static dust => dust.Threshold),
+            Controls = [Dusted(static dust => dust.Threshold), Dusted(static dust => dust.Radius), Effect.Setting(static (Healing state) => state.Holes)],
+        },
+        Registered<Deblurring>("deblurring", EffectStage.SceneLight, EffectFamily.Detail, ["deconvolution", "refocus", "shake", "camera shake", "out of focus", "sharpen"]) with {
+            Fine = true,
+            Main = Lens(static focus => focus.Radius),
+            Controls = [Lens(static focus => focus.Radius), Shaken(static shake => shake.Length), Shaken(static shake => shake.Direction), Effect.Setting(static (Deblurring state) => state.Overshoot)],
+        },
         Registered<Cutout>("cutout", EffectStage.SceneLight, EffectFamily.Detail, ["hair", "matte", "replace background", "decontaminate", "spill", "edge color", "backdrop"]) with { Exposure = 0f },
         Registered("defringe", EffectStage.SceneLight, EffectFamily.Detail, ["purple fringe", "chromatic aberration"], static (Defringe state) => state.Amount) with { Fine = true },
         Registered("ink-adjustment", EffectStage.SceneLight, EffectFamily.Grading, ["cmyk", "ink", "hue families", "whites", "blacks"], static (InkAdjustment state) => state.Amount),
@@ -291,6 +301,18 @@ public sealed class EffectCatalog {
             .Bind(static placed => EffectChain.Validated(placed));
 
     public Option<EffectKind> Find(string key) => _byKey.TryGetValue(key, out EffectKind? kind) ? Some(kind) : None;
+
+    [Description("A setting of the dust that is healed, for a healing that looks for dust")]
+    private static Property<Effect> Dusted<T>(Expression<Func<CoverageSource.Dust, T>> setting) where T : notnull
+        => Effect.Setting(Property.Of(setting).Under<Healing>(
+            static healing => healing.Holes.Layers.Choose(static layer => layer.Source is CoverageSource.Dust dust ? Some(dust) : None).Head,
+            static (healing, dust) => healing with { Holes = healing.Holes.Edited(static layer => layer.Source is CoverageSource.Dust, layer => layer.Map(held => held with { Source = dust })) }));
+
+    private static Property<Effect> Lens<T>(Expression<Func<Deblurring.Focus, T>> setting) where T : notnull
+        => Effect.Setting(Property.Of(setting).Under<Deblurring>(static held => held is Deblurring.Focus focus ? Some(focus) : None, static (_, focus) => focus));
+
+    private static Property<Effect> Shaken<T>(Expression<Func<Deblurring.Shake, T>> setting) where T : notnull
+        => Effect.Setting(Property.Of(setting).Under<Deblurring>(static held => held is Deblurring.Shake shake ? Some(shake) : None, static (_, shake) => shake));
 
     [Description("How much light leaves its place, how far it goes, and from which brightness on")]
     private static Seq<Property<Effect>> Spreading
