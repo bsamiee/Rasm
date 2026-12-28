@@ -77,7 +77,8 @@ def write_mesh(
 ) -> Outcome[bool]:
     """Gives a mesh these vertices, faces and loose edges, keeping its attributes and shading when only coordinates differ.
 
-    New faces are shaded flat. A coordinate Blender cannot store, a face of fewer than three corners and an index past the vertices are faults, as Blender crashes on the last.
+    New faces are shaded flat. A mesh in Edit Mode, a coordinate Blender cannot store, a face of fewer than three corners and an index past the vertices are faults before the first write,
+    as Blender empties the first and crashes on the last.
 
     Returns:
         Whether the mesh changed.
@@ -119,6 +120,7 @@ def write_mesh(
     return (
         combined(
             storable_floats(Descriptor.of(bpy.types.MeshVertex, "co", bpy.types.FloatProperty).prop, numpy.asarray(vertices, dtype=numpy.float64).reshape(-1, 3)),
+            Error(Fault.of(Reason.UNMET, mesh, member="Object Mode")) if mesh.is_editmode else Ok(None),
             Ok(None) if (sizes >= 3).all() else Error(Fault.of(Reason.OUTSIDE, mesh, int(sizes.min()), member="faces of three or more corners")),
             Ok(None) if ((indices >= 0) & (indices < count)).all() else Error(Fault.of(Reason.OUTSIDE, mesh, (int(indices.min()), int(indices.max())), member=f"vertex indices below {count}")),
         )
