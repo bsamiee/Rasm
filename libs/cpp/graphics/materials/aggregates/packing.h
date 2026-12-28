@@ -1435,8 +1435,8 @@ template <typename Finish, typename... Around>
         const Filled_face face = found.share.value > 0.0F ? stony() : Filled_face{.state = filled.state.with<&Surface_state::constituent_edge>(max(filled.state.constituent_edge, -found.edge))};
         const Dual<2> pores = mix(binder.pores, losing, packed.fines) * (1.0F - found.share);
         const float lit = binder.local_visibility * (1.0F - packed.shade * metal::saturate(1.0F - (found.share + found.vacancy).value));
-        const Surface_state open_between = face.state.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::body_hardness, &Surface_state::local_visibility>(
-            pores, binder.pore_depth, body_hardness, lit);
+        const Surface_state open_between =
+            face.state.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::body_hardness, &Surface_state::local_visibility>(pores, binder.pore_depth, body_hardness, lit);
         const Dual<2> paste = (bed.grains * (1.0F - packed.fines) + filled.grains) * (1.0F - (found.share + found.vacancy));
         return hollowed(open_between, found.vacancy, found.hollow * found.vacancy).raised(found.relief + paste + face.grains);
     };
