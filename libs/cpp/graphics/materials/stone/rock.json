@@ -226,19 +226,19 @@
         },
         "statuario": {
             "base": "white_marble",
-            "source": "Structure and minerals by litosonline.com, Different varieties of marble from Carrara: anastomosed veins of muscovite and chlorite, thin ones pale gray, wide ones gold to gray. Crystals of 0.20 to 0.35 mm as in annealed Carrara, studies/evidence/masonry/stone.md. Colors mixed from measured mineral spectra, USGS splib06a, actinolite standing for chlorite. Directions, spacings and the rest are designed",
+            "source": "Structure and minerals by litosonline.com, Different varieties of marble from Carrara: anastomosed veins of muscovite and chlorite, thin ones pale gray, wide ones gold to gray. Crystals of 0.20 to 0.35 mm as in annealed Carrara, studies/evidence/masonry/stone.md. Colors mixed from measured mineral spectra, USGS splib06a, actinolite standing for chlorite. To anastomose, the thin veins end on the wide ones here, whose gold lies beside their gray. Walls that run apart over short distances alone are by Brown 1995, doi.org/10.1029/94JB03262, read in its abstract. That distance, directions, spacings and the rest are designed",
             "motions": [{ "base": "refolded", "attitude": { "strike": -0.5 }, "seed": 5 }],
             "veins": [
-                { "name": "veinlets", "base": "hairlines", "length": 0.4, "spacing": 0.111, "fractures": { "network": { "attitude": { "strike": 0.8 }, "sheets": 3, "branches": 2, "bend": 0.4, "seed": 21 }, "filling": { "body": { "color": [0.631, 0.651, 0.558] }, "opacity": 0.8 } } },
                 {
                     "name": "wide_veins",
                     "base": "wide_veins",
                     "length": 4.0,
                     "fractures": {
-                        "network": { "attitude": { "strike": 0.65 }, "branches": 2, "bend": 0.3, "seed": 22 },
-                        "filling": { "base": "streaked_calcite", "body": { "color": [0.466, 0.496, 0.395] }, "core": { "color": [0.635, 0.558, 0.379] }, "margin": { "color": [0.283, 0.3, 0.254] }, "band": 0.003, "banding": 0.6, "feathering": 1.2 }
+                        "network": { "attitude": { "strike": 0.65 }, "mismatch": 0.05, "branches": 2, "bend": 0.3, "seed": 22 },
+                        "filling": { "base": "streaked_calcite", "body": { "color": [0.466, 0.496, 0.395] }, "core": { "color": [0.635, 0.558, 0.379] }, "margin": { "color": [0.283, 0.3, 0.254] }, "meeting": 0.8, "band": 0.003, "banding": 0.6, "feathering": 1.2 }
                     }
-                }
+                },
+                { "name": "veinlets", "base": "hairlines", "length": 0.4, "spacing": 0.111, "fractures": { "network": { "attitude": { "strike": 0.8 }, "sheets": 3, "branches": 2, "arrest": 1.0, "bend": 0.4, "seed": 21 }, "filling": { "body": { "color": [0.631, 0.651, 0.558] }, "opacity": 0.8 } } }
             ],
             "strata": { "marble": { "content": [0.0003, 0.0, 0.0] } },
             "synonyms": ["statuary marble", "bianco statuario"]
