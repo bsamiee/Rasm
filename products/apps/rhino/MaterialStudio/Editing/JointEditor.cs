@@ -28,7 +28,7 @@ internal static class JointEditor {
     private static readonly ElementStyle s_mortar = Filled(0.12f);
 
     private static ElementStyle Filled(float alpha) => ElementStyle.Styled(new StyleRole(), new ViewStyle {
-        Fills = Seq<Paint>(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(alpha) }),
+        Fills = Seq<Paint>(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Clamped(alpha) }),
     });
 
     // --- [SECTION]
