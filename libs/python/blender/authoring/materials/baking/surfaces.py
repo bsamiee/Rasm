@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Final, Literal, Self
 
 import bpy
-from expression import Error, identity, Ok
+from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -357,16 +357,11 @@ def _laid(context: bpy.types.Context, maps: MaterialMaps, receiver: bpy.types.Ob
     """UV map that maps follow, and the times they lie along one unit of it: a chart once, and a tile as stated or at its real size. An object without one gets one."""
     (rows, columns), tiled, pitch = maps.extent, maps.uv_map is None, maps.pitch or 0.0
 
-    def measured(item: bpy.types.Object, /) -> Outcome[tuple[str, float] | None]:
-        with ExitStack() as scope:
-            unfold(scope, context, item, item, uv_map, repeats=tiled)
-            return uv_density(context, item, uv_map)
-
     def placed(found: tuple[str, float] | None, /) -> tuple[str, tuple[float, float]]:
         name, held = found or (uv_map, 0.0)
         return name, repeat or ((1.0 / (held * columns * pitch), 1.0 / (held * rows * pitch)) if tiled and pitch > 0.0 and held > 0.0 else (1.0, 1.0))
 
-    return (Ok(None) if receiver is None else bpy_call(receiver, measured, receiver).bind(identity)).map(placed)
+    return (Ok(None) if receiver is None else uv_density(context, receiver, uv_map, repeats=tiled)).map(placed)
 
 
 def _is_left(material: bpy.types.Material, receiver: bpy.types.Object | None, /, *, shared: bool) -> bool:

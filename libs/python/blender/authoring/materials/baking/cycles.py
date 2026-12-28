@@ -20,7 +20,7 @@ from rasm.datablocks.rna.structs import path_from_id, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.materials.baking.positions import evaluate_as_rendered, slot_materials, unfold
 from rasm.materials.slots import replace_material
-from rasm.nodes.expressions.values import Expr, Input, socket_type_of
+from rasm.nodes.expressions.values import Input, socket_type_of
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.graphs import RESULT
 from rasm.nodes.interfaces.panels import Interface
@@ -67,15 +67,6 @@ class Bake(msgspec.Struct, frozen=True, kw_only=True):
     margin_type: "rna_enums.BakeMarginTypeItems | None" = None
     pass_filter: "frozenset[rna_enums.BakePassFilterTypeItems] | None" = None
     is_data: bool = True
-
-    @property
-    def bake_type(self) -> "rna_enums.BakePassTypeItems":
-        """What Cycles samples."""
-        match self.source:
-            case None | float() | int() | tuple() | Expr() | Mapping():
-                return self.kind
-            case native:
-                return native
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -329,7 +320,7 @@ def _rendered(
         "save_mode": "INTERNAL",
         "margin": item.margin,
         "margin_type": item.margin_type,
-        "type": item.bake_type,
+        "type": item.source if isinstance(item.source, str) else item.kind,
         "normal_space": item.normal_space,
         "use_clear": item.clear,
     }

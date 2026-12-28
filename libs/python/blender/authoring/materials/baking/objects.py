@@ -22,6 +22,7 @@ from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, ins
 from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
+from rasm.materials.slots import wearer
 from rasm.materials.surfaces.fields import FACINGS
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
@@ -102,8 +103,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         asked = (item, sampled.uv_map, sampled.space, sampled.surroundings, excluded, groups, len(own))
 
         def dressed(held: UnwrappedObject, /) -> Outcome[Self]:
-            wearing = enumerate((*own, *held.materials[len(own) :]))
-            worn = {slot: material for slot, material in wearing if material is not None and slot not in surfaces and wanted(slot, material)}
+            worn = {slot: material for slot, material in held.wearing.items() if slot not in surfaces and wanted(slot, material)}
             designs = {slot: design for slot, material in worn.items() if (design := _design(material)) is not None}
             charts = dict.fromkeys(design.uv_map for design in designs.values())
             if settings is None and len(charts) > 1:
@@ -126,15 +126,8 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def delivered(self) -> Self:
         """The same bake as another program is to get it. A design the artist laid nodes of their own over counts with them as the object shows both, where `show` forms the design anew below those nodes."""
-        mixed = {slot: material for slot, material in self._worn.items() if slot in self.surfaces and _is_laid_over(material)}
+        mixed = {slot: material for slot, material in self.unwrapped.wearing.items() if slot in self.surfaces and _is_laid_over(material)}
         return msgspec.structs.replace(self, surfaces={slot: surface for slot, surface in self.surfaces.items() if slot not in mixed}, origins={**self.origins, **mixed})
-
-    @property
-    def _worn(self) -> Mapping[int, bpy.types.Material]:
-        """What each slot wears now, those a modifier fills as the object was read."""
-        item = self.unwrapped.receiver
-        wearing = (*(slot.material for slot in item.material_slots), *self.unwrapped.materials[len(item.material_slots) :])
-        return {slot: material for slot, material in enumerate(wearing) if material is not None}
 
     @property
     def tiles(self) -> tuple[int, ...]:
@@ -231,12 +224,12 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Share done.
         """
         item, first = self.unwrapped.receiver, self.origins.get(self.slots[0])
-        title = name or (item.name if first is None or self._worn.keys() <= set(self.slots) else f"{item.name} {first.name}")
-        if item.library is not None:
-            return Error(Fault.of(Reason.UNMET, item, "What it wears stands in the file it is linked from", member="a library override to show a bake on"))
+        title = name or (item.name if first is None or self.unwrapped.wearing.keys() <= set(self.slots) else f"{item.name} {first.name}")
+        if isinstance(kept := wearer(item), Error):
+            return kept
 
         def shown(maps: MaterialMaps | dict[int, MaterialFile], /) -> Generator[float, None, Outcome[ShownMaps]]:
-            same = {slot: material for slot, material in self._worn.items() if _origin(material) == self.origins.get(slot)}
+            same = {slot: material for slot, material in self.unwrapped.wearing.items() if _origin(material) == self.origins.get(slot)}
             sources = {slot: source for slot, source in self.nodes.items() if slot in same}
             placed = yield from install_maps(
                 self.context,

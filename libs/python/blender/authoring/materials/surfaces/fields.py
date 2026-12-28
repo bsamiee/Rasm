@@ -20,10 +20,10 @@ from rasm.image_data.settings import ImageSettings
 from rasm.materials.surfaces.closures import Bsdf, bsdf, closure_lanes, closures, conductor_bsdf, is_length, mix_shader, usual_value
 from rasm.materials.surfaces.inputs import arithmetic, lanes, ports, product, unit_factor, value_or
 from rasm.materials.surfaces.normals import bump, displacement, geometry_normal, Orientation, tangent_normal, uv_frame, widened_lobe
-from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_fields, ImagePlane, ImageSource
+from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, socket_type_of, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, socket_type_of, vector_math
 from rasm.rasters.files.images import BandFile
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, completed, Outcome
@@ -41,6 +41,7 @@ REFERENCE_WHITE: Final = 203.0
 FACINGS: Final = ("geometry_normal", "geometry_coat_normal")
 _SIGNED: Final = frozenset({"subsurface_radius_scale", *FACINGS})
 _LOBES: Final = ("specular", "coat", "haze")
+_BANDS: Final[tuple[Component, ...]] = ("Red", "Green", "Blue", "Alpha")
 _RIM: Final = (6.0 / 7.0) ** 5
 _WHITE: Final = (1.0, 1.0, 1.0, 1.0)
 _SOURCE: Final = "material:source"
@@ -254,12 +255,12 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         for names, interpolation in _packs(limits, listing).items():
             tinted = limits[names[0]].shape[-1] == 3
             settings = _SCENE_SETTINGS if tinted and names[0] not in _SIGNED else DATA_SETTINGS
-            image, *lanes = image_fields(source(names, settings), coordinates=coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
+            image = image_texture(source(names, settings), coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
             colors |= {names[0]: image} if tinted else {}
-            numbers |= zip(names[1:], lanes[3:], strict=False) if tinted else zip(names, lanes, strict=False)
+            numbers |= {name: image[band] for name, band in (zip(names[1:], ("Alpha",), strict=False) if tinted else zip(names, _BANDS, strict=False))}
 
         held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", *FACINGS}
-        facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held and name not in level else None for name in FACINGS)
+        facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held and level.get(name) != [0.0, 0.0, 1.0] else None for name in FACINGS)
         flat = geometry_normal() if "geometry_coat_normal" in held or (facing is not None and "coat_height" in held) else None
         thin = held["geometry_thin_walled"]
         turned = {f"{lobe}_orientation": Orientation(*axis) for lobe in _LOBES if any(axis := (numbers[f"{lobe}_cosine"], numbers[f"{lobe}_sine"]))}

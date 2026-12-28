@@ -223,6 +223,12 @@ class UnwrappedObject:
     _identities: dict[int, ContentHash] = field(default_factory=dict)
     _domains: dict[tuple[int, tuple[int, int], int], SurfaceDomain] = field(default_factory=dict)
 
+    @property
+    def wearing(self) -> Mapping[int, bpy.types.Material]:
+        """Material each slot of the object holds now, and those a modifier fills held when it was read."""
+        own = tuple(slot.material for slot in self.receiver.material_slots)
+        return {slot: material for slot, material in enumerate((*own, *self.materials[len(own) :])) if material is not None}
+
     @classmethod
     def read(
         cls,
@@ -255,18 +261,20 @@ class UnwrappedObject:
                 beside = () if reach is None else _held_objects(layer.layer_collection, lambda held: held.collection.hide_render)
                 shown = frozenset(item for item in beside if not item.hide_render)
                 evaluate_as_rendered(scope, context, receiver, *shown)
-                unfold(scope, context, receiver, receiver, uv_map)
+                chart = unfold(scope, context, receiver, receiver, uv_map)
                 graph = context.evaluated_depsgraph_get()
                 evaluated = receiver.evaluated_get(graph)
                 matrix = evaluated.matrix_world.copy()
                 around = () if reach is None else _neighbors(graph, shown, receiver, left, matrix.translation, unit)
                 mesh = scope.enter_context(evaluated_mesh(receiver, graph, preserve_all_data_layers=True))
-                return mesh.bind(lambda held: described(held, slot_materials(evaluated, held), matrix, around))
+                return mesh.bind(lambda held: described(held, chart, slot_materials(evaluated, held), matrix, around))
 
-        def described(mesh: bpy.types.Mesh, materials: tuple[bpy.types.Material | None, ...], matrix: Matrix, around: tuple[tuple[MeshBody, NDArray[numpy.float64]], ...], /) -> Outcome[Self]:
-            held = chart_of(mesh, receiver, uv_map)
+        def described(
+            mesh: bpy.types.Mesh, chart: str, materials: tuple[bpy.types.Material | None, ...], matrix: Matrix, around: tuple[tuple[MeshBody, NDArray[numpy.float64]], ...], /
+        ) -> Outcome[Self]:
+            held = mesh.uv_layers.get(chart)
             if held is None:
-                return Error(Fault.of(Reason.ABSENT, receiver, member=uv_map or "active UV map"))
+                return Error(Fault.of(Reason.ABSENT, receiver, member=chart or "face"))
             rows = _corner_rows(mesh)
             stretch, placed = _split(matrix, matrix.translation, unit)
             body = _Unwrapped.of(mesh, held, rows, stretch, len(materials))
@@ -450,7 +458,7 @@ def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float
 # --- [CHARTS]
 
 
-def chart_of(mesh: bpy.types.Mesh, receiver: bpy.types.Object, uv_map: str = "", /, *, repeats: bool = False) -> bpy.types.MeshUVLoopLayer | None:
+def _chart_of(mesh: bpy.types.Mesh, receiver: bpy.types.Object, uv_map: str, /, *, repeats: bool) -> bpy.types.MeshUVLoopLayer | None:
     """UV map of an evaluated object that a bake fills: the one named, else the active one where an artist laid the surface out on UDIM tiles, else the one that `unfold` makes.
 
     One that `repeats` a texture over the surface, whose faces run across tiles, serves for a tile alone. Those of
@@ -469,12 +477,18 @@ def chart_of(mesh: bpy.types.Mesh, receiver: bpy.types.Object, uv_map: str = "",
     return drawn if spread and (repeats or standing.mean() > 0.95) else mesh.uv_layers.get(_UNFOLDED)
 
 
-def unfold(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Object, wearer: bpy.types.Object, uv_map: str = "", /, *, repeats: bool = False) -> None:
-    """Gives `wearer`, the receiver or a copy of it, a UV map until the scope closes where the receiver has none that serves, through a modifier behind the others, so it follows whatever changes the object."""
+def unfold(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Object, wearer: bpy.types.Object, uv_map: str = "", /, *, repeats: bool = False) -> str:
+    """Gives `wearer`, the receiver or a copy of it, a UV map until the scope closes where the receiver has none that serves, through a modifier behind the others, so it follows whatever changes the object.
+
+    Returns:
+        Name of the map that serves, or the one asked for where the object can have none.
+    """
     with evaluated_mesh(receiver, context.evaluated_depsgraph_get()) as held:
-        bare = held.map(lambda mesh: bool(mesh.polygons) and chart_of(mesh, receiver, uv_map, repeats=repeats) is None).default_value(value=False)
-    if bare and uv_map in {"", _UNFOLDED}:
+        faces, chart = held.map(lambda mesh: (len(mesh.polygons), layer.name if (layer := _chart_of(mesh, receiver, uv_map, repeats=repeats)) is not None else None)).default_value((0, None))
+    if chart is None and faces and uv_map in {"", _UNFOLDED}:
         unwrap(attach_modifier(_unfolded.group, wearer, "object_charts", scope=scope))
+        return _UNFOLDED
+    return chart or uv_map
 
 
 @node_group(bpy.types.GeometryNodeTree, members={"is_modifier": True})
@@ -497,22 +511,25 @@ def store_chart(geometry: Input, name: Input, chart: Input, /) -> Expr:
     return Expr(kind=bpy.types.GeometryNodeStoreNamedAttribute, inputs=inputs, members={"data_type": "FLOAT2", "domain": "CORNER"}, socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
 
 
-def uv_density(context: bpy.types.Context, receiver: bpy.types.Object, uv_map: str = "", /) -> Outcome[tuple[str, float] | None]:
-    """Measures the repeats of a UV map along one meter of an object as it stands in the scene.
+def uv_density(context: bpy.types.Context, receiver: bpy.types.Object, uv_map: str = "", /, *, repeats: bool = True) -> Outcome[tuple[str, float] | None]:
+    """Measures the repeats of a UV map along one meter of an object as it stands in the scene, those of the map `unfold` makes where it has none that serves.
 
     Returns:
-        Name and repeats, `None` for an object without a UV map, or a fault for a named map it lacks.
+        Name and repeats, `None` for an object without a face, or a fault for a named map it lacks.
     """
 
-    def read(mesh: bpy.types.Mesh, /) -> Outcome[tuple[str, float] | None]:
-        layer = chart_of(mesh, receiver, uv_map, repeats=True)
-        if layer is None:
-            return Error(Fault.of(Reason.ABSENT, receiver, member=uv_map)) if uv_map else Ok(None)
+    def read(chart: str, mesh: bpy.types.Mesh, /) -> Outcome[tuple[str, float] | None]:
+        if chart not in mesh.uv_layers:
+            return Error(Fault.of(Reason.ABSENT, receiver, member=chart)) if chart else Ok(None)
         stretch = numpy.asarray(receiver.matrix_world.to_3x3(), numpy.float64) * length_scale(context.scene)
-        return Ok((layer.name, uv_densities(mesh, stretch=stretch)[layer.name]))
+        return Ok((chart, uv_densities(mesh, stretch=stretch)[chart]))
 
-    with evaluated_mesh(receiver, context.evaluated_depsgraph_get()) as held:
-        return held.bind(read)
+    def measured() -> Outcome[tuple[str, float] | None]:
+        with ExitStack() as scope:
+            chart = unfold(scope, context, receiver, receiver, uv_map, repeats=repeats)
+            return scope.enter_context(evaluated_mesh(receiver, context.evaluated_depsgraph_get())).bind(partial(read, chart))
+
+    return bpy_call(receiver, measured).bind(identity)
 
 
 def uv_densities(mesh: bpy.types.Mesh, /, *, stretch: NDArray[numpy.float64] | None = None) -> dict[str, float]:
