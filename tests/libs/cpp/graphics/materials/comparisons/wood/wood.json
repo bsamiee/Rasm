@@ -86,15 +86,15 @@
         "reference": "Carved Wood_Substance",
         "width": 0.44,
         "formed": [
-            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.153, 0], "direction": 1.5707963, "distance": 0.103, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.017, "dip_scatter": 0.018 },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.153, 0], "direction": 1.5707963, "distance": 0.097, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.01, "dip_scatter": 0.018, "angle": 0.276 },
             {
                 "stage": "material_log",
-                "base": "ash",
-                "wood": { "ring": 0.0037, "heartwood": [0.532, 0.364, 0.235], "sapwood": [0.628, 0.45, 0.318], "deposit_share": 0.7 },
-                "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005, "swells": { "amplitude": 0.006, "wavelength": 0.114 }, "base": "limby" },
-                "grain": { "fibers": { "clouding": 0.055, "variety": 0.105, "bundle": 0.00066, "contrast": 0.28, "length": 0.02 } }
+                "base": "select_pine",
+                "wood": { "ring": 0.00238, "heartwood": [0.65, 0.439, 0.286], "sapwood": [0.706, 0.481, 0.321], "deposit_share": 0.7, "latewood": 0.25 },
+                "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005, "swells": { "amplitude": 0.004, "wavelength": 0.114 }, "base": "limby" },
+                "grain": { "fibers": { "clouding": 0.055, "variety": 0.105, "bundle": 0.00033, "contrast": 0.28, "length": 0.02 } }
             },
-            { "stage": "material_tooling", "base": "fluted", "proud": 0.00017, "tools": [{ "cut": { "flank": 1, "feed": 0.019, "nose": 0.025, "stroke": 0.034, "lift": 0.0023, "stray": 0.63, "runout": 0.0015 }, "lay": { "direction": 1.24 }, "share": 1, "removal": 0.0046, "bridging": 0.11 }] },
+            { "stage": "material_tooling", "base": "fluted", "proud": 0.00017, "tools": [{ "cut": { "flank": 1, "feed": 0.021, "nose": 0.027, "stroke": 0.037, "lift": 0.0022, "stray": 0.54, "runout": 0.00135 }, "lay": { "direction": 1.29 }, "share": 1, "removal": 0.0046, "bridging": 0.11 }] },
             { "stage": "material_oiling", "base": "brown", "tint": [0.887, 0.84, 0.783], "roughness": 0.76 }
         ]
     },
