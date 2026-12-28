@@ -179,8 +179,8 @@ struct Surface_rows {
     auto varies(material_property property) const -> bool { return (row_mask >> material_row(property) & 1U) != 0U; }
 
     auto scatters() const -> bool;
-    auto is_pane() const -> bool;
-    auto is_opaque() const -> bool;
+    auto is_pane(bool sheet) const -> bool;
+    auto is_opaque(bool sheet) const -> bool;
 };
 
 struct Bake_place {
@@ -607,7 +607,10 @@ auto form_surface(const Library& library,
     return !positive(extent) ? failure(Cause::invalid, "maps state their finite positive extent in meters") : surface.program != nullptr ? baked() : supplied();
 }
 
-auto part_of(const Surface_rows& surface, std::uint32_t material, const metal_fiber& fiber, const Section& section) -> material_part {
+auto is_sheet(const material_relief& relief) -> bool { return relief.form == material_form_positions || (relief.form == material_form_plane && !(relief.thickness > 0.0F)); }
+
+auto part_of(const Placed_shape& shape, const Section& section) -> material_part {
+    const auto& surface = *shape.surfaces[section.surface];
     return {
         .uniform_texel = surface.texel,
         .rows = {handle(surface.rows)},
@@ -617,8 +620,9 @@ auto part_of(const Surface_rows& surface, std::uint32_t material, const metal_fi
         .indices = section.indices,
         .objects = section.objects,
         .extent = surface.extent,
-        .material = material,
-        .fiber = fiber
+        .material = shape.materials[section.surface],
+        .sheet = is_sheet(shape.relief) ? 1U : 0U,
+        .fiber = shape.fiber
     };
 }
 
@@ -694,7 +698,7 @@ auto form_key(const material_shape& shape, std::span<const std::shared_ptr<const
     const auto heights = [&] {
         const auto& surface = *surfaces.front();
         const auto positions = shape.contents == 0U ? shape.positions : nullptr;
-        const auto topology = facts(relief.form, relief.columns, relief.rows, relief.thickness > 0.0F, surface.is_opaque());
+        const auto topology = facts(relief.form, relief.columns, relief.rows, relief.thickness > 0.0F, surface.is_opaque(is_sheet(relief)));
         auto key = facts(relief, positions, shape.contents);
         key.append_range(topology);
         key.append_range(surface.varies(material_property_coat_height) ? surface.key : std::vector<std::byte>{});
@@ -705,7 +709,7 @@ auto form_key(const material_shape& shape, std::span<const std::shared_ptr<const
         const auto scale = simd_float3{simd_length(frame.axes.columns[0]), simd_length(frame.axes.columns[1]), simd_length(frame.axes.columns[2])};
         auto key = facts(shape.form, shape.contents, mesh.vertex_count, mesh.triangle_count, mesh.coordinates == nullptr ? stored(scale) : packed_float3{});
         key.append_range(shape.contents == 0U ? facts(mesh.positions, mesh.triangles, mesh.normals, mesh.coordinates, mesh.slots, mesh.parts) : std::vector<std::byte>{});
-        std::ranges::for_each(surfaces, [&](const auto& surface) { key.append_range(facts(surface->extent, surface->is_opaque())); });
+        std::ranges::for_each(surfaces, [&](const auto& surface) { key.append_range(facts(surface->extent, surface->is_opaque(false))); });
         return Form_key{.shape = std::move(key), .topology = {}};
     };
     const auto fibers = [&] {
@@ -742,7 +746,7 @@ auto pend_relief(const Library& library, const material_shape& shape, const Plac
     const auto cells = (std::size_t{relief.columns} - 1U) * (relief.rows - 1U);
     const auto corners = std::saturating_mul(2U * triangle_corners, cells + 1U);
     const auto meshed = [&](id<MTLBuffer> vertices, id<MTLBuffer> indices) {
-        auto* const geometry = triangles_of(vertices.gpuAddress, sizeof(material_vertex) * nodes, corners / triangle_corners, surface.is_opaque());
+        auto* const geometry = triangles_of(vertices.gpuAddress, sizeof(material_vertex) * nodes, corners / triangle_corners, surface.is_opaque(is_sheet(placed.relief)));
         geometry.indexBuffer = MTL4BufferRange{indices.gpuAddress, sizeof(std::uint32_t) * corners};
         geometry.indexType = MTLIndexTypeUInt32;
         return Pending_form {
@@ -813,7 +817,7 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
                 .reached = pending.supplied
             });
             pending.form.sections.push_back({.surface = slot, .vertices = vertices.gpuAddress + offset, .objects = objects != nil ? objects.gpuAddress + sizeof(std::uint32_t) * first : 0U});
-            [geometry addObject:triangles_of(vertices.gpuAddress + offset, length, held.size(), placed.surfaces[slot]->is_opaque())];
+            [geometry addObject:triangles_of(vertices.gpuAddress + offset, length, held.size(), placed.surfaces[slot]->is_opaque(is_sheet(placed.relief)))];
             first += held.size();
         });
         pending.descriptor = structured(geometry, false);
@@ -925,7 +929,7 @@ auto make_tables(const Library& library, std::span<const Placed_shape> placed, s
         instance.first = static_cast<std::uint32_t>(parts.size());
         instances.push_back(instance);
         const auto sections = forms.empty() ? std::span<const Section>{flat} : std::span<const Section>{forms[static_cast<std::size_t>(index)]->sections};
-        parts.append_range(sections | std::views::transform([&](const Section& section) { return part_of(*shape.surfaces[section.surface], shape.materials[section.surface], shape.fiber, section); }));
+        parts.append_range(sections | std::views::transform([&](const Section& section) { return part_of(shape, section); }));
         reached.append_range(shape.surfaces | std::views::transform([](const auto& surface) static { return filled(surface->rows); }) | std::views::join);
     });
     graphics::scheduling::Storing storing{.memory = library.queue->memory()};
@@ -978,7 +982,7 @@ auto make_rays(const Library& library, std::span<const material_shape> stated, s
                     .intersectionFunctionTableOffset = static_cast<std::uint32_t>(material_ray_kinds * rays.panes.size()),
                     .userID = 0U,
                     .accelerationStructureID = form->structure.gpuResourceID});
-            rays.panes.append_range(form->sections | std::views::transform([&](const Section& section) { return shape.surfaces[section.surface]->is_pane(); }));
+            rays.panes.append_range(form->sections | std::views::transform([&](const Section& section) { return shape.surfaces[section.surface]->is_pane(is_sheet(shape.relief)); }));
             rays.reached.append_range(form->reached);
             rays.reached.push_back(form->structure);
         });
@@ -1080,12 +1084,13 @@ auto Surface_rows::scatters() const -> bool {
     return surface.subsurface.w > 0.0F || simd_reduce_max(surface.scattering.xyz) > 0.0F || varies(material_property_subsurface) || varies(material_property_scattering);
 }
 
-auto Surface_rows::is_pane() const -> bool {
+auto Surface_rows::is_pane(bool sheet) const -> bool {
     const auto& surface = texel.surface;
-    return (surface.thin_wall >= 1.0F || varies(material_property_geometry_thin_walled)) && (surface.transmission.w >= 1.0F || varies(material_property_transmission));
+    const bool walled = surface.thin_wall >= 1.0F || varies(material_property_geometry_thin_walled) || (sheet && (surface.thickness > 0.0F || varies(material_property_thickness)));
+    return walled && (surface.transmission.w >= 1.0F || varies(material_property_transmission));
 }
 
-auto Surface_rows::is_opaque() const -> bool { return texel.surface.opacity >= 1.0F && !varies(material_property_geometry_opacity) && !is_pane(); }
+auto Surface_rows::is_opaque(bool sheet) const -> bool { return texel.surface.opacity >= 1.0F && !varies(material_property_geometry_opacity) && !is_pane(sheet); }
 
 // --- [SHAPES]
 
