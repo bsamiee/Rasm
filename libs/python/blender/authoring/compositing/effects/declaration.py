@@ -196,6 +196,14 @@ class FromFile(msgspec.Struct, frozen=True, kw_only=True):
         return (self.extensions if self.drops is None else self.drops)()
 
 
+class Start(msgspec.Struct, frozen=True, kw_only=True):
+    """Settings a new effect can begin at, listed and searched under a name of their own beside the effect."""
+
+    name: str
+    record: CompositorRecord
+    synonyms: tuple[str, ...] = ()
+
+
 FROM_RECORD: Final = Interface()
 
 
@@ -223,6 +231,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     animates: Callable[["PlacedEffect"], Outcome[Mapping[Identifier, Keyframes]]] | None = None
     check: Callable[["PlacedEffect"], Outcome[None]] | None = None
     source: Callable[[bpy.types.Scene], CompositorRecord] | FromFile | None = None
+    starts: tuple[Start, ...] = ()
     holds: Holds = Holds()
     rows: tuple[Content, ...] = ()
     registers: tuple[Declaration, ...] = ()
@@ -376,5 +385,6 @@ __all__ = [
     "ResultOverBase",
     "Stage",
     "StagedEffect",
+    "Start",
     "stated",
 ]

@@ -200,7 +200,11 @@ class WarpSampling(msgspec.Struct, frozen=True, kw_only=True):
     def warped(self, image: Expr, offset: Expr, frame: FrameSpace, /, *, coverage: Input[float] = 1.0) -> Expr:
         """Moves the content of an image by an offset over greater frame sides, clear where its coverage is 0."""
         uv = frame.sampled((frame.point - offset) / frame.extent)
-        return extended(image, combine_xyz(uv["X"], uv["Y"], coverage), (self.extension_x, self.extension_y), clipped=True, interpolation=self.interpolation)
+        return self.read(image, combine_xyz(uv["X"], uv["Y"], coverage))
+
+    def read(self, image: Expr, uv: Expr, /) -> Expr:
+        """Reads an image at Map UV positions, clear where their coverage in Z is 0."""
+        return extended(image, uv, (self.extension_x, self.extension_y), clipped=True, interpolation=self.interpolation)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
