@@ -1,3 +1,4 @@
+internal import Color
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -36,16 +37,23 @@ extension Picture_repair {
             .picture: picture, .holes: holes, .first: first?.picture, .second: second?.picture, .first_motion: first?.motion, .second_motion: second?.motion, .allowed: allowed
         ]
         return Pass.Plan(
-            imaging_repair_plan, self, reading: reading.merging(held.mapValues(Optional.some)) { given, _ in given }.mapValues { $0.map { .texture($0) } },
+            unsafe imaging_repair_plan, self, reading: reading.merging(held.mapValues(Optional.some)) { given, _ in given }.mapValues { $0.map { .texture($0) } },
             writing: findings.merging([.repaired: repaired]) { _, repaired in repaired }.mapValues { .texture($0) }, library: .imaging)
     }
 }
 
 extension imaging_defects {
+    public static let standard = Self(.init(light: .init(Gamut.sRGB.luminanceWeights), threshold: 0.3, softness: 0.25, reach: 20, isolation: 6, dark: 1, bright: 1), spots: 4, growth: 2)
+
     public init(_ search: Defect_search, spots: Float = 3, growth: Float = 1) { self.init(search: search, spots: spots, growth: growth) }
 
-    public func plan(of picture: any MTLTexture, between frames: (before: any MTLTexture, after: any MTLTexture)? = nil, into marks: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_defects_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .before: frames.map { .texture($0.before) }, .after: frames.map { .texture($0.after) }]
-        return Pass.Plan(imaging_defects_plan, self, reading: reading, writing: [.marks: .texture(marks)], library: .imaging)
+    public func plan(
+        of picture: any MTLTexture, between frames: (before: (picture: any MTLTexture, motion: (any MTLTexture)?), after: (picture: any MTLTexture, motion: (any MTLTexture)?))? = nil,
+        into marks: any MTLTexture
+    ) -> Pass.Plan {
+        let reading: [imaging_defects_role: (any MTLTexture)?] = [
+            .picture: picture, .before: frames?.before.picture, .after: frames?.after.picture, .before_motion: frames?.before.motion, .after_motion: frames?.after.motion
+        ]
+        return Pass.Plan(unsafe imaging_defects_plan, self, reading: reading.mapValues { $0.map { .texture($0) } }, writing: [.marks: .texture(marks)], library: .imaging)
     }
 }

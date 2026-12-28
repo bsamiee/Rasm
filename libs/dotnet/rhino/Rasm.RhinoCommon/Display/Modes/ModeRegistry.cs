@@ -282,7 +282,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
                      Some: target => DisplayModes.Select(row.Viewport, target),
                      None: static () => unitIO),
                  new Redraw.AllViews(Deferred: true))
-             from named in NamedViews.Reassigned(doc, moved)
+             from named in NamedViewState.Reassigned(doc, moved)
              from objects in when(Native.Available, ModeRule.Reassigned(doc, moved)).As()
              from animation in use(Calls.Of(() => doc.AnimationProperties)).Bind(held => IO.lift(() => moved.Find(held.DisplayMode).Iter(target => {
                  held.DisplayMode = target;

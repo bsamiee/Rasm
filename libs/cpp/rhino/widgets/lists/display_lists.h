@@ -655,7 +655,7 @@ typedef struct rhino_inset {
     uint32_t clip;
     rhino_inset_filter filter;
     rhino_inset_source source;
-    uint32_t reserved;
+    uint32_t format;
 } rhino_inset;
 
 typedef enum rhino_picture_projection : uint32_t {

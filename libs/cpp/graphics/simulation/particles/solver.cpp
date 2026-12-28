@@ -415,9 +415,9 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
             const auto births = plan.scratch(buffer(sizeof(simulation_particle_births)));
             plan.update(once("simulation_particles_admit"), std::array{births, next_store}, {.resources = {held_store, sums, children, leaving}, .records = timed}, scheduling_access_written);
             const auto kept = design.overflow == simulation_particle_overflow_oldest ? plan.run(over_each("simulation_particles_evict", held_store), places, {.resources = {sums, births}}) : sums;
-            scheduling::kept(plan, kept, step.capacity, held_store, order);
+            const auto survivors = scheduling::kept(plan, kept, step.capacity, held_store, order);
             plan.update(over_each("simulation_particles_bear", births),
-                std::array{next, next_homes, order},
+                std::array{next, next_homes, survivors},
                 reads({births, sums, kept, children, leaving, moments, weights, held, held_homes, held_order, company.starts, company.sorted}, births));
             return plan;
         });

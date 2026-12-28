@@ -69,7 +69,7 @@ public sealed unsafe record RenderSession {
                 return HostNative.rhino_render_window_read(Id, read);
             }, viewport).Map(static read => read.view))
             from size in Frame.Size
-            from camera in IO.lift(CameraSource.Viewed(viewport, size, document.ModelUnits,
+            from camera in IO.lift(CameraView.Of(viewport, size, document.ModelUnits,
                 Some(new FocalBlur((ViewInfoFocalBlurModes)view.blur, view.blur_distance, view.blur_aperture, view.blur_jitter, view.blur_samples))))
             select camera).Bracket();
 

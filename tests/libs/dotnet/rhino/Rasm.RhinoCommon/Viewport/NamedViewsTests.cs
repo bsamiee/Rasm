@@ -24,7 +24,7 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
            from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
            select (tall, new NamedViewState(nameof(NamedViewsTests)) {
                Viewports = ViewportTarget.Of(tall),
-               Pacing = new RestorePacing.Immediate(MatchAspect: true),
+               MatchAspect = true,
            });
 
     [Fact]
@@ -50,18 +50,18 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
     [Fact]
     public async Task APlacedCameraSavesItsLocationAndTargetWithoutMovingTheSourceViewport() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (CameraPose before, CameraPose after, CameraPose placed, CameraPose saved) = await RhinoHost.RunAsync(RhinoHost.Native(
+        (CameraView before, CameraView after, CameraView placed, CameraView saved) = await RhinoHost.RunAsync(RhinoHost.Native(
             from view in RhinoHost.View(doc, "Camera source", DefinedViewportProjection.Perspective, s_wide)
             let source = ViewportTarget.Of(view)
-            from shown in new CameraSource.Port(source).Read(doc)
-            from moved in IO.lift(shown.Pose.Aimed(shown.Pose.Frame.Origin + shown.Window.Near * shown.Pose.Frame.XAxis, shown.Pose.Target, Vector3d.ZAxis))
-            let state = new NamedViewState("Placed camera") { Source = source, Camera = shown with { Pose = moved } }
+            from shown in CameraView.Read(doc, source)
+            from moved in IO.lift(shown.Aimed(shown.Frame.Origin + shown.Window.Near * shown.Frame.XAxis, shown.Target, Vector3d.ZAxis))
+            let state = new NamedViewState("Placed camera") { Source = source, Camera = moved }
             from written in state.Save(doc)
-            from stored in new CameraSource.Named(state.Name).Read(doc)
-            from left in new CameraSource.Port(source).Read(doc)
-            select (shown.Pose, left.Pose, moved, stored.Pose)));
+            from stored in CameraView.Read(doc, state)
+            from left in CameraView.Read(doc, source)
+            select (shown, left, moved, stored)));
 
-        Assert.Equal(before, after);
+        Assert.Equal((before.Frame, before.Target, before.Lens), (after.Frame, after.Target, after.Lens));
         RhinoHost.PointsClose(placed.Frame.Origin, saved.Frame.Origin, RhinoMath.SqrtEpsilon);
         RhinoHost.PointsClose(placed.Target, saved.Target, RhinoMath.SqrtEpsilon);
         Assert.InRange(Vector3d.VectorAngle(saved.Frame.ZAxis, placed.Frame.ZAxis), 0d, RhinoMath.SqrtEpsilon);

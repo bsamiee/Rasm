@@ -152,17 +152,18 @@ internal static class QueueCommands {
             Ending(nameof(QueueRun.Pause), static (doc, _) => QueueRun.Pause(doc)),
             Ending(nameof(QueueRun.RenderFolder), static (doc, _) => QueueRun.RenderFolder(doc)),
             Ending(nameof(QueueRun.Resume), static (doc, _) => QueueRun.Resume(doc)),
-            Acting(nameof(QueueRun.Retry), static run => run.CanRetry, QueueRun.Retry),
-            Acting(nameof(QueueRun.MoveToFront), static run => run.CanMove, QueueRun.MoveToFront),
-            Acting(nameof(QueueRun.Cancel), static run => run.CanCancel, QueueRun.Cancel),
+            Acting(nameof(QueueRun.Retry), static menu => menu.Run.Entries.Filter(entry => menu.Run.CanRetry(entry.Id)), QueueRun.Retry),
+            Acting(nameof(QueueRun.MoveToFront), static menu => menu.Run.Entries.Filter(entry => menu.Run.CanMove(entry.Id)), QueueRun.MoveToFront),
+            Acting(nameof(QueueRun.Cancel), static menu => menu.Run.Entries.Filter(entry => menu.Run.CanCancel(entry.Id)), QueueRun.Cancel),
+            Acting(nameof(QueueRun.UseEarlier), static menu => menu.Queue.Entries.Filter(entry => entry.Frames is 1 && menu.Run.Kept.ContainsKey(entry.Id)), QueueRun.UseEarlier),
             Ending(nameof(QueueRun.Stop), static (doc, _) => QueueRun.Stop(doc)),
         ];
 
     private static Command<Menu> Ending(string name, Func<RhinoDoc, Menu, IO<Unit>> act)
         => Row.Change<Menu>(name, menu => menu with { Act = Some<Func<RhinoDoc, IO<Unit>>>(doc => act(doc, menu)) });
 
-    private static Command<Menu> Acting(string name, Func<RunReading, Func<Guid, bool>> allowed, Func<RhinoDoc, Guid, IO<Unit>> act)
-        => Row.Choose<Menu, QueuedRender>(name, menu => menu.Run.Entries.Filter(entry => allowed(menu.Run)(entry.Id)).Strict(),
+    private static Command<Menu> Acting(string name, Func<Menu, Seq<QueuedRender>> offered, Func<RhinoDoc, Guid, IO<Unit>> act)
+        => Row.Choose<Menu, QueuedRender>(name, menu => offered(menu).Strict(),
             (menu, entry) => menu with { Act = Some<Func<RhinoDoc, IO<Unit>>>(doc => act(doc, entry.Id)) }) with { Face = static (_, entry) => new(EntryTitle(entry)) };
 
     private static QueuedRender Selected(Menu menu, RenderView view)

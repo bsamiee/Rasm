@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Metal;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Units;
@@ -300,6 +301,8 @@ public closed record Primitive {
             public Seq<(Seq<Guid> Objects, Seq<GeometryBase> PreviewGeometry, Option<Guid> Mode, Option<ColorBinding> Ink)> Layers { get; init; }
             public Seq<Plane> Sections { get; init; }
             public Option<DisplayImage.Pixels> Annotations { get; init; }
+            [Description("How the scale line is written: a length, a number or a number in steps, in units of the document by default")]
+            public ReadoutFormat Format { get; init; } = Scale.Length.Notation;
         }
 
         public sealed record Pixels(ScalarPoint Center, Scalar Zoom, Scalar Radius, DisplayImage.Pixels Picture, UnitPoint Sample) : Inset(Center, Zoom, Radius);

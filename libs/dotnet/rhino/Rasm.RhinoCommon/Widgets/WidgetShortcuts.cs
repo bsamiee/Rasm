@@ -6,7 +6,7 @@ using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.AppKit;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
@@ -131,7 +131,8 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
         => NSApplication.SharedApplication.CurrentEvent switch {
             { Type: NSEventType.FlagsChanged or NSEventType.KeyUp } => unitIO,
             { Type: NSEventType.KeyDown, Window.IsKeyWindow: true } current
-                when current.Characters is [var character] && !char.IsSurrogate(character) && current.CharactersIgnoringModifiers is [_] => current.Stroke
+                when current.Characters is [var character] && !char.IsSurrogate(character) && current.CharactersIgnoringModifiers is [_] => MacKeys
+                    .Stroke(current.KeyCode, (ulong)current.ModifierFlags, current.CharactersIgnoringModifiers, held => current.GetCharacters((NSEventModifierFlags)held))
                     .Map(struck => new Stroke(viewport, struck.Key, struck.Modifiers))
                     .Filter(stroke => stroke.Key.Canonical is not ConsoleKey.Escape && stroke.Available(input))
                     .Map(stroke => Dispatched(document, stroke, routing)).IfNone(IO.lift(Clear)),

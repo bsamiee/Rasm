@@ -191,7 +191,7 @@ extension RasterCache where Raster == CGImage {
 extension RasterCache where Raster == any MTLTexture {
     public convenience init<C: Clock<Duration>>(_ limits: Limits = Limits(), clock: C = ContinuousClock()) {
         self.init(limits, clock: clock) { texture in
-            let root = storage(of: texture) as? any MTLResource
+            let root = texture.storageRoot as? any MTLResource
             let surface = (root as? any MTLTexture)?.iosurface
             return max(texture.allocatedSize, root?.allocatedSize ?? 0, root?.heap?.allocatedSize ?? 0, surface.map(IOSurfaceGetAllocSize) ?? 0)
         }

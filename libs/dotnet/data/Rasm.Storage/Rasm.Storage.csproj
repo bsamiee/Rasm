@@ -23,7 +23,6 @@
         <PackageReference Include="linq2db" />
         <PackageReference Include="Nerdbank.MessagePack" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.Formats.Cbor" />

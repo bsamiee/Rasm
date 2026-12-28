@@ -108,13 +108,13 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
 public sealed record RelightLamp(LampPlace Place) {
     public Unicolour Color { get; init; } = Css.White;
 
-    [Description("Light that falls on a surface facing the lamp, a meter from one that stands at a place")]
+    [Description("Light that falls on a surface facing the lamp, a meter from one that stands at a place. It multiplies the light of a lamp with a shape of its own")]
     [Range(0f, float.MaxValue), Usual(0d, 4d)] public float Intensity { get; init; } = 1f;
 
     [Description("Distance to which a lamp that stands at a place shines")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Range { get; init; } = UnitsNet.Length.FromMeters(10);
 
-    [Description("Half the angle the lamp fills, which widens its shine and the edge of its shadow")]
+    [Description("Half the angle the lamp fills, from a meter where it stands at a place, which widens its shine and the edge of its shadow. A shape of its own states that")]
     [Range(0d, double.Pi / 2d)] public Angle AngularRadius { get; init; } = Angle.FromDegrees(3);
 
     [Description("Distance over which a shadow is searched, zero for none")]
@@ -162,7 +162,7 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
     [Description("Color of that light. A dim blue turns noon into dusk")]
     public Unicolour AmbientColor { get; init; } = Css.White;
 
-    [Description("Direction most of that light comes from, as up for a sky. Zero for as much from every side")]
+    [Description("Direction that light comes from, as up for a sky, as long as the share of it that does. Zero for as much from every side")]
     public Vector3 Sky { get; init; }
 
     [Description("Distance between surfaces that hide one another")]
@@ -184,22 +184,22 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
            select Some<EffectResult>(surface.Drawn(this with { Lamps = lamps.Somes().Strict() }, input));
 
     internal Picture Lit(Picture input, ViewSurface surface) {
-        Picture kept = Retained is 1f ? input : Evened(input, surface).Exposed(float.Log2(1f - Retained)).Plus(input, Retained);
+        bool evens = Retained < 1f;
+        DepthRelight told = this with { Comparisons = 0 };
+        DepthRelight compared = Default with { Lamps = [], Compared = Compared, Likeness = Likeness, Comparisons = Comparisons, Discontinuity = Discontinuity };
+        ViewSurface seen = surface with { Light = surface.Light || (evens ? Some(surface.Read(new SurfaceReading.Shade(input, compared))) : None) };
         Picture color = surface.Albedo.IfNone(() => new Picture.Point(
             new Picture.Point(input, new ColorTransform.Affine(Matrix4x4.CreateScale(Vector3.One / Level(surface.Working)))), new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f)))));
-        return Lamps.IsEmpty ? kept : Sent(surface.Gathered(this with { Ambient = 0f, Retained = 0f, Comparisons = Retained < 1f ? Comparisons : 0 }, input, color));
-
-        Picture Sent(Picture light) {
-            Picture direct = kept.Plus(light.Weighed(surface.Read(new SurfaceReading.Distance()), start: 0f, red: 0f, green: 1f));
-            return Bounce is 0f ? direct : direct.Plus(color.Times(surface.Read(new SurfaceReading.Bounce(light, Search))), Bounce);
-        }
-    }
-
-    [Description("The picture without its lamps and its shadows, darker where surfaces hide the light of every side and where they open away from the sky")]
-    private Picture Evened(Picture input, ViewSurface surface) {
-        Picture even = surface.Drawn(Search, (surface with { Before = None }).Gathered(this with { Lamps = [], Retained = 0f }, input));
-        return Sky == Vector3.Zero ? even
-            : even.Weighed((surface with { Normals = surface.Read(new SurfaceReading.Openness(Search)) }).Read(new SurfaceReading.Slope(Sky)), start: 1f, red: -1f / float.Pi);
+        Option<Picture> sent = Lamps.IsEmpty ? None
+            : seen.Gathered(told with { Ambient = 0f, Retained = 0f }, input, color).Weighed(surface.Read(new SurfaceReading.Distance()), start: 0f, red: 0f, green: 1f);
+        ViewSurface around = seen with {
+            Hidden = evens && Search.Strength > 0f ? seen.Hidden || Some(surface.Drawn(Search)) : None,
+            Open = evens && Sky != Vector3.Zero ? seen.Open || Some(surface.Read(new SurfaceReading.Openness(Search))) : None,
+            Bounced = Bounce > 0f ? seen.Bounced || sent.Map(light => surface.Read(new SurfaceReading.Bounce(light, Search))) : None,
+            Frame = 0u,
+        };
+        Picture kept = evens || around.Bounced.IsSome ? around.Field(told with { Lamps = [] }, input) : input;
+        return sent.Fold(kept, static (below, light) => below.Plus(light));
     }
 
     [Description("What a white surface in the full old light shows in the primaries of a picture")]

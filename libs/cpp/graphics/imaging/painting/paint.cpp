@@ -329,15 +329,9 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
             const bool dry = step.kind == imaging_paint_step_kind_glaze || !workable(below.medium.palette, studio.medium.palette);
             auto under = dry ? glazed(plan, below, studio, held) : held;
             under.medium = medium;
-            switch (step.kind) {
-            case imaging_paint_step_kind_wash:
-                return washed(plan, studio, step, drawing, under);
-            case imaging_paint_step_kind_brush:
-                return brushed(plan, studio, step, drawing, under);
-            case imaging_paint_step_kind_glaze:
-                return under;
-            }
-            return under;
+            return step.kind == imaging_paint_step_kind_wash    ? washed(plan, studio, step, drawing, under)
+                   : step.kind == imaging_paint_step_kind_brush ? brushed(plan, studio, step, drawing, under)
+                                                                : under;
         };
         const auto finished = std::ranges::fold_left(borrowed(work.steps, work.step_count), plan.holds(imaging_paint_role_painted_before) ? before() : bare(), painted);
         const auto wanted = [&](imaging_paint_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };

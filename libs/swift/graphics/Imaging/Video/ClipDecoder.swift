@@ -274,7 +274,7 @@ public actor ClipDecoder {
     }
 
     private func advanced(_ run: Run, to index: Int, keeping room: Int) async throws(RenderingError) -> Run {
-        switch run.isOver || run.held.last.map { last in last.index >= index } == true {
+        switch run.isOver || run.held.last.map({ last in last.index >= index }) == true {
         case true: run
         case false: try await advanced(run.taking(next(from: run.samples), keeping: room), to: index, keeping: room)
         }
@@ -327,7 +327,7 @@ extension [CMTaggedDynamicBuffer] {
     }
 }
 
-extension CMTaggedDynamicBuffer { private var isLeft: Bool { tags.firstValue(matchingCategory: .stereoView)?.contains(.leftEye) == true } }
+extension CMTaggedDynamicBuffer { fileprivate var isLeft: Bool { tags.firstValue(matchingCategory: .stereoView)?.contains(.leftEye) == true } }
 
 extension CMTime {
     init(_ time: Duration) { self.init(seconds: time / .seconds(1), preferredTimescale: CMTimeScale(NSEC_PER_SEC)) }

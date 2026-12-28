@@ -11,7 +11,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
-using Rasm.Imaging.Warping;
 using UnitsNet;
 
 namespace Rasm.Imaging.Masks;
@@ -123,16 +122,11 @@ public closed record CoverageSource {
             ImageFilter.Defects search = Search(context);
             Picture still = new Picture.Filtered(light, search);
             Picture without = new Picture.Filtered(light, new ImageFilter.Repair(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
-            Picture marks = (Frames ? context.Beside(without) : []) switch {
+            Picture marks = (Frames ? context.Beside : []).Map(held => (Picture: held.Light, Motion: Some(context.Motion(without, held.Light)))).Strict() switch {
                 [] => still,
-                [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((Moved(first), Moved(frames[^1]))) }),
+                [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((first, frames[^1])) }),
             };
             return new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque;
-
-            Picture Moved((Picture Frame, Picture Motion) held)
-                => BlendingMode.Normal.Composite(
-                    without, held.Frame.Through(new Warp(new WarpMap.Offsets(held.Motion.Opaque, new Matrix4x4(Matrix3x2.CreateScale(1f / context.Extent.ShortSide)) with { M33 = 0f }))),
-                    1f, [new Mask(MaskOperation.Multiply, new MaskKey(imaging_measure.blue), Some(held.Motion), Inverted: false)]);
         }
     }
 

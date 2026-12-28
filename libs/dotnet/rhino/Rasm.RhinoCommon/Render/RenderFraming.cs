@@ -31,17 +31,18 @@ public closed record RenderView {
             Snapshot { State: var name } => ignore((settings.RenderSource, settings.Snapshot) = (RenderSettings.RenderingSources.SnapShot, name)),
         }));
 
-    public static CameraSource Rendering { get; } = new CameraSource.Supplied(static doc => (
-        from source in use(() => new RenderSourceView(doc))
-        from view in use(Calls.Of(source.GetViewInfo))
-        from camera in new CameraSource.Stored(view).Read(doc)
-        select camera).Bracket());
+    [Description("The camera Rhino's Render command draws with now")]
+    public static IO<CameraView> Rendering(RhinoDoc doc)
+        => (from source in use(() => new RenderSourceView(doc))
+            from view in use(Calls.Of(source.GetViewInfo))
+            from camera in IO.lift(() => CameraView.Of(view, doc))
+            select camera).Bracket().OnMainThread;
 
-    public CameraSource Camera
+    public IO<CameraView> Camera(RhinoDoc doc)
         => this switch {
-            Active or Specific => new CameraSource.Port(Target),
-            Named { View: var name } => new CameraSource.Named(name),
-            Snapshot => new CameraSource.Supplied(doc => RenderSettingsSource.Within(doc, [Chosen], Rendering.Read(doc))),
+            Active or Specific => CameraView.Read(doc, Target),
+            Named { View: var name } => CameraView.Read(doc, new NamedViewState(name)),
+            Snapshot => RenderSettingsSource.Within(doc, [Chosen], Rendering(doc)),
         };
 
     public ViewportTarget Target
@@ -53,7 +54,7 @@ public closed record RenderView {
     public IO<Size> ViewportSize(RhinoDoc doc)
         => this switch {
             Active or Specific => Viewports.With(doc, Target, static port => IO.pure(port.Viewport.Size)).OnMainThread,
-            Named or Snapshot => Camera.Read(doc).Map(static camera => camera.Pixels),
+            Named or Snapshot => Camera(doc).Map(static camera => camera.Pixels),
         };
 
     public static Fin<RenderView> Of(RenderSettings settings)

@@ -28,6 +28,7 @@ internal closed record ReadoutRun {
     internal Scalar Accent { get; init; } = 0d;
     internal Scalar Refused { get; init; } = 0d;
     internal Option<Font.FontWeight> Weight { get; init; }
+    internal Option<CultureInfo> Language { get; init; }
 }
 
 [Description("Words and live numbers in one text. Numbers take the units and the language of the document")]
@@ -84,6 +85,9 @@ public sealed record Readout {
 
     [Description("Underlined as a value that was refused")]
     public Readout Refused(Scalar refused) => Each(run => run with { Refused = refused });
+
+    [Description("Writes the numbers in the digits and units of a language in place of that of the document, as to give one width in two")]
+    public Readout In(CultureInfo language) => Each(run => run with { Language = Some(language) });
 
     [Description("Changes the numbers alone, as to write them larger than the words around them")]
     public Readout Numbers(Func<Readout, Readout> change) => new(Runs.Bind(run => run is ReadoutRun.Text ? Seq(run) : change(new Readout(run)).Runs).Strict());
@@ -155,11 +159,11 @@ public sealed record Readout {
     public string Written(QuantityFormat format) => string.Concat(WrittenRuns(format, ScalarScope.Still).Map(static row => row.Text));
 
     private Seq<(ReadoutRun Run, string Text)> WrittenRuns(QuantityFormat format, ScalarScope scope)
-        => Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => (run switch {
-            ReadoutRun.Text { Content: var content } => Some(content),
-            ReadoutRun.Value { Of: var value, Format: var shown } => shown.Written(format, value.Value(scope)),
-            ReadoutRun.Field { Of: var value, Format: var shown } => shown.Written(format, scope.Component(value, 0)),
-            ReadoutRun.Displacement => scope.Displacement.Bind(reading => reading.Format.Written(format, reading.Value)),
+        => Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => ((run, run.Language.Map(language => format with { Culture = language }).IfNone(format)) switch {
+            (ReadoutRun.Text { Content: var content }, _) => Some(content),
+            (ReadoutRun.Value { Of: var value, Format: var shown }, var spoken) => shown.Written(spoken, value.Value(scope)),
+            (ReadoutRun.Field { Of: var value, Format: var shown }, var spoken) => shown.Written(spoken, scope.Component(value, 0)),
+            (ReadoutRun.Displacement, _) => scope.Displacement.Bind(reading => reading.Format.Written(format, reading.Value)),
         }).Map(text => (Run: run, Text: text)));
 }
 
@@ -300,7 +304,7 @@ public ref struct ReadoutText {
             Scalar.Read { Of: var bound, Component: var component } => BoundComponents.For(bound).ToOption().Bind(codec => codec.Rows.At(component).Map(static row => row.Format)),
             Scalar.Applied { Left: var left, Right: var right } => FormatOf(left) || FormatOf(right),
             Scalar.Constant or Scalar.Pane or Scalar.Placed or Scalar.PointAt or Scalar.Projected or Scalar.Proximity or Scalar.State or Scalar.Seen or Scalar.Taken or Scalar.Uniform
-                or Scalar.ViewportPoint or Scalar.StateWeight => None,
+                or Scalar.ViewportPoint or Scalar.ViewportPlace or Scalar.StateWeight => None,
         };
 }
 

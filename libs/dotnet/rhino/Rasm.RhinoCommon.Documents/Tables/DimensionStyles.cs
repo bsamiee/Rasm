@@ -106,12 +106,10 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                 Action write = overridden ? () => style.SetFieldOverride(known) : () => style.ClearFieldOverride(known);
                 write();
                 return unit;
-            }))) with {
-            Holds = Some<Func<DimensionStyle, bool>>(style => style.IsFieldOverriden(field) == overridden),
-        };
+            }))) with { Holds = style => style.IsFieldOverriden(field) == overridden };
 
     public static Step<DimensionStyle> ClearAllFieldOverrides()
-        => Step.Write<DimensionStyle>(static style => IO.lift(style.ClearAllFieldOverrides)) with { Holds = Some<Func<DimensionStyle, bool>>(static style => !style.HasFieldOverrides) };
+        => Step.Write<DimensionStyle>(static style => IO.lift(style.ClearAllFieldOverrides)) with { Holds = static style => !style.HasFieldOverrides };
 
     public static Step<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics)
         => Step.Write<DimensionStyle>(staged =>

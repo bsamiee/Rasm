@@ -148,6 +148,9 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
             Scalar.ViewportPoint point => new() {
                 kind = rhino_operation_kind.viewport_point, axis = (uint)point.Axis, constant = (float)(point.Axis is 0 ? point.At.X : point.At.Y),
             },
+            Scalar.ViewportPlace place => new() {
+                kind = rhino_operation_kind.viewport_place, axis = (uint)place.Axis, constant = (float)place.At.X, ordinate = (float)place.At.Y,
+            },
             Scalar.Placed { Of: var part, Axis: var axis } => new() { kind = rhino_operation_kind.placed, component = Index(part), axis = (uint)axis },
             Scalar.Projected { Of: var part, Axis: var axis } => new() { kind = rhino_operation_kind.projected, component = Index(part), axis = (uint)axis },
             Scalar.Proximity { Of: var part, At: var at } => new() {

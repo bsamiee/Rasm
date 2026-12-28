@@ -163,7 +163,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     public static Step<Linetype> SetPattern(Seq<UnitsNet.Length> pattern) {
         Seq<double> segments = pattern.Map(static length => length.Millimeters.ToDouble()).Strict();
-        return Step.Of<Linetype>(row => segments.IsEmpty ? row.ClearPattern() : row.SetSegments(segments)) with { Holds = Some<Func<Linetype, bool>>(row => Segments(row) == segments) };
+        return Step.Of<Linetype>(row => segments.IsEmpty ? row.ClearPattern() : row.SetSegments(segments)) with { Holds = row => Segments(row) == segments };
     }
 
     public static IO<Seq<UnitsNet.Length>> Parse(string text, LengthUnit unit)
@@ -194,7 +194,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             (2, false) when ordered[0].X is 0d && ordered[1].X is 1d => Managed(row, () => row.SetTaper(ordered[0].Y, ordered[1].Y)),
             (3, false) when ordered[0].X is 0d && ordered[2].X is 1d => Managed(row, () => row.SetTaper(ordered[0].Y, ordered[1], ordered[2].Y)),
             (_, false) => IO.fail<Unit>(Native.Unavailable),
-        }) with { Holds = Some<Func<Linetype, bool>>(row => Taper(row) == ordered) };
+        }) with { Holds = row => Taper(row) == ordered };
 
         IO<Unit> Managed(Linetype row, Action write)
             => IO.lift(() => {

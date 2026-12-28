@@ -199,6 +199,7 @@ public sealed class EffectCatalog {
         },
         Registered("camera-motion-blur", EffectStage.SceneLight, EffectFamily.Optics,
             ["shutter", "motion blur", "walkthrough", "camera movement"], static (CameraMotionBlur state) => state.Shutter.Seconds),
+        Registered<PathBlur>("path-blur", EffectStage.SceneLight, EffectFamily.Optics, ["motion blur", "spin blur", "zoom blur", "radial blur", "directional blur", "speed", "wheel"]),
         Registered("ambient-occlusion", EffectStage.SceneLight, EffectFamily.Patterns,
             ["ambient", "ao", "contact", "clay"], static (AmbientOcclusion state) => state.Strength),
         Registered("sun-shadow", EffectStage.SceneLight, EffectFamily.Patterns, ["sunlight", "shade", "daylight"], static (SunShadow state) => state.Strength),

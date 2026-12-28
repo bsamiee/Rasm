@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using NodaTime;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
@@ -163,6 +164,28 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
         _ = await store.Run(stage.Discard()).RunAsync(token);
         Assert.False(File.Exists(Path.Join(root, "destination")));
         Assert.False(File.Exists(staged));
+    }
+
+    [Fact]
+    public async Task ASealedSetIsFinishedAfterARestartNumbersItsVolumeAnew() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        (StoreAddress address, Func<string, byte[], Task> write) = await WorkspaceAsync();
+        string root = Assert.IsType<FolderAddress>(address).Root.To();
+        await using (Store store = await address.Open(Now).RunAsync(token)) {
+            StageManifest stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "sheet")])).RunAsync(token);
+            await write(stage.Entries[0].StagedKey, "plan"u8.ToArray());
+            _ = await store.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
+        }
+
+        string manifest = Assert.Single(Directory.EnumerateFiles(root, "*.manifest", SearchOption.AllDirectories));
+        string noted = await File.ReadAllTextAsync(manifest, token);
+        string mounted = Regex.Replace(noted, """(?<="Item1":\s*)\d+""", "7", RegexOptions.None, TimeSpan.FromSeconds(1));
+        Assert.NotEqual(noted, mounted);
+        await File.WriteAllTextAsync(manifest, mounted, token);
+
+        await using Store reopened = await address.Open(Now).RunAsync(token);
+        _ = Assert.Single(await reopened.Run(StagedSet.Recover("jobs", NodaTime.Duration.Zero)).RunAsync(token));
+        Assert.Equal("plan", await File.ReadAllTextAsync(Path.Join(root, "sheet"), token));
     }
 
     [Fact]

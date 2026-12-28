@@ -65,7 +65,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         _control = new(() => new PartControl(this) { BoundToActiveView = ActiveView, DisplayOrder = 1 });
         Scope = edits.Scoped(ScalarScope.Resting((part, state) => Stated(None, part, state), () => _modifiers.Value, 1d) with {
             Control = (pane, control, at) => source.Controls.Find((pane, control)).Map(box =>
-                new Point3d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y, 0d)).IfNone(Point3d.Unset),
+                new Point2d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y)).IfNone(Point2d.Unset),
         });
         _current = Atom(Frame(first, state, palette, new object()));
     }

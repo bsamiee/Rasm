@@ -167,12 +167,12 @@ internal closed record OutputExport {
 
     internal static IO<CameraView> MapCamera(RhinoDoc doc)
         => from extent in RenderFraming.Extent.Read(doc)
-           from view in RenderView.Rendering.Read(doc)
+           from view in RenderView.Rendering(doc)
            from sized in IO.lift(view.Sized(extent))
            select sized;
 
     internal static bool HasLensMap(CameraView view, EffectChain stack)
-        => view.Pose.Lens is CameraLens.Perspective or CameraLens.TwoPoint
+        => view.Lens is CameraLens.Perspective
             && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix.Value is 1f);
 
     internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)

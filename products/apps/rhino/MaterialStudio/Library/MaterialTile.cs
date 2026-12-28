@@ -29,7 +29,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     public Seq<string> Terms { get; init; }
     public Option<MaterialEntry> Entry { get; init; }
-    public Option<Rasm.RhinoCommon.Settings.Preset<SavedDesign>> Kept { get; init; }
+    public Option<Preset<SavedDesign>> Kept { get; init; }
     public Option<Appearance> Given { get; init; }
     public bool IsListed { get; init; }
     public bool IsLaid { get; init; }
@@ -50,7 +50,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
             Terms = [entry.Kind, entry.Tags], Entry = Some(entry), Read = entry.Finish.Map(static finish => new Lazy<Fin<MaterialDesign>>(() => finish.Design)),
         };
 
-    internal static MaterialTile Of(Rasm.RhinoCommon.Settings.Preset<SavedDesign> preset)
+    internal static MaterialTile Of(Preset<SavedDesign> preset)
         => new(Item.KeyOf(preset.Id), preset.Name, SavedDesigns.Source(preset), (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message))) {
             Terms = [SavedDesigns.Source(preset)], Kept = Some(preset), Id = preset.Id, Read = Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
         };
