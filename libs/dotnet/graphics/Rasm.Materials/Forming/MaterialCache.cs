@@ -36,21 +36,31 @@ public sealed record MaterialCache(string Folder) {
                                                                              select written).Bracket())
            select maps;
 
+    private Fin<FilePath> FileOf(UInt128 key) => FilePath.From(Path.GetFullPath(Path.Join(Folder, $"{key.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Exr.Extension}")));
+
+    private IO<MaterialMaps> Read(FilePath file)
+        => Format.Read(file.To()).Bind(static found => IO.lift(found.Head.Map(static import => import.Maps).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(MaterialMaps)))));
+
+    public IO<Option<MaterialMaps>> Find(UInt128 key) => IO.lift(() => FileOf(key)).Bind(Find);
+
+    private IO<Option<MaterialMaps>> Find(FilePath file)
+        => File.Exists(file.To())
+            ? Read(file).Map(static maps => Some(maps)) | @catch(static error => !error.IsCancellation && (error.IsExpected || error.HasException<FileNotFoundException>()),
+                static _ => IO.pure(Option<MaterialMaps>.None))
+            : IO.pure(Option<MaterialMaps>.None);
+
     [Description("Maps under a number of the caller's, else formed now into a stream, as MaterialRaster.Archive writes them")]
     public IO<MaterialMaps> Maps(UInt128 key, Func<Stream, IO<Unit>> form)
-        => from file in IO.lift(() => FilePath.From(Path.GetFullPath(Path.Join(Folder, $"{key.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Exr.Extension}"))))
-           let read = Format.Read(file.To()).Bind(static found => IO.lift(found.Head.Map(static import => import.Maps).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(MaterialMaps)))))
-           from held in File.Exists(file.To())
-               ? read.Map(static maps => Some(maps)) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<MaterialMaps>.None))
-               : IO.pure(Option<MaterialMaps>.None)
+        => from file in IO.lift(() => FileOf(key))
+           from held in Find(file)
            from maps in held.Match(Some: IO.pure, None: () => from written in FilePublication.Write(file, form, durability: Durability.Atomic)
-                                                              from formed in read
+                                                              from formed in Read(file)
                                                               from swept in IO.lift(Swept)
                                                               select formed)
            select maps;
 
     private static UInt128 Key(UInt128 design, MaterialLibrary library, MaterialDomain.Tile tile, Seq<MaterialProperty> properties)
-        => ContentKeys.Of(nameof(MaterialDomain.Tile), hash => hash.Integer(design).Integer(library.Digest).Integer(tile.Extent.Width).Integer(tile.Extent.Height)
+        => ContentKeys.Of("Tile", hash => hash.Integer(design).Integer(library.Digest).Integer(tile.Extent.Width).Integer(tile.Extent.Height)
             .Rows(Seq(tile.Width, tile.Overlap, tile.Feather), static (rows, length) => rows.Optional(length, static (held, stated) => held.Number(stated.Meters.ToDouble())))
             .Optional(tile.Stretch, static (held, share) => held.Single(share)).Integer((int)tile.Edges.Across).Integer((int)tile.Edges.Down)
             .Vector(tile.OriginMeters).Matrix(Matrix4x4.CreateFromQuaternion(tile.Turn))

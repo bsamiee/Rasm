@@ -3,7 +3,9 @@ using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using BitFaster.Caching.Lru;
 using CommunityToolkit.HighPerformance;
+using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Pixels;
@@ -35,6 +37,10 @@ internal sealed record LaidObject {
     private sealed record Part(Rectangle Area, Rectangle Window, HashMap<string, Seq<field_waypoint>> Strokes, Seq<(VectorPath Outline, Seq<string> Words)> Pieces, Seq<LayoutZone> Zones) {
         internal bool IsBare => Strokes.IsEmpty && Pieces.IsEmpty && Zones.IsEmpty;
     }
+
+    private sealed record Chart(UInt128 File, Part Part, MaterialOverrides Overrides);
+
+    private static readonly ConcurrentLru<UInt128, Chart> s_charts = new(capacity: 512);
 
     private readonly MeshBody _body;
     private readonly double _meters;
@@ -151,10 +157,8 @@ internal sealed record LaidObject {
                 from parts in stated.MapM(part =>
                     from around in IO.lift(known.Traverse(plane => plane.Values.Cut(part.Area).Map(values => plane with { Values = values.Rebased() })).As())
                     from piece in Identity(coarse, finer, part, around)
-                    from maps in files.Maps(
-                        ContentKeys.Of("LaidDomain", hash => hash.Integer(design).Integer(library.Digest).Integer(piece).Rows(properties, static (rows, property) => rows.Integer((int)property))),
-                        stream => Raster(program, fine, finer, part, around, Texel(extent)).Bind(raster => raster.Archive(stream, properties, files.Format,
-                            window: Finer(part.Window with { X = part.Window.X - part.Area.X, Y = part.Window.Y - part.Area.Y }))).Bracket())
+                    let source = ContentKeys.Of("LaidDomain", hash => hash.Integer(design).Integer(library.Digest).Integer(piece.Key).Rows(properties, static (rows, property) => rows.Integer((int)property)))
+                    from maps in Cached(files, source, program, fine, finer, Texel(extent), part, piece.Points, around, properties)
                     select (Finer(part.Window), maps))
                 from laid in IO.lift(() => MaterialMaps.Laid(extent, new MapPlacement.Unwrapped(Pitch: Some(Texel(extent))), parts))
                 select laid).Bracket();
@@ -193,6 +197,78 @@ internal sealed record LaidObject {
            }))
            select raster;
 
+    // --- [CHANGES]
+
+    private IO<MaterialMaps> Cached(MaterialCache files, UInt128 source, MaterialProgram program, MeshAtlas atlas, int finer, UnitsNet.Length pitch,
+        Part part, Vector4[] points, Seq<MeasuredPlane> known, Seq<MaterialProperty> properties) {
+        UInt128 slot = ContentKeys.Of("Chart", hash => hash.Id(Measured.Identity).Integer(source).Integer(part.Window.X).Integer(part.Window.Y));
+        MaterialOverrides stated = Overrides with { Strokes = part.Strokes.IsEmpty ? [] : Overrides.Strokes, Drawings = part.Pieces.IsEmpty ? [] : Overrides.Drawings };
+        Chart next = new(ContentKeys.Of("LaidDomain", hash => hash.Integer(source).Integer(stated.Digest)), part, stated);
+        Rectangle window = new(finer * (part.Window.X - part.Area.X), finer * (part.Window.Y - part.Area.Y), finer * part.Window.Width, finer * part.Window.Height);
+        return from maps in files.Maps(next.File, stream => (
+                   from raster in Raster(program, atlas, finer, part, known, pitch)
+                   from prior in IO.lift(() => !Joins && s_charts.TryGet(slot, out Chart? earlier) && earlier.File != next.File ? Some(earlier) : None)
+                   from held in prior.Traverse(chart => files.Find(chart.File)).As()
+                   from changed in (from chart in prior from saved in held.Bind(identity) select (chart, saved)).Traverse(pair => Changed(pair.chart, next, program, points, finer, pitch)
+                       .Bind(area => area.IsEmpty ? IO.pure(pair.saved) : raster.Maps(properties, Some(area)).Bind(patch => IO.lift(() => pair.saved.With(patch))))).As()
+                       | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<MaterialMaps>.None))
+                   from written in changed.Match(
+                       Some: maps => files.Format.Write(stream, maps.Placement, maps.Values, maps.Properties.Map(property => (property, maps.Stream(property), Some(maps.Range(property)))).Strict()),
+                       None: () => raster.Archive(stream, properties, files.Format, window: window))
+                   select written).Bracket())
+               from kept in IO.lift(() => { s_charts.AddOrUpdate(slot, next); })
+               select maps;
+    }
+
+    [Description("Bounds of the old and new marks in material space, projected back through every texel of this chart. Convexity, sky and the atlas margin widen the window")]
+    private IO<Rectangle> Changed(Chart before, Chart after, MaterialProgram program, Vector4[] points, int finer, UnitsNet.Length pitch) {
+        int width = after.Part.Area.Width;
+        double reach = double.Max(program.Radii.Map(static radius => radius.Meters.ToDouble()).Max(0d), program.Width.Meters.ToDouble() / 16d) + (Margin * finer * pitch.Meters.ToDouble());
+        return from bricks in before.Overrides.Units == after.Overrides.Units && before.Overrides.Lots == after.Overrides.Lots
+                   ? IO.pure(Seq<BoundingBox>()) : Units()
+               let area = (bricks + Marks(before, after) + Marks(after, before)).Fold(BoundingBox.Empty, static (box, mark) => BoundingBox.Union(box, mark))
+               select Window(area);
+
+        IO<Seq<BoundingBox>> Units() {
+            BoundingBox wall = new(points.Where(static point => point.W is not 0f).Select(static point => new Point3d(point.X, -point.Y, 0d)));
+            LayoutWall face = new() { Zones = after.Part.Zones, Outlines = [ArcPolygon.Rectangle(wall.Min.X, wall.Min.Y, wall.Max.X, wall.Max.Y)] };
+            return from old in MaterialPieces.Of(Finish.Design, new LayoutRequest { Instance = before.Overrides.On(face) })
+                   from current in MaterialPieces.Of(Finish.Design, new LayoutRequest { Instance = after.Overrides.On(face) }, old)
+                   let changes = toSeq(before.Overrides.Units.AsEnumerable().Except(after.Overrides.Units).Concat(after.Overrides.Units.AsEnumerable().Except(before.Overrides.Units))).Map(static unit => unit.Place).ToFrozenSet()
+                   let affected = Different(old, current, changes) + Different(current, old, changes)
+                   from located in IO.lift(Fault.Unless(!affected.IsEmpty, RhinoReason.Missing, nameof(LayoutPlace)))
+                   select affected;
+
+            static Seq<BoundingBox> Different(MaterialPieces source, MaterialPieces other, FrozenSet<LayoutPlace> changes) {
+                FrozenSet<(LayoutPlace, int, uint, Option<LayoutEntry>)> kept = other.Pieces.Map(static piece => (piece.Place, piece.Part, piece.Element, piece.Lot)).ToFrozenSet();
+                return source.Pieces.Filter(piece => changes.Contains(piece.Place) || !kept.Contains((piece.Place, piece.Part, piece.Element, piece.Lot)))
+                    .Map(static piece => Box(piece.Outline.Bounds)).Strict();
+            }
+        }
+
+        static Seq<BoundingBox> Marks(Chart source, Chart other)
+            => source.Part.Pieces.Map((piece, index) => (piece, index)).Filter(row => !other.Part.Pieces.At(row.index).Exists(held => held.Words == row.piece.Words
+                    && string.Equals(held.Outline.To(), row.piece.Outline.To(), StringComparison.Ordinal))).Choose(static row => row.piece.Outline.Bounds.Map(Box))
+                + toSeq(source.Part.Strokes.AsIterable()).Bind(row => {
+                    Seq<field_waypoint> prior = other.Part.Strokes.Find(row.Key).IfNone([]);
+                    return row.Value.Map((point, index) => (point, index)).Filter(at => !prior.At(at.index).Exists(held => held.Equals(at.point)))
+                        .Bind(at => row.Value.Skip(int.Max(0, at.index - 2)).Take(5)).Map(static point => new BoundingBox(
+                            new Point3d(point.position.X - point.width, point.position.Y - point.width, 0d),
+                            new Point3d(point.position.X + point.width, point.position.Y + point.width, 0d)));
+                });
+
+        static BoundingBox Box(Bounds bounds) => new(new Point3d(bounds.Min.X, -bounds.Max.Y, 0d), new Point3d(bounds.Max.X, -bounds.Min.Y, 0d));
+
+        Rectangle Window(BoundingBox area) {
+            area.Inflate(reach);
+            return Enumerable.Range(0, points.Length).Where(index => points[index].W is not 0f && area.Contains(new Point3d(points[index].X, points[index].Y, 0d)))
+                .Aggregate(Rectangle.Empty, (held, index) => {
+                    Rectangle block = new(finer * (index % width), finer * (index / width), finer, finer);
+                    return held.IsEmpty ? block : Rectangle.Union(held, block);
+                });
+        }
+    }
+
     private bool Joins => Finish.Design.Steps.Exists(static step => step.Record<material_weathering>().IsSome);
 
     private Fin<Seq<Part>> Parts(Seq<Rectangle> windows, PixelExtent extent) {
@@ -203,15 +279,15 @@ internal sealed record LaidObject {
             .Map(charts => Joins ? new Part(whole, whole, [], [], []).Cons(charts.Filter(static part => !part.IsBare)).Strict() : charts);
     }
 
-    private IO<UInt128> Identity(MeshAtlas atlas, int finer, Part part, Seq<MeasuredPlane> known)
+    private IO<(UInt128 Key, Vector4[] Points)> Identity(MeshAtlas atlas, int finer, Part part, Seq<MeasuredPlane> known)
         => from points in IO.lift(() => new Vector4[part.Area.Width * part.Area.Height])
            from charts in IO.lift(() => new uint[points.Length])
            from onward in Written(atlas, 1, part.Area, () => new Span2D<Vector4>(points, part.Area.Height, part.Area.Width), () => new Span2D<uint>(charts, part.Area.Height, part.Area.Width))
-           select ContentKeys.Of("LaidDomain", hash => hash.Integer(_stated).Integer((part.Strokes.IsEmpty && part.Pieces.IsEmpty ? Overrides with { Strokes = [], Drawings = [] } : Overrides).Digest).Rows(part.Zones, static (rows, zone) => rows.Integer(zone.Digest))
+           select (ContentKeys.Of("LaidDomain", hash => hash.Integer(_stated).Integer(Overrides.Seed.To()).Rows(part.Zones, static (rows, zone) => rows.Integer(zone.Digest))
                .Bytes(MemoryMarshal.AsBytes<int>([
                    finer, part.Area.Width, part.Area.Height, part.Window.X - part.Area.X, part.Window.Y - part.Area.Y, part.Window.Width, part.Window.Height,
                ])).Bytes(MemoryMarshal.AsBytes(points.AsSpan())).Bytes(MemoryMarshal.AsBytes(onward.Span))
-               .Rows(known, static (rows, plane) => rows.Integer((int)plane.Property).Single(plane.Radius).Integer(plane.Values.Digest)));
+               .Rows(known, static (rows, plane) => rows.Integer((int)plane.Property).Single(plane.Radius).Integer(plane.Values.Digest))), points);
 
     private static Seq<Rectangle> Windows(ReadOnlyMemory<uint> charts, PixelExtent extent)
         => toSeq(Enumerable.Range(0, charts.Length).Where(index => charts.Span[index] > 0u)
