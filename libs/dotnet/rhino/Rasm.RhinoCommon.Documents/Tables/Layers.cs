@@ -71,7 +71,7 @@ public sealed class Layers : CurrentTable<Layer> {
             Guid or int => base.Located(doc, address, deleted),
         };
 
-    private static Seq<Layer> Lineage(Layer layer) => toSeq(LanguageExt.List.unfold(layer, static held => Optional(held.ParentLayer(rootLevelParent: false)))).Strict();
+    internal static Seq<Layer> Lineage(Layer layer) => toSeq(LanguageExt.List.unfold(layer, static held => Optional(held.ParentLayer(rootLevelParent: false)))).Strict();
 
     public static IO<Seq<Guid>> Duplicate(RhinoDoc doc, Seq<ComponentRef<Layer>> addresses, bool duplicateObjects = false, bool duplicateSublayers = false)
         => addresses.IsEmpty

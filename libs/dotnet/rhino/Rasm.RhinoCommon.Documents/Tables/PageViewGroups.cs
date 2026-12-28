@@ -78,11 +78,4 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
                }))
                select unit;
     }
-
-    // --- [HISTORY]
-
-    public static IO<Unit> UndoModify(RhinoDoc doc, ComponentRef<PageViewGroup> address, Option<uint> undoRecordSerialNumber = default)
-        => Table.Find(doc, address).Bind(group => Calls.Accepted(() => undoRecordSerialNumber.Match(
-            Some: serial => doc.PageViewGroups.UndoModify(group.Id, serial),
-            None: () => doc.PageViewGroups.UndoModify(group.Id)))).OnMainThread;
 }

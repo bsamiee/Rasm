@@ -45,12 +45,6 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
         return base.Stays(doc, row) || string.Equals(row.Name, solid.Name, StringComparison.Ordinal);
     }
 
-    public static IO<Unit> Export(string path, Seq<HatchPattern> patterns)
-        => from validPath in IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(path), RhinoReason.Unqualified, path))
-           from validRows in IO.lift(() => Fault.Unless(!patterns.IsEmpty, RhinoReason.Missing, path))
-           from written in Calls.Accepted(() => HatchPattern.WriteToFile(path, patterns))
-           select written;
-
     // --- [CONTENT]
 
     protected override Seq<(Func<HatchPattern, object?> Read, Func<HatchPattern, Step<HatchPattern>> Take)> Contents => [

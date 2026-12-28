@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -13,11 +12,6 @@ using Rhino.DocObjects.Tables;
 namespace Rasm.RhinoCommon.Documents.Tables;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record MarkupRevision(
-    string CreatedBy, string ModifiedBy, int Revision, Option<NodaTime.LocalDateTime> Created, Option<NodaTime.LocalDateTime> Modified);
-
-public sealed record MarkupEraser(int Index, Transform Transform);
 
 public sealed class Markups : Table<Markup> {
     private Markups() { }
@@ -40,12 +34,8 @@ public sealed class Markups : Table<Markup> {
 
     // --- [SESSION]
 
-    public static IO<Option<int>> ActiveIndex(RhinoDoc doc) => IO.lift(() => Conversions.Present(doc.Markups.ActiveIndex)).OnMainThread;
-
     public static IO<Seq<Guid>> ObjectIds(RhinoDoc doc, ComponentRef<Markup> address)
         => Table.Find(doc, address).Map(markup => toSeq(doc.Markups.GetObjectIds(markup.Index))).OnMainThread;
-
-    public static IO<Seq<Guid>> ActiveObjectIds(RhinoDoc doc) => IO.lift(() => toSeq(doc.Markups.GetActiveObjectIds())).OnMainThread;
 
     public static IO<Markup> Duplicate(RhinoDoc doc, ComponentRef<Markup> address)
         => Commits.Write(doc,
@@ -67,7 +57,7 @@ public sealed class Markups : Table<Markup> {
                 from ended in Ended(doc)
                 from opened in Calls.Accepted(() => doc.Markups.Edit(markup.Index))
                 from viewed in Calls.Accepted(() => (doc.Views.ActiveView ?? view).ActiveViewport.PushViewInfo(shown, includeTraceImage: true))
-                from stale in ActiveObjectIds(doc)
+                from stale in IO.lift(() => toSeq(doc.Markups.GetActiveObjectIds()).Strict())
                 from cleared in ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale), Prune.Delete)
                 from drawn in ObjectEdits.Add(doc, members)
                 from stored in Calls.Accepted(doc.Markups.Save)
@@ -98,48 +88,4 @@ public sealed class Markups : Table<Markup> {
             .OnMainThread;
 
     private static IO<Unit> Ended(RhinoDoc doc) => when(IO.lift(() => doc.MarkupMode is not MarkupMode.None), Calls.Accepted(doc.Markups.Cancel)).As();
-
-    public static IO<Unit> Edit(RhinoDoc doc, ComponentRef<Markup> address)
-        => Table.Find(doc, address).Bind(markup => Calls.Accepted(() => doc.Markups.Edit(markup.Index))).OnMainThread;
-
-    public static IO<Unit> Save(RhinoDoc doc) => Calls.Accepted(doc.Markups.Save).OnMainThread;
-
-    public static IO<Unit> Cancel(RhinoDoc doc) => Calls.Accepted(doc.Markups.Cancel).OnMainThread;
-
-    // --- [CONTENT]
-
-    public static IO<Option<Bitmap>> BackgroundImage(Markup markup)
-        => Scopes.Acquired(IO.lift(() => Optional(markup.GetBackgroundImage()))).OnMainThread;
-
-    public static IO<Option<ReadOnlyMemory<byte>>> BackgroundImageBytes(Markup markup)
-        => IO.lift(() => Optional(markup.GetBackgroundImageBytes()).Map(static bytes => new ReadOnlyMemory<byte>(bytes))).OnMainThread;
-
-    public static IO<Option<Bitmap>> Bitmap(Markup markup)
-        => Scopes.Acquired(IO.lift(() => Optional(markup.Bitmap))).OnMainThread;
-
-    public static IO<Option<Bitmap>> Thumbnail(Markup markup, int height)
-        => IO.lift(() => Fault.Unless(height > 0, RhinoReason.OutOfRange, height))
-            .Bind(_ => Scopes.Acquired(IO.lift(() => Optional(markup.Thumbnail(height)))))
-            .OnMainThread;
-
-    public static IO<Option<ViewportInfo>> Viewport(Markup markup)
-        => Scopes.Acquired(IO.lift(() => Optional(markup.Viewport))).OnMainThread;
-
-    public static Option<MarkupRevision> RevisionHistory(Markup markup)
-        => markup.ReadRevisionHistory(out string createdBy, out string modifiedBy, out int revision, out DateTime created, out DateTime modified)
-            ? Some(new MarkupRevision(
-                Conversions.Unset(Optional(createdBy)),
-                Conversions.Unset(Optional(modifiedBy)),
-                revision,
-                Conversions.Present(created),
-                Conversions.Present(modified)))
-            : None;
-
-    public static Seq<MarkupEraser> ErasersHiding(ObjectAttributes ink, Seq<ObjectAttributes> objects) {
-        int count = Markup.GetErasersHiding(ink, [.. objects], out int[] indices, out Transform[] transforms);
-        return count <= 0 || indices is null || transforms is null
-            ? []
-            : toSeq(Range(0, Math.Min(count, Math.Min(indices.Length, transforms.Length))))
-                .Map(i => new MarkupEraser(indices[i], transforms[i])).Strict();
-    }
 }

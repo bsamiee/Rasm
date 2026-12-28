@@ -245,12 +245,6 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     // --- [TABLES]
 
-    public static IO<int> LoadDefaults(RhinoDoc doc, bool ignoreDeleted = false)
-        => Commits.Write(doc, IO.lift(() => doc.Linetypes.LoadDefaultLinetypes(ignoreDeleted)));
-
-    public static IO<LinetypeRef> ForObject(RhinoDoc doc, RhinoObject target)
-        => IO.lift(() => Conversions.Required(LinetypeRef.FromHost(doc.Linetypes.LinetypeIndexForObject(target)), subject: target.Id)).OnMainThread;
-
     public static IO<LinetypeTableState> ReadTable(RhinoDoc doc)
         => IO.lift(() => Conversions.Required(LinetypeRef.Of(doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.CurrentLinetypeIndex))
             .Map(current => new LinetypeTableState(current, doc.Linetypes.LinetypeScale))).OnMainThread;
