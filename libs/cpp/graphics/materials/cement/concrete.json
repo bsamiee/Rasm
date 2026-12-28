@@ -61,7 +61,7 @@
             "hurst": 0.7,
             "seed": 11
         },
-        "white_paste": { "base": "cast_paste", "source": "White cement over pale sand. Colors are estimates", "body": { "color": [0.68, 0.66, 0.61] } }
+        "white_paste": { "base": "cast_paste", "source": "White cement. Its color is an estimate", "body": { "color": [0.68, 0.66, 0.61] } }
     },
     "material_cement": {
         "cured": {
@@ -83,7 +83,33 @@
         "rich": { "base": "cured", "source": "The lowest ratio of the void series in studies/evidence/masonry/cement.md, Voids: share of the face. How much set is an estimate", "water": 0.4, "hydration": 0.75, "dryness": 0.03 }
     },
     "material_aggregate": {
-        "against_form": { "base": "concrete", "source": "studies/evidence/masonry/cement.md, Skin at the form: 5 mm of mortar behind the paste and the mix of the body from 30 mm on. An exponential rise over 10 mm reaches 0.95 of it there", "packing": { "rolled": { "content": 0.05, "reach": 0.01 } } },
+        "against_form": {
+            "base": "concrete",
+            "source": "studies/evidence/masonry/cement.md, Skin at the form: 5 mm of mortar behind the paste and the mix of the body from 30 mm on. An exponential rise over 10 mm reaches 0.95 of it there for the coarsest stone, and over less for a finer one by its width. The sand under 1.2 mm and the volume are estimates",
+            "packing": {
+                "grading": {
+                    "sieves": [
+                        { "opening": 0.019, "passing": 1.0 },
+                        { "opening": 0.0095, "passing": 0.76 },
+                        { "opening": 0.0024, "passing": 0.44 },
+                        { "opening": 0.0012, "passing": 0.33 },
+                        { "opening": 0.0006, "passing": 0.21 },
+                        { "opening": 0.0003, "passing": 0.08 },
+                        { "opening": 0.00015, "passing": 0.0 }
+                    ]
+                },
+                "volume": 0.65,
+                "rolled": { "content": 0.05, "reach": 0.01, "sizing": 1.0 }
+            }
+        },
+        "pale_against_form": {
+            "base": "against_form",
+            "source": "Marble and quartz chosen to go with white cement. Shares are estimates",
+            "parts": [
+                { "name": "limestone", "kind": "limestone", "share": 0.55 },
+                { "name": "quartz", "kind": "quartz", "share": 0.45, "fining": 0.2 }
+            ]
+        },
         "washed_stone": {
             "source": "Broken limestone and granite of 16 to 32 mm for a coarse wash. Shares are estimates",
             "packing": {
@@ -212,6 +238,7 @@
             "base": "smooth_cast",
             "source": "Precast panels of white cement from three batches. Tints are estimates",
             "matrix": "white_paste",
+            "aggregate": "pale_against_form",
             "batches": [
                 { "name": "first", "tint": [1.0, 1.0, 1.0], "share": 0.5 },
                 { "name": "second", "tint": [0.95, 0.94, 0.92], "share": 0.3 },
@@ -249,14 +276,13 @@
             "residue": 0.2,
             "seed": 17
         },
-        "washed_sand": { "base": "poured", "source": "studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm washed 0.2 mm, past a skin of 0.1 mm", "exposure": { "recess": 0.0003 }, "seed": 18 },
+        "washed_sand": { "base": "poured", "source": "studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm washed 0.2 mm, past a skin of 0.1 mm", "exposure": { "recess": 0.0003 }, "washing": { "share": 1.0, "size": 0.4 }, "seed": 18 },
         "trowelled": {
             "base": "poured",
             "source": "A slab closed by the blade, sawn the next day and cracked as it dried. studies/evidence/masonry/cement.md, Skin at the form: a dense layer of 0.1 to 0.2 mm. Fines that rose are an estimate",
             "matrix": { "base": "cast_paste", "skin": "trowelled", "mottle": 0.07, "patch": 0.9 },
             "cement": { "base": "lean", "water": 0.55, "laitance": 0.12 },
             "air": { "volume": 0.0002 },
-            "aggregate": { "base": "against_form", "packing": { "film": 0.003 } },
             "cracks": { "base": "hairlines", "network": { "spacing": 0.9, "length": 0.9, "aperture": 0.0003, "share": 0.35 } },
             "joints": "slab",
             "seed": 19
