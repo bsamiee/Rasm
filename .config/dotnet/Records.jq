@@ -5,6 +5,7 @@ def pairs: split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: (
 (.records | INDEX(.name)) as $records
 | (.enumerations | INDEX(.name)) as $enumerations
 | ($references | split(";")) as $projects
+| ($scopes | split(";")) as $scopes
 | ($form != "Parameters") as $declares
 | ($form != "Records") as $fills
 | ($types | split("\n") | map(select(. != "") | split(" ") | select((.[4] // "") | IN("", $space)))) as $named
@@ -265,8 +266,9 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
-(def authored($name): if has($name) then . else .[$name] = true | reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; authored($part)) end;
-    reduce ($records[] | select((.presets // []) != [] or (.name | in($renamed))) | .name) as $name ({}; authored($name))) as $authored
+(def scope: if IN($scopes[]) then . else null end;
+    def authored($name): if has($name) then . else .[$name] = true | reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; authored($part)) end;
+    reduce ($records[] | select((.presets // []) != [] or (.name | in($renamed))) | .name | select(($spaces[.] | scope) == ($space | scope))) as $name ({}; authored($name))) as $authored
 | [$records[] | select($space != $namespace and $authored[.name] and $spaces[.name] == $space and $types[.name] == null)] as $listed
 | def settled($name): if has($name) or $types[$name] != null then . else reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; settled($part)) | . as $firsts
       | .[$name] = ($records[$name] | . as $record | [texts($firsts; .presets[0] // {values: {}} | unrolled($record); "")] | map({key: .name, value: .text}) | from_entries) end;

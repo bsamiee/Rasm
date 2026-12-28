@@ -76,6 +76,7 @@
         <RecordEnumeration Include="$(RootNamespace).Simulation.ReactionQuantity" Declaration="simulation_reaction_quantity" />
         <RecordEnumeration Include="$(RootNamespace).Simulation.ShallowQuantity" Declaration="simulation_shallow_quantity" />
         <RecordEnumeration Include="$(RootNamespace).Simulation.LiquidQuantity" Declaration="simulation_liquid_quantity" />
+        <RecordEnumeration Include="$(RootNamespace).Simulation.SpriteShape" Declaration="effect_sprite_shape" />
         <RecordEnumeration Include="$(RootNamespace).Simulation.WaveQuantity" Declaration="simulation_wave_quantity" />
     </ItemGroup>
 
