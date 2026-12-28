@@ -569,6 +569,7 @@
             ]
         },
         "pitted_cast_iron": {
+            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 13 beside the pores",
             "synonyms": ["blown casting"],
             "width": 0.2,
             "stages": [

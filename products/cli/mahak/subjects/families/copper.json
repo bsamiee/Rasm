@@ -20,35 +20,16 @@
             { "stage": "material_alloy", "base": "copper" },
             {
                 "stage": "material_metal_finish",
+                "base": "crosshatch",
                 "waves": [
                     { "amplitude": 1.2e-5, "wavelength": 0.0025, "stretch": 8.0 },
                     { "amplitude": 1e-5, "wavelength": 0.02, "stretch": 0.125 },
                     { "amplitude": 4e-6, "wavelength": 0.025, "stretch": 2.0 }
                 ],
-                "tool": { "grit": { "grooves": "cross_first", "abundance": 2.5, "unevenness": 0.0906, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 6e-6, "bridging": 0.02 },
-                "roughness": 0.17,
-                "mottle": 0.2,
-                "mottle_size": 0.008,
-                "haze": 0.04,
-                "haze_spread": 0.16,
-                "loss": 0.71,
-                "rebound": 0.5,
                 "seed": 160,
                 "name": "first"
             },
-            {
-                "stage": "material_metal_finish",
-                "tool": { "grit": { "grooves": "cross_second", "abundance": 2.5, "unevenness": 0.0906, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "bridging": 0.02 },
-                "roughness": 0.17,
-                "mottle": 0.2,
-                "mottle_size": 0.008,
-                "haze": 0.04,
-                "haze_spread": 0.16,
-                "loss": 0.71,
-                "rebound": 0.5,
-                "seed": 161,
-                "name": "second"
-            },
+            { "stage": "material_metal_finish", "base": "crosshatch_back", "seed": 161, "name": "second" },
             { "stage": "material_scratches", "base": "ticks" },
             { "stage": "material_tarnish", "base": "fresh" },
             { "stage": "material_fingerprints", "base": "carried" }
@@ -60,7 +41,8 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "copper" },
-            { "stage": "material_finish", "base": "cast" },
+            { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190, "name": "skin" },
+            { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" },
             { "stage": "material_tarnish", "base": "fresh" }
         ]
     },
@@ -82,7 +64,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "copper" },
-            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
             { "stage": "material_profile", "base": "standing_seam", "pitch": 0.278, "sheet_width": 0.278, "sheet_length": 1.0, "end_lap": 0.02 },
             { "stage": "material_corrosion", "base": "green_copper", "age": 80, "climate": "marine" }
         ]

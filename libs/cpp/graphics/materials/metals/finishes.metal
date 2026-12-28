@@ -6,6 +6,5 @@
 
 MATERIAL_LOSS(material_metal_finish);
 MATERIAL_STAGE(material_parting_line);
-MATERIAL_STAGE(material_finish);
 MATERIAL_SPACINGS(material_metal_finish);
 MATERIAL_SPACINGS(material_parting_line);
