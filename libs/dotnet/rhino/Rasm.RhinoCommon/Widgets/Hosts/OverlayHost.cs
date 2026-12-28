@@ -68,7 +68,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         _focus = new WidgetFocus(source.Focus);
         _control = new(() => new PartControl(this) { BoundToActiveView = ActiveView, DisplayOrder = 1 });
         Scope = edits.Scoped(ScalarScope.Resting((part, state) => Stated(None, part, state), () => _modifiers.Value, 1d) with {
-            Control = (pane, control, at) => source.Controls.Value.Find((pane, control)).Map(box =>
+            Control = (pane, control, at) => source.Controls.Find((pane, control)).Map(box =>
                 new Point3d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y, 0d)).IfNone(Point3d.Unset),
         });
         _current = Atom(Frame(first, state, palette, new object()));
@@ -119,7 +119,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
            from scope in IO.env
            from palette in Paletted
            let paintings = new Paintings()
-           from painted in paintings.Mounted(first.Widget, first.State.Theme, source.Session.Value, readiness.Value)
+           from painted in paintings.Mounted(first.Widget, first.State.Theme, source.Session, readiness.Value)
            let host = new OverlayHost<TState>(source, document, defined, pictures, readiness, painted.Widget, first.State, palette, paintings, edits, adopted)
            let refreshWith = fun((Func<object> request) =>
                serialize((host.Refreshed(request) >> unless(host._pressed.ValueIO.Map(static held => held.IsSome), retire).As()).Scoped(Some(scope))))
@@ -243,7 +243,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private IO<Unit> Refreshed(Func<object> request)
         => (from token in IO.lift(request)
             from defined in _defined
-            from painted in _paintings.Mounted(defined.Widget, defined.State.Theme, _source.Session.Value, _readiness.Value)
+            from painted in _paintings.Mounted(defined.Widget, defined.State.Theme, _source.Session, _readiness.Value)
             from palette in Paletted
             let frame = Frame(painted.Widget, defined.State, palette, token)
             from installed in _current.SwapIO(_ => frame)
@@ -388,7 +388,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         (Option<Contact> prior, Option<Contact> hovered) = atomic(() =>
             (_hovered.Value, _hovered.Swap(_ => pointed.Filter(hit => _pressed.Value.ForAll(held => held.Contact.Same(hit))))));
         _ = Publish(_source.HoverView, static hit => hit.Part.HoverKey.Map(_ => hit.Site.Id));
-        return Publish(_source.ObservedHover, static hit => hit.Part.HoverKey);
+        return Publish(_source.Hovered, static hit => hit.Part.HoverKey);
 
         Unit Publish<T>(Atom<Option<T>> observed, Func<Contact, Option<T>> read) {
             (Option<T> last, Option<T> next) = (prior.Bind(read), hovered.Bind(read));
@@ -412,7 +412,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 PartInput.Press { Run: var edit } => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
                 PartInput.Choose { Of: var bound, Value: var value } => Commit(capture, () => _source.Together(IO.lift(BoundComponents.For(bound)
                     .Bind(codec => codec.Written([value], EditPhase.Commit))).Bind(static write => write))),
-                PartInput.Hold => part.Held(doc, contact.Scope, PickMoment.Release, _source.Together, _source.Theme.Value,
+                PartInput.Hold => part.Held(doc, contact.Scope, PickMoment.Release, _source.Together, _source.Theme,
                         feedback: _edits.Feedback(capture), contact: Some((contact.Site.Id, contact.Client, contact.Dpi, contact.Surface)),
                         anchor: Some(contact.Anchor)).Bind(held => held.Match(
                             Some: request => Prompt.Of(prompt, request.Request, pick => Commit(capture, () => request.Commit(pick))).Ask(doc),

@@ -26,8 +26,8 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TState, IO<T>> answered)
         => (from store in use(Editing.Store.Open(Source, RhinoQuantities.Of(doc))).OnMainThread
-            from shown in Definition.Shown(
-                new WidgetSource<TState>.State(Source, new WidgetHost.Overlay { Document = Some(doc) }) { Held = Holding.Map(static value => value.Key) }, doc, store)
+            from shown in Definition.Show(
+                new WidgetSource<TState>.State(Source, new WidgetHost.Overlay { Document = Some(doc) }) { Held = Holding.Map(static value => value.Key) }, store)
             from answer in Holding.Match(Some: value => Held(doc, prompt, answered, value, shown, store), None: () => Asking(doc, prompt, answered, shown))
             select answer).Bracket();
 

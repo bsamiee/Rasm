@@ -35,6 +35,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     private Func<rhino_handle> LiveHandle { get; init; } = static () => default;
     internal rhino_handle Handle => LiveHandle();
     public ConduitContent Content => new(Bounds, Draw) { List = LiveHandle };
+    public StateReading<Option<Key>> Pointed { get; init; } = new(IO.pure(Option<Key>.None), HostEvent.Empty<Unit>().Feed);
     public IO<HashMap<Key, Point3d>> Targets { get; init; } = IO.pure(HashMap<Key, Point3d>());
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;
     internal Func<RhinoDoc, RhinoViewport, System.Drawing.Point, IO<Unit>> Pressed { get; init; } = static (_, _, _) => unitIO;

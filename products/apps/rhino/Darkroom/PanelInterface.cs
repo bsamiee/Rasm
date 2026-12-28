@@ -21,7 +21,6 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
@@ -347,7 +346,7 @@ public sealed class FinishingPanel(RhinoDoc document) : DefinedPanel<FinishingPa
         new(typeof(FinishingPanel), PanelInterface.Definition, Workspace.Mounted) {
             Presentation = new(nameof(Darkroom)),
             Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Layers),
-            Clock = DarkroomPlugIn.Clock, Model = ViewportHandles.Of, ModelRequirements = WidgetNeeds.Keys,
+            Clock = DarkroomPlugIn.Clock, Model = ViewportHandles.Of,
             Observe = static (doc, shown) => Scopes.Released(OutputProof.Cancel(doc)) >> DeliveryReading.Observe(doc, shown),
         };
 

@@ -12,6 +12,7 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.DocObjects;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -25,31 +26,37 @@ public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, Wi
     public double EffectiveScale => double.IsFinite(Scale) ? double.Max(Scale, 0.25d) : Shown.Scale;
 }
 
+public sealed record PanelView(SessionView Session, SolvedTheme Theme, Option<Key> Hovered, HashMap<(Key Pane, Key Control), SKRect> Controls);
+
 public closed record WidgetSource<TState> where TState : notnull {
     public sealed record State(StateSource<TState> Source, WidgetHost Host) : WidgetSource<TState> {
         public IO<WidgetPresence> Presence { get; init; } = IO.pure(WidgetPresence.Shown);
-        public Func<Guid, IO<bool>> AcceptsShortcuts { get; init; } = static _ => IO.pure(value: true);
+        public Func<Guid, bool, IO<bool>> AcceptsShortcuts { get; init; } = static (_, _) => IO.pure(value: true);
         public IO<Option<NodaTime.Duration>> Playback { get; init; } = IO.pure(Option<NodaTime.Duration>.None);
         public ObjectResponses<TState> Responses { get; init; } = new();
         public bool Follows { get; init; }
         public Option<Keys> InspectionKey { get; init; }
+        public Atom<Option<PanelView>> Panel { get; init; } = Atom(Option<PanelView>.None);
+        public Option<Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
+
+        internal Option<Key> Held { get; init; }
+        internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
         internal Atom<bool> Inspecting { get; } = Atom(value: false);
         internal Atom<Option<(Guid Viewport, Point2d Client)>> Pointer { get; } = Atom(Option<(Guid, Point2d)>.None);
-        public Atom<Option<Key>> Hovered { get; init; } = Atom(Option<Key>.None);
+        internal Atom<Option<Key>> Hovered { get; } = Atom(Option<Key>.None);
         internal Atom<Option<Guid>> HoverView { get; } = Atom(Option<Guid>.None);
-        public Atom<Option<(Guid Viewport, Key Target)>> Focus { get; } = Atom(Option<(Guid, Key)>.None);
+        internal Atom<Option<(Guid Viewport, Key Target)>> Focus { get; } = Atom(Option<(Guid, Key)>.None);
         internal Atom<Option<(Guid Viewport, Key Target)>> Field { get; } = Atom(Option<(Guid, Key)>.None);
         internal Atom<Option<Key>> Captured { get; } = Atom(Option<Key>.None);
-        internal Atom<Option<Key>>? SceneHover { get; init; }
-        internal Atom<Option<Key>> ObservedHover => SceneHover ?? Hovered;
-        public Atom<Option<SessionView>> Session { get; init; } = Atom(Option<SessionView>.None);
-        public Atom<HashMap<(Key Pane, Key Control), SkiaSharp.SKRect>> Controls { get; init; } = Atom(HashMap<(Key Pane, Key Control), SkiaSharp.SKRect>());
-        internal Option<Key> Held { get; init; }
-        public Option<Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
-        public Atom<Option<SolvedTheme>> Theme { get; init; } = Atom(Option<SolvedTheme>.None);
-        internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
 
-        public bool IsHoveredIn(Guid viewport) => viewport != Guid.Empty && HoverView.Value == Some(viewport) && ObservedHover.Value.IsSome;
+        internal Option<SessionView> Session => Panel.Value.Map(static shown => shown.Session);
+        internal Option<SolvedTheme> Theme => Panel.Value.Map(static shown => shown.Theme);
+        internal HashMap<(Key Pane, Key Control), SKRect> Controls => Panel.Value.Map(static shown => shown.Controls).IfNone(HashMap<(Key Pane, Key Control), SKRect>());
+        internal Option<Key> Highlighted => Panel.Value.Match(Some: static shown => shown.Hovered, None: () => Hovered.Value);
+
+        internal bool IsHoveredIn(Guid viewport) => viewport != Guid.Empty && HoverView.Value == Some(viewport) && Hovered.Value.IsSome;
+
+        internal bool Attended(Guid viewport) => IsHoveredIn(viewport) || Focus.Value.Exists(held => held.Viewport == viewport);
     }
 
     public sealed record Following(Func<RhinoObject, Option<RhinoObject>> OwnerOf, Func<RhinoDoc, Guid, State> In) : WidgetSource<TState>;

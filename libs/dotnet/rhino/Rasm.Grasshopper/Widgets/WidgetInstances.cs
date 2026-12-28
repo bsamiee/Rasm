@@ -321,7 +321,11 @@ internal sealed class WidgetInstances<TState>(
         => from ticket in IO.lift(static () => new object())
            let serial = model.RuntimeSerialNumber
            let source = Edits(Owner, [new EditScope(this, Some((solve, serial, ticket)))], HostEvent.Empty<Unit>().Feed)
-           let mount = new WidgetSource<TState>.State(source,
+           let definition = widget.Draw.Map(draw => widget.Widget with {
+               Of = static _ => Widget.Empty,
+               InViewport = Some<Func<WidgetState<TState>, ViewportRef, Widget>>((state, view) => draw(solve.Item, state, Some(view))),
+           }).IfNone(widget.Widget) with { Clock = widget.Clock }
+           from shown in definition.Show(new WidgetSource<TState>.State(source,
                widget.Host(solve.Item) with { Document = Some(model), Owner = Some(Owner.InstanceId) }) {
                Presence = IO.lift(() => At(solve).Map(row => row.Presence with {
                    Enabled = row.Preview.Wires ? Interactive(row.Solve, serial) : row.Presence.Enabled,
@@ -329,15 +333,8 @@ internal sealed class WidgetInstances<TState>(
                }).IfNone(WidgetPresence.Shown with { Visible = false, Enabled = false })),
                Playback = IO.pure(solve.Playback),
                Follows = true,
-           }
-           let definition = widget.Draw.Map(draw => widget.Widget with {
-               Of = static _ => Widget.Empty,
-               InViewport = Some<Func<WidgetState<TState>, ViewportRef, Widget>>((state, view) => draw(solve.Item, state, Some(view))),
-           }).IfNone(widget.Widget) with { Clock = widget.Clock }
-           from shown in definition.Show(mount with {
-               AcceptsShortcuts = viewport => IO.lift(() => !Held && Owns(solve.Identity, ticket) && Interactive(solve, serial)
-                   && (mount.IsHoveredIn(viewport) || mount.Focus.Value.Exists(focused => focused.Viewport == viewport)
-                       || (Owner.Selected && _shown.Value.Count is 1 && Owner is IDeclaredHost declared && declared.Host.Widgets.Filter(static held => held is not SolvedPreview).Count is 1))),
+               AcceptsShortcuts = (_, attended) => IO.lift(() => !Held && Owns(solve.Identity, ticket) && Interactive(solve, serial)
+                   && (attended || (Owner.Selected && _shown.Value.Count is 1 && Owner is IDeclaredHost declared && declared.Host.Widgets.Filter(static held => held is not SolvedPreview).Count is 1))),
            })
            select new Mount(solve, shown, ticket);
 
