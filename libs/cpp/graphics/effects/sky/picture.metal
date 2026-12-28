@@ -151,6 +151,35 @@ static inline auto returned_light(const effect_sky_source body, const metal::tex
     return radius > 0.0F && metal::length_squared(toward - ray) < reach * reach ? disc() : float4(0.0F);
 }
 
+template <typename Standing>
+[[gnu::always_inline]] static inline auto clouds_before(const metal::texture2d<float> clouds, const uint2 position, const uint2 size, const Standing standing) -> float4 {
+    constexpr float same = 0.1F;
+
+    struct Laid {
+        float4 sum;
+        float weight;
+        float4 thinnest;
+    };
+
+    const uint2 extent = texture_extent(clouds);
+    const float own = standing(position, size);
+    const float2 at = shading::sample_position(position) * float2(extent) / float2(size) - 0.5F;
+    const float2 first = metal::floor(at);
+    const auto laid = [&] {
+        const Laid found = fold(Steps<4U>(), Laid{float4(0.0F), 0.0F, float4(INFINITY)}, [&](const uint index, const Laid held) {
+            const float2 corner(float(index & 1U), float(index >> 1U));
+            const uint2 texel = uint2(metal::clamp(first + corner, float2(0.0F), float2(extent) - 1.0F));
+            const float beside = standing(texel, extent);
+            const float2 near = 1.0F - metal::abs(at - first - corner);
+            const float weight = near.x * near.y * (own == beside ? 1.0F : 1.0F - metal::smoothstep(0.5F * same, same, metal::abs(own - beside) / metal::min(own, beside)));
+            const float4 color = clouds.read(texel);
+            return Laid{weight > 0.0F ? held.sum + weight * color : held.sum, held.weight + metal::max(weight, 0.0F), color.a < held.thinnest.a ? color : held.thinnest};
+        });
+        return found.weight > 0.01F ? found.sum / found.weight : metal::isfinite(own) ? found.thinnest : clouds.read(metal::min(uint2(at + 0.5F), extent - 1U));
+    };
+    return metal::all(extent == size) ? clouds.read(position) : laid();
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [TABLES]
@@ -305,9 +334,11 @@ static inline auto returned_light(const effect_sky_source body, const metal::tex
     const float4 stood = sampled_or(scene, uv, float4(0.0F));
     const float4 sky = sampled_or(behind, uv, float4(0.0F));
     const shading_camera_depth coding = lens.view.depth;
-    const auto standing = [&](const uint2 texel) { return metal::is_null_texture(depth) ? INFINITY : coding(depth.read(texel).x); };
-    const auto laid = [&] { return clouds_before(clouds, position, size, metal::is_null_texture(depth) ? size : texture_extent(depth), standing); };
-    const float4 cloud = metal::is_null_texture(clouds) ? float4(0.0F) : laid();
+    const auto standing = [&](const uint2 texel, const uint2 extent) {
+        const auto stored = [&] { return depth.read(texel_under(shading::sample_position(texel) / float2(extent), texture_extent(depth))).x; };
+        return metal::is_null_texture(depth) ? INFINITY : coding(stored());
+    };
+    const float4 cloud = metal::is_null_texture(clouds) ? float4(0.0F) : clouds_before(clouds, position, size, standing);
     const auto within = [&] {
         const bool stands = metal::is_null_texture(behind) || metal::isfinite(scene_distance(lens, world_ray(lens.view, shading::sample_position(position)), depth, position, size));
         const float4 seen(stood.rgb * sampled_or(transmission, uv, float4(1.0F)).rgb + stood.a * sampled_or(light, uv, float4(0.0F)).rgb, stood.a);
