@@ -40,7 +40,7 @@ public sealed class ShellFixture {
             .Select(static path => MetadataReference.CreateFromFile(path)),
         options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
-    public static void Invoke(Compilation body) {
+    internal static void Invoke(Compilation body) {
         using MemoryStream image = new();
         EmitResult emitted = body.WithOptions(body.Options.WithOutputKind(OutputKind.ConsoleApplication))
             .Emit(image, cancellationToken: TestContext.Current.CancellationToken);
@@ -54,7 +54,7 @@ public sealed class ShellFixture {
         }
     }
 
-    public (Compilation Output, ImmutableArray<Diagnostic> Diagnostics) Generate(
+    internal (Compilation Output, ImmutableArray<Diagnostic> Diagnostics) Generate(
         string source, string shells = "", string registrations = "", Compilation? body = null, string kind = "") {
         CancellationToken token = TestContext.Current.CancellationToken;
         CSharpCompilation input = body is null ? _project : _project.WithAssemblyName("Shell").AddReferences(body.ToMetadataReference());

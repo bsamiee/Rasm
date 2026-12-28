@@ -76,7 +76,7 @@ internal sealed class ModelSights(RhinoDoc document) {
 }
 
 [Description("What stands in a model, drawn as depths from beside its camera, as along the fall of rain or from a lamp")]
-internal sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, BoundingBox Extent, LengthUnit Unit) {
+file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, BoundingBox Extent, LengthUnit Unit) {
     private const int Side = 1 << 11;
 
     [Description("Depths in meters from each place, with the camera that drew them. None for a model without surfaces")]
