@@ -6,6 +6,7 @@ internal import EffectsLayout
 internal import Foundation
 internal import Interface
 public import QuartzCore
+internal import Rendering
 internal import ShadingLayout
 public import SwiftUI
 

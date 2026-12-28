@@ -9,6 +9,7 @@ internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Observation
+internal import Rendering
 internal import ShadingLayout
 public import SwiftUI
 internal import WindowServer

@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

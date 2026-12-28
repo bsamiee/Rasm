@@ -8,6 +8,7 @@ internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import Tagged
 internal import Testing

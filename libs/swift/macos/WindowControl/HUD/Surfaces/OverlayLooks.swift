@@ -5,6 +5,7 @@ public import Effects
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
+internal import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
