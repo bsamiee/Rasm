@@ -4,6 +4,7 @@
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/layouts/units.h"
+#include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/control.h"
