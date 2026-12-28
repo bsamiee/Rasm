@@ -107,6 +107,7 @@ typedef struct SUBJECT(age) material_cover {
         Front front;
         Dual<2> vigor MEANING("Growth of its years here over that of good ones");
         bool seen MEANING("It covers the place or its stain reaches it");
+        bool fed MEANING("Matter it feeds on lies there, which it holds under it, so its hollow sinks that matter with the ground and takes none of it");
     };
 
     struct Territory {
@@ -343,8 +344,8 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
 
 [[gnu::always_inline]] inline auto material_growth::lost(const Surface_state held) const -> Surface_loss { return cover.etching > 0.0F ? cover.eaten(cover.arrived(held, years)) : Surface_loss(0.0F); }
 
-[[gnu::always_inline]] inline auto material_growth::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
-    const material_cover::Arrival arrival = cover.arrived(held, years);
+[[gnu::always_inline]] inline auto material_growth::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+    const material_cover::Arrival arrival = cover.arrived(held.raised(taken.without_unresolved_variance()), years);
     return arrival.seen ? cover.laid(held, arrival, held.constituent + 1U, {}) : held;
 }
 
@@ -353,7 +354,7 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
     const auto& around = held.surroundings;
     const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, rain_met(held));
     const Front front = fronts(held, metal::min(years.age, held.age) - late, 0.0F, vigor);
-    return {front, vigor, front.covered.value > 0.0F || (bleed > 0.0F && front.depth.value > -faded * bleed)};
+    return {front, vigor, front.covered.value > 0.0F || (bleed > 0.0F && front.depth.value > -faded * bleed), fronts.preference.soil != 0.0F && metal::max(around.loose.value, held.deposit) > 0.0F};
 }
 
 [[gnu::always_inline]] inline auto material_cover::eaten(const Arrival arrival, const Dual<2> share) const -> Surface_loss {
@@ -361,7 +362,7 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
         const Dual<2> covered = lobes(arrival.front, branch(fronts.seed, 7U)).covered * share;
         return {min(max(arrival.front.age, 0.0F), fallen_by()) * covered * etching, covered.value};
     };
-    return etching > 0.0F && arrival.front.covered.value > 0.0F ? bitten() : Surface_loss(0.0F);
+    return etching > 0.0F && !arrival.fed && arrival.front.covered.value > 0.0F ? bitten() : Surface_loss(0.0F);
 }
 
 [[gnu::always_inline]] inline auto material_cover::living(const Surface_state held, const Dual<2> since) const -> Dual<2> {
@@ -391,7 +392,8 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
     const Grown_crust skin = thickness > 0.0F ? crust(fronts, held, since, even, 1.0F) : Grown_crust{even, 0.0F};
     const material_deposit toned = (hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter).parted(skin.seen);
     const Deposit seen = skin.layer.worn(held.surroundings.worn);
-    const Surface_state beside = stained(held, matter, front.beyond(bleed) * (1.0F - covered) * territory.share * stain);
+    const Surface_state etched = etching > 0.0F && arrival.fed ? held.raised(min(since, fallen_by()) * covered * -etching) : held;
+    const Surface_state beside = stained(etched, matter, front.beyond(bleed) * (1.0F - covered) * territory.share * stain);
     const float opened = covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by() : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
     const Surface_state grown =
         seen.laid(beside, toned, covered, name).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * covered), metal::min(held.age, opened));
@@ -448,9 +450,10 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
     return bites ? bitten() : Surface_loss(0.0F);
 }
 
-[[gnu::always_inline]] inline auto material_community::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_community::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     constexpr uint layers = material_community_layers;
-    const auto claims = claimed(held);
+    const Surface_state whole = held.raised(taken.without_unresolved_variance());
+    const auto claims = claimed(whole);
     const auto grounds = parted(claims);
     return fold(Steps<layers>(covers.count), held, [&](const uint index, const Surface_state ground) {
         const Claim own = claims[index];
@@ -458,7 +461,7 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
             const material_cover cover = covers.first[own.cover];
             const Dual<2> above = fold(Steps<layers>(), Dual<2>(), [&](const uint other, const Dual<2> sum) { return other > index ? sum + grounds[other].share * claims[other].living : sum; });
             const Dual<2> share = min(grounds[index].share / max(1.0F - above, FLT_EPSILON), 1.0F);
-            return cover.laid(ground, cover.arrived(held, years), held.constituent + 1U + own.cover, {share, grounds[index].seam});
+            return cover.laid(ground, cover.arrived(whole, years), held.constituent + 1U + own.cover, {share, grounds[index].seam});
         };
         return own.stands() && grounds[index].share.value > 0.0F ? grown() : ground;
     });
