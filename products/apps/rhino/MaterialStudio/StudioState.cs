@@ -62,28 +62,38 @@ internal sealed record SelectedSurface(
                 Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face), Revision = owner.RuntimeSerialNumber }).Bracket();
 }
 
-internal closed record Subject {
-    internal sealed record Selection : Subject;
-    internal sealed record Stored(Guid Id) : Subject;
-    internal sealed record Draft(Guid Id, MaterialAppearance Appearance, Option<string> Name) : Subject;
+internal closed record Subject(Guid Id) {
+    internal sealed record Stored(Guid Id) : Subject(Id);
+    internal sealed record Draft(Guid Id, MaterialAppearance Appearance, Option<string> Name) : Subject(Id);
+}
+
+internal sealed record Candidate(Option<Subject> Subject = default) {
+    public Option<MaterialEntry> Entry { get; init; }
+    public Option<MaterialAppearance> Appearance { get; init; }
+    public Option<string> Name { get; init; }
+
+    internal string Title => (Name || Appearance.Map(static held => held.Title)).IfNone("No material");
+    internal Option<MaterialFinish> Finish => Appearance.Bind(static held => Optional(held as MaterialFinish));
+    internal Option<PhysicalMaterial> Physical => Appearance.Bind(static held => Optional(held as PhysicalMaterial));
+
+    internal IO<MaterialAppearance> Wearable(RhinoDoc doc, Option<MaterialPlacement> placement = default)
+        => Entry.Filter(_ => placement.ForAll(static place => place.Shape is TextureMappingType.None || place.Channel.IsSome)).Match(
+            Some: entry => entry.Content(doc).Map<MaterialAppearance>(static content => new StoredMaterial(content)),
+            None: () => IO.lift(Appearance.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialAppearance)))));
 }
 
 internal sealed record Workbench {
-    public Subject Subject { get; init; } = new Subject.Selection();
-    public Option<Subject> Rival { get; init; }
-    public bool ShowsRival { get; init; }
+    public Option<Subject> Subject { get; init; }
     public Option<Subject> Tried { get; init; }
     public Option<Subject> Hovered { get; init; }
-    public Option<MaterialTarget> Beside { get; init; }
-    public Option<ViewLine> Split { get; init; }
+    public Option<Comparison> Compared { get; init; }
+    public Option<(Reach Reach, MaterialTarget Target, Option<MaterialPlacement> Placement)> Aimed { get; init; }
     public bool Original { get; init; }
     public Option<Reach> Reach { get; init; }
     public bool ReplacesFaces { get; init; }
     public GalleryPosition Gallery { get; init; } = new();
     public TextureMappingType Shape { get; init; }
     public bool SizesAtPick { get; init; } = true;
-    public Option<(MaterialTarget Target, MaterialPlacement Placement)> Pointed { get; init; }
-    public Option<(Reach Reach, MaterialTarget Target)> Carried { get; init; }
     public Option<SettingOut> SettingOut { get; init; }
     public bool Guided { get; init; }
     public Option<WallMeasure> Colored { get; init; }
@@ -99,23 +109,32 @@ internal sealed record Workbench {
     public bool CutsAlone { get; init; } = true;
     internal int Revision { get; init; }
 
-    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None, Carried = None, Colors = None, Repair = Repair with { Chosen = None }, Picked = None, Pen = None, Laying = Laying.Rested() };
-}
+    internal RenderMaterial.AssignToSubFaceChoices Faces => ReplacesFaces ? RenderMaterial.AssignToSubFaceChoices.Remove : RenderMaterial.AssignToSubFaceChoices.Keep;
 
-internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialAppearance> Appearance, Option<string> Name) {
-    internal string Title => (Name || Appearance.Map(static held => held.Title)).IfNone("No material");
+    internal Workbench With(Option<Subject> subject) => this with {
+        Subject = subject,
+        Tried = None,
+        Hovered = None,
+        Compared = None,
+        Aimed = None,
+        Original = false,
+        Colors = None,
+        Repair = Repair with { Chosen = None },
+        Picked = None,
+        Pen = None,
+        Laying = Laying.Rested(),
+    };
 
-    internal IO<MaterialAppearance> Wearable(RhinoDoc doc, Option<MaterialPlacement> placement = default)
-        => Entry.Filter(_ => placement.ForAll(static place => place.Shape is TextureMappingType.None || place.Channel.IsSome)).Match(
-            Some: entry => entry.Content(doc).Map<MaterialAppearance>(static content => new StoredMaterial(content)),
-            None: () => IO.lift(Appearance.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialAppearance)))));
+    internal Workbench Divided(Option<Division> division) => this with { Compared = Compared.Map(held => held with { Division = division }) };
+
+    internal Workbench Laid => this with { SettingOut = None, Compared = Compared.Map(static held => held.Beside.IsSome ? held with { Division = None } : held) };
 }
 
 internal sealed record StudioState {
-    private sealed record ModelReading(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid, Seq<MaterialEntry> Materials, Option<MaterialEntry> Worn);
+    private sealed record Scene(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid);
 
     private sealed class Session(RhinoDoc doc) {
-        private sealed record Kept(bool Watched, Option<(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid)> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
+        private sealed record Kept(bool Watched, Option<Scene> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
 
         private static readonly ReadModel<ContentRows<MaterialEntry>> s_materials = Contents.Rows<RenderMaterial, MaterialEntry>(MaterialEntry.Of);
 
@@ -141,18 +160,18 @@ internal sealed record StudioState {
             + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit));
 
         internal IO<StudioState> Read
-            => (from model in Model
+            => (from scene in _kept.ValueIO.Bind(held => held.Scene.Match(Some: IO.pure, None: () => Fresh))
+                from stored in s_materials.State(doc).Read
                 from bench in Bench.ValueIO
-                from held in Resolved(bench.Subject, model)
-                from rival in bench.Rival.Traverse(subject => Resolved(subject, model)).As()
-                from tried in (bench.Hovered || bench.Tried).Traverse(subject => Resolved(subject, model)).As()
+                let model = new StudioState(doc, this, scene, stored.Rows.Filter(static entry => entry.IsShared).Strict()) { Bench = bench }
+                from held in model.Resolved(bench.Subject)
+                from rival in bench.Compared.Traverse(compared => model.Resolved(compared.Other)).As()
+                from tried in (bench.Hovered || bench.Tried).Traverse(subject => model.Resolved(subject)).As()
                 from gallery in MaterialGallery.Read(doc)
                 from measured in Building.Read(doc)
                 from realtime in IO.lift(() => doc.Views.ActiveView?.RealtimeDisplayMode is not null)
-                let state = new StudioState(doc, this, model, held) {
-                    Bench = bench, Rival = rival, Tried = tried, Gallery = gallery, Measured = measured, Realtime = realtime, Appearance = held.Appearance, Name = held.Name,
-                }
-                from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.Carried.Map(static over => over.Target)
+                let state = model with { Held = held, Edited = held, Rival = rival, Tried = tried, Gallery = gallery, Measured = measured, Realtime = realtime }
+                from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.Aimed.Map(static over => over.Target)
                     || shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
                     Some: Reached, None: static () => IO.pure(Seq<ReachedSurface>()))
                 from painted in RepairBrush.Read(state, Reached)
@@ -165,38 +184,20 @@ internal sealed record StudioState {
                             from kept in _kept.SwapIO(now => now.Watched ? now with { Reached = now.Reached.AddOrUpdate(target, rows) } : now)
                             select rows));
 
-        private IO<ModelReading> Model
-            => from scene in _kept.ValueIO.Bind(held => held.Scene.Match(Some: IO.pure, None: () => Fresh))
-               from stored in s_materials.State(doc).Read
-               let worn = scene.Selected.Head.Bind(static row => row.Material).Filter(id => scene.Selected.ForAll(row => row.Material == Some(id))).Bind(stored.Find)
-               select new ModelReading(scene.Units, scene.Selected, scene.Laid, stored.Rows.Filter(static entry => entry.IsShared).Strict(), worn);
-
-        private IO<(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid)> Fresh
+        private IO<Scene> Fresh
             => from targets in SurfaceTarget.Selected(doc)
                from selected in targets.MapM(target => SelectedSurface.Read(doc, target))
                from units in DocumentUnits.Read(doc)
                from laid in new MaterialTarget.Surfaces(targets).Reached(doc).Bind(static reached => MaterialOverrides.Read(reached.Map(static row => row.Placed).Strict()))
-               let read = (Units: units, Selected: selected, Laid: laid)
+               let read = new Scene(units, selected, laid)
                from kept in _kept.SwapIO(held => held.Watched ? held with { Scene = Some(read) } : held)
                select read;
-
-        private IO<Candidate> Resolved(Subject subject, ModelReading model)
-            => subject switch {
-                Subject.Draft draft => IO.pure(new Candidate(None, Some(draft.Appearance), draft.Name)),
-                Subject.Stored { Id: var id } => Stored(model.Materials.Find(entry => entry.Id == id)),
-                Subject.Selection => Stored(model.Worn),
-            };
-
-        private IO<Candidate> Stored(Option<MaterialEntry> found)
-            => found.Traverse(entry => from content in entry.Content(doc)
-                                       from uses in Contents.Uses(doc, entry.Id)
-                                       from appearance in MaterialAppearance.Read(content)
-                                       select (Entry: entry with { Uses = uses, IsCurrent = content is not DesignMaterial { IsFormed: false } }, Appearance: appearance)).As()
-                .Map(static held => new Candidate(held.Map(static row => row.Entry), held.Map(static row => row.Appearance), held.Map(static row => row.Entry.Name)));
     }
 
-    private StudioState(RhinoDoc document, Session session, ModelReading model, Candidate held)
-        => (Document, Current, Units, Selected, Laid, Materials, Worn, Held) = (document, session, model.Units, model.Selected, model.Laid, model.Materials, model.Worn, held);
+    private StudioState(RhinoDoc document, Session session, Scene scene, Seq<MaterialEntry> materials) {
+        (Document, Current, Units, Selected, Laid, Materials) = (document, session, scene.Units, scene.Selected, scene.Laid, materials);
+        Worn = Selected.Head.Bind(static row => row.Material).Filter(id => Selected.ForAll(row => row.Material == Some(id))).Bind(Stands);
+    }
 
     private Session Current { get; }
     internal RhinoDoc Document { get; }
@@ -205,7 +206,8 @@ internal sealed record StudioState {
     internal Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid { get; init; }
     internal Seq<MaterialEntry> Materials { get; }
     internal Option<MaterialEntry> Worn { get; }
-    internal Candidate Held { get; }
+    internal Candidate Held { get; private init; } = new();
+    internal Candidate Edited { get; init; } = new();
     internal Option<Candidate> Rival { get; private init; }
     internal Option<Candidate> Tried { get; private init; }
     internal GalleryContents Gallery { get; private init; } = GalleryContents.Empty;
@@ -214,21 +216,42 @@ internal sealed record StudioState {
     internal Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Painted { get; init; }
     internal bool Realtime { get; private init; }
     public Workbench Bench { get; init; } = new();
-    internal Option<MaterialAppearance> Appearance { get; init; }
-    internal Option<string> Name { get; init; }
 
+    internal Option<MaterialAppearance> Appearance => Edited.Appearance;
+    internal Option<string> Name => Edited.Name;
+    internal string Title => Edited.Title;
     internal Option<MaterialEntry> Stored => Held.Entry;
-    internal Option<MaterialFinish> Finish => Appearance.Bind(static held => Optional(held as MaterialFinish));
-    internal Option<PhysicalMaterial> Physical => Appearance.Bind(static held => Optional(held as PhysicalMaterial));
-    private Option<Candidate> InPlace => Tried || Rival.Filter(_ => Bench.ShowsRival && Bench.Beside.IsNone && Bench.Split.IsNone);
-    internal Candidate Shown => InPlace.IfNone(Held with { Name = Name, Appearance = Appearance });
-    internal string Title => (Held with { Name = Name, Appearance = Appearance }).Title;
-    internal bool IsDraft => Bench.Subject is Subject.Draft;
+    internal Option<MaterialFinish> Finish => Edited.Finish;
+    internal Option<PhysicalMaterial> Physical => Edited.Physical;
+    internal Option<ViewLine> Split => Bench.Compared.Bind(static held => held.Split);
+    internal Option<MaterialTarget> Beside => Bench.Compared.Bind(static held => held.Beside);
+    private Option<Candidate> InPlace => Tried || Rival.Filter(_ => Bench.Compared.Exists(static held => held is { OtherLeads: true, Division.IsNone: true }));
+    internal Candidate Shown => InPlace.IfNone(Edited);
+    internal bool IsDraft => Held.Subject.Exists(static subject => subject is Subject.Draft);
     private bool IsWorn => Shown.Entry.IsSome && Shown.Entry.Map(static entry => entry.Id) == Worn.Map(static entry => entry.Id);
     internal bool HasMaps => Finish.IsSome || Physical.Exists(static held => !held.Textures.IsEmpty);
-    internal bool AwaitsForming => DesignMaterial.Forming.IsFail && !Shown.Entry.Exists(static entry => entry.IsCurrent);
+    internal Option<string> Unformed => Conversions.Present(DesignMaterial.Forming.IsFail && !Shown.Entry.Exists(static entry => entry.IsCurrent),
+        "Saved. The wall shows it once this model is opened where materials can form.");
+    internal Seq<SurfaceTarget> Targets => Selected.Map(static row => row.Target).Strict();
     internal HashSet<Guid> Wearing => toHashSet(Selected.Bind(static row => toSeq(row.Materials.Values)));
-    internal Reach Reach => (Bench.Carried.Map(static over => over.Reach) || Bench.Reach.Filter(held => held.Target(this).IsSome) || Reach.Offered(this).Head).IfNone(Reach.Objects);
+    internal Reach Reach => (Bench.Aimed.Map(static over => over.Reach) || Bench.Reach.Filter(held => held.Target(this).IsSome) || Reach.Offered(this).Head).IfNone(Reach.Objects);
+    internal Fin<MaterialTarget> Target => Reach.Target(this).ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget)));
+
+    private Option<MaterialEntry> Stands(Guid material) => Materials.Find(entry => entry.Id == material);
+
+    private IO<Candidate> Resolved(Option<Subject> subject)
+        => subject.Match(
+            Some: held => held is Subject.Draft draft ? IO.pure(new Candidate(draft) { Appearance = Some(draft.Appearance), Name = draft.Name }) : Read(Stands(held.Id)),
+            None: () => Read(Worn));
+
+    private IO<Candidate> Read(Option<MaterialEntry> found)
+        => found.Match(None: static () => IO.pure(new Candidate()), Some: entry =>
+            from content in entry.Content(Document)
+            from uses in Contents.Uses(Document, entry.Id)
+            from appearance in MaterialAppearance.Read(content)
+            select new Candidate(new Subject.Stored(entry.Id)) {
+                Entry = Some(entry with { Uses = uses, IsCurrent = content is not DesignMaterial { IsFormed: false } }), Appearance = Some(appearance), Name = Some(entry.Name),
+            });
 
     internal static StateScope<StudioState, MaterialDesign> Designed { get; } = new(static state => state.Finish.Map(static finish => finish.Design)) {
         Write = Some<Func<StudioState, MaterialDesign, Fin<StudioState>>>(static (state, design) =>
@@ -243,11 +266,7 @@ internal sealed record StudioState {
 
     internal static IO<bool> Visible(RhinoDoc doc) => Mounted(doc).Visible.ValueIO;
 
-    internal Key Identity => Bench.Subject switch {
-        Subject.Draft { Id: var id } => Item.KeyOf(id),
-        Subject.Stored { Id: var id } => Item.KeyOf(id),
-        Subject.Selection => Worn.Map(static entry => entry.Key).IfNone(static () => new Key.Named(nameof(Subject.Selection))),
-    };
+    internal Key Identity => Held.Subject.Map(static subject => Item.KeyOf(subject.Id)).IfNone(static () => new Key.Named(nameof(Worn)));
 
     internal static StateSource<StudioState> Source(RhinoDoc doc) {
         Session session = Mounted(doc);
@@ -277,15 +296,15 @@ internal sealed record StudioState {
                            from held in session.Drafting.ValueIO
                            from state in held.Match(Some: IO.pure, None: () => session.Read)
                            from asked in when(visible && (!state.Bench.Guided || !state.Selected.IsEmpty),
-                               Building.Ask(doc, state.Bench.Guided ? state.Selected.Map(static row => row.Target).Strict() : [])).As()
+                               Building.Ask(doc, state.Bench.Guided ? state.Targets : [])).As()
                            from colored in Building.Show(doc, state.Bench.Colored.Filter(_ => visible && state.Bench.Guided))
-                           from moved in state.Bench.Split.Traverse(split => session.Line.SwapMaybeIO(line => Conversions.Present(line != split, split))).As()
+                           from moved in state.Split.Traverse(split => session.Line.SwapMaybeIO(line => Conversions.Present(line != split, split))).As()
                            from picked in view.Read.Bind(panel => RepairBrush.Show(doc,
-                               panel.Exists(static open => !open.Hidden && open.Panel != PanelState.Closed && open.Tool == StudioTools.Paint), state.Painted))
-                           from drawn in Seq((Preview: shownFirst, Worn: state.OnReach, Side: state.Side(rival: false)), (Preview: shownBeside, Worn: state.OnOther, Side: state.Side(rival: true)))
-                               .Map(half => half.Worn.Filter(_ => visible && !state.Bench.Original).Match(
-                                   Some: next => half.Preview.Show(next.Appearance, next.Target, next.Placement, half.Side),
-                                   None: () => half.Preview.Clear)).IterM(identity)
+                               panel.Shows(StudioTools.Paint), state.Painted))
+                           from drawn in Seq((Preview: shownFirst, Next: state.OnReach, Other: false), (Preview: shownBeside, Next: state.OnOther, Other: true))
+                               .IterM(half => half.Next.Filter(_ => visible && !state.Bench.Original).Match(
+                                   Some: next => half.Preview.Show(next.Appearance, next.Target, next.Placement, state.Side(half.Other)),
+                                   None: () => half.Preview.Clear))
                            select unit
                from followed in (session.Changes + HostEvent.Of(session.Drafting).Signal() + HostEvent.Of(view.Changed).Signal()).PerTurn().Within(_ => shown)
                from opened in shown
@@ -295,37 +314,28 @@ internal sealed record StudioState {
 
     // --- [PREVIEW]
 
-    internal Seq<(MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement)> Previewed
-        => Bench.Original ? [] : OnReach.ToSeq() + OnOther.ToSeq();
+    internal bool IsPreviewed => !Bench.Original && (OnReach.IsSome || OnOther.IsSome);
 
     private Option<(MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement)> OnReach
-        => from appearance in Shown.Appearance.Filter(_ => Differs || Bench.Pointed.IsSome)
-           from row in Bench.Carried.Map(over => (Appearance: appearance, over.Target, Placement: Option<MaterialPlacement>.None))
-               || Bench.Pointed.Map(at => (Appearance: appearance, at.Target, Placement: Some(at.Placement)))
-               || Bench.SettingOut.Bind(held => held.Walls(Bench.Beside).Map(target => held.On(appearance, target)))
-               || Showing.Map(target => (Appearance: appearance, Target: target, Placement: Option<MaterialPlacement>.None))
-           select row;
+        => Shown.Appearance.Filter(_ => Differs).Bind(appearance =>
+            Bench.Aimed.Map(over => (Appearance: appearance, over.Target, over.Placement))
+            || Bench.SettingOut.Bind(held => held.Walls(Beside).Map(target => held.On(appearance, target)))
+            || Showing.Map(target => (Appearance: appearance, Target: target, Placement: Option<MaterialPlacement>.None)));
 
     private Option<(MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement)> OnOther
-        => from wall in Bench.Beside || Bench.Split.Bind(_ => Bench.SettingOut.Bind(static held => held.Walls()) || Showing)
+        => from wall in Beside || Split.Bind(_ => Bench.SettingOut.Bind(static held => held.Walls()) || Showing)
            from other in Rival
            from appearance in other.Appearance
            select Bench.SettingOut.Map(held => held.On(appearance, wall)).IfNone((appearance, wall, Option<MaterialPlacement>.None));
 
-    private Option<(Atom<ViewLine> Line, bool Opposite)> Side(bool rival)
-        => Bench.Split.Filter(_ => Rival.IsSome).Map(_ => (Current.Line, rival == Bench.ShowsRival));
+    private Option<(Atom<ViewLine> Line, bool Opposite)> Side(bool other)
+        => Bench.Compared.Filter(held => held.Split.IsSome && Rival.IsSome).Map(held => (Current.Line, other == held.OtherLeads));
 
-    internal bool Differs => Shown.Appearance.IsSome && (Bench.SettingOut.IsSome || Bench.Carried.IsSome, InPlace.IsSome, Shown.Entry.IsSome) switch {
-        (true, _, _) or (_, _, false) => true,
-        (false, true, true) => !IsWorn,
-        (false, false, true) => Appearance != Held.Appearance || (!IsWorn && !Selected.IsEmpty),
-    };
+    internal bool Differs => Shown.Appearance.IsSome && (Bench.Aimed.IsSome || Bench.SettingOut.IsSome || Shown.Entry.IsNone
+        || (InPlace.IsSome ? !IsWorn : Appearance != Held.Appearance || (!IsWorn && !Selected.IsEmpty)));
 
     private Option<MaterialTarget> Showing
-        => (InPlace.IsNone && IsWorn, Selected) switch {
-            (false, { IsEmpty: false }) => Reach.Target(this),
-            _ => (Stored || Worn).Map<MaterialTarget>(static entry => new MaterialTarget.Uses(entry.Id)),
-        };
+        => (InPlace.IsNone && IsWorn) || Selected.IsEmpty ? (Stored || Worn).Map<MaterialTarget>(static entry => new MaterialTarget.Uses(entry.Id)) : Reach.Target(this);
 
     // --- [EDITS]
 
@@ -333,16 +343,20 @@ internal sealed record StudioState {
 
     internal IO<Unit> Bring(Func<Workbench, Workbench> change) => Bring(Document, change);
 
-    private static IO<Unit> Take(RhinoDoc doc, string label, Subject next)
+    private static IO<Unit> Take(RhinoDoc doc, string label, Option<Subject> next)
         => from bench in Mounted(doc).Bench.ValueIO
-           from recorded in IO.lift(() => bench.Subject is Subject.Draft || doc.UndoRecordingIsActive).OnMainThread
+           from recorded in IO.lift(() => bench.Subject.Exists(static held => held is Subject.Draft) || doc.UndoRecordingIsActive).OnMainThread
            from taken in recorded switch {
                true => UndoRecords.Write(doc, label, IO.pure(bench.Subject), subject => Bring(doc, held => held.With(subject)), next),
                false => Bring(doc, held => held.With(next)),
            }
            select unit;
 
-    internal StudioState With(MaterialAppearance appearance) => this with { Appearance = Some(appearance) };
+    internal IO<Unit> Take(string label, Option<Subject> next) => Take(Document, label, next);
+
+    internal StudioState With(MaterialAppearance appearance) => this with { Edited = Edited with { Appearance = Some(appearance) } };
+
+    internal StudioState With(Func<Workbench, Workbench> change) => this with { Bench = change(Bench) };
 
     private IO<Unit> Write(string label, StudioState next) {
         IO<Unit> written = when(Bench.Subject != next.Bench.Subject, Take(Document, label, next.Bench.Subject)).As()
@@ -354,7 +368,7 @@ internal sealed record StudioState {
                     >> when(Name != next.Name, next.Name.Traverse(name => Renamed(content, name)).As().Map(unit)).As())).Map(unit),
                 None: () => UndoRecords.Write(Document, label, Current.Bench.ValueIO.Map(static bench => bench.Subject),
                     subject => Bring(bench => bench with { Subject = subject }),
-                    Bench.Subject is Subject.Draft draft ? draft with { Appearance = appearance, Name = next.Name } : next.Bench.Subject))).As().Map(unit)).As();
+                    next.Bench.Subject.Map(subject => subject is Subject.Draft draft ? draft with { Appearance = appearance, Name = next.Name } : subject)))).As().Map(unit)).As();
         return Painted == next.Painted ? written : RepairBrush.Write(this, label, next.Painted, written);
     }
 
@@ -363,30 +377,30 @@ internal sealed record StudioState {
             held.SetName(name.Trim(), renameEvents: true, ensureNameUnique: true)))).Map(unit);
 
     internal static IO<Unit> Draft(RhinoDoc doc, MaterialAppearance appearance, Option<string> name = default)
-        => IO.lift(Guid.NewGuid).Bind(id => Take(doc, $"Open {name.IfNone(appearance.Title)}", new Subject.Draft(id, appearance, name))) >> StudioPanel.Open(doc, StudioTools.Edit);
+        => IO.lift(Guid.NewGuid).Bind(id => Open(doc, new Subject.Draft(id, appearance, name)));
 
-    internal static IO<Unit> Open(RhinoDoc doc, Guid material)
-        => Take(doc, "Open Material", new Subject.Stored(material)) >> StudioPanel.Open(doc, StudioTools.Edit);
-
-    internal IO<Unit> Follow => Take(Document, "Follow the Selection", new Subject.Selection());
+    internal static IO<Unit> Open(RhinoDoc doc, Subject subject)
+        => Take(doc, $"Open {(subject is Subject.Draft { Name: var name, Appearance: var appearance } ? name.IfNone(appearance.Title) : "Material")}", subject)
+            >> StudioPanel.Open(doc, StudioTools.Edit);
 
     // --- [DOCUMENT]
 
-    internal IO<Unit> Assign(MaterialTarget target, Option<MaterialPlacement> placement = default) => Assign(Shown, target, placement);
+    internal Fin<IO<Unit>> Applied => Bench.SettingOut.IsSome ? Placement.Accepted(this) : Target.Map(target => Assign(Shown, target));
 
-    internal Fin<IO<Unit>> Applied => Bench.SettingOut.IsSome ? Placement.Accepted(this)
-        : Reach.Target(this).ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget))).Map(target => Assign(target));
+    internal IO<Unit> Assign(Subject subject, MaterialTarget target) => Resolved(subject).Bind(candidate => Assign(candidate, target));
 
     internal IO<Unit> Assign(Candidate candidate, MaterialTarget target, Option<MaterialPlacement> placement = default)
         => candidate.Wearable(Document, placement).Bind(appearance => Commits.Commit(Document, candidate.Title,
-            target.Assign(Document, appearance, placement, candidate.Name).Bind(material => Take(Document, candidate.Title, new Subject.Stored(material.Id)))));
+            target.Assign(Document, appearance, placement, candidate.Name).Bind(material => Take(candidate.Title, new Subject.Stored(material.Id)))));
 
-    internal IO<Unit> Try(Option<Subject> subject) => Bring(bench => bench with { Tried = subject });
+    internal Subject Known(Subject subject)
+        => subject is Subject.Draft { Appearance: MaterialFinish finish, Name: var name }
+            ? Materials.Find(entry => name == Some(entry.Name) && entry.Finish == Some(finish)).Map<Subject>(static entry => new Subject.Stored(entry.Id)).IfNone(subject) : subject;
 
     internal IO<Unit> Keep
         => (from appearance in Held.Wearable(Document)
             from material in Contents.Pending(appearance.Create(Document, Name))
-            from added in Commits.Commit(Document, $"Add {Title}", Contents.Attach(Document, material) >> Take(Document, Title, new Subject.Stored(material.Id)))
+            from added in Commits.Commit(Document, $"Add {Title}", Contents.Attach(Document, material) >> Take(Title, new Subject.Stored(material.Id)))
             select unit).Bracket().OnMainThread;
 
     internal IO<Unit> Refresh
@@ -406,7 +420,7 @@ internal sealed record StudioState {
 
     internal static IO<Unit> Picked(RhinoDoc doc, RenderMaterial material)
         => MaterialEntry.Of(material) switch {
-            { Editable: true } entry => Open(doc, entry.Id),
+            { Editable: true } entry => Open(doc, new Subject.Stored(entry.Id)),
             _ => Copied(doc, material),
         };
 }

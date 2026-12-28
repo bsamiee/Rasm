@@ -9,7 +9,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
-using Wacton.Unicolour;
 
 namespace MaterialStudio.Library;
 
@@ -59,10 +58,9 @@ internal sealed record MaterialQuery {
 
     internal bool IsVisual => Photo.IsSome || Colors.IsSome;
 
-    internal Fin<Option<Appearance>> Look(Option<Photo> opened)
-        => Photo.Traverse(region => opened.Filter(photo => photo.File == region.File).Map(photo => photo.Look(region))
-                .IfNone(() => Seen.ToFin(Fault.Of(RhinoReason.Missing, region.File)))).As()
-            .Map(seen => seen.Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)) || Colors.Map(Appearance.Of));
+    internal Option<Appearance> Look(Option<Photo> opened)
+        => Photo.Bind(region => opened.Filter(photo => photo.File == region.File).Match(Some: photo => photo.Look(region).ToOption(), None: () => Seen))
+            .Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)) || (Photo.IsNone ? Colors.Map(Appearance.Of) : None);
 
     // --- [CHOICES]
 
@@ -83,41 +81,39 @@ internal sealed record FoundTiles(Seq<MaterialTile> Tiles) {
 }
 
 internal sealed class TileCatalog {
-    private sealed record Ranking(MaterialSearch Asked, Seq<Key> Offered, MaterialLooks Looks, Fin<(Seq<MaterialMatch> Bodies, Seq<MaterialMatch> Finishes)> Found);
+    private sealed record Ranking(MaterialSearch Asked, MaterialLooks Looks, Option<HashSet<Guid>> Worn, Fin<(Seq<MaterialMatch> Bodies, Seq<MaterialMatch> Finishes)> Found);
 
     private readonly MaterialCatalog _materials;
+    private readonly HashMap<Key, MaterialTile> _tiles;
     private readonly Atom<Option<Ranking>> _last = Atom(Option<Ranking>.None);
 
-    private TileCatalog(MaterialCatalog materials) => _materials = materials;
+    private TileCatalog(MaterialCatalog materials, Seq<MaterialTile> own) => (_materials, _tiles) = (materials, toHashMap((own + MaterialTile.Stock).Map(static tile => (tile.Key, tile))));
 
     internal static IO<TileCatalog> Of(Seq<MaterialTile> own)
         => from library in MaterialLibrary.Default
            from materials in IO.lift(() => MaterialCatalog.Of(library, own.Map(static tile => new MaterialCandidate.Own(tile.Key.Identifier, tile.Name) {
                Terms = tile.Terms.Filter(static term => term.Length > 0).Strict(),
-               Design = tile.Design.Bind(static read => read.ToOption()).Map(static design => design.To()),
+               Design = tile.Design.ToOption().Map(static design => design.To()),
            }).Strict()))
-           select new TileCatalog(materials);
+           select new TileCatalog(materials, own);
+
+    private Option<MaterialTile> Tile(MaterialCandidate material) => _tiles.Find(MaterialTile.KeyOf(material));
 
     // --- [SEARCH]
 
-    internal Fin<FoundTiles> Find(MaterialSearch asked, Seq<MaterialTile> offered, MaterialLooks looks, Option<(Key Key, string Title, MaterialDesign Design)> held) {
-        HashMap<Key, MaterialTile> tiles = toHashMap(offered.Map(static tile => (tile.Key, tile)));
-        Seq<Key> keys = offered.Map(static tile => tile.Key).Strict();
-        return _last.Swap(last => last.Filter(prior => prior.Asked == asked && ReferenceEquals(prior.Looks, looks) && prior.Offered == keys)
-                || Some(new Ranking(asked, keys, looks, Ranked(asked, tiles, looks))))
+    internal Fin<FoundTiles> Find(MaterialSearch asked, MaterialLooks looks, Option<HashSet<Guid>> worn, Option<(Key Key, string Title, MaterialDesign Design)> held)
+        => _last.Swap(last => last.Filter(prior => prior.Asked == asked && ReferenceEquals(prior.Looks, looks) && prior.Worn == worn) || Some(new Ranking(asked, looks, worn, Ranked(asked, looks, worn))))
             .Map(static last => last.Found).IfNone(static () => (Seq<MaterialMatch>(), Seq<MaterialMatch>()))
             .Map(found => {
-                Seq<(MaterialTile Tile, MaterialMatch Match)> laid = found.Finishes.Choose(match => held.Bind(body => MaterialTile.Laid(body, match.Material)).Map(tile => (Tile: tile, Match: match))).Strict();
+                Seq<(MaterialTile Tile, MaterialMatch Match)> laid = held.ToSeq().Bind(body => found.Finishes.Choose(match => Over(body, match.Material).Map(tile => (Tile: tile, Match: match)))).Strict();
                 return Shown(laid + found.Bodies.Filter(match => match.Missed.IsEmpty || !laid.Exists(static row => row.Match.Missed.IsEmpty))
-                        .Choose(match => tiles.Find(MaterialTile.KeyOf(match.Material)).Map(tile => (Tile: Answering(tile, match), Match: match))),
+                        .Choose(match => Tile(match.Material).Map(tile => (Tile: Answering(tile, match), Match: match))),
                     Conversions.Present(held.IsNone && !found.Finishes.IsEmpty, $"To lay \"{asked.Words}\" over a material, work on that material first."));
             });
-    }
 
-    private Fin<(Seq<MaterialMatch> Bodies, Seq<MaterialMatch> Finishes)> Ranked(MaterialSearch asked, HashMap<Key, MaterialTile> tiles, MaterialLooks looks)
-        => from bodies in _materials.Find(asked, material => tiles.Find(MaterialTile.KeyOf(material)).Bind(looks.Find).Bind(static look => look.ToOption()),
-               material => tiles.ContainsKey(MaterialTile.KeyOf(material)))
-           from finishes in asked.Words.Length is 0 ? Seq<MaterialMatch>() : _materials.Find(asked, among: static material => MaterialTile.Laying(material).IsSome)
+    private Fin<(Seq<MaterialMatch> Bodies, Seq<MaterialMatch> Finishes)> Ranked(MaterialSearch asked, MaterialLooks looks, Option<HashSet<Guid>> worn)
+        => from bodies in _materials.Find(asked, material => Tile(material).Bind(looks.Find).Bind(static look => look.ToOption()), material => Tile(material).Exists(tile => tile.IsAmong(worn)))
+           from finishes in asked.Words.Length is 0 ? Seq<MaterialMatch>() : _materials.Find(asked, among: static material => Stages(material).IsSome)
            select (bodies, finishes.Filter(match => Named(match) switch {
                [] => false,
                var named => match.Missed.IsEmpty || !bodies.Exists(body => named.ForAll(word => Answers(body, word))),
@@ -130,6 +126,26 @@ internal sealed class TileCatalog {
         => body.Why.Exists(clue => clue is MaterialClue.Told { Fact: MaterialFact.Name or MaterialFact.Look or MaterialFact.Layer }
             && clue.Words.Exists(held => string.Equals(held, word, StringComparison.Ordinal)));
 
+    // --- [LAYERS]
+
+    private static Option<StageList> Stages(MaterialCandidate material)
+        => material.Role.Bind(static role => role switch {
+            material_role.finish => Some(StageList.Formed),
+            material_role.wear => Some(StageList.Weathered),
+            material_role.part or material_role.substance or material_role.join or material_role.field => None,
+        });
+
+    private static Option<MaterialTile> Over((Key Key, string Title, MaterialDesign Design) body, MaterialCandidate finish)
+        => Stages(finish).Map(list => MaterialTile.Laid(body.Key, body.Title, "On the material in hand", (body.Design, MaterialTile.KeyOf(finish)), [finish.Title],
+            () => finish.Open().Bind(part => body.Design.Edit(MaterialEdit.Lay(part, list)))));
+
+    private static MaterialTile Answering(MaterialTile tile, MaterialMatch match)
+        => match.Design.Map(text => MaterialTile.Laid(tile.Key, tile.Name, tile.Source, (tile.Content, text),
+            match.Why.Choose(static clue => clue is MaterialClue.Told { Fact: MaterialFact.Layer, Text: var layer } ? Some(layer) : None).Distinct().Strict(),
+            () => MaterialDesign.From(text).Map(design => tile.Design.ToOption().Bind(static body => body.Origin).Map(design.At).IfNone(design)))).IfNone(tile);
+
+    // --- [WORDING]
+
     private static FoundTiles Shown(Seq<(MaterialTile Tile, MaterialMatch Match)> found, Option<string> loose) {
         Seq<(MaterialTile Tile, MaterialMatch Match)> rows = toSeq(found.DistinctBy(static row => row.Tile.Key)).Strict();
         Option<string> missed = rows.Head.Filter(_ => rows.ForAll(static row => !row.Match.Missed.IsEmpty))
@@ -137,9 +153,4 @@ internal sealed class TileCatalog {
             .Map(static words => words.IsEmpty ? "No material answers all of these words. These come closest." : $"Nothing answers {string.Join(", ", words)}. These come closest.");
         return new(rows.Map(static row => row.Tile).Strict()) { Matches = toHashMap(rows.Map(static row => (row.Tile.Key, row.Match))), Note = loose || missed };
     }
-
-    private static MaterialTile Answering(MaterialTile tile, MaterialMatch match)
-        => match.Design.Map<MaterialTile>(text => new MaterialTile.Layered(tile.Key, tile.Name, tile.Source, (tile.Content, text),
-            match.Why.Choose(static clue => clue is MaterialClue.Told { Fact: MaterialFact.Layer, Text: var layer } ? Some(layer) : None).Distinct().Strict(),
-            () => MaterialDesign.From(text).Map(design => tile.Design.Bind(static read => read.ToOption()).Bind(static body => body.Origin).Map(design.At).IfNone(design)))).IfNone(tile);
 }

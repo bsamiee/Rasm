@@ -172,7 +172,7 @@ internal sealed class Building {
 
     // --- [CONTROLS]
 
-    private static MaterialTarget Walls(StudioState state) => new MaterialTarget.Surfaces(state.Selected.Map(static row => row.Target).Strict());
+    private static MaterialTarget Walls(StudioState state) => new MaterialTarget.Surfaces(state.Targets);
 
     internal static Group<StudioState> Guide { get; } = new(
         Row.Of(static (StudioState state) => state.Bench.Guided) with {
