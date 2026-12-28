@@ -251,12 +251,12 @@ internal sealed record StudioState {
 
     internal static StateSource<StudioState> Source(RhinoDoc doc) {
         Session session = Mounted(doc);
-        IO<Target<StudioState>> read = session.Read.Map(static state => new Target<StudioState>(state.Identity, state));
+        IO<Entry<StudioState>> read = session.Read.Map(static state => new Entry<StudioState>(state.Identity, state));
         return new(read.Map(static target => Seq(target)), session.Changes.PerTurn().Signal().Feed,
             commit => (from held in read
-                       from next in IO.lift(() => commit.Selection.Filter(keys => !keys.Contains(held.Identity)).Match(
+                       from next in IO.lift(() => commit.Selection.Filter(keys => !keys.Contains(held.Key)).Match(
                            Some: static keys => Fault.Of(RhinoReason.Missing, keys),
-                           None: () => commit.Change(held.Identity, held.Value)))
+                           None: () => commit.Change(held.Key, held.Value)))
                        from saved in held.Value.Write(commit.Name, next)
                        select unit).OnMainThread);
     }

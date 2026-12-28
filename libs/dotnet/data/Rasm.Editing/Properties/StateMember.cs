@@ -120,48 +120,26 @@ public sealed record StateMember<TOwner, T> : StateMember, IMember<TOwner> where
 
 // --- [CONSTRUCTION]
 
-internal delegate Fin<TResult> Step<TArgs, in TInput, TResult>(ref TArgs args, TInput input);
+internal delegate Fin<LanguageExt.Unit> Assignment<TArgs>(ref TArgs args, bool stated, object? value);
 
-internal record Argument(Key Key, IParameterShape Shape, Option<IPropertyShape> Property) {
-    internal Option<object> Default => Shape.HasDefaultValue ? Optional(Shape.DefaultValue) : None;
-
+internal sealed record Argument(Key Key, IParameterShape Shape, Option<IPropertyShape> Property) {
     internal bool Reads(IPropertyShape property) => Property.Exists(held => ReferenceEquals(held, property));
+
+    internal bool Returns => Property.Exists(held => held.PropertyType.Type == Shape.ParameterType.Type);
 }
 
-internal sealed record Argument<T, TArgs> : Argument, IShapeReader<(Step<TArgs, Option<object>, LanguageExt.Unit> Put, Option<Step<TArgs, T, LanguageExt.Unit>> Copy)>
-    where TArgs : IArgumentState {
-    private readonly Lazy<(Step<TArgs, Option<object>, LanguageExt.Unit> Put, Option<Step<TArgs, T, LanguageExt.Unit>> Copy)> _bindings;
-
-    internal Step<TArgs, Option<object>, LanguageExt.Unit> Put => _bindings.Value.Put;
-    internal Option<Step<TArgs, T, LanguageExt.Unit>> Copy => _bindings.Value.Copy;
-    internal bool HasCopy => Property.Exists(held => held.PropertyType.Type == Shape.ParameterType.Type);
-
-    internal Argument(Argument link) : base(link) => _bindings = new(() => StateShape.Opened(Shape.ParameterType, this));
-
-    internal Step<TArgs, TInput, LanguageExt.Unit> Assigned<TInput, TValue>(Func<TInput, TValue> read)
-        => Shape is IParameterShape<TArgs, TValue> typed
-            ? Assign(typed.GetSetter(), read)
-            : (ref args, input) => Put(ref args, Optional<object>(read(input)));
-
-    private static Step<TArgs, TInput, LanguageExt.Unit> Assign<TInput, TValue>(Setter<TArgs, TValue> set, Func<TInput, TValue> read)
-        => (ref args, input) => {
-            set(ref args, read(input));
-            return unit;
+file sealed record Assigning<TArgs>(Argument Slot) : IShapeReader<Assignment<TArgs>> where TArgs : IArgumentState {
+    public Assignment<TArgs> Read<TValue>() where TValue : notnull {
+        Setter<TArgs, TValue?> set = ((IParameterShape<TArgs, TValue?>)Slot.Shape).GetSetter();
+        return (ref args, stated, value) => (stated || !Slot.Shape.HasDefaultValue ? value : Slot.Shape.DefaultValue) switch {
+            TValue direct => Set(ref args, direct),
+            null when stated => Set(ref args, default),
+            null when StateShape.Of(Slot.Shape.ParameterType) is StateShape.Maybe { Empty: var empty } => Set(ref args, empty() is TValue none ? none : default),
+            null when Slot.Shape.IsRequired => Fault.Of(EditingReason.Missing, Slot.Key),
+            null => unit,
+            var held when StateShape.Of(Slot.Shape.ParameterType) is StateShape.Maybe { Lifted: var lift } && lift(held).ValueUnsafe() is TValue lifted => Set(ref args, lifted),
+            _ => Fault.Of(EditingReason.Unfit, Slot.Key),
         };
-
-    public (Step<TArgs, Option<object>, LanguageExt.Unit> Put, Option<Step<TArgs, T, LanguageExt.Unit>> Copy) Read<TValue>() where TValue : notnull {
-        Setter<TArgs, TValue?> set = ((IParameterShape<TArgs, TValue?>)Shape).GetSetter();
-        return (
-            (ref args, given) => (given || Default).ValueUnsafe() switch {
-                TValue direct => Set(ref args, direct),
-                null when StateShape.Of(Shape.ParameterType) is StateShape.Maybe { Empty: var empty } => Set(ref args, empty() is TValue none ? none : default),
-                null when Shape.IsRequired => Fault.Of(EditingReason.Missing, Key),
-                null => unit,
-                var held when StateShape.Of(Shape.ParameterType) is StateShape.Maybe { Lifted: var lift } && lift(held).ValueUnsafe() is TValue lifted => Set(ref args, lifted),
-                _ => Fault.Of(EditingReason.Unfit, Key),
-            },
-            Property.Bind(static held => held is IPropertyShape<T, TValue> typed ? Some(typed.GetGetter()) : None)
-                .Map<Step<TArgs, T, LanguageExt.Unit>>(get => (ref args, owner) => Set(ref args, get(ref owner))));
 
         Fin<LanguageExt.Unit> Set(ref TArgs args, TValue? value) {
             set(ref args, value);
@@ -176,58 +154,33 @@ internal abstract record Making(Seq<Argument> Arguments) {
 }
 
 internal abstract record Making<T>(Seq<Argument> Arguments) : Making(Arguments) {
-    internal abstract Fin<T> Made(Seq<Option<object>> values);
+    internal abstract Fin<T> Run(Seq<(bool Stated, object? Value)> values);
 
-    internal abstract Option<Func<T, TValue, Fin<T>>> Rebuilder<TValue>(IPropertyShape property);
+    internal Fin<T> Made(Seq<Option<object>> values) => Run(values.Map(static value => (value.IsSome, value.ValueUnsafe())));
 
-    internal abstract Option<Func<TValue, Fin<T>>> Factory<TValue>();
+    internal Option<Func<TValue, Fin<T>>> Factory<TValue>()
+        => Arguments is [{ Shape.ParameterType.Type: var key }] && key == typeof(TValue) ? Some<Func<TValue, Fin<T>>>(value => Run([(true, value)])) : None;
+
+    internal Option<Func<T, TValue, Fin<T>>> Rebuilder<TValue>(IPropertyShape property, Func<Key, T, Option<object>> held)
+        => Arguments.Exists(argument => argument.Reads(property)) && Arguments.ForAll(argument => argument.Reads(property) || argument.Returns)
+            ? Some<Func<T, TValue, Fin<T>>>((owner, value) => Run(Arguments.Map(argument => (true, argument.Reads(property) ? value : held(argument.Key, owner).ValueUnsafe()))))
+            : None;
 }
 
 internal sealed record MakingConstant<T>(T Value) : Making<T>([]) {
-    internal override Fin<T> Made(Seq<Option<object>> values) => Value;
-
-    internal override Option<Func<T, TValue, Fin<T>>> Rebuilder<TValue>(IPropertyShape property) => None;
-
-    internal override Option<Func<TValue, Fin<T>>> Factory<TValue>() => None;
+    internal override Fin<T> Run(Seq<(bool Stated, object? Value)> values) => Value;
 }
 
-internal sealed record Making<T, TArgs>(Seq<Argument<T, TArgs>> Slots, Lazy<Func<TArgs>> Start,
-    Lazy<Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>> Finish)
-    : Making<T>(Slots.Map(static Argument (held) => held)) where TArgs : IArgumentState {
-    internal override Fin<T> Made(Seq<Option<object>> values)
-        => Run(Slots.Zip(values).Map<Step<TArgs, LanguageExt.Unit, LanguageExt.Unit>>(static row => (ref args, _) => row.First.Put(ref args, row.Second)), unit);
+internal sealed record Making<T, TArgs>(Seq<Argument> Arguments, Lazy<Func<TArgs>> Start, Lazy<Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>> Finish)
+    : Making<T>(Arguments) where TArgs : IArgumentState {
+    private readonly Lazy<Seq<Assignment<TArgs>>> _assignments = new(() =>
+        Arguments.Map(static argument => StateShape.Opened(argument.Shape.ParameterType, new Assigning<TArgs>(argument))).Strict());
 
-    internal override Option<Func<T, TValue, Fin<T>>> Rebuilder<TValue>(IPropertyShape property)
-        => Slots.Exists(slot => slot.Reads(property)) && Slots.ForAll(slot => slot.Reads(property) || slot.HasCopy)
-            ? Some(BuildRebuilder<TValue>(property))
-            : None;
-
-    private Func<T, TValue, Fin<T>> BuildRebuilder<TValue>(IPropertyShape property) {
-        Lazy<Option<Seq<Step<TArgs, (T Owner, TValue Value), LanguageExt.Unit>>>> steps = new(() =>
-            Slots.Traverse(slot => slot.Reads(property)
-                ? Some(slot.Assigned<(T Owner, TValue Value), TValue>(static input => input.Value))
-                : slot.Copy.Map<Step<TArgs, (T Owner, TValue Value), LanguageExt.Unit>>(static copy => (ref args, input) => copy(ref args, input.Owner))).As()
-                .Map(static built => built.Strict()));
-        return (owner, value) => steps.Value.Match(
-            Some: built => Run(built, (owner, value)),
-            None: static () => Fault.Of(EditingReason.Unfit, typeof(T)));
-    }
-
-    internal override Option<Func<TValue, Fin<T>>> Factory<TValue>()
-        => Slots is [{ Shape.ParameterType.Type: var key } slot] && key == typeof(TValue)
-            ? Some(BuildFactory<TValue>(slot))
-            : None;
-
-    private Func<TValue, Fin<T>> BuildFactory<TValue>(Argument<T, TArgs> slot) {
-        Lazy<Step<TArgs, TValue, LanguageExt.Unit>> step = new(() => slot.Assigned<TValue, TValue>(static held => held));
-        return value => Run([step.Value], value);
-    }
-
-    private Fin<T> Run<TInput>(Seq<Step<TArgs, TInput, LanguageExt.Unit>> steps, TInput input)
+    internal override Fin<T> Run(Seq<(bool Stated, object? Value)> values)
         => Try.lift(() => {
             TArgs args = Start.Value();
             try {
-                return steps.FoldM(unit, (_, step) => step(ref args, input)).As() switch {
+                return _assignments.Value.Zip(values).FoldM(unit, (_, row) => row.First(ref args, row.Second.Stated, row.Second.Value)).As() switch {
                     Fin<LanguageExt.Unit>.Fail { Error: var error } => error,
                     _ when args.AreRequiredArgumentsSet => Finish.Value switch {
                         Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Left(var invoke) => invoke(ref args),
@@ -243,7 +196,7 @@ internal sealed record Making<T, TArgs>(Seq<Argument<T, TArgs>> Slots, Lazy<Func
 }
 
 internal sealed record MemberOpening<TOwner>(Key Key, string Name, ITypeShape Shape, Option<IPropertyShape> Property, Seq<Argument> Related,
-    Seq<Making<TOwner>> Makers, Func<Option<TOwner>> Seed) : IShapeReader<StateMember> where TOwner : notnull {
+    Seq<Making<TOwner>> Makers, Func<Key, TOwner, Option<object>> Held, Func<Option<TOwner>> Seed) : IShapeReader<StateMember> where TOwner : notnull {
     public StateMember Read<T>() where T : notnull {
         Option<IPropertyShape<TOwner, T>> property = Property.Bind(static held => held is IPropertyShape<TOwner, T> typed ? Some(typed) : None);
         Func<TOwner, Option<T>> get = property.Match<Func<TOwner, Option<T>>>(
@@ -254,9 +207,9 @@ internal sealed record MemberOpening<TOwner>(Key Key, string Name, ITypeShape Sh
             None: static () => static _ => None);
         return new StateMember<TOwner, T>(Key, Name, Shape,
             [.. Property.Map(static held => held.AttributeProvider).ToSeq(), .. Related.Map(static argument => argument.Shape.AttributeProvider)],
-            () => property.Bind(_ => Seed()).Bind(get) || Related.Choose(static argument => argument.Default.Bind(static held => held is T typed ? Some(typed) : None)).Head) {
+            () => property.Bind(_ => Seed()).Bind(get) || Related.Choose(static argument => argument.Shape is { HasDefaultValue: true, DefaultValue: T stated } ? Some(stated) : None).Head) {
             Get = get,
-            Set = property.Bind(held => Makers.Choose(make => make.Rebuilder<T>(held)).Head
+            Set = property.Bind(held => Makers.Choose(make => make.Rebuilder<T>(held, Held)).Head
                 || (typeof(TOwner).IsValueType && held is { HasSetter: true, IsSetterPublic: true }
                     ? Some(BuildValueSetter(held))
                     : None)
@@ -330,7 +283,7 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
         Option<StateMember> Find(Key key) => members.Find(key).Map(static held => held.Value);
 
         StateMember Member(Key key, string name, ITypeShape type, Option<IPropertyShape> property, Seq<Argument> related)
-            => StateShape.Opened(type, new MemberOpening<T>(key, name, type, property, related, rebuilding, () => defaults.Value));
+            => StateShape.Opened(type, new MemberOpening<T>(key, name, type, property, related, rebuilding, (at, owner) => Find(at).Bind(member => member.Held(owner)), () => defaults.Value));
 
         Option<Making> Joined(Option<Making<T>> making) => making.Map<Making>(make => make with {
             ResolvedParameters = new(() => make.Arguments.Map(argument => argument.Property.Bind(_ => Find(argument.Key))
@@ -345,7 +298,7 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
                     Func<TDeclaringType> make = constructorShape.GetDefaultConstructor();
                     return new Constructor<EmptyArgumentState, Fin<TDeclaringType>>((ref _) => make());
                 }))
-            : new Making<TDeclaringType, TArgumentState>(Slots<TDeclaringType, TArgumentState>(constructorShape.Parameters),
+            : new Making<TDeclaringType, TArgumentState>(Slots(constructorShape.Parameters),
                 new(constructorShape.GetArgumentStateConstructor),
                 new(() => constructorShape.GetParameterizedConstructor()));
 
@@ -359,7 +312,7 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
         static Func<Option<TDeclaringType>> Seed(Making<TDeclaringType, TArgumentState> make) => () => make.Made([]).ToOption();
 
         Making<TDeclaringType, TArgumentState> Factory()
-            => new(Slots<TDeclaringType, TArgumentState>(methodShape.Parameters), new(methodShape.GetArgumentStateConstructor),
+            => new(Slots(methodShape.Parameters), new(methodShape.GetArgumentStateConstructor),
                 new(() => {
                     MethodInvoker<TDeclaringType?, TArgumentState, TResult> invoke = methodShape.GetMethodInvoker();
                     return new Constructor<TArgumentState, Fin<TDeclaringType>>((ref args) => {
@@ -373,11 +326,11 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
                 }));
     }
 
-    private Seq<Argument<T, TArgs>> Slots<T, TArgs>(IReadOnlyList<IParameterShape> parameters) where TArgs : IArgumentState
+    private Seq<Argument> Slots(IReadOnlyList<IParameterShape> parameters)
         => toSeq(parameters).Map(parameter => {
             Seq<IPropertyShape> fits = _properties.Filter(held => string.Equals(held.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)
                 && parameter.ParameterType.Type.IsAssignableFrom(held.PropertyType.Type)).Strict();
             Option<IPropertyShape> property = fits.Find(held => string.Equals(held.Name, parameter.Name, StringComparison.Ordinal)) || (fits.Count is 1 ? fits.Head : None);
-            return new Argument<T, TArgs>(new Argument(new Key.Named(property.Map(static held => held.Name).IfNone(parameter.Name)), parameter, property));
+            return new Argument(new Key.Named(property.Map(static held => held.Name).IfNone(parameter.Name)), parameter, property);
         }).Strict();
 }

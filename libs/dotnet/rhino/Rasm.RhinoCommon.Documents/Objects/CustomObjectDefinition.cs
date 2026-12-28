@@ -215,7 +215,7 @@ public sealed class CustomObjectDefinition<T>(
                 },
                 None: () => owners)).OnMainThread;
         return new(
-            selected.Map(owners => owners.Map(row => new Target<TRow>(row.Identity, shown(row.Owner.Id, row.State))).Strict()),
+            selected.Map(owners => owners.Map(row => new Entry<TRow>(row.Identity, shown(row.Owner.Id, row.State))).Strict()),
             (DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()
                 + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal() + CopiedGroups(doc).Signal()).PerTurn().Signal().Feed,
             commit => Commits.Commit(doc, commit.Name,

@@ -644,7 +644,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     private IO<(Option<TState>, IO<Unit>)> Deleted(Seq<uint> parts)
         => IO.lift(source.Responses.GripsDeleted.ToFin(Fault.Of(RhinoReason.Unsupported, parts))).Bind(remove => source.Source.Targets.Bind(targets => IO.lift(Single(targets))).Bind(target =>
                PreparedDeletion(remove, parts, target.Value, change =>
-                   source.Source.Write(new Commit<TState>("Delete grips", change) { Selection = Some(HashSet(target.Identity)) }))));
+                   source.Source.Write(new Commit<TState>("Delete grips", change) { Selection = Some(HashSet(target.Key)) }))));
 
     private static Fin<T> Single<T>(Seq<T> values)
         => values.Take(2).Strict() switch {

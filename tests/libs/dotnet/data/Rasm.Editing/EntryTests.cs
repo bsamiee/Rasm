@@ -1,8 +1,8 @@
-using Rasm.Editing.Values;
+using Rasm.Editing;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Editing.Tests.Values;
+namespace Rasm.Editing.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

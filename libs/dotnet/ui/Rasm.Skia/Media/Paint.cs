@@ -285,11 +285,9 @@ internal static class Gradient {
             });
 
         internal Option<Seq<(Fraction At, SKColorF Color)>> Dense(ColorBoundary boundary) {
-            return ramp.Dense(new RampEncoding<SKColorF>(Encoded, Fits) {
-                Between = Some<Func<SKColorF, SKColorF, Func<Unicolour, SKColorF>>>((low, high) =>
-                    Contained(low) && Contained(high) ? mixed => Encoded(mixed.GamutMapped(boundary.Configuration)) : Encoded),
-                Linear = (source, space) => boundary.Encoding.Exists(encoding => encoding == space) && source.Configuration == boundary.Configuration,
-            });
+            return ramp.Dense<SKColorF>(Encoded, Fits,
+                between: (low, high) => Contained(low) && Contained(high) ? mixed => Encoded(mixed.GamutMapped(boundary.Configuration)) : Encoded,
+                linear: (source, space) => boundary.Encoding.Exists(encoding => encoding == space) && source.Configuration == boundary.Configuration);
 
             SKColorF Encoded(Unicolour color) {
                 SKColorF encoded = boundary.ToWorking(color);
