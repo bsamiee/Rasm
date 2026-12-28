@@ -12,7 +12,7 @@ import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray
 
-from rasm.addons.drawing.framebuffer import Blend, blended, mapped
+from rasm.addons.drawing.framebuffer import blended, BlendMode, mapped
 from rasm.addons.rectangles import Rect
 from rasm.addons.theme import Color
 
@@ -89,11 +89,18 @@ class Geometry(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True
     colors: NDArray[numpy.float32]
     indices: NDArray[numpy.uint32] | None
     width: float
-    blend: Blend
+    blend: BlendMode
 
     @classmethod
     def of(
-        cls, primitive: Primitive, positions: ArrayLike, color: Color | NDArray[numpy.float32] = (1.0, 1.0, 1.0, 1.0), *, indices: ArrayLike | None = None, width: float = 1.0, blend: Blend = "ALPHA"
+        cls,
+        primitive: Primitive,
+        positions: ArrayLike,
+        color: Color | NDArray[numpy.float32] = (1.0, 1.0, 1.0, 1.0),
+        *,
+        indices: ArrayLike | None = None,
+        width: float = 1.0,
+        blend: BlendMode = "ALPHA",
     ) -> Self:
         """Copies vertex positions of two or three numbers, a display color for all of them or one each, which lines and triangles fade between, and a line or point width in interface pixels."""
         points = numpy.array(positions, dtype=numpy.float32, order="C")
@@ -112,16 +119,16 @@ class Geometry(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True
         return numpy.arange(len(self.positions), dtype=numpy.uint32) if self.indices is None else self.indices.ravel()
 
 
-class PicturedFaces(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True):
-    """Triangles in space for a picture to repeat over. The GPU copy is made at the first draw and released with the faces or with the drawings that use it.
+class TexturedTriangles(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True):
+    """Triangles with per-corner texture coordinates and lighting. The first draw uploads the arrays to the GPU. Keep them unchanged until the last draw.
 
     - `positions`: `(corners, 3)`, three corners one after another for each triangle
-    - `places`: `(corners, 2)` lengths to the right and up on the picture
-    - `light`: `(corners,)` share of the picture's light each corner shows
+    - `texture_coordinates`: `(corners, 2)` offsets along the texture axes in the same units as `span`
+    - `light`: `(corners,)` multiplier for the linear RGB values at each corner
     """
 
     positions: NDArray[numpy.float32]
-    places: NDArray[numpy.float32]
+    texture_coordinates: NDArray[numpy.float32]
     light: NDArray[numpy.float32]
 
 
@@ -130,7 +137,7 @@ class PicturedFaces(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref
 # --- [SHADING]
 
 
-def shaded(shader: Shader, rect: Rect, /, *, blend: Blend, **values: float | Sequence[float] | gpu.types.GPUTexture) -> None:
+def shaded(shader: Shader, rect: Rect, /, *, blend: BlendMode, **values: float | Sequence[float] | gpu.types.GPUTexture) -> None:
     """Draws a shader over a rectangle of the active projection."""
     program, quad = _compiled(shader)
     with mapped(rect), blended(blend):
@@ -263,9 +270,9 @@ void main() {{
 
 
 @cache
-def pictured_program(*, clipped: bool) -> gpu.types.GPUShader:
-    """Builds the program that repeats a picture over faces, between the two of its softened copies nearest to how small it shows, cut at six planes of a 3D View when `clipped`. The faces come closer by a share of the depth, so they hide those they lie on and nothing before them."""
-    stage = gpu.types.GPUStageInterfaceInfo("pictured_faces")
+def textured_program(*, clipped: bool) -> gpu.types.GPUShader:
+    """Builds a shader that blends adjacent mip levels and biases depth toward the viewer. With `clipped`, it also applies the six clip planes of the 3D View."""
+    stage = gpu.types.GPUStageInterfaceInfo("textured_triangles")
     stage.smooth("VEC2", "place")
     stage.smooth("FLOAT", "lit")
     info = gpu.types.GPUShaderCreateInfo()
@@ -311,7 +318,7 @@ void main() {{
 
 def release_shaders() -> None:
     """Forgets the programs and uploads, while the GPU context they were made in still stands."""
-    held = (_compiled, box_program, geometry_program, pictured_program, uploads, pictured_uploads)
+    held = (_compiled, box_program, geometry_program, textured_program, uploads, textured_uploads)
     if any(made.cache_info().currsize for made in held):
         gpu.shader.unbind()
     for made in held:
@@ -325,17 +332,17 @@ def uploads() -> WeakKeyDictionary[Geometry, tuple[gpu.types.GPUStorageBuf, int]
 
 
 @cache
-def pictured_uploads() -> WeakKeyDictionary[PicturedFaces, gpu.types.GPUBatch]:
+def textured_uploads() -> WeakKeyDictionary[TexturedTriangles, gpu.types.GPUBatch]:
     """Returns the GPU copies of the faces still in use."""
     return WeakKeyDictionary()
 
 
-def pictured_batch(faces: PicturedFaces, /) -> gpu.types.GPUBatch:
+def textured_batch(faces: TexturedTriangles, /) -> gpu.types.GPUBatch:
     """Returns the GPU copy of some faces, making it once."""
-    copies = pictured_uploads()
+    copies = textured_uploads()
     if (held := copies.get(faces)) is not None:
         return held
-    return copies.setdefault(faces, batch_for_shader(pictured_program(clipped=False), "TRIS", {"position": faces.positions, "spot": faces.places, "light": faces.light}))
+    return copies.setdefault(faces, batch_for_shader(textured_program(clipped=False), "TRIS", {"position": faces.positions, "spot": faces.texture_coordinates, "light": faces.light}))
 
 
 def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
@@ -365,4 +372,4 @@ def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Geometry", "PicturedFaces", "Shader"]
+__all__ = ["Geometry", "Primitive", "Shader", "TexturedTriangles"]

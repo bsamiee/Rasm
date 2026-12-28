@@ -15,8 +15,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.addons.drawing.framebuffer import Blend, blended, depth_tested, mapped, matrices, read_pixels
-from rasm.addons.drawing.shaders import box_program, floats, Geometry, geometry_program, on_gpu, pictured_batch, pictured_program, PicturedFaces, shaded, Shader
+from rasm.addons.drawing.framebuffer import blended, BlendMode, depth_tested, mapped, matrices, read_pixels
+from rasm.addons.drawing.shaders import box_program, floats, Geometry, geometry_program, on_gpu, shaded, Shader, textured_batch, textured_program, TexturedTriangles
 from rasm.addons.drawing.text import line_heights, set_lines, Shadow, TextStyle, typeset, WIDGET_TEXT
 from rasm.addons.drawing.textures import image_texture, TexelEncoding
 from rasm.addons.rectangles import Rect
@@ -241,14 +241,14 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [IMAGES]
 
-    def covered(self, faces: PicturedFaces, picture: gpu.types.GPUTexture, /, *, matrix: mathutils.Matrix, span: tuple[float, float]) -> None:
-        """Lays a picture of `repeating_texture` over faces of the 3D View in place of what they show, once more after every `span` lengths to the right and up.
+    def draw_textured_triangles(self, faces: TexturedTriangles, picture: gpu.types.GPUTexture, /, *, matrix: mathutils.Matrix, span: tuple[float, float]) -> None:
+        """Draws triangles in a 3D View with a texture from `repeating_texture`. The two lengths in `span` set the repeat distance along each texture axis.
 
-        `matrix` brings the faces into the world. What stands before them hides the picture too, and the view's clip planes cut it. The overlay takes draw type `POST_VIEW`.
+        Pass the object-to-world `matrix` and draw during `POST_VIEW`. Depth testing and the view's clip planes apply.
         """
         match self.region.data:
             case bpy.types.RegionView3D(is_perspective=perspective) if len(faces.positions):
-                program, batch = pictured_program(clipped=self.clipping is not None), pictured_batch(faces)
+                program, batch = textured_program(clipped=self.clipping is not None), textured_batch(faces)
                 with matrices(), blended("ALPHA_PREMULT"), depth_tested():
                     gpu.matrix.multiply_matrix(matrix)
                     planes = None if self.clipping is None else _local_planes(self.clipping)
@@ -262,13 +262,13 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return
 
     @staticmethod
-    def shade(shader: Shader, rect: Rect, /, *, blend: Blend = "ALPHA_PREMULT", **values: float | Sequence[float] | gpu.types.GPUTexture) -> None:
+    def shade(shader: Shader, rect: Rect, /, *, blend: BlendMode = "ALPHA_PREMULT", **values: float | Sequence[float] | gpu.types.GPUTexture) -> None:
         """Draws a shader over a rectangle with a value for each of its uniforms and textures."""
         shaded(shader, rect, blend=blend, **values)
 
     @staticmethod
     def image(
-        source: gpu.types.GPUTexture | bpy.types.Image, rect: Rect, *, blend: Blend = "ALPHA_PREMULT", tint: Color = (1.0, 1.0, 1.0, 1.0), encoding: TexelEncoding = TexelEncoding.DISPLAY
+        source: gpu.types.GPUTexture | bpy.types.Image, rect: Rect, *, blend: BlendMode = "ALPHA_PREMULT", tint: Color = (1.0, 1.0, 1.0, 1.0), encoding: TexelEncoding = TexelEncoding.DISPLAY
     ) -> None:
         """Draws a texture whose texels are in `encoding`, or an image in the encoding Blender gives it, without a view transform. `tint` multiplies the texels, and an image Blender cannot load draws nothing."""
         for texture, texels in ((source, encoding),) if isinstance(source, gpu.types.GPUTexture) else image_texture(source).to_list():
@@ -329,4 +329,4 @@ def _local_planes(view: bpy.types.RegionView3D, /) -> gpu.types.GPUUniformBuf:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Canvas", "RoundedRect", "Widget"]
+__all__ = ["Canvas", "DrawType", "RoundedRect", "Widget"]

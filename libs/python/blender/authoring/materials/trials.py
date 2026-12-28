@@ -20,7 +20,7 @@ import numpy
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas, Widget
 from rasm.addons.drawing.overlays import Overlay
-from rasm.addons.drawing.shaders import PicturedFaces
+from rasm.addons.drawing.shaders import TexturedTriangles
 from rasm.addons.drawing.textures import repeating_texture, uploaded
 from rasm.addons.gizmos import Gizmo, GizmoGroup, GizmoShape
 from rasm.addons.lifecycle.callbacks import Handler
@@ -86,7 +86,7 @@ class MaterialTrials:
     _at: AreaRef | None = None
     _laid: _Laid | None = None
     _stood: tuple[tuple[IdReference[bpy.types.Object], int], ...] = ()
-    _faces: tuple[tuple[IdReference[bpy.types.Object], PicturedFaces], ...] = ()
+    _faces: tuple[tuple[IdReference[bpy.types.Object], TexturedTriangles], ...] = ()
     _pictures: dict[int, tuple[object, int, gpu.types.GPUTexture | None]] = field(default_factory=dict)
     _course: Iterator[float] = field(default_factory=lambda: iter(()))
 
@@ -164,14 +164,14 @@ class MaterialTrials:
             others = () if layered else (item for item in bpy.context.selected_objects if item != active and hasattr(item.data, "materials"))
             return () if active is None else (active, *others)
 
-    def _worn(self) -> Outcome[tuple[tuple[IdReference[bpy.types.Object], PicturedFaces], ...]]:
+    def _worn(self) -> Outcome[tuple[tuple[IdReference[bpy.types.Object], TexturedTriangles], ...]]:
         """Reads the faces a press would give the material to, as the view shows them."""
         items = self._items()
         self._stood = tuple(map(_standing, items))
         with self._context():
             graph, unit = bpy.context.evaluated_depsgraph_get(), length_scale(bpy.context.scene)
 
-            def read(item: bpy.types.Object, /) -> Outcome[tuple[IdReference[bpy.types.Object], PicturedFaces]]:
+            def read(item: bpy.types.Object, /) -> Outcome[tuple[IdReference[bpy.types.Object], TexturedTriangles]]:
                 with evaluated_mesh(item, graph) as mesh:
                     return mesh.map(lambda held: (IdReference.of(item), _faces(item, held, unit)))
 
@@ -180,7 +180,7 @@ class MaterialTrials:
 
     # --- [DRAWING]
 
-    def shown(self, context: bpy.types.Context, /) -> Outcome[Option[tuple[_Laid, tuple[tuple[Matrix, PicturedFaces], ...]]]]:
+    def shown(self, context: bpy.types.Context, /) -> Outcome[Option[tuple[_Laid, tuple[tuple[Matrix, TexturedTriangles], ...]]]]:
         """What the trial lays over the objects, none once a press gave the material or the view with the pointer closed."""
         laid, stands = self._laid, option.of_optional(self._at).bind(AreaRef.resolve).is_some()
         if laid is None or not stands or GALLERY[self.addon].given is not None or not _is_open(self.addon, context):
@@ -277,7 +277,7 @@ def _placed(place: int, cells: tuple[Rect, ...], /) -> Outcome[Option[Matrix]]:
     return Ok(option.of_optional(next(iter(cells[place : place + 1]), None)).map(lambda rect: Matrix.Translation((rect.x, rect.y, 0.0)) @ Matrix.Diagonal((rect.width, rect.height, 1.0, 1.0))))
 
 
-def _faces(item: bpy.types.Object, mesh: bpy.types.Mesh, unit: float, /) -> PicturedFaces:
+def _faces(item: bpy.types.Object, mesh: bpy.types.Mesh, unit: float, /) -> TexturedTriangles:
     """Reads the faces of the active slot, or all of an object without one, with places on them as a pattern runs there: right of whoever faces a wall and up, and along X and Y on a floor. An object scaled to nothing along an axis is read as the flat thing it is."""
     mesh.calc_loop_triangles()
     points, corners = (member_values(mesh, "loop_triangles", member, numpy.int32) for member in ("vertices", "loops"))
@@ -294,8 +294,8 @@ def _faces(item: bpy.types.Object, mesh: bpy.types.Mesh, unit: float, /) -> Pict
     walls = numpy.stack((numpy.einsum("tck,tk->tc", meters[..., :2], right), meters[..., 2]), axis=2)
     facing = member_values(mesh, "corner_normals", "vector", numpy.float32)[corners[worn]] @ (side * normal).T
     facing /= numpy.maximum(numpy.linalg.vector_norm(facing, axis=2, keepdims=True), numpy.finfo(numpy.float32).tiny)
-    return PicturedFaces(
-        positions=corner_points.reshape(-1, 3), places=numpy.where(level[:, None, None], meters[..., :2], walls).reshape(-1, 2), light=(0.35 + 0.325 * (1.0 + facing @ _LAMP)).reshape(-1)
+    return TexturedTriangles(
+        positions=corner_points.reshape(-1, 3), texture_coordinates=numpy.where(level[:, None, None], meters[..., :2], walls).reshape(-1, 2), light=(0.35 + 0.325 * (1.0 + facing @ _LAMP)).reshape(-1)
     )
 
 
@@ -308,10 +308,10 @@ def _repeated(look: Look, /) -> Outcome[_Laid]:
     return (Ok(look.picture) if isinstance(look.picture, numpy.ndarray) else read_plane(look.picture, color=True)).bind(pictured)
 
 
-def _draw_trial(state: tuple[_Laid, tuple[tuple[Matrix, PicturedFaces], ...]], canvas: Canvas, /) -> None:
+def _draw_trial(state: tuple[_Laid, tuple[tuple[Matrix, TexturedTriangles], ...]], canvas: Canvas, /) -> None:
     laid, items = state
     for matrix, faces in items:
-        canvas.covered(faces, laid.picture, matrix=matrix, span=laid.span)
+        canvas.draw_textured_triangles(faces, laid.picture, matrix=matrix, span=laid.span)
 
 
 def _veiled(ui: bpy.types.ThemeUserInterface, /) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float]]:

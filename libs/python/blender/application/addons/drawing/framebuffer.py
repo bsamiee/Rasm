@@ -18,9 +18,9 @@ from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Blend = Literal["NONE", "ALPHA", "ALPHA_PREMULT", "ADDITIVE", "ADDITIVE_PREMULT", "MULTIPLY", "SUBTRACT", "INVERT"]
+type BlendMode = Literal["NONE", "ALPHA", "ALPHA_PREMULT", "ADDITIVE", "ADDITIVE_PREMULT", "MULTIPLY", "SUBTRACT", "INVERT"]
 
-_BLENDS: Final[Mapping[str, Blend]] = MappingProxyType({mode: mode for mode in get_args(Blend.__value__)})
+_BLENDS: Final[Mapping[str, BlendMode]] = MappingProxyType({mode: mode for mode in get_args(BlendMode.__value__)})
 
 type DepthTest = Literal["NONE", "ALWAYS", "LESS", "LESS_EQUAL", "EQUAL", "GREATER", "GREATER_EQUAL"]
 
@@ -59,7 +59,7 @@ def pixel_projection(target: gpu.types.GPUOffScreen, *, clip: bool = True) -> Ge
 
 
 @contextmanager
-def blended(mode: Blend) -> Generator[None]:
+def blended(mode: BlendMode) -> Generator[None]:
     """Sets how drawings mix with what is under them."""
     with _restored(_BLENDS[gpu.state.blend_get()], gpu.state.blend_set, mode):
         yield
@@ -112,4 +112,4 @@ def mapped(rect: Rect, x: tuple[float, float] = (0.0, 1.0), y: tuple[float, floa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["depth_tested", "pixel_projection", "read_pixels"]
+__all__ = ["BlendMode", "DepthTest", "depth_tested", "pixel_projection", "read_pixels"]
