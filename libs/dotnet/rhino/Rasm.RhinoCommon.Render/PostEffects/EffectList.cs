@@ -282,7 +282,7 @@ public static class EffectList {
     private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body) => use(Calls.Of(() => settings.PostEffects)).Bind(body).Bracket();
 
     private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id)
-        => Scopes.Acquired(Calls.Maybe(() => effects.FindPostEffect(id) == 0 ? null : effects.PostEffectDataFromId(id)));
+        => Scopes.Acquired(Calls.Maybe(() => effects.FindPostEffect(id) is 0 ? null : effects.PostEffectDataFromId(id)));
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
 
     private static IO<Option<T>> Parameter<T>(PostEffectCollection effects, Guid id, string name) where T : notnull

@@ -257,9 +257,8 @@ internal sealed class ModelScene {
         bool reshapes = grounded != held.Grounded || changes.Workflow.IsSome || changes.Ground.IsSome || settling.IsSome || !changes.Meshes.IsEmpty || !changes.Instances.IsEmpty
             || !changes.Materials.IsEmpty || !changes.Transforms.IsEmpty || !changes.ClippingPlanes.IsEmpty;
         return !relights && !reshapes ? IO.pure(held)
-            : from lit in relights ? Relit(changes.Workflow.IsSome ? held with { Gamma = _stated.Value.Gamma } : held, changes) : IO.pure(held)
-              from shaped in reshapes ? Reshaped(lit with { Grounded = grounded }, changes, settling) : IO.pure(lit)
-              select shaped;
+            : (relights ? Relit(changes.Workflow.IsSome ? held with { Gamma = _stated.Value.Gamma } : held, changes) : IO.pure(held))
+           .Bind(lit => reshapes ? Reshaped(lit with { Grounded = grounded }, changes, settling) : IO.pure(lit));
     }
 
     private static HashMap<TKey, TValue> Edited<TKey, T, TValue>(HashMap<TKey, TValue> held, HashMap<TKey, Option<T>> changes, Func<T, Option<TValue>> kept)
@@ -471,7 +470,7 @@ internal sealed class ModelScene {
         int height = maps.Extent.Height;
         using SpanOwner<Vector4> layer = SpanOwner<Vector4>.Allocate(width * height);
         nuint stride = (nuint)width * (nuint)sizeof(Vector4);
-        for (ulong left = mask; left != 0; left &= left - 1) {
+        for (ulong left = mask; left is not 0; left &= left - 1) {
             int row = BitOperations.TrailingZeroCount(left);
             layer.Span.Fill(values[row]);
             foreach (PropertyPlane plane in maps.Planes) {

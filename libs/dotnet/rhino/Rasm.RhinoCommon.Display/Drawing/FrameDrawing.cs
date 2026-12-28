@@ -173,7 +173,7 @@ public static class FrameDrawing {
                 Extrusion extrusion => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: false)))
                     .Bind(brep => Cut(brep, faces.Map(extrusion.GetBrepFormComponentIndex))),
                 SubD subd => use(static () => SubDToBrepOptions.DefaultUnpacked).Bind(options => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))))
-                    .Bind(brep => Cut(brep, toSeq(brep.Faces).Filter(face => subd.FaceOf(face).Exists(part => faces.Contains(part))).Map(static face => face.ComponentIndex()).Strict())),
+                    .Bind(brep => Cut(brep, toSeq(brep.Faces).Filter(face => subd.FaceOf(face).Exists(part => faces.Exists(part.Equals))).Map(static face => face.ComponentIndex()).Strict())),
                 _ => IO.fail<GeometryBase>(Fault.Of(RhinoReason.Unsupported, geometry.ObjectType)),
             };
     }

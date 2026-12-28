@@ -104,14 +104,13 @@ public sealed record VideoRecording {
             >> (sources is [var only] && only is VideoRecording recording ? recording.Recorded(doc, staged, settings) : Filmed(doc, staged, settings, sources))).Bracket();
 
     private IO<Unit> Recorded(RhinoDoc doc, FilePath staged, VideoSettings settings)
-        => from valid in IO.lift(() => Fault.Unless(Drawn.IsSome ? Region.IsNone : settings.PlaybackSpeed is >= 0.1d and <= 1000d && Region.ForAll(Viewports.ContainsPixels),
+        => IO.lift(() => Fault.Unless(Drawn.IsSome ? Region.IsNone : settings.PlaybackSpeed is >= 0.1d and <= 1000d && Region.ForAll(Viewports.ContainsPixels),
                RhinoReason.OutOfRange, (settings.PlaybackSpeed, Region)))
-           from recorded in _viewport.Match(
+           >> _viewport.Match(
                Some: viewport => Viewports.With(doc, viewport, row => Drawn.Match(
                    Some: sampling => Framed(row, staged, settings, sampling, _during),
                    None: () => Watched(() => (ViewRecorder.Start(row.View, Region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), _during))),
-               None: () => Watched(() => (ViewRecorder.StartScreenRegion(Region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), _during))
-           select recorded;
+               None: () => Watched(() => (ViewRecorder.StartScreenRegion(Region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), _during));
 
     private static IO<Unit> Watched(Func<(ViewRecorder? Product, string Message)> start, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during)
         => IO.lift(() => Open(start())).OnMainThread.Using(

@@ -50,7 +50,6 @@ typedef struct rhino_mode_settings {
     bool has_iso;
     bool custom_render_meshes;
     bool post_gamma;
-    uint8_t reserved[1];
 } rhino_mode_settings;
 
 typedef struct rhino_mode_edit {

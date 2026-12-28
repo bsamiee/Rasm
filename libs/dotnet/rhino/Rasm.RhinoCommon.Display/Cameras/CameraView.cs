@@ -125,10 +125,8 @@ public sealed record CameraView(Plane Frame, Point3d Target, CameraLens Lens, Fr
 
     [Description("The camera a view would take to show something. The view stays as it is")]
     public static IO<CameraView> Read(RhinoDoc doc, ViewportTarget target, CameraFit fit)
-        => Viewports.With(doc, target, row =>
-            from fitted in CameraFit.Fitted(fit, row)
-            from camera in IO.lift(() => Of(fitted, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(Viewports.ReadInfo(row.Viewport, FocalBlur.Of))))
-            select camera).OnMainThread;
+        => Viewports.With(doc, target, row => CameraFit.Fitted(fit, row).Bind(fitted =>
+            IO.lift(() => Of(fitted, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(Viewports.ReadInfo(row.Viewport, FocalBlur.Of)))))).OnMainThread;
 
     [Description("The cameras of several viewports, without one that has no valid camera")]
     public static IO<Seq<(Guid Viewport, CameraView Camera)>> Read(RhinoDoc doc, ViewportSet viewports)

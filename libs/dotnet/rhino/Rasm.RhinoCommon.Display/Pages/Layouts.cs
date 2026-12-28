@@ -97,9 +97,7 @@ public static class Layouts {
         }).OnMainThread;
 
     public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, DraftingConvention convention)
-        => (from extent in Extent(page)
-            from sheet in IO.lift(() => convention.Match(extent.Width, extent.Height, Quantities.From(doc.PageAbsoluteTolerance, doc.PageUnits)))
-            select sheet).OnMainThread;
+        => Extent(page).Bind(extent => IO.lift(() => convention.Match(extent.Width, extent.Height, Quantities.From(doc.PageAbsoluteTolerance, doc.PageUnits)))).OnMainThread;
 
     public static IO<Option<string>> Zone(RhinoDoc doc, RhinoObject placed, DraftingConvention convention)
         => IO.lift(() => placed.Attributes.Space is ActiveSpace.PageSpace && doc.Views.Find(placed.Attributes.ViewportId) is RhinoPageView page ? Some(page) : None)
@@ -167,7 +165,7 @@ public static class Layouts {
             from members in IO.lift(() => (Conversions.Unique(layout.Members, identity),
                     layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
                 .Apply(static (_, found) => found).As())
-            from row in PageViewGroups.Table.Put(doc, layout.Name,
+            from row in PageViewGroups.Table.Put(doc, new ComponentRef<PageViewGroup>(layout.Name),
                 layout.Description.Map(static text => Step.Set(static (PageViewGroup held) => held.Description, text)).ToSeq())
             from assigned in PageViewGroups.Assign(doc, row.Id, members)
             select row).OnMainThread;
@@ -195,7 +193,7 @@ public static class Layouts {
             from definition in Definitions.Find(doc, name).Bind(found => found.Match(
                 Some: static held => IO.pure(held.Id),
                 None: () => Shapes(doc, shown, page.IsSome, layer, lettering)
-                    .Bind(members => Definitions.Add(doc, new DefinitionMetadata(name) { Description = style.Key }, Point3d.Origin, members)))).Bracket()
+                    .Bind((Seq<GeometryPair> members) => Definitions.Add(doc, new DefinitionMetadata(name) { Description = style.Key }, Point3d.Origin, members)))).Bracket()
             from present in new ObjectTarget.Lookup(objects => {
                 ObjectEnumeratorSettings settings = new() { SpaceFilter = space, HiddenObjects = true, LockedObjects = true };
                 _ = page.Iter(held => settings.ViewportFilter = held.MainViewport);

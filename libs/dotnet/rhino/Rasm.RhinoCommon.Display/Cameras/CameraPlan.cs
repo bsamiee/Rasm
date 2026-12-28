@@ -96,9 +96,6 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
            from finite in Fault.Unless(local.IsValid && origin.IsValid && window.IsValid, RhinoReason.Invalid, bounds)
            select new CameraView(basis with { Origin = origin }, local.Center, new CameraLens.Parallel(window.ShorterHalf), window, pixels, units);
 
-    private Transform Drawn
-        => Transform.Scale(Rhino.Geometry.Plane.WorldXY, Extent.Width, Extent.Height, 1d)
-            * Plan.Map(CoordinateSystem.World, CoordinateSystem.Screen, normalizeScreen: true).ThrowIfFail();
 
     private static Vector2 At(Transform drawn, Point3d point) => At(new Point2d(drawn * point));
 
@@ -125,11 +122,15 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
 
     // --- [DRAWING]
 
-    public override View Build(BuildContext context) {
-        PlotPlane plane = new PlotPlane.Cartesian(AxisRange.Validated(0f, Extent.Width).ThrowIfFail(),
-            AxisRange.Validated(Extent.Height, 0f).ThrowIfFail());
-        TimingCurve timing = context.Theme.Timing.Tone;
-        Transform drawn = Drawn;
+    public override View Build(BuildContext context)
+        => (from x in AxisRange.Validated(0f, Extent.Width)
+            from y in AxisRange.Validated(Extent.Height, 0f)
+            from mapped in Plan.Map(CoordinateSystem.World, CoordinateSystem.Screen, normalizeScreen: true)
+            select Build(context.Theme.Timing.Tone, new PlotPlane.Cartesian(x, y),
+                Transform.Scale(Rhino.Geometry.Plane.WorldXY, Extent.Width, Extent.Height, 1d) * mapped))
+            .IfFail(static error => new Text(error.Message) { Role = TypeRole.Note });
+
+    private View Build(TimingCurve timing, PlotPlane plane, Transform drawn) {
         Seq<Placement> placed = Cameras.Map(row => Placed(drawn, row.Key, row.Camera)).Strict();
         Seq<(Key Key, Vector2 At)> marks = Marks.Map(mark => (mark.Key, At(drawn, mark.At))).Strict();
         Seq<View> fields = Fields
@@ -231,7 +232,7 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
         return stations.Focused(
             points => Some(points.Map(point => At(drawn, point)).Strict()),
             (points, placed) => placed.Map((at, index) => points.Find(point => At(drawn, point) == at)
-                .Match(Some: static point => Fin.Succ(point), None: () => Located(at, points.At(index) || points.Last))).Traverse(identity).As().Map(static moved => moved.Strict()));
+                .Match<Fin<Point3d>>(Some: static point => point, None: () => Located(at, points.At(index) || points.Last))).Traverse(identity).As().Map(static moved => moved.Strict()));
 
         Fin<Point3d> Located(Vector2 at, Option<Point3d> beside)
             => from sight in Plan.Sight(new Point2d(at.X / Extent.Width, at.Y / Extent.Height))

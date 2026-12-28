@@ -23,9 +23,8 @@ public static class ColorRampGradients {
 
     extension(ColorRamp ramp) {
         public IO<Unit> Write(ColorGradient gradient)
-            => from drawn in IO.lift(() => ramp.Flattened().Filter(static smooth => !smooth.Stops.IsEmpty)
-                   .ToFin(Fault.Of(RhinoReason.Missing, nameof(ColorRamp.Stops))))
-               from written in IO.lift(() => gradient.SetColorStops(drawn.Stops.Map(static stop => new ColorStop(RhinoTheme.ToColor(stop.Color), (float)stop.At)).Strict()))
-               select written;
+            => IO.lift(() => ramp.Flattened().Filter(static smooth => !smooth.Stops.IsEmpty)
+                    .ToFin(Fault.Of(RhinoReason.Missing, nameof(ColorRamp.Stops))))
+                .Bind(drawn => IO.lift(() => gradient.SetColorStops(drawn.Stops.Map(static stop => new ColorStop(RhinoTheme.ToColor(stop.Color), (float)stop.At)).Strict())));
     }
 }

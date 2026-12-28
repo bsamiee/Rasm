@@ -116,9 +116,8 @@ internal static class LightingSetups {
     private static string Named(PresetEntry<LightingSetup> setup) => setup.Location.IsSome ? GradeCommands.Placed(setup.Name, setup.Location) : setup.Name;
 
     private static IO<PresetLocation> Placed(RhinoDoc doc)
-        => from locations in PlugInSettings.Locations.Read
-           from place in GradeCommands.Chosen(doc, "Command.Place", locations, static at => Wording.Place(at, LocalText.Culture))
-           select place;
+        => PlugInSettings.Locations.Read
+        .Bind(locations => GradeCommands.Chosen(doc, "Command.Place", locations, static at => Wording.Place(at, LocalText.Culture)));
 
     private static IO<int> Counted(RhinoDoc doc, string prompt, int most, int usual)
         => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(0d, most))) { Default = Some(usual) }).Ask(doc);

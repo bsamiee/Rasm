@@ -77,7 +77,7 @@ internal readonly union ModeValue(bool, int, float, Color, Guid, string, ModeVal
             ? earlier.Map<ModeValue>(held => held switch {
                 Bits prior => (ModeValue)new Bits((prior.Set & ~later.Mask) | later.Set, prior.Mask | later.Mask),
                 int whole => (ModeValue)((whole & ~later.Mask) | later.Set),
-                _ => later,
+                bool or float or Color or Guid or string or Packaged or null => later,
             }).IfNone(this)
             : this;
 

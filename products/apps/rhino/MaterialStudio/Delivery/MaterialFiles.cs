@@ -89,12 +89,11 @@ internal static class MaterialFiles {
         => state.Finish.Bind(static finish => finish.Design.Controls<material_weave>().Choose(static weave => weave.Place.ToOption()).Last);
 
     private static IO<Unit> Rewoven(StudioState state, string place, FilePath file)
-        => from text in IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token))
-           from woven in StudioState.Source(state.Document).Write(new Commit<StudioState>($"Weave {Path.GetFileNameWithoutExtension(file.To())}", held =>
+        => IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token))
+        .Bind(text => StudioState.Source(state.Document).Write(new Commit<StudioState>($"Weave {Path.GetFileNameWithoutExtension(file.To())}", held =>
                held.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Bind(finish => finish.Design.Edit(MaterialEdit.Weave(place, text)).Map(design => held.With(finish with { Design = design })))) {
-               Selection = Some(HashSet(state.Identity)),
-           })
-           select woven;
+            Selection = Some(HashSet(state.Identity)),
+        }));
 
     private static IO<Unit> Saved(StudioState state, string place)
         => from finish in IO.lift(state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))
@@ -168,12 +167,11 @@ internal static class MaterialFiles {
     private static IO<Unit> Repeat(StudioState state, OfferedFile offered)
         => offered.Format.Match(
             None: () => Library(state.Document, offered.Finish.Physical(state.Document, state.Name)),
-            Some: format => from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
-                            from saved in (format, offered.Finish.Width == offered.Finish.Formed && DesignMaterial.Forming.IsSucc) switch {
-                                (MaterialExr, true) => Streamed(state.Document, offered.Finish, state.Bench.Delivery.Texels, file),
-                                _ => Tiled(state, offered.Finish, format, file),
-                            }
-                            select saved);
+            Some: format => Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
+                         .Bind(file => (format, offered.Finish.Width == offered.Finish.Formed && DesignMaterial.Forming.IsSucc) switch {
+                             (MaterialExr, true) => Streamed(state.Document, offered.Finish, state.Bench.Delivery.Texels, file),
+                             _ => Tiled(state, offered.Finish, format, file),
+                         }));
 
     private static IO<Unit> Tiled(StudioState state, MaterialFinish finish, MaterialFormat format, FilePath file)
         => from read in Maps(state, finish, state.Bench.Delivery.Texels, format.Properties)

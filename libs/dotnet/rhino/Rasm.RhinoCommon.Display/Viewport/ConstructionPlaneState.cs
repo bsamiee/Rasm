@@ -32,13 +32,13 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
     [Description("Changes the plane and its grid before they are stored")]
     public Func<ConstructionPlane, IO<Unit>> Stage { get; init; } = static _ => unitIO;
 
-    public ViewportSet Viewports { get; init; } = ViewportTarget.Active;
+    public ViewportSet Targets { get; init; } = ViewportTarget.Active;
 
     // --- [STATE]
 
     protected override IO<Unit> SaveCore(RhinoDoc doc)
         => from source in Source.Match(
-               Some: target => Documents.Views.Viewports.With(doc, target, static row => Read(row.Viewport)),
+               Some: target => Viewports.With(doc, target, static row => Read(row.Viewport)),
                None: () => Plane.IsSome ? IO.lift(static () => new ConstructionPlane()) : Read(doc))
            from placed in IO.lift(() => Plane.Iter(plane => source.Plane = plane))
            from staged in Stage(source)
@@ -46,7 +46,7 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
            from written in Written(doc, Name, source)
            select written;
 
-    protected override IO<Unit> RestoreCore(RhinoDoc doc) => Read(doc).Bind(plane => Write(doc, Viewports, plane, new Redraw.Silent())).Map(unit);
+    protected override IO<Unit> RestoreCore(RhinoDoc doc) => Read(doc).Bind(plane => Write(doc, Targets, plane, new Redraw.Silent())).Map(unit);
 
     protected override IO<Unit> RenameCore(RhinoDoc doc, string from, string to)
         => (this with { Name = from }).Read(doc).Bind(plane => IO.lift(() => { plane.Name = to; }) >> Put(doc, to, plane) >> unless(Table.Names.Equals(from, to), Put(doc, from, None)).As());
@@ -55,7 +55,7 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
 
     protected override IO<Unit> ArchiveCore(RhinoDoc doc, File3dm archive) => Read(doc).Bind(plane => IO.lift(() => archive.AllNamedConstructionPlanes.Add(plane)));
 
-    protected override IO<DocumentHold> Hold(RhinoDoc doc) => Held(doc, Viewports);
+    protected override IO<DocumentHold> Hold(RhinoDoc doc) => Held(doc, Targets);
 
     [Description("Moves, turns or scales the stored plane and its grid")]
     public IO<Unit> TransformBy(RhinoDoc doc, Transform xform)
@@ -65,9 +65,9 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
 
     [Description("Finds the named plane a viewport works on")]
     public static IO<Option<ConstructionPlaneState>> Current(RhinoDoc doc, ViewportTarget viewport)
-        => Documents.Views.Viewports.With(doc, viewport, row =>
+        => Viewports.With(doc, viewport, row =>
             from plane in IO.lift(row.Viewport.ConstructionPlane)
-            from tolerances in Tolerances.Read(doc, Documents.Views.Viewports.SpaceIn(row.Viewport))
+            from tolerances in Tolerances.Read(doc, Viewports.SpaceIn(row.Viewport))
             from found in IO.lift(() => Conversions.Rows(doc.NamedConstructionPlanes).Find(stored => tolerances.Matches(stored.Plane, plane)).Map(static stored => new ConstructionPlaneState(stored.Name)))
             select found);
 
@@ -86,10 +86,10 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
     // --- [WRITING]
 
     public static IO<Seq<Guid>> Write(RhinoDoc doc, ViewportSet viewports, ConstructionPlane plane, Redraw redraw)
-        => Documents.Views.Viewports.Edit(doc, viewports, row => Write(row.Viewport, plane), redraw);
+        => Viewports.Edit(doc, viewports, row => Write(row.Viewport, plane), redraw);
 
     public static IO<Unit> Write(RhinoViewport viewport, ConstructionPlane plane, bool record = false)
-        => (IO.lift(Validated(plane)) >> IO.lift(() => Documents.Views.Viewports.WriteInfo(viewport, view => view.ShowConstructionZAxis = plane.ShowZAxis))
+        => (IO.lift(Validated(plane)) >> IO.lift(() => Viewports.WriteInfo(viewport, view => view.ShowConstructionZAxis = plane.ShowZAxis))
             >> (record ? IO.lift(() => viewport.PushConstructionPlane(plane)) : IO.lift(() => viewport.SetConstructionPlane(plane)))
             >> IO.lift(() => { (viewport.ConstructionGridVisible, viewport.ConstructionAxesVisible) = (plane.ShowGrid, plane.ShowAxes); })).OnMainThread;
 
@@ -100,7 +100,7 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
         });
 
     private static IO<DocumentHold> Held(RhinoDoc doc, ViewportSet set)
-        => Documents.Views.Viewports.Held(doc, set, static row => Read(row.Viewport), static (row, state) => Write(row.Viewport, state));
+        => Viewports.Held(doc, set, static row => Read(row.Viewport), static (row, state) => Write(row.Viewport, state));
 
     internal static IO<Unit> Moved(ConstructionPlane plane, Transform xform)
         => IO.lift(() => {

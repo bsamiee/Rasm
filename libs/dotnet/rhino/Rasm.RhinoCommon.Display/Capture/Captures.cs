@@ -102,7 +102,7 @@ public static class Captures {
 
     private static Func<RhinoDoc, CaptureFormat, Seq<CaptureSource>, IO<Seq<BlobSource>>> Pictures(ImageFormat image)
         => (doc, _, sources) => Encoded(doc, sources, (bitmap, density, stream) => IO.lift(() => {
-            _ = density.Iter(dots => bitmap.SetResolution((float)dots, (float)dots));
+            density.Iter(dots => bitmap.SetResolution((float)dots, (float)dots));
             bitmap.Save(stream, image);
         }));
 

@@ -205,11 +205,10 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
            from forming in IO.lift(static () => DesignMaterial.Forming)
            from identity in design.Identity
            select new FinishMaps(ContentKeys.Of("Repeat", hash => hash.Integer(identity).Number(Formed.Meters.ToDouble())), (extent, properties) =>
-               from library in forming.Library(design)
-               from maps in (long)extent.Width * extent.Height > HeldTexels
+               forming.Library(design)
+               .Bind(library => (long)extent.Width * extent.Height > HeldTexels
                    ? IO.lift(static () => MaterialBake.Files).Bind(files => files.Maps(library, design, Tile(extent), properties))
-                   : use(library.Compile(design)).Bind(program => program.Bake(Tile(extent), properties)).Bracket()
-               select maps);
+                   : use(library.Compile(design)).Bind(program => program.Bake(Tile(extent), properties)).Bracket()));
 
     [Description("Writes one repeat to an EXR while it forms, for repeats too large to hold")]
     public IO<Unit> Write(Stream stream, int texels, Option<RhinoDoc> document = default)

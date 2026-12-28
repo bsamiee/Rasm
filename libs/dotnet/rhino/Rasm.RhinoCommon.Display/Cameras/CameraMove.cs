@@ -16,7 +16,7 @@ namespace Rasm.RhinoCommon.Display.Cameras;
 public enum CameraLoop { Once, Repeat, PingPong }
 
 [Description("Moves the cameras of views along a track, which each view makes from where it stands. A person can take a view at any moment")]
-public sealed record CameraMove(ViewportSet Viewports, Func<CameraView, Fin<CameraTrack>> Track) {
+public sealed record CameraMove(ViewportSet Targets, Func<CameraView, Fin<CameraTrack>> Track) {
     public required TimeProvider Clock { get; init; }
 
     public double Speed { get; init; } = 1d;
@@ -48,8 +48,8 @@ public sealed record CameraMove(ViewportSet Viewports, Func<CameraView, Fin<Came
         => (from paced in IO.lift(Fault.Unless(double.IsFinite(Speed) && Speed is not 0d && FrameRate.ForAll(static rate => rate is > 0d and < double.PositiveInfinity),
                 RhinoReason.OutOfRange, (Speed, FrameRate)))
             from drawn in IO.lift(Fault.Unless(Frames.IsSome || !Drawing.Exists(static policy => policy is Redraw.Silent), RhinoReason.Unsupported, Drawing))
-            from rows in Documents.Views.Viewports.Resolve(document, Viewports)
-            from present in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, Viewports))
+            from rows in Viewports.Resolve(document, Targets)
+            from present in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, Targets))
             from opened in rows.MapM(row => MotionHandle.Opened(document, this, row))
             from handle in Scopes.Acquired(IO.lift(() => new MotionHandle(document, this, opened)), static motion => motion.Stop())
             from pushed in unless(Returns, IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))).As()
@@ -239,15 +239,13 @@ public sealed class MotionHandle {
             .IfFail(alternative: false);
 
     private IO<bool> Stepped(MotionState state, NodaTime.Duration now)
-        => from legs in state.Legs.ChooseM(leg => Watched(leg, now))
-           from next in legs.IsEmpty ? Halt(Errors.Cancelled).Map(static _ => false) : (
+        => state.Legs.ChooseM(leg => Watched(leg, now)).Bind(legs => legs.IsEmpty ? Halt(Errors.Cancelled).Map(static _ => false) : (
                from moved in Moved(state with { Legs = legs }, now)
                from updated in Transition(held => ReferenceEquals(held, state) ? held with { Legs = moved } : held)
                let ended = ReferenceEquals(updated.Prior, state) && moved.ForAll(leg =>
                    leg.Taken.IsNone && leg.Rejoining.IsNone && leg.Reached(state.Position, state.Speed, _move.Loop).Ended)
                from halted in when(ended, Halt(unit)).As()
-               select updated.Next.Phase == state.Phase && !ended)
-           select next;
+               select updated.Next.Phase == state.Phase && !ended));
 
     private IO<Option<Leg>> Watched(Leg leg, NodaTime.Duration now) {
         return leg switch {
@@ -283,7 +281,7 @@ public sealed class MotionHandle {
         => when(_move.Shown is not null && before.Head.Bind(static leg => leg.Share) != after.Head.Bind(static leg => leg.Share),
             after.Head.Traverse(leg => _move.Shown?.Invoke(leg.At) ?? unitIO).As().Map(unit)).As().Map(_ => after);
 
-    private IO<Unit> Written(ViewportRef row, CameraView camera) => IO.lift(() => camera.Placed(row, record: false)) >> row.Commit;
+    private static IO<Unit> Written(ViewportRef row, CameraView camera) => IO.lift(() => camera.Placed(row, record: false)) >> row.Commit;
 
     private IO<Seq<Leg>> Drawn(Seq<Leg> before, IO<Seq<Leg>> body)
         => Unrecorded(before, _move.Drawing.Match(

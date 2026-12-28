@@ -104,9 +104,8 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
     }
 
     private static Fin<ArcChain> Soffit(Seq<MasonryUnit> stones) {
-        return from whole in Chained(stones.Bind(static stone => stone.Face.Shell.Take(stone.IntradosSides + 1)).Strict())
-               from smooth in Chained(ArcPolygon.Traced(at => whole.Locate(at).Point, [0d, 0.5d, 1d], Fit))
-               select smooth;
+        return Chained(stones.Bind(static stone => stone.Face.Shell.Take(stone.IntradosSides + 1)).Strict())
+            .Bind(whole => Chained(ArcPolygon.Traced(at => whole.Locate(at).Point, [0d, 0.5d, 1d], Fit)));
 
         static Fin<ArcChain> Chained(Seq<ArcVertex> path)
             => ArcChain.Validated(path.Zip(path.Tail, static (from, to) => CircularArc.Between(from.Position, to.Position, from.Bulge)).Filter(static side => side.Length > Closed).Strict(), Fit);

@@ -102,7 +102,7 @@ public readonly ref struct PixelView {
             ? format.Stride(pixels.region.Size, pixels.stride, pixels.length).Bind(stride => pixels.data is null
                 ? Fault.Of(RhinoReason.Missing, pixels.region)
                 : Try.lift(() => read(new PixelView(pixels.region.Size, stride, format,
-                    new ReadOnlySpan<byte>(pixels.data, (int)pixels.length), pixels.bottom_up, pixels.region.Location))).Run())
+                    new ReadOnlySpan<byte>(pixels.data, (int)pixels.length), pixels.bottom_up is not 0, pixels.region.Location))).Run())
             : Fault.Of(RhinoReason.Mismatched, (pixels.format, pixels.pixel_size));
 }
 

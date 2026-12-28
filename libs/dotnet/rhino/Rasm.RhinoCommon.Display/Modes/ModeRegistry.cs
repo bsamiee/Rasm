@@ -257,14 +257,17 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
                Some(Retired(successors, catalog.Map(static mode => mode.Id).Filter(id => !active.Contains(id)).Strict())))
            select changed;
 
-    private IO<Seq<Guid>> Retired(HashMap<Guid, Guid> successors, Seq<Guid> candidates)
-        => candidates.MapM(id => Recorded(Stored(id)).Bind(record => record.Match(
+    private IO<Seq<Guid>> Retired(HashMap<Guid, Guid> successors, Seq<Guid> candidates) {
+        return candidates.ChooseM(Replacement).Bind(unedited => Retire(toHashMap(unedited), standalone: false));
+
+        IO<Option<(Guid, Guid)>> Replacement(Guid id)
+            => Recorded(Stored(id)).Bind(record => record.Match(
                 Some: rows => from live in ModeStore.Existing(id)
                               from ensured in Recorded(Stored(id, standalone: true))
                               select live.Filter(held => ensured.IsNone && rows.Owned == held.Owned)
                                   .Bind(held => successors.Find(id) || held.Id(ModeKey.DerivedFrom)).Filter(target => target != id).Map(target => (id, target)),
-                None: static () => IO.pure(Option<(Guid, Guid)>.None))))
-            .Bind(unedited => Retire(toHashMap(unedited.Somes()), standalone: false));
+                None: static () => IO.pure(Option<(Guid, Guid)>.None)));
+    }
 
     private IO<Seq<Guid>> Retire(HashMap<Guid, Guid> moves, bool standalone)
         => from catalog in moves.IsEmpty ? IO.pure(Seq<DisplayModeInfo>()) : DisplayModes.Catalog

@@ -383,10 +383,9 @@ internal static class ModeSettings {
         => s_settings.Filter(setting => setting.Constant == constants).Fold(onto, (style, setting) => setting.Read(style, attributes, rows));
 
     internal static Fin<HashMap<ModeKey, ModeValue>> Write(DisplayPipelineAttributes attributes, ViewportStyle change)
-        => from placed in Fault.Unless(change.Changes().Rows.ForAll(static row => s_settings.Exists(setting => row.Key.Within(setting.Field)) || s_unstored.Exists(row.Key.Within)),
-               RhinoReason.Unsupported, change)
-           from rows in s_settings.FoldM(s_emptyRows, (rows, setting) => setting.Write(change, attributes).Map(next => ModeValue.Overlaid(rows, next))).As()
-           select rows;
+        => Fault.Unless(change.Changes().Rows.ForAll(static row => s_settings.Exists(setting => row.Key.Within(setting.Field)) || s_unstored.Exists(row.Key.Within)),
+                RhinoReason.Unsupported, change)
+            .Bind(_ => s_settings.FoldM(s_emptyRows, (rows, setting) => setting.Write(change, attributes).Map(next => ModeValue.Overlaid(rows, next))).As());
 
     // --- [KINDS]
 
@@ -461,7 +460,10 @@ internal static class ModeSettings {
     // --- [ROWS]
 
     private static ModeSetting Row<T>(Expression<Func<ViewportStyle, Option<T>>> field, ModeKey key, Func<string, Option<T>> read, Func<T, ModeValue> write) where T : notnull
-        => Of(Property.Of(field), (_, rows) => rows.Rows.Find(key).Bind(read), (_, value) => HashMap((key, write(value))));
+        => Row(Property.Of(field), key, read, write);
+
+    private static ModeSetting Row<T>(Property<ViewportStyle, Option<T>> field, ModeKey key, Func<string, Option<T>> read, Func<T, ModeValue> write) where T : notnull
+        => Of(field, (_, rows) => rows.Rows.Find(key).Bind(read), (_, value) => HashMap((key, write(value))));
 
     private static ModeSetting Flag(Expression<Func<ViewportStyle, Option<bool>>> field, ModeKey key) => Row(field, key, ModeValue.ReadFlag, static on => on);
 
@@ -480,17 +482,15 @@ internal static class ModeSettings {
     private static ModeSetting Painted(Expression<Func<ViewportStyle, Option<bool>>> field, int bit) => Bit(field, new ModeKey(Objects, "StylizeStyles"), bit, on: true, off: false);
 
     private static Seq<ModeSetting> Controls(Expression<Func<ViewportStyle, ViewportPainting>> painting) {
+        Property<ViewportStyle, ViewportPainting> owner = Property.Of(painting);
         return Property.Derived<ViewportPainting>().Choose(field => {
             ModeKey key = new(Objects, s_media.Find(row => row.Field.Key == field.Key).Map(static row => row.Entry).IfNone($"Stylize{field.Key.Identifier}"));
             return field switch {
-                Property<ViewportPainting, Option<float>> => Some(Row(Named<float>(field.Key), key, ModeValue.Number<float>, static value => value)),
-                Property<ViewportPainting, Option<Color>> => Some(Row(Named<Color>(field.Key), key, ModeValue.ReadColor, static value => value)),
+                Property<ViewportPainting, Option<float>> number => Some(Row(number.Under(owner), key, ModeValue.Number<float>, static value => value)),
+                Property<ViewportPainting, Option<Color>> color => Some(Row(color.Under(owner), key, ModeValue.ReadColor, static value => value)),
                 _ => Option<ModeSetting>.None,
             };
         }).Strict();
-
-        Expression<Func<ViewportStyle, Option<T>>> Named<T>(Key member)
-            => Expression.Lambda<Func<ViewportStyle, Option<T>>>(Expression.Property(painting.Body, member.Identifier), painting.Parameters);
     }
 
     // --- [FACES]

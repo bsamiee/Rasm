@@ -229,7 +229,8 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     private void Paint(RhinoObject obj, Seq<Mesh> meshes, MeshMeasure measure) {
         (uint Document, Guid Object) key = KeyOf(obj);
-        Option<Painted> held = _painted.Find(key).Filter(last =>
+        Option<Painted> previous = _painted.Find(key);
+        Option<Painted> held = previous.Filter(last =>
             last.Samples.Count == meshes.Count && meshes.ForAll(mesh => mesh.VertexColors.Tag.CompareTo(last.Tag) is 0));
         if (held.Exists(last => last.Measure == measure))
             return;
@@ -237,12 +238,15 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
         Seq<double[]> samples = held.Filter(last => last.Measure == measure with { Colors = last.Measure.Colors }).Map(static last => last.Samples)
             .IfNone(() => Session.Run(measure.Read(meshes)).IfFail(error => Session.Failed(error, nameof(UpdateVertexColors))
                 .Return(meshes.Map(static mesh => Enumerable.Repeat(double.NaN, mesh.Vertices.Count).ToArray()).Strict())));
-        MappingTag tag = new() {
-            Id = Id, MappingCRC = unchecked((uint)HashCode.Combine(obj.RuntimeSerialNumber, measure)), MeshTransform = Transform.Identity,
-        };
-        _ = _painted.AddOrUpdate(key, new Painted(measure, samples, tag));
-        _ = measure.Colors.Paint(meshes.Zip(samples, static (mesh, values) => (mesh, values)).Strict()).IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
-        _ = meshes.Iter(mesh => { mesh.VertexColors.Tag = tag; });
+        _ = measure.Colors.Paint(meshes.Zip(samples, static (mesh, values) => (mesh, values)).Strict()).Match(
+            Succ: _ => {
+                MappingTag tag = new() {
+                    Id = Id, MappingCRC = unchecked((uint)HashCode.Combine(obj.RuntimeSerialNumber, measure)), MeshTransform = Transform.Identity,
+                };
+                Painted next = new(measure, samples, tag);
+                return meshes.Iter(mesh => { mesh.VertexColors.Tag = tag; })
+                    .Return(ignore(_painted.SwapKey(key, current => current == previous ? Some(next) : current)));
+            }, Fail: static error => Session.Failed(error, nameof(UpdateVertexColors)));
     }
 
     // --- [DRAWING]
@@ -275,7 +279,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     private static (uint Document, Guid Object) KeyOf(RhinoObject obj) => (Conversions.Unset(Conversions.Serial(obj.Document)), obj.Id);
 
     private void Forget(Func<(uint Document, Guid Object), bool> leaves)
-        => Contain(() => (toSeq(_painted.Keys) + toSeq(_pictured.Keys)).Filter(leaves).Strict().Iter(Discard));
+        => Contain(() => (toSeq(_painted.Keys) + toSeq(_pictured.Keys)).Filter(leaves).Distinct().Strict().Iter(key => Discard(key)));
 
     private Unit Discard((uint Document, Guid Object) key) {
         _ = _pictured.Find(key).Bind(static held => held.Name).Iter(static name => ignore(TextureCache.Remove(name)));

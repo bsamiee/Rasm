@@ -117,12 +117,11 @@ internal static class ArchEditing {
 
     private static Seq<Command<ArchState>> BayOptions(CommandRun run, StateSource<ArchState> source) => [
         new Command<ArchState>.Run(state =>
-            from bay in AskBay(run.Document, state)
-            from edited in run.Edit("What to change on this arch", ArchState.OneBay(source, bay), OfOne, [
+            AskBay(run.Document, state)
+            .Bind(bay => run.Edit("What to change on this arch", ArchState.OneBay(source, bay), OfOne, [
                 new Command<ArchState>.Run(_ => run.Commit("Arch like its row", source.Write(new Commit<ArchState>("Arch like its row",
                     row => row.Touched ? row.Arch.Matched(bay).Map(row.With) : row)))) { Name = "LikeRow" },
-            ])
-            select edited) { Name = "OneArch", Shown = static state => state.Bays > 1 },
+            ]))) { Name = "OneArch", Shown = static state => state.Bays > 1 },
         new Command<ArchState>.Run(_ => run.Edit("What to change on every arch", ArchState.EveryBay(source), OfOne)) {
             Name = "EveryArch", Shown = static state => !state.Arch.Row.Altered.IsEmpty,
         },
@@ -140,10 +139,9 @@ internal static class ArchEditing {
 
     private static Seq<Command<ArchState>> Placing(CommandRun run, Seq<Guid> ids) => [
         .. Seq(("Transform", false), ("Copy", true)).Map(choice => new Command<ArchState>.Run(state =>
-            from arches in ArchObjects.Definition.States(run.Document).Read.Map(rows => rows.Filter(row => ids.Exists(row.Owner.Id.Equals)).Map(static row => row.State).Strict())
-            from moved in Transformed(run.Document, ids, state.Arch.Span.Frame, ViewportTarget.Active, choice.Item1, choice.Item2, (transform, _) =>
-                Monoid.combine(arches.Map(arch => arch.Moved(transform).Map(static next => ArchPreview.Contour(next, ArchPreview.Previous)).IfFail(Widget.Empty))))
-            select moved) { Name = choice.Item1, Shown = _ => run.Mode is RunMode.Interactive }),
+            ArchObjects.Definition.States(run.Document).Read.Map(rows => rows.Filter(row => ids.Exists(row.Owner.Id.Equals)).Map(static row => row.State).Strict())
+            .Bind(arches => Transformed(run.Document, ids, state.Arch.Span.Frame, ViewportTarget.Active, choice.Item1, choice.Item2, (transform, _) =>
+                Monoid.combine(arches.Map(arch => arch.Moved(transform).Map(static next => ArchPreview.Contour(next, ArchPreview.Previous)).IfFail(Widget.Empty)))))) { Name = choice.Item1, Shown = _ => run.Mode is RunMode.Interactive }),
     ];
 
     internal static IO<Unit> Transformed(RhinoDoc doc, Seq<Guid> owners, Plane datum, ViewportTarget target, string name, bool copy, Func<Transform, RhinoViewport, Widget> preview) {
@@ -155,11 +153,10 @@ internal static class ArchEditing {
                from moved in Viewports.With(doc, target, row => Prompt.Of(name, gumball
                    .Previewed(move => move.ObjectTransform.Map(transform => preview(transform, row.Viewport)).IfNone(Widget.Empty)) with { Steps = None }).Ask(doc))
                from changed in moved.ObjectTransform.Filter(static transform => !transform.IsIdentity).Traverse(transform =>
-                   from accepted in GumballRequest.On(doc, subjects, placement)
-                   from placed in Commits.Commit(doc, name, ObjectEdits.Transform(doc,
+                   GumballRequest.On(doc, subjects, placement)
+                   .Bind(accepted => Commits.Commit(doc, name, ObjectEdits.Transform(doc,
                        new ObjectTarget.Serials(accepted.Subjects.Choose(static subject => subject.RuntimeSerial)), transform,
-                       deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews(Deferred: true))
-                   select placed).As()
+                       deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews(Deferred: true)))).As()
                select unit;
     }
 

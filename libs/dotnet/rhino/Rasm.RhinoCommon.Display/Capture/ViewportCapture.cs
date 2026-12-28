@@ -126,13 +126,16 @@ public sealed record ViewportCapture(ViewportSet Views) {
 
     private IO<(Seq<CameraView> Cameras, Guid Mode, bool Renders)> Shown(RhinoDoc doc, Guid view)
         => from sampled in IO.lift(Fault.Unless(Samples.ForAll(static count => count > 0), RhinoReason.OutOfRange, Samples))
-           from stated in Viewports.With(doc, view, row => IO.lift(() =>
-               from mode in (Mode || Style.Map(static style => style.Definition.Base) || Viewports.Mode(row.Viewport)).ToFin(Fault.Of(RhinoReason.Missing, row.Id))
-               from cameras in Cameras.IsEmpty ? CameraView.Of(row.Viewport, doc).Map(static own => Seq(own)) : Fin.Succ(Cameras.Map(camera => camera.In(Viewports.Units(doc, row.Viewport))).Strict())
-               from sized in cameras.Traverse(camera => Pixels.Map(size => camera.Sized(size)).IfNone(camera)).As()
-               select (Cameras: sized, Mode: mode)))
+           from stated in Viewports.With(doc, view, row => IO.lift(() => Framed(doc, row)))
            from renders in DisplayModes.With(stated.Mode, static mode => IO.lift(() => DisplayModes.HostsRenderer(mode)))
            select (stated.Cameras, stated.Mode, renders);
+
+    private Fin<(Seq<CameraView> Cameras, Guid Mode)> Framed(RhinoDoc doc, ViewportRef row)
+        => from mode in (Mode || Style.Map(static style => style.Definition.Base) || Viewports.Mode(row.Viewport)).ToFin(Fault.Of(RhinoReason.Missing, row.Id))
+           let units = Viewports.Units(doc, row.Viewport)
+           from cameras in Cameras.IsEmpty ? CameraView.Of(row.Viewport, doc).Map(static own => Seq(own)) : Cameras.Map(camera => camera.In(units)).Strict()
+           from sized in cameras.Traverse(camera => Pixels.Map(size => camera.Sized(size)).IfNone(camera)).As()
+           select (sized, mode);
 
     [SupportedOSPlatform("macos")]
     private IO<Seq<T>> Drawn<T>(RhinoDoc doc, Guid view, Func<ViewTile, IO<T>> read)
@@ -206,8 +209,8 @@ public sealed record ViewportCapture(ViewportSet Views) {
                 .Map(_ => picture));
 
     private IO<Bitmap> Hosted(ViewportRef row, Guid mode, CameraView camera)
-        => (from possible in IO.lift(Fault.Unless(IncludesPlugInDrawing, RhinoReason.Unsupported, nameof(IncludesPlugInDrawing)))
-            from picture in Styled(mode, draft =>
+        => (IO.lift(Fault.Unless(IncludesPlugInDrawing, RhinoReason.Unsupported, nameof(IncludesPlugInDrawing)))
+            .Bind(_ => Styled(mode, draft =>
                 from id in draft is null ? IO.pure(mode) : Scopes.Acquired(IO.lift(() => {
                     draft.InMenu = false;
                     return Conversions.Present(DisplayModeDescription.AddDisplayMode(draft)).ToFin(Fault.Of(RhinoReason.Declined, mode));
@@ -225,8 +228,7 @@ public sealed record ViewportCapture(ViewportSet Views) {
                     PagePrint.ScaleItems(settings, ScaleScreenItems ? Enlarged(camera.Pixels, row.Viewport.Size) : 1d);
                 })
                 from bitmap in Calls.Of(() => ViewCapture.CaptureToBitmap(settings))
-                select bitmap, Samples)
-            select picture).Bracket().OnMainThread;
+                select bitmap, Samples))).Bracket().OnMainThread;
 }
 
 [Description("A part of a view as it is captured. Each layer lies where the part does in the whole picture")]
@@ -329,15 +331,15 @@ public sealed class ViewTile {
     }
 
     private static unsafe rhino_view_capture Stated(ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
-        => request with { view = Viewed(view), description = draft is null ? null : (DisplayAttrsMgrListDesc*)draft.NonConstPointer() };
-
-    private static unsafe rhino_render_view Viewed(ViewInfo view)
-        => new() {
-            viewport = (ON_Viewport*)Interop.NativeNonConstPointer(view.Viewport),
-            blur = (rhino_focal_blur)view.FocalBlurMode,
-            blur_distance = view.FocalBlurDistance,
-            blur_aperture = view.FocalBlurAperture,
-            blur_jitter = view.FocalBlurJitter,
-            blur_samples = view.FocalBlurSampleCount,
+        => request with {
+            view = new rhino_render_view {
+                viewport = (ON_Viewport*)Interop.NativeNonConstPointer(view.Viewport),
+                blur = (rhino_focal_blur)view.FocalBlurMode,
+                blur_distance = view.FocalBlurDistance,
+                blur_aperture = view.FocalBlurAperture,
+                blur_jitter = view.FocalBlurJitter,
+                blur_samples = view.FocalBlurSampleCount,
+            },
+            description = draft is null ? null : (DisplayAttrsMgrListDesc*)draft.NonConstPointer(),
         };
 }

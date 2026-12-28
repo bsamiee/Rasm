@@ -165,10 +165,12 @@ public static class Details {
                 .Map(pattern => new DetailHatch(row.Id, pattern, row.SectionPen, FollowsPaper(doc, pattern)))).Strict(),
                 worn.Map(static row => row.Style.Section.Name).Distinct().Strict())).Bracket().OnMainThread;
 
-    internal static Seq<ClippingPlaneObject> Cutting(RhinoDoc doc, DetailViewObject detail)
-        => detail.Viewport.DisplayMode is { DisplayAttributes.UseSectionStyles: true }
+    internal static Seq<ClippingPlaneObject> Cutting(RhinoDoc doc, DetailViewObject detail) {
+        using DisplayModeDescription? mode = detail.Viewport.DisplayMode;
+        return mode is { DisplayAttributes.UseSectionStyles: true }
             ? Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(detail.Viewport, includeHidden: true))
             : [];
+    }
 
     private static bool FollowsPaper(RhinoDoc doc, HatchPattern pattern)
         => pattern is { FillType: HatchPatternFillType.Lines, AlwaysModelDistances: false }

@@ -62,9 +62,8 @@ internal sealed record LookControls(Look.Stack Look, Seq<Look.Stack> Variations)
         return new(new Key.Named(choice.Name).Under(new Key.Named(nameof(LookControl.Choice))), choice.Name,
             grade => Some(offered.Find(variation => To(variation).Share(grade) >= 0.5d).Map(static variation => variation.Id))) {
             Write = Some<Func<EffectChain, Option<Guid>, Fin<EffectChain>>>((grade, chosen) =>
-                from cleared in offered.Filter(variation => chosen != Some(variation.Id)).FoldM(grade, (held, variation) => Set(held, To(variation), 0d)).As()
-                from picked in offered.Find(variation => chosen == Some(variation.Id)).Match(Some: variation => Set(cleared, To(variation), 1d), None: () => cleared)
-                select picked),
+                offered.Filter(variation => chosen != Some(variation.Id)).FoldM(grade, (held, variation) => Set(held, To(variation), 0d)).As()
+             .Bind(cleared => offered.Find(variation => chosen == Some(variation.Id)).Match(Some: variation => Set(cleared, To(variation), 1d), None: () => cleared))),
             Domain = _ => new Domain<Option<Guid>>.Offered([None, .. offered.Map(static variation => Some(variation.Id))]),
         };
     }

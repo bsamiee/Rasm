@@ -69,7 +69,8 @@ internal sealed class GraphicScene : IDisposable {
         => graphics.Bind(static graphic => graphic switch {
             Graphic.Picture picture => Seq(picture.Image),
             Graphic.Held held => Pictures(held.Graphics),
-            _ => Seq<DisplayImage>(),
+            Graphic.Geometry or Graphic.Points or Graphic.Arrows or Graphic.Words or Graphic.Dot or Graphic.Panel or Graphic.Sprites or Graphic.Object
+                or Graphic.Block or Graphic.Outlined or Graphic.TechnicalWires or Graphic.Custom => [],
         });
 
     private IO<Func<DisplayPipeline, Rectangle, Fin<Unit>>> Loaded(DisplayImage source)
@@ -155,7 +156,7 @@ file sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, Rec
                 .Map(static parts => parts.Flatten().Strict())
                 .Map<Func<DisplayPipeline, Fin<Unit>>>(meshes => pipeline => pipeline.DrawPattern(meshes, pattern)),
             Finish.Gradient fill when !fill.Value.Enabled => Batch(drawn.Shapes, piece => piece.DuplicateFaces(drawn.Faces).Bind(part => (part, fill.Boundary.ToSeq()) switch {
-                (Hatch hatch, [var pen]) => Batch(Seq(true, false), outer => Framed(() => hatch.Get3dCurves(outer), pen, drawn.Width)),
+                (Hatch hatch, [var pen]) => Batch<bool>([true, false], outer => Framed(() => hatch.Get3dCurves(outer), pen, drawn.Width)),
                 (LineCurve line, [var pen]) => Curves([line], pen, drawn.Width),
                 (Hatch or LineCurve or Mesh, _) => IO.pure<Func<DisplayPipeline, Fin<Unit>>>(static _ => unit),
                 _ => Unsupported(part.GetType()),

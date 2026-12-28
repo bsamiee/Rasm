@@ -56,8 +56,8 @@ public static class HostTheme {
         }, font.SizeInPoints));
 
     public static IO<HostAppearance> Read(FontCatalog fonts, Option<RhinoDoc> doc = default)
-        => (from font in Font()
-            from appearance in IO.lift(() => new HostAppearance(
+        => (Font()
+            .Map(font => new HostAppearance(
                 new(RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.ActiveCaption))),
@@ -66,8 +66,7 @@ public static class HostTheme {
                 ControlHeight = float.Max(20f, MathF.Ceiling(font.Size * 1.9f)),
                 Format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)),
                 Choices = DisplayChoice.Current,
-            })
-            select appearance).OnMainThread;
+            })).OnMainThread;
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => Read(platform.Fonts, doc).Map(rhino => platform with {

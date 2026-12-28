@@ -68,9 +68,8 @@ internal sealed class EnginePipeline : RenderPipeline {
         => (_source, _engine, _preview, _context) = (source, engine, preview, context);
 
     internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, Option<RenderCrop> crop, RunMode mode, bool preview)
-        => from camera in crop.Traverse(held => CameraView.Read(doc, ViewportTarget.Of(held.View)).Bind(view => IO.lift(held.Placed(view)))).As()
-           from session in Run(new RenderSource(doc, camera, crop), engine, mode, preview, IO.pure)
-           select session;
+        => crop.Traverse(held => CameraView.Read(doc, ViewportTarget.Of(held.View)).Bind(view => IO.lift(held.Placed(view)))).As()
+        .Bind(camera => Run(new RenderSource(doc, camera, crop), engine, mode, preview, IO.pure));
 
     internal static IO<T> Run<T>(RenderSource source, RenderEngine engine, RunMode mode, bool preview, Func<Guid, IO<T>> finished)
         => (from plugIn in IO.lift(Session.PlugIn)

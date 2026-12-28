@@ -123,16 +123,15 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
         => IO.lift(() => PictureAppearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
 
     private IO<PictureAppearance> Surface(RhinoDoc doc)
-        => from surface in Appearance(doc)
-           from look in surface switch {
-               PhysicalMaterial physical => physical.Textures.Find(static map => map is { Role: TextureType.PBR_BaseColor, Enabled: true }).Bind(static map => map.File).Match(
-                   Some: file => PictureFile.Read(file.To()).Bind(picture => Measured(picture, physical.Repeat)),
-                   None: () => IO.pure(Plain(physical.BaseColor))),
-               StoredMaterial { Content: var content } => use(() => content.ToMaterial(RenderTexture.TextureGeneration.Skip))
-                   .Map(static simulation => Plain(new Color4f(simulation.DiffuseColor))).Bracket().OnMainThread,
-               _ => IO.fail<PictureAppearance>(Fault.Of(RhinoReason.Unsupported, Name)),
-           }
-           select look;
+        => Appearance(doc)
+        .Bind(surface => surface switch {
+            PhysicalMaterial physical => physical.Textures.Find(static map => map is { Role: TextureType.PBR_BaseColor, Enabled: true }).Bind(static map => map.File).Match(
+                Some: file => PictureFile.Read(file.To()).Bind(picture => Measured(picture, physical.Repeat)),
+                None: () => IO.pure(Plain(physical.BaseColor))),
+            StoredMaterial { Content: var content } => use(() => content.ToMaterial(RenderTexture.TextureGeneration.Skip))
+                .Map(static simulation => Plain(new Color4f(simulation.DiffuseColor))).Bracket().OnMainThread,
+            _ => IO.fail<PictureAppearance>(Fault.Of(RhinoReason.Unsupported, Name)),
+        });
 
     private static PictureAppearance Plain(Color4f color) => PictureAppearance.Of(Palette.Of(RhinoTheme.ToUnicolour(color)));
 

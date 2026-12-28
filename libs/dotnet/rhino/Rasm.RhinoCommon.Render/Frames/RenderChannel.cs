@@ -202,7 +202,6 @@ public closed record RenderChannel {
                 stride = pitch,
                 region = region,
                 pixel_size = (uint)pixelBytes,
-                bottom_up = false,
             };
             return fill(&pixels);
         }

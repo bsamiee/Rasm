@@ -47,9 +47,8 @@ public sealed record RenderWindowView(Func<IO<Option<RenderFrame>>, HostView.Sec
 
     internal static IO<Unit> Register(RenderTabs tabs, Seq<RenderWindowView> views)
         => Registered(views.Filter(static view => view.Side.IsNone), (_, section, host, engine, plugIn) =>
-            from icon in section.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
-            from registered in IO.lift(() => { tabs.RegisterTab(plugIn, host, engine, section.Title.Local, icon.ValueUnsafe()); })
-            select registered);
+            section.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
+         .Bind(icon => IO.lift(() => { tabs.RegisterTab(plugIn, host, engine, section.Title.Local, icon.ValueUnsafe()); })));
 
     internal static IO<Unit> Register(RenderPanels panes, Seq<RenderWindowView> views)
         => Registered(views.Filter(static view => view.Side.IsSome), (view, section, host, engine, plugIn) => IO.lift(() => view.Side.Iter(side =>

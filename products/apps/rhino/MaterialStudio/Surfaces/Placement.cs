@@ -179,9 +179,8 @@ internal static class Placement {
             .Filter(static finish => finish.IsMapped);
 
     private static IO<Option<SettingOut>> Read(StudioState state)
-        => from worn in Worn(state).Traverse(finish => Numbers(state, finish).Map(bond => (Finish: finish, Bond: bond))).As()
-           from found in SettingOut.Read(state.Document, state.Units, state.Targets, worn)
-           select found;
+        => Worn(state).Traverse(finish => Numbers(state, finish).Map(bond => (Finish: finish, Bond: bond))).As()
+        .Bind(worn => SettingOut.Read(state.Document, state.Units, state.Targets, worn));
 
     internal static IO<Option<SettingOut>> Existing(StudioState state) => Worn(state).IsSome ? Read(state) : IO.pure(Option<SettingOut>.None);
 

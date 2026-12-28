@@ -23,10 +23,9 @@ internal sealed record PaneRaster(DisplayBitmap Image, ResourceLease Lease) : ID
     internal static IO<PaneRaster> Of(PaneRenderer renderer, PresentedPane pane, float scale, Option<(SKImage Image, SKRect Frame)> behind = default)
         => SKRectI.Ceiling(SKRect.Create(pane.Frame.Width * scale, pane.Frame.Height * scale), outwards: true).Size switch {
             { Width: > 0, Height: > 0 } pixels =>
-                (from bitmap in use(() => new System.Drawing.Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppPArgb))
-                 from raster in Painted(bitmap, renderer, pane, scale, behind).Transferring(
-                     lease => IO.lift(() => new PaneRaster(new DisplayBitmap(bitmap), lease)), static lease => IO.lift(lease.Dispose))
-                 select raster).Bracket(),
+                (use(() => new System.Drawing.Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppPArgb))
+                 .Bind(bitmap => Painted(bitmap, renderer, pane, scale, behind).Transferring(
+                     lease => IO.lift(() => new PaneRaster(new DisplayBitmap(bitmap), lease)), static lease => IO.lift(lease.Dispose)))).Bracket(),
             var pixels => IO.fail<PaneRaster>(Fault.Of(RhinoReason.OutOfRange, pixels)),
         };
 

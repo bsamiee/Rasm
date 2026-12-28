@@ -22,7 +22,7 @@ internal static partial class GdiPrinting {
         => marks.MapM(mark => mark is PageMark.Text text ? page.Format(text.Content).Map(words => (Mark: mark, Words: words))
             : IO.pure((Mark: mark, Words: ""))).Bind(worded => page.Settings.Match(
                 Some: stated => page.Drawn(stated, settings => Job(page.Ink, worded, printer, copies, settings)),
-                None: () => Job(page.Ink, worded, printer, copies, null))).OnMainThread;
+                None: () => Job(page.Ink, worded, printer, copies, layout: null))).OnMainThread;
 
     private static IO<Unit> Job(PagePrint print, Seq<(PageMark Mark, string Words)> marks, string printer, int copies, ViewCaptureSettings? layout)
         => from job in use(static () => new PrintDocument { PrintController = new StandardPrintController() })
@@ -64,10 +64,10 @@ internal static partial class GdiPrinting {
             using (Graphics surface = Graphics.FromImage(bitmap)) {
                 surface.Clear(Color.White);
                 Device(surface, dc => {
-                    _ = Fault.Unless(SetViewportOrgEx(dc, -area.X, -area.Y, 0) != 0 && DrawWithGDI(info, dc, 0, 1) != 0,
+                    _ = Fault.Unless(SetViewportOrgEx(dc, -area.X, -area.Y, 0) is not 0 && DrawWithGDI(info, dc, 0, 1) is not 0,
                         RhinoReason.Declined, area).ThrowIfFail();
                     _ = Fault.Unless((string.IsNullOrEmpty(settings.HeaderText) && string.IsNullOrEmpty(settings.FooterText))
-                        || DrawHeaderAndFooter(info, dc) != 0, RhinoReason.Declined, area).ThrowIfFail();
+                        || DrawHeaderAndFooter(info, dc) is not 0, RhinoReason.Declined, area).ThrowIfFail();
                 });
             }
             printer.DrawImageUnscaled(bitmap, area.Location);

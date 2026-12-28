@@ -69,9 +69,8 @@ public closed record CameraLens {
     internal Fin<Unit> Project(ViewportInfo camera, double distance, Vector3d up)
         => this switch {
             Parallel { Scale: var scale } =>
-                from changed in Fault.Unless(camera.ChangeToParallelProjection(symmetricFrustum: true), RhinoReason.Declined, this)
-                from scaled in Try.lift(() => camera.SetViewScale(scale.X, scale.Y, scale.Z)).Run()
-                select scaled,
+                Fault.Unless(camera.ChangeToParallelProjection(symmetricFrustum: true), RhinoReason.Declined, this)
+                    .Bind(_ => Try.lift(() => camera.SetViewScale(scale.X, scale.Y, scale.Z)).Run()),
             Perspective { TwoPoint: true } => Fault.Unless(camera.ChangeToTwoPointPerspectiveProjection(distance, up, camera.Camera35mmLensLength), RhinoReason.Declined, this),
             Perspective => Fault.Unless(camera.ChangeToPerspectiveProjection(distance, symmetricFrustum: true, camera.Camera35mmLensLength), RhinoReason.Declined, this),
         };

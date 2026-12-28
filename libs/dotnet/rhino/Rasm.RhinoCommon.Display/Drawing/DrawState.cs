@@ -8,11 +8,7 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum DepthClearing {
-    None = (int)rhino_frame_push_flags.none,
-    Restored = (int)rhino_frame_push_flags.clears_depth,
-    InPlace = (int)rhino_frame_push_flags.clears_depth_in_place,
-}
+public enum DepthClearing { None, Restored, InPlace }
 
 public sealed record DrawState {
     public Option<ViewportInfo> Projection { get; init; }
@@ -36,29 +32,31 @@ public sealed record DrawState {
     public Option<Func<DisplayPipeline, Func<DisplayPipeline, Fin<Unit>>, Fin<Unit>>> Scope { get; init; }
 
     private rhino_frame_push_flags Flags
-        => (rhino_frame_push_flags)DepthClearing
+        => (DepthClearing switch {
+            DepthClearing.None => rhino_frame_push_flags.none,
+            DepthClearing.Restored => rhino_frame_push_flags.clears_depth,
+            DepthClearing.InPlace => rhino_frame_push_flags.clears_depth_in_place,
+        })
             | (BackBuffer ? rhino_frame_push_flags.saves_back_buffer : rhino_frame_push_flags.none)
             | (ColorLocked ? rhino_frame_push_flags.disables_color_write : rhino_frame_push_flags.none)
             | (Attributes.IsEmpty ? rhino_frame_push_flags.none : rhino_frame_push_flags.saves_attributes);
 
-    private Seq<Func<DisplayPipeline, Func<DisplayPipeline, Fin<Unit>>, Fin<Unit>>> Pushes => (Seq(
-        Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Side.IsSome || !StandsFor.IsEmpty || Flags is not rhino_frame_push_flags.none, Pushed<nint>(PushFrame, PopFrame)),
-        Conversions.Present(!Attributes.IsEmpty, Pushed(
-            pipeline => EditStage.InPlace<DisplayPipelineAttributes>().Apply(pipeline.DisplayPipelineAttributes, Attributes).Map(unit).RunSafe(), static (_, _) => unit)),
-        Conversions.Present(Projection2d, Pushed(static pipeline => Try.lift(pipeline.Flush).Run().Bind(_ => Try.lift(pipeline.Push2dProjection).Run()),
-            static (pipeline, _) => (Try.lift(pipeline.Flush).Run(), Try.lift(pipeline.PopProjection).Run()).Apply(static (_, _) => unit).As()))) + ClippingPlanes.Map(static plane => Some(Clipped(plane))) + Seq(
-        ModelTransform.Map(motion => Pushed(pipeline => pipeline.PushModelTransform(pipeline.ModelTransform * motion), static pipeline => pipeline.PopModelTransform())),
-        DepthTesting.Map(enabled => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting())),
-        DepthWriting.Map(enabled => Pushed(pipeline => pipeline.PushDepthWriting(enabled), static pipeline => pipeline.PopDepthWriting())),
-        CullFaceMode.Map(mode => Pushed(pipeline => pipeline.PushCullFaceMode(mode), static pipeline => pipeline.PopCullFaceMode())),
-        DepthMode.Map(mode => Replaced(static pipeline => pipeline.DepthMode, static (pipeline, held) => pipeline.DepthMode = held, mode)),
-        ZBiasMode.Map(mode => Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode)),
-        Scope)).Somes();
-
     // --- [DRAWING]
 
     public Func<DisplayPipeline, Fin<Unit>> Around(Func<DisplayPipeline, Fin<Unit>> draw)
-        => Pushes.FoldBack(draw, static (body, push) => pipeline => Try.lift(() => push(pipeline, body)).Run());
+        => (Seq(
+            Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Side.IsSome || !StandsFor.IsEmpty || Flags is not rhino_frame_push_flags.none, Pushed<nint>(PushFrame, PopFrame)),
+            Conversions.Present(!Attributes.IsEmpty, Pushed(
+                pipeline => EditStage.InPlace<DisplayPipelineAttributes>().Apply(pipeline.DisplayPipelineAttributes, Attributes).Map(unit).RunSafe(), static (_, _) => unit)),
+            Conversions.Present(Projection2d, Pushed(static pipeline => Try.lift(pipeline.Flush).Run().Bind(_ => Try.lift(pipeline.Push2dProjection).Run()),
+                static (pipeline, _) => (Try.lift(pipeline.Flush).Run(), Try.lift(pipeline.PopProjection).Run()).Apply(static (_, _) => unit).As()))) + ClippingPlanes.Map(static plane => Some(Clipped(plane))) + Seq(
+            ModelTransform.Map(motion => Pushed(pipeline => pipeline.PushModelTransform(pipeline.ModelTransform * motion), static pipeline => pipeline.PopModelTransform())),
+            DepthTesting.Map(enabled => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting())),
+            DepthWriting.Map(enabled => Pushed(pipeline => pipeline.PushDepthWriting(enabled), static pipeline => pipeline.PopDepthWriting())),
+            CullFaceMode.Map(mode => Pushed(pipeline => pipeline.PushCullFaceMode(mode), static pipeline => pipeline.PopCullFaceMode())),
+            DepthMode.Map(mode => Replaced(static pipeline => pipeline.DepthMode, static (pipeline, held) => pipeline.DepthMode = held, mode)),
+            ZBiasMode.Map(mode => Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode)),
+            Scope)).Somes().FoldBack(draw, static (body, push) => pipeline => Try.lift(() => push(pipeline, body)).Run());
 
     // --- [SCOPES]
 

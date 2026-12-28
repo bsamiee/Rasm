@@ -123,12 +123,11 @@ public sealed class SceneQueue : ChangeQueue {
 
     [Description("Content by its id in the document")]
     public IO<(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment)> Content(Guid id)
-        => from original in IO.lift(() => _viewed.Bind(viewed => Optional(RenderContent.FromId(viewed.Document, id))))
-           from found in IO.lift(() => (
+        => IO.lift(() => _viewed.Bind(viewed => Optional(RenderContent.FromId(viewed.Document, id))))
+        .Map(original => (
                Optional(MaterialFromOriginalInstanceId(id)) | original.Bind(static held => Optional(held as RenderMaterial)),
                Optional(TextureFromOriginalInstanceId(id)) | original.Bind(static held => Optional(held as RenderTexture)),
-               Optional(EnvironmentFromOriginalInstanceId(id)) | original.Bind(static held => Optional(held as RenderEnvironment))))
-           select found;
+               Optional(EnvironmentFromOriginalInstanceId(id)) | original.Bind(static held => Optional(held as RenderEnvironment))));
 
     [Description("Contents of the document behind a hash")]
     public IO<Seq<Guid>> Users(uint hash)

@@ -137,7 +137,8 @@ public sealed record PagePrint {
     internal IO<PagePrint> On(RhinoPageView page)
         => from extent in Layouts.Extent(page)
            from tolerance in IO.lift(() => Quantities.From(page.Document.PageAbsoluteTolerance, page.Document.PageUnits)).OnMainThread
-           from current in IO.lift(Fault.Unless(Page.ForAll(planned => extent.Width.Equals(planned.Width, tolerance) && extent.Height.Equals(planned.Height, tolerance)),
+           from current in IO.lift(Fault.Unless(Page.ForAll(planned => extent.Width >= planned.Width - tolerance && extent.Width <= planned.Width + tolerance
+               && extent.Height >= planned.Height - tolerance && extent.Height <= planned.Height + tolerance),
                RhinoReason.Mismatched, (extent, Page)))
            select this with { Page = extent };
 

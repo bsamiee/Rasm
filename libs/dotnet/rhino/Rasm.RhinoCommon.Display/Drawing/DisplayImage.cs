@@ -153,7 +153,7 @@ public closed record DisplayImage {
                                 region = new System.Drawing.Rectangle(System.Drawing.Point.Empty, pixels.Size),
                                 format = (rhino_pixel_format)pixels.Format.Key,
                                 pixel_size = (uint)pixels.Format.Bytes,
-                                bottom_up = pixels.BottomUp,
+                                bottom_up = Convert.ToByte(pixels.BottomUp),
                             },
                         },
                     };

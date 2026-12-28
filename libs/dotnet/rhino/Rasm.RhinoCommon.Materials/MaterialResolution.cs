@@ -234,8 +234,8 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
     }
 
     internal static IO<Option<ShownSurface>> Ground(RhinoDoc doc, ViewportInfo projection) {
-        return from found in RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, Level)
-               from sheet in found.Traverse(level => {
+        return RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, Level)
+               .Bind(found => found.Traverse(level => {
                    double reach = 10d * (projection.FrustumFar + projection.FrustumWidth);
                    Interval side = new(-reach, reach);
                    Plane plane = new(projection.CameraLocation with { Z = level.Height }, Vector3d.ZAxis);
@@ -243,8 +243,7 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
                        _ = mesh.Faces.ConvertQuadsToTriangles();
                        return new ShownSurface(mesh, level.Material, level.Material, _ => (_, place) => level.Frame * place);
                    });
-               }).As()
-               select sheet;
+               }).As());
 
         Fin<Option<(Guid Material, double Height, Transform Frame)>> Level(GroundPlane ground) {
             SceneGround level = new(ground.Enabled, ground.Altitude, ground.ShadowOnly, ground.ShowUnderside, None, ground.TextureSize, ground.TextureOffset, ground.TextureRotation);

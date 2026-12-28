@@ -82,9 +82,8 @@ public sealed record FrameLayers {
 
     private Fin<Option<Camera>> Registered(Option<CameraView> frame, CameraView full, Seq<RenderChannel.Standard> channels) {
         bool normals = ViewSpace && channels.Exists(static channel => channel == RenderGuide.Normal.Channel);
-        return from matched in Fault.Unless(!(normals || Position) || frame.ForAll(held => held.SameProjection(full.In(held.Unit))), RhinoReason.Mismatched, full)
-               from view in normals ? full.Imaging.Map(Some) : Option<Camera>.None
-               select view;
+        return Fault.Unless(!(normals || Position) || frame.ForAll(held => held.SameProjection(full.In(held.Unit))), RhinoReason.Mismatched, full)
+            .Bind(_ => normals ? full.Imaging.Map(Some) : Option<Camera>.None);
     }
 
     private IO<Seq<FrameLayer>> Layered(IRenderedFrame frame, RhinoDoc doc, RenderChannel.Standard channel, Rectangle window, CameraView full, Option<Camera> normals, Seq<RenderOwnerId> owners) {

@@ -32,9 +32,8 @@ internal sealed record ProofPaper(Option<SheetSize> Size = default) : INamedValu
     internal Fin<(Sheet Sheet, DrawingScale Scale)> Holding((UnitsNet.Length Width, UnitsNet.Length Height) print, UnitsNet.Length margin) {
         DraftingConvention practice = Size.Map(static size => DraftingConvention.Of(size) with { Sizes = [size] })
             .IfNone(static () => FrameRatio.Metric(LocalText.Culture) ? DraftingConvention.Iso : DraftingConvention.Ncs);
-        return from scales in ScaleSeries.Validated(practice.Scales.Members.Filter(static scale => scale <= DrawingScale.Full).Strict(), practice.Scales.Notation)
-               from sheet in (practice with { Scales = scales }).Fit(print.Width, print.Height, Some(margin)).ToFin(Fault.Of(RhinoReason.OutOfRange, print))
-               select sheet;
+        return ScaleSeries.Validated(practice.Scales.Members.Filter(static scale => scale <= DrawingScale.Full).Strict(), practice.Scales.Notation)
+            .Bind(scales => (practice with { Scales = scales }).Fit(print.Width, print.Height, Some(margin)).ToFin(Fault.Of(RhinoReason.OutOfRange, print)));
     }
 }
 

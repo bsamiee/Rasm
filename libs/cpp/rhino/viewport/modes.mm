@@ -525,8 +525,7 @@ auto settings_of(const CDisplayPipelineAttributes& attributes) -> rhino_mode_set
         .background_style = attributes.BackgroundStyleOverride(),
         .has_iso = effect != nullptr,
         .custom_render_meshes = attributes.SupportsCustomRenderMeshes(),
-        .post_gamma = attributes.m_customLinearWorkflowSettings.PostProcessGammaOn(),
-        .reserved = {}
+        .post_gamma = attributes.m_customLinearWorkflowSettings.PostProcessGammaOn()
     };
 }
 

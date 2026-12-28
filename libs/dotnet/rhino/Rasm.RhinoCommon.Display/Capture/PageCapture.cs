@@ -99,14 +99,17 @@ public sealed record PageCapture {
             Some: views => Viewports.Resolve(doc, views).Bind(rows => rows.Filter(row => Kind.ForAll(kind => row.Viewport.ViewportType == kind)).MapM(row => Page(doc, row))),
             None: () => IO.pure(_print.Map(print => new PrintedPage(this, print, text => FieldText.Format(doc, text))).ToSeq())).OnMainThread;
 
+    private Fin<PagePrint> Fitted(Size pixels, Option<(UnitsNet.Length Width, UnitsNet.Length Height)> extent)
+        => Fault.Unless(_density is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, _density).Bind(_ =>
+            PagePrint.Validated(extent.Map(static size => new PrintPaper(size.Width, size.Height)).IfNone(() => new PrintPaper(
+                UnitsNet.Length.FromInches(pixels.Width / _density), UnitsNet.Length.FromInches(pixels.Height / _density))), _density));
+
     private IO<PrintedPage> Page(RhinoDoc doc, ViewportRef row)
         => from layout in IO.lift(() => Optional(row.View as RhinoPageView).Filter(_ => Named.IsNone && row.Viewport.ViewportType is ViewportType.PageViewMainViewport))
            from extent in layout.Traverse(static page => Layouts.Extent(page)).As()
            from print in _print.Match(
                Some: stated => layout.Match(Some: stated.On, None: () => IO.pure(stated with { Page = None })),
-               None: () => IO.lift(() => Fault.Unless(_density is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, _density).Bind(_ =>
-                   PagePrint.Validated(extent.Map(static size => new PrintPaper(size.Width, size.Height)).IfNone(() => new PrintPaper(
-                       UnitsNet.Length.FromInches(row.Viewport.Size.Width / _density), UnitsNet.Length.FromInches(row.Viewport.Size.Height / _density))), _density))))
+               None: () => IO.lift(() => Fitted(row.Viewport.Size, extent)))
            from owner in IO.lift(() => row.View is RhinoPageView page
                ? toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
                    SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true,

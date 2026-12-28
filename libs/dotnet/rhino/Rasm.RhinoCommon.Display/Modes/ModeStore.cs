@@ -205,11 +205,10 @@ internal static class ModeStore {
                 from accepted in IO.lift(() => staged.Patch.Verify(id, canonical))
                 from published in Publish(draft)
                 select published),
-            _ => from staged in DisplayModes.With(id, draft => Edited(draft).Bind(held => held.Patch.Table.Rows.IsEmpty
+            _ => DisplayModes.With(id, draft => Edited(draft).Bind(held => held.Patch.Table.Rows.IsEmpty
                      ? IO.lift(() => Fault.Unless(DisplayModeDescription.UpdateDisplayMode(draft, bSave: false), RhinoReason.Declined, id)).Map(_ => held)
                      : IO.pure(held)))
-                 from changed in staged.Patch.Table.Rows.IsEmpty ? IO.pure(Some(id)) : Reimported(staged)
-                 select changed,
+                 .Bind(staged => staged.Patch.Table.Rows.IsEmpty ? IO.pure(Some(id)) : Reimported(staged)),
         };
 
         IO<(ModeTable Rows, ModePatch Patch)> Edited(DisplayModeDescription draft)
@@ -321,7 +320,7 @@ internal static class ModeStore {
             }
 
             rhino_mode_edit edit = new() {
-                appearance = (DisplayAttrsMgrListDesc*)appearance.Map(Pointer).IfNone(nint.Zero), built_in_appearance = builtIn,
+                appearance = (DisplayAttrsMgrListDesc*)appearance.Map(static mode => mode.NonConstPointer()).IfNone(nint.Zero), built_in_appearance = builtIn,
                 lights = (ON_Light**)lamps, light_count = (nuint)rig.Length, replaces_lights = lights.IsSome,
                 rows = first, row_count = (nuint)rows.Length,
             };

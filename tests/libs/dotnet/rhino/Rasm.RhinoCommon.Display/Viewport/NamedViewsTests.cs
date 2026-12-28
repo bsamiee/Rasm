@@ -22,7 +22,7 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
                .Bind(wide => new NamedViewState(nameof(NamedViewsTests)) { Source = ViewportTarget.Of(wide) }.Save(doc)).Bracket()
            from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
            select (tall, new NamedViewState(nameof(NamedViewsTests)) {
-               Viewports = ViewportTarget.Of(tall),
+               Targets = ViewportTarget.Of(tall),
                MatchAspect = true,
            });
 

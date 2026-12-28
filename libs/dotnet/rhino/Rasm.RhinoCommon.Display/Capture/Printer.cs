@@ -67,8 +67,8 @@ public sealed record Printer(string Name) {
            from printed in AppKitPrinting.Print(ink.ToArray(), Name, Copies)
            select printed;
 
-    [Description("Finds what this printer cannot draw true on each layout, including layouts printed as pictures under marks on Windows")]
-    public IO<Seq<PrintPreflight>> Preflight(RhinoDoc doc, PageCapture capture, Option<UnitsNet.Length> finest = default)
+    [Description("Finds what a printer cannot draw true on each layout, including layouts printed as pictures under marks on Windows")]
+    public static IO<Seq<PrintPreflight>> Preflight(RhinoDoc doc, PageCapture capture, Option<UnitsNet.Length> finest = default)
         => capture.Pages(doc).Bind(sheets => sheets.MapM(sheet => sheet.Layout.Traverse(layout =>
             from prepared in sheet.Prepared
             from report in sheet.Print.Preflight(layout, finest)

@@ -73,15 +73,14 @@ public static class DisplayModes {
     public static IO<Guid> Concept => ModeStore.Concept;
 
     public static IO<Seq<DisplayModeInfo>> Catalog
-        => (from modes in Scopes.Acquired(Calls.Many(DisplayModeDescription.GetDisplayModes))
-            from listed in IO.lift(() => modes.Map(static mode => new DisplayModeInfo(mode.Id, mode.LocalName, mode.EnglishName) {
+        => Scopes.Acquired(Calls.Many(DisplayModeDescription.GetDisplayModes))
+            .Map(static modes => modes.Map(static mode => new DisplayModeInfo(mode.Id, mode.LocalName, mode.EnglishName) {
                 InMenu = mode.InMenu,
                 IsTechnical = mode.IsTechnical,
                 AllowObjectAssignment = mode.AllowObjectAssignment,
                 SupportsShading = mode.SupportsShading,
                 HostsRenderer = HostsRenderer(mode),
-            }).Strict())
-            select listed).Bracket().OnMainThread;
+            }).Strict()).Bracket().OnMainThread;
 
     internal static bool HostsRenderer(DisplayModeDescription mode)
         => mode.DisplayAttributes.RealtimeDisplayId != Guid.Empty || mode.Id == DisplayModeDescription.RaytracedId;

@@ -113,12 +113,11 @@ internal sealed class GripHost : CustomObjectGrips {
                    .Transferring(grips => grips.Attach(owner, bindings).Map(_ => grips), static grips => grips.Detach() >> IO.lift(grips.Dispose))
                    .Bind(attached => mounted.Exchange(_ => Some(attached)).Map(unit)))
            let attach = fun((RhinoObject owner) => Session.Run(
-               from bindings in IO.lift(() => Bound(painted.Host.GripParts))
-               from placed in mounted.Value.Filter(held => held.IsAttached(owner)).Match(
+               IO.lift(() => Bound(painted.Host.GripParts))
+               .Bind(bindings => mounted.Value.Filter(held => held.IsAttached(owner)).Match(
                    Some: held => held.Busy || held.Reuse(bindings) ? unitIO
                        : Calls.Accepted(() => TurnOff(owner)).Bind(_ => install(owner, bindings)),
-                   None: () => install(owner, bindings))
-               select placed).IsSucc)
+                   None: () => install(owner, bindings)))).IsSucc)
            from registered in Scopes.Acquired(
                IO.lift(() => Fault.Unless(host.Document.RuntimeData.TryAdd(key, attach), RhinoReason.Taken, key.Object)).OnMainThread,
                _ => IO.lift(() => ignore(host.Document.RuntimeData.Remove(key))).OnMainThread)

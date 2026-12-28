@@ -179,10 +179,9 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames) : IDomain
                select sequence;
 
         IO<CameraTrack> Moved()
-            => from camera in opening.Match(Some: IO.pure, None: () => CameraView.Read(doc, ViewportName.Match<ViewportTarget>(
+            => opening.Match(Some: IO.pure, None: () => CameraView.Read(doc, ViewportName.Match<ViewportTarget>(
                    Some: static name => name, None: static () => ViewportTarget.Active)))
-               from track in IO.lift(() => Moving(doc, camera.In(doc.ModelUnits)).Map(moving => moving.Map(view => view.In(camera.Unit)))).OnMainThread
-               select track;
+            .Bind(camera => IO.lift(() => Moving(doc, camera.In(doc.ModelUnits)).Map(moving => moving.Map(view => view.In(camera.Unit)))).OnMainThread);
 
         IO<CameraTrack> Keyed(AnimationKind.Keyframes keyframes)
             => from schedule in IO.lift(keyframes.Schedule(Frames))
