@@ -134,7 +134,8 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
     const auto reach = std::hypot((unit * extent.x) + std::abs(cracks.center.x), (unit * extent.y) + std::abs(cracks.center.y));
     const auto parts = [&](std::uint32_t radials) {
         const auto octave = [&](float distance) { return std::log(std::max(distance / cracks.first, 1.0F)) / std::log(cracks.growth); };
-        const auto bands = std::ceil(octave(reach)) + 1.0F;
+        const auto slant = std::cos(std::numbers::pi_v<float> * std::min((1.0F + cracks.unevenness) / static_cast<float>(radials), widest));
+        const auto bands = std::floor(octave(reach / slant)) + 1.0F;
         const auto forks = std::views::indices(cracks.forking > 0.0F ? cracks.forks : 0U) | std::views::transform([&](std::uint32_t level) {
             const auto apex = cracks.forking * static_cast<float>(radials) / (2.0F * std::numbers::pi_v<float>)*std::exp2(static_cast<float>(level) - 0.5F);
             return std::exp2(static_cast<float>(level)) * ((2.0F * std::max(bands - std::floor(octave(apex)), 0.0F)) + 3.0F);
