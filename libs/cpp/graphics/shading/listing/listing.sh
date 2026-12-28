@@ -10,7 +10,7 @@ shift 3
 folder=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-compiler=(clang -x c -std=c2y -w "-I${include}")
+compiler=(clang -x c -std=c2y -w "-Dstatic_assert(...)=" "-I${include}")
 cd -- "${include}"
 realpath -- "${own[@]}" >"${work}/own"
 realpath -- "${own[@]}" "$@" >"${work}/packages"
