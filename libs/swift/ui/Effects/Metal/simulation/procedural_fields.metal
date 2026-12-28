@@ -6,6 +6,7 @@
 #include "color/views.h"
 #include "graphics/effects/particles/populations.h"
 #include "graphics/effects/procedural.h"
+#include "graphics/effects/sky/lightning.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/imaging/procedural/atmosphere.h"
@@ -43,80 +44,14 @@ struct Starfield {
     }
 };
 
-struct Lightning {
-    shader_lightning record;
-
-    template <int Levels, typename Node, typename Radius>
-    auto segments(const float2 point, const float2 start, const float2 direction, const float length, const float support, const Node node, const Radius radius) const -> Shape_sample<float> {
-        constexpr int count = 1 << Levels;
-        const float2 delta = point - start;
-        const float along = metal::dot(delta, direction);
-        const float sway = record.path.displacement * length * float(metal::min(Levels, record.path.depth));
-        const auto visited = [&] {
-            const float2 interval = metal::saturate((along + float2(-support, support)) / length) * float(count);
-            const int2 indices = metal::min(int2(interval), count - 1);
-            struct Stroke {
-                float2 endpoint;
-                float width;
-                Shape_sample<float> nearest;
-            };
-            const auto sweep = [&](const uint step, const Stroke held) {
-                const int index = indices.x + int(step) + 1;
-                const float2 next = node(index);
-                const float width = radius(index);
-                const Shape_sample<float> sample = shape_sample(capsule(held.endpoint, next, held.width, width), point);
-                return Stroke{next, width, bolt_nearer(held.nearest, sample)};
-            };
-            const Stroke first{node(indices.x), radius(indices.x), shape_empty()};
-            return fold(Steps<uint(count)>(uint(indices.y - indices.x) + 1U), first, sweep).nearest;
-        };
-        return length > 0.0F && along >= -support && along <= length + support && metal::abs(wedge(delta, direction)) <= support + sway ? visited() : shape_empty();
-    }
-
-    auto field(const float2 point, const float pixel) const -> Shape_sample<float> {
-        const Bolt_path path = record.path;
-        const float length = 2.0F * path.length;
-        const float support = record.support + 0.5F * pixel;
-        const Shape_sample<float> trunk = segments<bolt_limit_levels>(
-            point,
-            float2(0.0F, path.length),
-            float2(0.0F, -1.0F),
-            length,
-            support,
-            [&](const int index) { return bolt_channel(path, index); },
-            [&](const int index) { return bolt_trunk_radius(path, index); });
-        const auto forked = [&](const int index) {
-            const Bolt_subfork branch = bolt_subfork(path, index);
-            const auto trace = [&] {
-                return segments<bolt_limit_forks>(
-                    point,
-                    branch.start,
-                    branch.direction,
-                    branch.reach,
-                    support,
-                    [&](const int node) { return bolt_vertex<bolt_limit_forks>(path, int2(node, index), branch.start, branch.direction, branch.reach); },
-                    [&](const int node) { return bolt_branch_radius(path, branch.scale, node); });
-            };
-            const float sway = path.displacement * float(metal::min(int(bolt_limit_forks), path.depth));
-            return branch.active && metal::abs(point.y - branch.start.y) <= branch.reach * (1.0F + sway) + support ? trace() : shape_empty();
-        };
-        const auto branches = [&](const uint index, const Shape_sample<float> held) { return bolt_nearer(held, forked(int(index) + 1)); };
-        return path.taper > 0.0F && path.chance > 0.0F && length > 0.0F ? fold(Steps<(1U << bolt_limit_levels) - 1U>(record.branches), trunk, branches) : trunk;
-    }
-
-    auto paint(const float4 base, const float4 core, const float4 corona, const Shape_sample<float> found, const float pixel) const -> float4 {
-        const float faded = 1.0F - metal::smoothstep(0.75F * record.support, record.support, metal::max(found.distance, 0.0F));
-        const float glow = record.field.gain * faded * bolt_corona(found, record.field.reach);
-        const float channel = metal::min(metal::saturate(found.width / pixel), shape_coverage(found.distance, pixel));
-        const float3 light = record.radiance * (core.rgb * metal::max(channel, metal::saturate(glow)) + corona.rgb * glow);
-        return float4(base.rgb * record.flash + light, metal::max(base.a, metal::saturate(metal::max3(light.r, light.g, light.b))));
-    }
+struct Bolt {
+    effect_lightning_drawing record;
 
     auto operator()(const Site at) const -> float4 {
-        const metal::float3x2 frame = transform(record.field.frame);
-        const float pixel = noise_footprint(frame);
-        const Shape_sample<float> found = record.path.length > 0.0F && record.path.thickness > 0.0F && record.radiance > 0.0F ? field(frame * float3(at.texel(), 1.0F), pixel) : shape_empty();
-        return at.shown(paint(at.linear(at.center()), at.linear(at.colors[0]), at.linear(at.colors[1]), found, pixel));
+        const Lightning bolt{record, at.payload};
+        const auto through = [&](const float across) { return Ray{float3(at.position - at.bounds.xy + float2(across, 0.0F), 1.0F), float3(0.0F, 0.0F, -1.0F)}; };
+        const metal::float2x3 seen = bolt.seen(through(0.0F), through(at.pixel));
+        return at.shown(bolt.over(at.linear(at.center()), at.linear(at.colors[0]).rgb * seen[0] + at.linear(at.colors[1]).rgb * seen[1]));
     }
 };
 
@@ -202,27 +137,13 @@ INSTANTIATE_NAMED_VIEW("starfield", Starfield);
 INSTANTIATE_NAMED_VIEW("imaging_density_step", Layer_view<density_layer<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("flame", Layer_view<flame_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("embers", Layer_view<embers_from<Table_texels>>);
-INSTANTIATE_NAMED_VIEW("lightning", Lightning);
+INSTANTIATE_NAMED_VIEW("lightning", Bolt);
+INSTANTIATE_NAMED_EFFECT("image_lightning", Bolt);
 INSTANTIATE_NAMED_VIEW("pattern_grid", Pattern_grid);
 INSTANTIATE_NAMED_VIEW("shape", Shape);
 INSTANTIATE_NAMED_EFFECT("image_shape", Shape);
 INSTANTIATE_NAMED_VIEW("population_field", Population_field);
 INSTANTIATE_NAMED_VIEW("alpha_outline", Alpha_outline);
-
-[[kernel]] void lightning_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> field [[texture(2)]],
-    constant shader_effect_frame& frame [[buffer(0)]],
-    constant shader_lightning& record [[buffer(1)]],
-    const device float4* const palette [[buffer(2)]],
-    constant shading_color_encoding& input [[buffer(3)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
-    const Lightning bolt{record};
-    const float4 base = display_decoded(source.read(pixel), input);
-    const float2 distance = metal::is_null_texture(field) ? float2(INFINITY, 0.0F) : field.read(pixel).xy;
-    const float4 lit = bolt.paint(base, palette[0], palette[1], Shape_sample<float>{distance.x, distance.y}, noise_footprint(transform(record.field.frame)));
-    output.write(display_encoded(lit, frame.encoding), pixel);
-}
 
 [[kernel]] void alpha_outline_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> source [[texture(1)]],

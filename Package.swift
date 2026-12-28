@@ -379,7 +379,10 @@ let layouts: [Target] = [
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
     .systemLibrary(name: "Meshes", path: "libs/cpp/geometry/meshes"),
-    .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
+    .target(
+        name: "EffectsLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
+        sources: ["layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ImagingLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/imaging",
         exclude: ["analysis", "camera", "color", "depth", "film", "filters", "masks", "painting", "patterns", "presentation.metal", "print", "procedural", "relief", "relighting.cpp", "relighting.metal", "video", "warping"], publicHeadersPath: ".",
@@ -389,7 +392,7 @@ let layouts: [Target] = [
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
-        name: "ShadingLayout", path: "libs/cpp/graphics/shading", sources: ["fields/lowering.cpp", "fields/paths.cpp", "fields/preparation.cpp"], publicHeadersPath: ".",
+        name: "ShadingLayout", path: "libs/cpp/graphics/shading", sources: ["fields/branches.cpp", "fields/lowering.cpp", "fields/paths.cpp", "fields/preparation.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
