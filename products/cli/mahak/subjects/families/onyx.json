@@ -50,7 +50,7 @@
                 },
                 "mottle": { "contrast": 0.696 },
                 "layering": { "folds": { "swell": { "amplitude": 0.16, "wavelength": 0.24, "hinge": 0.26, "persistence": 0.2, "vergence": 0.8, "cuspation": 0.15 } } },
-                "veins": { "healed": { "fractures": { "network": { "aperture": 0 } } } }
+                "veins": { "healed": { "width": 0, "fractures": { "network": { "aperture": 0 } } } }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -72,7 +72,7 @@
                 },
                 "mottle": { "contrast": 0.87 },
                 "strata": { "cream": { "content": [0.5, 0.18, 0.12] }, "tan": { "content": [0.5, 0.18, 0.12] }, "brown": { "content": [0.5, 0.18, 0.12] }, "blue": { "content": [0.5, 0.18, 0.12] } },
-                "veins": { "fault": { "fractures": { "network": { "aperture": 0 } } } },
+                "veins": { "fault": { "width": 0, "fractures": { "network": { "aperture": 0 } } } },
                 "inclusions": {
                     "knots": {
                         "bodies": {
