@@ -1,13 +1,12 @@
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
@@ -15,54 +14,60 @@ namespace Rasm.Skia.Controls.Navigation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Disclosure(string Title, Bound<bool> Open, Func<View> Content) : View.Component {
-    public Disclosure(string title, Bound<bool> open, View content) : this(title, open, () => content) { }
+public sealed record Disclosure(Heading Header, Func<View> Content) : View.Component {
+    public Disclosure(string title, Bound<bool> open, Func<View> content) : this(new Heading(title), content) => Open = open;
 
-    public Option<Icon> Icon { get; init; }
-    public Option<string> Note { get; init; }
-    public Seq<View> Actions { get; init; }
-    public bool Borderless { get; init; }
-    public Option<Key> ContentKey { get; init; }
+    public Option<Bound<bool>> Open { get; init; }
+    public ElementStyle HeaderStyle { get; init; } = ElementStyle.None;
+    public bool ChevronFirst { get; init; }
+    public bool Divided { get; init; }
+    public Gap Gap { get; init; } = Gap.Row;
 
     public override View Drawn(Context context) {
-        bool open = Open.Value.IfNone(noneValue: false);
-        Key toggleKey = new Key.Named(nameof(Toggle)).Under(Open.Key);
-        Key bodyKey = ContentKey.IfNone(() => new Key.Named(nameof(Content)).Under(Open.Key));
-        BoxSizing width = BoxSizing.Content with { Width = Sizing.Fill };
-        HashSet<StyleState> marks = DisclosureState.Marks(open, Open.Settable);
-        View trigger = new Flex(PhysicalAxis.Horizontal,
-            Seq<View>(new Layers { Style = new(StyleRole.Chevron) { States = marks } })
-            + Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-            + Seq<View>(new Text(Title) { Role = TypeRole.Heading, MaxLines = 1, BoxSizing = width })
-            + Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
-            Key = toggleKey,
-            Align = UnitPoint.Center,
-            Style = new(StyleRole.Header) { States = marks.Union(Open.Marks).Union(Borderless ? [StyleState.Borderless] : []) },
-            BoxSizing = width,
-            Behavior = Behavior.None with {
-                Part = Open.Settable ? Some<Part>(new Part.Press(_ => Open.Edited(new Edit<bool>(EditPhase.Commit, static current => !current) { Value = open }))) : None,
-                Help = CommandAppearance.HelpTip(Open.Refused.Map(static error => error.Message)),
-            },
-            Spoken = Readout.Described(Open, Accessible.Derived with {
+        bool open = Open.ForAll(static bound => bound.Value.IfNone(noneValue: false));
+        Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(Slots.Handle);
+        Key toggleKey = new Key.Named(nameof(Open)).Under(key);
+        Key bodyKey = new Key.Named(nameof(Content)).Under(key);
+        bool titled = Header.Title.IsSome || Header.Summary.IsSome || Header.Icon.IsSome;
+        Heading heading = Open.Fold(Header, (held, bound) => titled
+            ? held with { Titled = face => Trigger(bound, [face.Stretched(PhysicalAxis.Horizontal)]) }
+            : held with { Actions = held.Actions.Add(Trigger(bound, [])) });
+        return new Flex(PhysicalAxis.Vertical, [
+            .. Divided ? Seq(Divider(PhysicalAxis.Vertical)) : [],
+            .. titled || !heading.Actions.IsEmpty ? Seq<View>(heading) : [],
+            .. open ? Seq(Open.Match<View>(
+                Some: _ => new Layers(Content()) {
+                    Key = bodyKey,
+                    Spoken = Accessible.Derived with { Role = AccessRole.Group, LabelledBy = toggleKey },
+                }.Stretched(PhysicalAxis.Horizontal),
+                None: Content)) : [],
+        ]) {
+            Key = Key.IsNone ? Some(key) : None,
+            Gap = Gap,
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Spoken = Spoken.Combine(Accessible.Derived with { Role = AccessRole.Group, Label = Header.Title, Help = Header.Help, Expanded = Open.Map(_ => open) }),
+        };
+
+        View Trigger(Bound<bool> bound, Seq<View> face) {
+            HashSet<StyleState> marks = DisclosureState.Marks(open, bound.Settable).Union(HeaderStyle.States);
+            View chevron = new Layers { Style = new(StyleRole.Chevron) { States = marks } };
+            Accessible spoken = Readout.Described(bound, Accessible.Derived with {
                 Role = AccessRole.Disclosure,
-                Label = Title,
-                Help = Note,
+                Label = Header.Title,
+                Help = Header.Help || Header.Summary,
                 Expanded = open,
-                Relations = new AccessRelations { Controls = bodyKey },
-            }),
-        };
-        View header = Actions.IsEmpty ? trigger : new Flex(PhysicalAxis.Horizontal, trigger.Cons(Actions)) { Align = UnitPoint.Center, BoxSizing = width };
-        return new Flex(PhysicalAxis.Vertical, open
-            ? Seq(header, new Layers(Content()) {
-                Key = bodyKey,
-                BoxSizing = width,
-                Spoken = Accessible.Derived with { Role = AccessRole.Group, LabelledBy = toggleKey },
-            })
-            : Seq(header)) {
-            Key = Open.Key,
-            Gap = Gap.Row,
-            BoxSizing = width,
-            Spoken = Spoken.Combine(Accessible.Derived with { Role = AccessRole.Group, Label = Title }),
-        };
+                Relations = open ? Some(new AccessRelations { Controls = bodyKey }) : None,
+            });
+            return new Flex(PhysicalAxis.Horizontal, ChevronFirst ? chevron.Cons(face) : face.Add(chevron)) {
+                Key = toggleKey,
+                Align = UnitPoint.Center,
+                Style = HeaderStyle.Role.IsSome ? HeaderStyle with { States = marks.Union(bound.Marks) } : HeaderStyle,
+                Behavior = Behavior.None with {
+                    Part = bound.Settable ? Some<Part>(new Part.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
+                    Help = CommandAppearance.HelpTip(spoken.Help),
+                },
+                Spoken = spoken,
+            };
+        }
     }
 }

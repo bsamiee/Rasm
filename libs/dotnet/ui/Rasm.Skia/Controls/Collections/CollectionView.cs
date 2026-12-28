@@ -178,20 +178,23 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
 
     private View Tabbed(Projection projection)
         => Chosen.Match<View>(
-            Some: chosen => new Tabs(projection.Keys, key => projection.ByKey.Find(key).Map(static entry => {
-                Item<T> face = entry.Row.Item.Face;
-                return new Item<Key>(face.Name) {
-                    Section = entry.Row.Item.Section, Note = face.Note, Appearance = new ItemAppearance { Icon = Some(face.Icon), Picture = face.Picture }, Progress = face.Progress, Pinned = entry.Row.Item.Pinned, Terms = face.Terms,
-                };
-            }).IfNone(() => new Item<Key>(key.Identifier)), chosen.Focused(held => held.Lead || projection.Keys.Head,
+            Some: chosen => new Tabs(projection.Rows.Map(row => {
+                Item<T> face = row.Item.Face;
+                return new Destination(row.Key, new Item<Key>(face.Name) {
+                    Section = row.Item.Section,
+                    Note = face.Note,
+                    Appearance = new ItemAppearance { Icon = Some(face.Icon), Picture = face.Picture },
+                    Progress = face.Progress,
+                    Pinned = row.Item.Pinned,
+                    Terms = face.Terms,
+                }, () => Bodied(face, Held(row), row.Key, Layout, Relaid, Pictures).Head.IfNone(static () => new Layers()));
+            }), chosen.Focused(held => held.Lead || projection.Keys.Head,
                 static (_, key) => new Selection.One(Some(key)))) {
                 Order = Ordering(projection.Keys),
                 Ordered = Ordered,
                 Removable = Removable,
                 Hovered = Hovering(projection.Find),
                 Activated = Activating(projection.Find),
-                Content = Some<Func<Key, View>>(key => projection.ByKey.Find(key)
-                    .Bind(entry => Bodied(entry.Row.Item.Face, Held(entry.Row), key, Layout, Relaid, Pictures).Head).IfNone(static () => new Layers())),
             },
             None: () => new Flex(PhysicalAxis.Horizontal, projection.Rows.Map<View>(static row => new Text(row.Item.Face.Name))));
 

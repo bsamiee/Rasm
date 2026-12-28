@@ -89,12 +89,9 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
     private Tabs Tabbed(Seq<(Key Key, string Name, View Section)> sections) {
         Key tabset = new Key.Named(nameof(Tabs)).Under((Key || Labels).IfNone(Layout.Tool));
         Seq<Key> keys = sections.Map(static section => section.Key).Strict();
-        HashMap<Key, (string Name, View Section)> tabs = toHashMap(sections.Map(static section => (section.Key, (section.Name, section.Section))));
-        return new(keys, key => new Item<Key>(tabs[key].Name), Form.LayoutValue(tabset, nameof(Tabs), Layout, Relaid,
+        return new(sections.Map(static section => new Destination(section.Key, new Item<Key>(section.Name), () => section.Section)), Form.LayoutValue(tabset, nameof(Tabs), Layout, Relaid,
             layout => keys.Find(key => layout.Unfolded.Contains(key.Under(tabset))) || keys.Head,
-            (layout, key) => layout with { Unfolded = layout.Unfolded.Filter(found => !found.Within(tabset)).TryAdd(key.Under(tabset)) })) {
-            Content = Some<Func<Key, View>>(key => tabs[key].Section),
-        };
+            (layout, key) => layout with { Unfolded = layout.Unfolded.Filter(found => !found.Within(tabset)).TryAdd(key.Under(tabset)) }));
     }
 
     private Option<View> Sectioned(Group<TState> group, Key key, Tracks columns, Context context) {
@@ -102,7 +99,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         Arrangement arrangement = group.Arrangement.IfNone(Arrangement);
         Form<TState> kept = this with { Filter = Narrowed(group, context.Format.Culture) };
         Option<Seq<(int Index, Row<TState> Row, Seq<Seq<View>> Cells)>> matches = open && !kept.Filter.Terms.IsEmpty ? Some(Projected()) : None;
-        return matches.Exists(static rows => rows.IsEmpty) ? None : Some<View>(new Section(
+        return matches.Exists(static rows => rows.IsEmpty) ? None : Some<View>(new Disclosure(
             new Heading(group.Name) {
                 Help = group.Help,
                 Role = group.Folded || arrangement is Arrangement.Gallery ? TypeRole.Heading : TypeRole.Title,
@@ -154,10 +151,10 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
     internal bool Shown(Row<TState> row) => State.Targets.ForAll(row.Shown);
 
     internal Search Narrowed(Row<TState> row, CultureInfo culture)
-        => Filter.Terms.IsEmpty || (row switch {
+        => Filter.Unanswered(row switch {
             Field<TState> field => Seq(row.Name.IfNone(field.Property.Name)) + (row.Help || field.Property.Help).ToSeq() + row.Terms,
             Command<TState> or Display<TState> or Group<TState> => row.Name.ToSeq() + row.Help.ToSeq() + row.Terms,
-        }).Exists(term => Filter.Matches(term, culture)) ? Search.Everything : Filter;
+        }, culture);
 
     internal Seq<Field<TState>> PinnedFields(Seq<Group<TState>> shown)
         => Layout.Pinned.IsEmpty ? [] : toSeq(shown.Bind(Pinned).DistinctBy(static field => field.Property.Key));
@@ -189,7 +186,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         Form<TState> kept = this with { Filter = Narrowed(field, culture) };
         View control = field.Read(new FieldControls<TState>(State) { Within = Within, Controls = kept.Controls with { Labels = columns.Shared } });
         bool visible = kept.Filter.Terms.IsEmpty || field.Arrangement.IsSome || (Results.IsSome && field.Property.Shape is StateShape.Sequence or StateShape.Choice)
-            || control.Spoken.Value.Exists(value => Filter.Matches(value.Spoken(context.Format), culture));
+            || control.Spoken.Value.Exists(value => kept.Filter.Matches(value.Spoken(context.Format), culture));
         Option<Group<TState>> folded = field.Folded.Filter(Shown);
         bool open = Layout.Unfolded.Contains(key) || !Filter.Terms.IsEmpty;
         Seq<Seq<View>> details = folded.Filter(_ => open).ToSeq().Bind(more => more.Rows.Map(static (row, index) => (Row: row, Key: new Key.Position((uint)index)))

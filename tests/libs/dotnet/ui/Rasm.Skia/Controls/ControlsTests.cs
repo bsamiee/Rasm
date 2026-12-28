@@ -204,7 +204,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void TabsTooNarrowForEveryItemKeepTheChosenOneAndOfferTheRest() {
         Seq<Key> items = [new Key.Named("one"), new Key.Named("two"), new Key.Named("three"), new Key.Named("four")];
         Key active = items[2];
-        Tabs tabs = new(items, static key => new Item<Key>(key.Identifier), new Bound<Key>(new Key.Named("tabs"), "Tabs", Some(active), static _ => unitIO));
+        Tabs tabs = new(items.Map(static key => new Destination(key, new Item<Key>(key.Identifier))), new Bound<Key>(new Key.Named("tabs"), "Tabs", Some(active), static _ => unitIO));
 
         Seq<AccessibilityNode> shown = ui.Open(tabs, new SKSize(90f, 80f)).Spoken[RasterFixture.Pane].Flattened;
         Assert.Contains(shown, node => Shows(node, active));
@@ -218,9 +218,11 @@ public sealed class ControlsTests(RasterFixture ui) {
         Key last = new Key.Ordinal(1u);
         Atom<Seq<Unit>> finished = Atom(Seq<Unit>());
         Steps flow = new([
-            new Step(first, "Check", new View.Layers()) { Valid = Fault.Of(SkiaReason.Missing, first) },
-            new Step(last, "Finish", new View.Layers()),
-        ], new Bound<Key>(s_current, "Current", Some(last), static _ => unitIO), Observe(finished)(unit));
+            new(first, new Item<Key>("Check")),
+            new(last, new Item<Key>("Finish")),
+        ], new Bound<Key>(s_current, "Current", Some(last), static _ => unitIO), Observe(finished)(unit)) {
+            Valid = key => key == first ? Fault.Of(SkiaReason.Missing, first) : unit,
+        };
         Mount shown = ui.Open(flow, new SKSize(360f, 180f));
         AccessibilityNode done = Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened,
             static node => node.Role == AccessRole.Button && node.Phase.Has(StyleState.Primary));

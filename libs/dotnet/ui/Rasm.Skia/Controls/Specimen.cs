@@ -90,7 +90,8 @@ public sealed record Specimen(
                 return (name, (position, new Item<string>(name) { Note = name }.Styled(picture: new ItemPicture.Drawn(ColorPicker.Patch(Colourmaps.Viridis.Map(position))))));
             }));
         Item<string> Face(string name) => samples[name].Face;
-        static Item<Key> Tab(Key key) => new(key.Identifier);
+        Seq<Destination> crumbs = items.Map(static item => new Destination(Named(item), new Item<Key>(item))).Strict();
+        Seq<Destination> pages = items.Map(static item => new Destination(Named(item), new Item<Key>(item), () => Caption(item))).Strict();
 
         CollectionView<string> collection = new(tokens with { Value = tokens.Value.Map(_ => items) }, Face, Named) { Chosen = chosen, Numbered = true };
         Toolbar<Specimen> strip = new(rows, state) { Axis = PhysicalAxis.Horizontal };
@@ -142,15 +143,15 @@ public sealed record Specimen(
                 Show(strip with { Labels = LabelPresentation.Synchronized }, Item.Of(LabelPresentation.Synchronized).Name),
             ]),
             .. Section(nameof(Collections), [
-                new Disclosure(nameof(Disclosure), Held(nameof(Disclosure), value: true), Caption(nameof(Disclosure))),
-                new Accordion(items.Map(static item => new AccordionSection(Named(item), item, Caption(item))), Held(nameof(Accordion), toHashSet(keys.Head.ToSeq()))) { Exclusive = true },
+                new Disclosure(nameof(Disclosure), Held(nameof(Disclosure), value: true), static () => Caption(nameof(Disclosure))),
+                new Accordion(pages, Held(nameof(Accordion), toHashSet(keys.Head.ToSeq()))) { Exclusive = true },
                 new Table<string>(ready, Named, [new Column<string>(Scoped(nameof(Table<>)), nameof(Table<>)) { Text = Some<Func<string, string>>(identity) }]) {
                     Chosen = chosen,
                     Numbered = true,
                 },
-                new Tabs(keys, Tab, opened),
-                new Steps(items.Map(static item => new Step(Named(item), item, Caption(item))), opened, Refused(s_root)),
-                new Breadcrumbs(keys, Tab, Refused),
+                new Tabs(crumbs, opened),
+                new Steps(pages, opened, Refused(s_root)),
+                new Breadcrumbs(crumbs, Refused),
                 new Split(PhysicalAxis.Horizontal, items.Map(Caption), Held(nameof(Split), items.Map(static _ => Factor.Unit))),
                 new Log(toSeq(items.Zip(Enum.GetValues<EventLevel>().Repeat(), static (item, level) => new LogEntry(Named(item), NodaConstants.UnixEpoch, level, item)))) { Chosen = chosen },
                 new Board<string>(items, Face, Named, Gap.Margin) { Chosen = chosen },

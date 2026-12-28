@@ -150,12 +150,13 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             => Form<TState>.Choices(offer, State, Filter, Culture).ToOption().Bind(static choices => choices.Head.Map(static choice => choice.Action.Run));
     }
 
-    private View Switcher(Seq<Tool<TState>> tools, Key active, PhysicalAxis axis) {
-        HashMap<Key, Item<Key>> faces = toHashMap(tools.Map(static tool => (tool.Key, new Item<Key>(tool.Name) { Note = tool.Help }.Styled(icon: tool.Icon))));
-        return Declared.Switcher is Arrangement.List
+    private View Switcher(Seq<Tool<TState>> tools, Key active, PhysicalAxis axis)
+        => Declared.Switcher is Arrangement.List
             ? new Menu<TState>(tools.Map<Row<TState>>(tool => new Operation<TState>(_ => Open.Settable ? Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(EditingReason.ReadOnly, Open.Key)) {
                 Key = tool.Key, Name = tool.Name, Help = tool.Help, Appearance = new RowAppearance { Icon = Some(tool.Icon) },
             }), State)
-            : new Tabs(tools.Map(static tool => tool.Key), key => faces[key], Open with { Value = active }) { Axis = axis, Style = StyleRole.Switcher };
-    }
+            : new Tabs(tools.Map(static tool => new Destination(tool.Key, new Item<Key>(tool.Name) { Note = tool.Help }.Styled(icon: tool.Icon))), Open with { Value = active }) {
+                Axis = axis,
+                Style = StyleRole.Switcher,
+            };
 }
