@@ -78,7 +78,7 @@ struct Raster_key {
 
 struct Raster {
     Raster_key key;
-    std::vector<std::uint8_t> pixels;
+    std::shared_ptr<const std::vector<std::uint8_t>> pixels;
     CRhinoCacheHandle cache{};
 };
 

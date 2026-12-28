@@ -100,7 +100,7 @@ auto raster_box(const CRhinoDisplayPipeline& pipeline, const ON_2dPoint& origin,
     return positioned && box.IsValid() ? clipped() : std::nullopt;
 }
 
-auto rasterized(std::span<const Line> lines, const Raster_key& key) -> std::vector<std::uint8_t> {
+auto rasterized(std::span<const Line> lines, const Raster_key& key) -> std::shared_ptr<const std::vector<std::uint8_t>> {
     constexpr std::size_t channels = sizeof(Pixel_8888);
     const auto width = static_cast<std::size_t>(key.region.Width());
     const auto height = static_cast<std::size_t>(key.region.Height());
@@ -148,7 +148,7 @@ auto rasterized(std::span<const Line> lines, const Raster_key& key) -> std::vect
         CGContextFlush(context.get());
         return vImageUnpremultiplyData_RGBA8888(&image, &image, kvImageNoFlags) == kvImageNoError;
     };
-    return context && render() ? std::move(pixels) : std::vector<std::uint8_t>{};
+    return context && render() ? std::make_shared<const std::vector<std::uint8_t>>(std::move(pixels)) : nullptr;
 }
 
 }
@@ -230,8 +230,8 @@ auto write(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, cons
             const auto relative = [&anchor](const Placed_glyph& glyph) { return Placed_glyph{.at = ON_2dPoint{glyph.at - anchor.at}, .angle = glyph.angle}; };
             const Raster_key key{.ink = ink, .accent = accent, .angle = anchor.angle, .region = region, .glyphs = anchor.glyphs | std::views::transform(relative) | std::ranges::to<std::vector>()};
             Raster& raster = current(run.raster, key, std::bind_front(rasterized, std::span<const Line>{run.lines}));
-            std::ranges::for_each(borrowed(raster.pixels.empty() ? nullptr : &raster), [&](Raster& drawn) {
-                engine.DrawBitmap(drawn.pixels.data(),
+            std::ranges::for_each(borrowed(raster.pixels ? &raster : nullptr), [&](Raster& drawn) {
+                engine.DrawBitmap(drawn.pixels->data(),
                     region.Width(),
                     region.Height(),
                     CRhinoDisplayEngine::PixelFormat::RGBA8,
