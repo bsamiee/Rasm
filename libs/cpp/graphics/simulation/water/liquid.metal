@@ -113,7 +113,8 @@ struct Pool {
     const uint index = grid_index().x;
     const Grid grid = box(frame);
     const simulation_particle point = points[index];
-    const int3 cell = int3(metal::clamp(grid.place(placed(point, frame.before)), 0.0F, float3(grid.cells - 1)));
+    const float3 uv = grid.coordinate(grid.place(placed(point, frame.before)));
+    const int3 cell = metal::min(int3(metal::fract(uv) * float3(grid.cells)), grid.cells - 1);
     pairs[index] = uint2(point.radius > 0.0F ? bucket(cell, grid.cells) : bucket(int3(0, 0, grid.cells.z), grid.cells), index);
 }
 
@@ -175,7 +176,9 @@ struct Pool {
     const auto add = [&](const uint place, const Feed held) {
         const uint index = order[place].y;
         const simulation_particle point = points[index];
-        const float3 delta = center - placed(point, frame.before);
+        const float3 apart = center - placed(point, frame.before);
+        const float3 period = float3(grid.cells) * grid.spacing;
+        const float3 delta = metal::select(apart, apart - metal::rint(apart / period) * period, grid.joined);
         const float3 offset = delta / grid.spacing;
         const float3 shape = metal::select(metal::max(1.0F - metal::abs(offset), 0.0F), float3(1.0F), grid.cells == 1);
         const float weight = shape.x * shape.y * shape.z;
@@ -183,14 +186,18 @@ struct Pool {
         const float3 change = along_axes([&](const uint axis) { return metal::dot(float3(affine.slope[axis]), delta); });
         return Feed{held.motion + weight * float4(float3(point.velocity) + change, 1.0F), held.dye + weight * float4(float3(affine.color), point.temperature)};
     };
-    const int3 low = metal::max(cell - 1, int3(0));
-    const int3 high = metal::min(cell + 1, grid.cells - 1);
-    const uint2 extent = uint2(high.yz - low.yz + 1);
-    const Feed sum = fold(Steps<9U>(extent.x * extent.y), Feed{}, [&](const uint row, const Feed held) {
-        const uint first = bucket(low + int3(0, row % extent.x, row / extent.x), grid.cells);
-        const uint start = starts[first];
-        const uint end = starts[first + uint(high.x - low.x) + 1U];
-        return fold(Steps<0x7FFFFFFFU>(end - start), held, [&](const uint slot, const Feed previous) { return add(slot + start, previous); });
+    const int3 lower = metal::select(metal::max(cell - 1, int3(0)), cell - 1, grid.joined);
+    const int3 span = metal::min(metal::select(metal::min(cell + 1, grid.cells - 1), cell + 1, grid.joined) - lower + 1, grid.cells);
+    const Feed sum = fold(Steps<9U>(uint(span.y * span.z)), Feed{}, [&](const uint row, const Feed held) {
+        const int3 first = grid.around(lower + int3(0, int(row) % span.y, int(row) / span.y));
+        const int width = metal::min(span.x, grid.cells.x - first.x);
+        const auto read = [&](const int x, const int count, const Feed initial) {
+            const uint at = bucket(int3(x, first.yz), grid.cells);
+            const uint start = starts[at];
+            return fold(Steps<0x7FFFFFFFU>(starts[at + uint(count)] - start), initial, [&](const uint slot, const Feed previous) { return add(slot + start, previous); });
+        };
+        const Feed part = read(first.x, width, held);
+        return width < span.x ? read(0, span.x - width, part) : part;
     });
     const float inverse = safe_div(1.0F, sum.motion.w);
     volume.write(float4(sum.motion.xyz * inverse, sum.motion.w / frame.matter.rest), uint3(cell));
@@ -323,13 +330,15 @@ struct Pool {
     const float3 size(grid.cells);
     const float3 wrapped = metal::select(proposed, metal::fract(proposed / size) * size, grid.joined);
     const bool escaped = metal::any((wrapped < 0.0F && grid.open_below) || (wrapped >= size && grid.open_above));
-    const float3 clipped = metal::clamp(wrapped, 0.5F, size - 0.5F);
-    const uint3 at(clipped);
+    const float3 low = metal::select(float3(0.5F), float3(0.0F), grid.joined || grid.open_below);
+    const float3 high = metal::select(size - 0.5F, size, grid.joined || grid.open_above);
+    const float3 clipped = metal::clamp(wrapped, low, high);
+    const uint3 at = metal::min(uint3(clipped), uint3(grid.cells - 1));
     const bool hit = !is_open(walls, at);
     const float3 impact = hit && !metal::is_null_texture(moving) ? moving.read(at).xyz : float3(0.0F);
     const float3 reflected = metal::select(speed, -frame.matter.restitution * speed, (wrapped - clipped) * speed > 0.0F);
     const auto collide = [&] {
-        const auto read = [&](const float2 p) { return container.sample(grid_linear, p / size.xy).x / frame.scale; };
+        const auto read = [&](const float2 p) { return safe_div(container.sample(grid_linear, p / size.xy).x, frame.scale); };
         const float outside = metal::max(read(clipped.xy), 0.0F);
         const float2 normal = safe_normalize(central_difference(read, clipped.xy, 0.5F) / grid.spacing.xy);
         const float2 bounced = reflected.xy - (1.0F + frame.matter.restitution) * metal::max(0.0F, metal::dot(reflected.xy, normal)) * normal;
