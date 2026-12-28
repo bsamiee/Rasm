@@ -21,7 +21,9 @@ typedef struct SUBJECT(pattern) material_marbling_throw {
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Diameter in the smallest place over that in the widest, near 0 for paint shaken off a whisk") USUAL(0.2F, 1.0F);
     float cover PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the bath they take when thrown anywhere, 0 for places in rows. They push the paint thrown before aside, down to veins")
         USUAL(0.1F, 0.6F);
-    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from place to place along a row and from row to row, 0 for one place alone") USUAL(0.01F, 0.1F);
+    packed_float2 pitch PARAMETER(
+        parameter_unit_meter, 0.0F, 10.0F, "Distance from place to place to the right and down, 0 for one alone along that side. Rows of a color lie across the rake that draws them out to bands")
+        USUAL(0.01F, 0.1F);
     packed_float2 place PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Where the first of those places lies");
     float stray PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of the hand from them") USUAL(0.0F, 0.003F);
 #ifdef __METAL_VERSION__
