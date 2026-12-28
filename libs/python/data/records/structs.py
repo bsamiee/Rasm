@@ -49,10 +49,10 @@ class FieldEnum(StrEnum):
 
 
 def layered[S: msgspec.Struct](first: S, /, *others: msgspec.Struct) -> S:
-    """Lays records over each other: what the first states, and each field it leaves at its default as the next that states it has it.
+    """Lays records over each other, the others of the kind of the first or of one it extends.
 
-    The others are of its kind, or of one it extends. Mappings join by their keys and sets as one, and a record a field
-    holds by default is laid field by field. Every other value is taken whole.
+    Returns:
+        What the first states, and each field it leaves at its default as the next that states it has it. Mappings join by their keys and sets as one, a record held by default is laid field by field, and every other value is taken whole.
     """
 
     def laid(field: msgspec.structs.FieldInfo, /) -> object:
