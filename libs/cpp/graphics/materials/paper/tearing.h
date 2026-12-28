@@ -56,8 +56,9 @@ struct Torn_edge {
 
 static inline auto kept_beside(const field_stroke path, const Surface_location at) -> Dual<2> {
     const auto nearest = [&] {
-        const Path_tree tree{reinterpret_cast<const device field_tree*>(path.waypoints.first)};
-        const field_nearest found = tree.answer(at.point, tree.nearest(at.point, Path_search{}, Path_place::beyond(INFINITY)));
+        const Path_tree tree = path.tree();
+        const Stroke_place seen = path.nearest(tree, at.point, float3(0.0F), INFINITY);
+        const field_nearest found = tree.answer(seen.point, seen.place);
         return Dual<2>(found.distance, at.differential(float3(found.direction)));
     };
     return path.waypoints.count > 1U ? nearest() : Dual<2>(INFINITY);

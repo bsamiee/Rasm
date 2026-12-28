@@ -376,6 +376,22 @@ struct Path_tree {
         };
         return place.found() ? found() : field_nearest{packed_float3(0.0F), place.distance, packed_float3(0.0F), 0.0F, 0.0F, 0.0F, 0.0F, field_none, field_none};
     }
+
+    MEANING("Change of half width and of pressure in a unit of the way, at a place that was found")
+
+    auto swelling(const Path_place place) const -> float2 {
+        const field_tree_leaf leaf = leaves()[place.leaf];
+        const auto eased = [&] {
+            const field_waypoint to = waypoints()[leaf.source];
+            return (to.pressure - waypoints()[to.from].pressure) * (leaf.shares.y - leaf.shares.x);
+        };
+        return safe_div(float2(leaf.widths.y - leaf.widths.x, held->waypoint_count > 0U ? eased() : 0.0F), float2(leaf.end_along - leaf.start_along));
+    }
+};
+
+struct Stroke_place {
+    float3 point MEANING("Point asked about, in the copy of the tile the stroke found lies in");
+    Path_place place;
 };
 
 #endif
@@ -391,29 +407,30 @@ typedef struct field_stroke {
     field_stroke_reading reading;
 
 #ifdef __METAL_VERSION__
-    template <typename Read>
-    [[gnu::always_inline]] auto operator()(const Field_site at, const Read read) const -> Field_sample {
-        struct Image {
-            float3 point;
-            Path_place place;
-        };
+    auto tree() const -> Path_tree { return {reinterpret_cast<const device field_tree*>(waypoints.first)}; }
 
-        const Path_tree tree{reinterpret_cast<const device field_tree*>(read.rows(waypoints))};
+    [[gnu::always_inline]] auto nearest(const Path_tree drawn, const float3 from, const float3 facing, const float within) const -> Stroke_place {
         const float2 repeat(period);
         const bool2 repeated = repeat > 0.0F;
-        const float2 cell = metal::select(at.point.xy, at.point.xy - repeat * metal::floor(at.point.xy / repeat), repeated);
-        const Path_search search{reach, width, at.location().normal()};
-        const Image seen =
-            fold(Steps<9U>(metal::any(repeated) ? 9U : 1U), Image{float3(cell, at.point.z), Path_place::beyond(reach)}, [&](const uint index, const Image held) __attribute__((always_inline)) {
+        const float2 cell = metal::select(from.xy, from.xy - repeat * metal::floor(from.xy / repeat), repeated);
+        const Path_search search{within, width, facing};
+        return fold(
+            Steps<9U>(metal::any(repeated) ? 9U : 1U), Stroke_place{float3(cell, from.z), Path_place::beyond(within)}, [&](const uint index, const Stroke_place held) __attribute__((always_inline)) {
                 const uint middle = (index + 4U) % 9U;
                 const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
                 const auto image = [&]() __attribute__((always_inline)) {
-                    const float3 point(cell + float2(step) * repeat, at.point.z);
-                    const Path_place place = tree.nearest(point, search, Path_place::beyond(held.place.distance));
-                    return place.found() ? Image{point, place} : held;
+                    const float3 point(cell + float2(step) * repeat, from.z);
+                    const Path_place place = drawn.nearest(point, search, Path_place::beyond(held.place.distance));
+                    return place.found() ? Stroke_place{point, place} : held;
                 };
                 return metal::any(step != 0 && !repeated) ? held : image();
             });
+    }
+
+    template <typename Read>
+    [[gnu::always_inline]] auto operator()(const Field_site at, const Read read) const -> Field_sample {
+        const Path_tree tree{reinterpret_cast<const device field_tree*>(read.rows(waypoints))};
+        const Stroke_place seen = nearest(tree, at.point, at.location().normal(), reach);
         const field_nearest found = tree.answer(seen.point, seen.place);
         const auto lanes = [&](const float4 value, const float3 x, const float3 y, const float3 z, const float3 w) {
             const auto rate = [&](const float3 moved) { return float4(metal::dot(x, moved), metal::dot(y, moved), metal::dot(z, moved), metal::dot(w, moved)); };
