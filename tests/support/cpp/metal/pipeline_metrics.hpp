@@ -8,7 +8,7 @@
 
 #include <cstdint>
 #include <expected>
-#include <memory>
+#include <map>
 #include <span>
 
 #include "compute.hpp"
@@ -26,16 +26,10 @@ struct Pipeline_metrics {
 
 class Pipeline_inspector {
 public:
-    static auto open(const Compute_harness& harness) -> Pipeline_inspector;
-
-    auto inspect_graph(std::span<const Compiled_command> commands) const -> std::expected<Pipeline_metrics, Compute_error>;
+    auto inspect(std::span<const Compiled_command> commands) -> std::expected<Pipeline_metrics, Compute_error>;
 
 private:
-    struct State;
-
-    explicit Pipeline_inspector(const Compute_harness& harness);
-
-    std::shared_ptr<const State> state_;
+    std::map<id<MTLAllocation>, std::uint64_t> archives_;
 };
 
 }
