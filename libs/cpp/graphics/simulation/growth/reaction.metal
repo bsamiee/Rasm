@@ -138,10 +138,11 @@ static inline auto traveled(const metal::texture3d<float, metal::access::read> b
         const auto read = [&] { return pictured(raised, grid, float3(cell) + 0.5F + float3(offset, 0.0F), float4(0.0F)).xy; };
         return metal::length_squared(offset / reach) <= 1.0F ? metal::max(most, read()) : most;
     };
-    const float2 start = is_open(openness, cell) ? metal::saturate(fold(Steps<most_span * most_span>(span.x * span.y), float2(0.0F), widest)) : float2(0.0F);
+    const bool lays = !metal::is_null_texture(raised) && is_open(openness, cell);
+    const float2 start = lays ? metal::saturate(fold(Steps<most_span * most_span>(span.x * span.y), float2(0.0F), widest)) : float2(0.0F);
     const float2 amounts = reaction_model == simulation_reaction_model_gray_scott ? float2(metal::max(held.x, 0.25F * start.x), metal::min(held.y, 1.0F - 0.5F * start.x)) : metal::max(held.xy, start);
     const bool passes = activity(amounts) >= passed_level() && activity(held.xy) < passed_level() && (held.w < 0.0F || reaction_model != simulation_reaction_model_gray_scott);
-    after.write(float4(amounts, passes ? float2(leg.start, 0.0F) : held.zw), cell);
+    after.write(metal::any(start > 0.0F) ? float4(amounts, passes ? float2(leg.start, 0.0F) : held.zw) : held, cell);
 }
 
 [[kernel, required_threads_per_threadgroup(padded, padded, 1)]] void simulation_reaction_advance(metal::texture3d<float, metal::access::write> after [[texture(0)]],
@@ -154,7 +155,8 @@ static inline auto traveled(const metal::texture3d<float, metal::access::read> b
     const uint2 lane [[thread_position_in_threadgroup]],
     const uint2 tile [[threadgroup_position_in_grid]]) {
     const Grid grid = grid_over(leg.domain, before);
-    const int3 cell = grid.wrapped(int3(int2(tile * tile_side + lane) - int(rings), 0));
+    const int3 at(int2(tile * tile_side + lane) - int(rings), 0);
+    const int3 cell = grid.wrapped(at);
     const uint slot = lane.y * padded + lane.x;
     const float4 even_links = spread_links(grid.spacing.xy / leg.unit, float2(0.0F), 1.0F);
     const bool inside = grid.holds(cell);
@@ -180,6 +182,6 @@ static inline auto traveled(const metal::texture3d<float, metal::access::read> b
         const float share = metal::saturate((passed_level() - level.x) / (level.y - level.x));
         return passes ? float2(leg.start + share * leg.duration, traveled(before, grid, cell)) : held.w < 0.0F ? float2(leg.start + leg.duration, held.w) : held.zw;
     };
-    const bool kept = inside && metal::all(lane >= rings) && metal::all(lane < rings + tile_side);
+    const bool kept = grid.holds(at) && metal::all(lane >= rings) && metal::all(lane < rings + tile_side);
     kept ? after.write(float4(ended, arrived()), uint3(cell)) : void();
 }
