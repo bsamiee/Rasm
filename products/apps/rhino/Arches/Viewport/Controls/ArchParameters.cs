@@ -117,7 +117,7 @@ internal static class ArchParameters {
         ArchShape shape = state.Arch.Shape;
         double span = state.Span;
         double At(double height) {
-            ArchProfile profile = new ArchShape(shape.Type, shape.Crown, shape.Lobes, height / span).Profile;
+            ArchProfile profile = shape.Taking(shape.Type, height / span).Profile;
             return profile.Arcs.At(index).Map(static arc => arc.Radius)
                 .IfNone(() => profile.Line is ProfileLine.Struck { TangentEnd.IsSome: true } ? double.PositiveInfinity : profile.Arcs[^1].Radius) * span;
         }
@@ -141,7 +141,7 @@ internal static class ArchParameters {
             (double from, double to) = (radius < radiusAtAnchor) == (low.At < high.At) ? (start.At, anchor) : (anchor, limit);
             return radius.AlmostEqualRelative(radiusAtAnchor, ArchProfile.Tolerance) ? held
                 : Brent.TryFindRoot(Edge, from, to, ArchProfile.Tolerance * span, 100, out double height)
-                    ? held.Shaped(new ArchShape(shape.Type, held.Crown, held.Lobes, double.CopySign(height / span, held.Rise)))
+                    ? held.Shaped(held.Arch.Shape.Taking(shape.Type, double.CopySign(height / span, held.Rise)))
                     : Fault.Of(ArchReason.RadiusMissed, radius);
         }
 

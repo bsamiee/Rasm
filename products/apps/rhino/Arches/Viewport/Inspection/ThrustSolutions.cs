@@ -108,6 +108,8 @@ internal static class ThrustSolutions {
         static (section, token) => Try.lift(() => Assess(section, token)).Run(),
         static () => ignore(Updated.Swap(static revision => revision + 1L)));
 
+    private static readonly ParameterSpan s_crowns = ParameterSpan.Validated(0.004d, 0.45d).ThrowIfFail();
+
     private static readonly Computations<Seq<Section>, Seq<Landmark>> s_thinnest = new(new SemaphoreSlim(1),
         static (section, token) => Try.lift(() => Thinnest(section, token)).Run().IfFail(Seq<Landmark>()), static () => { });
 
@@ -196,7 +198,7 @@ internal static class ThrustSolutions {
             }).Distinct()).Strict());
 
     private static Seq<Landmark> Thinnest(Seq<Section> bays, CancellationToken token) {
-        Seq<(Option<double> Standing, Option<double> Central)> limits = bays.Map(bay => RingStability.LeastCrowns(bay.Shape, bay.Ring, bay.Wall, bay.Gravity, token)).Strict();
+        Seq<(Option<double> Standing, Option<double> Central)> limits = bays.Map(bay => RingStability.LeastCrowns(bay.Shape, bay.Ring, bay.Wall, bay.Gravity, s_crowns, token)).Strict();
         return (Shared(static bay => bay.Standing).Map(static crown => new Landmark(crown, "Thinnest that stands")).ToSeq()
             + Shared(static bay => bay.Central).Map(static crown => new Landmark(crown, "Middle third")).ToSeq()).Strict();
 

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -42,9 +43,9 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
         };
     }
 
-    public Seq<MasonryUnit> Less(ArcPolygon opening, double tolerance) => Pieces(Face.Difference(opening, tolerance));
-
-    public Seq<MasonryUnit> Within(ArcPolygon region, double tolerance) => Pieces(Face.Intersection(region, tolerance));
-
-    private Seq<MasonryUnit> Pieces(Seq<ArcPolygon> faces) => faces.Map((face, index) => this with { Face = face, Piece = faces.Count * Piece + index }).Strict();
+    [Description("What an opening leaves of the unit, each part numbered and all of one identity")]
+    public Seq<MasonryUnit> Less(ArcPolygon opening, double tolerance) {
+        Seq<ArcPolygon> faces = Face.Difference(opening, tolerance);
+        return faces.Map((face, index) => this with { Face = face, Piece = faces.Count * Piece + index }).Strict();
+    }
 }

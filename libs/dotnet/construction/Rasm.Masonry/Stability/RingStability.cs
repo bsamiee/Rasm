@@ -115,18 +115,16 @@ public sealed class RingStability {
            }).Strict(), 1d, ArchProfile.Tolerance, above, gravity)
            select ring;
 
-    public static (Option<double> Standing, Option<double> Central) LeastCrowns(ArchShape shape, ArchRing ring, Option<WallLoad> wall, Complex gravity, CancellationToken token) {
-        double least = shape.Type.HasSkewback ? double.Max(0.004d, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : 0.004d;
-        double most = double.Min(0.6d, shape.Profile.Thickest / double.Max(1d, ring.Taper));
+    [Description("Least thickness at the crown at which the ring stands, and at which its line keeps to the middle third, none where it does not within the crowns given")]
+    public static (Option<double> Standing, Option<double> Central) LeastCrowns(
+        ArchShape shape, ArchRing ring, Option<WallLoad> wall, Complex gravity, ParameterSpan crowns, CancellationToken token) {
+        double least = shape.Type.HasSkewback ? double.Max(crowns.Start, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : crowns.Start;
+        double most = double.Min(crowns.End, shape.Profile.Thickest / double.Max(1d, ring.Taper));
         Func<double, Fin<RigidBlockRing>> section = memoUnsafe((double size) => Loaded(new RingSection(shape, ring with { Crown = size }), wall, gravity, token));
-        Option<double> standing = ParameterSpan.Validated(least, most).ToOption()
-            .Bind(span => RigidBlockRing.Critical(section, span, ThrustBand.Ring, 1e-5, token).ToOption());
-        Option<double> third =
-            from low in standing.Filter(static crown => crown < 0.45d)
-            from narrow in ParameterSpan.Validated(low, double.Min(most, 0.45d)).ToOption()
-            from crown in RigidBlockRing.Critical(section, narrow, ThrustBand.MiddleThird, 1e-5, token).ToOption()
-            where crown < 0.45d
-            select crown;
-        return (standing.Filter(static crown => crown < 0.5d), third);
+        Option<double> standing = Least(least, ThrustBand.Ring);
+        return (standing, standing.Bind(low => Least(low, ThrustBand.MiddleThird)));
+
+        Option<double> Least(double from, ThrustBand band)
+            => ParameterSpan.Validated(from, most).Bind(span => RigidBlockRing.Critical(section, span, band, 1e-5, token)).ToOption();
     }
 }

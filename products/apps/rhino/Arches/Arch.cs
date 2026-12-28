@@ -267,9 +267,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     }
 
     private Fin<ArchShape> Conic(ArchType type, double rise)
-        => Fault.Unless(double.IsFinite(rise), ArchReason.ShapeChanged, rise)
-            .Map(_ => new ArchShape(type, Shape.Crown, Shape.Lobes, rise))
-            .Bind(stretched => Fault.Unless(SameScale(double.Abs(rise), stretched.Profile.Rise), ArchReason.ShapeChanged, rise).Map(_ => stretched));
+        => ArchShape.Of(type, rise).MapFail(inner => Fault.Of(ArchReason.ShapeChanged, rise, inner: inner));
 
     private static bool SameScale(double first, double second)
         => double.Abs(first - second) <= RhinoMath.ZeroTolerance * double.Max(first, second);

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Text.Json.Serialization;
 using BitFaster.Caching;
@@ -24,17 +25,26 @@ public sealed record ArchShape {
     public int Lobes { get; }
     public double Rise { get; }
 
-    public ArchShape(ArchType type, ArchCrown crown, int lobes, double rise) {
+    [JsonConstructor]
+    private ArchShape(ArchType type, ArchCrown crown, int lobes, double rise) {
+        double held = double.IsFinite(rise) ? rise : type.Start;
         Type = type;
         Crown = type.Crowns.Find(crown.Equals).IfNone(type.Crowns[0]);
-        Lobes = type.Lobes.IsNone ? 1 : lobes switch {
-            < 2 => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, MasonryReason.LobesFew.Message),
-            > MaximumLobes => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, MasonryReason.LobesMany.Message),
-            _ => lobes,
-        };
-        Rise = double.IsFinite(rise)
-            ? double.CopySign(type.Rises.Map(range => range.Nearest(double.Abs(rise))).IfNone(() => ProfileAt(0d).Rise), rise)
-            : throw new ArgumentOutOfRangeException(nameof(rise), rise, MasonryReason.RiseMissing.Message);
+        Lobes = type.Lobes.IsNone ? 1 : int.Clamp(lobes, 2, MaximumLobes);
+        Rise = double.CopySign(type.Rises.Map(range => range.Nearest(double.Abs(held))).IfNone(() => ProfileAt(0d).Rise), held);
+    }
+
+    [Description("An arch as stated, turned over where the rise is below 0. Refused where its type has no such rise, crown or lobes")]
+    public static Fin<ArchShape> Of(ArchType type, double rise, Option<ArchCrown> crown = default, Option<int> lobes = default) {
+        ArchShape nearest = new(type, crown.IfNone(type.Crowns[0]), lobes.IfNone(type.Lobes.IfNone(1)), rise);
+        double height = double.Abs(rise);
+        return from risen in Fault.Unless(double.IsFinite(rise), MasonryReason.RiseMissing, rise)
+               from reached in Fault.Unless(double.Abs(height - double.Abs(nearest.Rise)) <= ArchProfile.Tolerance,
+                   type.Rises.Bind(range => (height < range.Low.Rise ? range.Low : range.High).Refusal).IfNone(MasonryReason.RiseFixed), rise)
+               from crowned in Fault.Unless(crown.ForAll(nearest.Crown.Equals), MasonryReason.CrownFixed, crown)
+               from lobed in Fault.Unless(lobes.ForAll(nearest.Lobes.Equals),
+                   type.Lobes.IsNone ? MasonryReason.LobesFixed : lobes.Exists(static count => count < 2) ? MasonryReason.LobesFew : MasonryReason.LobesMany, lobes)
+               select nearest;
     }
 
     public static ArchShape First(ArchType type) => new(type, type.Crowns[0], type.Lobes.IfNone(1), type.Start);
@@ -45,10 +55,12 @@ public sealed record ArchShape {
     private ArchProfile ProfileAt(double rise)
         => s_profiles.GetOrAdd((Type, Crown, Lobes, rise), static key => key.Type.Struck(key.Crown, key.Lobes, key.Rise));
 
-    public ArchShape Taking(ArchType type)
+    [Description("The same arch as another type, with the crown, lobes and rise that type can take. A rise given is brought to the nearest it can take")]
+    public ArchShape Taking(ArchType type, Option<double> rise = default)
         => new(type, Crown, type.Lobes.Exists(_ => Lobes > 1) ? Lobes : type.Lobes.IfNone(1),
-            double.CopySign(type.Rises.Exists(range => range.Holds(double.Abs(Rise))) ? double.Abs(Rise) : type.Start, Rise));
+            rise.IfNone(() => double.CopySign(type.Rises.Exists(range => range.Holds(double.Abs(Rise))) ? double.Abs(Rise) : type.Start, Rise)));
 
+    [Description("The arch of its family at that rise, or at the nearest the family reaches")]
     public ArchShape Risen(double rise) => new(Type.At(double.Abs(rise)), Crown, Lobes, rise);
 
     public ArchShape Oriented(double sign) => new(Type, Crown, Lobes, double.CopySign(Rise, sign));
