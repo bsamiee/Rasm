@@ -80,6 +80,32 @@ def _loads(node: ast.AST, /) -> Iterator[ast.Name]:
             return chain.from_iterable(map(_loads, ast.iter_child_nodes(node)))
 
 
+@catch(exception=SyntaxError)
+def _expression(text: str, /) -> ast.expr:
+    return ast.parse(text, mode="eval").body
+
+
+def _quoted(node: ast.AST, /) -> Iterator[ast.expr]:
+    """Expressions the quoted parts of a node's annotation state, less the values of `Literal` and what `Annotated` holds beside its type."""
+
+    def stated(part: ast.AST) -> Iterator[ast.expr]:
+        match part:
+            case ast.Constant(value=str(text)):
+                return chain.from_iterable((held, *stated(held)) for held in _expression(text).to_option().to_list())
+            case ast.Subscript(value=ast.Name(id="Literal") | ast.Attribute(attr="Literal")):
+                return iter(())
+            case ast.Subscript(value=ast.Name(id="Annotated") | ast.Attribute(attr="Annotated"), slice=ast.Tuple(elts=[held, *_])):
+                return stated(held)
+            case _:
+                return chain.from_iterable(map(stated, ast.iter_child_nodes(part)))
+
+    match node:
+        case ast.AnnAssign(annotation=part) | ast.arg(annotation=ast.expr() as part) | ast.FunctionDef(returns=ast.expr() as part) | ast.AsyncFunctionDef(returns=ast.expr() as part):
+            return stated(part)
+        case _:
+            return iter(())
+
+
 def _manifest(folder: Path, /) -> _Manifest:
     """Nearest `pyproject.toml` at or above a folder, empty where none exists or reads."""
     return next(
@@ -119,7 +145,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
     )
     paths = {source.module: source.path for source in sources if source.path is not None}
     trees = {module: ast.parse(Path(path).read_bytes()) for module, path in paths.items()}
-    nodes = {module: tuple(ast.walk(tree)) for module, tree in trees.items()}
+    nodes = {module: tuple(chain.from_iterable((part, *chain.from_iterable(map(ast.walk, _quoted(part)))) for part in ast.walk(tree))) for module, tree in trees.items()}
     exports = {
         module: tuple(
             item.value

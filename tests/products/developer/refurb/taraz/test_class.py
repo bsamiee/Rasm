@@ -31,13 +31,15 @@ CASES = frozendict(
     properties=dedent("""\
         from functools import cached_property
         from operator import attrgetter
+        from pathlib import Path
 
         class State:
             number = 9
 
         class Holder:
-            def __init__(self, state: State) -> None:
+            def __init__(self, state: State, path: Path) -> None:
                 self.state = state
+                self.path = path
                 self._count = 1
 
             @property
@@ -51,6 +53,14 @@ CASES = frozendict(
             @number.setter
             def number(self, value: int) -> None:
                 self.state.number = value
+
+            @property
+            def key(self) -> str:
+                return self.path.stem
+
+            @property
+            def suffix(self) -> str:  # expect: TRZ122 `suffix` `self.path.suffix`
+                return self.path.suffix
 
             @property
             def checked(self) -> int:
@@ -110,7 +120,7 @@ REPAIRS = frozendict(
 
 
 def test_only_mutable_fields_forwarding_properties_and_bound_partials_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
-    """A record lacking `frozen=True` or holding a mutable field, a property returning another object's attribute, and a class attribute holding a `partial` report, and a nontrivial accessor, a `staticmethod` partial, and a local partial pass."""
+    """A record lacking `frozen=True` or holding a mutable field, a property returning another object's attribute, and a class attribute holding a `partial` report, and a nontrivial accessor, a property naming what a library value states, a `staticmethod` partial, and a local partial pass."""
     assert unmatched == ((), ())
 
 
