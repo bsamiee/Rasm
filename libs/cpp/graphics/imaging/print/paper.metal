@@ -211,7 +211,7 @@ static inline auto rubbed(const Paper_rubbing rubbing, const float2 point, const
 // --- [MARKS]
 
 static inline auto stained(const Paper_marks marks, const float2 point, const float texel, const uint field, const Marked_sheet held) -> Marked_sheet {
-    const Mark_cover found = scattered(marks.scattered, point, texel, field, marks.rim_width);
+    const Mark_cover found = scattered(marks.scattered, point, texel, field, Dried_rim{marks.rim_width, marks.rim_inset});
     const float water = marks.water * found.covered;
     return {
         held.relief + marks.height * float3(found.level, found.slope),

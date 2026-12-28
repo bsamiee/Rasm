@@ -43,7 +43,8 @@ typedef struct SUBJECT(age) Paper_marks {
     float browning PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning inside a mark") USUAL(0.0F, 3.0F);
     float charring PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Dark matter in it, as its absorption over the scattering of the sheet") USUAL(0.0F, 0.5F);
     float rim PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Browning of the line where it dried") USUAL(0.0F, 2.0F);
-    float rim_width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Width of that line") USUAL(2.0e-4F, 1.0e-3F);
+    float rim_width PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance from its darkest place inward over which that line fades to 1/e") USUAL(2.0e-4F, 4.0e-3F);
+    float rim_inset PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance inside the edge at which it is darkest, 0 for a line darkest at the edge itself") USUAL(0.0F, 1.0e-3F);
     float water PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Water or paste still in it, which clears the sheet. Below 0 air, which keeps out that of the marks before it");
     float carrying PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance it carried ink that dissolves, along the direction of the marks") USUAL(0.0F, 0.02F);
 } Paper_marks;
@@ -226,7 +227,7 @@ typedef struct Whole_sheet {
     Paper_marks_rows marks MEANING("Stains, drops, runs, pleats, ridges, bubbles and specks, in the order they came to the sheet");
 } Whole_sheet;
 
-static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 272U && alignof(Paper_stock) == 4U);
+static_assert(sizeof(Paper_marks) == 92U && sizeof(Paper_stock) == 276U && alignof(Paper_stock) == 4U);
 static_assert(sizeof(Rip_point) == 8U && alignof(Rip_point) == 4U && sizeof(Paper_tear) == 24U && sizeof(Paper_rip) == 40U && sizeof(Paper_fastener) == 48U && alignof(Paper_fastener) == 4U);
 static_assert(sizeof(Paper_curl) == 28U && sizeof(Paper_waves) == 20U && sizeof(Paper_plate_mark) == 36U && sizeof(Paper_rubbing) == 16U);
 static_assert(sizeof(Paper_burn) == 68U && sizeof(Paper_age) == 32U && sizeof(Paper_punches) == 16U);
