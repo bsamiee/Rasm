@@ -79,6 +79,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
     public var geometry: Geometry
     public var guide: TransitionGuide? = nil
     public var motion: TransitionFieldGrid? = nil
+    public var density: Field? = nil
     public var light: LayerLamp? = nil
     public var measuresPoints = false
     public var followsLayoutDirection = true
@@ -143,7 +144,7 @@ extension Color {
 
 extension PictureTransition: Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        identical(lhs.scene, rhs.scene) && lhs.geometry.bytes == rhs.geometry.bytes && (lhs.guide, lhs.motion, lhs.light, lhs.paints) == (rhs.guide, rhs.motion, rhs.light, rhs.paints)
+        identical(lhs.scene, rhs.scene) && lhs.geometry.bytes == rhs.geometry.bytes && (lhs.guide, lhs.motion, lhs.density, lhs.light, lhs.paints) == (rhs.guide, rhs.motion, rhs.density, rhs.light, rhs.paints)
             && (lhs.measuresPoints, lhs.followsLayoutDirection) == (rhs.measuresPoints, rhs.followsLayoutDirection)
     }
 }
@@ -327,4 +328,13 @@ extension RenderedTransition where Self == PictureTransition<effect_transition_s
     public static var breakingPane: Self { Self(preset: effect_transition_breaking_pane) }
     public static var breakingWindow: Self { Self(preset: effect_transition_breaking_window) }
     public static var blast: Self { Self(preset: effect_transition_blast) }
+    public static var crazedPane: Self { Self(preset: effect_transition_crazed_pane) }
+
+    public static func shards(_ count: Int = 48, concentration: Float = 0.58, evenness: Float = 0.25, density: Field? = nil) -> Self {
+        breakingPane.with { pane in
+            (pane.geometry.sites, pane.geometry.concentration, pane.geometry.evenness) = (UInt32(clamping: max(1, count)), concentration, evenness)
+            pane.geometry.cracks.center = .zero
+            pane.density = density
+        }
+    }
 }
