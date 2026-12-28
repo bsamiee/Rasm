@@ -6,7 +6,15 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { display_aperture_capacity = 16, display_opening_limit = 6 * display_aperture_capacity, display_subfield_limit = 12, display_supply_lanes = 32, display_constant_halo_axis = 0 };
+enum {
+    display_aperture_capacity = 16,
+    display_opening_limit = 6 * display_aperture_capacity,
+    display_subfield_limit = 12,
+    display_group_lanes = 32,
+    display_reduced_columns = 256,
+    display_reduced_rows = 1024,
+    display_constant_halo_axis = 0
+};
 
 // --- [MASK]
 

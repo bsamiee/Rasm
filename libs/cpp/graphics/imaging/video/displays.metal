@@ -2,6 +2,7 @@
 
 #include "displays.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 
@@ -38,7 +39,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     constant float& interval [[buffer(1)]]) {
     const uint2 at = grid_position();
     const float2 step = float2(texture_extent(picture)) / float2(texture_extent(state));
-    const float3 target = area_average(picture, (float2(at) + 0.5F) * step, step).rgb;
+    const float3 target = area_average(picture, shading::sample_position(at) * step, step).rgb;
     const float3 held = metal::is_null_texture(prior) ? target : prior.read(at).rgb;
     const float3 driven = metal::max(target + response.overdrive * (target - held), 0.0F);
     const float3 slowness = metal::select(float3(response.fall), float3(response.rise), target > held);
@@ -55,7 +56,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const Display_face face = screen.face;
     const Display_wall wall = screen.wall;
     const float2 count = float2(display::faces(wall));
-    const float2 place = (float2(at) + 0.5F) / float2(texture_extent(dose)) * count;
+    const float2 place = shading::sample_position(at) / float2(texture_extent(dose)) * count;
     const float2 index = metal::min(metal::floor(place), count - 1.0F);
     const auto shown = display::wall_face(face, wall, uint2(index));
     const float2 texels = float2(texture_extent(light));
@@ -77,7 +78,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const float reach = metal::ceil(deviations * deviation);
     const float4 sum = fold(Steps<2U * uint(widest) + 1U>(2.0F * reach + 1.0F), float4(0.0F), [&](const uint index, const float4 held) {
         const float tap = float(index) - reach;
-        const float weight = metal::exp(-0.5F * (tap / deviation) * (tap / deviation));
+        const float weight = gaussian_weight(tap * tap, deviation);
         const int2 beside = int2(at) + int(tap) * int2(halo_axis == 0U, halo_axis == 1U);
         const bool lit = beside[halo_axis] >= 0 && beside[halo_axis] < extent;
         return held + weight * float4(lit ? clamped(picture, beside).rgb : float3(0.0F), 1.0F);
@@ -87,7 +88,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
 
 // --- [BEAM]
 
-[[kernel, required_threads_per_threadgroup(display_supply_lanes, 1, 1)]] void imaging_tube_supply(metal::texture2d<float, metal::access::write> load [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(display_group_lanes, 1, 1)]] void imaging_tube_supply(metal::texture2d<float, metal::access::write> load [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     constant imaging_display& machine [[buffer(0)]],
     const uint2 index [[threadgroup_position_in_grid]],
@@ -97,10 +98,8 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const uint2 first = index * extent / count;
     const uint2 size = metal::max((index + 1U) * extent / count - first, 1U);
     const auto current = [&](const uint row) {
-        const float sum = fold(Steps<grid_longest_side / display_supply_lanes>((size.x + display_supply_lanes - 1U - lane) / display_supply_lanes), 0.0F, [&](const uint round, const float held) {
-            return held + luminance(picture.read(first + uint2(round * display_supply_lanes + lane, row)).rgb);
-        });
-        return metal::simd_sum(sum) / float(size.x);
+        const auto lit = [&](const uint column, const float held) { return held + luminance(picture.read(first + uint2(column, row)).rgb); };
+        return metal::simd_sum(fold_share<grid_longest_side / display_group_lanes>(size.x, {lane, display_group_lanes}, 0.0F, lit)) / float(size.x);
     };
     const float share = -expm1(-1.0F / metal::max(machine.screen.rate * machine.beam.supply_time * float(size.y), FLT_EPSILON));
     const auto followed = [&](const uint row, const float2 held) {
@@ -195,24 +194,25 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
         };
         return float4(raster.light(view, sight, landed, older, glow(sight.point, shown), mask), 1.0F);
     };
-    output.write(display::seen(&machine, view, float2(at) + 0.5F, float2(texture_extent(output)), light, glow, pictured_wall(surface)), at);
+    output.write(display::seen(&machine, view, shading::sample_position(at), float2(texture_extent(output)), light, glow, pictured_wall(surface)), at);
 }
 
 // --- [CELLS]
 
-[[kernel]] void imaging_panel_zones(metal::texture2d<float, metal::access::write> zones [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]]) {
-    constexpr uint most_texels = 4096U;
-    const uint2 at = grid_position();
+[[kernel, required_threads_per_threadgroup(display_group_lanes, 1, 1)]] void imaging_panel_zones(
+    metal::texture2d<float, metal::access::write> zones [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], const uint2 at [[threadgroup_position_in_grid]]) {
     const uint2 count = texture_extent(zones);
     const uint2 extent = texture_extent(picture);
     const uint2 first = at * extent / count;
     const uint2 size = metal::max((at + 1U) * extent / count - first, 1U);
-    const float2 seen = fold(Steps<most_texels>(size.x * size.y), float2(0.0F), [&](const uint index, const float2 held) {
-        const float3 light = picture.read(metal::min(first + uint2(index % size.x, index / size.x), extent - 1U)).rgb;
+    const uint texels = size.x * size.y;
+    const float2 seen = fold_share<display_reduced_columns * display_reduced_rows / least_lanes>(texels, Worker::active(), float2(0.0F), [&](const uint index, const float2 held) {
+        const float3 light = picture.read(first + uint2(index % size.x, index / size.x)).rgb;
         const float most = metal::max3(light.r, light.g, light.b);
-        return float2(held.x + most / float(size.x * size.y), metal::max(held.y, most));
+        return float2(held.x + most, metal::max(held.y, most));
     });
-    zones.write(float4(metal::mix(seen.x, seen.y, 0.75F)), at);
+    const float level = metal::mix(metal::simd_sum(seen.x) / float(texels), metal::simd_max(seen.y), 0.75F);
+    metal::simd_is_first() ? zones.write(float4(level), at) : void();
 }
 
 [[kernel]] void imaging_panel_face(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -236,5 +236,5 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const auto dimmed = [&](const float2 place) { return metal::is_null_texture(zones) ? 1.0F : metal::saturate(cubic_bspline(zones, place * float2(texture_extent(zones))).r); };
     const auto light = [&](const display::Sight sight, const display::Wall_face shown) { return float4(display::cell_light(&machine, view, sight, shown, mask, read, dimmed), 1.0F); };
     const auto glow = [&](const float2 point, const display::Wall_face shown) { return halo.sample(bordered, shown.place(point + 0.5F * size), metal::level(0.0F)).rgb; };
-    output.write(display::seen(&machine, view, float2(at) + 0.5F, float2(texture_extent(output)), light, glow, pictured_wall(surface)), at);
+    output.write(display::seen(&machine, view, shading::sample_position(at), float2(texture_extent(output)), light, glow, pictured_wall(surface)), at);
 }
