@@ -54,7 +54,7 @@ public sealed partial record FilmProcess : IDomains<FilmProcess> {
         => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorEncoding.LinearSrgb, [new ColorTransform.Film(table)], ColorEncoding.LinearSrgb));
 
     public Fin<FilmProcess> Admitted()
-        => StateLimits.Admitted(this).Bind(static process => Fault.Unless(!process.Camera.Stock.Layers.IsEmpty, ImagingReason.Range, nameof(Camera)).Map(_ => process));
+        => Domain.Admitted(this).Bind(static process => Fault.Unless(!process.Camera.Stock.Layers.IsEmpty, ImagingReason.Range, nameof(Camera)).Map(_ => process));
 
     [Description("Response, curves and dyes of the process, for ColorTransform.Film and FilmProcess.Exposed")]
     public Fin<Picture> Table(Gamut working)

@@ -191,7 +191,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
         Seq<string> names = Print.Named().Map(static plate => plate.Name).Strict();
         PaperSheet paper = Print.Sheet.Paper;
         PlateSetter cut = setter.TrimWidth > UnitsNet.Length.Zero && setter.TrimHeight > UnitsNet.Length.Zero ? setter : setter with { TrimWidth = paper.SizeWidth, TrimHeight = paper.SizeHeight };
-        return from stated in StateLimits.Admitted(cut)
+        return from stated in Domain.Admitted(cut)
                from named in Fault.Unless(names.Distinct().Count == names.Count, ImagingReason.Repeated, names)
                from labeled in Fault.Unless(labels.IsEmpty || labels.Count == names.Count, ImagingReason.Range, labels.Count)
                let dots = PlateTypes.plate_extent(new Plate_setter {
