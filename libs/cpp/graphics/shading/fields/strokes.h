@@ -49,7 +49,7 @@ typedef struct SUBJECT(form) hatch_family {
     float wander PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of the spacing a line strays to a side");
     float wave PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Spacings along a line from one stray to the next") USUAL(1.0F, 16.0F);
     Stroke_marks marks;
-    uint32_t dashes PARAMETER(parameter_unit_one, 0U, hatch_most_dashes, "Lengths that repeat along each line. 0 draws the strokes the marks state");
+    uint32_t dashes COUNTS("lengths") PARAMETER(parameter_unit_one, 0U, hatch_most_dashes, "Lengths that repeat along each line. 0 draws the strokes the marks state");
     float lengths PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Lengths along the line in order, drawn above 0, left open below 0, and a round dot at 0")[hatch_most_dashes];
 } hatch_family;
 
