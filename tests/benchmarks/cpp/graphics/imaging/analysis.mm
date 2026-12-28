@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/scheduling/plan.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 #include "plans.hpp"
@@ -140,7 +141,7 @@ auto finite(std::span<const Texel> texels) -> bool {
 
 auto formed(const benchmark::State&) -> Work {
     return {
-        .planner = reinterpret_cast<scheduling_planner>(imaging_structure_plan),
+        .planner = graphics::scheduling::planner_of<imaging_structure_plan>,
         .record = std::make_shared<const imaging_structure>(imaging_structure{.deviation = 2.0F, .faint = 0.01F}),
         .picture = imaging_structure_role_form,
         .given = {{.role = imaging_structure_role_picture, .texel = folds}},
@@ -153,7 +154,7 @@ auto between(std::uint32_t halvings) {
         auto flow = imaging_flow_footage;
         flow.halvings = halvings;
         return {
-            .planner = reinterpret_cast<scheduling_planner>(imaging_frame_between_plan),
+            .planner = graphics::scheduling::planner_of<imaging_frame_between_plan>,
             .record = std::make_shared<const Imaging_frame_between>(Imaging_frame_between{.flow = flow, .forward = {}, .backward = {}, .interval = 1.0F / 24.0F, .moment = 0.4F}),
             .picture = imaging_flow_role_picture,
             .given = {{.role = imaging_flow_role_first, .texel = folds}, {.role = imaging_flow_role_second, .texel = [](std::uint32_t x, std::uint32_t y) static { return folds(x + 9U, y); }}},
@@ -176,7 +177,7 @@ auto followed(bool parted) {
                                             return texel_of(leaves && side(x) == 1U ? 1.0F : 0.0F, leaves && side(x) == 0U ? 1.0F : 0.0F, 0.0F);
                                         }});
         return {
-            .planner = reinterpret_cast<scheduling_planner>(imaging_stripes_plan),
+            .planner = graphics::scheduling::planner_of<imaging_stripes_plan>,
             .record = std::make_shared<const imaging_stripe_field>(imaging_stripe_field{
                 .rows =
                     {.spacing = 4.0F,

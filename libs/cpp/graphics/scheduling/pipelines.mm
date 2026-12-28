@@ -13,6 +13,7 @@
 #include <set>
 #include <system_error>
 #include <tuple>
+#include <utility>
 
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
@@ -258,28 +259,71 @@ Pipeline::Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<
 
 // --- [LIFECYCLE]
 
-Pipelines::Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout)
-    : compiler_{compiler}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout}, compilation_{std::make_shared<Compilation>()} {}
+Pipelines::Pipelines(id<MTL4Compiler> compiler, const Opening& opening, std::vector<Archive> archives)
+    : compiler_{compiler}, folder_{opening.archives}, script_{opening.script}, archives_{std::move(archives)}, layout_{opening.layout}, compilation_{std::make_shared<Compilation>()} {}
 
-auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
+auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
+    const auto load = [device](const std::filesystem::path& path, bool owned) {
+        return filled([device newArchiveWithURL:file_url(path) error:nil]).transform([&](id<MTL4Archive> stored) {
+            return Archive{.stored = stored, .owned = owned ? std::optional{path} : std::nullopt};
+        });
+    };
+    const auto stored = [&] {
+        const auto shipped = opening.shipped.empty() ? std::optional<Archive>{} : load(opening.shipped, false);
+        auto archives = std::ranges::to<std::vector>(shipped);
+        archives.append_range(
+            archive_files(opening.archives) | std::views::transform([&](const Archive_file& file) { return load(file.path, true); }) | std::views::join | std::views::take(archive_limit));
+        return archives;
+    };
     const auto opened = [&] {
         device.shouldMaximizeConcurrentCompilation = YES;
         MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
-        captured.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+        captured.configuration = (opening.archives.empty() ? NSUInteger{0U} : MTL4PipelineDataSetSerializerConfigurationCaptureBinaries)
+                                 | (opening.script.empty() ? NSUInteger{0U} : MTL4PipelineDataSetSerializerConfigurationCaptureDescriptors);
         MTL4CompilerDescriptor* const descriptor = [MTL4CompilerDescriptor new];
-        descriptor.pipelineDataSetSerializer = archives.empty() ? nil : [device newPipelineDataSetSerializerWithDescriptor:captured];
-        const auto files = archives.empty() ? std::vector<Archive_file>{} : archive_files(archives);
-        const auto load = [device](const Archive_file& file) {
-            return filled([device newArchiveWithURL:file_url(file.path) error:nil]).transform([&](id<MTL4Archive> stored) { return Archive{.stored = stored, .path = file.path}; });
-        };
-        auto stored = files | std::views::transform(load) | std::views::join | std::views::take(archive_limit) | std::ranges::to<std::vector>();
+        descriptor.pipelineDataSetSerializer = captured.configuration == 0U ? nil : [device newPipelineDataSetSerializerWithDescriptor:captured];
         NSError* error = nil;
         const auto made = [device newCompilerWithDescriptor:descriptor error:&error];
         return required<id<MTL4Compiler>>(made, error, "no Metal 4 compiler").transform([&](id<MTL4Compiler> compiler) {
-            return std::unique_ptr<Pipelines>{new Pipelines{compiler, std::move(archives), std::move(stored), layout}};
+            return std::unique_ptr<Pipelines>{new Pipelines{compiler, opening, opening.script.empty() ? stored() : std::vector<Archive>{}}};
         });
     };
     return [device supportsFamily:MTLGPUFamilyMetal4] ? opened() : failure(Cause::unsupported, std::format("{} runs no Metal 4 commands", text(device.name)));
+}
+
+// --- [STORAGE]
+
+auto Pipelines::store_archive() const -> std::expected<void, Failure> {
+    const auto name = std::string{text([NSUUID UUID].UUIDString)};
+    const auto kept = folder_ / (name + std::string{archive_suffix});
+    const auto staged = folder_ / (name + ".new");
+    std::error_code refused{};
+    std::filesystem::create_directories(folder_, refused);
+    NSError* error = nil;
+    const auto published = [&] {
+        std::filesystem::rename(staged, kept, refused);
+        return !refused;
+    };
+    const bool written = !refused && [compiler_.pipelineDataSetSerializer serializeAsArchiveAndFlushToURL:file_url(staged) error:&error] && published();
+    const auto previous = [&](const Archive_file& file) {
+        uuid_t identifier{};
+        return file.path != kept && uuid_parse(file.path.stem().c_str(), std::data(identifier)) == 0;
+    };
+    const auto surplus =
+        written ? archive_files(folder_) | std::views::filter(previous) | std::views::drop(archive_limit - 1U) | std::views::transform(&Archive_file::path) | std::ranges::to<std::vector>()
+                : std::vector{staged};
+    std::ranges::for_each(surplus, [](const std::filesystem::path& path) static {
+        std::error_code ignored{};
+        std::filesystem::remove(path, ignored);
+    });
+    return written ? std::expected<void, Failure>{} : failure(error, std::format("compiled pipelines were not stored in {}. {}", folder_.string(), refused.message()));
+}
+
+auto Pipelines::store_script() const -> std::expected<void, Failure> {
+    NSError* error = nil;
+    NSData* const script = [compiler_.pipelineDataSetSerializer serializeAsPipelinesScriptWithError:&error];
+    const bool written = [script writeToURL:file_url(script_) options:NSDataWritingAtomic error:&error];
+    return written ? std::expected<void, Failure>{} : failure(error, std::format("the script of the pipelines was not written to {}", script_.string()));
 }
 
 auto Pipelines::save() -> void {
@@ -290,46 +334,20 @@ auto Pipelines::save() -> void {
     }();
     const bool wanted = [&] {
         const std::unique_lock compiling{compilation_->lock};
-        return !folder_.empty() && std::exchange(compilation_->unsaved, false);
+        return std::exchange(compilation_->unsaved, false);
     }();
-    const auto name = std::string{text([NSUUID UUID].UUIDString)};
-    const auto kept = folder_ / (name + std::string{archive_suffix});
-    const auto staged = folder_ / (name + ".new");
-    const auto trim = [&] {
-        const auto previous = [&](const Archive_file& file) {
-            uuid_t identifier{};
-            return file.path != kept && uuid_parse(file.path.stem().c_str(), std::data(identifier)) == 0;
-        };
-        std::ranges::for_each(archive_files(folder_) | std::views::filter(previous) | std::views::drop(archive_limit - 1U), [](const Archive_file& file) static {
-            std::error_code ignored{};
-            std::filesystem::remove(file.path, ignored);
-        });
-    };
-    const auto write = [&] -> std::expected<void, Failure> {
-        std::error_code refused{};
-        std::filesystem::create_directories(folder_, refused);
-        NSError* error = nil;
-        const auto published = [&] {
-            std::filesystem::rename(staged, kept, refused);
-            return !refused;
-        };
-        const bool written = !refused && [compiler_.pipelineDataSetSerializer serializeAsArchiveAndFlushToURL:file_url(staged) error:&error] && published();
-        const auto failed = [&] {
-            std::error_code ignored{};
-            std::filesystem::remove(staged, ignored);
-            const std::unique_lock compiling{compilation_->lock};
-            compilation_->unsaved = true;
-            return failure(error, std::format("compiled pipelines were not stored in {}. {}", folder_.string(), refused.message()));
-        };
-        return written ? std::expected<void, Failure>{} : failed();
-    };
     std::ranges::for_each(read, [now = std::filesystem::file_time_type::clock::now()](const std::filesystem::path& path) {
         std::error_code ignored{};
         std::filesystem::last_write_time(path, now, ignored);
     });
-    const auto outcome = wanted ? write().transform(trim) : std::expected<void, Failure>{};
-    const auto refusal = outcome ? std::nullopt : std::optional{outcome.error()};
-    std::ranges::for_each(refusal, [](const Failure& cause) static { os_log_error(OS_LOG_DEFAULT, "%{public}s", cause.message.c_str()); });
+    const auto archive = wanted && !folder_.empty() ? store_archive() : std::expected<void, Failure>{};
+    const auto script = wanted && !script_.empty() ? store_script() : std::expected<void, Failure>{};
+    const auto refused = [&](const std::expected<void, Failure>& outcome) {
+        os_log_error(OS_LOG_DEFAULT, "%{public}s", outcome.error().message.c_str());
+        const std::unique_lock compiling{compilation_->lock};
+        compilation_->unsaved = true;
+    };
+    std::ranges::for_each(std::array{archive, script} | std::views::filter([](const std::expected<void, Failure>& outcome) static { return !outcome; }), refused);
 }
 
 // --- [LIBRARIES]
@@ -441,7 +459,7 @@ auto Pipelines::find(const Kernel& kernel) -> std::expected<std::reference_wrapp
 auto Pipelines::archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state> {
     struct Hit {
         Pipeline_state state;
-        std::filesystem::path path;
+        std::optional<std::filesystem::path> owned;
     };
 
     const auto dispatched = [&](id<MTL4Archive> stored) {
@@ -456,15 +474,15 @@ auto Pipelines::archived(const Kernel& kernel, MTL4PipelineDescriptor* descripto
     };
     const auto lookup = [&](const Archive& archive) {
         return (kernel.raster ? drawn(archive.stored) : dispatched(archive.stored)).and_then([&](Pipeline_state state) {
-            return reflected(state) ? std::optional{Hit{.state = std::move(state), .path = archive.path}} : std::nullopt;
+            return reflected(state) ? std::optional{Hit{.state = std::move(state), .owned = archive.owned}} : std::nullopt;
         });
     };
     auto hits = archives_ | std::views::transform(lookup) | std::views::join;
     const auto first = hits.begin();
     const auto hit = first != hits.end() ? std::optional{*first} : std::nullopt;
-    std::ranges::for_each(hit, [&](const Hit& found) {
+    std::ranges::for_each(hit.and_then(&Hit::owned), [&](const std::filesystem::path& path) {
         const std::unique_lock held{lock_};
-        read_archives_.insert(found.path);
+        read_archives_.insert(path);
     });
     return hit.transform(&Hit::state);
 }

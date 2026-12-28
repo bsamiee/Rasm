@@ -42,7 +42,7 @@ using scheduling::within;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Bounded {
-    const char* control;
+    scheduling::Control_name control;
     float value;
     double least;
     double most;
@@ -95,7 +95,7 @@ auto bounded(std::initializer_list<Bounded> controls) -> std::expected<void, sch
 }
 
 auto toned(const Local_tone& tone) -> std::expected<void, scheduling_refusal> {
-    const auto finite = [](const char* control, float value) static { return Bounded{.control = control, .value = value, .least = -greatest_finite, .most = greatest_finite}; };
+    const auto finite = [](scheduling::Control_name control, float value) static { return Bounded{.control = control, .value = value, .least = -greatest_finite, .most = greatest_finite}; };
     return bounded(
         {finite("tone.pivot", tone.pivot),
             finite("tone.contrast.x", tone.contrast.x),

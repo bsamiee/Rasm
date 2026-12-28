@@ -136,7 +136,7 @@ auto defocused(imaging_defocus defocus, std::vector<Given> given, std::function<
     defocus.channel_scale = {1.0F, 1.0F, 1.0F, 1.0F};
     defocus.border = metal_wrap_mode_code_clamp;
     return {
-        .planner = graphics::scheduling::planner_of(imaging_defocus_plan),
+        .planner = graphics::scheduling::planner_of<imaging_defocus_plan>,
         .record = std::make_shared<const imaging_defocus_shot>(imaging_defocus_shot{.fields = nullptr, .defocus = defocus}),
         .picture = imaging_defocus_role_picture,
         .given = std::move(given),
@@ -201,7 +201,7 @@ auto watchmaker(const benchmark::State& state) -> Work {
 auto starred(float dust) {
     return [dust](const benchmark::State&) -> Work {
         return {
-            .planner = graphics::scheduling::planner_of(imaging_diffraction_plan),
+            .planner = graphics::scheduling::planner_of<imaging_diffraction_plan>,
             .record = std::make_shared<const imaging_diffraction>(imaging_diffraction{
                 .iris = {.blades = 6, .rotation = 0.2F, .roundness = 0.25F, .squeeze = 1.0F, .circumradius = 1.0F},
                 .glass = {.dust = dust, .speck = 0.05F, .seed = default_seed(0U)},
@@ -225,7 +225,7 @@ auto walkers(const benchmark::State& state) -> Work {
     const auto walks = [extent](std::uint32_t x, std::uint32_t y) { return y > extent.height / 3U && 8U * x / extent.width % 2U == 1U; };
     const auto pace = 0.04F * static_cast<float>(extent.height);
     return {
-        .planner = graphics::scheduling::planner_of(imaging_motion_blur_plan),
+        .planner = graphics::scheduling::planner_of<imaging_motion_blur_plan>,
         .record = std::make_shared<const imaging_motion_blur_scene>(imaging_motion_blur_scene{
             .blur =
                 {.shutter = {.seconds = 0.5F},
@@ -259,7 +259,7 @@ auto panned(const benchmark::State& state) -> Work {
         .poses = stage->poses.data()
     };
     return {
-        .planner = graphics::scheduling::planner_of(imaging_motion_blur_plan),
+        .planner = graphics::scheduling::planner_of<imaging_motion_blur_plan>,
         .record = std::shared_ptr<const void>{stage, &stage->scene},
         .picture = imaging_motion_blur_role_picture,
         .given = {{.role = imaging_motion_blur_role_scene, .texel = [ground](std::uint32_t, std::uint32_t) { return ground; }}},
@@ -270,7 +270,7 @@ auto panned(const benchmark::State& state) -> Work {
 auto glowing(const benchmark::State& state) -> Work {
     const auto reach = 0.01F * static_cast<float>(state.range(2));
     return {
-        .planner = graphics::scheduling::planner_of(imaging_glare_plan),
+        .planner = graphics::scheduling::planner_of<imaging_glare_plan>,
         .record = std::make_shared<const imaging_glare>(imaging_glare{
             .spread = imaging_glare_halo({0.12F, 0.1F, 0.08F}, {reach, reach, reach}, 0.001F, 0.25F, static_cast<float>(extent_of(state).height)),
             .air = {.distance = 1.0F, .asymmetry = 0.9F, .scale = 1.0F},
@@ -286,7 +286,7 @@ auto flared(Flare_part part) {
     return [part](const benchmark::State& state) -> Work {
         const auto staged = stage_of(extent_of(state), part, part == Flare_part::elements || part == Flare_part::ghosts ? static_cast<std::uint32_t>(state.range(2)) : 1U);
         return {
-            .planner = graphics::scheduling::planner_of(imaging_flare_plan),
+            .planner = graphics::scheduling::planner_of<imaging_flare_plan>,
             .record = std::shared_ptr<const void>{staged, &staged->scene},
             .picture = imaging_flare_role_light,
             .given = {{.role = imaging_flare_role_source, .texel = card}},
@@ -297,7 +297,7 @@ auto flared(Flare_part part) {
 
 auto sensed(const benchmark::State& state) -> Work {
     return {
-        .planner = graphics::scheduling::planner_of(imaging_sensor_plan),
+        .planner = graphics::scheduling::planner_of<imaging_sensor_plan>,
         .record = std::make_shared<const imaging_sensor_capture>(imaging_sensor_capture{
             .sensor =
                 {.response = {{0.2388F, 0.0844F, 0.0575F, 0.0F}, {0.0523F, 0.7338F, 0.2139F, 0.0F}, {0.0108F, 0.1294F, 0.5805F, 0.0F}},

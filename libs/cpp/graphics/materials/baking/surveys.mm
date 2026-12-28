@@ -430,8 +430,7 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
         const auto& bounds = recorder.domain.bounds;
         const auto search = region_search(recorder.domain, {.low = rule.low, .high = rule.high, .step = rule.step, .channel = rule.lane, .diagonal = rule.diagonal, .capacity = rule.capacity});
         return recorder
-            .run(imaging_regions_plan,
-                search,
+            .run<imaging_regions_plan>(search,
                 raster,
                 {{imaging_region_role_values, values}, {imaging_region_role_elements, borrowed(bounds.charts)}, {imaging_region_role_coverage, borrowed(bounds.positions)}},
                 {{imaging_region_role_entries, nil}})
@@ -449,8 +448,7 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
             return required(levels_of(mesh, 0U, 1U, channels), "the mesh has no view of sky openness");
         };
         const imaging_erosion asked{.domain = recorder.domain.relief, .process = *requests.weathering};
-        const auto worn = recorder.run(imaging_erosion_plan,
-            asked,
+        const auto worn = recorder.run<imaging_erosion_plan>(asked,
             raster,
             {{imaging_erosion_role_levels, levels},
                 {imaging_erosion_role_sky, sky == nil && mesh != nil ? recorder.storing.kept(openness) : sky},
@@ -470,11 +468,8 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
         imaging_relief asked{.domain = measured_over, .downslope = wash.slope, .transport = wash.path};
         asked.transport.channel = wash.lane;
         asked.transport.steps = asked.transport.steps > 0U ? asked.transport.steps : relief_directions;
-        recorder.run(imaging_relief_plan,
-            asked,
-            MTLSizeMake(matter.width, matter.height, 1U),
-            {{imaging_relief_role_levels, heights}, {imaging_relief_role_planes, matter}},
-            {{imaging_relief_role_carried, moved}});
+        recorder.run<imaging_relief_plan>(
+            asked, MTLSizeMake(matter.width, matter.height, 1U), {{imaging_relief_role_levels, heights}, {imaging_relief_role_planes, matter}}, {{imaging_relief_role_carried, moved}});
         return moved;
     };
     const auto storm = data::outcomes::borrowed(storms).and_then([&](const Surveys& coarser) { return data::outcomes::borrowed(coarser.held[index].around ? &*coarser.held[index].around : nullptr); });

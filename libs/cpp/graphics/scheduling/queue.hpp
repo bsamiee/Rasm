@@ -271,6 +271,8 @@ struct Opening {
     std::span<const scheduling_shaders> shaders{};
     std::span<const id<MTLLibrary>> libraries{};
     std::filesystem::path archives{};
+    std::filesystem::path shipped{};
+    std::filesystem::path script{};
     std::optional<std::uint64_t> layout{};
     std::optional<std::uint64_t> kept{};
     scheduling_memory memory{};
@@ -280,6 +282,8 @@ struct Opening {
         return {
             .shaders = shaders,
             .archives = given.archives != nullptr ? given.archives : "",
+            .shipped = given.shipped != nullptr ? given.shipped : "",
+            .script = given.script != nullptr ? given.script : "",
             .layout = layout,
             .kept = given.kept != 0U ? std::optional{given.kept} : std::nullopt,
             .memory = given.memory

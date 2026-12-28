@@ -251,7 +251,7 @@ auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
             std::ranges::for_each(std::views::indices(std::uint32_t{material_plane_lanes}) | std::views::filter([&](std::uint32_t channel) { return (plane.kept() >> channel & 1U) != 0U; }),
                 [&](std::uint32_t channel) { std::span{asked.lanes}[material_plane_lanes * place + channel].turn = imaging_turn_kept; });
         });
-        recorder.run(imaging_padding_plan, asked, output.size(), given, wanted);
+        recorder.run<imaging_padding_plan>(asked, output.size(), given, wanted);
     });
 }
 

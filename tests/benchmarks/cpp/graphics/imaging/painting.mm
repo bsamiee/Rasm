@@ -55,7 +55,7 @@ auto inked(std::span<const Texel> texels) -> bool {
 auto laid(const imaging_mosaic& work) {
     return [work](const benchmark::State&) -> Work {
         return {
-            .planner = graphics::scheduling::planner_of(imaging_mosaic_plan),
+            .planner = graphics::scheduling::planner_of<imaging_mosaic_plan>,
             .record = std::make_shared<const imaging_mosaic>(work),
             .picture = imaging_mosaic_role_shown,
             .given = {{.role = imaging_mosaic_role_picture, .texel = shaded}},
@@ -67,7 +67,7 @@ auto laid(const imaging_mosaic& work) {
 auto brushed(float radius) {
     return [radius](const benchmark::State&) -> Work {
         return {
-            .planner = graphics::scheduling::planner_of(imaging_kuwahara_plan),
+            .planner = graphics::scheduling::planner_of<imaging_kuwahara_plan>,
             .record = std::make_shared<const imaging_kuwahara>(
                 imaging_kuwahara{.radius = radius, .least = 0.0F, .sharpness = 8.0F, .eccentricity = 1.0F, .uniformity = 0.002F, .hold = 0.0F, .faintest = 0.0F, .strongest = 0.0F, .labeled = 0U}),
             .picture = imaging_kuwahara_role_finished,
@@ -81,7 +81,7 @@ auto typeset(std::uint32_t count) {
     return [count](const benchmark::State&) -> Work {
         constexpr std::uint32_t side = 16U;
         return {
-            .planner = graphics::scheduling::planner_of(imaging_glyph_plan),
+            .planner = graphics::scheduling::planner_of<imaging_glyph_plan>,
             .record = std::make_shared<const imaging_glyph_page>(imaging_glyph_page{
                 .text = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
                 .inking = 1.0F,

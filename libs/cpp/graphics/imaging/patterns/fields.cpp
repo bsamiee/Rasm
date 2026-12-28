@@ -66,7 +66,7 @@ auto grid_of(const imaging_field_picture& picture, const scheduling_request& req
 auto planned(const imaging_field_picture& picture, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto roles = 64U;
     constexpr auto most_levels = 15U;
-    const auto chain = scheduling::Field_chain::of(picture.fields);
+    const auto chain = scheduling::chain_of(picture.fields);
     return every(within("canvas.shutter", picture.canvas.shutter, 0.0, greatest_finite),
         within("window.left", picture.window.x, 0.0, 1.0),
         within("window.top", picture.window.y, 0.0, 1.0),

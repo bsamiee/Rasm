@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -464,7 +463,7 @@ Schedule::~Schedule() = default;
 
 auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
     const id<MTLDevice> device = queue.device;
-    return Pipelines::open(device, opening.archives, opening.layout).and_then([&](std::unique_ptr<Pipelines> pipelines) {
+    return Pipelines::open(device, opening).and_then([&](std::unique_ptr<Pipelines> pipelines) {
         const auto add = [&](id<MTLLibrary> library) { return pipelines->add(library); };
         return each(opening.shaders, [&](const scheduling_shaders& shaders) {
             return library_of(device, shaders).and_then(add);

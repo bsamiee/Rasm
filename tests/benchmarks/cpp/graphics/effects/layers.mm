@@ -25,6 +25,7 @@
 #include "graphics/effects/layers/forms.h"
 #include "graphics/effects/layers/regions.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/shading/fields/section.h"
@@ -163,7 +164,7 @@ auto panels(benchmark::State& state, const Look& look) -> void {
                 bound[effect_layer_role_layer].resource = layer;
                 bound[effect_layer_role_picture].resource = drawn;
                 const Operation operation{
-                    .planner = reinterpret_cast<scheduling_planner>(effect_layer_plan),
+                    .planner = graphics::scheduling::planner_of<effect_layer_plan>,
                     .record = &drawing,
                     .request = {.width = page.extent.width, .height = page.extent.height, .held = 1ULL << effect_layer_role_layer, .wanted = 1ULL << effect_layer_role_picture},
                     .resources = bound

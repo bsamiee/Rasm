@@ -16,7 +16,6 @@
 #include <ranges>
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
@@ -313,7 +312,7 @@ auto detailed(Failure failure, std::string key, std::uint64_t place) -> Failure 
 
 // --- [PLANNING]
 
-[[clang::no_sanitize("function")]] auto ask(const Operation& operation, const scheduling_request& request, std::span<std::byte> storage, scheduling_refusal& refusal) -> std::size_t {
+auto ask(const Operation& operation, const scheduling_request& request, std::span<std::byte> storage, scheduling_refusal& refusal) -> std::size_t {
     return operation.planner(operation.record, &request, storage.data(), storage.size(), &refusal);
 }
 
@@ -760,7 +759,7 @@ auto Queue::Lowering::entered(const Section& section, std::vector<Step>& steps, 
             auto touched = joins ? std::move(open.touched) : drawn ? accesses(pass, true) : std::vector<Access>{};
             touched.append_range(bound);
             open.touched = std::move(touched);
-            joins ? last->draws.append_range(std::move(drawn->draws)) : steps.push_back(std::move(step));
+            joins ? last->draws.append_range(drawn->draws | std::views::as_rvalue) : steps.push_back(std::move(step));
         });
     }).transform([&] {
           steps.append_range(section.after);

@@ -12,7 +12,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <vector>
 
 #include "burn.h"
@@ -266,7 +265,7 @@ auto roles(std::uint64_t named, std::initializer_list<film_role> among) -> doubl
     return static_cast<double>(std::ranges::count_if(among, [named](film_role role) { return (named >> std::uint32_t{role} & 1U) != 0U; }));
 }
 
-auto carried(std::string_view place, const Film_wear& wear) -> std::expected<void, scheduling_refusal> {
+auto carried(graphics::scheduling::Control_name place, const Film_wear& wear) -> std::expected<void, scheduling_refusal> {
     const auto last_point = [](const Film_marks& mark) static { return mark.shape == film_mark_code_path ? std::uint64_t{mark.first_point} + mark.points : std::uint64_t{0U}; };
     const auto points = std::ranges::fold_left(borrowed(wear.marks, wear.mark_count) | std::views::transform(last_point), std::uint64_t{0U}, std::ranges::max);
     return every(within(place, wear.mark_count, 0.0, film_damage_limit_populations), within(place, wear.event_count, 0.0, film_damage_limit_events)).and_then([&] {

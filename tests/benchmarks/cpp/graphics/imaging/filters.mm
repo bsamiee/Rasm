@@ -56,7 +56,7 @@ auto softened(packed_float2 radius, float softness, bool shared) {
                                                          return texel_of(static_cast<float>(x) / static_cast<float>(width), 0.0F, 0.0F);
                                                      }});
         return {
-            .planner = graphics::scheduling::planner_of(imaging_blur_plan),
+            .planner = graphics::scheduling::planner_of<imaging_blur_plan>,
             .record = std::make_shared<const imaging_blur_work>(imaging_blur_work{
                 .blur =
                     {.radius = radius,
@@ -86,7 +86,7 @@ auto smeared(bool turning, float dispersion) {
                                                           return texel_of(-0.2F * down, 0.2F * across, 0.0F);
                                                       }});
         return {
-            .planner = graphics::scheduling::planner_of(imaging_path_blur_plan),
+            .planner = graphics::scheduling::planner_of<imaging_path_blur_plan>,
             .record = std::make_shared<const imaging_path_blur_work>(imaging_path_blur_work{
                 .blur =
                     {.travel = {turning ? 0.0F : 75.0F, 0.0F},
@@ -131,7 +131,7 @@ auto correlated(std::vector<imaging_correlation_filter> filters, std::vector<flo
     };
     return [bank, holds = std::move(holds)](const benchmark::State&) -> Work {
         return {
-            .planner = graphics::scheduling::planner_of(imaging_correlation_plan),
+            .planner = graphics::scheduling::planner_of<imaging_correlation_plan>,
             .record = std::shared_ptr<const void>{bank, &bank->correlation},
             .picture = imaging_correlation_role_answer,
             .given = {{.role = imaging_correlation_role_picture, .texel = painted}},
@@ -180,7 +180,7 @@ auto contoured(const benchmark::State&) -> Work {
     const auto meters = [=](std::uint32_t x, std::uint32_t y) { return texel_of(turned(x, y) ? 4.0F : 8.0F, 0.0F, 0.0F); };
     const auto shown = [](float light) { return [light](const Texel& texel) { return std::abs(float{texel.lanes[0]} - light) <= 0.01F; }; };
     return {
-        .planner = graphics::scheduling::planner_of(imaging_contours_plan),
+        .planner = graphics::scheduling::planner_of<imaging_contours_plan>,
         .record = std::shared_ptr<const void>{scene, &scene->contours},
         .picture = imaging_contour_role_drawing,
         .given =
@@ -195,7 +195,7 @@ auto contoured(const benchmark::State&) -> Work {
 auto toned(const benchmark::State&) -> Work {
     static constexpr std::array detail{Detail_gain{.width = 0.01F, .gain = 0.4F}};
     return {
-        .planner = graphics::scheduling::planner_of(imaging_local_tone_plan),
+        .planner = graphics::scheduling::planner_of<imaging_local_tone_plan>,
         .record = std::make_shared<const Tone_by_area>(Tone_by_area{
             .tone =
                 {.light = {.rgb = rec709_luminance},

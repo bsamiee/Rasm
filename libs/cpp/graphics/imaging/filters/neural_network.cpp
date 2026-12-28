@@ -9,7 +9,6 @@
 #include <limits>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -57,7 +56,7 @@ auto passes_of(std::span<const imaging_neural_layer> layers) {
 auto shaped(const imaging_neural_layer& layer, std::uint32_t before, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
     const bool weighs = layer.weighs != 0U;
     const auto width = layer.width <= 32U ? 32U : 64U;
-    const auto positive = [row](std::string_view control, float value) { return within(control, value, 0.0, greatest_finite, row); };
+    const auto positive = [row](scheduling::Control_name control, float value) { return within(control, value, 0.0, greatest_finite, row); };
     return every(within("layers.width", layer.width, width, width, row),
         within("layers.hidden", layer.hidden, 0U, neural_products - 1U, row),
         within("layers.targets", layer.targets, 1U, weighs ? 1U : std::min(std::uint32_t{neural_pictures}, width / 4U), row),
