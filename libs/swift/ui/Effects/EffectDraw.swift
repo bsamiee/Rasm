@@ -6,7 +6,7 @@ internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

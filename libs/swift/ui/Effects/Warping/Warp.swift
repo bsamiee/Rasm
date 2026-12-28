@@ -1,5 +1,5 @@
 internal import Algorithms
-public import CoreGraphics
+internal import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
 internal import Foundation
@@ -93,9 +93,9 @@ public struct Warp: DrawnEffect {
         let edges = edges ?? steps.first?.edges ?? .mirrored
         let moments = exposure.shutter.seconds > 0 || exposure.shutter.readout != .zero ? min(max(1, exposure.moments), Int(warp_most_moments)) : 1
         return Warp_sampling(
-            softened: .init(handle: 0), sampling: sampling, reach: 3, across: edges.across, down: edges.down, share: 1, fields: 0, feather: Float(edges.feather), dispersion: fringe.dispersion,
-            axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, sides: sides, taps: taps, shutter: exposure.shutter, moments: UInt32(moments), frames: 1, interval: 0,
-            time: Float(frame.context.time))
+            softened: .init(handle: 0), sampling: sampling, reach: 3, softness: 0, overshoot: 0.75, across: edges.across, down: edges.down, share: 1, fields: 0, feather: Float(edges.feather),
+            dispersion: fringe.dispersion, axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, sides: sides, taps: taps, shutter: exposure.shutter,
+            moments: UInt32(moments), frames: 1, interval: 0, time: Float(frame.context.time), origin: .init(), whole: .init(), region: .init())
     }
 
     private func reach(of sampling: Warp_sampling, over moments: AuthoredRecord, extent: SIMD2<Float>) -> SIMD2<Float> {

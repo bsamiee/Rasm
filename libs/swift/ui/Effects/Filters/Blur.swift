@@ -1,9 +1,9 @@
-public import CoreGraphics
+internal import CoreGraphics
 internal import Encoding
 internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import SwiftUI
 
