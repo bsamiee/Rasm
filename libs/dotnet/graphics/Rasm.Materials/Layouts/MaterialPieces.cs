@@ -57,6 +57,9 @@ public sealed record LayoutRing {
     [Description("Omit for the odd count nearest to the width, so that a key stands at the crown")]
     public Option<int> Voussoirs { get; init; }
 
+    [Description("Headers it is deep where it is bonded: voussoirs with a stretcher at the soffit take turns with those that have a header there. Omit for one brick through")]
+    public Option<int> Headers { get; init; }
+
     [Description("Kind its voussoirs are, as a glaze or a kiln finds it")]
     public Option<LayoutEntry> Kind { get; init; }
 
@@ -73,7 +76,7 @@ public sealed record LayoutRing {
         get {
             return new() {
                 crown = Meters(Crown), springing = Meters(Springing), unit = Meters(Width),
-                voussoirs = (uint)Voussoirs.IfNone(0), joint = (uint)Joint.IfNone(0),
+                voussoirs = (uint)Voussoirs.IfNone(0), headers = (uint)Headers.IfNone(0), joint = (uint)Joint.IfNone(0),
                 kind = Number(Kind), key = Number(Key), springers = Number(Springers),
             };
 
