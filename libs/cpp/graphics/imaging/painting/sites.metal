@@ -107,7 +107,7 @@ constant bool summing_moments [[function_constant(sites_constant_moments)]];
         long4 total;
     };
 
-    constexpr float brightest = HALF_MAX;
+    constexpr float brightest = float(HALF_MAX);
     const Site_ground ground = stated;
     const uint2 at = grid_position();
     const uint first = at.x * sites_strip;
@@ -122,7 +122,11 @@ constant bool summing_moments [[function_constant(sites_constant_moments)]];
     const Run last = fold(Steps<sites_strip>(metal::subsat(numbers.get_width(), first)), Run{0U, long4(0)}, [&](const uint step, const Run run) {
         const uint2 pixel(first + step, at.y);
         const uint number = numbers.read(pixel).x;
-        return number == run.number ? Run{number, run.total + value(pixel)} : (closed(run), Run{number, value(pixel)});
+        const auto next = [&] {
+            closed(run);
+            return Run{number, value(pixel)};
+        };
+        return number == run.number ? Run{number, run.total + value(pixel)} : next();
     });
     closed(last);
 }
