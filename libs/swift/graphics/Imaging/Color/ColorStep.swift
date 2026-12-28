@@ -25,8 +25,8 @@ public struct ColorTable: Equatable, Sendable {
 
     public init(_ table: FilmTable) { self.init(width: FilmTable.extent.width, bytes: table.texels) }
 
-    public init?(_ picture: FieldPicture) {
-        switch picture.numbers() {
+    public init?(_ picture: FieldPicture) throws(RenderingError) {
+        switch try picture.numbers() {
         case (let bytes, let width, _)?: self.init(width: width, bytes: bytes)
         case nil: return nil
         }
