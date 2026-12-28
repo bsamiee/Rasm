@@ -28,9 +28,3 @@ Globals:
     - { Name: effect_foil_relief_rings, SwiftName: effect_foil_relief.rings }
     - { Name: effect_foil_relief_lattice, SwiftName: effect_foil_relief.lattice }
     - { Name: effect_foil_relief_sunburst, SwiftName: effect_foil_relief.sunburst }
-Enumerators:
-    - { Name: shader_weather_maximum_layers, SwiftName: shader_weather.maximumLayers }
-    - { Name: shader_weather_maximum_planes, SwiftName: shader_weather.maximumPlanes }
-    - { Name: shader_ground_cover_capacity, SwiftName: shader_ground_cover.groupCapacity }
-    - { Name: shader_ground_cover_most_patches, SwiftName: shader_ground_cover.mostPatches }
-    - { Name: shader_ground_cover_most_megafragments, SwiftName: shader_ground_cover.mostMegafragments }
