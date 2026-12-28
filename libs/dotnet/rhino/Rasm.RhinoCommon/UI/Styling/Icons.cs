@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
@@ -15,20 +17,10 @@ namespace Rasm.RhinoCommon.UI.Styling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record IconResource {
+public closed partial record IconResource {
     public sealed record Embedded(Assembly Assembly, string Id) : IconResource {
-        public string Stem {
-            get {
-                string slash = Id.Replace('\\', '/');
-                string trimmed = slash.StartsWith("icons/", StringComparison.OrdinalIgnoreCase) ? slash["icons/".Length..] : slash;
-                string stem = trimmed.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ? trimmed[..^".svg".Length] : trimmed;
-                return stem switch {
-                    var named when named.EndsWith(".dark", StringComparison.OrdinalIgnoreCase) => named[..^".dark".Length],
-                    var named when named.EndsWith("_darkmode", StringComparison.OrdinalIgnoreCase) => named[..^"_darkmode".Length],
-                    var named => named,
-                };
-            }
-        }
+        [Description("Name shared by an icon and its dark form, below the folder both lie in")]
+        public string Stem => Named.Match(Id.Replace('\\', '/')).Groups["stem"].Value;
     }
 
     public sealed record Host(Guid Id) : IconResource;
@@ -39,13 +31,15 @@ public closed record IconResource {
 
     public const string Mark = "mark";
 
+    [GeneratedRegex(@"^(?:icons/)?(?<stem>.*?)(?:\.dark|_darkmode)?(?:\.svg)?$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)]
+    private static partial Regex Named { get; }
+
     public static Option<IconResource> PlugIn(Assembly plugIn) {
         string bare = $"{Mark}.svg";
         string nested = $"icons/{Mark}.svg";
         return Optional(plugIn.GetManifestResourceInfo(bare)).Map<IconResource>(_ => new Embedded(plugIn, bare))
             || Optional(plugIn.GetManifestResourceInfo(nested)).Map<IconResource>(_ => new Embedded(plugIn, nested));
     }
-
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
