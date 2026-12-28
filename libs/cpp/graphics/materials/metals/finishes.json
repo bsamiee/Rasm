@@ -26,7 +26,7 @@
         "fresh_cut": { "tool": { "share": 1.0 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3 },
         "roll_ground": {
             "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
-            "synonyms": ["mill finish", "cold rolled", "rolled"],
+            "synonyms": ["mill finish", "cold rolled", "rolled", "mild steel", "cold-rolled steel", "bare steel plate", "sheet"],
             "waves": ["sheet", "buffed"],
             "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "unevenness": 0.1698, "pad": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0, "bridging": 0.05 },
             "dents": [{ "name": "pits", "share": 0.0006, "size": 0.0011, "least": 0.25, "depth": -0.003, "spread": 0.8, "easing": 1.0 }],
@@ -39,7 +39,7 @@
             "seed": 120
         },
         "bright_annealed": {
-            "synonyms": ["BA finish", "2R finish", "BA", "2R"],
+            "synonyms": ["BA finish", "2R finish", "BA", "2R", "bright annealed steel", "BA stainless", "2R stainless"],
             "source": "BSSA, 2R cold rolled and bright annealed, Ra 0.05 to 0.1 um. Simulated at 0.07",
             "base": "roll_ground",
             "tool": { "grit": { "grooves": { "base": "roll", "depth": -5e-7 } } },
@@ -113,7 +113,7 @@
         },
         "fish_roe": {
             "source": "Nanako 0.7 to 0.8 mm across under a stereomicroscope, fitting 58 (bajibunka.or.jp/uma/pdf/20250110_01.pdf, page 30). Relief estimated",
-            "synonyms": ["nanako", "punched ground"],
+            "synonyms": ["nanako", "punched ground", "nanako ground", "punched black copper"],
             "base": "fresh_cut",
             "dents": [{ "name": "pebbles", "share": 4.0, "size": 0.0008, "least": 0.875, "abundance": 1.0, "depth": -0.28, "spread": 0.25, "easing": 0.6, "ridge": 2e-6 }],
             "roughness": 0.2,
@@ -121,7 +121,7 @@
             "seed": 42
         },
         "radial": {
-            "synonyms": ["sunburst", "sunray", "radial brushed"],
+            "synonyms": ["sunburst", "sunray", "radial brushed", "radial steel", "sunray stainless", "radial brushed stainless"],
             "base": "fresh_cut",
             "tool": { "grit": { "grooves": "wheel", "abundance": 2.5, "unevenness": 0.226, "pad": 0.006, "lap": 0.4, "grades": 4 }, "lay": { "center": [0.15, 0.15], "spot": 100.0 }, "removal": 1e-5, "bridging": 0.02 },
             "waves": ["sheet"],
@@ -138,7 +138,7 @@
         "rotary_grind": { "base": "fresh_cut", "tool": { "grit": { "grooves": "grinding_wheel", "abundance": 2.0, "unevenness": 0.0848, "pad": 0.004, "lap": 0.4, "grades": 3 }, "lay": { "sweep": 0.15 }, "removal": 1.5e-5, "bridging": 10.0 }, "seed": 320 },
         "rotary_grind_back": { "base": "rotary_grind", "tool": { "grit": { "grooves": { "density": 0.05, "seed": 2 } }, "lay": { "direction": 3.1415927 }, "removal": 0.0 }, "seed": 321 },
         "bead_blast": {
-            "synonyms": ["bead blasted", "glass-blasted", "matte"],
+            "synonyms": ["bead blasted", "glass-blasted", "matte", "glass-blasted stainless", "matte stainless", "bead-blasted steel"],
             "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um. Simulated at 1.6",
             "base": "fresh_cut",
             "dents": [{ "name": "beads", "share": 3.0, "size": 0.0001, "least": 0.4, "abundance": 1.0, "depth": 0.1, "spread": 0.6, "easing": 1.0, "ridge": 8e-7, "halvings": 1 }],
@@ -148,7 +148,16 @@
             "waves": ["sheet"],
             "seed": 180
         },
-        "grit_blast": { "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60", "synonyms": ["sandblasted", "grit blasted", "Sa 2 1/2"], "base": "fresh_cut", "dents": [{ "name": "grit", "base": "grit_blasted" }], "roughness": 0.34, "haze": 0.2, "waves": ["sheet"], "seed": 240 },
+        "grit_blast": {
+            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60",
+            "synonyms": ["sandblasted", "grit blasted", "Sa 2 1/2", "Sa 2 1/2 steel"],
+            "base": "fresh_cut",
+            "dents": [{ "name": "grit", "base": "grit_blasted" }],
+            "roughness": 0.34,
+            "haze": 0.2,
+            "waves": ["sheet"],
+            "seed": 240
+        },
         "shot_peen": { "synonyms": ["shot peened", "peened"], "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8", "base": "fresh_cut", "dents": [{ "name": "shot", "base": "shot_peened" }], "waves": ["sheet"], "seed": 330 },
         "hammer": { "base": "fresh_cut", "dents": [{ "name": "blows", "base": "hammered" }], "roughness": 0.13, "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200 },
         "planish": { "source": "Flats 2.9 mm apart on a silver pitcher of 1878, Art Institute of Chicago 102295, CC0. Depth estimated", "base": "hammer", "waves": [{ "amplitude": 0.0002, "wavelength": 0.025, "stretch": 1.0 }], "dents": [{ "name": "blows", "size": 0.006, "depth": 0.004 }], "seed": 205 },
@@ -316,20 +325,21 @@
         }
     },
     "material_paint": {
-        "anodic_black": { "synonyms": ["black anodized", "black anodizing"], "coats": ["anodic_black"] },
-        "anodic_red": { "synonyms": ["red anodized", "red anodizing"], "coats": ["anodic_red"] },
-        "anodic_gold": { "synonyms": ["gold anodized", "champagne anodizing"], "coats": ["anodic_gold"] },
-        "white_enamel": { "synonyms": ["enameled", "porcelain enamel", "vitreous enamel"], "coats": ["white_enamel"] },
-        "mill_scale": { "synonyms": ["hot rolled", "black iron"], "coats": ["mill_scale"] },
-        "forge_scale": { "synonyms": ["forged", "hand-forged", "wrought"], "coats": ["forge_scale"] },
-        "chipped_red": { "synonyms": ["scratched red enamel"], "coats": ["chipped_red"] },
-        "plate_blue": { "synonyms": ["blue plate"], "coats": ["plate_blue"] }
+        "anodic_black": { "family": "metals", "synonyms": ["black anodized", "black anodizing", "black anodized aluminum"], "coats": ["anodic_black"] },
+        "anodic_red": { "family": "metals", "synonyms": ["red anodized", "red anodizing", "red anodized aluminum"], "coats": ["anodic_red"] },
+        "anodic_gold": { "family": "metals", "synonyms": ["gold anodized", "champagne anodizing", "gold anodized aluminum"], "coats": ["anodic_gold"] },
+        "white_enamel": { "family": "metals", "synonyms": ["enameled", "porcelain enamel", "vitreous enamel", "enameled steel"], "coats": ["white_enamel"] },
+        "mill_scale": { "family": "metals", "synonyms": ["hot rolled", "black iron", "hot-rolled steel", "ground mill scale"], "coats": ["mill_scale"] },
+        "forge_scale": { "family": "metals", "synonyms": ["forged", "hand-forged", "wrought", "forged steel", "wrought steel", "hand-forged iron"], "coats": ["forge_scale"] },
+        "chipped_red": { "family": "metals", "synonyms": ["scratched red enamel", "chipped red paint", "red enameled steel"], "coats": ["chipped_red"] },
+        "plate_blue": { "family": "metals", "synonyms": ["blue plate", "scuffed blue plate", "blue-painted steel"], "coats": ["plate_blue"] }
     },
     "material_abrasive": { "leather": { "source": "Hands and leather take about a nanometer a year off a flat. Assumed", "tool": { "grit": { "unevenness": 0.5, "pad": 0.03 }, "share": 1.0, "removal": 1e-9, "reference": 0.5, "bridging": 0.003 }, "roughness": 0.2 } },
     "material_abrasion": {
         "carried": {
+            "family": "metals",
             "source": "Ten times as much goes off an arris as off a flat, so a thin film is bright at its edges first. Assumed",
-            "synonyms": ["holster wear", "edge wear", "worn gun blue"],
+            "synonyms": ["holster wear", "edge wear", "worn gun blue", "gun blue worn off steel", "worn at its edges"],
             "passes": ["leather"],
             "load": {
                 "field": { "stage": "material_curvature", "radius": 0.001 },

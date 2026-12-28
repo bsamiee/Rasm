@@ -7,7 +7,7 @@
     },
     "material_pattern_weld": {
         "random": {
-            "synonyms": ["Damascus steel", "pattern-welded blade"],
+            "synonyms": ["Damascus steel", "pattern-welded blade", "random pattern steel"],
             "billet": {
                 "attitude": "along_face",
                 "folds": [{ "name": "major", "amplitude": 0.004, "wavelength": 0.069, "hinge": 0.0805, "persistence": 0.046, "roughness": 0.45, "octaves": 3 }],
@@ -20,7 +20,7 @@
             "roughness": 0.45
         },
         "stacked": {
-            "synonyms": ["layered Damascus"],
+            "synonyms": ["layered Damascus", "stacked pattern steel"],
             "base": "random",
             "billet": {
                 "beds": { "thickness": 0.0035, "variation": 0.2, "correlation": 0.3, "extent": 24.0, "pinching": 0.3, "gradation": 0.03, "fading": -0.2, "doublings": 3, "seed": 3 },
@@ -33,15 +33,15 @@
             }
         },
         "straight": { "base": "random", "billet": { "folds": { "major": { "amplitude": 0.0004, "wavelength": 0.103, "hinge": 0.276, "roughness": 0.4 } }, "beds": { "thickness": 0.0003, "variation": 0.25, "extent": 200.0, "pinching": 0.3, "doublings": 5, "seed": 2 }, "seed": 2 } },
-        "twist": { "source": "No measured turns per meter found, set by eye", "synonyms": ["star pattern", "twist Damascus"], "base": "straight", "billet": { "beds": { "thickness": 0.0011, "seed": 5 }, "seed": 5 }, "forging": "twist" },
-        "opposed_twist": { "synonyms": ["herringbone", "herringbone Damascus", "composite twist", "Viking sword core"], "base": "twist", "billet": { "beds": { "thickness": 0.0006 } }, "forging": "opposed_twist" },
+        "twist": { "source": "No measured turns per meter found, set by eye", "synonyms": ["star pattern", "twist Damascus", "twist pattern steel"], "base": "straight", "billet": { "beds": { "thickness": 0.0011, "seed": 5 }, "seed": 5 }, "forging": "twist" },
+        "opposed_twist": { "synonyms": ["herringbone", "herringbone Damascus", "composite twist", "Viking sword core", "opposed twist steel"], "base": "twist", "billet": { "beds": { "thickness": 0.0006 } }, "forging": "opposed_twist" },
         "mosaic": {
-            "synonyms": ["mosaic Damascus"],
+            "synonyms": ["mosaic Damascus", "mosaic pattern steel"],
             "base": "straight",
             "billet": { "folds": [{ "name": "major", "amplitude": 0.0045, "wavelength": 0.0414, "hinge": 0.69, "persistence": 0.069, "roughness": 0.35, "octaves": 2 }], "beds": { "thickness": 0.0009, "variation": 0.3, "seed": 7 }, "seed": 7 },
             "forging": "mosaic"
         },
-        "mirrored_mosaic": { "synonyms": ["explosion pattern", "book-matched mosaic Damascus"], "base": "mosaic", "forging": "mirrored_mosaic" },
+        "mirrored_mosaic": { "synonyms": ["explosion pattern", "book-matched mosaic Damascus", "mirrored mosaic steel"], "base": "mosaic", "forging": "mirrored_mosaic" },
         "twisted_mosaic": { "base": "mosaic", "forging": { "base": "mosaic", "twist": 25.0 } }
     }
 }

@@ -1,7 +1,7 @@
 {
     "chains": {
         "satin_finish": {
-            "synonyms": ["No. 4 finish", "2J finish", "brushed finish", "satin", "brushed", "belt-ground"],
+            "synonyms": ["No. 4 finish", "2J finish", "brushed finish", "satin", "brushed", "belt-ground", "brushed stainless", "No. 4 stainless", "belt-ground billet", "blade before the etch", "satin steel"],
             "source": "BSSA, 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.5",
             "width": 0.2,
             "stages": [
@@ -10,7 +10,7 @@
             ]
         },
         "hairline_finish": {
-            "synonyms": ["HL finish", "long grain finish", "hairline", "long grain"],
+            "synonyms": ["HL finish", "long grain finish", "hairline", "long grain", "HL stainless", "No. 4 long grain stainless", "hairline steel"],
             "source": "BSSA, 2J brushed or dull polished, Ra 0.2 to 1.5 um. Simulated at 0.33",
             "width": 0.2,
             "stages": [
@@ -36,7 +36,7 @@
             ]
         },
         "hand_rubbed_finish": {
-            "synonyms": ["hand sanded finish", "sanded sheet", "hand rubbed", "hand sanded"],
+            "synonyms": ["hand sanded finish", "sanded sheet", "hand rubbed", "hand sanded", "hand-rubbed aluminum"],
             "width": 0.3,
             "stages": [
                 { "stage": "material_metal_finish", "base": "hand_rub", "waves": ["sheet"], "tool": { "removal": 4e-6 }, "name": "first" },
@@ -45,7 +45,7 @@
             ]
         },
         "angel_hair_finish": {
-            "synonyms": ["swirl finish", "random orbital finish", "vibration finish", "angel hair", "swirl", "random orbital"],
+            "synonyms": ["swirl finish", "random orbital finish", "vibration finish", "angel hair", "swirl", "random orbital", "angel hair steel", "swirl stainless", "random orbital stainless"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "angel_hair", "waves": ["sheet"], "tool": { "removal": 5e-6 }, "name": "first" },
@@ -71,7 +71,7 @@
             ]
         },
         "raised_finish": {
-            "synonyms": ["smoothed hammer marks", "raised vessel", "raised"],
+            "synonyms": ["smoothed hammer marks", "raised vessel", "raised", "raised copper bowl"],
             "source": "Cleveland Museum of Art 2015.7, a gold beaker of Peru, 900 to 1100: no mark of the hammer on its plain rim, and slow waves in the wall. Sizes assumed",
             "width": 0.1,
             "stages": [
@@ -80,7 +80,7 @@
             ]
         },
         "scuffed_finish": {
-            "synonyms": ["worn polish", "scuffed", "handled"],
+            "synonyms": ["worn polish", "scuffed", "handled", "worn stainless", "handled steel"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "clouded_polish", "name": "buff" },
@@ -88,7 +88,7 @@
             ]
         },
         "engine_turned_finish": {
-            "synonyms": ["perlage", "jeweled finish", "spotted finish", "engine-turned", "jeweled", "spotted"],
+            "synonyms": ["perlage", "jeweled finish", "spotted finish", "engine-turned", "jeweled", "spotted", "jeweled stainless", "engine-turned stainless", "engine-turned steel", "jeweled steel", "spotted steel", "spotted stainless", "perlage on stainless"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "belt_180", "tool": { "removal": 1.2e-5, "bridging": 0.1 }, "name": "ground" },
@@ -96,7 +96,7 @@
             ]
         },
         "knurled_finish": {
-            "synonyms": ["diamond knurl", "knurled"],
+            "synonyms": ["diamond knurl", "knurled", "knurled steel"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "knurl_blank", "name": "lathe" },
@@ -104,7 +104,7 @@
             ]
         },
         "plateau_honed_finish": {
-            "synonyms": ["honed cylinder bore", "honed", "plateau-honed"],
+            "synonyms": ["honed cylinder bore", "honed", "plateau-honed", "honed steel", "plateau-honed cylinder"],
             "source": "ASME B46.1, honing with a cross hatch, Ra 0.05 to 0.4 um. A plateau hone, simulated at 0.28",
             "width": 0.05,
             "stages": [
@@ -113,7 +113,7 @@
             ]
         },
         "rotary_ground_finish": {
-            "synonyms": ["Blanchard ground finish", "rotary ground", "Blanchard ground"],
+            "synonyms": ["Blanchard ground finish", "rotary ground", "Blanchard ground", "rotary ground steel"],
             "source": "ASME B46.1, grinding, Ra 0.1 to 1.6 um. A segmented wheel crossing back over its own arcs, simulated at 0.36",
             "width": 0.2,
             "stages": [
@@ -139,7 +139,7 @@
             ]
         },
         "sand_cast_skin": {
-            "synonyms": ["as-cast finish", "cast", "sand-cast"],
+            "synonyms": ["as-cast finish", "cast", "sand-cast", "cast iron", "gray iron", "sand-cast iron"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "sand_skin", "name": "skin" },
@@ -147,7 +147,7 @@
             ]
         },
         "pitted_cast_skin": {
-            "synonyms": ["blown casting", "pitted cast"],
+            "synonyms": ["blown casting", "pitted cast", "pitted cast iron"],
             "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 13 beside the pores",
             "width": 0.2,
             "stages": [
@@ -156,7 +156,7 @@
             ]
         },
         "fettled_casting": {
-            "synonyms": ["ground casting", "deflashed casting", "fettled"],
+            "synonyms": ["ground casting", "deflashed casting", "fettled", "fettled iron"],
             "width": 0.3,
             "stages": [
                 { "stage": "material_raised_seam", "base": "flash", "spacing": 0.24, "center": [-0.0195, 0.0461], "direction": 0.4, "seed": 34 },
@@ -173,7 +173,7 @@
             ]
         },
         "rust_runs": {
-            "synonyms": ["rust running from screws", "rust streaks below laps"],
+            "synonyms": ["rust running from screws", "rust streaks below laps", "rust running down steel"],
             "source": "Rain that crossed the finished sheets carries rust down from every lap, edge and rim of a screw, over the relief each has. Years and distances are estimates",
             "width": 2.0,
             "stages": [
@@ -182,7 +182,7 @@
             ]
         },
         "ladder_pattern": {
-            "synonyms": ["ladder Damascus"],
+            "synonyms": ["ladder Damascus", "ladder pattern steel"],
             "source": "Knife makers sink the rungs of a ladder 2.0 to 2.3 mm into a billet of 6 to 8 mm, forge it and grind it flat (studies/evidence/metals/crystals.md). Forged down to 1.6 mm, assumed",
             "width": 0.08,
             "stages": [
@@ -204,7 +204,7 @@
             ]
         },
         "raindrop_pattern": {
-            "synonyms": ["raindrop Damascus", "pool and eye Damascus", "Damascus dial"],
+            "synonyms": ["raindrop Damascus", "pool and eye Damascus", "Damascus dial", "raindrop pattern steel"],
             "source": "A die presses dimples to between a quarter and a third of the billet, which is then ground flat (studies/evidence/metals/crystals.md). Width and spacing of the dimples are assumed",
             "width": 0.08,
             "stages": [
@@ -215,7 +215,7 @@
             ]
         },
         "hollow_ground_mosaic": {
-            "synonyms": ["mosaic Damascus knife", "hollow ground blade", "double-etched Damascus"],
+            "synonyms": ["mosaic Damascus knife", "hollow ground blade", "double-etched Damascus", "hollow ground mosaic steel"],
             "source": "A wheel of radius r hollows a bevel of height h by h^2 / 8r under its chord: 0.48 mm for 22 mm on a wheel 254 mm across, the edge 1.8 mm down. Those three sizes are a choice",
             "width": 0.08,
             "fields": { "bevel": { "stage": "field_ramp", "start": [0.0, -0.004, 0.0], "end": [0.0, 0.018, 0.0] } },
@@ -248,7 +248,7 @@
             ]
         },
         "nielloed_engraving": {
-            "synonyms": ["niello", "blackened silver engraving", "nielloed"],
+            "synonyms": ["niello", "blackened silver engraving", "nielloed", "nielloed silver"],
             "source": "Fibula of the 500s, Cleveland 2007.226, CC0: strokes 0.3 to 0.6 mm wide, blue-gray with a soft sheen beside matt silver. The flourish is the one of the graver, a third as wide",
             "width": 0.06,
             "stages": [
@@ -362,7 +362,7 @@
                 { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": "pan_rows" } }
             ]
         },
-        "corrugated_sheets": { "synonyms": ["corrugated iron sheets", "corrugated iron", "corrugated roof", "wriggly tin", "tin roof"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "corrugated_sheets" }, { "stage": "material_profile", "base": "corrugated" }, { "chain": "crest_screws" }] },
+        "corrugated_sheets": { "synonyms": ["corrugated iron sheets"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "corrugated_sheets" }, { "stage": "material_profile", "base": "corrugated" }, { "chain": "crest_screws" }] },
         "broad_corrugated_sheets": {
             "synonyms": ["Custom Orb"],
             "source": "Lysaght Custom Orb: 762 mm of cover over 10 corrugations. The 1.2 m between supports is an estimate",
@@ -374,11 +374,7 @@
                 { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "crest_rows", "spacing": [1.2, 0.2286], "margin": [0.6, 0.0381] } } }
             ]
         },
-        "trapezoidal_sheets": {
-            "synonyms": ["R-panel", "box profile sheets", "trapezoidal roof", "box profile roof", "ribbed roof sheet"],
-            "width": 2.0,
-            "stages": [{ "stage": "material_units", "base": "sheets", "size": [0.9144, 6.096], "lap": [0.0005, 7.5e-5] }, { "stage": "material_profile", "base": "trapezoidal" }, { "chain": "pan_screws" }]
-        },
+        "trapezoidal_sheets": { "synonyms": ["R-panel", "box profile sheets"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "sheets", "size": [0.9144, 6.096], "lap": [0.0005, 7.5e-5] }, { "stage": "material_profile", "base": "trapezoidal" }, { "chain": "pan_screws" }] },
         "fluted_sheets": {
             "synonyms": ["narrow ribbed cladding"],
             "width": 1.2,
@@ -390,7 +386,7 @@
             ]
         },
         "standing_seam_trays": {
-            "synonyms": ["standing seam", "standing seam roof", "seamed roof"],
+            "synonyms": ["standing seam"],
             "width": 2.0,
             "stages": [
                 { "stage": "material_units", "base": "sheets", "size": [0.43, 8.0] },
@@ -463,6 +459,84 @@
                 { "stage": "material_alloy", "base": "zinc" },
                 { "stage": "material_metal_finish", "base": "hot_dipped" },
                 { "stage": "material_grain_structure", "base": "regular_spangle" }
+            ]
+        },
+        "corrugated_roof": { "synonyms": ["corrugated iron", "tin roof", "wriggly tin"], "width": 2.0, "stages": [{ "chain": "corrugated_sheets" }, { "chain": "galvanized_steel" }, { "stage": "material_marks", "base": "hail" }] },
+        "trapezoidal_roof": {
+            "synonyms": ["box profile roof", "ribbed roof sheet", "trapezoidal cladding", "metal siding"],
+            "width": 2.0,
+            "stages": [
+                { "chain": "trapezoidal_sheets" },
+                { "stage": "material_alloy", "base": "zinc" },
+                { "stage": "material_metal_finish", "base": "hot_dipped" },
+                { "stage": "material_grain_structure", "base": "minimized_spangle" },
+                { "stage": "material_marks", "base": "hail" },
+                { "stage": "material_marks", "base": "footfall" }
+            ]
+        },
+        "seamed_zinc_roof": {
+            "synonyms": ["standing seam zinc", "standing seam roof", "seamed roof"],
+            "width": 2.0,
+            "stages": [
+                { "chain": "standing_seam_trays" },
+                { "stage": "material_alloy", "base": "zinc" },
+                { "stage": "material_metal_finish", "base": "roll_ground" },
+                { "stage": "material_grain_structure", "base": "coarse" },
+                { "stage": "material_marks", "base": "hail" },
+                { "stage": "material_marks", "base": "footfall" }
+            ]
+        },
+        "seamed_copper_roof": {
+            "synonyms": ["old copper roof", "green copper roof", "green standing seam roof"],
+            "width": 2.0,
+            "stages": [{ "chain": "standing_seam_trays" }, { "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_corrosion", "base": "green_copper", "age": 40.0 }]
+        },
+        "perforated_cladding": {
+            "synonyms": ["perforated corrugated panel", "perforated sheet"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "corrugated_sheets" },
+                { "stage": "material_profile", "base": "shallow_corrugated" },
+                { "stage": "material_stamping", "base": "round_holes" },
+                { "stage": "material_alloy", "base": "aluminum" },
+                { "stage": "material_metal_finish", "base": "roll_ground" }
+            ]
+        },
+        "welded_tread_floor": {
+            "synonyms": ["tread plate", "checker plate", "five-bar tread plate"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_stamping", "base": "five_bar" },
+                { "stage": "material_alloy", "base": "carbon_steel" },
+                { "stage": "material_metal_finish", "base": "roll_ground" },
+                { "stage": "material_raised_seam", "base": "gas_metal_arc" }
+            ]
+        },
+        "riveted_mail": {
+            "synonyms": ["chainmail", "hauberk", "hauberk mail", "mail"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_mail", "base": "riveted" },
+                { "stage": "material_alloy", "base": "carbon_steel" },
+                { "stage": "material_metal_finish", "base": "buff" }
+            ]
+        },
+        "mail_collar": {
+            "synonyms": ["standard of mail", "mail over a shoulder"],
+            "width": 0.06,
+            "stages": [
+                { "stage": "material_mail", "base": "neck_collar" },
+                { "stage": "material_alloy", "base": "carbon_steel" },
+                { "stage": "material_metal_finish", "base": "buff" }
+            ]
+        },
+        "scale_armor": {
+            "synonyms": ["scale mail", "lorica squamata"],
+            "width": 0.15,
+            "stages": [
+                { "stage": "material_units", "base": "armor_scales" },
+                { "stage": "material_alloy", "base": "bronze" },
+                { "stage": "material_metal_finish", "base": "buff" }
             ]
         },
         "galvanized_post": {
