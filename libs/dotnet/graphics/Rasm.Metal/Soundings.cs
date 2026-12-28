@@ -39,7 +39,7 @@ public static class Soundings {
         [Description("The deck as the air of these levels forms it. They rise, and the first stands on the ground. What is not derived stays as it is")]
         public unsafe CloudDeck Formed(Seq<AirLevel> levels, CloudDerived derived = CloudDerived.All) {
             using PinnedMemory pins = new();
-            effect_cloud_deck stated = deck.Parameters(working: Gamut.StandardRgb, pins: pins, volume_lane: 0u, volume_scale: 0f, volume_z_up: 0u, paint_look_colors: default, paint_look_glow: default);
+            effect_cloud_deck stated = deck.Parameters(world: 0u, working: Gamut.StandardRgb, pins: pins, volume_lane: 0u, volume_scale: 0f, volume_z_up: 0u, paint_look_colors: default, paint_look_glow: default);
             shading_weather_level[] rows = [.. levels.Map(static level => level.Parameters())];
             effect_cloud_deck formed = ((delegate* unmanaged<effect_cloud_deck*, shading_weather_level*, nuint, effect_cloud_derived_flags, effect_cloud_deck>)
                 BundledNativeLibrary.Export(nameof(Planners.effect_cloud_formed)))(&stated, pins.Of<shading_weather_level>(rows), (nuint)rows.Length, (effect_cloud_derived_flags)derived);

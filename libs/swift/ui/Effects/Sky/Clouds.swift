@@ -51,7 +51,7 @@ struct SkyTextures: Sendable {
     @safe @DefaultedCodable public struct Deck: Sendable {
         private enum CodingKeys: String, CodingKey {
             case held = "form"
-            case path, inks, glow, members, cells
+            case path, inks, glow, members, cells, isGeographic
         }
 
         private var held: HeldRecord<effect_cloud_deck>
@@ -61,6 +61,7 @@ struct SkyTextures: Sendable {
         public var glow: [effect_cloud_ink] = []
         public var members: [FieldMember<effect_cloud_deck>] = []
         public var cells: Int = 512
+        public var isGeographic: Bool = false
 
         @safe public var form: effect_cloud_deck {
             get { unsafe held.record }
@@ -160,8 +161,8 @@ extension Clouds {
         let follows = unsafe zip(decks, rows).map { deck, row in
             unsafe row.map { row in
                 unsafe effect_cloud_following(
-                    fields: UnsafeRawPointer(arena.copy(row.record.chain)), pictures: row.first, moving: row.record.isMoving ? 1 : 0, cells: UInt32(clamping: deck.cells), reserved: 0)
-            } ?? effect_cloud_following()
+                    fields: UnsafeRawPointer(arena.copy(row.record.chain)), pictures: row.first, moving: row.record.isMoving ? 1 : 0, cells: UInt32(clamping: deck.cells), geographic: deck.isGeographic ? 1 : 0)
+            } ?? effect_cloud_following(fields: nil, pictures: 0, moving: 0, cells: UInt32(clamping: deck.cells), geographic: deck.isGeographic ? 1 : 0)
         }
         let steps = Int64(exactly: (240 * time).rounded()) ?? 0
         var stated = unsafe held.record

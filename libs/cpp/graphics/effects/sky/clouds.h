@@ -229,6 +229,10 @@ typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effe
     packed_float2 wind PARAMETER(parameter_unit_meter_per_second, -150.0F, 150.0F, "Velocity that carries the deck over the ground along x and z") USUAL(-20.0F, 20.0F) LANES("x", "z");
     packed_float2 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of the group, the box or the vortex, x and z of the scene at time 0") USUAL(-50000.0F, 50000.0F) LANES("x", "z");
     float extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which the group weakens to 1/e, 0 for clouds everywhere") USUAL(1000.0F, 100000.0F);
+    float latitude PARAMETER(parameter_unit_radian, -1.5707964F, 1.5707964F, "Latitude of the scene origin on the planet");
+    float longitude PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Longitude east of Greenwich at that origin");
+    float north PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Way north lies there, turned from -z toward x");
+    uint32_t world SUPPLIED("Number of an equirectangular coverage map among the cloud textures, counted from 1. Red multiplies coverage, Greenwich at the middle and north at the top. 0 for none");
 } effect_cloud_deck;
 
 static_assert(
@@ -237,7 +241,7 @@ static_assert(sizeof(effect_cloud_volume) == 40U && sizeof(effect_cloud_noise) =
               && sizeof(effect_cloud_life) == 20U);
 static_assert(
     sizeof(effect_cloud_paint) == 120U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, inks) == 72U && __builtin_offsetof(effect_cloud_paint, blended) == 104U);
-static_assert(sizeof(effect_cloud_deck) == sizeof(effect_cloud_noise) + 328U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == sizeof(effect_cloud_noise) + 24U
+static_assert(sizeof(effect_cloud_deck) == sizeof(effect_cloud_noise) + 344U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == sizeof(effect_cloud_noise) + 24U
               && __builtin_offsetof(effect_cloud_deck, paint) == sizeof(effect_cloud_noise) + 176U);
 
 #ifndef __METAL_VERSION__
@@ -251,7 +255,7 @@ typedef struct SUBJECT(form) effect_cloud_following {
     uint32_t pictures MEANING("Number of the first picture they read among the textures the caller gives, counted from 1. The others follow it");
     uint32_t moving MEANING("1 where another time gives another answer, as field_lowered.moving says");
     uint32_t cells PARAMETER(parameter_unit_one, 16, 4096, "Texels along each side of the picture that holds the answers, finest near the eye") USUAL(128, 1024) SUBJECT(quality);
-    uint32_t reserved;
+    uint32_t geographic PARAMETER(parameter_unit_one, 0, 1, "Fields read the planet in equirectangular coordinates, 0 to 1 east and south from the top left. 0 keeps scene meters");
 } effect_cloud_following;
 
 // --- [SOUNDINGS]

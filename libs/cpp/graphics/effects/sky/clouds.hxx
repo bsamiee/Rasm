@@ -48,6 +48,7 @@ struct Cloud_row {
     float transport MEANING("Share of its optical depth that turns light back");
     float time MEANING("Seconds on the clock its clouds live by");
     float boiled MEANING("Meters its billows have climbed");
+    float radius MEANING("Radius of the ground for a deck placed by direction, 0 for a local deck");
 };
 
 struct Cloud_march {
@@ -101,6 +102,23 @@ struct Cloud_grid {
     auto pitch(const float2 place, const float cells) const -> float2 { return (2.0F * M_LN2_F * span / cells) * (scale + metal::abs(place)); }
 };
 
+static inline auto cloud_direction(const float2 ground, const float radius) -> float3 {
+    const float2 arc = bearing(metal::length(ground) / radius);
+    const float2 across = safe_normalize(ground) * arc.y;
+    return float3(across.x, arc.x, across.y);
+}
+
+static inline auto cloud_map(const device Cloud_row& row, const float2 ground) -> float2 {
+    const float3 radial = cloud_direction(ground, row.radius);
+    const float2 east = bearing(row.deck.north);
+    const float toward = metal::dot(radial.xz, float2(east.y, -east.x));
+    const float2 latitude = bearing(row.deck.latitude);
+    const float meridian = radial.y * latitude.x - toward * latitude.y;
+    const float longitude = row.deck.longitude + metal::precise::atan2(metal::dot(radial.xz, east), meridian);
+    const float angle = metal::asin(metal::clamp(radial.y * latitude.y + toward * latitude.x, -1.0F, 1.0F));
+    return float2(metal::fract(0.5F + longitude * (0.5F * M_1_PI_F)), 0.5F - angle * M_1_PI_F);
+}
+
 struct Cloud_place {
     float coverage;
     float base;
@@ -112,7 +130,12 @@ struct Cloud_place {
     static auto of(const device Cloud_row& row, const float2 place) -> Cloud_place {
         constexpr float faintest = 0.05F;
         const float extent = row.deck.extent;
-        const float held = extent > 0.0F ? metal::exp(-metal::length_squared((place - float2(row.deck.center)) / extent)) : 1.0F;
+        const auto arc = [&] {
+            const float chord = metal::distance(cloud_direction(place, row.radius), cloud_direction(float2(row.deck.center), row.radius));
+            const float span = 2.0F * row.radius * metal::asin(metal::min(1.0F, 0.5F * chord)) / extent;
+            return span * span;
+        };
+        const float held = extent > 0.0F ? metal::exp(-(row.radius > 0.0F ? arc() : metal::length_squared((place - float2(row.deck.center)) / extent))) : 1.0F;
         const float share = held > faintest ? held : 0.0F;
         const shading_texture_table places = row.places;
         const auto stated = [&] { return Cloud_place{row.deck.coverage, row.deck.base_height, row.deck.depth, row.deck.matter.water, row.deck.edge.refinement, share}; };

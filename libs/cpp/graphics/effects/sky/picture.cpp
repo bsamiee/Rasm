@@ -298,7 +298,9 @@ auto sky_of(const effect_sky_scene& scene, const scheduling_request& request) ->
 
 auto following_of(const Seen_sky& sky, std::size_t deck) -> std::optional<effect_cloud_following> {
     const auto rows = borrowed(sky.clouds.following, sky.clouds.count);
-    return deck < rows.size() && rows[deck].fields != nullptr ? std::optional{rows[deck]} : std::nullopt;
+    const auto held = deck < rows.size() ? rows[deck] : effect_cloud_following{};
+    const auto cells = held.cells > 0U ? held.cells : std::max(sky.clouds.cells, 16U);
+    return held.fields != nullptr ? std::optional{held} : sky.decks()[deck].world != 0U ? std::optional{effect_cloud_following{.cells = cells, .geographic = 1U}} : std::nullopt;
 }
 
 auto answers_of(const effect_cloud_following& following, std::size_t control) -> std::optional<Span> {
@@ -374,6 +376,7 @@ auto shaped(const Seen_sky& sky, const scheduling_request& request, std::uint32_
         stands(base.least, depth.least == 0.0F ? depth.most : depth.least),
         stands(base.most, depth.most),
         followed.value_or(std::expected<void, scheduling_refusal>{}),
+        stated.world != 0U ? given("clouds.decks.world", stated.world) : std::expected<void, scheduling_refusal>{},
         within("decks.paint.look.colors", look.colors.handle, 0.0, 0.0, row),
         within("decks.paint.look.glow", look.glow.handle, 0.0, 0.0, row),
         stated.body == effect_cloud_body_volume ? given("clouds.decks.volume.grid", stated.volume.grid) : std::expected<void, scheduling_refusal>{});
@@ -618,8 +621,9 @@ auto rows_of(const Seen_sky& sky) -> std::vector<Cloud_row> {
         return heights_of(deck, range_of(sky, index, deck.base_height, offsetof(effect_cloud_deck, base_height)), range_of(sky, index, deck.depth, offsetof(effect_cloud_deck, depth)));
     }) | std::ranges::to<std::vector>();
     const auto reach = seen_to(sky, std::ranges::fold_left(heights | std::views::transform(&Span::most), 1.0F, std::ranges::max));
-    return std::views::zip(decks, heights) | std::views::transform([&](const auto& row) {
-        const auto& [deck, held] = row;
+    return std::views::zip(std::views::indices(decks.size()), decks, heights) | std::views::transform([&](const auto& row) {
+        const auto& [index, deck, held] = row;
+        const bool spherical = deck.world != 0U || following_of(sky, index).value_or(effect_cloud_following{}).geographic != 0U;
         const auto crowd = crowd_of(deck);
         const auto scale = std::clamp(crowd.spacing, finest, std::max(reach, finest));
         const auto step = 0.5F * scale;
@@ -641,7 +645,8 @@ auto rows_of(const Seen_sky& sky) -> std::vector<Cloud_row> {
             .standing = crowd.standing,
             .transport = turned_back(deck, held),
             .time = lives ? sky.time : 0.0F,
-            .boiled = deck.edge.boiling * sky.time
+            .boiled = deck.edge.boiling * sky.time,
+            .radius = spherical ? sky.medium.radius : 0.0F
         };
     }) | std::ranges::to<std::vector>();
 }
@@ -711,7 +716,9 @@ auto places_of(Plan& plan, const Seen_sky& sky, std::size_t index, Cloud_row row
             const auto chain = chain_of(held.fields);
             return made.run({.function = "effect_cloud_placing", .grid = {held.cells, held.cells, 1U}, .cut = scheduling_axis_flags_all},
                 as_role(role, ground),
-                {.records = {Record{chain.bytes}, listed_rows({row})}, .handles = chain.handles(made, effect_sky_role_cloud_textures + std::max(held.pictures, 1U) - 1U, 0U)});
+                {.resources = {textured(made, row.deck.world)},
+                    .records = {Record{chain.bytes}, listed_rows({row})},
+                    .handles = chain.handles(made, effect_sky_role_cloud_textures + std::max(held.pictures, 1U) - 1U, 0U)});
         });
     };
     return following_of(sky, index).transform(drawn).value_or(Resource::none);

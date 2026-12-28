@@ -74,7 +74,14 @@ public sealed partial record SkyNight : IDomains<SkyNight> {
 
 // --- [CLOUDS]
 
-public sealed partial record CloudDeck {
+public sealed partial record CloudDeck : IDomains<CloudDeck> {
+    public static Seq<DomainRule<CloudDeck>> Domains { get; } = [
+        DomainRule.Of(static (CloudDeck deck) => deck.WorldMap, static _ => EffectFiles.Picture),
+    ];
+
+    [Description("Equirectangular picture over the planet. Red multiplies coverage, Greenwich at the middle, north at the top")]
+    public Option<string> WorldMap { get; init; }
+
     [Description("Number of the volume it is read from, which stands upright in the sky as it does in a scene. One that lies on its side is refused. A temperature counts from that of the air")]
     public Option<uint> Grid => Body is CloudVolume { Grid: var number } ? Some(number) : None;
 
@@ -147,10 +154,12 @@ public sealed record Sky : IEffect<Sky> {
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
+    private Seq<string> Maps => Clouds.Choose(static deck => deck.WorldMap).Distinct().Strict();
+
     private Seq<Option<string>> Faces => Discs ? Lights.Map(static light => light.Face) : [];
 
     public EffectNeeds Needs
-        => new EffectNeeds { Guides = [PlaneRole.Depth], Images = Faces.Somes() + Night.Bind(static night => night.Galaxy).ToSeq() + Aurora.Bind(static aurora => aurora.Current).ToSeq().Bind(static current => current.Picture.Cons(current.Energy.ToSeq())) }
+        => new EffectNeeds { Guides = [PlaneRole.Depth], Images = Maps + Faces.Somes() + Night.Bind(static night => night.Galaxy).ToSeq() + Aurora.Bind(static aurora => aurora.Current).ToSeq().Bind(static current => current.Picture.Cons(current.Energy.ToSeq())) }
             + (Clouds.Exists(static deck => deck.Moves) || Night.Exists(static night => night.Twinkle > 0f) || Aurora.Exists(static aurora => aurora.Moves) ? Clock.Needs : EffectNeeds.None);
 
     private Option<(int Lamp, SceneSight Sight)> Shadow
@@ -191,6 +200,7 @@ public sealed record Sky : IEffect<Sky> {
         CloudDrawing drawing = Drawing.IfNone(context.Live ? CloudDrawing.Live : CloudDrawing.Still);
         Seq<uint> numbers = Clouds.Choose(static deck => deck.Grid).Distinct().Strict();
         return from camera in context.View
+               from maps in Maps.Traverse(path => context.Image(path).Map(frame => (Path: path, Map: Picture.Of(frame, s_light)))).As()
                from grids in numbers.Traverse(number =>
                    from found in Fault.Unless(number >= 1u && number <= context.Supply.Volumes.Count, ImagingReason.Missing, (nameof(CloudVolume), number))
                    let grid = context.Supply.Volumes[(int)number - 1]
@@ -200,7 +210,7 @@ public sealed record Sky : IEffect<Sky> {
                select new SkyView(this with { Night = None, Aurora = None, Clouds = decks },
                    context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
                    Shade = Shadow.Bind(shadow => context.Sights.Find(shadow.Sight).Map(view => (shadow.Lamp, view.Camera, view.Depth))),
-                   CloudGrids = grids,
+                   CloudGrids = grids, CloudMaps = maps,
                };
     }
 
@@ -224,6 +234,7 @@ public sealed record SkyView(Sky Settings, CloudDrawing Drawing, Camera Camera, 
     public Option<Picture> Galaxy { get; init; }
     [Description("Share of the electrons of an aurora over its current, in red")] public Option<Picture> Electrons { get; init; }
     [Description("Share of their energy there, in red")] public Option<Picture> Energy { get; init; }
+    public Seq<(string Path, Picture Map)> CloudMaps { get; init; }
     public Seq<VolumeGrid> CloudGrids { get; init; }
 }
 
