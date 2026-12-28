@@ -98,13 +98,13 @@ public sealed class EtoPaneHost : OverlayHost {
             if (!_live) Invalidate();
         }
 
-        internal Option<ResourceLease> Draw(SKCanvas canvas, PaneRenderer renderer, PaintDevice device) {
+        internal Fin<ResourceLease> Draw(SKCanvas canvas, PaneRenderer renderer, PaintDevice device) {
             using SKAutoCanvasRestore restored = new(canvas);
             bool floated = Seat.Form.IsSome;
             canvas.Translate(Local);
             canvas.ClipRect(floated ? SKRect.Create(Pane.Frame.Size) : Pane.LocalClip);
             PaneBackdrop backdrop = new() { Native = _live, Behind = _live ? None : _host.Behind(Pane, device) };
-            return HostFaults.Observed(renderer.Render(canvas, Pane.Painting, backdrop, opacity: floated ? 1f : Pane.Opacity).RunSafe(), nameof(Draw), _host.Faulted).ToOption();
+            return renderer.Render(canvas, Pane.Painting, backdrop, opacity: floated ? 1f : Pane.Opacity).RunSafe();
         }
 
         // --- [CONTROLS]
@@ -474,13 +474,13 @@ public sealed class EtoPaneHost : OverlayHost {
         Fin<Unit> Drawn(float scale) {
             RectangleF bounds = new(PointF.Empty, seat.Surface.Size);
             Fin<Unit> Raster() => seat.Backing.Drawn(args.Graphics, bounds, scale,
-                canvas => panes.Iter(held => held.Draw(canvas, _renderer, _raster).Iter(static lease => lease.Dispose())), args.ClipRectangle);
+                canvas => panes.Iter(held => HostFaults.Observed(held.Draw(canvas, _renderer, _raster), nameof(Paint), Faulted).ToOption().Iter(static lease => lease.Dispose())), args.ClipRectangle);
             return _direct.Match(Some: device => {
                 Fin<Unit> result = seat.Backing.Drawn(args.Graphics, bounds, scale, (target, area) => device.Paint(target, area, scale,
-                    canvas => panes.Choose(held => held.Draw(canvas, device.Renderer, device.Device)).Strict()), args.ClipRectangle);
-                if (result.IsSucc && !device.Lost) return result;
-                _ = Observed(result, nameof(DirectDrawing));
+                    canvas => panes.IterM(held => use(IO.lift(() => held.Draw(canvas, device.Renderer, device.Device))).Map(static _ => unit))), args.ClipRectangle);
                 bool lost = device.Lost;
+                if (result.IsSucc && !lost) return result;
+                _ = Observed(result, nameof(DirectDrawing));
                 _direct = None;
                 device.Dispose();
                 if (lost) _direct = Accelerated();

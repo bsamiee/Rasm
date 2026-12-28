@@ -45,7 +45,7 @@ internal sealed class DirectDrawing : IDisposable {
             }))
             select new DirectDrawing(adapter, device, queue, context, format, properties)).BracketFail().RunSafe();
 
-    internal Fin<bool> Paint(Bitmap target, SKRectI area, float scale, Func<SKCanvas, Seq<ResourceLease>> draw) {
+    internal Fin<bool> Paint(Bitmap target, SKRectI area, float scale, Func<SKCanvas, IO<Unit>> draw) {
         using SKSurface? surface = SKSurface.Create(_context, budgeted: true, _format.WithSize(area.Size), _properties);
         return Optional(surface).ToFin(Fault.Of(SkiaReason.Refused, area.Size)).Bind(held => {
             using BitmapData data = target.Lock();
@@ -53,15 +53,12 @@ internal sealed class DirectDrawing : IDisposable {
             canvas.Clear(SKColors.Transparent);
             canvas.SetMatrix(data.Flipped ? SKMatrix.CreateScaleTranslation(scale, -scale, -area.Left, area.Bottom)
                 : SKMatrix.CreateScaleTranslation(scale, scale, -area.Left, -area.Top));
-            Seq<ResourceLease> leases = draw(canvas);
-            try {
+            return draw(canvas).Bind(_ => IO.lift(() => {
                 SKImageInfo format = RasterSurface.Format(data, new Size(area.Width, area.Height));
                 int row = data.Flipped ? target.Height - area.Bottom : area.Top;
                 nint first = data.Data + row * data.ScanWidth + area.Left * format.BytesPerPixel;
                 return Fault.Unless(held.ReadPixels(format, first, data.ScanWidth, 0, 0), SkiaReason.Unreadable, area).Map(static _ => false);
-            } finally {
-                ignore(leases.Iter(static lease => lease.Dispose()));
-            }
+            })).Bracket().RunSafe();
         });
     }
 
