@@ -585,7 +585,7 @@ template <typename Press>
                 broken.recess - min(moved, 0.0F),
                 with<&Surface_surroundings::loose>(broken.surroundings, lying));
     };
-    return moved.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value) ? pressed() : held;
+    return held.ice.value >= 0.0F && (moved.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value)) ? pressed() : held;
 }
 
 // --- [TRACKS]
