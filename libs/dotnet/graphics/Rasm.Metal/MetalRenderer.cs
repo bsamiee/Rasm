@@ -345,7 +345,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     internal static Fin<UInt128> Contents(ImageSource source)
         => source switch {
             ImageSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
-            ImageSource.File file => TextureCache.Digest(file, new FileInfo(file.Path)),
             ImageSource.Held held => held.Resource.Identity,
             ImageSource.Deferred deferred => deferred.Key,
         };

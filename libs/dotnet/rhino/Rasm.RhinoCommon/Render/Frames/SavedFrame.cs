@@ -63,5 +63,5 @@ internal sealed record SavedFrame(FilePath File, UInt128 Key, PixelExtent Extent
         => Read(nameof(Subject), new PixelContent.Values(), archive => archive.Plane(RenderChannel.Rgba, FramePlanes.Light(working)).Bind(static light => ForegroundMask.Read(light.Rebased())));
 
     private Picture Read(string plane, PixelContent content, Func<FrameArchive, IO<PixelFrame>> read)
-        => new Picture.Image(new ImageSource.Deferred(new XxHash128().Integer(Key).Text(plane).GetCurrentHashAsUInt128(), content, FrameArchive.Open(File, read)));
+        => new Picture.Image(new ImageSource.Deferred(new XxHash128().Integer(Key).Text(plane).GetCurrentHashAsUInt128(), content, FrameArchive.Open(File, read).Map(static frame => (PixelStream)frame)));
 }

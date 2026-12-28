@@ -12,6 +12,7 @@ using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Pictures;
@@ -114,6 +115,12 @@ public sealed class TexturePool : IDisposable {
     public Fin<TextureLease> Leased(PixelFrame frame, Option<ColorEncoding> straight = default)
         => Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: Some(Digest(frame, straight)))
             .Bind(lease => Filled(lease, texture => Written(texture, frame, straight)));
+
+    [Description("Texture filled from a picture a band at a time, with colors associated with their alpha, so that a large one never stands in memory twice")]
+    public IO<TextureLease> Leased(PixelStream pixels, Option<UInt128> digest = default)
+        => IO.lift(() => Leased(new TextureShape(pixels.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: digest)).Transferring(
+            lease => pixels.ReadRows(AlphaConvention.Associated, (top, rows) => Replaced(lease.Texture, top, rows)).Map(_ => lease),
+            static lease => IO.lift(lease.Dispose));
 
     [Description("Texture the CPU reads and writes in place, filled from rows of whole texels")]
     public Fin<TextureLease> Leased<T>(TextureShape shape, ReadOnlySpan2D<T> rows, bool bottomUp = false) where T : unmanaged {

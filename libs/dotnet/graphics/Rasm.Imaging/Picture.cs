@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
@@ -120,6 +121,9 @@ public closed class Picture : KernelResource {
 
     public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new ImageSource.Held(texture, content));
 
+    [Description("A picture larger than it should stand in memory, read a band at a time once it is drawn. Equal keys hold equal pixels. ImageFile.Deferred makes one of a file")]
+    public static Picture Of(PixelStream pixels, UInt128 key) => new Image(new ImageSource.Deferred(key, pixels.Content, IO.pure(pixels)));
+
     public static Picture Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
 
@@ -141,7 +145,6 @@ public closed class Picture : KernelResource {
             Image image => image.Source switch {
                 ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
                 ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
-                ImageSource.File file => file.Content.Map(Uploaded).IfNone(s_colors),
                 ImageSource.Held held => held.Content,
                 ImageSource.Deferred deferred => Uploaded(deferred.Content),
             },

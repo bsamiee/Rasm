@@ -255,7 +255,6 @@ internal sealed class PictureGraph {
         => node.Work switch {
             Work.Supplied or Work.Render { CacheOutput: false } or Work.Data { Source: ImageSource.Held } or Work.Run { Stated.Outputs: not [KernelOutput.Picture] }
                 or Work.Output { Textured: false } => None,
-            Work.Data { Source: ImageSource.File file } => Some(new TextureKey(typeof(ImageSource.File), TextureCache.PathDigest(file), Content: node.Digest)),
             _ => stamps.Map(held => TextureKey.Pass(node.Digest) with {
                 Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, stamp) => digest.Integer(stamp.Value)).GetCurrentHashAsUInt128(),
             }),
