@@ -16,7 +16,7 @@ private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ImageEncoding: ~Sendable {
+@MemberwiseInit(.public) public struct ImageEncoding: Sendable {
     public enum Range: Sendable {
         case preserve
         case sdr
@@ -51,17 +51,19 @@ private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as
         }
     }
 
-    public enum Metadata: ~Sendable {
+    public enum Metadata: Sendable {
         case preserve(location: Bool = true)
         case remove
-        case replace(CGImageMetadata)
+        case tags(xmp: Data)
+
+        public static func replace(_ metadata: CGImageMetadata) -> Self { .tags(xmp: CGImageMetadataCreateXMPData(metadata, nil) as Data? ?? Data()) }
 
         fileprivate func resolved(from own: CGImageMetadata?) -> CGImageMetadata? {
             switch self {
             case .preserve(true): own
             case .preserve(false): own?.withoutLocation
             case .remove: nil
-            case .replace(let supplied): supplied
+            case .tags(let xmp): CGImageMetadataCreateFromXMPData(xmp as CFData)
             }
         }
     }

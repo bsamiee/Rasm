@@ -1,3 +1,4 @@
+internal import Concurrency
 package import CoreGraphics
 @unsafe @preconcurrency package import CoreImage
 internal import Dispatch
