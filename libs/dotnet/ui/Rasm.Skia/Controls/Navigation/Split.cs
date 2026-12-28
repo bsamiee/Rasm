@@ -1,3 +1,4 @@
+using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -62,6 +63,10 @@ public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject,
                 Adjustment.End end => end.Sign < 0 ? axis.Domain.Low : axis.Domain.High,
                 Adjustment.Number number => (float)number.Value,
             }))),
-        }) { Travel = Some<PointerTravel>(float.CopySign(1f, axis.Domain.Span)), Arranges = true, Face = (_, _) => Face }.Drawn(Plane).Grown();
+        }) {
+            Travel = Some<Func<Vector2, Vector2>>(travel => Plane.Along.With(Vector2.Zero, MathF.Sign(axis.Domain.Span) * Plane.Along.Of(travel))),
+            Arranges = true,
+            Face = (_, _) => Face,
+        }.Drawn(Plane).Grown();
     }
 }
