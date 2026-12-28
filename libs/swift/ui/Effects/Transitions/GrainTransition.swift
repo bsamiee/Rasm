@@ -1,4 +1,4 @@
-public import EffectsLayout
+internal import EffectsLayout
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
