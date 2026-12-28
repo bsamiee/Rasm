@@ -31,17 +31,20 @@ public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLan
             texture = library.Address(Texture, pins), lane_count = (uint)Lanes.Count,
             light = (Viewing_lamp*)Lamp.Map(lamp => (nint)pins.Of<Viewing_lamp>(new[] { new Viewing_lamp { emitter = lamp.Spectrum.Parameters, adaptation = lamp.Adaptation } })).IfNone(0),
         };
-        Span<material_lane> lanes = plane.lanes;
-        Lanes.Take(lanes.Length).Map(Coded).ToArray().CopyTo(lanes);
+        Code(Lanes, plane.lanes);
         return plane;
     }
 
-    private static material_lane Coded(TextureLane lane) {
-        LevelRange range = lane.Range.IfNone(lane.Inverted ? new LevelRange(0f, 1f) : new LevelRange(0f, 0f));
-        return new() {
-            property = lane.Channel.Property, lane = (uint)lane.Index,
-            least = lane.Inverted ? range.High : range.Low, most = lane.Inverted ? range.Low : range.High,
-        };
+    internal static void Code(Seq<TextureLane> lanes, Span<material_lane> channels) {
+        lanes.Take(channels.Length).Map(Coded).ToArray().CopyTo(channels);
+
+        static material_lane Coded(TextureLane lane) {
+            LevelRange range = lane.Range.IfNone(lane.Inverted ? new LevelRange(0f, 1f) : new LevelRange(0f, 0f));
+            return new() {
+                property = lane.Channel.Property, lane = (uint)lane.Index,
+                least = lane.Inverted ? range.High : range.Low, most = lane.Inverted ? range.Low : range.High,
+            };
+        }
     }
 }
 

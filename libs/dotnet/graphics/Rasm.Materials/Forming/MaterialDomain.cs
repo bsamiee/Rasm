@@ -6,6 +6,7 @@ using Rasm.Geometry.Meshes;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Relief;
+using Rasm.Materials.Interchange;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 
@@ -25,6 +26,9 @@ public sealed record MaterialAtlas(
 
     [Description("Integer texture naming the material of each texel, and the one to form. Omit to form every covered texel")]
     public Option<(SurfaceTexture Names, uint Slot)> Slots { get; init; }
+
+    [Description("Where the surface goes on past the border of each chart, by the rows a MeshAtlas continues with. The water of a storm runs on there with all it carries. Omit to end it at the border")]
+    public ReadOnlyMemory<imaging_continuation> Continuations { get; init; }
 
     public Option<string> UvMap { get; init; }
 
@@ -47,7 +51,10 @@ public sealed record MaterialAtlas(
                 material_domain domain = library.Table->atlas_domain_read((material_atlas*)made);
                 return from positions in library.Taken(domain.positions)
                        from charts in library.Taken(domain.charts)
-                       select new MaterialAtlas(positions, UnitsNet.Length.FromMeters(domain.placement.texel)) { Charts = Some(charts), Padding = domain.padding };
+                       select new MaterialAtlas(positions, UnitsNet.Length.FromMeters(domain.placement.texel)) {
+                           Charts = Some(charts), Padding = domain.padding,
+                           Continuations = new ReadOnlySpan<imaging_continuation>(domain.continuations, checked((int)domain.continuation_count)).ToArray(),
+                       };
             } finally {
                 library.Table->atlas_destroy((material_atlas*)made);
             }
@@ -58,14 +65,27 @@ public sealed record MaterialAtlas(
     public void Dispose() => ignore(Textures.Iter(static texture => texture.Dispose()));
 }
 
-[Description("Heights the first stage starts from")]
-public closed record GivenRelief {
-    [Description("Heights in meters")]
-    public sealed record Heights(SurfaceTexture Texture) : GivenRelief;
+[Description("Map of what is known of a surface before it forms. Every stage and field reads it as it reads what a stage left. A height starts the relief, and a normal map with y up is turned into one where no height is given")]
+public sealed record MaterialSupply(SurfaceTexture Texture,
+    [property: Description("What each channel holds, of properties the surface record stores. Normals and regions come alone, whole and as they are, a region in whole numbers")]
+    params Seq<TextureLane> Lanes) {
+    [Description("Radius a convexity was measured within. Omit for one of no size. Of several, a stage reads the first as wide as it asks for, else the widest")]
+    public Option<UnitsNet.Length> Radius { get; init; }
 
-    [Description("Normal map with y up, from which the heights are found")]
-    public sealed record Normals(SurfaceTexture Texture) : GivenRelief {
-        public Option<Relief_relaxation> Relaxation { get; init; }
+    [Description("Finished for the surface as it will be, in place of measuring it. Object for the object alone, whose sky and convexity are joined with those of the relief")]
+    public material_supply_basis Basis { get; init; }
+
+    public MaterialSupply(SurfaceTexture texture, material_property property) : this(texture, MaterialPlane.Every(property)) { }
+
+    private bool IsWhole => Lanes.Head.Exists(first => Lanes == MaterialPlane.Every(first.Channel.Property));
+
+    internal unsafe material_supply Parameters(MaterialLibrary library, PinnedMemory pins) {
+        material_supply supply = new() {
+            texture = library.Address(Texture, pins), radius = (float)Radius.IfNone(UnitsNet.Length.Zero).Meters, basis = Basis,
+            lane_count = Lanes.Count switch { 0 => uint.MaxValue, _ when IsWhole => 0u, var count => (uint)count },
+        };
+        MaterialPlane.Code(Lanes, supply.lanes);
+        return supply;
     }
 }
 
@@ -167,35 +187,30 @@ public closed record GivenOutline {
         };
 }
 
-[Description("What stands around a surface before it forms: maps measured on the object, and how the rest is measured. Every map spans the domain, at a size of its own")]
+[Description("What is known of a surface before it forms, what weathers it, and how the rest is measured. Every map spans the domain, at a size of its own")]
 public sealed record MaterialSurroundings {
-    // --- [MAPS]
+    [Description("At most 32")]
+    public Seq<MaterialSupply> Supplies { get; init; }
 
-    public Option<GivenRelief> Relief { get; init; }
+    // --- [WEATHERING]
 
-    [Description("Bent normal and sky visibility of the finished surface, in place of measuring them")]
-    public Option<SurfaceTexture> Sky { get; init; }
+    [Description("Erosion and deposition. Omit for a sheltered surface")]
+    public Option<Relief_erosion> Erosion { get; init; }
 
-    [Description("Largest and smallest convexity of the finished surface in 1/m, in place of measuring them")]
-    public Option<SurfaceTexture> Curvature { get; init; }
-
-    [Description("Largest and smallest convexity of the object alone in 1/m, and the open share of its sky. The relief the stages form is joined to them")]
-    public Option<SurfaceTexture> Mesh { get; init; }
-
-    [Description("Bed, loose matter and water in meters")]
+    [Description("Bed, loose matter and water in meters, in place of eroding the surface")]
     public Option<SurfaceTexture> Ground { get; init; }
 
-    [Description("Direction and amount of the water leaving each texel")]
+    [Description("Direction and amount of the water leaving each texel, in place of what erosion finds")]
     public Option<SurfaceTexture> Runoff { get; init; }
 
-    [Description("Integer texture naming the region of each texel")]
-    public Option<SurfaceTexture> Regions { get; init; }
+    [Description("Factor on the rain that erodes, and one on the matter that falls. Omit for all of both")]
+    public Option<SurfaceTexture> Rainfall { get; init; }
 
-    [Description("Resistance to erosion from 0 to 1. Omit for a surface that wears freely")]
+    [Description("Hardness by which the bed resists erosion, Mohs over 10. Omit for that of the surface")]
     public Option<SurfaceTexture> Hardness { get; init; }
 
-    [Description("Share of the rain and of the falling matter that reaches each texel. Omit for all of it")]
-    public Option<SurfaceTexture> Supply { get; init; }
+    [Description("Matter that water carries down the relief")]
+    public Option<material_wash> Wash { get; init; }
 
     // --- [MEASURES]
 
@@ -205,11 +220,8 @@ public sealed record MaterialSurroundings {
     [Description("Size of the finest convexity measured. Omit for the usual one, a 1,024th of the shorter side")]
     public Option<UnitsNet.Length> Finest { get; init; }
 
-    [Description("Erosion and deposition. Omit for a sheltered surface")]
-    public Option<Relief_erosion> Erosion { get; init; }
-
-    [Description("Matter that water carries down the relief")]
-    public Option<material_wash> Wash { get; init; }
+    [Description("Passes over the heights found from a map of normals. Omit for the usual 8")]
+    public Option<Relief_relaxation> Relaxation { get; init; }
 
     [Description("Areas that become regions")]
     public Option<material_grouping> Grouping { get; init; }
@@ -218,31 +230,24 @@ public sealed record MaterialSurroundings {
     public Option<GivenOutline> Outline { get; init; }
 
     internal Seq<SurfaceTexture> Textures
-        => Seq(Sky, Curvature, Mesh, Ground, Runoff, Regions, Hardness, Supply,
-            Relief.Map(static relief => relief switch { GivenRelief.Heights heights => heights.Texture, GivenRelief.Normals normals => normals.Texture }),
-            Outline.Bind(static outline => outline is GivenOutline.Mask mask ? Some(mask.Texture) : None)).Somes();
+        => Supplies.Map(static supply => supply.Texture)
+            + Seq(Ground, Runoff, Rainfall, Hardness, Outline.Bind(static outline => outline is GivenOutline.Mask mask ? Some(mask.Texture) : None)).Somes();
 
     internal unsafe material_environment Parameters(MaterialLibrary library, PinnedMemory pins) {
         return new() {
-            given = new() {
-                relief = library.Address(Relief.Bind(static relief => relief is GivenRelief.Heights heights ? Some(heights.Texture) : None), pins),
-                normals = library.Address(Relief.Bind(static relief => relief is GivenRelief.Normals normals ? Some(normals.Texture) : None), pins),
-                sky = library.Address(Sky, pins),
-                curvature = library.Address(Curvature, pins),
-                ground = library.Address(Ground, pins),
-                runoff = library.Address(Runoff, pins),
-                regions = library.Address(Regions, pins),
-                hardness = library.Address(Hardness, pins),
-                supply = library.Address(Supply, pins),
-                mesh = library.Address(Mesh, pins),
-            },
+            supplies = pins.Of<material_supply>(Supplies.Map(supply => supply.Parameters(library, pins)).ToArray()),
+            supply_count = (nuint)Supplies.Count,
             passes = new() {
-                relaxation = Pinned(Relief.Bind(static relief => relief is GivenRelief.Normals normals ? normals.Relaxation : None)),
+                relaxation = Pinned(Relaxation),
                 exposure = Pinned(SkyView),
                 weathering = Pinned(Erosion),
                 wash = Pinned(Wash),
                 grouping = Pinned(Grouping),
                 outline = Pinned(Outline.Map(held => held.Parameters(library, pins))),
+                ground = library.Address(Ground, pins),
+                runoff = library.Address(Runoff, pins),
+                rainfall = library.Address(Rainfall, pins),
+                hardness = library.Address(Hardness, pins),
                 finest = (float)Finest.IfNone(UnitsNet.Length.Zero).Meters,
             },
         };
@@ -292,6 +297,7 @@ public closed record MaterialDomain {
                 placement = new() { texel = (float)atlas.Pitch.Meters },
                 positions = program.Library.Address(atlas.Positions, pins), charts = program.Library.Address(atlas.Charts, pins),
                 slots = program.Library.Address(atlas.Slots.Map(static slots => slots.Names), pins), slot = atlas.Slots.Map(static slots => slots.Slot).IfNone(0u),
+                continuations = pins.Of(atlas.Continuations), continuation_count = (nuint)atlas.Continuations.Length,
                 width = (uint)atlas.Positions.Extent.Width, height = (uint)atlas.Positions.Extent.Height,
                 across = WrapMode.Clamp.Code, down = WrapMode.Clamp.Code, padding = atlas.Padding,
             },
