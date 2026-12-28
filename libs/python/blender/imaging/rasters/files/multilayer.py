@@ -377,14 +377,11 @@ def _write_exr(path: pathlib.Path, file: OpenEXR.File) -> Outcome[None]:
 
 
 def _lossless_compression(part: OpenEXR.Part) -> OpenEXR.Compression:
-    source = part.compression()
-    match source:
-        case (
-            OpenEXR.NO_COMPRESSION | OpenEXR.RLE_COMPRESSION | OpenEXR.ZIPS_COMPRESSION | OpenEXR.ZIP_COMPRESSION | OpenEXR.PIZ_COMPRESSION | OpenEXR.HTJ2K32_COMPRESSION | OpenEXR.HTJ2K256_COMPRESSION
-        ):
-            return source
-        case _:
-            return OpenEXR.ZIPS_COMPRESSION if part.type() in {OpenEXR.deepscanline, OpenEXR.deeptile} else OpenEXR.ZIP_COMPRESSION
+    match part.compression():
+        case OpenEXR.PXR24_COMPRESSION | OpenEXR.B44_COMPRESSION | OpenEXR.B44A_COMPRESSION | OpenEXR.DWAA_COMPRESSION | OpenEXR.DWAB_COMPRESSION:
+            return OpenEXR.ZIP_COMPRESSION
+        case lossless:
+            return lossless
 
 
 def _typed_parts(path: pathlib.Path, stage: pathlib.Path, edits: tuple[_PartEdit, ...]) -> Outcome[None]:
