@@ -11,7 +11,7 @@
                 "fall": 0.14,
                 "dirt": [1.9, 2.1, 2.35],
                 "snow": {
-                    "body": { "color": [0.728, 0.75, 0.799], "roughness": 0.82 },
+                    "body": { "color": [0.841, 0.827, 0.822], "roughness": 0.82 },
                     "pitch": 0.0068,
                     "relief": 0.00024,
                     "mottle": 0.044,
@@ -20,26 +20,18 @@
                     "spots": {
                         "color": [0.291, 0.194, 0.097],
                         "dark": [0.067, 0.035, 0.012],
-                        "opacity": 0.89,
+                        "opacity": 0.95,
                         "marks": {
                             "base": "specks",
-                            "share": {
-                                "field": { "stage": "field_stroke", "waypoints": "M1.2 0V2.5", "width": 0.75, "reach": 0.96, "period": [2.5, 2.5] },
-                                "knots": [
-                                    [0, 1.65],
-                                    [0.42, 0.71],
-                                    [0.96, 0.043]
-                                ],
-                                "blend": "smooth"
-                            },
-                            "size": 0.028,
-                            "depth": -0.026,
+                            "share": { "field": { "stage": "field_stroke", "waypoints": "M1.2 0V2.5", "width": 0.75, "reach": 0.96, "period": [2.5, 2.5] }, "knots": [[0, 1.04], [0.42, 0.52], [0.96, 0.059]], "blend": "smooth" },
+                            "size": 0.017,
+                            "depth": -0.013,
                             "raggedness": 0.61,
                             "halvings": 4,
-                            "clustering": { "reach": [0.165, 0.12, 0], "contrast": 0.76 },
+                            "clustering": { "reach": [0.141, 0.131, 0], "contrast": 0.51 },
                             "seed": 22,
                             "grading": 1,
-                            "abundance": 1.49,
+                            "abundance": 1.42,
                             "easing": 0.58
                         },
                         "roughness": 0.89
@@ -47,7 +39,14 @@
                 },
                 "swell": { "amplitude": 0.00189, "wavelength": 0.25, "finest": 0.062 }
             },
-            { "stage": "material_tracks", "base": "walkers", "lanes": { "share": 0.55, "spacing": 0.88 }, "strength": { "base": "snow", "firm": 0.004, "crumb": 0.005, "binding": 0.12, "standing": 0.002, "repose": 0.54 }, "indenter": { "tread": { "depth": 0.0007 } }, "unevenness": 0.48 },
+            {
+                "stage": "material_tracks",
+                "base": "walkers",
+                "lanes": { "share": 0.27, "spacing": 0.88 },
+                "strength": { "base": "snow", "firm": 0.004, "crumb": 0.005, "binding": 0.12, "standing": 0.002, "repose": 0.54 },
+                "indenter": { "tread": { "depth": 0.0007 } },
+                "unevenness": 0.48
+            },
             { "stage": "material_thaw", "base": "mild_night", "melt": 0.002 }
         ]
     },
