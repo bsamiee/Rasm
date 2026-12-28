@@ -185,8 +185,8 @@ public static class StateJson {
 
         public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
             => s_members.Find(held => held.Item.Equals(value)).Match(
-                Some: held => fun(() => writer.WriteStringValue(held.Identifier))(),
-                None: () => fun(() => Tagged(value, options).WriteTo(writer, options))());
+                Some: held => writer.WriteStringValue(held.Identifier),
+                None: () => Tagged(value, options).WriteTo(writer, options));
 
         private static JsonObject Tagged(T value, JsonSerializerOptions options) {
             string identifier = s_cases.Find(held => held.Type == value.GetType()).Map(static held => held.Identifier)

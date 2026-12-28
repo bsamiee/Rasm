@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
@@ -278,9 +279,8 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
                     .Map<Func<Option<T>>>(static read => () => Optional(read()))
                 : None);
         Lazy<Option<T>> defaults = new(Seeded);
-        HashMap<Key, Lazy<StateMember>> members = toHashMap(_properties.Map<(Key, Lazy<StateMember>)>(property => (new Key.Named(property.Name),
-            new(() => Member(new Key.Named(property.Name), property.Name, property.PropertyType, Some(property),
-                makers.Bind(static make => make.Arguments).Filter(argument => argument.Reads(property)))))));
+        HashMap<Key, IPropertyShape> properties = toHashMap(_properties.Map<(Key, IPropertyShape)>(static property => (new Key.Named(property.Name), property)));
+        ConcurrentDictionary<Key, Lazy<StateMember>> members = new();
         return known.IfNone(() => recorded.Match<StateShape>(
             Some: _ => new StateShape.Record(_properties.Choose(held => Find(new Key.Named(held.Name)))) {
                 Source = _shape,
@@ -302,7 +302,8 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
         Option<T> Seeded() => declared.Bind(static read => read())
             || makers.Choose(static make => make.Made(make.Arguments.Map(static _ => Option<object>.None)).ToOption()).Head;
 
-        Option<StateMember> Find(Key key) => members.Find(key).Map(static held => held.Value);
+        Option<StateMember> Find(Key key) => properties.Find(key).Map(property => members.GetOrAdd(key, named => new Lazy<StateMember>(
+            () => Member(named, property.Name, property.PropertyType, Some(property), makers.Bind(static make => make.Arguments).Filter(argument => argument.Reads(property))))).Value);
 
         StateMember Member(Key key, string name, ITypeShape type, Option<IPropertyShape> property, Seq<Argument> related)
             => StateShape.Opened(type, new MemberOpening<T>(key, name, type, property, related, rebuilding, (at, owner) => Find(at).Bind(member => member.Held(owner)), () => defaults.Value));
