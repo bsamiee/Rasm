@@ -124,7 +124,7 @@
             "thickness": 0.01
         },
         "rough_cast": {
-            "source": "studies/evidence/masonry/cement.md, Roughcast, stone of 6 to 14 mm in the thrown mix. How far a lump stands out is an estimate",
+            "source": "studies/evidence/masonry/cement.md, Roughcast, stone of 6 to 14 mm in the thrown mix. How far a lump stands out and its color are estimates",
             "mix": {
                 "base": "thrown_plaster",
                 "matrix": { "body": { "color": [0.464, 0.438, 0.417] }, "relief": 0.0006, "pitch": 0.15, "hurst": 0.51, "mottle": 0.12, "patch": 0.02, "seed": 71 },
@@ -146,6 +146,7 @@
             "leveling": 0.6
         },
         "knockdown": {
+            "source": "Lumps thrown on a skim and laid flat with a wide knife as they stiffen. Every number is an estimate",
             "mix": { "base": "thrown_plaster", "matrix": { "body": { "color": [0.47, 0.464, 0.442] }, "relief": 0.0016, "pitch": 0.045, "hurst": 1.0, "mottle": 0.03, "seed": 51 }, "aggregate": { "packing": { "volume": 0.35 } } },
             "tool": { "marks": "trowel_edge", "pass": [0.45, 0.225], "overlap": 0.3, "swing": 0.3, "feather": 0.02, "burnish": 0.25, "darkening": -0.08, "seed": 52 },
             "thickness": 0.0003,
@@ -298,7 +299,7 @@
             ]
         },
         "skip_trowel": {
-            "source": "A coat of 4 mm laid in short arcs of the trowel that skip what lies low. Load, arcs and skips are estimates",
+            "source": "A coat of 4 mm laid in short arcs of the trowel that skip what lies low. Load, arcs, skips and colors are estimates",
             "coats": [
                 { "name": "undercoat", "base": "floated", "mix": { "matrix": { "body": { "color": [0.46, 0.41, 0.34] } } } },
                 {
@@ -335,7 +336,7 @@
             ]
         },
         "stucco_coarse": {
-            "source": "studies/evidence/masonry/cement.md, Stucco on masonry of 9.5, 3.2 and 3.2 mm",
+            "source": "studies/evidence/masonry/cement.md, Stucco on masonry of 9.5, 3.2 and 3.2 mm. Its lumps and its colors are estimates",
             "coats": [
                 { "name": "undercoat", "base": "floated", "mix": { "matrix": { "body": { "color": [0.415, 0.392, 0.364] } } }, "thickness": 0.0095 },
                 { "name": "brown", "base": "cement_render", "mix": { "matrix": { "seed": 84 } }, "cracks": { "loss": 0.0 }, "thickness": 0.0032, "leveling": 1.0, "waves": { "amplitude": 0.0 } },
