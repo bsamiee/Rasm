@@ -16,7 +16,7 @@ MATERIAL_STAGE(material_application);
 MATERIAL_LOSS(material_chipping);
 MATERIAL_STAGE(material_crests);
 MATERIAL_STAGE(material_flow);
-MATERIAL_STAGE(material_fractures);
+MATERIAL_LOSS(material_fractures);
 MATERIAL_STAGE(material_imprints);
 MATERIAL_STAGE(material_rind);
 MATERIAL_STAGE(material_nap);
