@@ -391,16 +391,18 @@ struct Repeating_guide {
     auto row(const float index) const -> int { return wrapped_index(int(index), rows); }
 };
 
-MEANING("Guide along and across two ways in the plane of a place, which closes the tile that place lies on unless nothing repeats") static inline auto straight_guide(
+MEANING("Guide along and across two ways in the plane of a place, which closes the tile that place lies on unless nothing repeats") [[gnu::always_inline]] static inline auto straight_guide(
     const Surface_location at, const metal::float2x2 axes, const Pattern_period period = {}) -> Strand_guide {
     const bool closes = metal::any(period.length > 0.0F);
     return {plane_axis(at, axes[0]), plane_axis(at, axes[1]), false, period.stretch, closes ? metal::transpose(axes) * at.tile() : metal::float2x2(0.0F)};
 }
 
-static inline auto straight_guide(const Surface_location at, const float angle, const Pattern_period period = {}) -> Strand_guide { return straight_guide(at, rotation(angle), period); }
+[[gnu::always_inline]] static inline auto straight_guide(const Surface_location at, const float angle, const Pattern_period period = {}) -> Strand_guide {
+    return straight_guide(at, rotation(angle), period);
+}
 
-MEANING("Guide whose pattern closes the tile, step holding the meters along and across it after which that pattern comes round, 0 where it never does") static inline auto straight_guide(
-    const Surface_location at, const float angle, const float2 step, const Pattern_period period) -> Repeating_guide {
+MEANING("Guide whose pattern closes the tile, step holding the meters along and across it after which that pattern comes round, 0 where it never does") [[gnu::always_inline]] static inline auto
+straight_guide(const Surface_location at, const float angle, const float2 step, const Pattern_period period) -> Repeating_guide {
     const bool beside = step.x <= 0.0F && step.y > 0.0F;
     const metal::float2x2 steps(float2(beside ? step.y : step.x, 0.0F), float2(0.0F, beside ? 0.0F : step.y));
     const Repeating_lattice tile = repeating(steps, period.on(at), beside ? angle + M_PI_2_F : angle);
@@ -426,14 +428,14 @@ MEANING("Folds the copies of a place around a point, up to two on each axis it r
     });
 }
 
-static inline auto round_guide(const Surface_location at, const float2 center) -> Strand_guide {
+[[gnu::always_inline]] static inline auto round_guide(const Surface_location at, const float2 center) -> Strand_guide {
     const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F)) - center.x;
     const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F)) - center.y;
     const float squared = x.value * x.value + y.value * y.value;
     return {squared > 0.0F ? turn(x, y) : Dual<2>(), length(x, y), true};
 }
 
-static inline auto arc_guide(const Surface_location at, const float angle, const float radius) -> Strand_guide {
+[[gnu::always_inline]] static inline auto arc_guide(const Surface_location at, const float angle, const float radius) -> Strand_guide {
     constexpr float widest = M_PI_F / 3.0F;
     const float2 border = bearing(widest);
     const Strand_guide path = straight_guide(at, angle);

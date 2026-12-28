@@ -85,7 +85,7 @@ struct Terrazzo_floor {
 
 [[gnu::always_inline]] inline auto material_terrazzo_mix::drawn(const Surface_state held, const Unit_identity beneath, const float width) const -> Surface_state {
     const uint element = metal::max(branch(chips.packing.seed, kind), 1U);
-    const Surface_unit piece{.own = {element, element, kind, lot}, .neighbor = beneath, .within = held.stock * wall_axes, .period = held.period.length};
+    const Surface_unit piece{.own = {element, element, kind, lot}, .neighbor = beneath, .within = held.stock * wall_axes};
     return held.with<&Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::gap_depth, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(
         figure(held.site) + 0.5F * width, held.height, Dual<2>(width), 0.0F, element, lot, piece);
 }
