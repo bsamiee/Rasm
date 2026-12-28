@@ -426,7 +426,7 @@ struct Volumes {
             uint densest;
         };
 
-        const Summed summed = fold(Steps<volume_most_crossed>(spans.count), Summed{}, [&](const uint index, Summed held) {
+        const Summed summed = fold(Steps<volume_most_crossed>(spans.count), Summed{}, [&](const uint index, const thread Summed& held) {
             const uint row = spans.rows[index];
             const float near = metal::max(first, spans.held[index].first);
             const float inside = metal::min(first + width, spans.held[index].last) - near;
@@ -434,11 +434,9 @@ struct Volumes {
                 const graphics::shading::Medium<> own = between(row, sight, near, inside, metal::fma(inside, draw, near)) * (inside / width);
                 const float scattered = graphics::shading::channel_mean(own.scattering);
                 const bool denser = scattered > held.strongest && !matter[row].flaming();
-                held.medium = held.medium + own;
-                held.scattered[index] = scattered;
-                held.densest = denser ? row + 1U : held.densest;
-                held.strongest = denser ? scattered : held.strongest;
-                return held;
+                auto shares = held.scattered;
+                shares[index] = scattered;
+                return Summed{held.medium + own, shares, denser ? scattered : held.strongest, denser ? row + 1U : held.densest};
             };
             return inside > 0.0F ? added() : held;
         });
