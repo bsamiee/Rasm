@@ -325,7 +325,14 @@
         "red_flower": {
             "base": "red_petals",
             "source": "The same petals as one figure, so that a line follows the ends of the petals and crosses the slip between them, and none runs in between",
-            "shape": { "field": { "figures": [{ "base": "petal", "shape": { "first": [0.008, 0.0, 0.0185, 0.0], "second": [0.0028, 0.0066, 0.0, 0.0] } }, { "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.0195, 0.0195, 0.0, 0.0] } }] } }
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [0.008, 0.0, 0.0185, 0.0], "second": [0.0028, 0.0066, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.0195, 0.0195, 0.0, 0.0] } }
+                    ]
+                }
+            }
         },
         "medallion": {
             "shape": {
@@ -371,16 +378,20 @@
             },
             "seed": 85
         },
-        "medallion_ring": {
-            "base": "medallion",
-            "source": "A white band 5.6 mm wide, as those that carry the gold on the tile of gold_strips. Where it runs is a choice",
-            "shape": { "field": { "figures": [{ "base": "ring", "shape": { "first": [0.2148, 0.2148, 2.0, 0.97393] } }] } },
-            "seed": 86
-        },
+        "medallion_ring": { "base": "medallion", "source": "A white band 5.6 mm wide, as those that carry the gold on the tile of gold_strips. Where it runs is a choice", "shape": { "field": { "figures": [{ "base": "ring", "shape": { "first": [0.2148, 0.2148, 2.0, 0.97393] } }] } }, "seed": 86 },
         "gold_strips": {
             "base": "medallion",
             "source": "Straight strips of leaf laid end to end, Cleveland Museum of Art 1915.650, CC0, https://clevelandart.org/art/1915.650, read at 0.116 mm a pixel: 1.05, 1.86 and 2.4 mm wide at the 10th, 50th and 90th percentile, most of them 7 to 29 mm long with 0.6 to 0.8 mm between two that both held",
-            "shape": { "field": { "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.065519, 0.997851], "[1]": [0.997851, 0.065519], "[2]": [0.0, -0.212] } }, "first": [0.0135, 0.00095, 0.0, 0.0] } }, { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.162949, 0.986634], "[1]": [0.986634, 0.162949], "[2]": [0.0, -0.212] } }, "first": [0.0065, 0.00095, 0.0, 0.0] } }, { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.250602, 0.968090], "[1]": [0.968090, 0.250602], "[2]": [0.0, -0.212] } }, "first": [0.01, 0.00095, 0.0, 0.0] } }, { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.339572, 0.940580], "[1]": [0.940580, 0.339572], "[2]": [0.0, -0.212] } }, "first": [0.00895, 0.00095, 0.0, 0.0] } }] } },
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.065519, 0.997851], "[1]": [0.997851, 0.065519], "[2]": [0.0, -0.212] } }, "first": [0.0135, 0.00095, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.162949, 0.986634], "[1]": [0.986634, 0.162949], "[2]": [0.0, -0.212] } }, "first": [0.0065, 0.00095, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.250602, 0.96809], "[1]": [0.96809, 0.250602], "[2]": [0.0, -0.212] } }, "first": [0.01, 0.00095, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.339572, 0.94058], "[1]": [0.94058, 0.339572], "[2]": [0.0, -0.212] } }, "first": [0.00895, 0.00095, 0.0, 0.0] } }
+                    ]
+                }
+            },
             "wander": 0.00035,
             "reach": 0.012,
             "hurst": 0.6,
