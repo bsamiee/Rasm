@@ -89,7 +89,7 @@
         <_BindingFunction Include="Tan" Declaration="tanf" />
         <_BindingFunction Include="Tanh" Declaration="tanhf" />
         <_BindingFunction Include="Truncate" Declaration="truncf" />
-        <_BindingBody Include="--generate=funcs-with-body=true;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=packed_float3.x=X;--remap=packed_float3.y=Y;--remap=packed_float3.z=Z;--remap=packed_float4.x=X;--remap=packed_float4.y=Y;--remap=packed_float4.z=Z;--remap=packed_float4.w=W;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
+        <_BindingBody Include="--generate=funcs-with-body=true;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=packed_float3.x=X;--remap=packed_float3.y=Y;--remap=packed_float3.z=Z;--remap=packed_float4.x=X;--remap=packed_float4.y=Y;--remap=packed_float4.z=Z;--remap=packed_float4.w=W;--remap=metal_packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
     </ItemGroup>
 
     <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue(`LibraryScope`, `System`))' != ''">

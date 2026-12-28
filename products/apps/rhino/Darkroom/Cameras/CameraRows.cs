@@ -101,7 +101,7 @@ internal static class CameraRows {
             CameraLens.TwoPoint => "Camera.TwoPoint",
         });
 
-    internal static View.Layers Button(string key, IO<Unit> run) => PanelLayout.Button(Wording.Write(LocalText.Culture, key), Some(run));
+    internal static View Button(string key, IO<Unit> run) => PanelLayout.Button(Wording.Write(LocalText.Culture, key), run);
 
     private static IO<Unit> Edited(RhinoDoc doc, Guid id, string message, Func<QueuedRender, QueuedRender> update)
         => CameraNavigation.Stop(doc) >> ViewRows.Changed(doc, id, Wording.Write(LocalText.Culture, message), held => update(held)) >> ClearedFrame(doc, id);

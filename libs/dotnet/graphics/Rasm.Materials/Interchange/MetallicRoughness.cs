@@ -43,6 +43,7 @@ internal readonly record struct CoatFinish(Vector3 Tint, float Weight, float Ind
 }
 
 internal readonly record struct MetallicRoughness {
+    public Vector3 Matte { get; init; }
     public Vector3 Body { get; init; }
     public Vector3 Metal { get; init; }
     public float Metalness { get; init; }
@@ -83,9 +84,10 @@ internal readonly record struct MetallicRoughness {
         (float metalness, float transmission, float subsurface) = (surface.conductor[3], surface.transmission[3], surface.subsurface[3]);
         float passed = surface_sheet_pass(surface.thin_wall, subsurface, surface.subsurface_radius[3]);
         Vector3 scattered = surface.subsurface.AsVector3();
-        Vector3 matte = surface.@base.AsVector3() * surface.@base[3];
+        Vector3 pigment = surface.@base.AsVector3() * surface.@base[3];
         Vector3 clear = surface is { transmission_depth: > 0f, thin_wall: < 1f } ? Vector3.One : surface.transmission.AsVector3();
-        Vector3 body = Vector3.Lerp(new Vector3(Reflected(matte.X, scattered.X), Reflected(matte.Y, scattered.Y), Reflected(matte.Z, scattered.Z)), clear, transmission);
+        Vector3 matte = new(Reflected(pigment.X, scattered.X), Reflected(pigment.Y, scattered.Y), Reflected(pigment.Z, scattered.Z));
+        Vector3 body = Vector3.Lerp(matte, clear, transmission);
         Vector3 metal = surface.conductor.AsVector3() * surface.conductor_weight;
         Vector3 veil = coat.Veil(Vector3.Lerp(body, metal, metalness));
         float reflectance = surface_index_reflect(surface_index_cover(surface.ior, coat.Weight, coat.Index));
@@ -93,6 +95,7 @@ internal readonly record struct MetallicRoughness {
         material_highlight highlight = surface.Highlight;
         float roughness = surface_roughness_spread(highlight.roughness, texel.slope_variance, coat.Weight, coatRoughness);
         return new MetallicRoughness {
+            Matte = matte * veil,
             Body = body * veil,
             Metal = metal * veil,
             Metalness = metalness,

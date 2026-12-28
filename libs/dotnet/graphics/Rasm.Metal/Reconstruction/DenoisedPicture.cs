@@ -18,7 +18,7 @@ internal static class DenoisedPicture {
            from output in direct ? IO.pure(destination.Texture) : Beside(scope, picture)
            from committed in IO.lift(scope.Stream.CommitAndContinue)
            from written in scope.Stream.Joined()
-           from denoised in denoiser.Denoise(new DenoiseRequest(picture, filter, pass.Quality) { Output = Some(output), MemoryBudgetMiB = pass.MemoryBudgetMiB })
+           from denoised in denoiser.Denoise(picture, filter, pass.Quality, Some(output), pass.MemoryBudgetMiB)
            from shown in direct ? unitIO : scope.Wrap(output).Bind(cleaned => scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), destination, [cleaned]))
            select shown;
 

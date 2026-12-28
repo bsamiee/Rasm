@@ -5,11 +5,10 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
-using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
@@ -89,13 +88,8 @@ internal static class PanelLayout {
 
     internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
 
-    internal static View.Layers Button(string name, Option<IO<Unit>> run, Option<string> help = default)
-        => new(new View.Text(name) { Role = TypeRole.Body, MaxLines = 1 }) {
-            Align = UnitPoint.Center,
-            Style = new(StyleRole.Button) { States = run.IsSome ? [] : [StyleState.Disabled] },
-            Behavior = Behavior.None with { Interaction = run.Map<Interaction>(work => new Interaction.Press(_ => work)), Help = help.Map<View>(Note) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = name },
-        };
+    internal static View Button(string name, Fin<IO<Unit>> run, Option<string> help = default, Option<Icon> icon = default)
+        => (Row.Run<Unit>(name, _ => run) with { Help = help }).Styled(icon: icon).Button(icon.Map(static _ => LabelPresentation.IconOnly));
 
     internal static View Setting<T>(string name, T current, Seq<T> choices, Func<T, string> label, Func<T, IO<Unit>> update) where T : notnull {
         Seq<T> options = choices.Add(current).Distinct().Strict();

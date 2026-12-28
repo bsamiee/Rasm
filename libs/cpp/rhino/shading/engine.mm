@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <utility>
 
 #include "graphics/scheduling/outcome.hpp"

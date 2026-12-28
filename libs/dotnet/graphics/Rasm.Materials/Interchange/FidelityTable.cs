@@ -13,7 +13,7 @@ namespace Rasm.Materials.Interchange;
 
 public enum Fidelity { Kept, Approximated, Dropped }
 
-public enum FidelityCondition { Varies, ColorVaries, Even, Mixed, AboveOne, Tinted, Thin, Deep, Covered }
+public enum FidelityCondition { Varies, ColorVaries, Even, Mixed, AboveOne, Tinted, PartClear, PartScattering, Thin, Deep, Covered }
 
 public sealed record FidelityRule(Fidelity Fidelity) {
     public Option<FidelityCondition> When { get; init; }
@@ -29,6 +29,7 @@ public sealed record PropertyFidelity(string Reader, material_property Property,
         material_property.height, material_property.slope, material_property.slope_variance, material_property.slope_covariance, material_property.spread_slope,
         material_property.coat_height, material_property.coat_slope, material_property.coat_slope_variance, material_property.coat_slope_covariance,
         material_property.displacement, material_property.visibility, material_property.glint_density, material_property.glint_roughness,
+        material_property.coarse_glint_density, material_property.coarse_glint_roughness, material_property.coarse_glint_share,
     ]);
 
     public bool IsSeen => (int)Property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || s_relief.Contains(Property);
@@ -105,6 +106,9 @@ internal static class MaterialReading {
             [material_property.thin_film_ior] = (material_property.thin_film_weight, 0, true),
             [material_property.emission] = (material_property.emission, 3, true),
             [material_property.glint_roughness] = (material_property.glint_density, 0, false),
+            [material_property.coarse_glint_density] = (material_property.glint_density, 0, false),
+            [material_property.coarse_glint_roughness] = (material_property.coarse_glint_density, 0, false),
+            [material_property.coarse_glint_share] = (material_property.coarse_glint_density, 0, false),
             [material_property.fluorescence] = (material_property.fluorescence, 3, true),
             [material_property.fluorescence_band] = (material_property.fluorescence, 3, true),
         }.ToFrozenDictionary();
@@ -144,6 +148,8 @@ internal static class MaterialReading {
             FidelityCondition.Mixed => maps.Mixed,
             FidelityCondition.AboveOne => Vector3.GreaterThanAny(maps.Range(property).Most.AsVector3(), Vector3.One),
             FidelityCondition.Tinted => maps.Range(property) is var range && (range.Least.AsVector3() != Vector3.One || range.Most.AsVector3() != Vector3.One),
+            FidelityCondition.PartClear => maps.Any(material_property.transmission, [], static (_, clear) => clear.W is > 0f and < 1f),
+            FidelityCondition.PartScattering => maps.Any(material_property.subsurface, [], static (_, scattered) => scattered.W is > 0f and < 1f),
             FidelityCondition.Thin => maps.Reaches(material_property.geometry_thin_walled),
             FidelityCondition.Covered => !maps.Levelled,
             FidelityCondition.Deep => maps.Range(property).Most.X is 0f && maps.Range(material_property.geometry_thin_walled).Least.X < 1f,

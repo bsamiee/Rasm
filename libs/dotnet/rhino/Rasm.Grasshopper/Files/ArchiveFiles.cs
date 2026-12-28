@@ -1,5 +1,6 @@
 using GrasshopperIO.DataBase;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
@@ -97,5 +98,17 @@ public static class ArchiveFiles {
             .Bind(saved => Fault.Unless(saved, RhinoReason.Unreadable, file.Filename))
             .Bind(_ => Try.lift(() => File.ReadAllBytes(tempFile)).Run()
                 .MapFail(error => Fault.Of(RhinoReason.Unreadable, file.Filename, inner: error)));
+    }
+
+    // --- [STORED_TYPES]
+
+    public static IO<Unit> Resolved(Func<Guid, Option<Type>> resolve)
+        => HostEvent.Of<GrasshopperIO.LinkTypeEventArgs>(static handler => GrasshopperIO.IO.LinkType += handler, static handler => GrasshopperIO.IO.LinkType -= handler)
+            .Subscribe(args => (args.Type is null ? resolve(args.Identifier) : None).Iter(args.AssociateType));
+
+    public static Seq<(Guid Id, Type Registered, Type Refused)> Conflicts(params Seq<Type> candidates) {
+        Seq<(Guid Id, Type Type)> stored = candidates.Choose(static type => GrasshopperIO.IO.TryGetIoId(type, out Guid id, inherit: false) ? Some((Id: id, Type: type)) : None).Strict();
+        HashMap<Guid, Type> holders = stored.Fold(HashMap<Guid, Type>(), static (held, row) => held.TryAdd(row.Id, Optional(GrasshopperIO.IO.ResolveType(row.Id)).IfNone(row.Type)));
+        return stored.Choose(row => holders.Find(row.Id).Filter(holder => holder != row.Type).Map(holder => (row.Id, Registered: holder, Refused: row.Type))).Strict();
     }
 }

@@ -60,14 +60,24 @@
                 ],
                 "coat_height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
                 "displacement": [{ "fidelity": "dropped", "reason": "The surface moves straight out here, so an overhang or a curled edge is lost" }],
-                "visibility": [{ "fidelity": "dropped", "reason": "The renderer works out the shade in the relief from the relief itself" }]
+                "visibility": [{ "fidelity": "dropped", "reason": "The renderer works out the shade in the relief from the relief itself" }],
+                "metamerism": [{ "fidelity": "dropped", "reason": "A color looks the same under every light here, so one that shifts between daylight and a warm lamp stays as it is by day" }],
+                "glint_density": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "coarse_glint_density": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "coarse_glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "coarse_glint_share": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         },
         "preview_surface": {
             "title": "USD Preview Surface",
             "otherwise": { "fidelity": "dropped", "reason": "Preview Surface has no place for this" },
             "properties": {
-                "base": [{ "as": "diffuseColor", "fidelity": "kept" }],
+                "base": [
+                    { "when": "part_scattering", "as": "diffuseColor", "fidelity": "approximated", "reason": "The body's own color and the color light leaves with become one here, so a place that has both shows the two mixed" },
+                    { "as": "diffuseColor", "fidelity": "kept" }
+                ],
                 "conductor": [
                     { "when": "above_one", "as": "diffuseColor", "fidelity": "approximated", "reason": "A color stops at 1 here, so gold and copper lose a little red" },
                     { "as": "diffuseColor", "fidelity": "kept" }
@@ -131,7 +141,14 @@
                 ],
                 "coat_height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
                 "displacement": [{ "fidelity": "dropped", "reason": "The surface moves straight out here, so an overhang or a curled edge is lost" }],
-                "visibility": [{ "as": "occlusion", "fidelity": "kept" }]
+                "visibility": [{ "as": "occlusion", "fidelity": "kept" }],
+                "metamerism": [{ "fidelity": "dropped", "reason": "A color looks the same under every light here, so one that shifts between daylight and a warm lamp stays as it is by day" }],
+                "glint_density": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "coarse_glint_density": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "coarse_glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "coarse_glint_share": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         },
         "gltf": {
@@ -140,6 +157,8 @@
             "properties": {
                 "base": [
                     { "when": "mixed", "as": "baseColorTexture", "fidelity": "approximated", "reason": "Body and metal share one color, so a place that is part metal shows the two mixed" },
+                    { "when": "part_clear", "as": "baseColorTexture", "fidelity": "approximated", "reason": "Body and clear parts share one color here, so a place that is part clear shows the two mixed" },
+                    { "when": "part_scattering", "as": "baseColorTexture", "fidelity": "approximated", "reason": "The body's own color and the color light leaves with become one here, so a place that has both shows the two mixed" },
                     { "as": "baseColorTexture", "fidelity": "kept" }
                 ],
                 "conductor": [
@@ -230,7 +249,14 @@
                 "visibility": [
                     { "when": "even", "fidelity": "dropped", "reason": "Shade in the relief needs a map here, and this material has one value" },
                     { "as": "occlusionTexture", "fidelity": "kept" }
-                ]
+                ],
+                "metamerism": [{ "fidelity": "dropped", "reason": "A color looks the same under every light here, so one that shifts between daylight and a warm lamp stays as it is by day" }],
+                "glint_density": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "coarse_glint_density": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "coarse_glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "coarse_glint_share": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
+                "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         }
     }

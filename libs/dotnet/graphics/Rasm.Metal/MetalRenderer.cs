@@ -13,6 +13,7 @@ using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
@@ -110,6 +111,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     internal GraphCache Graphs => _shared.Graphs;
     internal HeldResource<CIContext> Context => _shared.Context;
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
+
+    [Description("How far the denoiser reads around a pixel, for cleaning a picture in windows that share one input scale")]
+    public Fin<EffectReach> DenoiserReach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
     private MetalRenderer(IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, GpuPace pace, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
         (Device, Pace, Support, _shared, _denoising) = (device, pace, support with { Denoising = denoising.IsSome }, shared.Value, denoising);

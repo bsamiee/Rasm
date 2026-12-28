@@ -14,6 +14,9 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
     [Description("Denoiser memory budget in MiB. Leave unset to use the device default")]
     public Option<uint> MemoryBudgetMiB { get; init; }
 
+    [Description("Factor that brings the light near 1, measured in each picture when unset. Pictures cleaned in windows share one")]
+    public Option<float> InputScale { get; init; }
+
     [Description("Largest image to filter before restoring fine detail. Leave unset to denoise at native resolution")]
     public Option<PixelExtent> Resolution { get; init; }
 
@@ -24,6 +27,9 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
 
     public EffectNeeds Needs => new() { OptionalGuides = Guides.Roles };
 
+    public Option<EffectReach> Reach(EffectContext context)
+        => InputScale.Filter(_ => Resolution.IsNone).Bind(_ => context.Denoiser).Bind(reach => reach(Guides.Roles.IsEmpty ? GuidePrefilter.None : Prefilter).ToOption());
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         PixelExtent size = Resolution.Map(context.Extent.Fitted).IfNone(context.Extent);
         Picture Scaled(Picture plane) => size == context.Extent ? plane : new Picture.Filtered(plane, new ImageFilter.Scale(size, Sampling.Linear));
@@ -33,7 +39,7 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
             Option<DenoiseGuides<Picture>> guides = found.Find(PlaneRole.Albedo).Map(albedo =>
                 new DenoiseGuides<Picture>(Scaled(albedo), found.Find(PlaneRole.Normal).Map(Scaled), Prefilter));
             Picture filtered = new Picture.Denoised(source, new DenoiseFilter<Picture>.Beauty(guides) {
-                InputScale = size == context.Extent ? 0f : float.Exp2((float)-context.Exposure),
+                InputScale = InputScale.IfNone(size == context.Extent ? 0f : float.Exp2((float)-context.Exposure)),
             }, Quality) { MemoryBudgetMiB = MemoryBudgetMiB };
             return size == context.Extent ? filtered : new Picture.Filtered(input, new ImageFilter.Residual(source, filtered));
         }

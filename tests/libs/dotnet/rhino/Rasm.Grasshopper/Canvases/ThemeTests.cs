@@ -9,6 +9,7 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Icon.Vector;
 using Grasshopper2.UI.Skinning;
 using Rasm.Editing.Quantities;
+using Rasm.Grasshopper.PlugIns;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;

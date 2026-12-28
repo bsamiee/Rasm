@@ -313,7 +313,7 @@ TEST_CASE_METHOD(Display, "Only a live bitmap can supply a shadow after a drawin
     draw(kind);
     scene.styles.front().shadow.image = drawing;
     std::ranges::for_each(replacement, [&](rhino_drawing_kind next) {
-        REQUIRE(rhino_release(ownership.get(), drawing) == rhino_status_done);
+        REQUIRE(rhino_session_release(ownership.get(), drawing) == rhino_status_done);
         draw(next);
     });
     expect(reason);

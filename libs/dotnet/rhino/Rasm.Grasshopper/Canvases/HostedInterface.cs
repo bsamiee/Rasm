@@ -58,8 +58,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     private IO<Unit> Watch(Canvas canvas, CanvasHost host)
         => from watched in Scopes.Acquired(EtoAppearance.Watch(canvas, IO.lift(() => ShadeState.Of(owner, canvas)).Bind(state => Styled(canvas, state)).Bind(host.Restyle)))
            from themed in CanvasAppearance.Watch(canvas, owner).Within(shade => Styled(canvas, shade).Bind(host.Restyle))
-           from focus in HostEvent.Of<EventHandler, Unit>(handler => LostFocus += handler, handler => LostFocus -= handler,
-               static deliver => (_, _) => deliver(unit)).Within(_ => IO.lift(Cleared))
+           from focus in HostEvent.Of(handler => LostFocus += handler, handler => LostFocus -= handler).Within(_ => IO.lift(Cleared))
            from swapped in CanvasOperations.DocumentChanged(canvas).Within(_ => IO.lift(() =>
                ReferenceEquals(canvas, _canvas) && canvas.Document != owner.Document ? Close() : unit), Delivery.Posted)
            select unit;

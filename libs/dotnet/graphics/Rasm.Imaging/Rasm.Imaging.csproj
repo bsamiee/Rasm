@@ -50,7 +50,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)shading/**/*.h" Exclude="$(NativeSources)shading/vectors.h;$(NativeSources)shading/fields/lowering.h;$(NativeSources)shading/surfaces/fiber.h;$(NativeSources)shading/surfaces/properties.h" MethodClassName="ShadingTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
+        <BindingHeader Include="$(NativeSources)shading/**/*.h" Exclude="$(NativeSources)shading/fields/lowering.h;$(NativeSources)shading/surfaces/fiber.h;$(NativeSources)shading/surfaces/properties.h" MethodClassName="ShadingTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="$(NativeSources)shading/surfaces/fiber.h;$(NativeSources)shading/surfaces/properties.h" MethodClassName="ShadingTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'CameraTypes'))" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ReliefTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Relief" Using="$(RootNamespace).Shading" Presets="false" Plans="exclude" />

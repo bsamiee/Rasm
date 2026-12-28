@@ -223,10 +223,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             from name in Optional(assembly.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, assembly))
             from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
             from library in Loaded(stream, name)
-            let functions = toHashSet(library.FunctionNames)
-            from alike in Alike(assembly, functions)
-            let missing = assembly == KernelRecord.Shaders ? KernelRecord.Names.Filter(function => !functions.Contains(function)).Strict() : []
-            from complete in Fault.Unless(missing.IsEmpty, MetalReason.Missing, missing)
+            from alike in Alike(assembly, toHashSet(library.FunctionNames))
             select library).Bind(loaded => {
                 using Lifetime<IMTLLibrary> held = loaded;
                 return read(held.Value);
