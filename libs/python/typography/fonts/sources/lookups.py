@@ -37,7 +37,7 @@ class Context[T](msgspec.Struct, frozen=True, kw_only=True):
     lookahead: tuple[tuple[str, ...], ...] = ()
 
 
-class _Lookup(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str.lower):
+class _Lookup(msgspec.Struct, frozen=True, kw_only=True, cache_hash=True, tag_field="kind", tag=str.lower):
     """Lookup under its feature tags and, for each, the script and language systems registering it with whether they require it, none for every system. Lookups apply by ascending order."""
 
     features: frozendict[Tag, frozendict[tuple[Tag, Tag], bool]]
@@ -60,12 +60,15 @@ class ChainedSubstitution(_Lookup, frozen=True, kw_only=True):
     rules: tuple[Context[Applied], ...]
 
     @property
-    def substitutions(self) -> Iterator[Substitution]:
-        """Substitutions the rules apply, those of the contextual ones they nest included."""
-        for rule in self.rules:
-            for _, applied in rule.input:
-                for lookup in applied:
-                    yield from (lookup,) if isinstance(lookup, Substitution) else lookup.substitutions
+    def contextual(self) -> tuple[ChainedSubstitution, ...]:
+        """Contextual substitutions the rules apply, each once and after the ones it applies itself."""
+        nested = dict.fromkeys(applied for rule in self.rules for _, held in rule.input for applied in held if isinstance(applied, ChainedSubstitution))
+        return tuple(dict.fromkeys(*(*held.contextual, held) for held in nested))
+
+    @property
+    def substitutions(self) -> tuple[Substitution, ...]:
+        """Substitutions the rules apply, those of the contextual ones they nest included, each once."""
+        return tuple(dict.fromkeys(applied for held in (*self.contextual, self) for rule in held.rules for _, applies in rule.input for applied in applies if isinstance(applied, Substitution)))
 
 
 class Adjustment(_Lookup, frozen=True, kw_only=True):
@@ -96,7 +99,7 @@ class Adjustment(_Lookup, frozen=True, kw_only=True):
 
 
 class ChainedAdjustment(_Lookup, frozen=True, kw_only=True):
-    """GPOS change in context, applied after the mark attachment compiled from anchors."""
+    """GPOS change in context, applied after the mark attachment compiled from anchors unless it changes an advance."""
 
     rules: tuple[Context[ValueRecord | None], ...]
 

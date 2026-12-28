@@ -24,10 +24,11 @@ lazy import ots
 lazy from pathops import PathOpsError
 lazy import shapely
 
-lazy from rasm.fonts.corpora import Corpus
+lazy from rasm.fonts.corpora import Corpus, mark_runs
 lazy from rasm.fonts.drawing import measures
+lazy from rasm.fonts.drawing.lines import grown, stands_clear
 lazy from rasm.fonts.faces import Face, OrnamentFace
-lazy from rasm.fonts.opentype import OpenTypeFont
+lazy from rasm.fonts.opentype import OpenTypeFont, PositionedGlyph
 lazy from rasm.fonts.scripts.joining import JoiningType
 lazy from rasm.fonts.sources.glyphs import Glyph, Side
 lazy from rasm.fonts.sources.lookups import native_layout, subtables
@@ -39,6 +40,8 @@ lazy from rasm.records.iterables import grouped, reachable
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _DOTS = (0.25, 3.5)
+
+_JOINER = "\N{ZERO WIDTH JOINER}"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -53,6 +56,7 @@ class Check(StrEnum):
         MISSING_GLYPHS: No text shapes to the missing glyph.
         CHARACTERS: Every required character is mapped, and no unexpected one is.
         MARK_CLEARANCE: Marks stand clear of every glyph but their own letter, and dots of every other letter.
+        MARK_DISTANCE: Marks a word moves off their seats stand near what keeps them from there.
         LETTER_CLEARANCE: Letters that do not join stand clear of each other.
         MARK_SIDE: Marks under a letter sit under the baseline.
         MARK_LINE: Single marks over one letter share one foot line.
@@ -70,6 +74,7 @@ class Check(StrEnum):
     MISSING_GLYPHS = auto()
     CHARACTERS = auto()
     MARK_CLEARANCE = auto()
+    MARK_DISTANCE = auto()
     LETTER_CLEARANCE = auto()
     MARK_SIDE = auto()
     MARK_LINE = auto()
@@ -322,8 +327,9 @@ def _characters(subject: _Subject, /) -> Iterable[_Breach]:
 
 
 def _mark_clearance(subject: _Subject, /) -> Iterable[_Breach]:
-    """Lowest gap of each mark, and of each dot, to each glyph beside it, over the letter and mark matrix, letter pairs alone and between two dual-joining letters, and whole words."""
-    font, corpus, marks, split = subject.font, subject.face.coverage.corpus, subject.font.marks, subject.letters.split
+    """Lowest gap of each mark, and of each dot, to each glyph beside it, over the letter and mark matrix, letter pairs alone and between two dual-joining letters, and whole words. Digits a number sign encloses stand as near to it as they are drawn."""
+    font, corpus, split = subject.font, subject.face.coverage.corpus, subject.letters.split
+    marks = frozenset(name for name in font.marks if all(decimal(chr(code), None) is None for code in GlyphName.parse(name).codes))
     minimum = subject.face.proportions.clearance * font.upem
     gap = cache(lambda piece, name, dx, dy: piece.shifted(dx, dy).gap(font.outline(name)))
     around = next((chr(code) for code in corpus.letters if JoiningType.of(code) is JoiningType.DUAL), None)
@@ -339,6 +345,43 @@ def _mark_clearance(subject: _Subject, /) -> Iterable[_Breach]:
         if other is not glyph
         and box.shifted(glyph.x, glyph.y).grown(reach := reaches[other.cluster == glyph.cluster]) & extent
         and (apart := gap(piece, other.name, glyph.x - other.x, glyph.y - other.y)) < reach
+    )
+
+
+def _mark_distance(subject: _Subject, /) -> Iterable[_Breach]:
+    """How far each mark of a word could go back toward the height its letter alone seats it at, without the other marks of a ligature, and still keep the clearance off every other glyph."""
+    font, proportions = subject.font, subject.face.proportions
+    clearance, bound, grain = (share * font.upem for share in (proportions.clearance, proportions.mark_distance, 0.005))
+    around = cache(lambda name: grown((font.outline(name).region,), clearance - 1))
+    alone = cache(lambda text, language: tuple(_marked(font, text, language))[:1])
+
+    def seats(letters: tuple[PositionedGlyph, ...], typed: str, language: str | None, /) -> Iterator[float]:
+        """Height each mark stands at over its letter alone, none where the font draws the letter otherwise then."""
+        form, parts = GlyphName.parse(letters[0].name).form, tuple(mark_runs(typed))
+        texts = ("".join(part for other, (carried, part) in enumerate(parts) if other == place or not carried) for place, (marked, _) in enumerate(parts) if marked)
+        return (
+            mark.y - held[0].y
+            for text in texts
+            for held, marks, _ in alone(f"{_JOINER * form.right}{text}{_JOINER * form.left}", language)
+            if [glyph.name for glyph in held] == [glyph.name for glyph in letters]
+            for mark in marks
+        )
+
+    def free(glyph: PositionedGlyph, away: float, others: Iterable[PositionedGlyph], /) -> float:
+        """Way back that is clear, of the distance a glyph stands from its seat."""
+        ways = numpy.append(numpy.arange(grain, abs(away), grain), abs(away))
+        moves = numpy.column_stack((numpy.full_like(ways, glyph.x), glyph.y - math.copysign(1.0, away) * ways))
+        clear = numpy.logical_and.reduce([stands_clear(font.outline(glyph.name).region, around(other.name), numpy.array(((other.x, other.y),)), moves)[0] for other in others])
+        return float(ways[-1] if clear.all() else ways[clear.argmin()] - grain)
+
+    return _worst(
+        (mark.name, back, bound, text)
+        for text, language in subject.lines(subject.face.coverage.corpus.word_runs)
+        for letters, marks, typed in _marked(font, text, language)
+        for held in (tuple(seats(letters, typed, language)),)
+        if len(held) == len(marks)
+        for mark, seat in zip(marks, held, strict=True)
+        if abs(away := mark.y - letters[0].y - seat) > grain and (back := free(mark, away, (glyph for glyph, _ in font.inked(text, language) if glyph is not mark and glyph not in letters))) > bound
     )
 
 
@@ -570,6 +613,16 @@ def _worst(rows: Iterable[tuple[str, float, float, str]], /) -> Iterator[_Breach
     return (max(held, key=lambda row: abs(row[1] - row[2])) for held in grouped((row[0], row) for row in rows).values())
 
 
+def _marked(font: OpenTypeFont, text: str, language: str | None, /) -> Iterator[tuple[tuple[PositionedGlyph, ...], tuple[PositionedGlyph, ...], str]]:
+    """Glyphs of each letter or ligature of a right-to-left text that carries marks, its marks in the order they are typed, and the characters of both."""
+    glyphs, typed = tuple(glyph for glyph, _ in font.inked(text, language))[::-1], text.encode()
+    starts = sorted({glyph.cluster for glyph in glyphs if glyph.name not in font.marks})
+    for start, end in pairwise((*starts, len(typed))):
+        letters, marks = (tuple(glyph for glyph in glyphs if start <= glyph.cluster < end and (glyph.name in font.marks) is carried) for carried in (False, True))
+        if marks:
+            yield letters, marks, typed[start:end].decode()
+
+
 def _joined(left: str, right: str, /) -> bool:
     """Whether two glyphs side by side join, the left one joining the letter before it and the right one the letter after it, a join-causing glyph on both sides."""
     later, former = map(GlyphName.parse, (left, right))
@@ -578,7 +631,7 @@ def _joined(left: str, right: str, /) -> bool:
 
 def _letter(font: OpenTypeFont, form: str, language: str | None, /) -> str:
     """Drawn glyph the letter of a form run shapes to, the joiners before it and the marks after it passed over."""
-    cluster = len(form.encode()) - len(form.lstrip("\N{ZERO WIDTH JOINER}").encode())
+    cluster = len(form.encode()) - len(form.lstrip(_JOINER).encode())
     found = max((glyph for glyph, _ in font.inked(form, language) if glyph.cluster <= cluster and glyph.name not in font.marks), key=lambda glyph: glyph.cluster, default=None)
     return font.order[0] if found is None else found.name
 
@@ -590,6 +643,7 @@ _MEASURES = frozendict[Check, Callable[[_Subject], Iterable[_Breach]]]({
     Check.MISSING_GLYPHS: _missing_glyphs,
     Check.CHARACTERS: _characters,
     Check.MARK_CLEARANCE: _mark_clearance,
+    Check.MARK_DISTANCE: _mark_distance,
     Check.LETTER_CLEARANCE: _letter_clearance,
     Check.MARK_SIDE: _mark_side,
     Check.MARK_LINE: _mark_line,

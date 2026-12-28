@@ -1,6 +1,7 @@
 """Texts a face is measured and checked on, and the letter form, mark, word and pair runs they give."""
 
-lazy from itertools import product
+lazy from collections.abc import Iterator
+lazy from itertools import groupby, product
 lazy from unicodedata import category
 
 import msgspec
@@ -107,6 +108,11 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def mark_runs(text: str, /) -> Iterator[tuple[bool, str]]:
+    """Returns the runs of letters and of marks a text alternates between, with whether each is of marks."""
+    return ((marked, "".join(run)) for marked, run in groupby(text, lambda character: category(character) == "Mn"))
+
+
 def _runs(letters: tuple[int, ...], count: int, marks: tuple[str, ...], contexts: tuple[tuple[str, str], ...], /) -> tuple[str, ...]:
     """Every run of `count` letters, each letter followed by each mark sequence, between each context pair, the first letter outermost."""
     clusters = tuple(f"{chr(code)}{mark}" for code in letters for mark in marks)
@@ -115,4 +121,4 @@ def _runs(letters: tuple[int, ...], count: int, marks: tuple[str, ...], contexts
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Corpus"]
+__all__ = ["Corpus", "mark_runs"]

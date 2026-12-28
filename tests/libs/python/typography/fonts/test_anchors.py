@@ -56,7 +56,7 @@ def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail() 
     font = settled(imported(OpenTypeFont(data=draw_ttf(glyphs)), NASKH).bind(lambda source: drawn(source, steps=(Step.ANCHORS, Step.CLEARANCE))).bind(Build.of)).font
     assert ["uni0626.init" in font.shaped(text).names for text in ("ئي", "ئا", "ئِا")] == [True, False, False]
     assert font.outline(font.shaped("ئا").names[-1]) != font.outline("uni0626.init")
-    seat, dropped = (next(glyph.y for glyph in font.shaped(text).glyphs if glyph.name == "uni0650") for text in ("بِا", "بِي"))
+    seat, dropped = (next(glyph.y for glyph in font.shaped(text).glyphs if glyph.name.startswith("uni0650")) for text in ("بِا", "بِي"))
     assert dropped < seat
 
 
@@ -105,7 +105,7 @@ def test_a_vowel_stays_on_the_shadda_that_moves_off_a_tall_neighbour() -> None:
     """A shadda reaching 20 units into the alef beside its narrow dal is lifted over it, and the fatha on it follows, its foot the 30 units of the stack gap over the shadda's 100. A lift applied after the fatha is seated would leave it inside the shadda."""
     glyphs = {"uni0627": (200, ((50, 0, 150, 700),)), "uni062F": (200, ((70, 0, 130, 300),)), "uni0651": (0, ((-170, 0, 170, 100),)), "uni064E": (0, ((-100, 0, 100, 40),))}
     font = settled(imported(OpenTypeFont(data=draw_ttf(glyphs)), NASKH).bind(lambda source: drawn(source, steps=(Step.ANCHORS, Step.CLEARANCE))).bind(Build.of)).font
-    seat, moved = ({glyph.name: glyph for glyph in font.shaped(text).glyphs} for text in ("\u062f\u0651\u064e", "\u0627\u062f\u0651\u064e"))
+    seat, moved = ({glyph.name.partition(".")[0]: glyph for glyph in font.shaped(text).glyphs} for text in ("\u062f\u0651\u064e", "\u0627\u062f\u0651\u064e"))
     assert moved["uni0651"].y > seat["uni0651"].y
     assert all(held["uni064E"].y - held["uni0651"].y == 130 for held in (seat, moved))
 

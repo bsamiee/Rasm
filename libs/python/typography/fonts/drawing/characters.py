@@ -235,7 +235,7 @@ def _resolved(source: Source, substituted: Callable[[str, Form], tuple[str, ...]
 
 def _relaid(lookup: Lookup, source: Source, forms: Mapping[str, Mapping[str, str]], required: Collection[tuple[int, ...]], localized: Collection[tuple[str, str]], /) -> tuple[Lookup, ...]:
     """Leaves a lookup's `locl` to the languages the face localizes no letter for, adds the drawn forms under their features, and moves the required ligatures of an optional feature to `rlig`."""
-    own = frozendict({system: needed for system, needed in lookup.features.get("locl", frozendict()).items() if system not in localized and system[1] != "dflt"})
+    own: frozendict[tuple[str, str], bool] = frozendict({system: needed for system, needed in lookup.features.get("locl", frozendict()).items() if system not in localized and system[1] != "dflt"})
     features = frozendict({tag: own if tag == "locl" else systems for tag, systems in lookup.features.items() if tag != "locl" or own})
     match lookup:
         case _ if not features:

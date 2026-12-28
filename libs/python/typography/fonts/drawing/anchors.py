@@ -17,7 +17,7 @@ lazy from ufo2ft.filters.propagateAnchors import anchors_traversing_components, 
 lazy import ufoLib2.objects
 
 lazy from rasm.fonts.drawing import measures
-lazy from rasm.fonts.drawing.clearing import parted
+lazy from rasm.fonts.drawing.dots import parted
 lazy from rasm.fonts.faces import Face
 lazy from rasm.fonts.scripts.languages import Tashkil
 lazy from rasm.fonts.sources.glyphs import Anchor, Glyph, Role, Side, Source

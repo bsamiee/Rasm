@@ -11,7 +11,7 @@ lazy from fontTools.unicodedata import script_extension
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face, OrnamentFace
 lazy from rasm.fonts.opentype import OpenTypeFont, VerticalMetrics
-lazy from rasm.fonts.sources.glyphs import Source
+lazy from rasm.fonts.sources.glyphs import Role, Source
 lazy from rasm.fonts.sources.names import Form
 lazy from rasm.records.faults import Outcome
 
@@ -83,7 +83,7 @@ def _reach(font: OpenTypeFont, texts: tuple[tuple[str, str | None], ...], /) -> 
 
 
 def scaled(source: Source, face: Face, /) -> Outcome[Source]:
-    """Scales the script's glyphs to the stem height, the marked texts spanning at most the greatest line height, and moves every glyph and line metric onto the face's units per em.
+    """Scales the script's glyphs to the stem height, the marked texts spanning at most the greatest line height, and moves every glyph and line metric onto the face's units per em. Digits inside a number sign keep its size.
 
     Returns:
         Ok(source), `ABSENT` for a face without a drawn stem.
@@ -96,7 +96,9 @@ def scaled(source: Source, face: Face, /) -> Outcome[Source]:
             measures.mapped(
                 source,
                 {
-                    glyph.name.text: transform.Scale(factor * unit if glyph.name.codes and all(script.code in script_extension(chr(code)) for code in glyph.name.codes) else unit)
+                    glyph.name.text: transform.Scale(
+                        factor * unit if glyph.role is not Role.PART and glyph.name.codes and all(script.code in script_extension(chr(code)) for code in glyph.name.codes) else unit
+                    )
                     for factor in (min(height * source.upem / placed[1].ymax if height is not None else 1.0, most * source.upem / (placed[2].xx * span) if span else math.inf),)
                     for glyph in source.glyphs
                 },

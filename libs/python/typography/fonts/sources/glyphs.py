@@ -44,7 +44,10 @@ class Side(StrEnum):
 
 
 class Role(StrEnum):
-    """Part a glyph plays in text. A sign is any spacing glyph no other role holds: punctuation, symbols, mathematical letters and letters of scripts that never join. A part is a dot or spacer a font sets on its letters as a mark of its own, which no character names."""
+    """Part a glyph plays in text.
+
+    A sign is any spacing glyph no other role holds: punctuation, symbols, mathematical letters and letters of scripts that never join. A part is a glyph a font attaches as a mark though its character is none: a dot or spacer no character names, or a digit inside a number sign.
+    """
 
     LETTER = auto()
     MARK = auto()
@@ -86,7 +89,7 @@ class Component(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Glyph with the code points that map to it, its advance, outline, components and anchors, and whether it attaches to others as a mark though no character names it."""
+    """Glyph with the code points that map to it, its advance, outline, components and anchors, and whether the font it is from attaches it to others as a mark."""
 
     name: GlyphName
     advance: float
@@ -115,12 +118,14 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return Role.LETTER
             case 1, _, "Mn" | "Me":
                 return Role.MARK
+            case 1, _, "Cf" if unicodedata.bidirectional(chr(head)) == "AN":
+                return Role.SIGN
             case 1, _, "Cf" | "Cc":
                 return Role.CONTROL
             case 1, _, "Zs":
                 return Role.SPACE
             case 1, _, "Nd":
-                return Role.DIGIT
+                return Role.PART if self.attached else Role.DIGIT
             case 1, _, "Co":
                 return Role.ORNAMENT
             case 1, _, "Lo" | "Lm" if cursive(head):

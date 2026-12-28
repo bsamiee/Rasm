@@ -5,6 +5,7 @@ lazy from collections.abc import Callable, Container, Iterable, Iterator, Mappin
 lazy import copy
 lazy from functools import cache, partial, reduce
 lazy from graphlib import CycleError, TopologicalSorter
+lazy from itertools import pairwise, product
 lazy import unicodedata
 
 import msgspec
@@ -101,7 +102,10 @@ def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Sourc
             named = {glyph: GlyphName(stem=stems.get(glyph, glyph)) for glyph in order}
 
     positioned = _registrations(*gpos)
-    placed = {(glyph, point.name): point for glyph, point in _placed(tuple(*reversed(tuple(subtables(gpos[2][index]))) for index in positioned), named)}
+    shaped = dict(zip(original.order, order, strict=True))
+    placed = {(glyph, point.name): point for glyph, point in _placed(tuple(*reversed(tuple(subtables(gpos[2][index]))) for index in positioned), named)} | {
+        (shaped[glyph], point.name): point for glyph, point in (_enclosed(original, kept) if positioned else ())
+    }
     anchors = grouped((glyph, point) for (glyph, _), point in sorted(placed.items()))
     encodings = grouped((glyph, code) for code, glyph in kept.items())
     texts = {glyph: name.text for glyph, name in named.items()}
@@ -156,14 +160,7 @@ def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Sourc
         for native_name, name in named.items()
         for shown in (native_name if outline(native_name) else alone.get(native_name, native_name),)
         for glyph in (
-            Glyph(
-                name=name,
-                advance=glyphs[shown].width,
-                codes=frozenset(encodings.get(native_name, ())),
-                outline=outline(shown),
-                anchors=anchors.get(shown, ()),
-                attached=native_name in marks and not name.codes,
-            ),
+            Glyph(name=name, advance=glyphs[shown].width, codes=frozenset(encodings.get(native_name, ())), outline=outline(shown), anchors=anchors.get(shown, ()), attached=native_name in marks),
         )
         if glyph.outline or glyph.role is not Role.ORNAMENT
     )
@@ -426,6 +423,23 @@ def _placed(subs: Sequence[BaseTable], named: Mapping[str, GlyphName], /) -> Ite
         labels = {mark: shared.get(place, own) if mark in coded else own for mark in held.marks if mark in named}
         yield from ((mark, Anchor(name=f"{MARK_PREFIX}{label}", x=x, y=y)) for mark, label in labels.items() for x, y in (held.marks[mark],))
         yield from ((letter, Anchor(name=f"{label}{part}", x=x, y=y)) for (letter, part), (x, y) in held.letters.items() for label in dict.fromkeys(labels.values()))
+
+
+def _enclosed(original: OpenTypeFont, codes: Iterable[int], /) -> Iterator[tuple[str, Anchor]]:
+    """Measures where a font sets the digits it draws into the number sign before them, as rules in context attach those.
+
+    Yields:
+        A sign with the point of its first digit, or a digit with its own point and the one of the digit after it.
+    """
+    categories = {chr(code): unicodedata.category(chr(code)) for code in codes}
+    digits = tuple(character for character, category in categories.items() if category == "Nd")
+    for sign in (character for character, category in categories.items() if category == "Cf" and unicodedata.bidirectional(character) == "AN"):
+        for digit, count in product(digits, range(1, 5)):
+            head, *held = sorted(original.shaped(sign + digit * count).glyphs, key=lambda glyph: glyph.cluster)
+            if len(held) == count and all(glyph.name in original.marks for glyph in held):
+                yield head.name, Anchor(name="number", x=held[0].x - head.x, y=held[0].y - head.y)
+                yield from ((glyph.name, Anchor(name=f"{MARK_PREFIX}number", x=0.0, y=0.0)) for glyph in held)
+                yield from ((glyph.name, Anchor(name="number", x=after.x - glyph.x, y=after.y - glyph.y)) for glyph, after in pairwise(held))
 
 
 def _mark_classes(subs: Iterable[BaseTable], /) -> Iterator[_Attachment]:

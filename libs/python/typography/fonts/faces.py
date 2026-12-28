@@ -46,7 +46,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
         stroke_tolerance: Share a mark's or digit's stroke may stray from its pen before it is redrawn.
         marks_kept: Whether marks the original draws stay as drawn.
         mark_gap: Gap between two stacked marks.
-        mark_lifts: Lift a mark goes past only where no other way clears its neighbor, one that does not join its letter and one that does.
+        mark_shift: Farthest a mark moves aside of its seat before it goes up over its neighbor.
         mark_depth: Marks on one letter that move together.
         wide_marks: Vowel widths past which a mark is seated as a wide one.
         small_marks: Size of the marks Unicode names small beside their full forms.
@@ -70,6 +70,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
         digit_overlap: Overlap from which two digits read as one.
         word_ligature_size: Greatest width and height in stem heights of a word ligature set in rows.
         mark_line: Greatest spread of the feet of single marks over one letter.
+        mark_distance: Farthest a mark stands past the clearance from what keeps it off its seat.
         ligature_area: Least share of its letters' area, and of its own advance, a ligature fills.
     """
 
@@ -96,7 +97,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
     stroke_tolerance: Positive = 0.08
     marks_kept: bool = False
     mark_gap: Em = 0.03
-    mark_lifts: tuple[Em, Em] = (0.1, 0.46)
+    mark_shift: Em = 0.15
     mark_depth: Count = 3
     wide_marks: Positive = 1.15
     small_marks: Positive = 0.75
@@ -120,6 +121,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
     digit_overlap: Positive = 0.9
     word_ligature_size: tuple[Positive, Positive] = (1.5, 1.6)
     mark_line: Em = 0.04
+    mark_distance: Em = 0.125
     ligature_area: Positive = 0.5
 
     @property
