@@ -33,7 +33,7 @@ typedef struct SUBJECT(pattern) material_mold {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of that sheet");
     float deckle PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance over which pulp that crept under the deckle thins out, 0 for a cut edge") USUAL(0.002F, 0.015F);
 #ifdef __METAL_VERSION__
-    static auto relief(const material_interlacing laid, const Surface_location& at, const Pattern_period period) -> Dual<2>;
+    static auto relief(const material_interlacing& laid, const Surface_location& at, const Pattern_period period) -> Dual<2>;
 
     auto bounded() const -> bool { return size.x > 0.0F && size.y > 0.0F; }
 
@@ -105,7 +105,7 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
 
 // --- [MOLD]
 
-inline auto material_mold::relief(const material_interlacing laid, const Surface_location& at, const Pattern_period period) -> Dual<2> {
+inline auto material_mold::relief(const material_interlacing& laid, const Surface_location& at, const Pattern_period period) -> Dual<2> {
     constexpr float distant = 64.0F;
     const auto settled = [&] {
         const float span = distant * fold(Steps<field_rows_limit>(laid.ways.count), 0.0F, [&](const uint way, const float widest) { return metal::max(widest, laid.ways.first[way].pitch); });

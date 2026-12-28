@@ -64,7 +64,7 @@ typedef struct SUBJECT(light) material_flakes {
                     return Flake{plane * covered, gauge, covered};
                 };
                 const Flake own = face(cells.first.from, hashed(cells.first.cell, stream));
-                const auto add = [&](const Flake mean, const Voronoi_section::Site site, const Dual<2> area) {
+                const auto add = [&](const Flake mean, const Voronoi_section::Site& site, const Dual<2> area) {
                     const Flake adjacent = face(site.from, cell_words(site.draw));
                     return Flake{mean.plane + area * (adjacent.plane - own.plane), mean.gauge + area.value * (adjacent.gauge - own.gauge), mean.cover + area.value * (adjacent.cover - own.cover)};
                 };

@@ -159,11 +159,11 @@ typedef struct SUBJECT(color) material_kiln {
     uint32_t seed SEED("Draw of the kiln");
 #ifdef __METAL_VERSION__
     auto exposure(const Unit_identity unit) const -> struct Kiln_exposure;
-    auto distorted(const Unit_identity unit, const material_clay_rows clays) const -> Unit_distortion;
+    auto distorted(const Unit_identity unit, const material_clay_rows& clays) const -> Unit_distortion;
     MEANING("Pieces laid before their fire, each as long, as high and as bent as its heat left it, the joints around them taking up the rest. A side that was cut stays where the cut left it") auto
-    shrunk(const Surface_state laid, const material_clay_rows clays) const -> Surface_state;
+    shrunk(const Surface_state laid, const material_clay_rows& clays) const -> Surface_state;
     auto reached(const Surface_state held, const struct Kiln_exposure piece) const -> struct Kiln_heat;
-    auto fired(const Surface_state held, const struct Kiln_exposure piece, const material_clay_rows clays, const struct Clay_drawing drawing) const -> Surface_state;
+    auto fired(const Surface_state held, const struct Kiln_exposure piece, const material_clay_rows& clays, const struct Clay_drawing drawing) const -> Surface_state;
 #endif
 } material_kiln;
 
@@ -229,7 +229,7 @@ inline auto material_kiln::exposure(const Unit_identity unit) const -> Kiln_expo
     return {lot, temperature + lot.temperature + gradient * (unit.standing - 0.5F) + lot.spread * departure.w, departure};
 }
 
-inline auto material_kiln::distorted(const Unit_identity unit, const material_clay_rows clays) const -> Unit_distortion {
+inline auto material_kiln::distorted(const Unit_identity unit, const material_clay_rows& clays) const -> Unit_distortion {
     const Kiln_exposure piece = exposure(unit);
     const material_clay clay = entry_named<material_clay>(clays, piece.lot.clay);
     const float own = clay.open(piece.temperature);
@@ -239,7 +239,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     return {float2(strain), float2(bend), clay.hardened(1.0F + own - middle).value};
 }
 
-[[gnu::always_inline]] inline auto material_kiln::shrunk(const Surface_state laid, const material_clay_rows clays) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_kiln::shrunk(const Surface_state laid, const material_clay_rows& clays) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Surface_location wall = laid.site * wall_axes;
         const Surface_unit unit = laid.unit;
@@ -336,7 +336,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     });
 }
 
-[[gnu::always_inline]] inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure piece, const material_clay_rows clays, const Clay_drawing drawing) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure piece, const material_clay_rows& clays, const Clay_drawing drawing) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float glass_index = 1.52F;
         const material_fired_lot lot = piece.lot;
