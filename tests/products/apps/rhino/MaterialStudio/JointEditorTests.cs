@@ -1,7 +1,7 @@
 using System.Numerics;
 using MaterialStudio.Editing;
 using Rasm.Materials;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Parts;
 using Xunit;
 
