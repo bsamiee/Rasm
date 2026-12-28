@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 
 #include "graphics/shading/fields/lowering.h"
 #include "types.h"
@@ -37,6 +38,12 @@ constexpr auto surface_field_type(const char* name) -> field_type {
 #define SURFACE_FIELD_TYPE(type) surface_field_type<type>(#type),
 inline constexpr std::array surface_field_types{SURFACE_FIELDS(SURFACE_FIELD_TYPE)};
 #undef SURFACE_FIELD_TYPE
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto measures_relief(const field_type& type) -> bool {
+    return std::equal_to{}(type.members, surface_field_members<material_shelter>.data()) || std::equal_to{}(type.members, surface_field_members<material_curvature>.data());
+}
 
 }
 
