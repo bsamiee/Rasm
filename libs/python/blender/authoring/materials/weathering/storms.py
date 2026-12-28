@@ -109,9 +109,9 @@ def storm(
     Returns:
         The mesh, with an `Exposed` record under the attribute on its points and a `Budget` on its faces.
     """
-    area, scale, still = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea, socket="Area"), positive(flow.meters_per_unit), combine_transform()
+    area, scale, unmoved = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea, socket="Area"), positive(flow.meters_per_unit), combine_transform()
     toward, normal = vector_math("SUBTRACT", (0.0, 0.0, 1.0), wind), Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
-    donor, sent, relayed = object_geometry(source.origin, still), Budget.under(source.storm), compare("NOT_EQUAL", source.storm, "")
+    donor, sent, relayed = object_geometry(source.origin, unmoved), Budget.under(source.storm), compare("NOT_EQUAL", source.storm, "")
     leaking = switch(relayed, named_attribute(source.mask, default=1.0), sent.released_water)
 
     def total(mesh: Expr, field: Expr, /) -> Expr:
@@ -119,7 +119,7 @@ def storm(
         return Expr.of(bpy.types.GeometryNodeAttributeStatistic, mesh, None, field * area, socket="Sum", domain="FACE") * scale * scale
 
     world = transform_geometry(geometry, self_object_transform())
-    ways = Expr.of(bpy.types.GeometryNodeJoinGeometry, (world, object_geometry(shelter, still), Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, donor, None, _LEAKING, leaking, domain="CORNER")))
+    ways = Expr.of(bpy.types.GeometryNodeJoinGeometry, (world, object_geometry(shelter, unmoved), Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, donor, None, _LEAKING, leaking, domain="CORNER")))
     above = raycast(ways, POSITION + normal * (0.001 / scale), vector_math("SCALE", vector_math("NORMALIZE", toward), reach / scale), named_attribute(_LEAKING))
     open_face = positive(vector_math("DOT_PRODUCT", normal, toward)) + (1.0 - abs(normal["Z"])) * gusts
     near = 1.0 / (1.0 + (above.at("Hit Distance") * scale / source.spread) ** 4.0)
