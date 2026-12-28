@@ -101,7 +101,7 @@ def dependencies(*parts: tuple[bpy.types.Scene, str | None, *tuple[bpy.types.Obj
     has written it to its data.
 
     Returns:
-        A hash of each data-block by its type and name, `None` for one nobody can tell, such as an image painted on and not saved, or the fault of a view layer that is not there.
+        A hash of each data-block by its type and name, `None` for one nobody can tell, such as an image painted on and not saved or a mask, whose keyed shapes Blender shows no script, or the fault of a view layer that is not there.
     """
     read = _reader()
 
@@ -137,7 +137,7 @@ def content_fingerprint(owner: Subject | tuple[Subject, ...], *, before_modifier
         before_modifier: Last modifier that counts of an object among the owners.
 
     Returns:
-        A hash for each, Nothing where nobody can tell a part of it, such as the render of a scene or a file that is not there.
+        A hash for each, Nothing where nobody can tell a part of it, such as the render of a scene, a mask or a file that is not there.
     """
     if isinstance(owner, bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect | bpy.types.ViewLayer):
         return content_fingerprint((owner,), before_modifier=before_modifier).map(lambda held: held[0])
@@ -246,6 +246,8 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
                 return _sealed(item, ((item, _seen(item)), *modifiers, *bones), tuple(group.name for group in item.vertex_groups), arrays=arrays)
             case bpy.types.Library():
                 return Ok(_Content())
+            case bpy.types.Mask():
+                return Ok(UNKNOWN)
             case bpy.types.Image():
                 return _image(subject)
             case bpy.types.Mesh() | bpy.types.Curve() | bpy.types.Curves() | bpy.types.PointCloud() | bpy.types.GreasePencil() | bpy.types.Key() | bpy.types.Action():
