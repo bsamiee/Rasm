@@ -84,7 +84,8 @@ struct Layer_steps {
 
     [[gnu::always_inline]] auto answers(const device uchar* const record, const uint followed, const float2 point, const float) const -> Field_answers<warp_most_answers> {
         const bool pictured = reinterpret_cast<const device Warp_map*>(record)->kind == warp_map_code_picture;
-        const auto found = [&]() __attribute__((always_inline)) { return numbers<uint(warp_most_answers)>(record, pictured ? uint(sizeof(Warp_picture)) : uint(sizeof(Warp_lens)), point); };
+        const uint whole = uint(next_record(record - sizeof(metal_step_header)) - record);
+        const auto found = [&]() __attribute__((always_inline)) { return numbers<uint(warp_most_answers)>(record, pictured ? uint(sizeof(Warp_picture)) : whole, point); };
         return followed != 0U ? found() : Field_answers<warp_most_answers>{};
     }
 };
