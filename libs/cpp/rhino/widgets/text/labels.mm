@@ -176,14 +176,14 @@ auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> cove
     });
     const auto covered = [&](const ON_BoundingBox& box) {
         double cost = 0.0;
-        any_overlap(strokes, box, [&](std::size_t index) {
+        visit_overlaps(strokes, box, [&](std::size_t index) {
             const Cover& cover = covers[index];
             double from = 0.0;
             double to = 0.0;
             ON_3dPoint point;
             const bool met = box.GetClosestPoint(cover.line, point, &from, &to) == 3;
             cost += met ? cover.weight * cover.line.Length() * (to - from) : 0.0;
-            return false;
+            return true;
         });
         return cost / view.dpi;
     };

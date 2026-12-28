@@ -71,12 +71,10 @@ constexpr auto lies_flat(const rhino_picture& picture) noexcept -> bool { return
 
 auto sheet_of(const rhino_picture& picture) -> ON_Xform;
 
-auto ask_picture(const Reader& reader,
-    std::uint32_t primitive,
-    const List& live,
-    CRhinoDisplayPipeline& pipeline,
-    std::optional<const viewport::Pass&> pass = std::nullopt,
-    const ON_BoundingBox& area = ON_BoundingBox::EmptyBoundingBox) -> std::optional<rhino_picture_frame>;
+auto ask_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, const ON_BoundingBox& area)
+    -> std::optional<rhino_picture_frame>;
+
+auto leave_out_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline) -> void;
 
 // --- [BUILDS]
 
