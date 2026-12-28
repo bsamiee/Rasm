@@ -75,7 +75,7 @@ public sealed record GpuSupport {
 
 public sealed class MetalRenderer : IRenderer, IDisposable {
     private sealed class SharedDevice : IDisposable {
-        private readonly ConcurrentDictionary<(Type Kind, object Key), IDisposable> _opened = new();
+        private readonly ConcurrentDictionary<(Type Kind, object Key), Lazy<IDisposable>> _opened = new();
         private readonly HeldResource<IMTL4CommandQueue> _nativeQueue;
 
         internal IMTLCommandQueue Queue { get; }
@@ -91,11 +91,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         }
 
         internal Fin<T> Opened<T>(object key, Func<IMTL4CommandQueue, Fin<T>> open) where T : class, IDisposable
-            => ((HeldResource<T>)_opened.GetOrAdd((typeof(T), key), static (_, make) => new HeldResource<T>(make), () => _nativeQueue.Value.Bind(open))).Value;
+            => ((HeldResource<T>)_opened.GetOrAdd((typeof(T), key), static (_, make) => new Lazy<IDisposable>(() => new HeldResource<T>(make)), () => _nativeQueue.Value.Bind(open)).Value).Value;
 
         public void Dispose() {
             using NSAutoreleasePool pool = new();
-            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, Pipelines, Textures, Queue))
+            _ = (toSeq(_opened.Values).Filter(static entry => entry.IsValueCreated).Map(static entry => entry.Value) + Seq<IDisposable>(_nativeQueue, Pipelines, Textures, Queue))
                 .Map(static owned => Try.lift(owned.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
         }
     }
