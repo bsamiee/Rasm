@@ -6,6 +6,7 @@ internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
+internal import ViewportLayout
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -129,16 +130,55 @@ public enum RasterVisualization: Sendable {
     public static func hillshade(
         _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25,
         strength: Float = 1, aspectWeight: Float = 0.25
-    ) throws(RenderingError) -> Pass {
-        try RenderingError.require(cellSize.x.isFinite && cellSize.y.isFinite && cellSize.x > 0 && cellSize.y > 0 && exaggeration.isFinite && exaggeration >= 0, .parameters)
-        let slopeScale = exaggeration / cellSize
-        try RenderingError.require(slopeScale.x.isFinite && slopeScale.y.isFinite, .parameters)
-        let most = Int(shader_most_terrain_lights)
-        try RenderingError.require(lights.count <= most, .capacity(lights.count, limit: most))
-        let sources = lights.filter { $0.weight > 0 }.map { shader_terrain_light(toward: packed_float3($0.toward), weight: $0.weight) }
-        let record = shader_hillshade(rise: slopeScale, strength: unit(strength), ambient: unit(ambient), aspect: unit(aspectWeight), lights: UInt32(sources.count), colors: ramp.count)
-        return EffectLibrary.pass(
-            "hillshade", textures: [target, terrain], buffers: [.value(record), .array(ramp.stops, accesses: []), .array(sources.isEmpty ? [shader_terrain_light()] : sources, accesses: [])])
+    ) throws(RenderingError) -> [Pass] {
+        let shone = lights.filter { $0.weight > 0 }
+        try RenderingError.require(shone.count <= Int(metal_most_lamps), .capacity(shone.count, limit: Int(metal_most_lamps)))
+        let plane =
+            switch ViewportPlane(origin: .zero, normal: SIMD3(0, 0, 1), xAxis: SIMD3(1, 0, 0)) {
+            case let level?: level
+            case nil: throw RenderingError.unmet(.parameters)
+            }
+        let device = target.device
+        let (width, height) = (target.width, target.height)
+        let surface = ViewportSurfaces(
+            worldPosition: try scratch(on: device, .rgba32Float, width: width, height: height, label: "TerrainPositions"),
+            worldNormal: try scratch(on: device, .rgba16Float, width: width, height: height, label: "TerrainNormals"))
+        let received = try scratch(on: device, .rg16Float, width: width, height: height, label: "TerrainLight")
+        let whole = max(shone.reduce(0) { $0 + $1.weight }, .leastNormalMagnitude)
+        let radius: Float = 0.00465
+        let lamps = shone.map { light in
+            var lamp = metal_light()
+            lamp.shape = .distant
+            lamp.center = packed_float3(light.toward)
+            lamp.angular_radius = radius
+            lamp.radiance = packed_float3(SIMD3(repeating: light.weight / (whole * .pi * sin(radius) * sin(radius))))
+            return lamp
+        }
+        let flat = shone.isEmpty ? 1 : max(shone.reduce(0) { $0 + $1.weight * max($1.toward.z, 0) } / whole, 1e-6)
+        let shading = max(unit(strength) * (1 - unit(ambient)), 1e-6)
+        let lit = viewport_light(
+            camera: .init(), ground: packed_float3(x: 0, y: 0, z: 1), ambient: 1e-6, aspect: unit(aspectWeight), lamps: UInt32(lamps.count))
+        let toned = viewport_tone_table.captured.with { table in
+            table.across = .init(tone: .light, range: SIMD2(1, 0))
+            table.down = .init(tone: .measure, range: SIMD2(1 - 1 / shading, 1) / flat)
+            table.light = packed_float3(x: 0, y: 0, z: 1)
+        }
+        return [
+            try ViewportTerrain(terrain, on: plane, cell: cellSize, rise: exaggeration).mapped(into: surface),
+            try lit.pass(into: received, reading: surface.textures, tables: [nil], arguments: [.array(lamps.isEmpty ? [metal_light()] : lamps)]),
+            try toned.pass(into: target, reading: surface.textures, tables: [steepness(ramp, on: device), nil, received], arguments: [.array([SIMD4<Float>.one])])
+        ]
+    }
+
+    private static func steepness(_ ramp: VisualizationRamp, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
+        let columns = 256
+        let colors = (0..<columns).map { column -> SIMD4<Float> in
+            let place = acos(1 - Float(column) / Float(columns - 1)) / (.pi / 2) * Float(ramp.stops.count - 1)
+            let low = min(Int(place), ramp.stops.count - 1)
+            let color = simd_mix(ramp.stops[low], ramp.stops[min(low + 1, ramp.stops.count - 1)], SIMD4(repeating: place - Float(low)))
+            return SIMD4(color.lowHalf * color.w, SIMD2(color.z * color.w, color.w))
+        }
+        return try ImageColorTable(colors.map { SIMD4(0, 0, 0, $0.w) } + colors, on: device, rowWidth: columns).texture
     }
 
     public static func lineConvolution(

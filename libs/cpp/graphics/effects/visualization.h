@@ -17,7 +17,6 @@ enum : uint32_t {
     shader_comparison_most_reach = 8U,
     shader_most_series_samples = 1U << 19U,
     shader_most_stroke_columns = 256U,
-    shader_most_terrain_lights = 32U,
     shader_most_convolution_steps = 32U,
     shader_convolution_tile = 256U,
     shader_most_glyph_bands = 255U,
@@ -168,20 +167,6 @@ typedef struct shader_heat_cells {
     float hatch_phase;
     uint32_t colors;
 } shader_heat_cells;
-
-typedef struct shader_terrain_light {
-    packed_float3 toward;
-    float weight;
-} shader_terrain_light;
-
-typedef struct shader_hillshade {
-    simd_float2 rise MEANING("Exaggerated height over the size of a cell, across and down");
-    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the shading over the plain ramp");
-    float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a slope facing away keeps");
-    float aspect PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight a light keeps on slopes that run across it");
-    uint32_t lights PARAMETER(parameter_unit_one, 0U, shader_most_terrain_lights, "Lights bound");
-    uint32_t colors;
-} shader_hillshade;
 
 typedef struct shader_convolution_field {
     float lowest MEANING("Length at the start of the ramp");
@@ -472,8 +457,6 @@ static_assert(sizeof(shader_treemap_node) == 48U && alignof(shader_treemap_node)
 static_assert(sizeof(shader_treemap_style) == 32U && alignof(shader_treemap_style) == 16U);
 static_assert(sizeof(shader_image_comparison) == 52U && alignof(shader_image_comparison) == 4U);
 static_assert(sizeof(shader_heat_cells) == 80U && alignof(shader_heat_cells) == 16U);
-static_assert(sizeof(shader_terrain_light) == 16U && alignof(shader_terrain_light) == 4U);
-static_assert(sizeof(shader_hillshade) == 32U && alignof(shader_hillshade) == 8U);
 static_assert(sizeof(shader_convolution_field) == 12U && alignof(shader_convolution_field) == 4U);
 static_assert(sizeof(shader_line_convolution) == 40U && alignof(shader_line_convolution) == 8U);
 static_assert(sizeof(shader_spectrogram_column) == 8U && alignof(shader_spectrogram_column) == 4U);
