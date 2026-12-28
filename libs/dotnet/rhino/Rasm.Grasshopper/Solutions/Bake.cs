@@ -109,7 +109,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             let live = (fresh.Zip(added, static (entry, id) => (Entry: entry, Id: id)) + written.Zip(changed, static (pair, id) => (pair.Entry, Id: id))).Strict()
             let beside = kept.Filter(static pair => pair.Held.Content.Exists(held => held.Sheet != pair.Entry.Piece.Sheet)).Map(static pair => (pair.Entry, pair.Held.Id)).Strict()
             let owners = toHashMap((live + beside).Map(static row => (row.Entry.Key, row.Id)))
-            from painted in resources.Painted(live.Map(static row => (row.Id, row.Entry.Piece.Part)).Strict())
+            from painted in resources.Painted(live.Map(static row => (row.Id, row.Entry.Piece)).Strict())
             from laid in resources.Laid(unique.Map(entry => (entry.Piece, owners.Find(entry.Key))).Strict())
             from recorded in (live + beside).IterM(row => target.Recorded(row.Id, row.Entry, None))
             from moved in kept.Filter(pair => !owners.ContainsKey(pair.Entry.Key)

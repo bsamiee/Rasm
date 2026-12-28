@@ -9,13 +9,14 @@ namespace Rasm.Grasshopper.Solutions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PartMaterial(string Name, MaterialAppearance Appearance) {
-    internal PartMaterial Under(MaterialPlacement placement)
-        => placement.Shape is TextureMappingType.None ? this : this with { Appearance = Appearance.Mapped(ModelPart.Channel(placement), placement.Width || Appearance.Repeat) };
-}
+public sealed record PartMaterial(string Name, MaterialAppearance Appearance);
+
+internal readonly record struct MaterialUse(string Material, Option<int> Channel = default, Option<UnitsNet.Length> Width = default);
 
 public sealed record PartBlock(DefinitionMetadata Metadata, Seq<ModelPart> Members) {
     internal bool Follows => Members.Exists(static member => member.Follows);
+
+    internal bool Inherits => Members.Exists(static member => member.Material.IsNone && !member.Follows && member.Shape is not BlockPlacement { Block.Inherits: false });
 
     public ModelPart At(Transform motion) => new(new BlockPlacement(this, motion));
 
@@ -50,21 +51,28 @@ public sealed record ModelPart(PartShape Shape) {
     public Option<MaterialPlacement> Placement { get; init; }
     public Seq<Step<ObjectAttributes>> Attributes { get; init; }
 
-    internal Seq<PartMaterial> Materials
-        => (Material.ToSeq() + Faces.Map(static face => face.Material)).Map(material => Placement.Map(material.Under).IfNone(material)).Strict();
+    internal Seq<PartMaterial> Materials => (Material.ToSeq() + Faces.Map(static face => face.Material)).Strict();
 
-    internal bool Follows => Material.IsNone && (!Faces.IsEmpty || Shape is BlockPlacement { Block.Follows: true });
+    internal bool Follows => Material.IsNone && (!Faces.IsEmpty || Sheet.IsSome || Shape is BlockPlacement { Block.Follows: true });
 
-    internal Option<(Option<string> Material, MaterialPlacement Placement)> Layout {
-        get {
-            Option<PartMaterial> worn = Material || Faces.Head.Map(static face => face.Material);
-            return Placement.Filter(static placement => placement.Shape is not TextureMappingType.None).Map(placement => (worn.Map(static material => material.Name), placement with {
-                Width = placement.Width || worn.Bind(static material => material.Appearance.Repeat),
-                Channel = Some(Channel(placement)),
-            }));
-        }
-    }
+    // --- [LAYOUT]
+
+    internal Option<(Option<string> Body, MaterialPlacement At)> Sheet
+        => Placement.Filter(static at => at.Shape is not TextureMappingType.None).Map(at => (Materials.Head.Map(static material => material.Name), at));
+
+    internal MaterialUse Use(PartMaterial material)
+        => Sheet.Map(sheet => new MaterialUse(material.Name, Some(Channel(sheet.At)),
+            sheet.At.Width || material.Appearance.Repeat || Materials.Choose(static other => other.Appearance.Repeat).Head)).IfNone(new MaterialUse(material.Name));
 
     internal static int Channel(MaterialPlacement placement)
         => placement.Shape is TextureMappingType.OcsMapping ? 0 : placement.Channel.IfNone(static () => TexturePlacement.AvailableChannel());
+
+    internal static HashMap<MaterialUse, int> Channels(Seq<ModelPart> parts) {
+        Seq<Seq<MaterialUse>> mixed = parts.Filter(static part => part.Placement.Exists(static at => at.IsMeasured && at.Shape is not TextureMappingType.OcsMapping))
+            .Map(static part => part.Materials.Map(part.Use).Distinct().Strict()).Filter(static uses => uses.Map(static use => use.Width).Distinct().Count > 1).Strict();
+        ILookup<MaterialUse, MaterialUse> beside = mixed.Bind(static uses => uses.Bind(use => uses.Filter(other => other.Width != use.Width).Map(other => (Use: use, Other: other))))
+            .ToLookup(static pair => pair.Use, static pair => pair.Other);
+        return mixed.Flatten().Distinct().Fold(HashMap<MaterialUse, int>(), (held, use) =>
+            held.Add(use, Enumerable.Range(0, int.MaxValue).Except(toSeq(beside[use]).Choose(held.Find)).First()));
+    }
 }
