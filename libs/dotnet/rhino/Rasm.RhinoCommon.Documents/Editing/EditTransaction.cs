@@ -47,6 +47,7 @@ public sealed class EditTransaction {
     private readonly bool _undoable;
     private readonly EnvIO _scope;
     private bool _closed;
+    private int _covers;
 
     private EditTransaction(EnvIO scope, Option<(uint Document, bool Undoable)> edited) {
         _outer = Optional(s_running.Value);
@@ -108,7 +109,7 @@ public sealed class EditTransaction {
     }
 
     private bool Adopt(Guid id, Option<Prior> later) {
-        if (_objects.TryAdd(id, later)) return true;
+        if (!_objects.ContainsKey(id)) return _covers is 0 && _objects.TryAdd(id, later);
         _ = _objects[id].Filter(static held => held.Copy.IsNone).Iter(held => later.Filter(row => row.Serial == held.Serial).Iter(row => held.Copy = row.Copy));
         return false;
     }
@@ -126,15 +127,18 @@ public sealed class EditTransaction {
             Some: edit => prior.Scoped(Some(edit._scope)).Bind(held => edit.Applied(write, written => restore(held, written), recorded: true, created: false)),
             None: () => write));
 
-    public static IO<T> Held<T>(IO<DocumentHold> hold, IO<T> write) {
+    public static IO<T> Held<T>(IO<DocumentHold> hold, IO<T> write, bool coversObjects = false) {
         IO<DocumentHold> acquired = Scopes.Acquired(hold, static held => held.Release);
         return IO.lift(static () => Optional(s_running.Value).Filter(static edit => !edit._closed)).Bind(running => running.Match(
-            Some: edit => acquired.Scoped(Some(edit._scope)).Bind(held => edit.Applied(Reverting(held), _ => held.Revert, recorded: false, created: false)),
+            Some: edit => acquired.Scoped(Some(edit._scope)).Bind(held => edit.Applied(
+                coversObjects ? edit.Covered(Reverting(held)) : Reverting(held), _ => held.Revert, recorded: false, created: false)),
             None: () => acquired.Bind(Reverting).Bracket()));
 
         IO<T> Reverting(DocumentHold held)
             => write.Catch(error => held.Revert.MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<T>(error)).As();
     }
+
+    private IO<T> Covered<T>(IO<T> write) => (IO.lift(() => { _covers++; }) >> write).Ensuring(IO.lift(() => { _covers--; }));
 
     private static IO<T> Registered<T>(IO<T> write, Func<T, IO<Unit>> restore, bool created)
         => IO.lift(Restoring).Bind(running => running.Match(Some: edit => edit.Applied(write, restore, recorded: true, created), None: () => write));
@@ -193,8 +197,8 @@ public sealed class EditTransaction {
 
     private void Touch(RhinoDoc doc, Guid id, Option<RhinoObject> found, Option<ObjectAttributes> attributes, bool leaving)
         => _ = _writes.Filter(held => held.Document == doc.RuntimeSerialNumber && !found.Exists(static row => row.IsInstanceDefinitionGeometry)).Iter(writes => {
-            if (!_objects.ContainsKey(id)) First(writes, id, found.Map(held => new Prior(held, attributes)));
-            _ = _objects[id].Filter(held => leaving && held.Copy.IsNone && !doc.UndoRecordingIsActive)
+            if (!_objects.ContainsKey(id) && _covers is 0) First(writes, id, found.Map(held => new Prior(held, attributes)));
+            _ = _objects.GetValueOrDefault(id).Filter(held => leaving && held.Copy.IsNone && !doc.UndoRecordingIsActive)
                 .Iter(held => found.Filter(row => row.RuntimeSerialNumber == held.Serial).Iter(row => {
                     (GeometryBase geometry, ObjectAttributes style) = (row.Geometry.Duplicate(), held.Attributes.Map(static prior => prior.Duplicate()).IfNone(row.Attributes.Duplicate));
                     _scope.Resources.Acquire(geometry);

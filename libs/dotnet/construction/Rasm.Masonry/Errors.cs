@@ -27,6 +27,9 @@ public sealed partial class MasonryReason : IFaultReason {
     public static readonly MasonryReason LobesFew = new("Two lobes is the fewest");
     public static readonly MasonryReason LobesMany = new("The profile has too many lobes");
     public static readonly MasonryReason RiseMissing = new("The rise is no length");
+    public static readonly MasonryReason RiseFixed = new("The rise follows from how the arch is set out");
+    public static readonly MasonryReason CrownFixed = new("The arch has no crown of that form");
+    public static readonly MasonryReason LobesFixed = new("The arch has no lobes to count");
 
     // --- [RINGS]
 
@@ -43,11 +46,6 @@ public sealed partial class MasonryReason : IFaultReason {
     public static readonly MasonryReason KeystoneWide = new("Two stones is the widest keystone");
     public static readonly MasonryReason AbutmentFlat = new("Flatter and the end stones break off");
     public static readonly MasonryReason AbutmentSteep = new("Steeper and the stones slide down");
-
-    // --- [BONDS]
-
-    public static readonly MasonryReason BondUnstated = new("The bond names a division it does not state, or one inside itself");
-    public static readonly MasonryReason BondUnreadable = new("The bond is not written as divisions of units");
 
     // --- [LOADS]
 

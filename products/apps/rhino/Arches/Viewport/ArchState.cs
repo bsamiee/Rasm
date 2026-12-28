@@ -78,7 +78,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     public Fin<ArchState> Risen(double rise)
         => !double.IsFinite(rise) ? Fault.Of(ArchReason.Degenerate, rise) : Reach.IsSome || Arch.Shape.Rise is 0d
-            ? Shaped(Named ? new ArchShape(Type, Crown, Lobes, rise / Span) : Arch.Shape.Risen(rise / Span))
+            ? Shaped(Named ? Arch.Shape.Taking(Type, rise / Span) : Arch.Shape.Risen(rise / Span))
             : Arch.Span.Reaching(double.Abs(rise / Arch.Shape.Rise)).Bind(span => Fitted(Arch with { Span = span, Shape = Arch.Shape.Oriented(rise) }));
 
     public bool Turned => Draft.Exists(static draft => draft.Turned);

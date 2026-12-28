@@ -181,7 +181,7 @@ public sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
 
     [Description("As a design writes it, such as kiln.heat, corners[3].reach or color[2]")]
     public string Path => Within.Map(static held => $"{held.Path}.").IfNone("") + Parameter.Name
-        + (Entry | Lane).Map(static at => string.Create(CultureInfo.InvariantCulture, $"[{at}]")).IfNone("");
+        + (Entry || Lane).Map(static at => string.Create(CultureInfo.InvariantCulture, $"[{at}]")).IfNone("");
 
     [Description("What a person reads, as Joint width")]
     public string Title => Within.Map(held => $"{held.Label} {char.ToLowerInvariant(Label[0])}{Label[1..]}").IfNone(Label);
