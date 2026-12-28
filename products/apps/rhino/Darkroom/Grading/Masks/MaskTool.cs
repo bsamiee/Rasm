@@ -80,7 +80,7 @@ internal static class MaskTool {
             CoverageSource.Materials or CoverageSource.Objects => Picked(Wording.Write(culture, "Part.Title", ("effect", effect.Kind.Name)),
                 (where, sample) => Owner(sample).Id.Map(id => Toggled(where, tool, id)), sample => Owner(sample) switch {
                     var (id, other, shared) => id.Map(owner => Caption(owner, other.Map(workspace.Value.OwnerName).ToSeq() + sample.Distance.Map(at => workspace.Units.Format(at)).ToSeq()))
-                        || (shared ? Some((Wording.Write(culture, "Part.SharedId"), Option<string>.None)) : None),
+                        || (shared ? Some((Action: Wording.Write(culture, "Part.SharedId"), Detail: Option<string>.None)) : None),
                 }),
             CoverageSource.Color => Picked(Wording.Write(culture, "Part.SampleHue"),
                 (where, sample) => sample.SceneRgb.Filter(HueRange.HasHue).Bind(rgb => Colored(where, tool, rgb)),

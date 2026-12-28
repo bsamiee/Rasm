@@ -186,11 +186,11 @@ internal static class Wording {
     // --- [COVERAGE]
 
     public static string Where(Coverage coverage, Func<Guid, Option<string>> owner, QuantityFormat format, bool brief = false)
-        => coverage.Layers.Map(layer => (layer.Operation, Text: Phrase(layer, owner, format, brief))).Strict() switch {
+        => coverage.Layers.Map(layer => (Operation: layer.Operation, Text: Phrase(layer, owner, format, brief))).Strict() switch {
             [] => brief ? "" : Write(format.Culture, "Where.Whole"),
-            [var first, .. var rest] when brief => rest.Map(static layer => layer.Operation).Distinct().Fold(first.Text, (held, operation) =>
+            var layers when brief => layers.Tail.Map(static layer => layer.Operation).Distinct().Fold(layers[0].Text, (held, operation) =>
                 Write(format.Culture, operation.Map(add: "Where.More", subtract: "Where.Exceptions", multiply: "Where.Part"), ("place", held))),
-            [var first, .. var rest] => rest.Fold(first.Text, (held, layer) =>
+            var layers => layers.Tail.Fold(layers[0].Text, (held, layer) =>
                 Write(format.Culture, layer.Operation.Map(add: "Where.And", subtract: "Where.Except", multiply: "Where.In"), ("place", held), ("next", layer.Text))),
         };
 
