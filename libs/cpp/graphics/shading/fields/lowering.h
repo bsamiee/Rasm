@@ -1,0 +1,128 @@
+#pragma once
+
+#include "control.h"
+#include "evaluation.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "pictures.h"
+
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [KINDS]
+
+typedef enum field_member_kind : uint32_t {
+    field_member_kind_field MEANING("Number of an earlier field, a uint32_t counted from 1"),
+    field_member_kind_picture MEANING("A field_picture_slot"),
+    field_member_kind_rows MEANING("A list as ROWS declares it, copied beside the record"),
+    field_member_kind_authored MEANING("A list the making of its type reads and no shader does, left out of the chain"),
+    field_member_kind_made MEANING("A list as ROWS declares it, which the making of its type fills from what the author wrote")
+} field_member_kind;
+
+typedef struct field_member {
+    field_member_kind kind;
+    uint32_t offset MEANING("Place of the member in its record");
+    uint32_t size MEANING("Bytes of one row of a list");
+} field_member;
+
+typedef struct field_made {
+    size_t bytes MEANING("Length of the rows");
+    uint32_t reason MEANING("Why they cannot be made, by the enum its package states, 0 where they can");
+    uint32_t entry MEANING("Entry of the author's list the reason concerns");
+    uint32_t part MEANING("Side, corner or member of that entry");
+    uint32_t reserved;
+} field_made;
+
+typedef struct field_type {
+    const char* name;
+    uint32_t size MEANING("Bytes of its record");
+    uint32_t derived MEANING("1 for a field that varies with the fields it reads and with nothing else");
+    const field_member* _Nullable members;
+    size_t member_count;
+    uint32_t (*_Nullable constant)(const void* record, packed_float4 clock, packed_float4* value)
+        MEANING("Gives the value of a record that is the same everywhere, and 0 for one that varies. The clock holds the seconds and, in its third lane, the shutter");
+    uint32_t (*_Nullable moving)(const void* record) MEANING("1 where the record changes with the time of the picture");
+    float (*_Nullable reach)(const void* record) MEANING("Farthest from its point it reads the picture under an effect, infinite where nothing bounds it");
+    field_made (*_Nullable made)(const void* record, void* _Nullable bytes)
+        MEANING("Makes the rows a shader reads from what the author wrote, as a tree from a path or bands from a tiling and an angle. Bytes of null ask for the length alone");
+} field_type;
+
+// --- [GRAPHS]
+
+typedef struct field_node {
+    uint32_t type MEANING("A field_kind, or field_kind_added and up for the types a library adds");
+    uint32_t control_count;
+    const void* record;
+    const field_control* _Nullable controls MEANING("Controls of this record that follow fields before it");
+} field_node;
+
+typedef struct field_graph {
+    const field_node* _Nullable fields MEANING("In an order where each reads those before it alone");
+    size_t field_count;
+    const field_control* _Nullable controls MEANING("Controls of the caller's record");
+    size_t control_count;
+    const uint32_t* _Nullable results MEANING("Numbers of the fields a caller reads itself, each once");
+    size_t result_count;
+    const field_type* _Nullable added MEANING("Types a library adds, in the order its evaluator lists them after the shared ones");
+    size_t added_count;
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the picture");
+    float shutter PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the picture is exposed, over which a moving field is averaged");
+} field_graph;
+
+typedef struct field_storage {
+    void* _Nullable record MEANING("The caller's record, which takes every answer that is the same everywhere. Null to leave them out");
+    void* _Nullable bytes MEANING("Room for the chain. Null to learn its length");
+    size_t capacity;
+    const field_picture_slot* _Nullable* _Nullable pictures MEANING("Takes the slot each picture number stands for, from 1 on");
+    size_t picture_capacity;
+} field_storage;
+
+typedef enum field_refusal : uint32_t {
+    field_refusal_none,
+    field_refusal_type MEANING("The type of a field is in no list"),
+    field_refusal_order MEANING("A field reads itself, one after it or one that is not there"),
+    field_refusal_steps MEANING("More steps than one chain holds. The field named is best prepared as a picture"),
+    field_refusal_places MEANING("More results held at once than a chain has places for. The field named is best prepared as a picture"),
+    field_refusal_record MEANING("Rows cannot be made from the record of the field named, for the reason beside it"),
+    field_refusal_capacity MEANING("The bytes or the pictures do not fit the room given"),
+    field_refusal_memory
+} field_refusal;
+
+typedef struct field_lowered {
+    field_refusal refusal;
+    uint32_t field MEANING("Number of the field a refusal names, 0 where it names none");
+    uint32_t reason MEANING("Why rows cannot be made from its record, by the enum its package states");
+    uint32_t entry MEANING("Entry of the author's list the reason concerns");
+    uint32_t part MEANING("Side, corner or member of that entry");
+    uint32_t bytes MEANING("Length of the chain, 0 where nothing varies");
+    uint32_t steps;
+    uint32_t pictures MEANING("Pictures and volumes to bind, in the order of their numbers");
+    uint32_t moving MEANING("1 where another time gives another chain or another record");
+    uint32_t content MEANING("1 where a field reads the picture under an effect");
+    float reach MEANING("Farthest from its point any field reads that picture, infinite where nothing bounds it");
+} field_lowered;
+
+static_assert(sizeof(field_member) == 12U && sizeof(field_type) == 64U && sizeof(field_node) == 24U && sizeof(field_graph) == 72U);
+static_assert(sizeof(field_made) == 24U && sizeof(field_storage) == 40U && sizeof(field_lowered) == 44U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const field_type* field_kind_type(field_kind kind);
+
+field_lowered field_graph_lower(const field_graph* graph, const field_storage* storage);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
