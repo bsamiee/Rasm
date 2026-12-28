@@ -348,7 +348,8 @@ typedef struct imaging_paint_work {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-size_t imaging_paint_plan(const imaging_paint_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_paint_plan(
+    const imaging_paint_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

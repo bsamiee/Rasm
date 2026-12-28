@@ -150,8 +150,9 @@ auto gathered(Plan& plan, const Scene& scene, float side) -> Gathered {
 
 auto passes_all(const Lens_glass& glass) -> bool { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closing >= 1.0F && glass.dust == 0.0F; }
 
-auto prepared_opening(Plan& plan, const Defocus& defocus, Resource picture) -> Resource {
+auto prepared_opening(Plan& plan, const Lens_pupil& pupil, const Lens_glass& glass) -> Resource {
     const auto content = plane(scheduling_format_rgba16_float, lens_opening_side, lens_opening_side);
+    const auto picture = plan.supplied(defocus_role_aperture, plane(scheduling_format_any, 0U, 0U));
     const auto pass = scheduling_pass{
         .function = "imaging_lens_opening",
         .grid = {1U, 1U, 1U},
@@ -160,12 +161,12 @@ auto prepared_opening(Plan& plan, const Defocus& defocus, Resource picture) -> R
     };
     const auto drawn = [&](Plan& made, Resource shape) {
         const auto opening = made.result(defocus_role_opening, content);
-        made.update(pass, opening, {.resources = {shape}, .records = {Record{defocus.lens.pupil}, Record{defocus.glass}}}, scheduling_access_written);
+        made.update(pass, opening, {.resources = {shape}, .records = {Record{pupil}, Record{glass}}}, scheduling_access_written);
         return opening;
     };
-    return picture != Resource::none   ? drawn(plan, picture)
-           : passes_all(defocus.glass) ? plan.supplied(defocus_role_opening, content)
-                                       : plan.prepared(defocus_role_opening, content, [&](Plan& made) { return drawn(made, Resource::none); });
+    return picture != Resource::none ? drawn(plan, picture)
+           : passes_all(glass)       ? plan.supplied(defocus_role_opening, content)
+                                     : plan.prepared(defocus_role_opening, content, [&](Plan& made) { return drawn(made, Resource::none); });
 }
 
 // --- [RADIUS]
@@ -223,7 +224,7 @@ auto defocused(const Defocus_shot& shot, const scheduling_request& request) -> P
         .defocus = defocus,
         .level = finest_level(shot, plan, request),
         .finest = {.image = plane(scheduling_format_rgba16_float, request.width, request.height), .light = light, .radius = radius},
-        .glass = prepared_opening(plan, defocus, plan.supplied(defocus_role_aperture, plane(scheduling_format_any, 0U, 0U))),
+        .glass = prepared_opening(plan, defocus.lens.pupil, defocus.glass),
         .even = even
     };
     const auto front = has_front(shot, even) ? gathered(plan, scene, -1.0F).own : Light{};
@@ -247,12 +248,28 @@ auto defocused(const Defocus_shot& shot, const scheduling_request& request) -> P
     return plan;
 }
 
+// --- [SHAPES]
+
+auto shaped(const Defocus_shapes& shapes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return within("columns", shapes.columns, 1.0, request.width).and_then([&] { return within("rows", shapes.rows, 1.0, request.height); }).transform([&] {
+        Plan plan{request, defocus_role_picture};
+        plan.run({.function = "imaging_defocus_shapes"},
+            as_role(defocus_role_picture, plane(scheduling_format_any, request.width, request.height)),
+            {.resources = {prepared_opening(plan, shapes.pupil, shapes.glass)}, .records = {Record{shapes}}});
+        return plan;
+    });
+}
+
 }
 
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_defocus_plan(const Defocus_shot* shot, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_defocus_plan(const Defocus_shot* shot, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::accepted(*shot, *request).transform([&] { return graphics::imaging::defocused(*shot, *request); }); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_defocus_shapes_plan(const Defocus_shapes* shapes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::imaging::shaped(*shapes, *request); }, storage, size, refusal);
 }

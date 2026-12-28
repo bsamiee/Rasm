@@ -60,8 +60,12 @@ auto planned(const Spans_parameters& spans, const motion_field* motion, const me
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_sort_plan(
-    const Spans_parameters* spans, const motion_field* motion, const metal_varying_parameters* share, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal)
-    -> std::size_t {
+extern "C" auto imaging_sort_plan(const Spans_parameters* spans,
+    const motion_field* motion,
+    const metal_varying_parameters* share,
+    const scheduling_request* request,
+    void* storage,
+    std::size_t size,
+    scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*spans, motion, share, *request); }, storage, size, refusal);
 }

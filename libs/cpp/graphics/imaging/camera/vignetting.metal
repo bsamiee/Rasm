@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/fields/coverage.h"
 #include "vignetting.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

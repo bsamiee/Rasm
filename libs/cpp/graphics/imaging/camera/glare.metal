@@ -10,7 +10,7 @@
 
 namespace {
 
-constexpr metal::sampler stretched(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
+constexpr metal::sampler picture_uv(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
 
 }
 
@@ -72,7 +72,7 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
         const float3 scattered = glare.scattered(distance_at(distances, position));
         return metal::saturate(safe_div(luminance(scattered) * light.a, luminance(light.rgb), 1.0F));
     };
-    const auto soiled = [&] { return 1.0F + glare.dirt * dirt.sample(stretched, (float2(position) + 0.5F) / float2(texture_extent(picture))).r; };
+    const auto soiled = [&] { return 1.0F + glare.dirt * dirt.sample(picture_uv, (float2(position) + 0.5F) / float2(texture_extent(picture))).r; };
     const float share = (placed ? before() : 1.0F) * (metal::is_null_texture(dirt) ? 1.0F : soiled());
     const float3 moved = metal::is_null_texture(source) ? float3(0.0F) : imaging_glare_taken(glare) * source.read(position).rgb;
     const float4 joined = imaging_glare_joined(glare, display_decoded(picture.read(position), glare.source), share * light.rgb, moved, placed ? 0.0F : light.a);

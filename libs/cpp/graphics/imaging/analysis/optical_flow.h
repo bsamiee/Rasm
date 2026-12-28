@@ -59,7 +59,7 @@ PRESET Imaging_flow imaging_flow_footage = {.contrast = 0.004F, .outlier = 0.12F
 extern "C" {
 #endif
 
-size_t imaging_flow_plan(const Imaging_flow* _Nonnull flow,
+[[gnu::nothrow]] size_t imaging_flow_plan(const Imaging_flow* _Nonnull flow,
     const Imaging_frame_between* _Nullable between,
     const scheduling_request* _Nonnull request,
     void* _Nullable storage,

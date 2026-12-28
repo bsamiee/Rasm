@@ -381,6 +381,6 @@ auto planned(const Print_proof& proof, const scheduling_request& request) -> std
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_print_plan(const Print_proof* proof, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_print_plan(const Print_proof* proof, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*proof, *request); }, storage, size, refusal);
 }

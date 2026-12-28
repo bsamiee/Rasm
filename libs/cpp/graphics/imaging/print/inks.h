@@ -64,11 +64,11 @@ static_assert(sizeof(Print_ink) == 356U && alignof(Print_ink) == 4U && __builtin
 typedef enum __attribute__((enum_extensibility(closed))) Plate_limit { plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U } Plate_limit;
 
 typedef enum __attribute__((enum_extensibility(closed))) Ink_table {
-    ink_table_passed MEANING("Light one crossing of a full film passes, two columns of four bands"),
+    ink_table_passed MEANING("Light one crossing of a full film passes, two columns of four bands") = 0U,
     ink_table_reflected MEANING("Light a full film turns back, two columns of four bands") = 2U,
     ink_table_facing MEANING("Color of flakes and foil seen head on, then the darkness of a solid") = 4U,
-    ink_table_edge MEANING("Color of them seen along the sheet, then their roughness"),
-    ink_table_width
+    ink_table_edge MEANING("Color of them seen along the sheet, then their roughness") = 5U,
+    ink_table_width = 6U
 } Ink_table;
 
 #ifdef __METAL_VERSION__

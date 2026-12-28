@@ -150,7 +150,7 @@ static inline imaging_glare_spread imaging_glare_halo(const packed_float3 share,
     const imaging_glare_spread colored = {
         {{{share.x, 0.0F, 0.0F}, core, slope, 0.0F, reach.x}, {{0.0F, share.y, 0.0F}, core, slope, 0.0F, reach.y}, {{0.0F, 0.0F, share.z}, core, slope, 0.0F, reach.z}, none}, scale, 3U
     };
-    return reach.x == reach.y && reach.y == reach.z ? even : colored;
+    return reach.x <= reach.y && reach.y <= reach.z && reach.z <= reach.x ? even : colored;
 }
 
 static inline imaging_glare_spread imaging_glare_soft_halo(const packed_float3 share, const packed_float3 deviation, const float scale) {
@@ -166,12 +166,13 @@ static inline imaging_glare_spread imaging_glare_soft_halo(const packed_float3 s
         scale,
         3U
     };
-    return deviation.x == deviation.y && deviation.y == deviation.z ? even : colored;
+    return deviation.x <= deviation.y && deviation.y <= deviation.z && deviation.z <= deviation.x ? even : colored;
 }
 
 // --- [PLAN]
 
-size_t imaging_glare_plan(const imaging_glare* _Nonnull glare, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_glare_plan(
+    const imaging_glare* _Nonnull glare, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

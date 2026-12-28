@@ -239,7 +239,7 @@ static_assert(sizeof(Measured_part) == uint(measured_part_words) * sizeof(uint))
     constant Imaging_measured& settings [[buffer(0)]],
     coherent(device) device uint4* const scratch [[buffer(2)]],
     const uint2 group [[threadgroup_position_in_grid]],
-    const uint2 thread [[thread_position_in_threadgroup]],
+    const uint2 cell [[thread_position_in_threadgroup]],
     const uint index [[thread_index_in_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
@@ -262,7 +262,7 @@ static_assert(sizeof(Measured_part) == uint(measured_part_words) * sizeof(uint))
             [](const Measured_part part) { return part.across(); },
             [](const Measured_part held, const Measured_part part) { return held.joined(part); });
     };
-    const uint2 origin = first + tile * tile_side + thread * thread_side;
+    const uint2 origin = first + tile * tile_side + cell * thread_side;
     const Measured_part whole = joined(fold(Steps<thread_side * thread_side>(), Measured_part::none(), [&](const uint step, const Measured_part held) {
         const uint2 at = origin + uint2(step % thread_side, step / thread_side);
         const Measured_pixel pixel = metal::all(at < end) ? measured(at) : Measured_pixel{float4(0.0F), 0.0F};
