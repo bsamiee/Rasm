@@ -105,7 +105,7 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
 
 internal sealed record MeasuredPlace(
     SurfaceMeasures Asked, MeshScene Scene, int Body, MeshAtlas Atlas, MeshPlaces Texels, MeshSurface Ground, Rectangle Window, PixelExtent Extent, PixelExtent Size, Option<MeshDrainage> Drainage) {
-    internal Seq<UnitsNet.Length> Radii { get; } = Asked.Radii.IfNone(() => Range(0, 4).Map(octave => Atlas.Pitch * (1 << (2 * octave))).ToSeq()).Strict();
+    internal Seq<UnitsNet.Length> Radii { get; } = Asked.Radii.IfNone(() => toSeq(Range(0, 4)).Map(octave => Atlas.Pitch * (1 << (2 * octave)))).Strict();
 
     internal PixelFrame Frame<T>(ReadOnlyMemory<T> rows, Func<T, Vector4> lanes)
         => new(Window.Location, Size, Extent, new PixelContent.Values(), block => {
@@ -123,9 +123,7 @@ internal sealed record MeasuredPlace(
             select Seq(Plane(property, plane(read), value => new Vector4(sign * value)))).Bracket();
 
     internal IO<MeshWater> Water()
-        => (from drainage in Drainage.Match(Some: IO.pure, None: () => use(Scene.Drainage(Asked.Rain with { Up = Asked.Up })))
-            from water in Texels.Water(drainage)
-            select water).Bracket();
+        => Drainage.Match(Some: IO.pure, None: () => use(Scene.Drainage(Asked.Rain with { Up = Asked.Up }))).Bind(Texels.Water).Bracket();
 }
 
 [SmartEnum]
