@@ -2,6 +2,7 @@ public import Color
 internal import ColorUI
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 public import Rendering
@@ -10,11 +11,11 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Scrim: DrawnEffect {
-    public enum Measure: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Scrim: DrawnEffect {
+    @TaggedCodable(tag: "kind") public enum Measure: Equatable, Sendable {
         case content
-        case picture(FieldPicture, earlier: CGFloat = 0)
-        case level(Double)
+        case picture(_ picture: FieldPicture, earlier: CGFloat = 0)
+        case level(_ level: Double)
     }
 
     public var text: EffectColor

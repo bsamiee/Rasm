@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 public import Rendering
@@ -7,15 +8,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct FrontMark: DrawnEffect {
-    public enum Course: Equatable, Sendable {
-        case point(LayerPosition)
-        case line(Angle)
+@DefaultedCodable @MemberwiseInit(.public) public struct FrontMark: DrawnEffect {
+    @TaggedCodable(tag: "kind") public enum Course: Equatable, Sendable {
+        case point(_ center: LayerPosition)
+        case line(_ angle: Angle)
         case turn(from: Angle = .degrees(-90), about: UnitPoint = .center)
-        case wipe(effect_transition_wipe, seed: UInt32 = 0)
+        case wipe(_ wipe: effect_transition_wipe, seed: UInt32 = 0)
     }
 
-    public enum Pace: Equatable, Sendable {
+    public enum Pace: String, Codable, Equatable, Sendable {
         case area
         case distance
     }

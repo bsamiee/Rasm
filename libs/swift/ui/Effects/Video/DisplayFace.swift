@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 public import Imaging
 public import ImagingLayout
@@ -8,7 +9,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct DisplayFace: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct DisplayFace: DrawnEffect {
     public var display: imaging_display = .televisionLcd
     public var view: Display_view? = nil
 

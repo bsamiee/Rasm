@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 public import Interface
 internal import MemberwiseInit
 public import Rendering
@@ -9,8 +10,8 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Starfield: DrawnEffect {
-    @MemberwiseInit(.public) public struct Clustering: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Starfield: DrawnEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Clustering: Equatable, Sendable {
         public var places: Scatter
         public var members: Double
         public var place: UnitPoint? = nil

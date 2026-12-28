@@ -1,12 +1,13 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
 public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Caustics: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct Caustics: DrawnEffect {
     public var scale: CGFloat = 6
     public var amplitude: EffectLength = 6
     public var causticGain: CGFloat = 0.35

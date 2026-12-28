@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 public import Rendering
@@ -8,8 +9,8 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PixelLoupe: DrawnEffect {
-    @MemberwiseInit(.public) public struct Lens: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct PixelLoupe: DrawnEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Lens: Equatable, Sendable {
         public var center: LayerPosition
         public var zoom: CGFloat
         public var outline: LayerOutline = .rounded()

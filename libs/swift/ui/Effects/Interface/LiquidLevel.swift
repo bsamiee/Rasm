@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 public import Interface
 internal import MemberwiseInit
@@ -10,8 +11,8 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LiquidLevel: DrawnEffect {
-    public enum Depth: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LiquidLevel: DrawnEffect {
+    public enum Depth: String, Codable, Equatable, Sendable {
         case flat
         case round
     }

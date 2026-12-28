@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 internal import Rendering
@@ -7,7 +8,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Spotlight: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct Spotlight: DrawnEffect {
     public var outline: LayerOutline
     public var dim: EffectColor = .black.opacity(0.6)
     public var feather: EffectLength = 14

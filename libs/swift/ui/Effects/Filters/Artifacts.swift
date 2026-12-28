@@ -18,7 +18,7 @@ public import Rendering
     }
 }
 
-@MemberwiseInit(.public) public struct EdgeAntialias: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct EdgeAntialias: DrawnEffect {
     public var threshold: Float = 0.06
     public var searchLength: UInt8 = 12
     public var protection: FieldPicture? = nil

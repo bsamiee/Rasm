@@ -1,16 +1,17 @@
 public import Color
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct RegionLine: Equatable, Sendable {
-    public var line: effect_layer_line
-    public var colors: ColorGradient?
-    public var cyclesPerSecond: Double
+@DefaultedCodable public struct RegionLine: Equatable, Sendable {
+    public var line: effect_layer_line = .solid
+    public var colors: ColorGradient? = nil
+    public var cyclesPerSecond: Double = 0
 
     public init(_ line: effect_layer_line = .solid, thickness: CGFloat = 1, side: Float? = nil, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0) {
         self.line = line

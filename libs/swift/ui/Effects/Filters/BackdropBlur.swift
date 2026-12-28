@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 internal import Imaging
 public import Interface
 internal import MemberwiseInit
@@ -7,7 +8,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct BackdropBlur: SurfaceEffect, ComputeEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct BackdropBlur: SurfaceEffect, ComputeEffect {
     public var blur: Blur = Blur(radius: 20, opening: .even(softness: 0.55))
     public var saturation: Float = 1.4
     public var brightness: Float = 1

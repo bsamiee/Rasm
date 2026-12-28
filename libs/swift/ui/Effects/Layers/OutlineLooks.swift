@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import Imaging
 internal import ImagingLayout
@@ -12,15 +13,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct NeonTube: DrawnEffect {
-    @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct NeonTube: DrawnEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
         public var color: EffectColor
         public var strength: Float = 1
         public var radius: EffectLength
         public var ending: Float = 6
     }
 
-    @MemberwiseInit(.public) public struct Break: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Break: Equatable, Sendable {
         public var center: LayerPosition
         public var radius: EffectLength
     }
@@ -70,7 +71,7 @@ public import SwiftUI
     }
 }
 
-@MemberwiseInit(.public) public struct BledInk: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct BledInk: DrawnEffect {
     public var outline: LayerOutline = .rounded()
     public var color: EffectColor = .stated(Color(.displayP3, red: 0.1, green: 0.1, blue: 0.14))
     public var fibers: Angle = .zero
@@ -100,11 +101,19 @@ public import SwiftUI
     }
 }
 
-@MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
-    public enum Position: Float, Sendable {
-        case inside = -1
-        case center = 0
-        case outside = 1
+@DefaultedCodable @MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
+    public enum Position: String, Codable, Sendable {
+        case inside
+        case center
+        case outside
+
+        fileprivate var alignment: Float {
+            switch self {
+            case .inside: -1
+            case .center: 0
+            case .outside: 1
+            }
+        }
     }
 
     private struct Drawn: DrawnEffect {
@@ -133,7 +142,7 @@ public import SwiftUI
     public var appliesLimit: Bool { true }
 
     private func record(range: Float = 0, margin: SIMD4<Float> = .zero) -> effect_alpha_outline {
-        effect_alpha_outline(width: Float(width.value), reach: Float(maxDistance), alignment: position.rawValue, range: range, margin: margin)
+        effect_alpha_outline(width: Float(width.value), reach: Float(maxDistance), alignment: position.alignment, range: range, margin: margin)
     }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { record().refusals + (width.follows?.field.refusals ?? []) }

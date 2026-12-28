@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
@@ -8,11 +9,11 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Blur: RenderedEffect {
-    public enum Opening: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Blur: RenderedEffect {
+    @TaggedCodable(tag: "kind") public enum Opening: Equatable, Sendable {
         case even(softness: Float = 0.42)
-        case lens(Lens_pupil, highlights: Float = 0)
-        case picture(FieldPicture, highlights: Float = 0)
+        case lens(_ pupil: Lens_pupil, highlights: Float = 0)
+        case picture(_ picture: FieldPicture, highlights: Float = 0)
     }
 
     public var radius: EffectLength = 12

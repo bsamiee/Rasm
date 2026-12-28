@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
@@ -10,7 +11,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LayerBody: RenderedEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerBody: RenderedEffect {
     @unsafe internal struct Lowered {
         let record: effect_layer_body
         let edge: LayerEdge
