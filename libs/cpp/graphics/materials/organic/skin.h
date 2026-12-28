@@ -394,8 +394,8 @@ static inline auto sample_creases(const material_creases& set, const Skin_place&
     const material_fractures cracks{.network = lines};
     const Dual<2> pixel = max(skin.at.pixel(), FLT_MIN);
     const float tail = 0.5F * metal::powr(halvings, 1.0F / metal::max(set.fullness, sharpest)) * lines.aperture * metal::exp(lines.aperture_spread);
-    const Fracture_frame frame = framed(cracks, skin.at, tail, 0.5F * lines.finest);
-    const Crease_relief found = fractures(lines, frame, Crease_relief{}, [&](const Fracture_approach near, const float radius, const Crease_relief& held) {
+    const Fracture_frame frame = Fracture_frame::of(cracks, skin.at, tail, 0.5F * lines.finest);
+    const auto creased = [&](const Fracture_frame::Approach near, const float radius, const Crease_relief& held) {
         const Fractured line = opened(cracks, frame, near, radius, Fractured{.stock = skin.at});
         const auto pressed = [&] {
             const Dual<2> away = max(line.edge + line.opening, 0.0F);
@@ -405,7 +405,8 @@ static inline auto sample_creases(const material_creases& set, const Skin_place&
             return Crease_relief{held.depth + squared(squared(depth)), smooth_maximum(held.edge, -away, radius), max(held.openness, bared)};
         };
         return metal::isfinite(line.edge.value) && line.presence.value * line.opening.value > 0.0F ? pressed() : held;
-    }).state;
+    };
+    const Crease_relief found = frame.fractures(lines, Crease_relief{}, creased).state;
     const auto unseen = [&](const float width, const float apart) { return width > 0.0F ? metal::min(width / apart, 1.0F) * (1.0F - frequency_clamp(pixel.value / width)) : 0.0F; };
     const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.finest / metal::sqrt(lines.spacing * lines.length), lines.scaling) : 0.0F;
     const float crowd = fold(Steps<material_fracture_sheets>(lines.sheets), unseen(youngest, 0.5F * lines.finest), [&](const uint generation, const float held) {

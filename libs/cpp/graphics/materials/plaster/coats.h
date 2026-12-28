@@ -8,7 +8,6 @@
 #include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/shrinkage.h"
 #include "graphics/materials/structure/tool_marks.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"

@@ -6,7 +6,6 @@
 #include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/structure/fractures.h"
-#include "graphics/materials/structure/shrinkage.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
