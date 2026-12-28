@@ -28,7 +28,7 @@ public static class ModelStyles {
             FontSize = Some<Scalar>(label.Size),
         };
         return WidgetStyleSheet.Empty
-            .Tinted(new ColorBinding.Set(tag.Accent))
+            .Tinted(tag.Accent)
             .Combine(new WidgetStyleSheet(toHashMap(Seq(WidgetRole.Readout, WidgetRole.Tooltip, WidgetRole.TickLabel).Map(role => ((role, Option<uint>.None), lettered)))));
     }
 

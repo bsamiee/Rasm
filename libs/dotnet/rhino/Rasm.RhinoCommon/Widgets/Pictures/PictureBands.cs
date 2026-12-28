@@ -123,7 +123,7 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
 
         ScalarPoint At(Scalar x, Scalar y) => ScalarPoint.On(plane, x, y);
 
-        GradientStop Shaded(double at, double opacity) => new(at, new ColorBinding.Set(Shade).With(new ColorModifier.Adjust(ColorChannel.Alpha, opacity)));
+        GradientStop Shaded(double at, double opacity) => new(at, new ColorBinding.Set(Shade).With(new ColorModifier.Adjust { Alpha = opacity }));
 
         Primitive.Path Slash(Scalar x) => new(At((x - tick).Max(0d), baseline - tick), At((x + tick).Min(area.Width), baseline + tick));
 

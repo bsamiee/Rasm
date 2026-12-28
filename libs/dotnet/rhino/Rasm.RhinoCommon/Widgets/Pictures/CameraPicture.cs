@@ -252,7 +252,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 Output = Output || owner.Output,
                 Shown = owner.Shown,
                 Role = WidgetRole.Content,
-                Style = new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 0.94d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always },
+                Style = new WidgetStyle { Fill = WidgetStyleSheet.Tint(ColorBinding.Ground, 0.94d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always },
             })
             : None);
 

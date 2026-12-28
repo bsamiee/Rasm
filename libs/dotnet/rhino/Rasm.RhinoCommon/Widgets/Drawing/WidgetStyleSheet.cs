@@ -18,7 +18,7 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 [SmartEnum]
 public sealed partial class WidgetRole {
     public static readonly WidgetRole Handle = new(ViewportStates.Combine(new WidgetStyle {
-        Point = PointStyle.RoundControlPoint, Extent = Some<Scalar>(8.4d), Fill = Some<WidgetPaint>(Ground), Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.75d),
+        Point = PointStyle.RoundControlPoint, Extent = Some<Scalar>(8.4d), Fill = Some<WidgetPaint>(ColorBinding.Ground), Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.75d),
         OccludedOpacity = 1d,
         States = HashMap(
             (WidgetStyleState.Hover, new WidgetStyle { Extent = Some<Scalar>(10.8d), WidthFactor = 1d }),
@@ -59,7 +59,7 @@ public sealed partial class WidgetRole {
         Fill = Tint(WidgetStyleSheet.Ink, 0.07d), Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.6d), HaloWidth = 0d, Reveal = WidgetReveal.Always, OccludedOpacity = 1d,
         States = HashMap(
             (WidgetStyleState.Hover, new WidgetStyle { Fill = Tint(WidgetStyleSheet.Ink, 0.24d), WidthFactor = 1d }),
-            (WidgetStyleState.Selected, new WidgetStyle { Fill = Tint(WidgetStyleSheet.Ink, 0.86d), Stroke = Some<WidgetPaint>(Ground), HaloWidth = 0d })),
+            (WidgetStyleState.Selected, new WidgetStyle { Fill = Tint(WidgetStyleSheet.Ink, 0.86d), Stroke = Some<WidgetPaint>(ColorBinding.Ground), HaloWidth = 0d })),
     }));
     public static readonly WidgetRole Readout = new(FloatingStates);
     public static readonly WidgetRole Snap = new(ViewportStates.Combine(new WidgetStyle {
@@ -96,12 +96,11 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     // --- [PAINTS]
 
-    internal static ThemeKey PanelBackground { get; } = new ThemeKey.Entry(Zone.Content, nameof(ThemeZone.Background));
-    internal static ColorBinding Ground { get; } = new ColorBinding.Inherit(new ThemeKey.Ground(), []);
-    internal static ColorBinding GroundHalo { get; } = Ground.With(Alpha(0.7d));
-    internal static ColorBinding PanelGround { get; } = new ColorBinding.Inherit(PanelBackground, []);
+    internal static ThemeKey PanelBackground { get; } = new ThemeKey.Entry($"{nameof(Rhino.UI.ThemeSettings.Content)}.{nameof(ThemeZone.Background)}");
+    internal static ColorBinding GroundHalo { get; } = ColorBinding.Ground.With(Alpha(0.7d));
+    internal static ColorBinding PanelGround { get; } = PanelBackground;
     public static ColorBinding Ink { get; } = Text(Legible(4.5d));
-    internal static ColorBinding PanelInk { get; } = Text(new ColorModifier.Legible(PanelBackground, 4.5d));
+    internal static ColorBinding PanelInk { get; } = Text(new ColorModifier.Legible(4.5d) { Against = PanelBackground });
     internal static ColorBinding Accent { get; } = Setting(static () => AppearanceSettings.SelectedObjectColor);
     internal static ColorBinding Feedback { get; } = Setting(static () => AppearanceSettings.FeedbackColor, Legible(3d));
     internal static ColorBinding Focus { get; } = Accent.With(Legible(3d));
@@ -109,10 +108,10 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
     public static ColorBinding Captured { get; } = Setting(static () => SmartTrackSettings.ActivePointColor);
     internal static ColorBinding Falloff { get; } = Setting(static () => SoftTransformSettings.FalloffColor);
     public static ColorBinding Refused { get; } = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb255, 255d, 98d, 66d)).With(Legible(4d));
-    internal static ColorBinding Modified { get; } = new ColorBinding.Inherit(new ThemeKey.Paint(PaintColor.ModifiedValueControlColor), [Legible(3d)]);
+    internal static ColorBinding Modified { get; } = new ColorBinding.Inherit(new ThemeKey.Paint(PaintColor.ModifiedValueControlColor)) { Modifiers = [Legible(3d)] };
 
-    internal static ColorBinding.Inherit Setting(System.Linq.Expressions.Expression<Func<System.Drawing.Color>> member, params Seq<ColorModifier> modifiers)
-        => new(new ThemeKey.Setting(ColorSetting.Of(member)), modifiers);
+    internal static ColorBinding Setting(System.Linq.Expressions.Expression<Func<System.Drawing.Color>> member, params Seq<ColorModifier> modifiers)
+        => new ColorBinding.Inherit(ThemeKey.Of(member)) { Modifiers = modifiers };
 
     internal static ColorBinding Directed(Option<Axes> axis) => axis.Bind(static held => s_axes.Find(row => row.Axis == held)).Map(static row => row.Color).IfNone(Ink);
 
@@ -124,17 +123,18 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
         (Axes.Z, Setting(static () => GumballSettings.ZAxisColor, Legible(3d))),
     ];
 
-    private static ColorBinding.Inherit Text(ColorModifier legible) => new(new ThemeKey.Entry(Zone.Content, $"{nameof(ThemeZone.Text)}.{nameof(TextThemeElement.Enabled)}"), [legible]);
+    private static ColorBinding Text(ColorModifier legible)
+        => new ColorBinding.Inherit(new ThemeKey.Entry($"{nameof(Rhino.UI.ThemeSettings.Content)}.{nameof(ThemeZone.Text)}.{nameof(TextThemeElement.Enabled)}")) { Modifiers = [legible] };
 
-    private static ColorModifier.Legible Legible(double ratio) => new(new ThemeKey.Ground(), ratio);
+    private static ColorModifier.Legible Legible(double ratio) => new(ratio);
 
-    private static ColorModifier.Adjust Alpha(double alpha) => new(ColorChannel.Alpha, alpha);
+    private static ColorModifier.Adjust Alpha(double alpha) => new() { Alpha = alpha };
 
     // --- [STATES]
 
     internal static TimingCurve ValueTransition { get; } = Over(150d);
 
-    private static readonly Option<WidgetPaint> s_dimmed = Toward(Ground, 0.7d);
+    private static readonly Option<WidgetPaint> s_dimmed = Toward(ColorBinding.Ground, 0.7d);
 
     private static readonly WidgetStyle s_states = new() {
         Transition = ValueTransition,
@@ -159,7 +159,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
                 Transition = Over(120d),
             }),
             (WidgetStyleState.Focused, new WidgetStyle {
-                Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Halo = Some<WidgetPaint>(Ground), Transition = Over(100d),
+                Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Halo = Some<WidgetPaint>(ColorBinding.Ground), Transition = Over(100d),
             })),
     });
 
@@ -184,7 +184,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     internal static WidgetStyle Lettered(double size)
         => ViewportStates.Combine(new WidgetStyle {
-            Ink = Some<WidgetPaint>(Ink), FontSize = Some<Scalar>(size), Fill = Tint(Ground, 0.80d), Corners = Corners.Round(3f).ThrowIfFail(), Inset = new Vector2d(4.5d, 2d),
+            Ink = Some<WidgetPaint>(Ink), FontSize = Some<Scalar>(size), Fill = Tint(ColorBinding.Ground, 0.80d), Corners = Corners.Round(3f).ThrowIfFail(), Inset = new Vector2d(4.5d, 2d),
             OccludedOpacity = 1d,
         });
 
@@ -204,7 +204,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
                 ? role.Style with { Extent = Some<Scalar>(tip.Length), Inner = Some<Scalar>(tip.Width) }
                 : role.Style))
             + toSeq(Enum.GetValues<WidgetColor>())
-                .Map(static (member, index) => Row(WidgetRole.Handle, Stroked(new ColorBinding.Inherit(new ThemeKey.Widget(member), [Legible(3d)])), (uint)index))
+                .Map(static (member, index) => Row(WidgetRole.Handle, Stroked(new ColorBinding.Inherit(new ThemeKey.Widget(member)) { Modifiers = [Legible(3d)] }), (uint)index))
             + s_axes.Map(static (row, index) => Row(WidgetRole.Axis, Stroked(row.Color), (uint)index))
             + Seq(Row(WidgetRole.Marquee, Stroked(Setting(static () => AppearanceSettings.SelectionWindowCrossingStrokeColor)) with {
                 Fill = Some<WidgetPaint>(Setting(static () => AppearanceSettings.SelectionWindowCrossingFillColor)),

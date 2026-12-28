@@ -54,7 +54,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Option<DetailScale> Scale { get; init; }
     public Option<DetailDimensionStyle> Dimensions { get; init; }
     public DetailSiting Siting { get; init; } = s_siting;
-    public ColorBinding Paper { get; init; } = WidgetStyleSheet.Ground;
+    public ColorBinding Paper { get; init; } = ColorBinding.Ground;
     public TextFace Face { get; init; } = TextFace.Empty;
     public TextPaint TextPaint { get; init; } = TextPaint.Empty;
     public StyleLength CaptionGap { get; init; } = Gap.Float;
@@ -183,10 +183,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     }
 
     private static Fin<Func<ColorBinding, Fin<Unicolour>>> Colors()
-        => from palette in RhinoTheme.HostPalette.RunSafe()
-           let read = new Func<ThemeKey, Fin<Unicolour>>(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)))
-           from ground in read(RhinoTheme.ViewportBackground)
-           select new Func<ColorBinding, Fin<Unicolour>>(binding => RhinoTheme.Resolved(binding, read, ground, 0d));
+        => RhinoTheme.HostPalette.RunSafe().Map(static palette => new Func<ColorBinding, Fin<Unicolour>>(binding => binding.Resolved(palette)));
 
     private Fin<DisplayImage.Pixels> Pictures(Arrangement layout, DetailFootprint footprint, Func<ColorBinding, Fin<Unicolour>> paint)
         => new DetailSheet(Radius, footprint.Outline, layout.Theme, Face, TextPaint, paint, layout.Format, layout.Scope)

@@ -43,13 +43,13 @@ internal static class LightPoint {
     private const double ArrowWidth = 2.4d;
     private const double GripRadius = 4.6d;
     private const double GripStroke = 1.9d;
-    private static readonly ColorBinding s_ground = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 24d / 255d));
-    private static readonly ColorBinding s_casing = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.4d));
-    private static readonly ColorBinding s_white = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d));
-    private static readonly ColorBinding s_mist = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 236d / 255d, 206d / 255d, 186d / 255d));
-    private static readonly ColorBinding s_gold = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d, 236d / 255d, 200d / 255d));
-    private static readonly ColorBinding s_clear = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d));
-    private static readonly ColorBinding s_caught = new ColorBinding.Inherit(new ThemeKey.Setting(ColorSetting.Of(static () => SmartTrackSettings.ActivePointColor)), []);
+    private static readonly ColorBinding s_ground = new Unicolour(ColourSpace.Rgb, 24d / 255d);
+    private static readonly ColorBinding s_casing = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.4d);
+    private static readonly ColorBinding s_white = new Unicolour(ColourSpace.Rgb, 1d);
+    private static readonly ColorBinding s_mist = new Unicolour(ColourSpace.Rgb, 236d / 255d, 206d / 255d, 186d / 255d);
+    private static readonly ColorBinding s_gold = new Unicolour(ColourSpace.Rgb, 1d, 236d / 255d, 200d / 255d);
+    private static readonly ColorBinding s_clear = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d);
+    private static readonly ColorBinding s_caught = ThemeKey.Of(static () => SmartTrackSettings.ActivePointColor);
     private static readonly TimingCurve s_motion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160d), PanelInterface.Move.Easing);
     private static readonly Effect s_haze = Basis<Fog>() switch {
         Effect<Fog> { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
@@ -147,8 +147,8 @@ internal static class LightPoint {
         string balance = Wording.Write(format.Culture, "Light.BalanceSample");
         Option<StateEdit> white = neutral.Map(target => workspace.Press(balance, current => Warmth.Written(current, target.White)));
         Handle warmth = Arrow(workspace, Kelvin, plane, plane.XAxis, pixels, ArrowLength, 46d / 900d, BalanceMarks(neutral),
-            new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0.56d, 0.8d, 1d)),
-            new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d, 0.8d, 0.38d)))
+            new Unicolour(ColourSpace.Rgb, 0.56d, 0.8d, 1d),
+            new Unicolour(ColourSpace.Rgb, 1d, 0.8d, 0.38d))
             .Gripped(grip => grip with {
                 Secondary = white,
                 Tooltip = white.Map(_ => balance),

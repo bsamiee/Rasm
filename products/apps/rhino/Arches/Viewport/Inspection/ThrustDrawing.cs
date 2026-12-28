@@ -81,7 +81,7 @@ internal static class ThrustDrawing {
     private static readonly ConditionalWeakTable<RingStability, ForcePlot> s_forcePlots = [];
 
     private static ColorBinding Tone(Color light, Color dark) {
-        static ColorBinding Set(Color rgb) => new ColorBinding.Set(new Unicolour(ColourSpace.Rgb255, rgb.R, rgb.G, rgb.B));
+        static Unicolour Set(Color rgb) => new(ColourSpace.Rgb255, rgb.R, rgb.G, rgb.B);
         return GuideDrawing.Visible(new ColorBinding.Pair(Set(light), Set(dark)), 4.5d);
     }
 

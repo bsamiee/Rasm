@@ -19,112 +19,103 @@ namespace Rasm.RhinoCommon.Settings;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class Zone {
-    public static readonly Zone Frame = new(static () => ThemeSettings.Frame);
-    public static readonly Zone Content = new(static () => ThemeSettings.Content);
-
-    public Func<ThemeZone> Live { get; }
-}
-
-public sealed record ColorSetting {
-    private readonly Action<System.Drawing.Color> _write;
-
-    private ColorSetting(PropertyInfo member, MethodInfo getter, MethodInfo setter) {
-        Member = member;
-        Read = getter.CreateDelegate<Func<System.Drawing.Color>>();
-        _write = setter.CreateDelegate<Action<System.Drawing.Color>>();
-    }
-
-    public PropertyInfo Member { get; }
-    internal Func<System.Drawing.Color> Read { get; }
-
-    public Preference<System.Drawing.Color> Preference => AppSettings.Setting(Read, _write);
-
-    public static ColorSetting Of(Expression<Func<System.Drawing.Color>> member)
-        => member.Body switch {
-            MemberExpression { Member: PropertyInfo { GetMethod: { IsStatic: true } getter, SetMethod: { IsStatic: true } setter } property } => new(property, getter, setter),
-            var body => throw new ArgumentException($"{body} names no static color property with a setter", nameof(member)),
-        };
-}
-
 public closed record ThemeKey {
-    public sealed record Entry(Zone Zone, string Id) : ThemeKey {
-        internal string SettingKey => $"{Zone.Map(frame: nameof(ThemeSettings.Frame), content: nameof(ThemeSettings.Content))}.{Id}";
-
+    public sealed record Entry(string Id) : ThemeKey {
         public bool Within(Func<ThemeZone, ThemeBase> element)
-            => Optional(Zone.Live()).Exists(zone => Optional(element(zone)).Exists(held => held.Enumerate().Any(entry => string.Equals(entry.Id, Id, StringComparison.Ordinal))));
+            => Zones.Exists(zone => Optional(element(zone.Live)).Exists(held => held.Enumerate().Any(entry => string.Equals($"{zone.Name}.{entry.Id}", Id, StringComparison.Ordinal))));
     }
 
     public sealed record Paint(PaintColor Member) : ThemeKey;
 
     public sealed record Widget(WidgetColor Member) : ThemeKey;
 
-    public sealed record Setting(ColorSetting Member) : ThemeKey;
+    public sealed record Setting : ThemeKey {
+        private readonly Action<System.Drawing.Color> _write;
+
+        private Setting(PropertyInfo member, MethodInfo getter, MethodInfo setter) {
+            Member = member;
+            Read = getter.CreateDelegate<Func<System.Drawing.Color>>();
+            _write = setter.CreateDelegate<Action<System.Drawing.Color>>();
+        }
+
+        public PropertyInfo Member { get; }
+
+        internal Func<System.Drawing.Color> Read { get; }
+
+        public Preference<System.Drawing.Color> Preference => AppSettings.Setting(Read, _write);
+
+        internal static Option<Setting> Find(MemberInfo? member)
+            => member is PropertyInfo { GetMethod: { IsStatic: true } getter, SetMethod: { IsStatic: true } setter } property && property.PropertyType == typeof(System.Drawing.Color)
+                ? Some(new Setting(property, getter, setter))
+                : None;
+    }
 
     public sealed record Ground : ThemeKey;
 
-    public Option<bool> Dark { get; init; }
+    internal static Seq<(string Name, ThemeZone Live)> Zones => [(nameof(ThemeSettings.Frame), ThemeSettings.Frame), (nameof(ThemeSettings.Content), ThemeSettings.Content)];
+
+    public static Setting Of(Expression<Func<System.Drawing.Color>> member)
+        => Setting.Find((member.Body as MemberExpression)?.Member).ToFin(Fault.Of(RhinoReason.Unsupported, $"{member.Body}")).ThrowIfFail();
 }
 
 public closed record ColorBinding {
-    public sealed record Set(Unicolour Value) : ColorBinding {
-        public Seq<ColorModifier> Modifiers { get; init; }
-    }
+    public sealed record Set(Unicolour Value) : ColorBinding;
 
-    public sealed record Inherit(ThemeKey Source, Seq<ColorModifier> Modifiers) : ColorBinding;
+    public sealed record Inherit(ThemeKey Source) : ColorBinding;
 
     public sealed record Pair(ColorBinding Light, ColorBinding Dark) : ColorBinding;
 
     public sealed record Contrasting(ColorBinding Test, double Ratio, ColorBinding Passing, ColorBinding Failing) : ColorBinding;
 
-    public ColorBinding With(params Seq<ColorModifier> modifiers)
-        => this switch {
-            Set set => set with { Modifiers = set.Modifiers + modifiers },
-            Inherit inherit => inherit with { Modifiers = inherit.Modifiers + modifiers },
-            Pair { Light: var light, Dark: var shade } => new Pair(light.With(modifiers), shade.With(modifiers)),
-            Contrasting contrasting => contrasting with { Passing = contrasting.Passing.With(modifiers), Failing = contrasting.Failing.With(modifiers) },
-        };
+    public Seq<ColorModifier> Modifiers { get; init; }
+
+    public static ColorBinding Ground { get; } = new Inherit(new ThemeKey.Ground());
+
+    public static implicit operator ColorBinding(Unicolour value) => new Set(value);
+
+    public static implicit operator ColorBinding(ThemeKey source) => new Inherit(source);
+
+    public ColorBinding With(params Seq<ColorModifier> modifiers) => this with { Modifiers = Modifiers + modifiers };
+
+    public Fin<Unicolour> Resolved(HashMap<ThemeKey, Unicolour> palette, Option<Unicolour> ground = default, double floor = 0d)
+        => (ground || palette.Find(RhinoTheme.ViewportBackground)).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)).Bind(under => Resolved(
+            key => key switch {
+                ThemeKey.Ground => under,
+                ThemeKey.Setting setting => Try.lift(setting.Read).Run().Map(RhinoTheme.ToUnicolour),
+                ThemeKey.Entry or ThemeKey.Paint or ThemeKey.Widget => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)),
+            },
+            ColorModifier.IsDark(under),
+            floor));
 
     internal Seq<ThemeKey> Sources(bool dark)
-        => this switch {
-            Set { Modifiers: var modifiers } => modifiers.Bind(modifier => modifier.Sources(dark)),
-            Inherit { Source: var source, Modifiers: var modifiers } => source.Cons(modifiers.Bind(modifier => modifier.Sources(dark))),
+        => (this switch {
+            Set => Seq<ThemeKey>(),
+            Inherit { Source: var source } => Seq(source),
             Pair pair => (dark ? pair.Dark : pair.Light).Sources(dark),
             Contrasting { Test: var test, Passing: var passing, Failing: var failing } =>
                 new ThemeKey.Ground().Cons(test.Sources(dark) + passing.Sources(dark) + failing.Sources(dark)),
-        };
+        }) + Modifiers.Bind(modifier => modifier.Sources(dark));
 
     internal Fin<Unicolour> Resolved(Func<ThemeKey, Fin<Unicolour>> value, bool dark, double floor)
-        => this switch {
-            Set { Value: var color, Modifiers: var modifiers } => Modified(color, modifiers, value, dark, floor),
-            Inherit { Source: var source, Modifiers: var modifiers } => value(source).Bind(color => Modified(color, modifiers, value, dark, floor)),
+        => (this switch {
+            Set { Value: var color } => Fin.Succ(color),
+            Inherit { Source: var source } => value(source),
             Pair pair => (dark ? pair.Dark : pair.Light).Resolved(value, dark, floor),
             Contrasting { Test: var test, Ratio: var ratio, Passing: var passing, Failing: var failing } =>
                 from tested in test.Resolved(value, dark, floor)
                 from ground in value(new ThemeKey.Ground())
                 from chosen in (tested.Contrast(ground) >= ratio ? passing : failing).Resolved(value, dark, floor)
                 select chosen,
-        };
-
-    private static Fin<Unicolour> Modified(Unicolour color, Seq<ColorModifier> modifiers, Func<ThemeKey, Fin<Unicolour>> value, bool dark, double floor)
-        => modifiers.FoldM(color, (current, modifier) => modifier.Applied(current, value, dark, floor)).As();
-}
-
-[SmartEnum]
-public sealed partial class ColorChannel {
-    public static readonly ColorChannel Lightness = new(static (color, delta) => new Unicolour(ColourSpace.Oklch, color.Oklch.L + delta, color.Oklch.C, color.Oklch.H, color.Alpha.A));
-    public static readonly ColorChannel Chroma = new(static (color, factor) => new Unicolour(ColourSpace.Oklch, color.Oklch.L, color.Oklch.C * factor, color.Oklch.H, color.Alpha.A));
-    public static readonly ColorChannel Hue = new(static (color, degrees) => new Unicolour(
-        ColourSpace.Oklch, color.Oklch.L, color.Oklch.C, Euclid.Modulus(color.Oklch.H + degrees, 360d), color.Alpha.A));
-    public static readonly ColorChannel Alpha = new(static (color, alpha) => new Unicolour(ColourSpace.Oklch, color.Oklch.L, color.Oklch.C, color.Oklch.H, alpha));
-
-    [UseDelegateFromConstructor]
-    public partial Unicolour Apply(Unicolour color, double amount);
+        }).Bind(color => Modifiers.FoldM(color, (current, modifier) => modifier.Applied(current, value, dark, floor)).As());
 }
 
 public closed record ColorModifier {
-    public sealed record Adjust(ColorChannel Channel, double Amount) : ColorModifier;
+    public sealed record Adjust : ColorModifier {
+        public double Lightness { get; init; }
+        public double Chroma { get; init; } = 1d;
+        public double Hue { get; init; }
+        public Option<double> Alpha { get; init; }
+    }
 
     public sealed record Mix(ColorBinding Toward, double Amount) : ColorModifier;
 
@@ -136,7 +127,9 @@ public closed record ColorModifier {
         }
     }
 
-    public sealed record Legible(ThemeKey Against, double Ratio) : ColorModifier;
+    public sealed record Legible(double Ratio) : ColorModifier {
+        public ThemeKey Against { get; init; } = new ThemeKey.Ground();
+    }
 
     private static readonly Unicolour s_white = new(ColourSpace.Oklch, 1d, 0d, 0d);
     private static readonly Unicolour s_black = new(ColourSpace.Oklch, 0d, 0d, 0d);
@@ -152,7 +145,8 @@ public closed record ColorModifier {
 
     internal Fin<Unicolour> Applied(Unicolour color, Func<ThemeKey, Fin<Unicolour>> value, bool dark, double floor)
         => this switch {
-            Adjust { Channel: var channel, Amount: var amount } => channel.Apply(color, amount),
+            Adjust adjust => new Unicolour(ColourSpace.Oklch, color.Oklch.L + adjust.Lightness, color.Oklch.C * adjust.Chroma,
+                Euclid.Modulus(color.Oklch.H + adjust.Hue, 360d), adjust.Alpha.IfNone(color.Alpha.A)),
             Mix { Toward: var toward, Amount: var amount } => toward.Resolved(value, dark, floor).Map(target => color.Mix(target, ColourSpace.Oklch, amount)),
             Tint tint => tint.Of(color),
             Legible { Against: var against, Ratio: var ratio } => value(against).Map(ground => Lifted(color, ground, double.Max(ratio, floor))),
@@ -172,61 +166,15 @@ public closed record ColorModifier {
 }
 
 public sealed record RhinoTheme(string Name) {
-    private static readonly Seq<ColorSetting> s_settings = [
-        ColorSetting.Of(static () => AppearanceSettings.DefaultLayerColor),
-        ColorSetting.Of(static () => AppearanceSettings.SelectedObjectColor),
-        ColorSetting.Of(static () => AppearanceSettings.LockedObjectColor),
-        ColorSetting.Of(static () => AppearanceSettings.SelectionWindowStrokeColor),
-        ColorSetting.Of(static () => AppearanceSettings.SelectionWindowFillColor),
-        ColorSetting.Of(static () => AppearanceSettings.SelectionWindowCrossingStrokeColor),
-        ColorSetting.Of(static () => AppearanceSettings.SelectionWindowCrossingFillColor),
-        ColorSetting.Of(static () => AppearanceSettings.WorldCoordIconXAxisColor),
-        ColorSetting.Of(static () => AppearanceSettings.WorldCoordIconYAxisColor),
-        ColorSetting.Of(static () => AppearanceSettings.WorldCoordIconZAxisColor),
-        ColorSetting.Of(static () => AppearanceSettings.TrackingColor),
-        ColorSetting.Of(static () => AppearanceSettings.FeedbackColor),
-        ColorSetting.Of(static () => AppearanceSettings.DefaultObjectColor),
-        ColorSetting.Of(static () => AppearanceSettings.ViewportBackgroundColor),
-        ColorSetting.Of(static () => AppearanceSettings.FrameBackgroundColor),
-        ColorSetting.Of(static () => AppearanceSettings.CommandPromptTextColor),
-        ColorSetting.Of(static () => AppearanceSettings.CommandPromptHypertextColor),
-        ColorSetting.Of(static () => AppearanceSettings.CommandPromptBackgroundColor),
-        ColorSetting.Of(static () => AppearanceSettings.CrosshairColor),
-        ColorSetting.Of(static () => AppearanceSettings.PageviewPaperColor),
-        ColorSetting.Of(static () => AppearanceSettings.CurrentLayerBackgroundColor),
-        ColorSetting.Of(static () => AppearanceSettings.EditCandidateColor),
-        ColorSetting.Of(static () => AppearanceSettings.GridThinLineColor),
-        ColorSetting.Of(static () => AppearanceSettings.GridThickLineColor),
-        ColorSetting.Of(static () => AppearanceSettings.GridXAxisLineColor),
-        ColorSetting.Of(static () => AppearanceSettings.GridYAxisLineColor),
-        ColorSetting.Of(static () => AppearanceSettings.GridZAxisLineColor),
-        ColorSetting.Of(static () => EdgeAnalysisSettings.ShowEdgeColor),
-        ColorSetting.Of(static () => DirectionAnalysisSettings.Color),
-        ColorSetting.Of(static () => EndAnalysisSettings.Color),
-        ColorSetting.Of(static () => SmartTrackSettings.LineColor),
-        ColorSetting.Of(static () => SmartTrackSettings.TanPerpLineColor),
-        ColorSetting.Of(static () => SmartTrackSettings.PointColor),
-        ColorSetting.Of(static () => SmartTrackSettings.ActivePointColor),
-        ColorSetting.Of(static () => SmartTrackSettings.GuideColor),
-        ColorSetting.Of(static () => CursorTooltipSettings.BackgroundColor),
-        ColorSetting.Of(static () => CursorTooltipSettings.TextColor),
-        ColorSetting.Of(static () => ZebraAnalysisSettings.StripeColor),
-        ColorSetting.Of(static () => CurvatureGraphSettings.CurveHairColor),
-        ColorSetting.Of(static () => CurvatureGraphSettings.SurfaceUHairColor),
-        ColorSetting.Of(static () => CurvatureGraphSettings.SurfaceVHairColor),
-        ColorSetting.Of(static () => ChooseOneObjectSettings.HighlightColor),
-        ColorSetting.Of(static () => SoftTransformSettings.FalloffColor),
-        ColorSetting.Of(static () => GumballSettings.XAxisColor),
-        ColorSetting.Of(static () => GumballSettings.YAxisColor),
-        ColorSetting.Of(static () => GumballSettings.ZAxisColor),
-        ColorSetting.Of(static () => GumballSettings.MenuBallColor),
-    ];
+    private static readonly Seq<ThemeKey.Setting> s_settings = toSeq(typeof(AppearanceSettings).Assembly.GetExportedTypes()
+        .Where(static type => string.Equals(type.Namespace, typeof(AppearanceSettings).Namespace, StringComparison.Ordinal))
+        .SelectMany(static type => type.GetProperties(BindingFlags.Public | BindingFlags.Static))).Choose(ThemeKey.Setting.Find).Strict();
 
     public Func<ThemeKey, Option<ColorBinding>> Colors { get; init; } = static _ => None;
 
     public Seq<IO<IO<Unit>>> Overrides { get; init; }
 
-    public Seq<ColorSetting> Settings { get; init; } = s_settings;
+    public Seq<ThemeKey.Setting> Settings { get; init; } = s_settings;
 
     public static Preference<Option<string>> Current { get; } =
         Preference.Of(
@@ -246,7 +194,7 @@ public sealed record RhinoTheme(string Name) {
 
     // --- [APPLICATION]
 
-    public IO<IO<Unit>> Apply => Preference.Swap(Palette.Bind(Swapped).Cons(Overrides.Add(Current.Swap(Name))));
+    public IO<IO<Unit>> Apply => Preference.Swap(Appearance.DarkMode.Read.Bind(dark => PaletteFor(dark).Bind(palette => Swapped(palette, dark))).Cons(Overrides.Add(Current.Swap(Name))));
 
     public IO<Unit> Hold => Scopes.Owned(Painted(Overrides.Add(Current.Swap(Name)))).Map(unit).Scoped();
 
@@ -282,20 +230,20 @@ public sealed record RhinoTheme(string Name) {
                select switched, Delivery.Posted)
            select unit;
 
-    private IO<bool> ColorsFor(bool dark) => PaletteFor(dark).Bind(static palette => Scopes.Acquired(Swapped(palette), static restore => restore)).Map(_ => dark);
+    private IO<bool> ColorsFor(bool dark) => PaletteFor(dark).Bind(palette => Scopes.Acquired(Swapped(palette, dark), static restore => restore)).Map(_ => dark);
 
-    private static IO<IO<Unit>> Swapped(HashMap<ThemeKey, System.Drawing.Color> palette)
-        => Preference.Swap(toSeq(palette.AsIterable()).Map(static row => row.Key switch {
-            ThemeKey.Entry entry => Preference.Stored<System.Drawing.Color>(s_keys, new Key.Named(entry.SettingKey)).Swap(Some(row.Value)),
-            ThemeKey.Paint paint => Moded(paint, AppSettings.Setting(
+    private static IO<IO<Unit>> Swapped(HashMap<ThemeKey, System.Drawing.Color> palette, bool dark)
+        => Preference.Swap(toSeq(palette.AsIterable()).Map(row => row.Key switch {
+            ThemeKey.Entry entry => Preference.Stored<System.Drawing.Color>(s_keys, new Key.Named(entry.Id)).Swap(Some(row.Value)),
+            ThemeKey.Paint paint => Moded(dark, AppSettings.Setting(
                 () => AppearanceSettings.GetPaintColor(paint.Member), held => AppearanceSettings.SetPaintColor(paint.Member, held, forceUiUpdate: true)).Swap(row.Value)),
-            ThemeKey.Widget widget => Moded(widget, AppSettings.Setting(
+            ThemeKey.Widget widget => Moded(dark, AppSettings.Setting(
                 () => AppearanceSettings.GetWidgetColor(widget.Member), held => AppearanceSettings.SetWidgetColor(widget.Member, held, forceUiUpdate: true)).Swap(row.Value)),
-            ThemeKey.Setting setting => Moded(setting, setting.Member.Preference.Swap(row.Value)),
+            ThemeKey.Setting setting => Moded(dark, setting.Preference.Swap(row.Value)),
             ThemeKey.Ground ground => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Unsupported, ground)),
         }));
 
-    private static IO<IO<Unit>> Moded(ThemeKey key, IO<IO<Unit>> swap) => swap.Map(restore => Appearance.DarkMode.Read.Bind(dark => when(key.Dark.ForAll(mode => mode == dark), restore).As()));
+    private static IO<IO<Unit>> Moded(bool dark, IO<IO<Unit>> swap) => swap.Map(restore => Appearance.DarkMode.Read.Bind(live => when(live == dark, restore).As()));
 
     private static readonly SettingsNode s_keys = SettingsNode.Application.Child("UI").Child(nameof(ThemeSettings));
 
@@ -307,25 +255,25 @@ public sealed record RhinoTheme(string Name) {
     public IO<HashMap<ThemeKey, System.Drawing.Color>> Palette => Appearance.DarkMode.Read.Bind(PaletteFor);
 
     private IO<HashMap<ThemeKey, System.Drawing.Color>> PaletteFor(bool dark)
-        => (from live in IO.lift(() => toHashMap(Live(Settings).Map(row => (row.Key with { Dark = Some(dark) }, row.Color))))
-            let bound = toHashMap(toSeq(live.Keys).Choose(key => (Colors(key) || Colors(key with { Dark = None })).Map(binding => (key, binding))))
+        => (from live in IO.lift(() => toHashMap(Live(Settings)))
+            let bound = toHashMap(toSeq(live.Keys).Choose(key => Colors(key).Map(binding => (key, binding))))
             from hooked in Calls.Scoped(() => toHashSet(toSeq(bound.Keys).Choose(static key =>
                 key is ThemeKey.Paint { Member: var member } && GetPaintColorHook(owner: null, member) is not null ? Some(member) : None)))
             from solved in IO.lift(Solved(bound, live, hooked, dark))
             select solved).OnMainThread;
 
-    private static Seq<(ThemeKey Key, System.Drawing.Color Color)> Live(Seq<ColorSetting> settings)
-        => toSeq(Zone.Items).Bind(static zone => Optional(zone.Live()).ToSeq().Bind(static live => toSeq(live.Enumerate()))
+    private static Seq<(ThemeKey Key, System.Drawing.Color Color)> Live(Seq<ThemeKey.Setting> settings)
+        => ThemeKey.Zones.Bind(static zone => toSeq(zone.Live.Enumerate())
                .Choose(entry => entry.Value is Color color
-                   ? Some((Key: (ThemeKey)new ThemeKey.Entry(zone, entry.Id), Color: System.Drawing.Color.FromArgb(color.ToArgb())))
+                   ? Some((Key: (ThemeKey)new ThemeKey.Entry($"{zone.Name}.{entry.Id}"), Color: System.Drawing.Color.FromArgb(color.ToArgb())))
                    : None))
             + s_paints.Map(static member => (Key: (ThemeKey)new ThemeKey.Paint(member), Color: AppearanceSettings.GetPaintColor(member)))
             + s_widgets.Map(static member => (Key: (ThemeKey)new ThemeKey.Widget(member), Color: AppearanceSettings.GetWidgetColor(member)))
-            + settings.Distinct().Map(static setting => (Key: (ThemeKey)new ThemeKey.Setting(setting), Color: setting.Read()));
+            + settings.Distinct().Map(static setting => (Key: (ThemeKey)setting, Color: setting.Read()));
 
     private static Fin<HashMap<ThemeKey, System.Drawing.Color>> Solved(
         HashMap<ThemeKey, ColorBinding> bound, HashMap<ThemeKey, System.Drawing.Color> live, HashSet<PaintColor> hooked, bool dark) {
-        ThemeKey Source(ThemeKey key) => (key is ThemeKey.Ground ? ViewportBackground : key) with { Dark = key.Dark || Some(dark) };
+        static ThemeKey Source(ThemeKey key) => key is ThemeKey.Ground ? ViewportBackground : key;
         return toSeq(bound.Keys)
             .ToBidirectionalGraph(
                 key => bound.Find(key).ToSeq().Bind(binding => binding.Sources(dark)).Map(Source)
@@ -350,17 +298,7 @@ public sealed record RhinoTheme(string Name) {
 
     public static IO<HashMap<ThemeKey, Unicolour>> HostPalette => IO.lift(static () => toHashMap(Live(s_settings).Map(static row => (row.Key, ToUnicolour(row.Color))))).OnMainThread;
 
-    public static Fin<Unicolour> Resolved(ColorBinding binding, Func<ThemeKey, Fin<Unicolour>> color, Unicolour ground, double floor)
-        => binding.Resolved(
-            key => key switch {
-                ThemeKey.Ground => ground,
-                ThemeKey.Setting setting => Try.lift(setting.Member.Read).Run().Map(ToUnicolour),
-                ThemeKey.Entry or ThemeKey.Paint or ThemeKey.Widget => color(key with { Dark = None }),
-            },
-            ColorModifier.IsDark(ground),
-            floor);
-
-    public static ThemeKey ViewportBackground { get; } = new ThemeKey.Setting(ColorSetting.Of(static () => AppearanceSettings.ViewportBackgroundColor));
+    public static ThemeKey ViewportBackground { get; } = ThemeKey.Of(static () => AppearanceSettings.ViewportBackgroundColor);
 
     public static Unicolour ToUnicolour(System.Drawing.Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
 
@@ -371,7 +309,7 @@ public sealed record RhinoTheme(string Name) {
 
     public static Func<ThemeKey, Option<ColorBinding>> Tinted(Unicolour neutral, Unicolour accent)
         => key => key switch {
-            ThemeKey.Entry => Some<ColorBinding>(new ColorBinding.Inherit(key, [new ColorModifier.Tint(neutral, accent)])),
+            ThemeKey.Entry => Some<ColorBinding>(new ColorBinding.Inherit(key) { Modifiers = [new ColorModifier.Tint(neutral, accent)] }),
             ThemeKey.Paint or ThemeKey.Widget or ThemeKey.Setting or ThemeKey.Ground => None,
         };
 
