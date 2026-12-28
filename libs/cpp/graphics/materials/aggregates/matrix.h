@@ -111,11 +111,10 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 static inline auto uneven(const Dual<2> field) -> Unevenness<float> { return {field.value, metal::saturate(1.0F - field.variance)}; }
 
 static inline auto exceeding(const Dual<2> field, const float threshold, const float blend = 0.0F) -> Dual<2> {
-    constexpr float densest = 0.5F * M_2_SQRTPI_F * M_SQRT1_2_F;
     const float width = metal::sqrt(field.variance + (metal::length_squared(field.slope) + blend * blend) / 12.0F + FLT_MIN);
     const float beyond = (threshold - field.value) / width;
     const float area = normal_survival(beyond);
-    const float density = densest * metal::exp(-0.5F * beyond * beyond);
+    const float density = normal_density(beyond);
     const Dual<2> deviation(width, field.curvature * (field.slope / (12.0F * width)));
     return density > 0.0F ? ((field - threshold) / deviation).mapped(area, density, beyond * density) : Dual<2>(area);
 }

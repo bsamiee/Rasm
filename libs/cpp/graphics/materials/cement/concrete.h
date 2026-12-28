@@ -390,7 +390,7 @@ inline auto material_dressing::over(const Particle_bed bed, const metal_surface_
             const float deviation = metal::sqrt(gap.variance);
             const float standard = gap.value / deviation;
             const float contact = normal_survival(standard);
-            const float density = 0.5F * M_2_SQRTPI_F * M_SQRT1_2_F * metal::exp(-0.5F * standard * standard);
+            const float density = normal_density(standard);
             const float drop = deviation * density;
             const Dual<2> faces = mix(top, level, Dual<2>(contact, 0.0F, metal::float2x2(0.0F), contact * (1.0F - contact)));
             const auto bend = faces.curvature - Dual<2>::outer(gap.slope, gap.slope * (density / deviation));

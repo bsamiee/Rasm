@@ -1,6 +1,7 @@
 #include "fire.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/geometry.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -20,7 +21,7 @@
             const fire_line band = medium.lines[line];
             const float width = metal::max(band.width / nanometers, spacing);
             const float4 offset = (at.length - band.wavelength / nanometers) / width;
-            return held + band.energy * metal::exp(-0.5F * offset * offset) / (width * metal::sqrt(math_tau));
+            return held + band.energy * normal_density(offset) / width;
         });
     };
     const auto hot = [&] { return index.y == fire_row_soot ? observed(visible, glowing, absorbing) : observed(visible, glowing); };
