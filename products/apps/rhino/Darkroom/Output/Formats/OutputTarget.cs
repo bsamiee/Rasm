@@ -354,7 +354,7 @@ internal closed record OutputTarget {
             : formation.Pass(pass, context).Bind(result => result.Match<Fin<(Picture, ColorEncoding)>>(
                 Some: formed => formed switch {
                     EffectResult.Replacement picture => (picture.Pass, formation.Shown(context.Display).Encoding),
-                    EffectResult.Light or EffectResult.Layer or EffectResult.Movement => Fault.Of(RhinoReason.Unsupported, formed),
+                    EffectResult.Layer or EffectResult.Movement => Fault.Of(RhinoReason.Unsupported, formed),
                 },
                 None: () => (pass, context.Encoding)));
 

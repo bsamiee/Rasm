@@ -31,7 +31,7 @@ internal static class ProceduralKernels {
 
     internal static Fin<Work> Generated(Picture.Generated generated)
         => (generated.Field switch {
-            Enhancement filter => Enhancements.Encode(filter, generated.Extent),
+            ProceduralField.DepthVeil veil => new Work.Kernel(KernelRecord.Of(new Depth_veil { density = veil.Density }).Called(ShaderFunction.ImagingDepthVeil), [veil.Distances]),
             Reprojection projected => Reprojections.Encode(projected, generated.Extent),
             Finishing finishing => EffectKernels.Encode(finishing, generated.Extent),
             Drafting drawing => EffectKernels.Encode(drawing, generated.Extent),

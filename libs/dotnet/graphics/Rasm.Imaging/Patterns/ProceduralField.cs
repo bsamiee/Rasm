@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Text.Json;
 using MathNet.Numerics.Distributions;
@@ -68,6 +69,9 @@ public closed record ProceduralField {
         PointScatter Sparks, EmberStyle Style, RampTable Glow, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares, Option<FlameShape> Plume, float Lean) : ProceduralField;
 
     // --- [GUIDES]
+
+    [Description("Share of the light that comes from the air in front of each surface")]
+    public sealed record DepthVeil(Picture Distances, float Density) : ProceduralField;
 
     public sealed record DepthMeters(Picture Distances, float Meters) : ProceduralField;
 

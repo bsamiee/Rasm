@@ -46,5 +46,5 @@ public sealed record Halation(
                    new Picture.Filtered(bright, new ImageFilter.Gaussian(sigma * reach, WrapMode.Clamp)),
                    new ColorTransform.Affine(Matrix4x4.CreateScale(reach * tint * channel)));
                return Some(sum.Match(Some: held => BlendingMode.Normal.Composite(held, layer, 1f, [], AlphaComposition.Plus), None: () => layer));
-           }).Map(static EffectResult (light) => new EffectResult.Light(light));
+           }).Map(static EffectResult (light) => new EffectResult.Layer(light) { AddsLight = true });
 }

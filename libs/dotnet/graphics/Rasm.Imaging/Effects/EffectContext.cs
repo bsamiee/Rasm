@@ -131,7 +131,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal EffectResult Replacement(ProceduralField field) => Field(field);
 
-    internal EffectResult Light(ProceduralField field) => new EffectResult.Light(Field(field));
+    internal EffectResult Light(ProceduralField field) => new EffectResult.Layer(Field(field)) { AddsLight = true };
 
     internal EffectResult Layer(ProceduralField field, Func<Picture, Picture>? finish = null)
         => new EffectResult.Layer(finish is null ? Field(field) : finish(Field(field)));

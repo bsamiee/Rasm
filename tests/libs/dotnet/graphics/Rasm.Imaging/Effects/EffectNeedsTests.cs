@@ -18,7 +18,7 @@ public sealed class EffectNeedsTests {
     public static TheoryData<IEffect> Idle => [
         s_dark,
         new Fog.Depth { Density = 0f },
-        new EdgeDetect { Rendering = new EdgeRendering.Lines { Width = None } },
+        new EdgeDetect { Lines = new EdgeLines { Width = None } },
         new MapDisplacement.Displaced(MapReading.Gradient) { Source = Some("missing.png") },
         new CornerPin(),
     ];

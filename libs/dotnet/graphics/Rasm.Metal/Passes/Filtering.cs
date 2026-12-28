@@ -61,7 +61,6 @@ internal static class Filtering {
                     : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
                         [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
-            ImageFilter.Laplacian => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Clamp, static device => new MPSImageLaplacian(device), target.Source, target.Destination)),
             ImageFilter.Slopes slopes => Pass(target =>
                 IO.lift(Fault.Unless(slopes.Reach > 0f && float.IsNormal(slopes.Reach), ImagingReason.Range, slopes))
                 .Bind(_ => target.Scope.Dispatch(KernelRecord.Of(new Relief_slopes { reach = slopes.Reach }), target.Destination, [target.Source]))),

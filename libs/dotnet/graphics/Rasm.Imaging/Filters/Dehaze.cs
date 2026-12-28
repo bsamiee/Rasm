@@ -40,7 +40,8 @@ public closed record Dehaze : IEffect<Dehaze> {
             Measured measured => Removed(new HazeRemoval(Strength) { Selectivity = measured.Selectivity, Spread = measured.Spread }),
             Depth depth =>
                 from distances in context.Required(PlaneRole.Depth)
-                let veil = (Picture)new Picture.Generated(context.Extent, new Enhancement.Veil(distances, depth.Density))
+                from valid in Fault.Unless(depth.Density is >= 0f and < float.PositiveInfinity, ImagingReason.Range, depth.Density)
+                let veil = context.Field(new ProceduralField.DepthVeil(distances, depth.Density))
                 let radius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Canvas)), MidpointRounding.ToEven)
                 from removed in Removed(new HazeRemoval(Strength, Some(context.Working.Linear(depth.Air).AsVector3())) {
                     Veil = Some(radius is 0 ? veil : new Picture.Filtered(veil, new ImageFilter.Guided(input, radius, depth.EdgeTolerance, context.Working) { Scalar = true })),

@@ -69,9 +69,8 @@ public closed record EffectResult {
 
     public sealed record Layer(Picture Pass) : EffectResult {
         public Option<Picture> Backdrop { get; init; }
+        [Description("Adds its light to the picture in place of covering it")] public bool AddsLight { get; init; }
     }
-
-    public sealed record Light(Picture Pass) : EffectResult;
 
     public sealed record Movement(Seq<WarpSample> Samples) : EffectResult {
         public Movement(CoordinateMap map) : this([new WarpSample(map, Vector4.One)]) { }
@@ -88,10 +87,9 @@ public closed record EffectResult {
                 when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
                 => input.Graded(new ColorTransform.Affine(affine.Matrix * Picture.Exposure(effect.Exposure).Matrix), effect.Mixed),
             Replacement { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(input),
-            Layer { Pass: var pass, Backdrop: var backdrop } => effect.Blend.Layered(
+            Layer { Pass: var pass, Backdrop: var backdrop, AddsLight: var lit } => effect.Blend.Layered(
                 backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
-                pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending),
-            Light { Pass: var pass } => effect.Blend.Composite(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, AlphaComposition.Light, context.Blending),
+                pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending, lit),
             Movement { Samples: var samples, Finish: var finish } =>
                 from plane in Coverage.Plane(masks, context.Extent)
                 let warped = new Picture.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }

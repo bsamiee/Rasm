@@ -329,5 +329,5 @@ public sealed record ParticleField(
                     occlusion, context.Integration, context.Encoding, emitter, (float)Launch.Radians, Rim, CatEye, rain.Limit,
                     (float)(Gravity.MetersPerSecondSquared.ToDouble() / FrameHeight.Meters.ToDouble()))
                 let layer = context.Diffused(context.Field(field), input, Diffusion)
-                select Some<EffectResult>(Covering ? new EffectResult.Layer(layer) : new EffectResult.Light(layer));
+                select Some<EffectResult>(new EffectResult.Layer(layer) { AddsLight = !Covering });
 }
