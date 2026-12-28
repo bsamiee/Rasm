@@ -50,8 +50,9 @@ auto planned(const simulation_neighbors& neighbors, const scheduling_request& re
             const auto placed = plan.run(scheduling::grouped(plan, capacity, scheduling_group_threads, count).over({.function = "simulation_neighbors_cells", .cut = scheduling_axis_flags_x}),
                 scheduling::pairs(capacity),
                 scheduling::counting({.resources = {points}, .records = {Record{grid}}}, capacity, count));
-            const auto starts = plan.result(simulation_neighbors_role_starts, scheduling::bounds(index.buckets));
-            scheduling::indexed(plan, placed, index, count, starts, plan.result(simulation_neighbors_role_order, scheduling::pairs(capacity)));
+            const auto ordered = scheduling::indexed(plan, placed, index, count);
+            plan.deliver(simulation_neighbors_role_starts, ordered.starts);
+            plan.deliver(simulation_neighbors_role_order, ordered.sorted);
             return plan;
         });
 }
