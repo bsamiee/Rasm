@@ -1,13 +1,14 @@
 """Stages, fields, controls and surface properties of a compiled material shader library, decoded from the listing beside it."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from enum import auto, StrEnum
 from functools import cache, cached_property
 from itertools import batched, chain, count, takewhile
 from pathlib import Path
+import re
 import sys
 from types import MappingProxyType
-from typing import Final, Self
+from typing import Final, override, Self
 
 from expression import Error, Ok
 import msgspec
@@ -18,6 +19,7 @@ import rasm.bindings.listing
 from rasm.bindings.listing import Interface, named
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -106,7 +108,7 @@ class Preset(msgspec.Struct, frozen=True):
     - `values`: Controls by path, those at 0 left out
     - `names`: Controls that hold a name, and the entries of arrays, by path
     - `rows`: Entries of each list of any length
-    - `follows`: Controls that follow a field, as a design states them
+    - `follows`: Controls that follow a field, as a design states them, each with its field in line
     - `bases`: Settings that the records inside it stand on
     - `source`: Where its values come from
     """
@@ -151,18 +153,31 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
         """Settings by name."""
         return {preset.name: preset for preset in self.settings}
 
-    def standard(self, preset: Preset | None = None, /) -> Mapping[str, Value]:
-        """Returns every control by path as one of its presets gives it, those of the entries it lists included, or at 0 without one. One that follows a field there is left out."""
+    def standard(self, preset: Preset | None = None, /) -> Mapping[str, Value | None]:
+        """Returns every control by path as one of its presets gives it, those of the entries it lists included, or at 0 without one. One that follows a field there is `None`."""
         held = Preset() if preset is None else preset
         rows = ((f"{slot.path}[{index}]", slot.record, row) for slot in self.slots if slot.record is not None for index, row in enumerate(held.rows.get(slot.path, ())))
         return {
             **{
-                control.path: held.names.get(control.path, "") if control.named else control.stated(held.values.get(control.path, (0,) * control.lanes))
+                control.path: None if control.path in held.follows else held.names.get(control.path, "") if control.named else control.stated(held.values.get(control.path, (0,) * control.lanes))
                 for control in self.controls
-                if control.path not in held.follows
             },
             **{joined(place, path): value for place, record, row in rows for path, value in record.standard(row).items()},
         }
+
+    def document(self, preset: Preset, /) -> dict[str, object]:
+        """States a setting of the record as a design does: every control and what it follows, the entries of its lists, and what each record inside stands on."""
+
+        def entries(held: Preset, path: str, /) -> Iterator[tuple[str, object]]:
+            yield from ((joined(path, place), answer) for place, answer in held.follows.items())
+            for place, rows in held.rows.items():
+                for index, row in enumerate(rows):
+                    entry = joined(path, f"{place}[{index}]")
+                    yield from (((f"{entry}.name", row.name),) if row.name else ())
+                    yield from entries(row, entry)
+
+        bases = ((f"{path}.base", name) for path, name in preset.bases.items() if path)
+        return nested((path_steps(path), value) for path, value in chain(entries(preset, ""), bases, self.standard(preset).items()) if value is not None)
 
 
 class Role(StrEnum):
@@ -188,6 +203,12 @@ class Stage(Part, frozen=True, kw_only=True, eq=False, dict=True):
     width: float
     lanes: int = 1
     neighbors: bool = False
+
+    @override
+    def document(self, preset: Preset | str = "", /) -> dict[str, object]:
+        """States the stage as a design does when it stands on a preset, by its name, or as zeros and blank names without one."""
+        held, base = (self.bases.get(preset, Preset()), preset) if isinstance(preset, str) else (preset, preset.bases.get("", ""))
+        return {"stage": self.name, **({"base": base} if base else {}), **super().document(held)}
 
 
 # --- [PROPERTIES]
@@ -278,6 +299,19 @@ class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
         return {part.name: part for part in self.records}
 
     @cached_property
+    def answers(self) -> Mapping[str, Control]:
+        """Choices an answer to a field holds beside its points, as how it blends and where the field is read."""
+        records, cases = self.interface.records, self.interface.cases
+        members = (member for name in ("field_response", "field_control") if name in records for member in records[name].members.values())
+        return {
+            member.name: Control(
+                path=member.name, offset=member.offset, scalar="uint32", cases=tuple(rasm.bindings.listing.Choice(name=name, value=value) for name, value in cases[member.type].items())
+            )
+            for member in members
+            if member.type.startswith("field_") and member.type in cases
+        }
+
+    @cached_property
     def channels(self) -> Mapping[str, Channel]:
         """Properties by the name files use."""
         return {channel.exchange: channel for channel in self.properties}
@@ -349,28 +383,40 @@ def _parts(records: Mapping[str, _Record], /) -> tuple[Part, ...]:
                     yield from walked(records[member.part], f"{place}.", offset, about)
 
     @cache
-    def part(name: str, /) -> Part:
+    def plain(name: str, /) -> Part:
+        """A record without its settings, which other settings can state."""
         record = records[name]
         members = tuple(member for member in walked(record, "", 0, "") if not member.supplied)
         slots = tuple(
-            Slot(path=held.path, kind=SlotKind(held.kind), part=held.part or "", title=held.title, meaning=held.meaning, record=part(held.part) if held.part in records else None)
+            Slot(path=held.path, kind=SlotKind(held.kind), part=held.part or "", title=held.title, meaning=held.meaning, record=plain(held.part) if held.part in records else None)
             for held in members
             if held.kind in set(SlotKind)
         )
         kind = Part if record.role is None else Stage
-        made = kind(
+        return kind(
             **{field: getattr(record, field) for field in kind.__struct_fields__ if field in _Record.__struct_fields__},
             controls=tuple(member for member in members if member.kind not in set(SlotKind)),
             parts=tuple(slot for slot in slots if slot.kind is SlotKind.PART),
             slots=tuple(slot for slot in slots if slot.kind is not SlotKind.PART),
         )
-        return msgspec.structs.replace(made, settings=tuple(_settled(preset, made) for preset in record.presets))
+
+    @cache
+    def part(name: str, /) -> Part:
+        made = plain(name)
+        parts, slots = (tuple(msgspec.structs.replace(slot, record=None if slot.record is None else part(slot.part)) for slot in held) for held in (made.parts, made.slots))
+        return msgspec.structs.replace(made, parts=parts, slots=slots, settings=tuple(_settled(preset, made, plain) for preset in records[name].presets))
 
     return tuple(map(part, records))
 
 
-def _settled(preset: Preset, part: Part, around: tuple[tuple[Preset, str], ...] = (), /) -> Preset:
-    """Lays the arrays of a setting out by entry, and names what the number of an entry or a word stands for, `around` the settings a row lies in with its place there."""
+class _Field(Preset, frozen=True):
+    """A field as a setting states it, a look of its `stage` without a name."""
+
+    stage: str = ""
+
+
+def _settled(preset: Preset, part: Part, records: Callable[[str], Part], around: tuple[tuple[Preset, str], ...] = (), /) -> Preset:
+    """Lays the arrays of a setting out by entry, names what the number of an entry or a word stands for, and states the fields it follows, `around` the settings a row lies in with its place there."""
     arrays = {control.path.rpartition("[")[0]: control.lanes for control in part.controls if control.path.endswith("]")}
     values = dict(
         chain.from_iterable(
@@ -389,13 +435,24 @@ def _settled(preset: Preset, part: Part, around: tuple[tuple[Preset, str], ...] 
         lists = (_entries(held, joined(place, control.entries)) for held, place in frames)
         return next((names[number - 1] for names in lists if 0 < number <= len(names)), "")
 
-    records = {slot.path: slot.record for slot in part.slots if slot.record is not None}
-    rows = {path: tuple(_settled(row, records[path], enclosing(path)) for row in held) for path, held in preset.rows.items()}
+    def followed(path: str, answer: Mapping[str, object], /) -> Mapping[str, object]:
+        """States what a control or a guide follows, a guide giving its numbers as they are."""
+        control, knots = controls.get(path), msgspec.convert(answer.get("knots", ()), tuple[tuple[float, tuple[float, ...]], ...])
+        points = {"knots": [[place, control.stated(lanes) if control is not None else lanes if len(lanes) > 1 else lanes[0]] for place, lanes in knots]} if knots else {}
+        if "field" not in answer:
+            return {**answer, **points}
+        field = msgspec.convert(answer["field"], _Field)
+        stage = records(field.stage)
+        return {**answer, **points, "field": stage.document(_settled(field, stage, records))}
+
+    controls, lists = {control.path: control for control in part.controls}, {slot.path: slot.record for slot in part.slots if slot.record is not None}
+    rows = {path: tuple(_settled(row, lists[path], records, enclosing(path)) for row in held) for path, held in preset.rows.items()}
     return msgspec.structs.replace(
         preset,
         values={control.path: values[control.path] for control in part.controls if control.path in values and not control.named},
         names={**preset.names, **{control.path: name for control in part.controls if control.path in values and control.named and (name := called(control))}},
         rows=rows,
+        follows={path: followed(path, msgspec.convert(answer, dict[str, object])) for path, answer in preset.follows.items()},
         bases={**preset.bases, **{joined(f"{path}[{index}]", place): base for path, held in rows.items() for index, row in enumerate(held) for place, base in row.bases.items()}},
     )
 
@@ -411,6 +468,21 @@ def _words(preset: Preset, /) -> Iterator[tuple[int | float, str]]:
     for row in chain.from_iterable(preset.rows.values()):
         yield from ((number, row.name) for number in row.values.get("name", ()))
         yield from _words(row)
+
+
+def path_steps(path: str, /) -> tuple[str | int, ...]:
+    """Splits a path into the names and positions it passes."""
+    return tuple(int(step[1:-1]) if step.startswith("[") else step for step in re.findall(r"[^.\[\]]+|\[\d+\]", path))
+
+
+def nested(rows: Iterable[tuple[tuple[str | int, ...], object]], /) -> dict[str, object]:
+    """Builds the record that holds each value at its path, a run of positions as a list."""
+
+    def built(held: Iterable[tuple[tuple[str | int, ...], object]], /) -> object:
+        within = {step: inner[0][1] if not inner[0][0] else built(inner) for step, inner in grouped((steps[0], (steps[1:], value)) for steps, value in held).items()}
+        return [within[position] for position in sorted(step for step in within if isinstance(step, int))] or within
+
+    return msgspec.convert(built(rows), dict[str, object])
 
 
 def joined(path: str, name: str, /) -> str:
@@ -430,4 +502,4 @@ def packaged_listing() -> Outcome[Listing]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channel", "Control", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "Value", "packaged_listing"]
+__all__ = ["Channel", "Control", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "Value", "nested", "packaged_listing"]

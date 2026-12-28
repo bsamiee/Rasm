@@ -379,7 +379,7 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Properties at the density of the least detailed file, on the UV layer the set states or on none. An area of it repeats along no edge it was cut at.
         """
         span, part, heights = self.covered(area), self.window(area), self._heights
-        fields = dict(chain.from_iterable(texts.items() for texts in reversed(self.fields.values())))
+        fields = dict(chain.from_iterable(texts.items() for texts in reversed(tuple(self.fields.values()))))
 
         def raised(planes: Mapping[str, Plane], /) -> dict[str, Plane]:
             if "height" not in planes or (heights is not None and depth is None):
