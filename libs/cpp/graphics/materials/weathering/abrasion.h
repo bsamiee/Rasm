@@ -59,7 +59,7 @@ typedef struct ROLE(wear, 0.5F) material_abrasion {
 #ifdef __METAL_VERSION__
     auto tools(const Surface_state held) const -> struct Abrasion;
 
-    auto contact(const Surface_state held, const Dual<2> face, const float already) const -> struct Abrasion_contact;
+    auto contact(const Surface_state held, const Dual<2> taken = Dual<2>()) const -> struct Abrasion_contact;
 #endif
     WEAR
 } material_abrasion;
@@ -83,7 +83,7 @@ static_assert(sizeof(material_abrasive) == 68U + sizeof(material_lay) && alignof
 struct Abrasion_contact {
     Dual<2> hardness MEANING("Mohs over 10 of the matter under the tool");
     Dual<2> body MEANING("The same for the whole face, which a tool wider than its grains feels") = hardness.without_unresolved_variance();
-    Worked_relief relief MEANING("Face the first tool meets, its height over the plane that tool rests on"){};
+    Worked_relief relief MEANING("Face the first tool meets, its height over the line of the face"){};
     Dual<2> edge MEANING("Meters to the border of this grain, negative inside, the lowest number where none is in reach") = -FLT_MAX;
     float breadth MEANING("Width of the grain in meters") = INFINITY;
     bool distinct MEANING("False where the pixel holds many such grains") = true;
@@ -346,8 +346,7 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
     return {.passes = passes, .site = held.site, .stock = held.stock, .load = load * (years > 0.0F ? metal::min(years, held.age) : 1.0F)};
 }
 
-[[gnu::always_inline]] inline auto material_abrasion::contact(const Surface_state held, const Dual<2> face, const float already) const -> Abrasion_contact {
-    constexpr float least = 1.0e-7F;
+[[gnu::always_inline]] inline auto material_abrasion::contact(const Surface_state held, const Dual<2> taken) const -> Abrasion_contact {
     const float span = fold(Steps<field_rows_limit>(passes.count), 0.0F, [&](const uint index, const float widest) {
         const material_abrasive pass = passes.first[index];
         return pass.reference > 0.0F ? metal::max(widest, pass.bridging) : widest;
@@ -364,20 +363,26 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
     };
     const float2 shape = span > 0.0F ? surveyed() : float2(0.0F);
     const Dual<2> body = held.body_hardness > 0.0F ? Dual<2>(held.body_hardness) : held.hardness.without_unresolved_variance();
-    const float level = already > least ? metal::min(face.value + already, 0.0F) : face.value;
-    return {.hardness = body, .body = body, .relief = {.height = with<&Dual<2>::value>(face, level), .depth = metal::abs(level), .breadth = shape.x}, .crest = shape.y};
+    const Dual<2> line = (metal::isfinite(held.bed.value) ? held.bed.without_unresolved_variance() : Dual<2>()) - held.leveled.field();
+    const Dual<2> ground = held.height + taken - line;
+    const Dual<2> face = held.coat + taken - line;
+    const float level = metal::max(ground.value, metal::min(face.value, 0.0F));
+    const Dual<2> relief = ground.value > 0.0F ? ground : face;
+    return {.hardness = body, .body = body, .relief = {.height = with<&Dual<2>::value>(relief, level), .depth = metal::abs(level), .breadth = shape.x}, .crest = shape.y};
 }
 
-[[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Dual<2> { return tools(held)(contact(held, held.coat, held.taken)).loss; }
+[[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Dual<2> { return tools(held)(contact(held)).loss; }
 
 [[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const Abrasion passing = tools(held);
     const Abraded own = passing(with<&Abrasion_contact::hardness, &Abrasion_contact::edge, &Abrasion_contact::breadth, &Abrasion_contact::distinct>(
-        contact(held, held.coat + taken, held.taken - taken.value), held.hardness, held.constituent_edge, held.constituent_breadth, held.constituent_breadth > held.site.footprint()));
+        contact(held, taken), held.hardness, held.constituent_edge, held.constituent_breadth, held.constituent_breadth > held.site.footprint()));
     const Surface_state level = held.raised(taken.without_unresolved_variance() - own.loss.without_unresolved_variance());
     const auto planed = [&](const Dual<2> face) { return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(face, own.relief.height.variance, own.relief.height.slope_covariance); };
     const bool covered = held.coat.value > held.height.value;
-    return passing.finished(level.with<&Surface_state::height, &Surface_state::coat>(covered ? level.height : planed(level.height), planed(level.coat)), own);
+    return passing.finished(
+        level.with<&Surface_state::height, &Surface_state::coat, &Surface_state::leveled>(covered ? level.height : planed(level.height), planed(level.coat), held.leveled.field() - own.relief.crest),
+        own);
 }
 
 #endif
