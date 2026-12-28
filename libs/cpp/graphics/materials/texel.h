@@ -161,13 +161,13 @@ typedef enum material_property : uint32_t {
     material_property_coat_darkening STORED(surface.coat_darkening) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the coat traps over the body") = 52U,
     material_property_coat_thickness STORED(surface.coat_thickness) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the coat that sets its color") = 53U,
     material_property_fuzz_roughness STORED(surface.fuzz_roughness) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the fibers or dust") = 54U,
-    material_property_thin_film_weight STORED(surface.film_weight) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the interference film covers") = 55U,
+    material_property_thin_film_weight STORED(surface.film_weight) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the interference film covers") = 63U,
     material_property_fuzz STORED(surface.fuzz) COLORED EXCHANGE("fuzz_color", "fuzz_weight")
         PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of upright fibers or dust, linear Rec.709, and their weight") = 56U,
     material_property_thin_film_thickness STORED(surface.film_thickness) EXCHANGED PARAMETER(parameter_unit_micrometer, 0.0F, __FLT_MAX__, "Thickness of the interference film") = 60U,
     material_property_thin_film_ior STORED(surface.film_ior) EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of that film") = 61U,
     material_property_conductor_weight STORED(surface.conductor_weight) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the light the metal reflects") = 62U,
-    material_property_geometry_opacity STORED(surface.opacity) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the texel matter covers") = 63U,
+    material_property_geometry_opacity STORED(surface.opacity) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the texel matter covers") = 55U,
     material_property_emission STORED(surface.emission) COLORED EXCHANGE("emission_color", "emission_luminance")
         PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Color of emitted light, linear Rec.709, and its luminance") = 64U,
     material_property_haze STORED(surface.haze)
@@ -202,7 +202,8 @@ typedef enum material_property : uint32_t {
     material_property_wear STORED(wear) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Progress of abrasion") = 94U,
     material_property_worn STORED(worn) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Depth taken below the top of the last stage") = 95U,
     material_property_edge_distance STORED(edge_distance) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the edge of the unit, negative inside") = 96U,
-    material_property_constituent_edge STORED(constituent_edge) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the border of the grain in view, negative inside, the lowest number where the body has none") = 144U,
+    material_property_constituent_edge STORED(constituent_edge)
+        PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the border of the grain in view, negative inside, the lowest number where the body has none") = 144U,
     material_property_constituent_breadth STORED(constituent_breadth) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of that grain, the largest number where the body has none") = 145U,
     material_property_joint_width STORED(joint_width) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the joint the texel lies in") = 146U,
     material_property_joint_depth STORED(joint_depth) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of that joint below the units") = 147U,

@@ -32,12 +32,12 @@ typedef struct metal_surface_properties {
     float coat_darkening;
     float coat_thickness;
     float fuzz_roughness;
-    float film_weight;
+    float opacity;
     simd_float4 fuzz;
     float film_thickness;
     float film_ior;
     float conductor_weight;
-    float opacity;
+    float film_weight;
     simd_float4 emission;
     simd_float4 haze;
     simd_float4 fluorescence;
@@ -67,10 +67,10 @@ PRESET metal_surface_properties metal_surface_properties_dielectric = {
     .coat_ior = 1.6F,
     .coat_darkening = 1.0F,
     .fuzz_roughness = 0.5F,
+    .opacity = 1.0F,
     .fuzz = {1.0F, 1.0F, 1.0F, 0.0F},
     .film_ior = 1.4F,
     .conductor_weight = 1.0F,
-    .opacity = 1.0F,
     .emission = {1.0F, 1.0F, 1.0F, 0.0F},
     .haze = {1.0F, 1.0F, 1.0F, 0.0F},
     .fluorescence = {1.0F, 1.0F, 1.0F, 0.0F},
@@ -240,12 +240,12 @@ struct Highlight {
             .coat_darkening = coated.mean(first.coat_darkening, second.coat_darkening),
             .coat_thickness = coated.mean(first.coat_thickness, second.coat_thickness),
             .fuzz_roughness = fuzzed.mean(first.fuzz_roughness, second.fuzz_roughness),
-            .film_weight = seen.mean(first.film_weight, second.film_weight),
+            .opacity = metal::mix(first.opacity, second.opacity, share),
             .fuzz = tint(fuzzed, seen, first.fuzz, second.fuzz),
             .film_thickness = filmed.mean(first.film_thickness, second.film_thickness),
             .film_ior = filmed.mean(first.film_ior, second.film_ior),
             .conductor_weight = carrying(metallic).mean(first.conductor_weight, second.conductor_weight),
-            .opacity = metal::mix(first.opacity, second.opacity, share),
+            .film_weight = seen.mean(first.film_weight, second.film_weight),
             .emission = tint(emitted, seen, first.emission, second.emission),
             .haze = paired ? float4(safe_div(taken, float3(strongest)), strongest) : float4(metal_surface_properties_dielectric.haze),
             .fluorescence = tint(glowing, insulating, first.fluorescence, second.fluorescence),
