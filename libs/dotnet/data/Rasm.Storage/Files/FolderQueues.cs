@@ -30,8 +30,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
                     DedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
                     DedupeFor = dedupe.Bind(static stated => stated.For).ToNullable(),
                     HeldKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
-                }, at))
-            select outcome);
+                }, at))));
 
     private IO<WriteOutcome<WorkId>> Created(FolderPath folder, Option<WorkRow> spent, Func<WorkId, WorkRow> stated, Instant at)
         => from id in IO.lift(() => WorkId.From(Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset())))
