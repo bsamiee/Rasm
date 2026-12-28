@@ -72,6 +72,7 @@
             "strand_density": 1.3
         },
         "carbonized": {
+            "title": "Carbonized bamboo",
             "base": "moso",
             "source": "Phyllostachys edulis, steamed until its sugars brown. Densities a tenth below those of moso by estimate",
             "ground": [0.42, 0.24, 0.105],
@@ -112,6 +113,7 @@
             "ground_density": 0.4
         },
         "green": {
+            "title": "Green bamboo",
             "base": "moso",
             "source": "Living stalk with its skin. Color estimated, yellower than the fresh moso measured for young",
             "skin": [0.365, 0.375, 0.048],
@@ -124,10 +126,11 @@
             "seed": 5,
             "nodes": "green"
         },
-        "young": { "base": "green", "source": "First summer, dusted with wax. Color: fresh moso at L* 40.9, a* -6.7, b* 17.6, Polymer Degradation and Stability, S0141391001001926", "skin": [0.118, 0.124, 0.057], "skin_roughness": 0.42, "nodes": "young", "seed": 7 },
+        "young": { "title": "Young bamboo", "base": "green", "source": "First summer, dusted with wax. Color: fresh moso at L* 40.9, a* -6.7, b* 17.6, Polymer Degradation and Stability, S0141391001001926", "skin": [0.118, 0.124, 0.057], "skin_roughness": 0.42, "nodes": "young", "seed": 7 },
         "branching": { "base": "green", "source": "Upper stalk, where each node bears branches and the length above it is grooved", "nodes": "branching", "radius": 0.016, "wall": 0.004, "seed": 8 },
         "guadua": { "base": "green", "source": "Guadua angustifolia, white at the nodes. Walls of 8 to 24 mm up the stalk, estimated color", "skin": [0.2, 0.24, 0.05], "nodes": "guadua", "radius": 0.055, "wall": 0.015, "seed": 9 },
         "black": {
+            "title": "Black bamboo",
             "base": "green",
             "source": "Phyllostachys nigra, turned black in its third year. Color estimated",
             "skin": [0.022, 0.015, 0.011],
@@ -138,6 +141,7 @@
             "seed": 10
         },
         "dried": {
+            "title": "Dried bamboo",
             "base": "green",
             "source": "Dried stalk of a fence with its skin. Color: middle third of Poly Haven bamboo_wall",
             "skin": [0.291, 0.187, 0.112],
@@ -153,8 +157,19 @@
             "split": 0.0012,
             "stains": "culm_mold"
         },
-        "mature": { "base": "green", "source": "Cut poles of three to four years, 91 mm at the butt. Color: moso at L* 59.6, a* -0.61, b* 16.6, J. Korean Wood Sci. Technol. 51(6), 447", "skin": [0.322, 0.274, 0.17], "skin_roughness": 0.36, "nodes": "mature", "radius": 0.0455, "wall": 0.0095, "seed": 15 },
+        "mature": {
+            "title": "Mature bamboo",
+            "base": "green",
+            "source": "Cut poles of three to four years, 91 mm at the butt. Color: moso at L* 59.6, a* -0.61, b* 16.6, J. Korean Wood Sci. Technol. 51(6), 447",
+            "skin": [0.322, 0.274, 0.17],
+            "skin_roughness": 0.36,
+            "nodes": "mature",
+            "radius": 0.0455,
+            "wall": 0.0095,
+            "seed": 15
+        },
         "steamed": {
+            "title": "Steamed bamboo",
             "base": "mature",
             "source": "The same poles steamed at 140 degrees Celsius. Color: L* 24.3, a* 6.3, b* 8.0, J. Korean Wood Sci. Technol. 51(6), 447. Colors inside and densities estimated",
             "skin": [0.063, 0.037, 0.027],
@@ -166,7 +181,19 @@
             "strand_density": 1.2,
             "seed": 16
         },
-        "weathered": { "base": "dried", "source": "Seasons outdoors, split and spotted. Color: darker third of Poly Haven bamboo_wall", "skin": [0.186, 0.112, 0.064], "skin_roughness": 0.62, "splitting": 0.45, "split": 0.0028, "stains": "culm_lichen", "seed": 11, "ground_density": 0.3, "strand_density": 1.2 },
+        "weathered": {
+            "title": "Weathered bamboo",
+            "base": "dried",
+            "source": "Seasons outdoors, split and spotted. Color: darker third of Poly Haven bamboo_wall",
+            "skin": [0.186, 0.112, 0.064],
+            "skin_roughness": 0.62,
+            "splitting": 0.45,
+            "split": 0.0028,
+            "stains": "culm_lichen",
+            "seed": 11,
+            "ground_density": 0.3,
+            "strand_density": 1.2
+        },
         "split_strips": { "base": "moso", "source": "Strips woven into a wall. Color: Poly Haven bamboo_wall_03, its middle half and palest tenth", "ground": [0.418, 0.254, 0.143], "strand": [0.25, 0.142, 0.072], "nodes": { "color": [0.19, 0.1, 0.05] }, "lining": [0.42, 0.27, 0.16], "seed": 12 },
         "raw_strips": { "base": "moso", "source": "Color: raw moso at L* 63.9, a* 5.0, b* 20.9, Forests 2022, f13071091. The strands are darker by estimate", "ground": [0.47, 0.332, 0.197], "strand": [0.31, 0.2, 0.105], "nodes": { "color": [0.29, 0.18, 0.09] }, "seed": 13 },
         "veneer": { "base": "moso", "source": "Color: Poly Haven bamboo_veneer, its paler third and darkest tenth", "ground": [0.661, 0.437, 0.231], "strand": [0.55, 0.33, 0.155], "nodes": { "color": [0.52, 0.31, 0.145] }, "seed": 14 }
