@@ -14,7 +14,7 @@
                     "second": { "absorption": [140, 6500, 5200], "scattering": [4000, 4000, 4000], "ior": 1.53 },
                     "share": 0.8
                 },
-                "inclusions": [{ "content": 0.0 }, { "content": 0.0 }],
+                "inclusions": [{ "bodies": { "volume": 0.0 } }, { "bodies": { "volume": 0.0 } }],
                 "faces": [{ "swell": { "base": "melt", "amplitude": 8.27e-5, "wavelength": 0.02 }, "roughness": 0.17 }, { "swell": { "amplitude": 0.0 } }],
                 "thickness": 0.02
             }
@@ -35,7 +35,7 @@
                     "second": { "absorption": [350, 450, 9000], "scattering": [4000, 4000, 4000], "ior": 1.53 },
                     "share": 0.8
                 },
-                "inclusions": [{ "content": 0.0 }, { "content": 0.0 }],
+                "inclusions": [{ "bodies": { "volume": 0.0 } }, { "bodies": { "volume": 0.0 } }],
                 "faces": [{ "swell": { "base": "melt", "amplitude": 8.27e-5, "wavelength": 0.02 }, "roughness": 0.17 }, { "swell": { "amplitude": 0.0 } }],
                 "thickness": 0.02
             }

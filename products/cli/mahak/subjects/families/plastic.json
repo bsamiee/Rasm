@@ -72,7 +72,7 @@
                 "base": "resin",
                 "matrix": { "absorption": [9000, 2200, 420], "scattering": [2600, 2600, 2600], "ior": 1.49 },
                 "zoning": { "second": { "absorption": [1500, 700, 260], "scattering": [6000, 6000, 6000], "ior": 1.49 }, "share": 0.35, "content": { "clouds": { "size": 0.012, "stretch": 1.0, "contrast": 2.6, "hurst": 0.25 } } },
-                "inclusions": [{ "content": 0.0 }, { "content": 0.0 }],
+                "inclusions": [{ "bodies": { "volume": 0.0 } }, { "bodies": { "volume": 0.0 } }],
                 "cords": { "amplitude": 0.0 },
                 "faces": [{ "swell": { "amplitude": 0.0 }, "roughness": 0.48 }, { "swell": { "amplitude": 0.0 } }],
                 "thickness": 0.012
