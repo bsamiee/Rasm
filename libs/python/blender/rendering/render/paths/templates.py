@@ -39,7 +39,7 @@ from rasm.records.fields import Identifier
 from rasm.records.files import nearest_folder
 from rasm.records.transactions import commit, unwrap
 from rasm.render.cameras import render_views
-from rasm.render.paths.edits import Bump, output_replace, output_version, Replace
+from rasm.render.paths.edits import output_replace, output_version
 from rasm.render.paths.images import frame_file, NATIVE, project_path_variable
 from rasm.render_jobs.outputs import Field, Fields, NumberField, NumberKey, Output, OutputName, TextField, TextKey
 
@@ -319,7 +319,7 @@ def output_folder(call: Call) -> Outcome[OperatorResult]:
 class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
     """Output settings of every scene, which keep `render.filepath` to them, with their commands and panel.
 
-    The panel shows the take, the folder, and the settings with their presets. `replace` and `step` edit File Output nodes, for a menu of the node editor.
+    The panel shows the take, the folder, and the settings with their presets. `output_replace` and `output_version` edit File Output nodes, for a menu of the node editor.
     """
 
     key: ClassVar[Identifier] = "output_paths"
@@ -328,11 +328,7 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
         key="outputs", form=Outputs, owner=bpy.types.Scene, update=reconciling(bpy.types.Scene, lambda _scene, addon: _refreshed(addon).map(lambda _: NOTHING))
     )
     prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
-    take: ClassVar[Operator] = output_take
-    folder: ClassVar[Operator] = output_folder
-    replace: ClassVar[Operator[Replace]] = output_replace
-    step: ClassVar[Operator[Bump]] = output_version
-    panel: ClassVar[Panel] = Panel(key=key, items=(Button(take), Button(folder), Form(attachment, presets=Preset(key=key, decoder=msgspec.json.Decoder(Snapshot)))), default_closed=True)
+    panel: ClassVar[Panel] = Panel(key=key, items=(Button(output_take), Button(output_folder), Form(attachment, presets=Preset(key=key, decoder=msgspec.json.Decoder(Snapshot)))), default_closed=True)
 
     @classmethod
     def path(cls, addon: Addon, scene: bpy.types.Scene, /, *, day: datetime.date | None = None, file: Path | None = None) -> Outcome[OutputPath]:
@@ -343,8 +339,9 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
 
         return OutputPath.read(scene, namespace=addon.manifest.id, file=file).bind(lambda kept: kept.map(Ok).default_with(lambda: cls.attachment.read(addon, scene).bind(stated)))
 
+    @staticmethod
     @contextmanager
-    def declarations(self, addon: Addon) -> Generator[Declarations]:
+    def declarations(addon: Addon) -> Generator[Declarations]:
         """Returns the commands and what recomposes the paths: a load, a save, and a renamed layer or folder."""
         with addon.scheduler.deferred(lambda: _refreshed(addon).map(lambda _: NOTHING)) as schedule:
 
@@ -353,10 +350,10 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
                 return Ok(None)
 
             yield (
-                self.replace,
-                self.step,
-                self.take,
-                self.folder,
+                output_replace,
+                output_version,
+                output_take,
+                output_folder,
                 Handler(bpy.app.handlers.load_post, lambda _: _refreshed(addon)),
                 Handler(bpy.app.handlers.save_pre, lambda path: _refreshed(addon, Path(path) if path else None)),
                 Handler(bpy.app.handlers.save_post, lambda _: _refreshed(addon)),
@@ -371,4 +368,4 @@ def path_version(addon: Addon, scene: bpy.types.Scene, /) -> int | None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OutputPath", "ScenePaths"]
+__all__ = ["OutputPath", "ScenePaths", "output_folder", "output_take"]

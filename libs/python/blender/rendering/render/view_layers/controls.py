@@ -340,15 +340,6 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [COMMANDS]
 
-    solo: ClassVar[Operator] = view_layer_solo
-    rename: ClassVar[Operator[Renaming]] = view_layer_rename
-    tint: ClassVar[Operator[Tinting]] = view_layer_tint
-    copy: ClassVar[Operator[Copying]] = view_layer_copy
-    paste: ClassVar[Operator[Pasting]] = view_layer_paste
-    split: ClassVar[Operator[Splitting]] = view_layer_split
-    restrict: ClassVar[Operator[Restricting]] = collection_state
-    copy_freestyle: ClassVar[Operator] = freestyle_copy
-
     @cached_property
     def override(self) -> Operator[Overriding]:
         """Command that renders the active layer whole in one of the materials."""
@@ -358,7 +349,8 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Registers the materials a layer can show and every command, whichever panels are placed."""
-        return *(setup.ownership for setup in self.materials), self.solo, self.rename, self.tint, self.override, self.copy, self.paste, self.split, self.restrict, self.copy_freestyle
+        commands = (view_layer_solo, view_layer_rename, view_layer_tint, self.override, view_layer_copy, view_layer_paste, view_layer_split, collection_state, freestyle_copy)
+        return *(setup.ownership for setup in self.materials), *commands
 
     # --- [PANELS]
 
@@ -373,7 +365,8 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             move=_moved,
         )
         commands = Layout.grid(
-            *map(Button, (self.solo, self.rename, self.tint, self.split)), *(Button(command, enum=member) for command, member in ((self.override, "setup"), (self.copy, "part"), (self.paste, "scope")))
+            *map(Button, (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
+            *(Button(command, enum=member) for command, member in ((self.override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))),
         )
         return Panel(key="layers", title="View Layers", items=(Layout(layers, prerequisites=(self,)), separator("LINE"), commands), default_closed=True)
 
@@ -401,7 +394,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def freestyle(self) -> Panel:
         """Freestyle presets, and the active layer's settings copied to the others."""
         presets = PresetList(preset=Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle)), current=_freestyle_read, apply=_freestyle_written)
-        return Panel(key="freestyle", items=(Layout(presets, Button(self.copy_freestyle), prerequisites=(self,)),), default_closed=True)
+        return Panel(key="freestyle", items=(Layout(presets, Button(freestyle_copy), prerequisites=(self,)),), default_closed=True)
 
     @cached_property
     def line_art(self) -> Panel:
@@ -417,4 +410,4 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LayerControls"]
+__all__ = ["LayerControls", "collection_state", "freestyle_copy", "view_layer_copy", "view_layer_paste", "view_layer_rename", "view_layer_solo", "view_layer_split", "view_layer_tint"]
