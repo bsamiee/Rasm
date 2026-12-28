@@ -34,7 +34,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS
+from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS, SETTLED
 from rasm.materials.interchange.trees import changes, float_values, Link, LiveTree, OUTPUT_VALUE, Record, recorded, remember, remembered, restored, SOCKET_KINDS, SOCKET_TYPES, Term, typed_value
 from rasm.materials.surfaces.closures import stock_default
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
@@ -335,10 +335,10 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
             if composite is None:
                 raise refused(expr, f"MaterialX has no node like {title}")
             given = {name: _GENERATED if term is None and name == "Vector" and "Tex" in expr.kind.__name__ else term for name, term in terms.items()}
-            settled = {name: term for name, term in given.items() if name in composite.settled and isinstance(term, int | float)}
+            settled = {name: term for name, term in given.items() if name in SETTLED and isinstance(term, int | float)}
             linked = {name: term for name, term in given.items() if name not in settled and term is not None}
             shapes = {name: socket_type_of(term) for name, term in linked.items()} | {name: shape for name, shape in live.behind(expr).sockets.items() if name in linked}
-            body = composite.body(settled | {name: Expr(kind=bpy.types.NodeGroupInput, socket=name, socket_type=shapes[name]) for name in linked}, expr)
+            body = composite(settled | {name: Expr(kind=bpy.types.NodeGroupInput, socket=name, socket_type=shapes[name]) for name in linked}, expr)
             if body is None:
                 raise refused(expr, f"MaterialX states no {title} with these settings")
             ports = {createValidName(name.lower()): name for name in linked}
