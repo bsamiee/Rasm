@@ -1,4 +1,3 @@
-using Rasm.RhinoCommon.Documents.Grasshopper;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
