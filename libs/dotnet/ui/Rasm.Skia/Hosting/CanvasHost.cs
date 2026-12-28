@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Reactive.Concurrency;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Skia.Layout;
@@ -15,7 +16,7 @@ namespace Rasm.Skia.Hosting;
 [Description("Puts an interface on a canvas that is drawn already. Send it a Stage before the first Draw, with a Panel where Tab leaves at the last stop, or a Window where the canvas fills one")]
 public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : IPaneHost {
     private readonly int _thread = Environment.CurrentManagedThreadId;
-    private readonly SynchronizationContext? _context = SynchronizationContext.Current;
+    private readonly SynchronizationContextScheduler? _scheduler = SynchronizationContext.Current is { } context ? new(context) : null;
     private readonly ConcurrentQueue<Action> _posted = new();
     private readonly CancellationTokenSource _prefetching = new();
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
@@ -129,8 +130,8 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     public IO<T> Invoke<T>(IO<T> work) => IO.liftVAsync(env => Thread.RunAsync(() => work.RunAsync(env)));
 
     private void Post(Action work) {
-        if (_context is { } context) {
-            context.Post(static state => ((Action)state!)(), work);
+        if (_scheduler is { } scheduler) {
+            _ = scheduler.Schedule(work);
             return;
         }
 
