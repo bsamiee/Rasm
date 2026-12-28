@@ -160,8 +160,10 @@ MEANING("Straight color of a line a share of the way from the first of its own p
     const simd_float4* const colors, const uint32_t count, const float share) {
     const float place = (share < 0.0F ? 0.0F : share > 1.0F ? 1.0F : share) * STATIC_CAST(float, count - 1U);
     const uint32_t low = STATIC_CAST(uint32_t, place);
+#pragma clang unsafe_buffer_usage begin
     const simd_float4 first = colors[low];
     const simd_float4 last = colors[low + 1U < count ? low + 1U : low];
+#pragma clang unsafe_buffer_usage end
     const float part = place - STATIC_CAST(float, low);
     const float alpha = first.w + (last.w - first.w) * part;
     const float gain = alpha > 0.0F ? 1.0F / alpha : 0.0F;
