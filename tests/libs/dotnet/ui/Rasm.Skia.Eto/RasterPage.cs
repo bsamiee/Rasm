@@ -43,7 +43,7 @@ internal sealed class RasterPage : IDisposable, IAsyncDisposable {
 
     internal InterfaceSession<TState> Opened<TState>(Interface<TState> declared, StateSource<TState> state, StateSource<SessionLayout> layout) where TState : notnull
         => (from appearance in Host.Appearance
-            from store in Store.Open(state, appearance.Format)
+            from store in state.Open(appearance.Format)
             from kept in _opened.SwapIO(held => held.Add(store))
             from session in (declared with { Theme = theme => declared.Theme(theme) with { Motion = MotionLevel.None } }).Open(Host, store, layout, Clock)
             from shown in _opened.SwapIO(held => held.Add(session))

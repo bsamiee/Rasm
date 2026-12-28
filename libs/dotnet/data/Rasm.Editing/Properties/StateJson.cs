@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -6,9 +8,25 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Rasm.Editing.Properties;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+file sealed record Writing<TState>(Property<TState> Setting, TState State, JsonSerializerOptions Options) : IShapeReader<KeyValuePair<string, JsonNode?>> where TState : notnull {
+    public KeyValuePair<string, JsonNode?> Read<T>() where T : notnull
+        => new(Setting.Key.Identifier, Setting is Property<TState, T> setting && setting.Read(State).ToSeq() is [var held] ? JsonSerializer.SerializeToNode(held, Options) : null);
+}
+
+file sealed record Reading<TState>(Property<TState> Setting, TState State, JsonNode? Stored, JsonSerializerOptions Options) : IShapeReader<Fin<TState>> where TState : notnull {
+    public Fin<TState> Read<T>() where T : notnull
+        => from setting in Setting is Property<TState, T> typed ? Fin.Succ(typed) : Fault.Of(EditingReason.Unfit, Setting.Key)
+           from held in Try.lift(() => Optional(Stored.Deserialize<T>(Options)).ToFin(Fault.Of(EditingReason.Missing, Setting.Key))).Run()
+               .MapFail(error => Fault.Of(EditingReason.Unreadable, Setting.Key, inner: error))
+           from written in setting.Written(State, held)
+           select written;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class JsonCases {
+public static class StateJson {
     private const string Discriminator = "$type";
 
     extension(JsonSerializerOptions options) {
@@ -17,7 +35,34 @@ public static class JsonCases {
                 TypeInfoResolver = (options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(Cased),
                 Converters = { new MemberConverter() },
             };
+
+        [Description("Every setting of a state under its key, beside the ones an earlier read did not know")]
+        public JsonObject Stored<TState>(TState state, JsonObject? unknown = null) where TState : notnull {
+            Seq<Property<TState>> settings = Settings(state);
+            return new([.. settings.Map(setting => setting.Open(new Writing<TState>(setting, state, options))), .. Unknown(settings, unknown ?? new JsonObject())]);
+        }
+
+        [Description("Reads stored settings over a state to start from. A setting the file lacks keeps its start, and so does one that cannot be read or lies outside its limits, with the reason. Names no setting has come back as unknown")]
+        public (TState State, Seq<(Key Setting, Error Reason)> Refused, JsonObject Unknown) Restored<TState>(JsonObject stored, TState start) where TState : notnull {
+            Seq<Property<TState>> settings = Settings(start);
+            (TState state, Seq<(Property<TState> Setting, Error Reason)> refused) = Settled(start, settings.Filter(setting => stored.ContainsKey(setting.Key.Identifier)).Strict());
+            return (state, refused.Map(static row => (row.Setting.Key, row.Reason)).Strict(), new(Unknown(settings, stored)));
+
+            (TState, Seq<(Property<TState> Setting, Error Reason)>) Settled(TState from, Seq<Property<TState>> pending) {
+                (TState reached, Seq<(Property<TState> Setting, Error Reason)> left) = pending.Fold((State: from, Left: Seq<(Property<TState> Setting, Error Reason)>()), (held, setting) =>
+                    setting.Open(new Reading<TState>(setting, held.State, stored[setting.Key.Identifier], options)).Match(
+                        Succ: next => (next, held.Left),
+                        Fail: reason => (held.State, held.Left.Add((setting, reason)))));
+                return left.IsEmpty || left.Count == pending.Count ? (reached, left) : Settled(reached, left.Map(static row => row.Setting).Strict());
+            }
+        }
     }
+
+    private static Seq<Property<TState>> Settings<TState>(TState state) where TState : notnull => Property.Derived(state).Filter(static property => property.Settable).Strict();
+
+    private static Seq<KeyValuePair<string, JsonNode?>> Unknown<TState>(Seq<Property<TState>> settings, JsonObject stored) where TState : notnull
+        => toSeq(stored).Filter(entry => !settings.Exists(setting => string.Equals(setting.Key.Identifier, entry.Key, StringComparison.Ordinal)))
+            .Map(static entry => KeyValuePair.Create(entry.Key, entry.Value?.DeepClone())).Strict();
 
     // --- [CASES]
 

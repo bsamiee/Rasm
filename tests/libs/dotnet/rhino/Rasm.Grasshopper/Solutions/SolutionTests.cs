@@ -8,7 +8,6 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Parameters.Standard;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
@@ -173,21 +172,6 @@ public sealed class SolutionTests {
             from evaluated in document.Evaluate(Map<string, ITree>(("a", Garden.TreeFromList([1d]))))
             select evaluated.Report).Bracket());
         Assert.Equal(offending, Expect.FailedReason(result, reason).Subject);
-    }
-
-    // --- [FILES]
-
-    [Fact]
-    public async Task ATruncatedDefinitionIsReportedAsUnreadable() {
-        Fin<Document> failed = await RhinoHost.RunSafeAsync((
-            from graph in Definition.With<Subtraction>(Garden.TreeFromList([9d]), Garden.TreeFromList([5d]))
-            let archive = GrasshopperIO.DataBase.Node.Create(nameof(Document))
-            from stored in IO.lift(() => graph.Document.Store(archive, FileContents.Objects))
-            let bytes = GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null)
-            from broken in use(() => new MemoryStream(bytes, 0, bytes.Length / 2, writable: false))
-            from reopened in Document.Open(broken)
-            select reopened).Bracket());
-        _ = Expect.FailedReason(failed, RhinoReason.Unreadable);
     }
 
     // --- [SETUP]

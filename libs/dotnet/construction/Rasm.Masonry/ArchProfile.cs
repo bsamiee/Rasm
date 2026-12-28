@@ -34,10 +34,8 @@ public sealed record ArchProfile(
     public double Thickest => ThickestFrom(0d);
 
     internal double ThickestFrom(double station)
-        => Bedding is ProfileLine.Struck struck
-            ? 0.98 * struck.Half.Arcs.Zip(struck.Half.Stations)
-                .Filter(pair => pair.First.Sweep > 0d && pair.Second * struck.Half.Length > station * struck.Length)
-                .Map(static pair => pair.First.Radius).Min(double.PositiveInfinity)
+        => Bedding is ProfileLine.Struck { Half: var half }
+            ? 0.98 * half.Arcs.Zip(half.Stations).Filter(pair => pair.First.Sweep > 0d && pair.Second > station).Map(static pair => pair.First.Radius).Min(double.PositiveInfinity)
             : double.PositiveInfinity;
 
     private static ProfileLine.Struck Chained(Seq<ArcTurn> turns) => new(ArcChain.About(Foot, turns, Tolerance).ThrowIfFail());

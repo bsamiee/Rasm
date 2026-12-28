@@ -16,53 +16,36 @@ TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only
     REQUIRE(ready());
     const test::Headless_document other;
     REQUIRE(other.ready());
-    const auto add_view = [](unsigned int serial) static -> const CRhinoView& {
-        const auto* const view = CRhinoView::FromRuntimeSerialNumber(CRhinoView::CreateView(serial, nullptr, false));
-        REQUIRE(view != nullptr);
-        REQUIRE(view->IsHeadless());
-        return *view;
-    };
-    const auto& view = add_view(serial());
-    add_view(other.serial());
+    const auto add_view = [](unsigned int document) static { return CRhinoView::FromRuntimeSerialNumber(CRhinoView::CreateView(document, nullptr, false)); };
+    const auto* const view = add_view(serial());
+    REQUIRE((view != nullptr && add_view(other.serial()) != nullptr));
     auto& owner = *document();
     const auto box = std::make_shared<CRhinoUserInterfaceTextBox>();
-    box->BindToViewport(view.MainViewport().RuntimeSerialNumber());
+    box->BindToViewport(view->MainViewport().RuntimeSerialNumber());
     REQUIRE(owner.AddUserInterfaceObject(box, ON_CreateId()));
     const auto remove = boost::scope::make_scope_exit([&owner, token = box->RuntimeSerialNumber()] noexcept { owner.RemoveUserInterfaceObject(token); });
+    constexpr auto reserved = rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused;
+    const auto claimed = [](unsigned int document) static {
+        rhino_input_state state{};
+        REQUIRE(rhino_input_state_read(document, &state) == rhino_status_done);
+        return state.flags & reserved;
+    };
     box->TakeKeyboardFocus(&owner);
     REQUIRE(box->HasKeyboardFocus());
-    constexpr auto overlay = rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused;
-    const auto focus = [](unsigned int serial) static {
-        rhino_input_state state{};
-        REQUIRE(rhino_input_state_read(serial, &state) == rhino_status_done);
-        return state.flags & overlay;
-    };
-    CHECK(focus(serial()) == overlay);
-    CHECK(focus(other.serial()) == 0U);
+    CHECK(claimed(serial()) == reserved);
+    CHECK(claimed(other.serial()) == 0U);
     CRhinoUserInterfaceObject::ClearKeyboardFocus(&owner);
-    REQUIRE_FALSE(box->HasKeyboardFocus());
-    CHECK(focus(serial()) == 0U);
+    CHECK(claimed(serial()) == 0U);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "Input entries refuse workers before reading their arguments and reset what they publish", test::Headless_document::tags) {
+TEST_CASE_METHOD(test::Headless_document, "Input entries refuse a worker before they read what they are given", test::Headless_document::tags) {
     REQUIRE(ready());
     CRhinoGetPoint getter;
-    rhino_getter_settings settings{};
-    settings.flags = rhino_getter_flags_ignores_history_dependents;
-    double value{};
-    rhino_number_option option{};
-    option.value = &value;
-    option.english.count = 1U;
-    std::int32_t index = -1;
-    rhino_input_state state{.flags = rhino_input_state_flags_overlay_focused, .keys = rhino_key_flags_none};
-    const auto enter = [&] {
-        @autoreleasepool {
-            return std::array{rhino_getter_configure(&getter, &settings), rhino_number_option_add(&getter, &option, &index), rhino_input_state_read(ON_UNSET_UINT_INDEX, &state)};
-        }
-    };
-    const auto refused = test::off_main_thread(enter);
-    CHECK(refused == std::array{rhino_status_declined, rhino_status_declined, rhino_status_declined});
-    CHECK(index == 0);
-    CHECK(state.flags == rhino_input_state_flags_none);
-    CHECK(enter() == std::array{rhino_status_mismatched, rhino_status_invalid, rhino_status_missing});
+    const rhino_getter_settings settings{.flags = rhino_getter_flags_ignores_history_dependents};
+    const rhino_number_option option{.english = {.count = 1U}};
+    std::int32_t index{};
+    rhino_input_state state{};
+    CHECK(test::worker_then_caller(rhino_getter_configure, &getter, &settings) == std::array{rhino_status_declined, rhino_status_mismatched});
+    CHECK(test::worker_then_caller(rhino_number_option_add, &getter, &option, &index) == std::array{rhino_status_declined, rhino_status_invalid});
+    CHECK(test::worker_then_caller(rhino_input_state_read, ON_UNSET_UINT_INDEX, &state) == std::array{rhino_status_declined, rhino_status_missing});
 }

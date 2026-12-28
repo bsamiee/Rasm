@@ -78,7 +78,7 @@ internal static class ProceduralKernels {
             ProceduralField.Distance distance => Interpreted(distance.Field, distance.Frame, static header => KernelRecord.Of(header).Called(ShaderFunction.Distance)),
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
                 KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
-            ProceduralField.Spread spread => Work.Draw(spread.Function, generated.Extent, Lenses.Spread),
+            ProceduralField.Spread spread => Work.Draw(spread, generated.Extent, Lenses.Spread),
             ProceduralField.Noise noise => Selections.Shown(noise, generated.Extent),
             ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, nameof(ProceduralField.STMap)),
             ProceduralField.DensityLayer layer => Formed(layer, generated.Extent),

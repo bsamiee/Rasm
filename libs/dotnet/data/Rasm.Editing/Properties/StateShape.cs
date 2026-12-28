@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Reflection;
@@ -17,10 +18,6 @@ namespace Rasm.Editing.Properties;
 
 public interface IShapeReader<TResult> {
     public TResult Read<T>() where T : notnull;
-}
-
-public interface IMemberReader<TOwner, TResult> where TOwner : notnull {
-    public TResult Read<T>(StateMember<TOwner, T> member) where T : notnull;
 }
 
 public closed partial record StateShape {
@@ -91,11 +88,15 @@ public closed partial record StateShape {
         private readonly ITypeShape _index;
         private readonly ITypeShape _element;
 
-        internal Mapping(ITypeShape index, ITypeShape element) => (_index, _element) = (index, element);
+        internal Mapping(ITypeShape index, ITypeShape element, Indexed indexed) => (_index, _element, Indexed) = (index, element, indexed);
 
         public StateShape Index => Of(_index);
         public StateShape Element => Of(_element);
-        public required Indexed Indexed { get; init; }
+        internal Indexed Indexed { get; }
+
+        public Fin<Seq<(object Key, object? Value)>> ToEntries(object? dictionary) => Indexed.ToEntries(dictionary);
+
+        public Fin<object> FromEntries(Seq<(object Key, object? Value)> entries) => Indexed.FromEntries(entries);
     }
 
     public sealed record Maybe : StateShape {
@@ -163,10 +164,7 @@ public closed partial record StateShape {
             => new Sequence(enumerableShape.ElementType) { Source = enumerableShape, Set = enumerableShape.IsSetType };
 
         public override object? VisitDictionary<TDictionary, TKey, TValue>(IDictionaryTypeShape<TDictionary, TKey, TValue> dictionaryShape, object? state = null)
-            => new Mapping(dictionaryShape.KeyType, dictionaryShape.ValueType) {
-                Source = dictionaryShape,
-                Indexed = new DictionaryForm<TDictionary, TKey, TValue>(dictionaryShape),
-            };
+            => new Mapping(dictionaryShape.KeyType, dictionaryShape.ValueType, new DictionaryForm<TDictionary, TKey, TValue>(dictionaryShape)) { Source = dictionaryShape };
 
         public override object? VisitSurrogate<T, TSurrogate>(ISurrogateTypeShape<T, TSurrogate> surrogateShape, object? state = null) {
             Option<StateShape> key = KeyOf(surrogateShape) || (typeof(TSurrogate) != typeof(T) ? Some(Of(surrogateShape.SurrogateType)) : None);
@@ -241,12 +239,7 @@ public closed partial record StateShape {
             ?? TypeShapeResolver.ResolveDynamic<T>()
             ?? ReflectionTypeShapeProvider.Default.GetTypeShape<T>());
 
-    public static StateShape Of<T, TProvider>() where T : notnull where TProvider : IShapeable<T>
-        => Of(TypeShapeResolver.Resolve<T, TProvider>());
-
     public static StateShape Of(Type type) => Of(Resolved(type));
-
-    public static StateShape Of(Type type, ITypeShapeProvider provider) => Of(provider.GetTypeShapeOrThrow(type));
 
     public static StateShape Of(ITypeShape shape)
         => s_shapes.GetOrAdd(shape) is StateShape built ? built : Fault.Of(EditingReason.Unreadable, shape.Type).Throw<StateShape>();
@@ -330,10 +323,8 @@ public closed partial record StateShape {
                 }))
             : None;
 
-    public static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> Keys<T, TKey>() where T : notnull where TKey : notnull => Keys<T, TKey>(CultureInfo.InvariantCulture);
-
-    public static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> Keys<T, TKey>(IFormatProvider? provider) where T : notnull where TKey : notnull
-        => KeyConversion<T, TKey>.For(provider);
+    public static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> Keys<T, TKey>(IFormatProvider? provider = null) where T : notnull where TKey : notnull
+        => KeyConversion<T, TKey>.For(provider ?? CultureInfo.InvariantCulture);
 
     internal static Option<Type> KeyedType(Type type)
         => MetadataOf(type).Match(
@@ -377,6 +368,76 @@ public closed partial record StateShape {
                .FoldM(made, static (owner, row) => row.Member.Written(owner, row.Value))
                .As()
            select whole;
+}
+
+internal abstract record Indexed {
+    public abstract Fin<Seq<(object Key, object? Value)>> ToEntries(object? dictionary);
+
+    public abstract Fin<object> FromEntries(Seq<(object Key, object? Value)> entries);
+}
+
+internal sealed record DictionaryForm<TDictionary, TKey, TValue> : Indexed where TKey : notnull {
+    private readonly IDictionaryTypeShape<TDictionary, TKey, TValue?> _shape;
+
+    internal DictionaryForm(IDictionaryTypeShape<TDictionary, TKey, TValue> shape) => _shape = (IDictionaryTypeShape<TDictionary, TKey, TValue?>)shape;
+
+    private IReadOnlyDictionary<TKey, TValue?> Read(TDictionary held) => _shape.GetGetDictionary()(held);
+
+    public Seq<KeyValuePair<TKey, TValue?>> Pairs(TDictionary held) => toSeq(Read(held));
+
+    public Option<TValue> Find(TDictionary held, TKey key) => Read(held).TryGetValue(key, out TValue? found) ? Optional(found) : None;
+
+    public CollectionConstructionOptions<TKey> Options(TDictionary held) {
+        Option<object> comparer = _shape.SupportedComparer is CollectionComparerOptions.None
+            ? None
+            : Optional(held?.GetType()).ToSeq().Bind(static type => toSeq(type.GetProperties(BindingFlags.Public | BindingFlags.Instance)))
+                .Find(static property => property is { CanRead: true, Name: nameof(Dictionary<,>.Comparer) or nameof(ImmutableDictionary<,>.KeyComparer) })
+                .Bind(property => Optional(property.GetValue(held)));
+        return _shape.SupportedComparer switch {
+            CollectionComparerOptions.EqualityComparer => new() { EqualityComparer = comparer.ValueUnsafe() as IEqualityComparer<TKey> },
+            CollectionComparerOptions.Comparer => new() { Comparer = comparer.ValueUnsafe() as IComparer<TKey> },
+            CollectionComparerOptions.None => default,
+        };
+    }
+
+    public Option<Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>> Made(CollectionConstructionOptions<TKey> options = default)
+        => _shape.ConstructionStrategy switch {
+            CollectionConstructionStrategy.Parameterized
+                => Some<Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>(pairs => _shape.GetParameterizedConstructor()(pairs.AsSpan(), in options)),
+            CollectionConstructionStrategy.Mutable
+                => Some<Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>(pairs => pairs.Fold(_shape.GetDefaultConstructor()(in options), (made, pair) => {
+                    _shape.GetInserter()(ref made, pair.Key, pair.Value);
+                    return made;
+                })),
+            CollectionConstructionStrategy.None => None,
+        };
+
+    public Option<Func<TDictionary, TKey, TValue?, TDictionary>> Put
+        => Made().Map<Func<TDictionary, TKey, TValue?, TDictionary>>(_ => (held, key, value) =>
+            held is IImmutableDictionary<TKey, TValue?> immutable && immutable.SetItem(key, value) is TDictionary updated
+                ? updated
+                : Made(Options(held)).Map(make => {
+                    Func<TKey, bool> matches = Read(make([KeyValuePair.Create(key, value)])).ContainsKey;
+                    Seq<KeyValuePair<TKey, TValue?>> pairs = Pairs(held).Strict();
+                    return make(pairs.Exists(pair => matches(pair.Key))
+                        ? pairs.Map(pair => matches(pair.Key) ? KeyValuePair.Create(pair.Key, value) : pair).Strict()
+                        : pairs.Add(KeyValuePair.Create(key, value)));
+                }).IfNone(held));
+
+    public override Fin<Seq<(object Key, object? Value)>> ToEntries(object? dictionary)
+        => dictionary is TDictionary held
+            ? Pairs(held).Map<(object Key, object? Value)>(static pair => (pair.Key, pair.Value))
+            : Fault.Of(EditingReason.Unfit, (dictionary?.GetType(), typeof(TDictionary)));
+
+    public override Fin<object> FromEntries(Seq<(object Key, object? Value)> entries)
+        => from make in Made().ToFin(Fault.Of(EditingReason.Missing, typeof(TDictionary)))
+           from pairs in entries.Traverse(static entry => entry switch {
+               (TKey key, TValue value) => Fin.Succ(KeyValuePair.Create(key, value)),
+               (TKey key, null) when default(TValue) is null => KeyValuePair.Create<TKey, TValue?>(key, default),
+               var (key, value) => Fault.Of(EditingReason.Unfit, (key.GetType(), value?.GetType(), typeof(TDictionary))),
+           }).As()
+           from made in Try.lift(() => Optional<object>(make(pairs)).ToFin(Fault.Of(EditingReason.Unfit, typeof(TDictionary)))).Run()
+           select made;
 }
 
 file sealed record Opening<TResult>(IShapeReader<TResult> Reader) : ITypeShapeFunc {

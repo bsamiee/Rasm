@@ -21,14 +21,8 @@ namespace Rasm.Imaging.Filters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PointSpread {
-    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread {
-        [Description("What stands in the opening beside the blades, each bending light its own way")]
-        public LensGlass Glass { get; init; } = LensGlass.Default;
-        [Description("Wavelengths in micrometers in the middle of what red, green and blue record, as behind the filters of a telescope. 0 for daylight as the eye sees it")]
-        public Vector3 Bands { get; init; }
-        [Description("Width of such a band over its middle")] public float Bandwidth { get; init; }
-        [Description("Fours of points averaged over a pixel, more for a star whose rings are finer than one. 0 for those daylight needs")] public int Samples { get; init; }
-    }
+    [Description("Star a point in focus becomes as its light bends around the opening and all that stands in it")]
+    public sealed record Diffraction(Cameras.Diffraction Star, Gamut Working) : PointSpread;
     [Description("Light of a point out of focus, by the blur of red, green, blue and alpha in pixels")]
     public sealed record Bokeh(LensPupil Pupil, Vector4 Radii) : PointSpread {
         public LensGlass Glass { get; init; } = LensGlass.Default;
@@ -37,12 +31,12 @@ public closed record PointSpread {
         public float Widest => TensorPrimitives.MaxMagnitude([Radii.X, Radii.Y, Radii.Z, Radii.W]);
     }
 
-    [Description("Where the light of one pixel lands, for a picture of a size")]
+    [Description("Where the light of one pixel lands. The frame is the whole picture, also where a part of it is drawn")]
     public Fin<Picture> Drawn(PixelExtent frame)
         => (this switch {
             Diffraction => 2 * int.Max(frame.ShortSide / 4, int.Min(frame.ShortSide, 128)) - 1,
             Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(bokeh.Widest) * bokeh.Pupil.Reach),
-        }).Bind(static side => PixelExtent.Validated(side, side)).Map(Picture (spread) => new Picture.Generated(spread, new ProceduralField.Spread(this)));
+        }).Bind(static side => PixelExtent.Validated(side, side)).Map(Picture (spread) => new Picture.Generated(spread, new ProceduralField.Spread(this, frame)));
 
     public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border) => Drawn(frame).Map(Picture (spread) => new Picture.Convolved(light, spread, border));
 

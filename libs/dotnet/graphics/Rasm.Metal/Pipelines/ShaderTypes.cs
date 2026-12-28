@@ -97,6 +97,9 @@ public static partial class ShaderTypes {
 
     public static Lens_glass Parameters(this LensGlass glass) => glass.Parameters(new HashSeed(glass.Seed, 0u, 0u).Parameters());
 
+    public static imaging_diffraction Parameters(this Diffraction star, PixelExtent frame, Gamut working)
+        => star.Parameters(star.Iris.Circumradius, new HashSeed(star.Glass.Seed, 0u, 0u).Parameters(), frame.ShortSide, working);
+
     extension(GamutCompression compression) {
         internal Vector3 Scale {
             get {
