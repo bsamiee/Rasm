@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rhino.Runtime.InteropWrappers;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
@@ -177,17 +177,17 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
                 => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Blend), blend.Continuity))),
             Blend { Spans: var spans, Continuity: var continuity, Center: var center } =>
                 (from curves in IO.lift(() => Shapes<Curve>.Typed(boundary))
-                 from profile in use(() => new SimpleArrayCurvePointer(curves))
-                 from surfaces in use(static () => new SimpleArrayGeometryPointer())
-                 from faces in Scopes.Acquired(Shapes<Surface>.Created(() => Native.Value<byte>(nameof(Blend), _ => {
+                 let loop = curves.Map(static curve => Interop.NativeGeometryConstPointer(curve)).ToArray()
+                 from faces in Scopes.Acquired(IO.lift(() => Native.GeometryRows(nameof(Blend), static made => Calls.Validated<Surface>(made.ValueUnsafe(), nameof(Blend)), surfaces => {
                      rhino_multi_blend options = center.Parameters with {
                          tolerance = conditions.Tolerances.Absolute,
                          angle_tolerance = conditions.Tolerances.Angle,
                          spans = spans,
                          continuity = (int)continuity,
                      };
-                     return ModelingNative.rhino_multi_blend_create((void*)profile.ConstPointer(), &options, (void*)surfaces.NonConstPointer());
-                 }, [.. curves]), surfaces.ToNonConstArray))
+                     fixed (nint* first = loop)
+                         return ModelingNative.rhino_multi_blend_create((void**)first, (nuint)loop.Length, &options, *surfaces);
+                 }, [.. curves])))
                  from breps in Scopes.Transfer(faces.Map(static face => Calls.Of(() => Brep.CreateFromSurface(face))))
                  select new Shapes<Brep>(breps)).Bracket(),
         });

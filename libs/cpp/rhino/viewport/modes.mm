@@ -406,14 +406,14 @@ auto replace_lights(CDisplayPipelineAttributes& attributes, std::span<const void
 
 }
 
-extern "C" rhino_status rhino_display_mode_draft_lights_read(const void* draft, rhino_owned_rows rows) noexcept {
+extern "C" rhino_status rhino_display_mode_draft_lights_read(const void* draft, rhino_rows rows) noexcept {
     return values::boundary(
-        [](const DisplayAttrsMgrListDesc& mode, const rhino_owned_rows& receiver) static {
+        [](const DisplayAttrsMgrListDesc& mode, const rhino_rows& receiver) static {
             return draft_attributes(mode).and_then([&receiver](const CDisplayPipelineAttributes& attributes) {
                 const auto& lights = attributes.m_Lights;
                 const auto identities = lights | std::views::transform([](const ON_Light& light) static { return std::bit_cast<rhino_uuid>(light.m_light_id); }) | std::ranges::to<std::vector>();
                 auto copies = lights | std::views::transform([](const ON_Light& light) static { return std::make_unique<ON_Light>(light); }) | std::ranges::to<std::vector>();
-                return values::deliver_owned(receiver, identities, std::span{copies});
+                return values::deliver(receiver, identities, std::span{copies});
             });
         },
         borrowed(static_cast<const DisplayAttrsMgrListDesc*>(draft)),

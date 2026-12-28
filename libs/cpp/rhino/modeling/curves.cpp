@@ -20,6 +20,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "results.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -258,7 +259,7 @@ extern "C" rhino_status rhino_curve_symmetries_read(const void* curve, double to
 
 namespace {
 
-auto deliver_fates(const ON_ClassArray<CRhinoOverlapFate>& fates, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto deliver_fates(const ON_ClassArray<CRhinoOverlapFate>& fates, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const auto replace = [](const CRhinoOverlapFate& fate) static {
         const auto replacement = borrowed(fate.Replacement());
         std::unique_ptr<ON_Geometry> owned{replacement ? replacement->DuplicateCurve() : nullptr};
@@ -278,26 +279,25 @@ auto deliver_fates(const ON_ClassArray<CRhinoOverlapFate>& fates, const rhino_ow
             rows.push_back({.segments = count == 0U ? nullptr : rest.data(), .segment_count = count, .object = fate.m_object_index, .entire = fate.m_entire, .reserved = {}});
             rest = rest.subspan(count);
         });
-        return values::deliver_owned(receiver, rows, std::span{replacements});
+        return values::deliver(receiver, rows, std::span{replacements});
     });
 }
 
-auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rhino_overlap& options, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    const ON_SimpleArray<const ON_Geometry*> unlocked;
-    const auto locked = borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(options.locked));
+auto overlaps(const ON_SimpleArray<const ON_Geometry*>& pieces, const rhino_overlap& options, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     values::Cancellation cancellation{options.cancellation};
     const auto active = [&cancellation] { return values::require(!cancellation.requested(), values::Rhino_error::declined); };
     return values::build_from(
-        [&](const ON_Plane& plane, double tolerance, rhino_overlap_mode mode) {
+        [&](const ON_SimpleArray<const ON_Geometry*>& locked, const ON_Plane& plane, double tolerance, rhino_overlap_mode mode) {
             ON_ClassArray<CRhinoOverlapFate> fates;
             return active()
                 .transform([&] {
                     const auto stop = cancellation.terminator();
-                    RhinoGetOverlaps(geometries, plane, tolerance, static_cast<RhinoOverlapMode>(mode), locked ? *locked : unlocked, options.locked_alone, fates, stop ? &*stop : nullptr);
+                    RhinoGetOverlaps(pieces, plane, tolerance, static_cast<RhinoOverlapMode>(mode), locked, options.locked_alone, fates, stop ? &*stop : nullptr);
                 })
                 .and_then(active)
                 .and_then([&] { return deliver_fates(fates, receiver); });
         },
+        pieces_of<ON_Geometry>(options.locked, options.locked_count),
         values::plane_of(options.plane),
         values::positive(options.tolerance),
         values::enumerator_of(options.mode));
@@ -305,8 +305,13 @@ auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rhino_
 
 }
 
-extern "C" rhino_status rhino_overlaps_read(const void* geometries, const rhino_overlap* options, rhino_owned_rows fates) noexcept {
-    return values::boundary(overlaps, borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), borrowed(options), values::receiver_of(fates));
+extern "C" rhino_status rhino_overlaps_read(const void* _Nonnull const* _Nullable geometries, size_t count, const rhino_overlap* options, rhino_rows fates) noexcept {
+    return values::boundary(
+        [geometries, count](const rhino_overlap& stated, const rhino_rows& receiver) {
+            return pieces_of<ON_Geometry>(geometries, count).and_then([&](const ON_SimpleArray<const ON_Geometry*>& pieces) { return overlaps(pieces, stated, receiver); });
+        },
+        borrowed(options),
+        values::receiver_of(fates));
 }
 
 // --- [SURFACE_CURVES]

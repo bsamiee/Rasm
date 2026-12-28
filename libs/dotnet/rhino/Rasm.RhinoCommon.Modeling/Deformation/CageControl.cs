@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Rhino.Runtime;
-using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Deformation;
 
@@ -93,31 +92,11 @@ public sealed record CageControl(CageShape Shape) {
             null => IO.fail<MorphControl>(Fault.Of(RhinoReason.Missing, nameof(Shape))),
         });
 
-    public static unsafe IO<CageState> Read(GeometryBase cage)
+    public static IO<CageState> Read(GeometryBase cage)
         => Calls.OnGeometry([cage],
-            (from guides in use(static () => new SimpleArrayGeometryPointer())
-             from points in use(static () => new SimpleArrayDouble())
-             from knots in use(static () => new SimpleArrayDouble())
-             from opaque in use(static () => new SimpleArrayByte())
-             from state in (
-                 from read in Scopes.Captured(() => (
-                     Answer: Native.Rows<rhino_control_state, rhino_localizer, Fin<CageLocalizer>>(cage.ObjectType, CageLocalizer.Raised, (state, localizers) =>
-                         ModelingNative.rhino_morph_control_read((void*)Interop.NativeGeometryConstPointer(cage), state, (void*)guides.NonConstPointer(),
-                             (void*)points.NonConstPointer(), (void*)knots.NonConstPointer(), localizers, (void*)opaque.NonConstPointer()), cage, guides, points, knots, opaque),
-                     Guides: guides.ToNonConstArray()), static answer => answer.Guides)
-                 from answer in IO.lift(read.Answer)
-                 from held in Calls.Many(() => read.Guides, minimum: 0)
-                 from localizers in IO.lift(answer.Rows.Traverse(identity).As())
-                 from shape in IO.lift(() => Raised(answer.Value, held, points.ToArray(), knots.ToArray()))
-                 select new CageState(new CageControl(shape) {
-                     Localizers = localizers,
-                     Within = Covered(answer.Value),
-                     Tolerance = answer.Value.settings.tolerance,
-                     QuickPreview = answer.Value.settings.quick_preview,
-                     PreserveStructure = answer.Value.settings.preserve_structure,
-                     Opaque = toSeq(opaque.ToArray()),
-                 })).BracketFail()
-             select state).Bracket());
+            (from read in Scopes.Captured(IO.lift(() => Defined(cage)), static made => made.Guides.AsEnumerable())
+             from shape in IO.lift(Guided(read.Kind, read.Control.Shape, read.Guides))
+             select new CageState(read.Control with { Shape = shape })).BracketFail());
 
     // --- [MARSHALING]
 
@@ -167,19 +146,46 @@ public sealed record CageControl(CageShape Shape) {
             shape = new() { pair = new() { origin = (void*)guides[0], target = (void*)guides[1], domains = (Interval*)domains, domain_count = (nuint)count } },
         };
 
-    private static Fin<CageShape> Raised(rhino_control_state state, Seq<GeometryBase> guides, double[] points, double[] knots)
-        => (state.kind, guides) switch {
+    private static unsafe Fin<(rhino_control_kind Kind, CageControl Control, Seq<GeometryBase> Guides)> Defined(GeometryBase cage) {
+        using RowReceiver<Fin<(rhino_control_kind Kind, CageControl Control)>> definition = RowReceiver.Spanned<rhino_control_definition, Fin<(rhino_control_kind, CageControl)>>(
+            cage.ObjectType, static rows => Raised(rows[0]));
+        using RowReceiver<Seq<GeometryBase>> guides = RowReceiver.Geometry(cage.ObjectType, static made => Calls.Validated<GeometryBase>(made.ValueUnsafe(), nameof(CageShape)));
+        Fin<byte> called = Native.Value<byte>(cage.ObjectType,
+            _ => ModelingNative.rhino_morph_control_read((void*)Interop.NativeGeometryConstPointer(cage), definition.Rows, guides.Rows), cage);
+        return from stated in definition.Take(called)
+               from read in stated
+               from held in guides.Take(called)
+               select (read.Kind, read.Control, held);
+    }
+
+    private static unsafe Fin<(rhino_control_kind Kind, CageControl Control)> Raised(rhino_control_definition definition)
+        => from kind in Conversions.Known(definition.kind)
+           from localizers in Calls.Each(
+               LanguageExt.Seq.createRange(new ReadOnlySpan<rhino_localizer>(definition.localizers, checked((int)definition.localizer_count))), static (row, _) => CageLocalizer.Raised(row))
+           from shape in kind is rhino_control_kind.cage ? Lattice(definition.shape.cage) : Fin.Succ(default(CageShape))
+           select (kind, new CageControl(shape) {
+               Localizers = localizers,
+               Within = kind is rhino_control_kind.cage
+                   ? []
+                   : LanguageExt.Seq.createRange(new ReadOnlySpan<Interval>(definition.shape.pair.domains, checked((int)definition.shape.pair.domain_count))),
+               Tolerance = definition.settings.tolerance,
+               QuickPreview = definition.settings.quick_preview,
+               PreserveStructure = definition.settings.preserve_structure,
+               Opaque = LanguageExt.Seq.createRange(new ReadOnlySpan<byte>(definition.opaque, checked((int)definition.opaque_size))),
+           });
+
+    private static unsafe Fin<CageShape> Lattice(rhino_cage_definition definition)
+        => CageLattice.Raised(
+            definition.cage,
+            new ReadOnlySpan<double>(definition.homogeneous_points, checked((int)definition.coordinate_count)).ToArray(),
+            new ReadOnlySpan<double>(definition.knots, checked((int)definition.knot_count)).ToArray()).Map(static lattice => new CageShape(lattice));
+
+    private static Fin<CageShape> Guided(rhino_control_kind kind, CageShape stated, Seq<GeometryBase> guides)
+        => (kind, guides) switch {
             (rhino_control_kind.curves, [NurbsCurve origin, NurbsCurve target]) => new CageShape((origin, target)),
             (rhino_control_kind.surfaces, [NurbsSurface origin, NurbsSurface target]) => new CageShape((origin, target)),
-            (rhino_control_kind.cage, []) => CageLattice.Raised(state.cage, points, knots).Map(static lattice => new CageShape(lattice)),
-            _ => Fault.Of(RhinoReason.Mismatched, (state.kind, guides.Count)),
-        };
-
-    private static Seq<Interval> Covered(rhino_control_state state)
-        => state.kind switch {
-            rhino_control_kind.curves => [state.domains[0]],
-            rhino_control_kind.surfaces => [state.domains[0], state.domains[1]],
-            _ => [],
+            (rhino_control_kind.cage, []) => stated,
+            _ => Fault.Of(RhinoReason.Mismatched, (kind, guides.Count)),
         };
 }
 

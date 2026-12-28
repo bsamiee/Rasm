@@ -31,31 +31,40 @@ constexpr double tolerance = 1.0e-6;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Read_control {
-    rhino_control_state state{};
-    test::Geometry_batch<ON_Geometry> guides;
-    ON_SimpleArray<double> points;
-    ON_SimpleArray<double> knots;
+    rhino_control_definition stated{};
+    std::vector<std::unique_ptr<ON_Geometry>> guides;
+    std::vector<double> points;
+    std::vector<double> knots;
     std::vector<rhino_localizer> localizers;
-    ON_SimpleArray<std::uint8_t> opaque;
+    std::vector<std::uint8_t> opaque;
 
     explicit Read_control(const ON_Geometry& source) {
-        const rhino_rows receiver{.context = &localizers, .receive = [](void* context, const void* rows, std::size_t count) static {
-                                      static_cast<std::vector<rhino_localizer>*>(context)->append_range(
-                                          std::views::counted(static_cast<const rhino_localizer*>(rows), static_cast<std::ptrdiff_t>(count)));
+        const rhino_rows receiver{.context = this, .receive = [](void* context, const void* rows, std::size_t, ON_Geometry**) static {
+                                      const auto copied = [](const auto* first, std::size_t count) static {
+                                          return std::views::counted(first, static_cast<std::ptrdiff_t>(count)) | std::ranges::to<std::vector>();
+                                      };
+                                      auto& read = *static_cast<Read_control*>(context);
+                                      read.stated = *static_cast<const rhino_control_definition*>(rows);
+                                      const auto& cage = read.stated.shape.cage;
+                                      read.points = copied(cage.homogeneous_points, cage.coordinate_count);
+                                      read.knots = copied(cage.knots, cage.knot_count);
+                                      read.localizers = copied(read.stated.localizers, read.stated.localizer_count);
+                                      read.opaque = copied(read.stated.opaque, read.stated.opaque_size);
+                                      return rhino_status_done;
                                   }};
-        REQUIRE(rhino_morph_control_read(&source, &state, &guides.pieces, &points, &knots, receiver, &opaque) == rhino_status_done);
+        REQUIRE(rhino_morph_control_read(&source, receiver, test::taking_geometry(guides)) == rhino_status_done);
     }
 
     auto definition(std::span<const rhino_localizer> regions) const -> rhino_control_definition {
         return {
-            .kind = state.kind,
+            .kind = stated.kind,
             .reserved = 0U,
-            .settings = state.settings,
-            .shape = {.cage = {.cage = state.cage, .homogeneous_points = points.Array(), .coordinate_count = points.UnsignedCount(), .knots = knots.Array(), .knot_count = knots.UnsignedCount()}},
+            .settings = stated.settings,
+            .shape = {.cage = {.cage = stated.shape.cage.cage, .homogeneous_points = points.data(), .coordinate_count = points.size(), .knots = knots.data(), .knot_count = knots.size()}},
             .localizers = regions.data(),
             .localizer_count = regions.size(),
-            .opaque = opaque.Array(),
-            .opaque_size = opaque.UnsignedCount()
+            .opaque = opaque.data(),
+            .opaque_size = opaque.size()
         };
     }
 };
@@ -107,7 +116,7 @@ TEST_CASE("A rational cage lists its controls along r first, and a control made 
     });
     REQUIRE(cage.IsValid());
     const Read_control read{cage};
-    REQUIRE(read.points.Count() == 4 * r_count * s_count * t_count);
+    REQUIRE(std::cmp_equal(read.points.size(), 4 * r_count * s_count * t_count));
     const auto second = weight_at(1, 0, 0) * point_at(1, 0, 0);
     CHECK_THAT((ON_3dPoint{read.points[4], read.points[5], read.points[6]}).DistanceTo(second), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
     CHECK_THAT(read.points[7], Catch::Matchers::WithinAbs(weight_at(1, 0, 0), ON_ZERO_TOLERANCE));
@@ -126,7 +135,7 @@ TEST_CASE("A skewed cage read on its own maps the far end of each axis to the en
     const ON_Xform skew{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dVector{1.0, 0.0, 0.0}, ON_3dVector{0.75, 1.0, 0.0}, ON_3dVector{0.0, 0.5, 1.0}};
     REQUIRE(cage.Transform(skew));
     const Read_control read{cage};
-    const auto world_to_parameter = std::bit_cast<ON_Xform>(read.state.cage.world_to_parameter);
+    const auto world_to_parameter = std::bit_cast<ON_Xform>(read.stated.shape.cage.cage.world_to_parameter);
     const auto axis = GENERATE(0, 1, 2);
     CAPTURE(axis);
     const std::array far_ends{ON_3dPoint{5.0, 2.0, 3.0}, ON_3dPoint{1.0, 8.0, 3.0}, ON_3dPoint{1.0, 2.0, 11.0}};

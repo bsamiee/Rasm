@@ -159,7 +159,7 @@ typedef struct rhino_mesh_proximity {
 [[gnu::nothrow]] rhino_status rhino_meshes_join(
     const void* _Nonnull const* _Nullable meshes, size_t count, const rhino_color* _Nullable missing_colors, size_t color_count, void* _Nullable* _Nonnull result);
 
-[[gnu::nothrow]] rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* boolean, rhino_mesh_boolean_outcome* outcome, rhino_owned_rows meshes, rhino_rows facts, rhino_rows log);
+[[gnu::nothrow]] rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* boolean, rhino_mesh_boolean_outcome* outcome, rhino_rows meshes, rhino_rows facts, rhino_rows log);
 
 [[gnu::nothrow]] rhino_status rhino_mesh_field_read(const void* mesh, rhino_mesh_field field, rhino_rows samples);
 

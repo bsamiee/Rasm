@@ -88,10 +88,10 @@ auto across_pieces(benchmark::State& state, const std::invocable<std::size_t> au
             .cancellation = {},
             .progress = {}
         };
-        const rhino_owned_rows receiver{.context = &cuts[index], .receive = [](void* context, const void*, std::size_t count, const void* batch, rhino_take_row take) static {
-                                            static_cast<std::unique_ptr<ON_Geometry>*>(context)->reset(count == 1U ? static_cast<ON_Geometry*>(take(batch, 0U)) : nullptr);
-                                            return count == 1U ? rhino_status_done : rhino_status_failed;
-                                        }};
+        const rhino_rows receiver{.context = &cuts[index], .receive = [](void* context, const void*, std::size_t count, ON_Geometry** geometry) static {
+                                      static_cast<std::unique_ptr<ON_Geometry>*>(context)->reset(count == 1U ? std::exchange(*geometry, nullptr) : nullptr);
+                                      return count == 1U ? rhino_status_done : rhino_status_failed;
+                                  }};
         rhino_mesh_boolean_outcome outcome{};
         return rhino_mesh_boolean_create(&request, &outcome, receiver, {}, {});
     };

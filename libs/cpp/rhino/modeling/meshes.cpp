@@ -222,7 +222,7 @@ auto facts_of(const Boolean_output& output, bool accepted) -> std::vector<rhino_
            | std::ranges::to<std::vector>();
 }
 
-auto deliver_meshes(Boolean_output& output, bool accepted, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto deliver_meshes(Boolean_output& output, bool accepted, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     auto meshes = accepted ? output.meshes.take() : std::vector<std::unique_ptr<ON_Mesh>>{};
     const auto rows = std::views::indices(static_cast<int>(meshes.size())) | std::views::transform([&output](int index) {
         const auto sources = borrowed(output.sources.At(index));
@@ -230,13 +230,13 @@ auto deliver_meshes(Boolean_output& output, bool accepted, const rhino_owned_row
             .sources = sources ? sources->Array() : nullptr, .source_count = sources ? sources->UnsignedCount() : 0U, .open = std::ranges::contains(output.open, index), .reserved = {}
         };
     }) | std::ranges::to<std::vector>();
-    return values::deliver_owned(receiver, rows, std::span{meshes});
+    return values::deliver(receiver, rows, std::span{meshes});
 }
 
 auto create_boolean(const ON_SimpleArray<const ON_Mesh*>& first,
     const ON_SimpleArray<const ON_Mesh*>& second,
     const rhino_mesh_boolean& request,
-    const rhino_owned_rows& meshes,
+    const rhino_rows& meshes,
     std::optional<const rhino_rows&> facts,
     std::optional<const rhino_rows&> notes) -> std::expected<rhino_mesh_boolean_outcome, values::Rhino_error> {
     values::Cancellation cancellation{request.cancellation};
@@ -271,10 +271,10 @@ auto create_boolean(const ON_SimpleArray<const ON_Mesh*>& first,
 
 }
 
-extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* boolean, rhino_mesh_boolean_outcome* outcome, rhino_owned_rows meshes, rhino_rows facts, rhino_rows log) noexcept {
+extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* boolean, rhino_mesh_boolean_outcome* outcome, rhino_rows meshes, rhino_rows facts, rhino_rows log) noexcept {
     return values::boundary(
         borrowed(outcome),
-        [&](const rhino_mesh_boolean& request, const rhino_owned_rows& receiver) {
+        [&](const rhino_mesh_boolean& request, const rhino_rows& receiver) {
             return values::build_from(
                 [&](const ON_SimpleArray<const ON_Mesh*>& first, const ON_SimpleArray<const ON_Mesh*>& second) {
                     return create_boolean(first, second, request, receiver, values::receiver_of(facts), values::receiver_of(log));

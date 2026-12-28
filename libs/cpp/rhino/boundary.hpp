@@ -5,6 +5,7 @@
 #include <os/log.h>
 
 #include <concepts>
+#include <cstddef>
 #include <exception>
 #include <expected>
 #include <functional>
@@ -19,6 +20,7 @@
 #include "buffers.h"
 #include "errors.h"
 #include "errors.hpp"
+#include "sdk.h"
 
 namespace rhino::values {
 
@@ -94,15 +96,17 @@ auto boundary(std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent
 
 // --- [ROWS]
 
-template <typename Receiver>
-    requires std::same_as<Receiver, rhino_rows> || std::same_as<Receiver, rhino_owned_rows>
-constexpr auto receiver_of(const Receiver& rows [[clang::lifetimebound]]) noexcept -> std::optional<const Receiver&> {
-    return rows.receive == nullptr ? std::nullopt : std::optional<const Receiver&>{rows};
+constexpr auto receiver_of(const rhino_rows& rows [[clang::lifetimebound]]) noexcept -> std::optional<const rhino_rows&> {
+    return rows.receive == nullptr ? std::nullopt : std::optional<const rhino_rows&>{rows};
+}
+
+inline auto send(const rhino_rows& receiver, const void* _Nullable rows, std::size_t count, ON_Geometry* _Nullable* _Nullable geometry) -> std::expected<void, Rhino_error> {
+    return receiver.receive == nullptr ? std::expected<void, Rhino_error>{} : outcome_of(receiver.receive(receiver.context, rows, count, geometry));
 }
 
 auto deliver(const rhino_rows& receiver, std::ranges::contiguous_range auto&& rows) -> void {
     const std::span held{rows};
-    receiver.receive(receiver.context, static_cast<const void*>(held.data()), held.size());
+    send(receiver, static_cast<const void*>(held.data()), held.size(), nullptr).value();
 }
 
 }

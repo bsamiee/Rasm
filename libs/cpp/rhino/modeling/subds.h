@@ -191,7 +191,7 @@ typedef struct rhino_subd_patch_region {
 
 [[gnu::nothrow]] rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets);
 
-[[gnu::nothrow]] rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, rhino_owned_rows patches);
+[[gnu::nothrow]] rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, rhino_rows patches);
 
 [[gnu::nothrow]] rhino_status rhino_subd_dynamic_display_set(rhino_object object, const void* _Nullable subd);
 

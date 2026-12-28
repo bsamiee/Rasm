@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using QuikGraph;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -108,9 +107,12 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             _ => null,
         };
 
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pObjectPairArray")]
+    private static extern ref nint ObjectPairs(ReplayHistoryData data);
+
     private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryData data, int index, GeometryBase geometry, Option<ObjectAttributes> attributes)
         => Native.Value<byte>((geometry.ObjectType, Index: index), _ => DocumentNative.rhino_history_result_update(
-                (void*)Native.HistoryObjectPairs(data), index, (void*)Interop.NativeGeometryConstPointer(geometry),
+                (void*)ObjectPairs(data), index, (void*)Interop.NativeGeometryConstPointer(geometry),
                 (void*)attributes.Match(Some: Native.ConstPointer, None: static () => 0)),
                 geometry, attributes.ValueUnsafe(), data)
             .Map(static _ => unit);
@@ -149,20 +151,9 @@ public static unsafe class Histories {
             .Map(static relation => (relation.missing_antecedents, relation.descendant, relation.antecedent))).OnMainThread;
 
     public static IO<HistoryRecordInfo> RecordInfo(RhinoDoc doc, Guid recordId)
-        => IO.lift(() => {
-            Fin<Seq<Guid>> children = Fault.Of(RhinoReason.Missing, recordId);
-            using GCHandle<Action<nint, nuint>> receiver = new((rows, count) =>
-                children = Try.lift(() => LanguageExt.Seq.createRange(new ReadOnlySpan<Guid>((void*)rows, checked((int)count)))).Run());
-            rhino_rows descendants = new() { context = (void*)GCHandle<Action<nint, nuint>>.ToIntPtr(receiver), receive = &Delivered };
-            return from info in Native.Read<rhino_history_record_info, Guid, Seq<Guid>>(recordId, static rows => LanguageExt.Seq.createRange(rows),
-                       (header, antecedents) => DocumentNative.rhino_history_record_info_read(doc.RuntimeSerialNumber, recordId, header, antecedents, descendants))
-                   from held in children
-                   select new HistoryRecordInfo(recordId, info.Value.command_id, info.Value.version, info.Rows, held);
-        }).OnMainThread;
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Delivered(void* context, void* rows, nuint count)
-        => GCHandle<Action<nint, nuint>>.FromIntPtr((nint)context).Target((nint)rows, count);
+        => IO.lift(() => Native.Rows<rhino_history_record_info, Guid, Guid, Guid, Guid>(recordId, static id => id, static id => id,
+                (info, antecedents, descendants) => DocumentNative.rhino_history_record_info_read(doc.RuntimeSerialNumber, recordId, info, antecedents, descendants))
+            .Map(read => new HistoryRecordInfo(recordId, read.Value.command_id, read.Value.version, read.Rows, read.Extra))).OnMainThread;
 
     // --- [BREAKS]
 

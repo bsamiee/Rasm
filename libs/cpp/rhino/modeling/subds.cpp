@@ -575,7 +575,7 @@ extern "C" rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rh
 
 namespace {
 
-auto patch_regions(ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto patch_regions(ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const auto region = [](const ON_SubDComponentRegion& source) static {
         const auto depth = source.SubdivisionCount();
         const auto count = std::min(depth, static_cast<unsigned short>(ON_SubDComponentRegionIndex::IndexCapacity));
@@ -600,7 +600,7 @@ auto patch_regions(ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches, const rhi
     std::vector<std::unique_ptr<ON_NurbsSurface>> copies;
     copies.reserve(rows.size());
     std::ranges::for_each(patches, [&](ON_SubDFaceRegionAndNurbs& patch) { copies.emplace_back(std::exchange(patch.m_nurbs_surface, nullptr)); });
-    return values::deliver_owned(receiver, rows, std::span{copies});
+    return values::deliver(receiver, rows, std::span{copies});
 }
 
 auto patch_kind_of(std::uint8_t kind) -> std::expected<ON_SubD::NurbsSurfaceType, values::Rhino_error> {
@@ -609,7 +609,7 @@ auto patch_kind_of(std::uint8_t kind) -> std::expected<ON_SubD::NurbsSurfaceType
     });
 }
 
-auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<ON_SubDFaceRegionAndNurbs> patches;
     const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface); }};
     std::invoke([&] {
@@ -621,9 +621,9 @@ auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, const rhi
 
 }
 
-extern "C" rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, rhino_owned_rows patches) noexcept {
+extern "C" rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, rhino_rows patches) noexcept {
     return values::boundary(
-        [=](const rhino_owned_rows& out) { return values::build_from(std::bind_back(read_patches, std::cref(out)), values::as<ON_SubD>(subd), patch_kind_of(size)); }, values::receiver_of(patches));
+        [=](const rhino_rows& out) { return values::build_from(std::bind_back(read_patches, std::cref(out)), values::as<ON_SubD>(subd), patch_kind_of(size)); }, values::receiver_of(patches));
 }
 
 // --- [DYNAMIC_DISPLAY]

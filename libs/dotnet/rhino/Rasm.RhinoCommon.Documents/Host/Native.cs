@@ -9,7 +9,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
 using Rhino.Display;
-using Rhino.DocObjects;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
@@ -71,29 +70,13 @@ internal sealed partial class HostArchives : JsonSerializerContext;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class Native {
-    private delegate rhino_status GeometryDelivery(void* rows, nuint count, void* batch, delegate* unmanaged[Cdecl]<void*, nuint, void*> take);
-
-    private sealed class RowReceiver<TRow, T> : IDisposable where TRow : unmanaged {
-        private GCHandle<Action<nint, nuint>> _context;
-        private Fin<T>? _received;
-
-        public RowReceiver(Func<ReadOnlySpan<TRow>, T> read)
-            => _context = new((rows, count) => _received = Try.lift(() => read(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Run());
-
-        public rhino_rows Receiver => new() { context = (void*)GCHandle<Action<nint, nuint>>.ToIntPtr(_context), receive = &Delivered };
-
-        public Fin<T> Result(object subject) => _received ?? Fault.Of(RhinoReason.Missing, subject);
-
-        public void Dispose() => _context.Dispose();
-    }
-
     // --- [HOST_ACCESSORS]
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    internal static extern nint ConstPointer(CommonObject value);
+    public static extern nint ConstPointer(CommonObject value);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    internal static extern nint NonConstPointer(CommonObject value);
+    public static extern nint NonConstPointer(CommonObject value);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ON_Object_Delete")]
     private static extern void DeleteGeometry([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, nint geometry);
@@ -105,9 +88,6 @@ public static unsafe class Native {
         ArgumentOutOfRangeException.ThrowIfZero(pointer);
         return ConstructPipeline(pointer);
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pObjectPairArray")]
-    internal static extern ref nint HistoryObjectPairs(ReplayHistoryData data);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_namedCallbacks")]
     internal static extern ref Dictionary<string, EventHandler<NamedParametersEventArgs>>? NamedCallbacks(
@@ -180,7 +160,7 @@ public static unsafe class Native {
         return call((TItem*)held.Pointer);
     }
 
-    internal static T Pinned<TItem, T>(Seq<TItem> items, SentEntry<TItem, T> call) where TItem : unmanaged {
+    public static T Pinned<TItem, T>(Seq<TItem> items, SentEntry<TItem, T> call) where TItem : unmanaged {
         fixed (TItem* values = items.AsSpan()) return call(values);
     }
 
@@ -244,74 +224,51 @@ public static unsafe class Native {
         return geometry;
     }
 
+    // --- [ROWS]
+
     public static Fin<Seq<T>> Rows<TRow, T>(object subject, Func<TRow, T> read, NativeEntry<rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
-        => Rows<byte, TRow, T>(subject, read, (_, rows) => entry(&rows), held).Map(static found => found.Rows);
+        => Received(subject, RowReceiver.Of(subject, read), entry, held);
 
     public static Fin<(TValue Value, Seq<T> Rows)> Rows<TValue, TRow, T>(object subject, Func<TRow, T> read, RowsEntry<TValue> entry, params ReadOnlySpan<object?> held)
-        where TValue : unmanaged where TRow : unmanaged => Read<TValue, TRow, Seq<T>>(subject, rows => ReadSequence(rows, read), entry, held);
+        where TValue : unmanaged where TRow : unmanaged {
+        using RowReceiver<Seq<T>> rows = RowReceiver.Of(subject, read);
+        Fin<TValue> called = Value<TValue>(subject, value => entry(value, rows.Rows), held);
+        return from taken in rows.Take(called)
+               from value in called
+               select (value, taken);
+    }
 
     public static Fin<(TValue Value, Seq<T> Rows, Seq<TExtra> Extra)> Rows<TValue, TRow, T, TExtraRow, TExtra>(
         object subject, Func<TRow, T> read, Func<TExtraRow, TExtra> readExtra, RowBatchesEntry<TValue> entry, params ReadOnlySpan<object?> held)
         where TValue : unmanaged where TRow : unmanaged where TExtraRow : unmanaged {
-        using RowReceiver<TRow, Seq<T>> rows = new(batch => ReadSequence(batch, read));
-        using RowReceiver<TExtraRow, Seq<TExtra>> extra = new(batch => ReadSequence(batch, readExtra));
-        return Value<TValue>(subject, value => entry(value, rows.Receiver, extra.Receiver), held)
-            .Bind(value => (rows.Result(subject), extra.Result(subject)).Apply((primary, additional) => (Value: value, Rows: primary, Extra: additional)).As());
+        using RowReceiver<Seq<T>> rows = RowReceiver.Of(subject, read);
+        using RowReceiver<Seq<TExtra>> extra = RowReceiver.Of(subject, readExtra);
+        Fin<TValue> called = Value<TValue>(subject, value => entry(value, rows.Rows, extra.Rows), held);
+        return from primary in rows.Take(called)
+               from additional in extra.Take(called)
+               from value in called
+               select (value, primary, additional);
     }
 
-    private static Seq<T> ReadSequence<TRow, T>(ReadOnlySpan<TRow> rows, Func<TRow, T> read)
-        => LanguageExt.Seq.createRange(rows).Map(read).Strict();
+    public static Fin<T> Read<TRow, T>(object subject, Func<ReadOnlySpan<TRow>, T> read, NativeEntry<rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
+        => Received(subject, RowReceiver.Spanned(subject, read), entry, held);
 
-    internal static Fin<(TValue Value, T Rows)> Read<TValue, TRow, T>(
-        object subject, Func<ReadOnlySpan<TRow>, T> read, RowsEntry<TValue> entry, params ReadOnlySpan<object?> held)
-        where TValue : unmanaged where TRow : unmanaged {
-        using RowReceiver<TRow, T> rows = new(read);
-        return Value<TValue>(subject, value => entry(value, rows.Receiver), held).Bind(value => rows.Result(subject).Map(batch => (value, batch)));
-    }
+    public static Fin<Seq<T>> GeometryRows<T>(object subject, Func<Option<GeometryBase>, Fin<T>> read, NativeEntry<rhino_rows> entry, params ReadOnlySpan<object?> held)
+        => Received(subject, RowReceiver.Geometry(subject, read), entry, held);
 
     public static Fin<Seq<T>> GeometryRows<TRow, T>(
-        object subject, Func<TRow, Option<GeometryBase>, Fin<T>> read, NativeEntry<rhino_owned_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged {
-        Option<Fin<Seq<T>>> received = None;
-        GeometryBase?[] acquired = [];
-        bool transferred = false;
-        using GCHandle<GeometryDelivery> context = new(Receive);
-        nint token = GCHandle<GeometryDelivery>.ToIntPtr(context);
-        try {
-            Fin<byte> called = Value<byte>(subject, _ => {
-                rhino_owned_rows receiver = new() { context = (void*)token, receive = &DeliveredGeometry };
-                return entry(&receiver);
-            }, held);
-            Fin<Seq<T>> result = received.Match(
-                answer => answer.Bind(rows => called.Map(_ => rows)),
-                () => called.Bind<Seq<T>>(_ => Fault.Of(RhinoReason.Missing, subject)));
-            transferred = result.IsSucc;
-            return result;
-        } finally {
-            Conversions.Present(!transferred, acquired).Iter(static geometries => Calls.Disposed(toSeq(geometries)));
-        }
+        object subject, Func<TRow, Option<GeometryBase>, Fin<T>> read, NativeEntry<rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
+        => Received(subject, RowReceiver.Geometry(subject, read), entry, held);
 
-        rhino_status Receive(void* rows, nuint count, void* batch, delegate* unmanaged[Cdecl]<void*, nuint, void*> take) {
-            Fin<Seq<T>> answer = received.IsSome
-                ? Fault.Of(RhinoReason.Mismatched, subject)
-                : Try.lift(() => AdoptRows((TRow*)rows, checked((int)count), batch, take)).Run();
-            received = Some(answer);
-            return answer.IsSucc ? rhino_status.done : rhino_status.failed;
-        }
-
-        Fin<Seq<T>> AdoptRows(TRow* rows, int count, void* batch, delegate* unmanaged[Cdecl]<void*, nuint, void*> take) {
-            acquired = new GeometryBase?[count];
-            return toSeq(Enumerable.Range(0, count)).TraverseM(Adopt).As().Map(static values => values.Strict());
-
-            Fin<T> Adopt(int index) {
-                nint address = (nint)take(batch, (nuint)index);
-                acquired[index] = AdoptedGeometry(address);
-                return address is not 0 && acquired[index] is null
-                    ? Fault.Of(RhinoReason.Mismatched, subject, index)
-                    : read(rows[index], Optional(acquired[index])).MapFail(error => Error.Many(error.FoldM(leaf =>
-                        Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } refusal ? refusal with { Index = index } : leaf)).As()));
-            }
-        }
+    private static Fin<T> Received<T>(object subject, RowReceiver<T> receiver, NativeEntry<rhino_rows> entry, ReadOnlySpan<object?> held) {
+        using RowReceiver<T> rows = receiver;
+        return rows.Take(Value<byte>(subject, _ => {
+            rhino_rows lent = rows.Rows;
+            return entry(&lent);
+        }, held));
     }
+
+    // --- [REGISTRATIONS]
 
     public static IO<T> Call<T>(object subject, SessionEntry<T> entry) where T : unmanaged => IO.lift(() => Session.Native.Bind(session => session.Invoke(subject, entry))).OnMainThread;
 
@@ -346,17 +303,6 @@ public static unsafe class Native {
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static void Released(void* context) => ignore(Try.lift(() => Freed(GCHandle<object>.FromIntPtr((nint)context))).Run().IfFail(static error => Session.Failed(error, nameof(Released))));
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Delivered(void* context, void* rows, nuint count)
-        => GCHandle<Action<nint, nuint>>.FromIntPtr((nint)context).Target?.Invoke((nint)rows, count);
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static rhino_status DeliveredGeometry(void* context, void* rows, nuint count, void* batch, delegate* unmanaged[Cdecl]<void*, nuint, void*> take)
-        => Try.lift(() => GCHandle<GeometryDelivery>.FromIntPtr((nint)context).Target?.Invoke(rows, count, batch, take) ?? rhino_status.invalid)
-            .Run().IfFail(static error => error.HasException<OutOfMemoryException>()
-                ? rhino_status.out_of_memory
-                : Session.Failed(error, nameof(DeliveredGeometry)).Return(rhino_status.failed));
 
     private static Unit Freed(GCHandle<object> context) {
         using GCHandle<object> held = context;

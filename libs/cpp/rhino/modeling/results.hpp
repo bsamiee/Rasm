@@ -39,21 +39,6 @@ struct Geometry_output {
         std::ranges::for_each(items, [&owned](Geometry*& item) { owned.emplace_back(std::exchange(item, nullptr)); });
         return owned;
     }
-
-    auto transfer(ON_SimpleArray<Geometry*>& output) noexcept -> std::expected<void, values::Rhino_error> {
-        output = std::move(items);
-        return {};
-    }
-
-    template <typename Base>
-        requires std::derived_from<Geometry, Base>
-    auto transfer(ON_SimpleArray<Base*>& output) -> std::expected<void, values::Rhino_error> {
-        ON_SimpleArray<Base*> converted;
-        return values::assign_range(converted, items).transform([&] {
-            output = std::move(converted);
-            items.Empty();
-        });
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

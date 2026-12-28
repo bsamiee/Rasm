@@ -121,13 +121,6 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
             from pieces in Calls.Many(() => result.Pieces, minimum)
             select pieces).BracketFail();
 
-    internal static IO<Seq<T>> Created<TResult>(Func<Fin<TResult>> call, Func<GeometryBase[]> read, int minimum = 1)
-        => (from made in Scopes.Captured(() => (Result: call(), Pieces: read()), static answer => answer.Pieces ?? [])
-            from result in IO.lift(made.Result)
-            from pieces in Calls.Many(() => made.Pieces, minimum)
-            from typed in IO.lift(Typed(pieces))
-            select typed).BracketFail();
-
     internal static Fin<Seq<T>> Typed(Seq<GeometryBase> pieces)
         => Calls.Each(pieces, static (piece, index) => piece is T held ? Fin.Succ(held) : Fault.Of(RhinoReason.Mismatched, piece?.ObjectType, index));
 }

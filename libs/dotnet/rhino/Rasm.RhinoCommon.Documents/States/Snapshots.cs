@@ -328,10 +328,10 @@ public sealed unsafe class Snapshots : NamedTable {
 
     private static Fin<T> Requested<TRow, T>(RhinoDoc doc, StateName name, rhino_snapshot_request request, Func<ReadOnlySpan<TRow>, T> read)
         where TRow : unmanaged
-        => Native.Sent(name, title => Native.Read<byte, TRow, T>(name, read, (_, rows) => {
+        => Native.Sent(name, title => Native.Read(name, read, rows => {
             rhino_snapshot_request query = request with { name = title };
-            return DocumentNative.rhino_snapshot_read(doc.RuntimeSerialNumber, &query, rows);
-        }).Map(static result => result.Rows));
+            return DocumentNative.rhino_snapshot_read(doc.RuntimeSerialNumber, &query, *rows);
+        }));
 
     // --- [ACCESS]
 

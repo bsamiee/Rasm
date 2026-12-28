@@ -78,7 +78,7 @@ typedef struct rhino_mode_iso {
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_draft_lights_read(const void* draft, rhino_owned_rows rows);
+[[gnu::nothrow]] rhino_status rhino_display_mode_draft_lights_read(const void* draft, rhino_rows rows);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_light_geometry_write(void* draft, const void* _Nonnull const* _Nullable lights, size_t count);
 

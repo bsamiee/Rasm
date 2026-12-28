@@ -69,7 +69,6 @@ typedef struct rhino_font_metrics {
 } rhino_font_metrics;
 
 typedef struct rhino_linetype_shape {
-    void* _Nullable geometry;
     double local_offset;
 } rhino_linetype_shape;
 
@@ -133,8 +132,6 @@ typedef struct rhino_text_corners {
 [[gnu::nothrow]] rhino_status rhino_linetype_taper_set(void* linetype, const rhino_point2d* _Nullable points, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes);
-
-[[gnu::nothrow]] rhino_status rhino_linetype_shapes_read_owned(const void* linetype, rhino_owned_rows shapes);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_read(const void* annotation, rhino_rows runs);
 

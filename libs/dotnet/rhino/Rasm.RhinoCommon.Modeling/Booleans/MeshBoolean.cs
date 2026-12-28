@@ -96,12 +96,12 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
         => (from token in cancelToken
             from answer in Scopes.Captured(
                 () => Answered(conditions.Progress, meshes, settings with { kind = kind, tolerance = conditions.Tolerances.MeshIntersection }, token),
-                static made => made.Pieces.IfFail([]).AsEnumerable().Select(static row => row.Piece))
+                static made => made.Map(static held => held.Pieces).IfFail([]).AsEnumerable().Select(static row => row.Piece))
             from complete in token.Active
-            from pieces in IO.lift(answer.Pieces)
-            from report in IO.lift(answer.Report)
-            from outcome in IO.lift(Conversions.Known(report.Value))
-            let facts = report.Rows.ToLookup(static fact => fact.kind)
+            from report in IO.lift(answer)
+            from outcome in IO.lift(Conversions.Known(report.Outcome))
+            let pieces = report.Pieces
+            let facts = report.Facts.ToLookup(static fact => fact.kind)
             let built = new MeshBooleanShapes(pieces.Map(static row => row.Piece).Strict()) {
                 Outcome = outcome switch {
                     rhino_mesh_boolean_outcome.declined => Result.Failure,
@@ -114,40 +114,39 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                 Unmerged = toSeq(facts[rhino_mesh_boolean_fact_kind.unmerged_pair]).Map(static fact => (fact.first, fact.second)).Strict(),
                 Failed = toSeq(facts[rhino_mesh_boolean_fact_kind.failed_pair]).Map(static fact => (fact.first, fact.second)).Strict(),
             }
-            let diagnostics = MeshCutting.Diagnostics(built.OpenCutEnds, report.Extra.Head.Bind(static text => Conversions.Present(text)))
+            let diagnostics = MeshCutting.Diagnostics(built.OpenCutEnds, report.Log.Head.Bind(static text => Conversions.Present(text)))
             select built with { Findings = diagnostics + (built.Outcome is Result.Success ? built.Unused(meshes.All.Count) : []) }).BracketFail();
 
-    private static unsafe (Fin<Seq<(Mesh Piece, Seq<int> Sources, bool Open)>> Pieces,
-        Fin<(rhino_mesh_boolean_outcome Value, Seq<rhino_mesh_boolean_fact> Rows, Seq<string> Extra)> Report) Answered(
-            Option<IProgress<double>> observer, Operands<Mesh> meshes, rhino_mesh_boolean settings, CancellationToken token) {
+    private static unsafe Fin<(rhino_mesh_boolean_outcome Outcome, Seq<(Mesh Piece, Seq<int> Sources, bool Open)> Pieces, Seq<rhino_mesh_boolean_fact> Facts, Seq<string> Log)> Answered(
+        Option<IProgress<double>> observer, Operands<Mesh> meshes, rhino_mesh_boolean settings, CancellationToken token) {
         nint[] firsts = [.. meshes.First.Map(static mesh => Interop.NativeGeometryConstPointer(mesh))];
         nint[] seconds = [.. meshes.Others.Map(static mesh => Interop.NativeGeometryConstPointer(mesh))];
-        Fin<(rhino_mesh_boolean_outcome, Seq<rhino_mesh_boolean_fact>, Seq<string>)> report = Fault.Of(RhinoReason.Missing, settings.kind);
-
-        return (Observed(observer, progress => Native.Cancelable(cancellation =>
-            Native.GeometryRows<rhino_mesh_boolean_result, (Mesh Piece, Seq<int> Sources, bool Open)>(settings.kind,
-                static (row, made) => Calls.Validated<Mesh>(made.ValueUnsafe(), nameof(MeshBoolean))
-                    .Map(piece => (piece, LanguageExt.Seq.createRange(new ReadOnlySpan<int>(row.sources, checked((int)row.source_count))), row.open)),
-                receiver => {
-                    rhino_owned_rows pieces = *receiver;
-                    rhino_status status = rhino_status.failed;
-                    fixed (nint* first = firsts)
-                    fixed (nint* second = seconds) {
-                        rhino_mesh_boolean request = settings with {
-                            first = (void**)first,
-                            first_count = (nuint)firsts.Length,
-                            second = (void**)second,
-                            second_count = (nuint)seconds.Length,
-                            cancellation = cancellation,
-                            progress = progress,
-                        };
-                        rhino_mesh_boolean* stated = &request;
-                        report = Native.Rows<rhino_mesh_boolean_outcome, rhino_mesh_boolean_fact, rhino_mesh_boolean_fact, rhino_text, string>(
-                            settings.kind, static fact => fact, Native.Text,
-                            (outcome, facts, log) => status = ModelingNative.rhino_mesh_boolean_create(stated, outcome, pieces, facts, log), meshes.First, meshes.Others);
-                        return status;
-                    }
-                }), token)), report);
+        using RowReceiver<Seq<(Mesh Piece, Seq<int> Sources, bool Open)>> pieces = RowReceiver.Geometry<rhino_mesh_boolean_result, (Mesh Piece, Seq<int> Sources, bool Open)>(settings.kind,
+            static (row, made) => Calls.Validated<Mesh>(made.ValueUnsafe(), nameof(MeshBoolean))
+                .Map(piece => (piece, LanguageExt.Seq.createRange(new ReadOnlySpan<int>(row.sources, checked((int)row.source_count))), row.open)));
+        using RowReceiver<Seq<rhino_mesh_boolean_fact>> facts = RowReceiver.Of<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(settings.kind, static fact => fact);
+        using RowReceiver<Seq<string>> log = RowReceiver.Of<rhino_text, string>(settings.kind, Native.Text);
+        Fin<rhino_mesh_boolean_outcome> called = Observed(observer, progress => Native.Cancelable(cancellation => {
+            fixed (nint* first = firsts)
+            fixed (nint* second = seconds) {
+                rhino_mesh_boolean request = settings with {
+                    first = (void**)first,
+                    first_count = (nuint)firsts.Length,
+                    second = (void**)second,
+                    second_count = (nuint)seconds.Length,
+                    cancellation = cancellation,
+                    progress = progress,
+                };
+                rhino_mesh_boolean* stated = &request;
+                return Native.Value<rhino_mesh_boolean_outcome>(settings.kind,
+                    outcome => ModelingNative.rhino_mesh_boolean_create(stated, outcome, pieces.Rows, facts.Rows, log.Rows), meshes.First, meshes.Others);
+            }
+        }, token));
+        return from noted in facts.Take(called)
+               from written in log.Take(called)
+               from outcome in called
+               from made in pieces.Take(called)
+               select (outcome, made, noted, written);
     }
 
     private static unsafe Fin<T> Observed<T>(Option<IProgress<double>> progress, Func<rhino_progress, Fin<T>> run)

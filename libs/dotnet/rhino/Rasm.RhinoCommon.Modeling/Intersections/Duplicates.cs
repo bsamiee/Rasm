@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rhino.Runtime.InteropWrappers;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
@@ -57,22 +57,26 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
            select toSeq(replacements).Map((replacement, at) => new Change(indices[at], entire[at], Conversions.Rows(removed[at]), replacement)).Strict();
 
     private unsafe Fin<Seq<Change>> Read(Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {
-        using SimpleArrayGeometryPointer geometries = new(objects);
-        using SimpleArrayGeometryPointer locked = new(Locked);
+        nint[] pieces = [.. objects.Map(static piece => Interop.NativeGeometryConstPointer(piece))];
+        nint[] locked = [.. Locked.Map(static piece => Interop.NativeGeometryConstPointer(piece))];
         return Native.Cancelable(cancellation => Native.GeometryRows<rhino_overlap_fate, Change>(
             (Extent, objects.Count), static (fate, geometry) => geometry.Traverse(value => Calls.Validated<Curve>(value, fate.@object)).As()
                 .Map(curve => new Change(fate.@object, fate.entire,
                     LanguageExt.Seq.createRange(new ReadOnlySpan<ComponentIndex>(fate.segments, checked((int)fate.segment_count))), curve.ValueUnsafe())),
             fates => {
-                rhino_overlap options = new() {
-                    plane = Plane,
-                    tolerance = tolerances.Absolute,
-                    locked = Locked.IsEmpty ? null : (void*)locked.ConstPointer(),
-                    mode = (rhino_overlap_mode)Extent,
-                    locked_alone = LockedExclusive,
-                    cancellation = cancellation,
-                };
-                return ModelingNative.rhino_overlaps_read((void*)geometries.ConstPointer(), &options, *fates);
-            }, objects, Locked, geometries, locked), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
+                fixed (nint* first = pieces)
+                fixed (nint* held = locked) {
+                    rhino_overlap options = new() {
+                        plane = Plane,
+                        tolerance = tolerances.Absolute,
+                        locked = (void**)held,
+                        locked_count = (nuint)locked.Length,
+                        mode = (rhino_overlap_mode)Extent,
+                        locked_alone = LockedExclusive,
+                        cancellation = cancellation,
+                    };
+                    return ModelingNative.rhino_overlaps_read((void**)first, (nuint)pieces.Length, &options, *fates);
+                }
+            }, objects, Locked), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
     }
 }

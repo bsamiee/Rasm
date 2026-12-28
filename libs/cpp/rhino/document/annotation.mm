@@ -915,8 +915,7 @@ auto set_linetype_taper(ON_Linetype& target, std::span<const rhino_point2d> poin
     return points.empty() ? remove() : apply();
 }
 
-template <values::One_of<rhino_rows, rhino_owned_rows> Receiver>
-auto read_linetype_shapes(const ON_Linetype& target, const Receiver& receiver) -> std::expected<void, values::Rhino_error> {
+auto read_linetype_shapes(const ON_Linetype& target, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<const ON_LinetypeShape*> found;
     const auto count = static_cast<std::size_t>(std::max(0, target.GetLinetypeShapes(found)));
     std::vector<rhino_linetype_shape> rows;
@@ -928,18 +927,11 @@ auto read_linetype_shapes(const ON_Linetype& target, const Receiver& receiver) -
             return values::present(shape.Geometry(), values::Rhino_error::failed)
                 .and_then([](const ON_Geometry& geometry) static { return values::adopt(std::unique_ptr<ON_Geometry>{geometry.Duplicate()}, values::Rhino_error::out_of_memory); })
                 .transform([&](std::unique_ptr<ON_Geometry> copy) {
-                    rows.push_back({.geometry = std::same_as<Receiver, rhino_rows> ? copy.get() : nullptr, .local_offset = shape.LocalOffset()});
+                    rows.push_back({.local_offset = shape.LocalOffset()});
                     copies.push_back(std::move(copy));
                 });
         });
-    }).and_then([&] { return values::deliver_owned(receiver, rows, std::span{copies}); });
-}
-
-auto linetype_shapes(std::optional<const ON_Object&> linetype, const values::One_of<rhino_rows, rhino_owned_rows> auto& shapes) noexcept -> rhino_status {
-    return values::boundary([](const ON_Object& object,
-                                const auto& receiver) { return values::as<ON_Linetype>(object).and_then([&receiver](const ON_Linetype& target) { return read_linetype_shapes(target, receiver); }); },
-        linetype,
-        values::receiver_of(shapes));
+    }).and_then([&] { return values::deliver(receiver, rows, std::span{copies}); });
 }
 
 }
@@ -948,8 +940,10 @@ extern "C" rhino_status rhino_linetype_taper_set(void* linetype, const rhino_poi
     return values::boundary([linetype, points, count] { return values::build_from(set_linetype_taper, as_mutable<ON_Linetype>(linetype), values::elements_of(points, count)); });
 }
 
-extern "C" rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes) noexcept { return linetype_shapes(borrowed(static_cast<const ON_Object*>(linetype)), shapes); }
-
-extern "C" rhino_status rhino_linetype_shapes_read_owned(const void* linetype, rhino_owned_rows shapes) noexcept { return linetype_shapes(borrowed(static_cast<const ON_Object*>(linetype)), shapes); }
+extern "C" rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes) noexcept {
+    return values::boundary(
+        [linetype](const rhino_rows& receiver) { return values::as<ON_Linetype>(linetype).and_then([&receiver](const ON_Linetype& target) { return read_linetype_shapes(target, receiver); }); },
+        values::receiver_of(shapes));
+}
 
 }

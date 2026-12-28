@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino.Runtime;
-using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
@@ -53,21 +52,28 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
                 .Bind(_ => Native.Available ? Read(conditions.Tolerances, subject) : IO.fail<SurfaceContacts>(Fault.Of(RhinoReason.Unavailable, nameof(SurfaceCrossing)))));
 
     [SupportedOSPlatform("macos")]
-    private unsafe IO<SurfaceContacts> Read(Tolerances tolerances, (Surface First, Surface Second) subject)
-        => use(static () => new SimpleArrayCurvePointer()).Bind(curves =>
-            (from answer in Scopes.Captured(() => (Rows: Native.Rows<rhino_surface_crossing, rhino_surface_crossing>(subject, static row => row, crossings => {
-                rhino_surface_intersection options = new() {
-                    tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered,
-                };
-                return ModelingNative.rhino_surface_crossings_read(
-                    (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, *crossings, (void*)curves.NonConstPointer());
-            }, subject.First, subject.Second, curves), Curves: curves.ToNonConstArray()), static output => output.Curves ?? [])
-             from rows in IO.lift(answer.Rows)
-             from pieces in Calls.Many(() => answer.Curves, minimum: 0)
-             from contacts in IO.lift(Calls.Each(rows, (row, index) => Contact(row, pieces, index)))
-             let result = new SurfaceContacts(contacts)
-             from linked in IO.lift(Fault.Unless(result.Geometry.Count == pieces.Count, RhinoReason.Mismatched, (rows.Count, pieces.Count)))
-             select result).BracketFail()).Bracket();
+    private IO<SurfaceContacts> Read(Tolerances tolerances, (Surface First, Surface Second) subject)
+        => (from made in Scopes.Captured(IO.lift(() => Crossed(tolerances, subject)), static found => found.Curves.AsEnumerable())
+            from contacts in IO.lift(Calls.Each(made.Rows, (row, index) => Contact(row, made.Curves, index)))
+            let result = new SurfaceContacts(contacts)
+            from linked in IO.lift(Fault.Unless(result.Geometry.Count == made.Curves.Count, RhinoReason.Mismatched, (made.Rows.Count, made.Curves.Count)))
+            select result).BracketFail();
+
+    [SupportedOSPlatform("macos")]
+    private unsafe Fin<(Seq<rhino_surface_crossing> Rows, Seq<Curve> Curves)> Crossed(Tolerances tolerances, (Surface First, Surface Second) subject) {
+        using RowReceiver<Seq<rhino_surface_crossing>> crossings = RowReceiver.Of<rhino_surface_crossing, rhino_surface_crossing>(subject, static row => row);
+        using RowReceiver<Seq<Curve>> curves = RowReceiver.Geometry(subject, static made => Calls.Validated<Curve>(made.ValueUnsafe(), nameof(SurfaceCrossing)));
+        Fin<byte> called = Native.Value<byte>(subject, _ => {
+            rhino_surface_intersection options = new() {
+                tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered,
+            };
+            return ModelingNative.rhino_surface_crossings_read(
+                (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, crossings.Rows, curves.Rows);
+        }, subject.First, subject.Second);
+        return from rows in crossings.Take(called)
+               from held in curves.Take(called)
+               select (rows, held);
+    }
 
     private static Fin<SurfaceContact> Contact(rhino_surface_crossing row, Seq<Curve> curves, int index) {
         static Option<Point2d> ParameterAt(Vector2d uv) => new Point2d(uv) is { IsValid: true } valid ? Some(valid) : None;

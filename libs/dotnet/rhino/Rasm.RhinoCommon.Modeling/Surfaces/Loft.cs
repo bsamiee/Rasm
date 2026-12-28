@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rhino.Runtime;
-using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
@@ -119,43 +118,42 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
         }).Map(static made => new Shapes<Brep>(made));
 
     private static unsafe IO<Seq<Brep>> Lofted(Conditions conditions, Sections lofted, Seq<Curve> sections, rhino_loft_kind kind, Seq<rhino_loft_end> ends)
-        => (from bounded in IO.lift(Calls.Each(toSeq(lofted.Held.Keys), (index, _) => Conversions.Within(index, sections.Count)))
-            from rows in IO.lift(() => Calls.Each(sections, (curve, index) => {
-                Option<LoftSection> held = lofted.Held.Find(index);
-                Option<BrepTrim> trim = held.Bind(static section => section.Along) | (index switch {
-                    0 => lofted.Start.Along,
-                    var last when last == sections.Count - 1 => lofted.End.Along,
-                    _ => Option<BrepTrim>.None,
-                });
-                return Fault.Unless(!trim.Exists(static along => along.Edge is null), RhinoReason.Mismatched, nameof(BrepTrim.Edge), index)
-                    .Map(_ => held.Bind(static section => section.Plane).Fold(
-                        new rhino_loft_section {
-                            curve = (void*)Interop.NativeGeometryConstPointer(curve),
-                            brep = (void*)trim.Map(static along => Interop.NativeGeometryConstPointer(along.Brep)).IfNone(nint.Zero),
-                            trim = Conversions.Unset(trim.Map(static along => along.TrimIndex)),
-                            seam = Conversions.Unset(held.Bind(static section => section.Seam)),
-                            reversed = held.Exists(static section => section.Reversed),
-                        },
-                        static (section, plane) => section with { plane = plane, planar = true }));
-            }))
-            let fit = CurveRebuild.Settings(lofted.Fit)
-            from array in use(static () => new SimpleArrayGeometryPointer())
-            from breps in Shapes<Brep>.Created(() => Operations.Refusing(refused => Native.Value<byte>(nameof(Sections), _ => {
-                rhino_loft loft = new() {
-                    start = ends[0],
-                    end = ends[1],
-                    tolerance = conditions.Tolerances.Absolute,
-                    angle_tolerance = conditions.Tolerances.Angle,
-                    refit_tolerance = fit.Accuracy,
-                    rebuild_points = fit.Points,
-                    kind = kind,
-                    simplification = (rhino_loft_simplification)fit.Mode,
-                    closed = lofted.Closed,
-                    solid = lofted.Solid,
-                    splits_at_tangents = lofted.SplitsAtTangents,
-                };
-                fixed (rhino_loft_section* first = rows.AsSpan())
-                    return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer(), refused);
-            }, [.. sections, .. lofted.Guides.Map(static trim => trim.Brep)])), array.ToNonConstArray)
-            select breps).Bracket();
+        => from bounded in IO.lift(Calls.Each(toSeq(lofted.Held.Keys), (index, _) => Conversions.Within(index, sections.Count)))
+           from rows in IO.lift(() => Calls.Each(sections, (curve, index) => {
+               Option<LoftSection> held = lofted.Held.Find(index);
+               Option<BrepTrim> trim = held.Bind(static section => section.Along) | (index switch {
+                   0 => lofted.Start.Along,
+                   var last when last == sections.Count - 1 => lofted.End.Along,
+                   _ => Option<BrepTrim>.None,
+               });
+               return Fault.Unless(!trim.Exists(static along => along.Edge is null), RhinoReason.Mismatched, nameof(BrepTrim.Edge), index)
+                   .Map(_ => held.Bind(static section => section.Plane).Fold(
+                       new rhino_loft_section {
+                           curve = (void*)Interop.NativeGeometryConstPointer(curve),
+                           brep = (void*)trim.Map(static along => Interop.NativeGeometryConstPointer(along.Brep)).IfNone(nint.Zero),
+                           trim = Conversions.Unset(trim.Map(static along => along.TrimIndex)),
+                           seam = Conversions.Unset(held.Bind(static section => section.Seam)),
+                           reversed = held.Exists(static section => section.Reversed),
+                       },
+                       static (section, plane) => section with { plane = plane, planar = true }));
+           }))
+           let fit = CurveRebuild.Settings(lofted.Fit)
+           from breps in IO.lift(() => Operations.Refusing(refused => Native.GeometryRows(nameof(Sections), static made => Calls.Validated<Brep>(made.ValueUnsafe(), nameof(Sections)), receiver => {
+               rhino_loft loft = new() {
+                   start = ends[0],
+                   end = ends[1],
+                   tolerance = conditions.Tolerances.Absolute,
+                   angle_tolerance = conditions.Tolerances.Angle,
+                   refit_tolerance = fit.Accuracy,
+                   rebuild_points = fit.Points,
+                   kind = kind,
+                   simplification = (rhino_loft_simplification)fit.Mode,
+                   closed = lofted.Closed,
+                   solid = lofted.Solid,
+                   splits_at_tangents = lofted.SplitsAtTangents,
+               };
+               fixed (rhino_loft_section* first = rows.AsSpan())
+                   return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, *receiver, refused);
+           }, [.. sections, .. lofted.Guides.Map(static trim => trim.Brep)])))
+           select breps;
 }

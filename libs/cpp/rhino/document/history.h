@@ -78,15 +78,7 @@ typedef enum rhino_history_action : uint32_t { rhino_history_action_command, rhi
 
 // --- [RECORDS]
 
-[[gnu::nothrow]] rhino_status rhino_history_record_find(uint32_t document, rhino_uuid record, int32_t* table_index);
-
 [[gnu::nothrow]] rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t slot, rhino_rows values);
-
-[[gnu::nothrow]] rhino_status rhino_history_values_read_at(uint32_t document, int32_t table_index, rhino_history_value_kind kind, int32_t slot, rhino_rows values);
-
-[[gnu::nothrow]] rhino_status rhino_history_geometries_read(uint32_t document, rhino_uuid record, int32_t slot, rhino_owned_rows rows);
-
-[[gnu::nothrow]] rhino_status rhino_history_geometries_read_at(uint32_t document, int32_t table_index, int32_t slot, rhino_owned_rows rows);
 
 [[gnu::nothrow]] rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count);
 

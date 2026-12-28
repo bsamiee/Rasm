@@ -64,23 +64,23 @@ auto section(const ON_ArcCurve& curve [[clang::lifetimebound]], double seam = ON
     return {.curve = &curve, .brep = nullptr, .plane = {}, .seam = seam, .trim = 0, .reversed = false, .planar = false, .reserved = {}};
 }
 
-auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const Frustum& frustum) -> std::expected<test::Geometry_batch<ON_Geometry>, rhino_status> {
+auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const Frustum& frustum) -> std::expected<std::vector<std::unique_ptr<ON_Geometry>>, rhino_status> {
     const auto request = request_of(kind, simplification);
     const ON_ArcCurve lower{ON_Circle{ON_Plane::World_xy, frustum.radius}};
     const ON_ArcCurve upper{ON_Circle{ON_Plane{ON_3dPoint{0.0, 0.0, frustum.height}, ON_3dVector::ZAxis}, frustum.top}};
     const std::array sections{section(lower), section(upper)};
     @autoreleasepool {
-        test::Geometry_batch<ON_Geometry> result;
+        std::vector<std::unique_ptr<ON_Geometry>> result;
         std::int32_t refused{};
-        const auto status = rhino_loft_create(&request, sections.data(), sections.size(), &result.pieces, &refused);
-        return status == rhino_status_done ? std::expected<test::Geometry_batch<ON_Geometry>, rhino_status>{std::move(result)} : std::unexpected{status};
+        const auto status = rhino_loft_create(&request, sections.data(), sections.size(), test::taking_geometry(result), &refused);
+        return status == rhino_status_done ? std::expected<std::vector<std::unique_ptr<ON_Geometry>>, rhino_status>{std::move(result)} : std::unexpected{status};
     }
 }
 
-auto enclosed(const std::expected<test::Geometry_batch<ON_Geometry>, rhino_status>& made) -> double {
+auto enclosed(const std::expected<std::vector<std::unique_ptr<ON_Geometry>>, rhino_status>& made) -> double {
     REQUIRE(made);
-    REQUIRE(made->pieces.Count() == 1);
-    const auto* brep = ON_Brep::Cast(*made->pieces.First());
+    REQUIRE(made->size() == 1U);
+    const auto* brep = ON_Brep::Cast(made->front().get());
     REQUIRE(brep != nullptr);
     REQUIRE(brep->IsSolid());
     ON_MassProperties volume;
@@ -158,9 +158,9 @@ TEST_CASE("A loft names the section whose seam lies off its curve and hands over
                           | std::views::transform([&](std::size_t index) { return section(circles[index], index == off ? circles[index].Domain().Max() + 1.0 : ON_UNSET_VALUE); })
                           | std::ranges::to<std::vector>();
     CAPTURE(off);
-    test::Geometry_batch<ON_Geometry> result;
+    std::vector<std::unique_ptr<ON_Geometry>> result;
     std::int32_t refused{};
-    CHECK(rhino_loft_create(&request, sections.data(), sections.size(), &result.pieces, &refused) == rhino_status_out_of_range);
+    CHECK(rhino_loft_create(&request, sections.data(), sections.size(), test::taking_geometry(result), &refused) == rhino_status_out_of_range);
     CHECK(std::cmp_equal(refused, off));
-    CHECK(result.pieces.Count() == 0);
+    CHECK(result.empty());
 }

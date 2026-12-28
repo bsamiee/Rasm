@@ -30,9 +30,10 @@ TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the origi
     CRhinoObject* placed = control.release();
     const auto id = placed->ModelObjectId();
     const rhino_object object{.document = serial(), .id = std::bit_cast<rhino_uuid>(id)};
-    const rhino_rows receiver{.context = static_cast<void*>(&placed), .receive = [](void* context, const void*, std::size_t) static {
+    const rhino_rows receiver{.context = static_cast<void*>(&placed), .receive = [](void* context, const void*, std::size_t, ON_Geometry**) static {
                                   auto*& owner = *static_cast<CRhinoObject**>(context);
                                   owner->Document()->PurgeObject(owner);
+                                  return rhino_status_done;
                               }};
     rhino_uuid reported{};
     CHECK(rhino_captives_read(object, &reported, receiver) == rhino_status_done);

@@ -91,19 +91,11 @@ typedef struct rhino_control_definition {
     size_t opaque_size;
 } rhino_control_definition;
 
-typedef struct rhino_control_state {
-    rhino_control_kind kind;
-    uint32_t reserved;
-    rhino_morph_settings settings;
-    rhino_interval domains[2];
-    rhino_cage cage;
-} rhino_control_state;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rhino_status rhino_morph_control_create(const rhino_control_definition* definition, void* _Nullable* _Nonnull control);
 
-[[gnu::nothrow]] rhino_status rhino_morph_control_read(const void* geometry, rhino_control_state* state, void* guides, void* homogeneous_points, void* knots, rhino_rows localizers, void* opaque);
+[[gnu::nothrow]] rhino_status rhino_morph_control_read(const void* geometry, rhino_rows control, rhino_rows guides);
 
 #pragma clang assume_nonnull end
 

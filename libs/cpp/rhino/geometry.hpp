@@ -18,7 +18,6 @@
 #include "arguments.hpp"
 #include "boundary.hpp"
 #include "buffers.h"
-#include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "enumerations.hpp"
 #include "errors.hpp"
@@ -242,25 +241,20 @@ inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::
     return data::outcomes::traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
 }
 
-template <One_of<rhino_rows, rhino_owned_rows> Receiver, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-auto deliver_owned(const Receiver& receiver, std::ranges::contiguous_range auto&& rows, std::span<std::unique_ptr<Geometry>, Extent> copies) -> std::expected<void, Rhino_error> {
-    const std::span metadata{rows};
-    return require(metadata.size() == copies.size(), Rhino_error::mismatched).and_then([&] {
-        return data::outcomes::Overloaded{
-            [&](const rhino_rows& plain) {
-                deliver(plain, metadata);
-                std::ranges::for_each(copies, [](std::unique_ptr<Geometry>& copy) static { static_cast<void>(copy.release()); });
-                return std::expected<void, Rhino_error>{};
-            },
-            [&](const rhino_owned_rows& owned) {
-                constexpr auto take = [](const void* _Nonnull batch, std::size_t index) static noexcept -> void* _Nullable {
-                    const auto& slots = *static_cast<const std::span<std::unique_ptr<Geometry>, Extent>* _Nonnull>(batch);
-                    return index < slots.size() ? std::unique_ptr<ON_Geometry>{std::move(slots[index])}.release() : nullptr;
-                };
-                return outcome_of(owned.receive(owned.context, static_cast<const void*>(metadata.data()), metadata.size(), &copies, take));
-            }
-        }(receiver);
-    });
+template <std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto deliver(const rhino_rows& receiver, const void* _Nullable rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+    std::vector<ON_Geometry*> slots;
+    slots.reserve(made.size());
+    std::ranges::for_each(made, [&slots](std::unique_ptr<Geometry>& held) { slots.push_back(held.release()); });
+    const auto sent = send(receiver, rows, slots.size(), slots.data());
+    std::ranges::for_each(slots, std::default_delete<ON_Geometry>{});
+    return sent;
+}
+
+template <std::ranges::contiguous_range Rows, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto deliver(const rhino_rows& receiver, Rows&& rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+    const std::span held{rows};
+    return require(held.size() == made.size(), Rhino_error::mismatched).and_then([&] { return deliver(receiver, static_cast<const void*>(held.data()), made); });
 }
 
 // --- [ARCHIVES]

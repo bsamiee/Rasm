@@ -30,13 +30,13 @@ struct Taken_meshes {
     std::vector<std::vector<int>> sources{};
     unsigned deliveries{};
 
-    auto receiver() [[clang::lifetimebound]] -> rhino_owned_rows {
-        return {.context = this, .receive = [](void* context, const void* rows, std::size_t count, const void* batch, rhino_take_row take) static {
+    auto receiver() [[clang::lifetimebound]] -> rhino_rows {
+        return {.context = this, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
                     auto& taken = *static_cast<Taken_meshes*>(context);
                     ++taken.deliveries;
                     std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
                         const auto& row = static_cast<const rhino_mesh_boolean_result*>(rows)[index];
-                        taken.pieces.emplace_back(static_cast<ON_Mesh*>(static_cast<ON_Geometry*>(take(batch, index))));
+                        taken.pieces.emplace_back(static_cast<ON_Mesh*>(std::exchange(geometry[index], nullptr)));
                         taken.sources.emplace_back(std::from_range, std::views::counted(row.sources, static_cast<std::ptrdiff_t>(row.source_count)));
                     });
                     return rhino_status_done;
