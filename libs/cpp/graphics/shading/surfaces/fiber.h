@@ -45,13 +45,18 @@ struct Fiber_response {
 
     auto normal() const -> float3 { return frame[2]; }
 
-    auto evaluate(const float3 toward) const -> Scattered {
+    auto evaluate(const float3 toward, const float radius = 0.0F) const -> Scattered {
         const float3 light = toward * frame;
-        const float width = logistic_width();
-        const float4 slopes = metal::cosh(nearest_turn(metal::precise::atan2(light.y, light.z) - headings) / width);
-        const float4 around(1.0F / (width * metal::precise::tanh(M_PI_F / width) * (2.0F * slopes.xyz * slopes.xyz)), 1.0F / math_tau);
-        const float3 value = shares * (along(light.x) * around);
-        return {value, luminance(value)};
+        const float side = metal::length_squared(light.yz);
+        const float4 turns = nearest_turn(metal::precise::atan2(light.y, light.z) - headings);
+        const auto received = [&](const float variance) {
+            const float width = logistic_width(variance / metal::max(side, FLT_EPSILON));
+            const float4 slopes = metal::cosh(turns / width);
+            const float4 around(1.0F / (width * metal::precise::tanh(M_PI_F / width) * (2.0F * slopes.xyz * slopes.xyz)), 1.0F / math_tau);
+            return shares * (along(light.x, variance * side) * around);
+        };
+        const float3 sharp = received(0.0F);
+        return {radius > 0.0F ? received(0.25F * radius * radius) : sharp, luminance(sharp)};
     }
 
     MEANING("Mean over a run of directions: by its spread along the fiber, and summed in closed form around it") auto evaluate(const Directions_run run) const -> float3 {
@@ -112,7 +117,7 @@ struct Fiber_response {
     }
 
 private:
-    auto logistic_width() const -> float { return 2.0F * M_1_PI_F * metal::sqrt(3.0F * turning); }
+    auto logistic_width(const float variance = 0.0F) const -> float { return 2.0F * M_1_PI_F * metal::sqrt(3.0F * (turning + variance)); }
 
     template <typename Angle>
     static auto nearest_turn(const Angle angle) -> Angle {
