@@ -28,6 +28,7 @@ namespace MaterialStudio;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class StudioTools {
+    internal static Key Find { get; } = new Key.Named(nameof(Find));
     internal static Key Edit { get; } = new Key.Named(nameof(Edit));
     internal static Key Place { get; } = new Key.Named(nameof(Place));
 
@@ -54,7 +55,9 @@ internal static class StudioTools {
         });
 
     internal static Seq<Tool<StudioState>> All { get; } = [
-        new Tool<StudioState>("Find", MaterialGallery.Groups) { Help = "Name, trade word or control", Actions = MaterialFiles.Sources },
+        new Tool<StudioState>(nameof(Find), MaterialGallery.Groups) {
+            Key = Find, Help = "Name, trade word or control", Actions = MaterialFiles.Sources, Focus = Some(new Key.Named(nameof(Search)).Under(Find)),
+        },
         new Tool<StudioState>(nameof(Edit), [s_material, .. PhysicalEditor.Groups, MaterialForm.Steps.Under(Finish).Under(Finished)]) {
             Key = Edit, Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
@@ -73,23 +76,25 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
         Collapses = false,
         WhileHeld = Some(Fraction.MinValue),
         Panel = Some(ToolSheet.Drawn),
-        Panes = [MaterialBar.Pane],
-        Commands = [MaterialBar.Original, Comparison.Flick],
+        UndockedAt = new(UnitPoint.Trailing, UnitPoint.Leading) { Region = Region.Active, Movable = true },
+        Panes = [MaterialBar.Overlay],
+        Commands = [MaterialBar.Apply, MaterialBar.ApplyTo, MaterialBar.Material, MaterialBar.Original, Comparison.Flick],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
         Search = Some<Shortcut>(new Shortcut.Pressed('f')),
         SearchArrangement = Some<Arrangement>(MaterialGallery.Tiles),
         Dropped = Some(MaterialFiles.Dropped),
-        Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Rival.IsSome) switch {
-            (false, true, _) => Some(Closed(state.Document)),
-            (false, false, true) => Some(state.Bring(static bench => bench with { Rival = None, ShowsRival = false })),
+        Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Rival.IsSome || state.Bench.Tried.IsSome) switch {
+            (false, true, _) => Some(Close(state.Document)),
+            (false, false, true) => Some(state.Bring(static bench => bench.With(bench.Subject))),
             _ => None,
         },
-        Theme = Appearance.Themed,
+        Theme = StudioTheme.Themed,
     }, StudioState.Source) {
         Presentation = new(nameof(MaterialStudio)) { Caption = "Material Studio" },
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
         Model = Placement.Model,
+        Subjects = static state => state.Selected.Map(static row => row.Bounds),
         Drafted = Some(StudioState.Drafted),
         Observe = StudioState.Observe,
     };
@@ -109,14 +114,15 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
 
     // --- [TOOLS]
 
-    internal static IO<Unit> Open(RhinoDoc doc, Key tool) => Changed(doc, layout => layout with {
-        Tool = tool,
-        Panel = layout.Panel == PanelState.Docked ? PanelState.Docked : PanelState.Undocked,
-    });
+    internal static IO<Unit> Open(RhinoDoc doc, Key tool)
+        => from docked in new HostPanel(typeof(StudioPanel).GUID).Visible(doc, isSelectedTab: false)
+           from opened in Arranged(doc, layout => layout with { Tool = tool, Panel = docked ? PanelState.Docked : PanelState.Undocked })
+           select opened;
 
-    internal static IO<Unit> Toggle(RhinoDoc doc, Key tool)
-        => Interface.Show(doc).Bind(static shown => shown.Session.Shown).Bind(state => state is { Hidden: false, Layout: var layout }
-            && layout.Panel == PanelState.Undocked && layout.Tool == tool ? Closed(doc) : Open(doc, tool));
+    internal static IO<Unit> Dock(RhinoDoc doc, bool docked) => Arranged(doc, layout => layout with { Panel = docked ? PanelState.Docked : PanelState.Undocked });
+
+    internal static IO<Unit> Close(RhinoDoc doc)
+        => StudioState.Bring(doc, static bench => bench with { Tried = None }) >> Arranged(doc, static layout => layout with { Panel = PanelState.Closed });
 
     private static IO<Unit> Toggle(RhinoDoc doc)
         => from visible in StudioState.Visible(doc)
@@ -124,9 +130,9 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
            from changed in shown.Session.Show(state => state with { Hidden = visible })
            select unit;
 
-    private static IO<Unit> Closed(RhinoDoc doc)
-        => StudioState.Bring(doc, static bench => bench with { Tried = None }) >> Changed(doc, static layout => layout with { Panel = PanelState.Closed });
-
-    private static IO<Unit> Changed(RhinoDoc doc, Func<SessionLayout, SessionLayout> change)
-        => Interface.Show(doc).Bind(shown => shown.Session.Show(state => state with { Hidden = false, Focused = None, Layout = change(state.Layout) }));
+    private static IO<Unit> Arranged(RhinoDoc doc, Func<SessionLayout, SessionLayout> change)
+        => from shown in Interface.Show(doc)
+           from revealed in shown.Session.Show(static state => state with { Hidden = false })
+           from arranged in shown.Arrange(change)
+           select arranged;
 }

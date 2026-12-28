@@ -8,7 +8,9 @@ namespace MaterialStudio.Interface;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal static class Appearance {
+internal static class StudioTheme {
+    internal const float Control = 30f;
+
     private static readonly Backdrop.Blur s_frost = new(new StyleLength(20f)) { Saturation = 1.16d };
     private static readonly ColorValue.Ink s_ink = new(Ink.Strong);
     private static readonly ViewStyle s_chosen = ViewStyle.Contrasting(s_ink);
@@ -54,7 +56,7 @@ internal static class Appearance {
     internal static Theme Themed(Theme host) => host with {
         Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(s_rules),
         Metrics = host.Metrics with {
-            Control = 30f,
+            Control = Control,
             Stated = [(Gap.Row, 2f), (Gap.Inner, 4f), (Gap.Cell, 5f), (Gap.Group, 12f), (Gap.Float, 10f), (Gap.Inset, 8f)],
         },
         TypeScale = host.TypeScale with {
