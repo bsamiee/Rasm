@@ -1,4 +1,4 @@
-"""Shader socket types, fallback values, and arithmetic and color matrices on literal or connected terms."""
+"""Shader socket types, fallback values, and arithmetic on literal or connected terms."""
 
 from collections.abc import Iterable
 from typing import Annotated, overload, TYPE_CHECKING
@@ -7,8 +7,7 @@ import bpy
 import msgspec
 
 from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import clamp, combine_xyz, elementwise, Expr, Input, vector_math
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -19,9 +18,6 @@ if TYPE_CHECKING:
 type Factor = Annotated[Input[float], bpy.types.NodeSocketFloatFactor]
 type Ior = Annotated[Input[float], msgspec.Meta(ge=1.0, le=3.0)]
 type Color = Annotated[Input, bpy.types.NodeSocketColor]
-
-type ColorExpr = Annotated[Expr, bpy.types.NodeSocketColor]
-type VectorExpr = Annotated[Expr, bpy.types.NodeSocketVector]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -88,15 +84,6 @@ def unit_factor(value: Input, /) -> Expr | float:
     return min(1.0, max(0.0, value)) if isinstance(value, int | float) else clamp(value)
 
 
-# --- [COLOR]
-
-
-@node_group(bpy.types.ShaderNodeTree, key="color_color_matrix", name=bpy.path.display_name("color_matrix"))
-def color_matrix(color: ColorExpr, red: VectorExpr, green: VectorExpr, blue: VectorExpr, gain: Expr) -> ColorExpr:
-    """Shared shader group multiplying color by matrix rows and gain."""
-    return vector_math("SCALE", combine_xyz(*(vector_math("DOT_PRODUCT", color, row) for row in (red, green, blue))), gain)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["color_matrix"]
+__all__ = ()

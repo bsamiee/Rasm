@@ -18,7 +18,6 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.materials.overrides import Clay
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree, tree_of
@@ -31,6 +30,7 @@ from rasm.render.previews.compositor import Staging
 from rasm.render.previews.readback import Readback
 from rasm.render.previews.scene import PreviewScene
 from rasm.render.previews.studio import PreviewLighting
+from rasm.render.view_layers.overrides import Clay
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

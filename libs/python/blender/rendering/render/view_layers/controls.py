@@ -35,13 +35,13 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.materials.overrides import Clay, LayerMaterial, ShaderAovs
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.view_layers.collections import Extent, restrict_collection, RESTRICTIONS, split_layers
 from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
 from rasm.render.view_layers.line_art import DRAWINGS, INKS, LineArt
+from rasm.render.view_layers.overrides import Clay, LayerMaterial, ShaderAovs
 from rasm.render.view_layers.selection import colors, layer_listing, layer_of, LAYER_TAG, LayerTag, Palette, rename_layers, render_alone, rendered_layers, Role, SATURATION, spread, VALUE
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -170,7 +170,7 @@ def view_layer_override(setups: dict[str, LayerMaterial], call: Call[Overriding]
         def described(*, enabled: bool) -> Outcome[None]:
             role = (Role.DATA if enabled else Role.BEAUTY).name
             tagged = LAYER_TAG.read(call.addon, layer).bind(lambda tag: write(tag, {"role": role})).map(lambda _: None) if isinstance(setup, ShaderAovs) else Ok(None)
-            return tagged.bind(lambda _: setup.prepare(scene, call.context).map(lambda _: None) if enabled else Ok(None))
+            return tagged.bind(lambda _: setup.prepare(scene, call.context) if enabled else Ok(None))
 
         return setup.install(call.addon.manifest.id).bind(toggled).map(lambda _: Finished())
 

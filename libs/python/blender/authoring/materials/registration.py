@@ -20,7 +20,6 @@ from rasm.materials.designs.definitions import Offered
 from rasm.materials.designs.rows import DesignRows, open_material_design, save_material_design
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx
-from rasm.materials.surfaces.inputs import color_matrix
 from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
@@ -65,14 +64,13 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
         return Menu(key="export_material", title="Export", description="Write the material of the active object to files", items=items, condition=ACTIVE_OBJECT)
 
     def declarations(self, _addon: Addon, /) -> Declarations:
-        """Returns the ownership of textured materials and shared groups, then the panel, the menus and every tree and command they reach."""
+        """Returns the ownership of textured materials and their images, then the panel, the menus and every tree and command they reach."""
         menus = Button(self.starts), Button(self.exports)
         place = EditorRegion(space="PROPERTIES", region="WINDOW", context="material")
         design = Panel(key="material_design", title="Design", items=(Layout.row(*menus, align=True), Layout(DesignRows(self.listing), visible=Offered())), at=(place,))
         return (
             Textured.ownership,
             FIELDS,
-            *color_matrix.group.imported_ownership(),
             self.processes,
             design,
             Append(target=MATERIAL_MT_context_menu, items=menus),
