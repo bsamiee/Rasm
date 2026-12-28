@@ -1,5 +1,5 @@
 using NodaTime;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia.Editing;

@@ -8,11 +8,10 @@ using System.Xml.Linq;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Microsoft.VisualStudio.Threading;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Effects;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render.PostEffects;
+using Rasm.Storage.Files;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
 

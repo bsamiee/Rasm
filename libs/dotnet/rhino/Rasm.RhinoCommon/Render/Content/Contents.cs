@@ -1,15 +1,15 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.Materials;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;

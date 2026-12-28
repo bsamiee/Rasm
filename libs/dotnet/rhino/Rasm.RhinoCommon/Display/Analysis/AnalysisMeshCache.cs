@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Render.Engines;
+using Rasm.RhinoCommon.Render.Renderers;
 using Rhino;
 using Rhino.DocObjects;
 

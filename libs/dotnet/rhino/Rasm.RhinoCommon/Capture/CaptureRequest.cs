@@ -1,0 +1,181 @@
+using System.Drawing;
+using Rasm.Drafting.Scales;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Annotation;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
+using Rhino;
+using Rhino.Display;
+using Rhino.DocObjects;
+
+namespace Rasm.RhinoCommon.Capture;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class CaptureContent {
+    public static readonly CaptureContent Background = new(static (settings, on) => settings.DrawBackground = on);
+    public static readonly CaptureContent Grid = new(static (settings, on) => settings.DrawGrid = on);
+    public static readonly CaptureContent Axis = new(static (settings, on) => settings.DrawAxis = on);
+    public static readonly CaptureContent LockedObjects = new(static (settings, on) => settings.DrawLockedObjects = on);
+    public static readonly CaptureContent Margins = new(static (settings, on) => settings.DrawMargins = on);
+    public static readonly CaptureContent SelectedObjectsOnly = new(static (settings, on) => settings.DrawSelectedObjectsOnly = on);
+    public static readonly CaptureContent ClippingPlanes = new(static (settings, on) => settings.DrawClippingPlanes = on);
+    public static readonly CaptureContent Lights = new(static (settings, on) => settings.DrawLights = on);
+    public static readonly CaptureContent BackgroundBitmap = new(static (settings, on) => settings.DrawBackgroundBitmap = on);
+    public static readonly CaptureContent Wallpaper = new(static (settings, on) => settings.DrawWallpaper = on);
+
+    [UseDelegateFromConstructor]
+    internal partial void Draw(ViewCaptureSettings settings, bool on);
+}
+
+public closed record CaptureArea {
+    public sealed record View : CaptureArea;
+
+    public sealed record Extents : CaptureArea;
+
+    public sealed record Screen(Point2d First, Point2d Second) : CaptureArea;
+
+    public sealed record Pixels(Rectangle Window, Size Preview) : CaptureArea;
+
+    public sealed record World(Point3d First, Point3d Second) : CaptureArea;
+}
+
+public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureSettings>> Steps) {
+    public Option<Size> Media { get; init; }
+
+    // --- [STEPS]
+
+    public static Step<ViewCaptureSettings> Area(CaptureArea area)
+        => Step.Write<ViewCaptureSettings>(settings => area switch {
+            CaptureArea.View => IO.lift(() => { settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.View; }),
+            CaptureArea.Extents => IO.lift(() => { settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Extents; }),
+            CaptureArea.Screen screen => IO.lift(() => {
+                settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
+                settings.SetWindowRect(screen.First, screen.Second);
+            }),
+            CaptureArea.Pixels pixels => IO.lift(() => PlaceWindow(settings, pixels)),
+            CaptureArea.World world => IO.lift(() => {
+                settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
+                settings.SetWindowRect(world.First, world.Second);
+            }),
+        });
+
+    public static Step<ViewCaptureSettings> Margins(PrinterMargins inset)
+        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() =>
+            Fault.Unless(settings.SetMargins(UnitSystem.Millimeters,
+                Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)), RhinoReason.Declined, inset)
+                .Bind(_ => Fault.Unless(RenderRegion.Fits(settings.CropRectangle, settings.MediaSize), RhinoReason.OutOfRange, inset))));
+
+    public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, bool fromMargin, UnitsNet.Length x, UnitsNet.Length y)
+        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
+            settings.OffsetAnchor = anchor;
+            settings.SetOffset(UnitSystem.Millimeters, fromMargin, Millimeters(x), Millimeters(y));
+        }));
+
+    public static Step<ViewCaptureSettings> Scaled(Option<DrawingScale> scale)
+        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => scale.Match(
+            Some: held => settings.SetModelScaleToValue(Millimeters(held.ToModel(UnitsNet.Length.FromMillimeters(1)))),
+            None: () => settings.SetModelScaleToFit(promptOnChange: false))));
+
+    public static Step<ViewCaptureSettings> Linework(
+        Option<bool> displayWidths = default, Option<bool> pageUnits = default, Option<bool> printWidths = default, Option<bool> matchPattern = default)
+        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
+            displayWidths.Iter(value => settings.ApplyDisplayModeThicknessScales = value);
+            pageUnits.Iter(value => settings.LinetypeWidthUnitsArePageLengths = value);
+            printWidths.Iter(value => settings.UsePrintWidths = value);
+            matchPattern.Iter(value => settings.MatchLinetypePatternDefinition = value);
+        }));
+
+    public static Step<ViewCaptureSettings> Shown(params Seq<CaptureContent> content)
+        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => toSeq(CaptureContent.Items).Iter(item => item.Draw(settings, content.Exists(held => held == item)))));
+
+    private static double Millimeters(UnitsNet.Length length) => length.Millimeters.ToDouble();
+
+    private static Fin<Unit> PlaceWindow(ViewCaptureSettings settings, CaptureArea.Pixels pixels) {
+        RhinoViewport? viewport = settings.GetViewport();
+        using ViewportInfo? projection = viewport is null ? null : new ViewportInfo(viewport);
+        Rectangle port = projection?.GetScreenPort() ?? Rectangle.Empty;
+        return Fault.Unless(RenderRegion.Fits(pixels.Window, pixels.Preview) && port is { Width: > 0, Height: > 0 },
+            RhinoReason.OutOfRange, (pixels, port)).Map(_ => {
+                settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
+                settings.SetWindowRect(At(pixels.Window.Left, pixels.Window.Top), At(pixels.Window.Right, pixels.Window.Bottom));
+                return unit;
+            });
+
+        Point2d At(int x, int y)
+            => new(port.X + (double)x * port.Width / pixels.Preview.Width, port.Y + (double)y * port.Height / pixels.Preview.Height);
+    }
+
+    // --- [SETTINGS]
+
+    internal static Fin<Size> Pixels(double width, double height, double density, MidpointRounding rounding) {
+        double across = double.Round(width * density, rounding);
+        double down = double.Round(height * density, rounding);
+        return Fault.Unless(density is > 0d and < double.PositiveInfinity && across is > 0d and <= int.MaxValue && down is > 0d and <= int.MaxValue,
+            RhinoReason.OutOfRange, (width, height, density)).Map(_ => new Size(int.CreateChecked(across), int.CreateChecked(down)));
+    }
+
+    private Option<RhinoPageView> Layout(ViewportRef row)
+        => row.View is RhinoPageView page && Media.IsNone && row.Viewport.ViewportType is ViewportType.PageViewMainViewport
+            && row.Viewport.ParentView is not null
+            ? Some(page) : None;
+
+    internal IO<ViewCaptureSettings> Settings(ViewportRef row)
+        => IO.lift(Fault.Unless(Density is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Density))
+            .Bind(_ => Scopes.Transfer(() => Layout(row).Match(
+                    Some: layout => new ViewCaptureSettings(layout, Density),
+                    None: () => new ViewCaptureSettings(row.View, Media.IfNone(() => row.Viewport.Size), Density)),
+                settings =>
+                    from free in IO.lift(() => row.Viewport.ParentView is null)
+                    from bound in when(free || row.Viewport.ViewportType is ViewportType.DetailViewport, IO.lift(() => settings.SetViewport(row.Viewport))).As()
+                    from owned in when(free, IO.lift(() => { settings.Document = row.View.Document; })).As()
+                    from applied in EditStage.InPlace<ViewCaptureSettings>().Apply(settings, Steps)
+                    from valid in IO.lift(Fault.Unless(applied.IsValid && applied.MediaSize is { Width: > 0, Height: > 0 },
+                        RhinoReason.Invalid, (applied.MediaSize, applied.Resolution)))
+                    select applied)).OnMainThread;
+}
+
+public closed record PageSource {
+    public sealed record Views(ViewportSet Set, CaptureRequest Request, Option<ViewportType> Kind = default) : PageSource;
+
+    public sealed record Named(string Name, ViewportTarget Viewport, CaptureRequest Request) : PageSource;
+
+    internal IO<Seq<PrintedPage>> Pages(RhinoDoc doc)
+        => (this switch {
+            Views { Set: var set, Request: var request, Kind: var kind } => Viewports.Resolve(doc, set)
+                .Bind(rows => rows.Filter(row => kind.ForAll(held => row.Viewport.ViewportType == held)).MapM(row => Page(doc, row, request.Settings(row)))),
+            Named { Name: var name, Viewport: var viewport, Request: var request } =>
+                from row in Viewports.Resolve(doc, viewport)
+                from index in NamedViews.Find(doc, name)
+                from page in Page(doc, row, Projected(doc, row, index, request))
+                select Seq(page),
+        }).OnMainThread;
+
+    private static IO<PrintedPage> Page(RhinoDoc doc, ViewportRef row, IO<ViewCaptureSettings> settings)
+        => IO.lift(() => row.View is RhinoPageView page
+                ? toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
+                    SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true,
+                })).Head
+                : None)
+            .Map(owner => new PrintedPage(settings, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs), obj: owner, topParent: owner)));
+
+    private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, int index, CaptureRequest request)
+        => (from stored in use(Calls.Of(() => doc.NamedViews[index]))
+            from free in use(() => new ViewportRef(row.View, new RhinoViewport(row.Viewport)))
+            from restored in NamedViews.Applied(doc, index, stored, free.Viewport, new RestorePacing.Immediate())
+            from settings in request.Settings(free)
+            select settings).Bracket().OnMainThread;
+}
+
+internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<Seq<FieldRun>, IO<string>> Format) {
+    internal IO<ViewCaptureSettings> Decorated(PageText text)
+        => from settings in use(Settings)
+           from header in Format(text.Header)
+           from footer in Format(text.Footer)
+           from written in IO.lift(() => ignore((settings.HeaderText, settings.FooterText) = (header, footer)))
+           select settings;
+}
