@@ -1,11 +1,8 @@
 using System.Drawing;
-using System.Runtime.InteropServices;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Render;
 using Rasm.Skia.Editing.Values;
 using Rasm.Traversals;
 using Rhino;
@@ -361,7 +358,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
     public Fin<CameraView> Conformed(CameraView format) => In(format.Unit).Sized(format.Pixels);
 
     public Fin<CameraView> Cropped(Rectangle area)
-        => from valid in Fault.Unless(RenderRegion.Fits(area, Pixels), RhinoReason.OutOfRange, (area, Pixels))
+        => from valid in Fault.Unless(Viewports.Fits(area, Pixels), RhinoReason.OutOfRange, (area, Pixels))
            let window = area.Size == Pixels ? Window : Subwindow(area)
            from measured in Fault.Unless(window.IsValid, RhinoReason.Invalid, window)
            select this with { Pixels = area.Size, Window = window };
@@ -393,26 +390,6 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
 
     public Fin<Unit> Write(ViewInfo view)
         => Projected(view.Viewport).Map(_ => Blur.Iter(blur => blur.Write(view)));
-
-    public Fin<Camera> Imaging {
-        get {
-            CameraView metric = In(LengthUnit.Meters);
-            (Interval x, Interval y) = metric.WindowAt(1d);
-            System.Numerics.Vector2 center = new((float)x.Mid, (float)y.Mid);
-            System.Numerics.Vector2 size = new((float)x.Length, (float)y.Length);
-            return from toWorld in metric.Map(CoordinateSystem.Camera, CoordinateSystem.World)
-                   from extent in PixelExtent.Validated(metric.Pixels.Width, metric.Pixels.Height)
-                   let signs = System.Numerics.Vector2.CopySign(System.Numerics.Vector2.One, size)
-                   from window in ViewWindow.Validated(center * signs, size * signs)
-                   let lens = metric.Pose.Lens is CameraLens.Parallel ? (Projection)new Projection.Orthographic(extent, window) : new Projection.Rectilinear(extent, window)
-                   from focus in metric.Blur.Filter(static blur => blur.Mode is ViewInfoFocalBlurModes.Manual)
-                       .Traverse(blur => metric.Pose.Lens.Focal(metric.Window.Aspect)
-                           .Bind(focal => focal.Traverse(length => LensFocus.Validated(length, UnitsNet.Length.FromMeters(blur.Distance), blur.Aperture)).As()))
-                       .As().Map(static found => found.Bind(static value => value))
-                   let basis = MemoryMarshal.Cast<float, System.Numerics.Matrix4x4>(toWorld.ToFloatArray(rowDominant: false))[0]
-                   select new Camera(System.Numerics.Matrix4x4.CreateScale(signs.X, signs.Y, 1f) * basis, lens, focus);
-        }
-    }
 
     internal Fin<Unit> Projected(ViewportInfo camera)
         => from sized in Fault.Unless(Pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, Pixels)

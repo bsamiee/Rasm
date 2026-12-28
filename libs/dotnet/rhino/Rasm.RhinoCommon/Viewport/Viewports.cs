@@ -284,6 +284,10 @@ public static class Viewports {
     public static bool ContainsPixels(System.Drawing.Rectangle area)
         => area is { Width: > 0, Height: > 0 } && (long)area.X + area.Width <= int.MaxValue && (long)area.Y + area.Height <= int.MaxValue;
 
+    public static bool Fits(System.Drawing.Rectangle area, System.Drawing.Size extent)
+        => area is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
+            && (long)area.X + area.Width <= extent.Width && (long)area.Y + area.Height <= extent.Height;
+
     // --- [VISIBILITY]
 
     public static IO<Seq<RhinoObject>> InFrustum(RhinoDoc doc, ViewportTarget target, ObjectType types = ObjectType.AnyObject)

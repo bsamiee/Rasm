@@ -3,6 +3,8 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Lighting;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
@@ -10,7 +12,7 @@ using Rhino;
 using Rhino.DocObjects;
 using UnitsNet;
 
-namespace Rasm.RhinoCommon.Viewport.Cameras;
+namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -275,10 +277,4 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
            select frame;
 
     private static Guid CurveId(AnimationPath path) => path is AnimationPath.FromCurve { Reversed: false } linked ? linked.CurveId : Guid.Empty;
-
-    internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
-        => use(Calls.Of(() => doc.AnimationProperties)).Bind(held => IO.lift(() => moves.Find(held.DisplayMode).Iter(target => {
-            held.DisplayMode = target;
-            doc.AnimationProperties = held;
-        }))).Bracket();
 }

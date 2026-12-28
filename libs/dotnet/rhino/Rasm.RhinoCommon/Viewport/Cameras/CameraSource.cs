@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
 using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Display;
@@ -25,7 +24,7 @@ public closed record CameraSource {
         public Option<Guid> Identity { get; init; }
     }
 
-    public sealed record Rendered(Option<RenderView> View = default) : CameraSource;
+    public sealed record Supplied(Func<RhinoDoc, IO<CameraView>> Camera) : CameraSource;
 
     public static StateReading<Option<(Guid Viewport, CameraView Camera)>> Live(RhinoDoc doc, ViewportTarget target) {
         Atom<Option<(Guid Viewport, CameraView Camera)>> last = Atom(Option<(Guid Viewport, CameraView Camera)>.None);
@@ -51,16 +50,7 @@ public closed record CameraSource {
             Named { View: var name, Identity: var id } => id.Match(
                 Some: found => NamedViews.Read(doc, found, name, view => IO.lift(() => Viewed(view, doc))),
                 None: () => NamedViews.Read(doc, name, view => IO.lift(() => Viewed(view, doc)))),
-            Rendered { View: var chosen } => chosen.Fold(
-                (from source in use(() => new Rhino.Render.RenderSourceView(doc))
-                 from view in use(Calls.Of(source.GetViewInfo))
-                 from camera in IO.lift(() => Viewed(view, doc))
-                 select camera).Bracket(),
-                (read, view) => view switch {
-                    RenderView.Active or RenderView.Specific => new Port(view.Target).Read(doc),
-                    RenderView.Named named => new Named(named.View).Read(doc),
-                    RenderView.Snapshot => RenderSettingsSource.Within(doc, [view.Chosen], read),
-                }),
+            Supplied { Camera: var camera } => camera(doc),
         }).OnMainThread;
 
     internal static Fin<CameraView> Viewed(ViewInfo view, RhinoDoc doc) {

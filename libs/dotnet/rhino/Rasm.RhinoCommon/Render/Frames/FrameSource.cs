@@ -167,7 +167,7 @@ public sealed class FrameSource : IRenderedFrame {
         HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners = default)
         => from distinct in Conversions.Unique(guides, static guide => guide.Role)
            let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, light.Window.Size))
-           from valid in Fault.Unless(RenderRegion.Fits(region, light.Window.Size)
+           from valid in Fault.Unless(Viewports.Fits(region, light.Window.Size)
                && distinct.ForAll(guide => guide.Frame.Window == light.Window && guide.Frame.Extent == light.Extent),
                RhinoReason.Mismatched, (region, light.Window, light.Extent))
            select new FrameSource(light, distinct, region, owners);
@@ -270,7 +270,7 @@ public sealed class FrameSource : IRenderedFrame {
     // --- [PATCHES]
 
     public IO<FrameSource> Patched(IRenderedFrame patch, Rectangle region, int feather = 0, Option<RhinoDoc> document = default, Option<CameraView> camera = default)
-        => from valid in IO.lift(Fault.Unless(feather >= 0 && RenderRegion.Fits(region, Light.Window.Size), RhinoReason.OutOfRange, (region, Light.Size, feather)))
+        => from valid in IO.lift(Fault.Unless(feather >= 0 && Viewports.Fits(region, Light.Window.Size), RhinoReason.OutOfRange, (region, Light.Size, feather)))
            from held in IO.lift(() => patch.Source)
            from size in held.Size
            from aligned in IO.lift(Fault.Unless(size == region.Size || size == Light.Window.Size, RhinoReason.Mismatched, (size, region)))

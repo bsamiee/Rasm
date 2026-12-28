@@ -190,7 +190,7 @@ public sealed unsafe record RenderJob {
                             select done).RepeatUntil(done => done.IsSome || Id != current.Id)).Bracket();
 
         private static IO<RenderSession> Completed(RenderSession session)
-            => session.Frame.Size.Bind(size => IO.lift(Fault.Unless(RenderRegion.Fits(session.DataWindow, size)
+            => session.Frame.Size.Bind(size => IO.lift(Fault.Unless(Viewports.Fits(session.DataWindow, size)
                     && (session.Overscan is 0d || session.SourceCamera.ForAll(camera => camera.Pixels == size)),
                     RhinoReason.Mismatched, (size, session.DataWindow, session.Id))
                 .Map(_ => session)));
@@ -245,7 +245,7 @@ public sealed unsafe record RenderJob {
             RhinoReason.Unsupported, (view, Camera, Overscan)).Map(_ => view));
 
     private IO<(CameraView Camera, Option<Rectangle> Window)> Framed(RhinoDoc doc, RenderView view, IO<Size> extent)
-        => Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => new CameraSource.Rendered(Some(view)).Read(doc))
+        => Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => view.Camera.Read(doc))
             .Bind(opening => Overscan is 0d ? IO.pure((opening, Option<Rectangle>.None))
                 : extent.Bind(size => IO.lift(opening.Sized(size).Bind(camera => camera.Overscanned(Overscan)).Map(static frame => (frame.Padded, Some(frame.DataWindow))))));
 

@@ -25,6 +25,7 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
@@ -153,7 +154,7 @@ internal closed record OutputExport {
 
     internal static IO<CameraView> MapCamera(RhinoDoc doc)
         => from extent in RenderFraming.Extent.Read(doc)
-           from view in new CameraSource.Rendered().Read(doc)
+           from view in RenderView.Rendering.Read(doc)
            from sized in IO.lift(view.Sized(extent))
            select sized;
 

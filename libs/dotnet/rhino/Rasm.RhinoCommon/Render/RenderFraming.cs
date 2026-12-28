@@ -30,6 +30,19 @@ public closed record RenderView {
             Snapshot { State: var name } => ignore((settings.RenderSource, settings.Snapshot) = (RenderSettings.RenderingSources.SnapShot, name)),
         }));
 
+    public static CameraSource Rendering { get; } = new CameraSource.Supplied(static doc => (
+        from source in use(() => new RenderSourceView(doc))
+        from view in use(Calls.Of(source.GetViewInfo))
+        from camera in new CameraSource.Stored(view).Read(doc)
+        select camera).Bracket());
+
+    public CameraSource Camera
+        => this switch {
+            Active or Specific => new CameraSource.Port(Target),
+            Named { View: var name } => new CameraSource.Named(name),
+            Snapshot => new CameraSource.Supplied(doc => RenderSettingsSource.Within(doc, [Chosen], Rendering.Read(doc))),
+        };
+
     public ViewportTarget Target
         => this switch {
             Specific { Viewport: var name } => new ViewportTarget.Named(name),
@@ -39,7 +52,7 @@ public closed record RenderView {
     public IO<Size> ViewportSize(RhinoDoc doc)
         => this switch {
             Active or Specific => Viewports.With(doc, Target, static port => IO.pure(port.Viewport.Size)).OnMainThread,
-            Named or Snapshot => new CameraSource.Rendered(Some(this)).Read(doc).Map(static camera => camera.Pixels),
+            Named or Snapshot => Camera.Read(doc).Map(static camera => camera.Pixels),
         };
 
     public static Fin<RenderView> Of(RenderSettings settings)
@@ -144,13 +157,9 @@ public closed record RenderRegion {
         return low <= high ? [edge.PointAt(low), edge.PointAt(high)] : [];
     }
 
-    internal static bool Fits(Rectangle area, Size extent)
-        => area is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
-            && (long)area.X + area.Width <= extent.Width && (long)area.Y + area.Height <= extent.Height;
-
     public static Fin<Rectangle> Within(Size extent, Option<Rectangle> region = default) {
         Rectangle area = region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, extent));
-        return Fits(area, extent) ? area : Fault.Of(RhinoReason.OutOfRange, (area, extent));
+        return Viewports.Fits(area, extent) ? area : Fault.Of(RhinoReason.OutOfRange, (area, extent));
     }
 
     public Fin<Rectangle> Of(Size extent, SafeFrame frame)

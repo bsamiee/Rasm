@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -190,7 +189,10 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
                  new Redraw.AllViews(Deferred: true))
              from named in NamedViews.Reassigned(doc, moved)
              from objects in when(Native.Available, ModeRule.Reassigned(doc, moved)).As()
-             from animation in AnimationSequence.Reassigned(doc, moved)
+             from animation in use(Calls.Of(() => doc.AnimationProperties)).Bind(held => IO.lift(() => moved.Find(held.DisplayMode).Iter(target => {
+                 held.DisplayMode = target;
+                 doc.AnimationProperties = held;
+             }))).Bracket()
              select unit).OnMainThread;
     }
 }

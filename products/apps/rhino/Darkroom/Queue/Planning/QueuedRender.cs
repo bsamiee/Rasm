@@ -76,8 +76,8 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
         => (View switch {
             RenderView.Named named => new CameraSource.Named(named.View) { Identity = SourceId },
             RenderView.Specific => SourceId.Map<CameraSource>(id => new CameraSource.Port(new ViewportTarget.Id(id)))
-                .IfNone(() => new CameraSource.Rendered(Some(View))),
-            RenderView.Active or RenderView.Snapshot => new CameraSource.Rendered(Some(View)),
+                .IfNone(() => View.Camera),
+            RenderView.Active or RenderView.Snapshot => View.Camera,
         }).Read(doc);
 
     private Fin<CameraView> Framed(CameraView camera)
