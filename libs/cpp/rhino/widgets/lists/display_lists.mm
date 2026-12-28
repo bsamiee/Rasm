@@ -369,9 +369,9 @@ auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
         case rhino_input_kind_choose:
             return left.component == right.component && identical(left.choice, right.choice);
         case rhino_input_kind_hold:
-            return dragged(prior.drags[left.drag], next.drags[right.drag]) && motions(first.motions, second.motions) && first.frame_kind == second.frame_kind && identical(first.xaxis, second.xaxis) && identical(first.yaxis, second.yaxis)
-                   && same_place(prior, first.origin, next, second.origin) && same_place(prior, first.repeat_offset, next, second.repeat_offset) && scalar(first.repeat, second.repeat)
-                   && scalar(first.repeat_rotation, second.repeat_rotation);
+            return dragged(prior.drags[left.drag], next.drags[right.drag]) && motions(first.motions, second.motions) && first.frame_kind == second.frame_kind && identical(first.xaxis, second.xaxis)
+                   && identical(first.yaxis, second.yaxis) && same_place(prior, first.origin, next, second.origin) && same_place(prior, first.repeat_offset, next, second.repeat_offset)
+                   && scalar(first.repeat, second.repeat) && scalar(first.repeat_rotation, second.repeat_rotation);
         case rhino_input_kind_enclose:
             return joins(left.joins, right.joins) && scalars(left.places, right.places);
         case rhino_input_kind_carry:

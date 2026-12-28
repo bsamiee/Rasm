@@ -324,7 +324,7 @@ inline auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::u
 inline auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(range_key(range))->second; }
 
 constexpr auto refused_in(rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
-    return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
+    return [pool, row](values::Rhino_error error, std::size_t at = 0U) noexcept { return Refusal{.error = error, .pool = pool, .row = row + static_cast<std::uint32_t>(at)}; };
 }
 
 auto validate_list_rows(const values::Slot_map<std::shared_ptr<viewport::Drawing>>& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
