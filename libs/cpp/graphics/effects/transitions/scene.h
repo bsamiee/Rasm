@@ -149,7 +149,7 @@ typedef struct effect_transition_front {
     float breakup PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far noise breaks up its light");
     float grain PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Size of the largest features of that noise. 0 for one pixel") USUAL(0.002F, 1.0F);
     float refraction PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Shift of the picture this front changes, toward what it has yet to reach") USUAL(-0.05F, 0.05F);
-    float relief PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height the first picture stands above the second at the front that opens it") USUAL(0.0F, 0.03F);
+    float relief PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height the sheet stands at the edge the last front opens") USUAL(0.0F, 0.03F);
 } effect_transition_front;
 
 typedef struct effect_transition_flow {
@@ -195,14 +195,14 @@ typedef struct effect_transition_light {
 typedef struct effect_transition_scene {
     effect_transition_frame frame;
     effect_transition_timing timing;
-    uint32_t front_count PARAMETER(parameter_unit_one, 0U, effect_transition_limit_fronts, "Fronts in use. The last one opens the second picture");
+    uint32_t front_count PARAMETER(parameter_unit_one, 0U, effect_transition_limit_fronts, "Fronts in use, on whatever sheet bears the first picture. The last one opens what lies behind it");
     effect_transition_camera camera;
     effect_transition_wipe wipe MEANING("When each place changes");
     effect_transition_front fronts MEANING("What passes over a place in turn: chars, glows, wets, freezes, opens")[effect_transition_limit_fronts];
     effect_transition_flow flow MEANING("Where a place moves while a front changes it");
     motion_field motion MEANING("What the vectors of the picture of motion mean. The whole transition is one second of their clip. A span of 0 for no motion");
     motion_field returning MEANING("The same for the motion the second picture reads");
-    effect_transition_stock stock MEANING("What the first picture is printed on");
+    effect_transition_stock stock MEANING("What the first picture is printed on, whatever moves it");
     effect_transition_light light;
     COSTS(1U, 64U)
 } effect_transition_scene;

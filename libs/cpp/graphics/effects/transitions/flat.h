@@ -64,57 +64,12 @@ template <typename Pictures>
 
 template <typename Pictures>
 [[gnu::always_inline]] static inline auto flat_picture(
-    const effect_transition_scene& scene, const Transition_location at, const Camera_sight first, const Camera_sight second, const thread Fronts& fronts, const Pictures& pictures) -> float4 {
-    struct Passage {
-        float lag;
-        float bend;
-        float4 color;
-    };
-
-    const bool fronted = scene.front_count > 0U;
-    const uint last = metal::min(scene.front_count, uint(effect_transition_limit_fronts)) - uint(fronted);
-    const effect_transition_front& opener = scene.fronts[last];
-    const effect_transition_light& light = scene.light;
-    const float2 ease(scene.timing.ease);
-    const float4 times = fronts.times(at.progress);
-    const float2 heading = fronts.heading();
-    const auto state = [&](const uint index, const float lag) { return Front_state::at(scene.fronts[index], times - lag, fronts.footprint, ease); };
-    const auto passing = [&](const uint index, const Passage held) {
-        const effect_transition_front& front = scene.fronts[index];
-        const float lag = held.lag + front.lag;
-        const Front_state now = state(index, lag);
-        return Passage{lag, held.bend + now.light * front.refraction, now.marked(front, metal::max(now.singed, now.changed), fronts.grained[index], held.color)};
-    };
-    const Passage before = fold(Steps<effect_transition_limit_fronts>(last), Passage{0.0F, 0.0F, float4(0.0F)}, passing);
-    const float lag = before.lag + opener.lag;
-    const Front_state opening = fronted ? state(last, lag) : Front_state{0.0F, 0.0F, 0.0F, 0.0F};
-    const float share = opening.changed;
-    const auto refracted = [&](const auto picture, const Camera_sight sight, const float time, const float bend) {
-        const float2 place = fronted ? flowed(scene.flow, with<&Transition_location::uv>(at, sight.uv), fronts.travel, time) : sight.uv;
-        const float4 color = picture(place + at.shares(heading * bend), sight.steps);
-        return bend != 0.0F ? color * metal::min(1.0F, safe_div(picture(place, sight.steps).a, color.a)) : color;
-    };
-    const bool relieved = fronted && opener.relief > 0.0F;
-    const auto raised = [&](const float4 color) {
-        const float slope = opener.relief * fronts.speed / opener.ahead;
-        const float fall = opening.bevel;
-        const float3 normal = metal::normalize(float3(-heading * (slope * fall), metal::sqrt(metal::saturate(1.0F - fall * fall)) + FLT_EPSILON));
-        return lit(scene, color, normal, float3(0.0F, 0.0F, 1.0F), 1.0F, 1.0F);
-    };
-    const auto shaded = [&](const float4 color) {
-        const float passed = metal::dot(times - lag, float4(1.0F / 4.0F));
-        const float reach = opener.relief * metal::max(metal::dot(light.direction.xy, heading) / light.direction.z, 0.0F);
-        const float penumbra = opener.relief * (light.direction.w + light.ambient) + at.step().y;
-        return dimmed(color, light.shadow * metal::saturate(0.5F + (reach - safe_div(passed, fronts.speed, INFINITY)) / penumbra));
-    };
+    const effect_transition_scene& scene, const Transition_location at, const Camera_sight first, const Camera_sight second, const Fronts fronts, const Pictures& pictures) -> float4 {
+    const auto passage = Front_passage<Pictures>::of(scene, at, fronts, pictures);
+    const float share = passage.opening.changed;
     const auto held = [&] {
-        const float4 seen = refracted(pictures.first, first, share, before.bend);
-        const float4 color = fold(Steps<effect_transition_limit_fronts>(last), Passage{0.0F, 0.0F, seen}, passing).color;
-        return relieved && opening.bevel > 0.0F ? raised(color) : color;
-    };
-    const auto opened = [&] {
-        const float4 color = refracted(pictures.second, second, share - 1.0F, opening.light * opener.refraction);
-        return relieved ? shaded(color) : color;
+        const float4 color = passage.first(first.uv, first.steps);
+        return passage.raised() ? lit(scene, color, passage.normal({}), float3(0.0F, 0.0F, 1.0F), 1.0F, 1.0F) : color;
     };
     const effect_transition_dissolve& dissolve = scene.camera.dissolve;
     const float2 shares = float2((1.0F - share) * (1.0F - left(dissolve, at.progress)), 1.0F - (1.0F - share) * (1.0F - arrived(dissolve, at.progress, 0.0F)));
@@ -124,8 +79,8 @@ template <typename Pictures>
     const float total = weights.x + weights.y;
     const float gain = shares.x + shares.y;
     const float filled = metal::saturate(covered.x + covered.y);
-    const float4 mixed = total > 0.0F ? shading::mixed(weights.y / total, held, opened) * (filled * gain) : float4(0.0F);
-    const float4 image = (fronted ? opening.marked(opener, opening.light, fronts.grained[last], mixed) : mixed) + (1.0F - filled * metal::min(gain, 1.0F)) * scene.frame.surround;
+    const float4 mixed = total > 0.0F ? shading::mixed(weights.y / total, held, [&] { return passage.second(second.uv, second.steps); }) * (filled * gain) : float4(0.0F);
+    const float4 image = passage.marked(mixed) + (1.0F - filled * metal::min(gain, 1.0F)) * scene.frame.surround;
     const float middle = at.excursion();
     const float veiled = scene.camera.veil.a * middle;
     return float4((image.rgb * (1.0F - veiled) + scene.camera.veil.rgb * (veiled * image.a)) * metal::exp2(scene.camera.exposure * middle), image.a);
@@ -134,15 +89,9 @@ template <typename Pictures>
 // --- [EXPOSURE]
 
 template <typename Pictures>
-[[gnu::always_inline]] static inline auto fronts_seen(const effect_transition_scene& scene, const Transition_location at, const Camera_sight sight, const Pictures& pictures) -> Fronts {
-    return fronts_at(scene, with<&Transition_location::uv, &Transition_location::pixel>(at, sight.uv, float2(metal::length(sight.steps[0] * at.extent))), pictures);
-}
-
-template <typename Pictures>
 [[gnu::always_inline]] static inline auto drawn(const effect_transition_scene& scene, const effect_transition_scene&, const Transition_location at, const Pictures pictures) -> float4 {
     const Camera_sight first = sighted(scene.camera, at, false, pictures);
-    const Camera_sight second = sighted(scene.camera, at, true, pictures);
-    return flat_picture(scene, at, first, second, scene.front_count > 0U ? fronts_seen(scene, at, first, pictures) : Fronts{}, pictures);
+    return flat_picture(scene, at, first, sighted(scene.camera, at, true, pictures), fronts_seen(scene, at, first.uv, first.steps, pictures), pictures);
 }
 
 template <typename Shots, typename Pictures>
@@ -161,9 +110,8 @@ template <typename Shots, typename Pictures>
     return fold(Steps<Shots::most_samples>(shots.count()), Exposure{{}, metal::float2x4(0.0F)}, [&](const uint index, const Exposure prior) {
         const Transition_location at = shots(index);
         const Camera_sight first = sighted(camera, at, false, pictures);
-        const Camera_sight second = sighted(camera, at, true, pictures);
-        const Fronts fronts = scene.front_count > 0U && (index == 0U || moving) ? fronts_seen(scene, at, first, pictures) : prior.fronts;
-        return Exposure{fronts, prior.sum + shots.weighed(index, flat_picture(scene, at, first, second, fronts, pictures))};
+        const Fronts fronts = index == 0U || moving ? fronts_seen(scene, at, first.uv, first.steps, pictures) : prior.fronts;
+        return Exposure{fronts, prior.sum + shots.weighed(index, flat_picture(scene, at, first, sighted(camera, at, true, pictures), fronts, pictures))};
     }).sum;
 }
 

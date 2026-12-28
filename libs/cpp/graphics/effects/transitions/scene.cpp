@@ -45,7 +45,8 @@ template <typename Geometry>
 auto weight(const effect_transition_scene& scene) -> float {
     const std::array delays{scene.timing.delay.x, scene.timing.delay.y, scene.timing.delay.z};
     const auto channels = std::ranges::max(delays) > std::ranges::min(delays) ? 3U : 1U;
-    return static_cast<float>(channels * taps<Geometry>(scene)) / static_cast<float>(Geometry::least_taps);
+    const auto fronted = scene.front_count > 0U ? static_cast<float>(effect_transition_scene::visits) / static_cast<float>(Geometry::visits) : 0.0F;
+    return (1.0F + fronted) * static_cast<float>(channels * taps<Geometry>(scene)) / static_cast<float>(Geometry::least_taps);
 }
 
 auto marched(const effect_transition_camera& camera) -> float {
