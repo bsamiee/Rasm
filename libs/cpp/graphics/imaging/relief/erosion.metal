@@ -451,6 +451,7 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     const uint2 pixel = grid_position();
     const float4 state = states.read(pixel);
     const float4 salts = read_or(crusts, pixel, float4(0.0F));
-    ground.write(float4(state.x, state.y + dose.x * state.w, settings.storm.film * state.z, 0.0F), pixel);
-    write_bound(crust, float4(salts.zw + dose.y * salts.xy, 0.0F, 0.0F), pixel);
+    const float2 dried = salts.zw + dose.y * salts.xy;
+    ground.write(float4(state.x, state.y + dose.x * state.w, settings.storm.film * state.z, dried.x), pixel);
+    write_bound(crust, float4(dried, 0.0F, 0.0F), pixel);
 }

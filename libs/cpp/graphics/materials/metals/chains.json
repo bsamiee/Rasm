@@ -751,7 +751,7 @@
                 { "chain": "trapezoidal_sheets" },
                 { "chain": "mild_steel" },
                 { "stage": "material_protective_paint", "base": "weathered_steel" },
-                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "storms": 0.0 } }, "run": 0.25, "reach": 0.08 },
+                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "storms": 1.0 } }, "reach": 0.08 },
                 { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 6.0 }
             ]
         },

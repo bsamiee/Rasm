@@ -95,7 +95,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : 
     imaging_erosion_role_charts MEANING("Number of the chart each texel lies in or past, 0 where none lies. Water that runs off a chart where nothing goes on is gone"),
     imaging_erosion_role_continuations
     MEANING("Rows of imaging_continuation, one for each texel past a chart, reaching past it by a texel of the coarsest level or more. Water and all it carries go on there, turned with the surface"),
-    imaging_erosion_role_ground MEANING("Height of the bed, depth of loose matter and depth of water left, in meters. What a request that names no role gets"),
+    imaging_erosion_role_ground
+    MEANING("Height of the bed, then depths of loose matter, of water left and of the first substance where water dried or soaked in, in meters. What a request that names no role gets"),
     imaging_erosion_role_runoff MEANING("Water that passes in one storm to the right and down, in cubic meters for each meter of width"),
     imaging_erosion_role_soil MEANING("Color of the loose matter when dry, and the fill of the pores in alpha"),
     imaging_erosion_role_crust MEANING("Depth in meters of each of the two substances where water dried or soaked in, in red and green")
