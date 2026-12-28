@@ -51,6 +51,7 @@ static inline auto dispersed(const Tap tap, const float2 at, const float2 spread
 - Keep private header operations `static inline`, and mark members defined outside their record `inline`
 - Take a record over 128 bytes by `const T&`, as Apple GPUs can corrupt fields of one a real call takes or returns by value
 - Deduce the result (`auto`) of a template that takes `const T&`, as `T` can hold the address space of its argument. Take a value it stores as `T` by value or by `const thread T&`
+- Give an overload for one type `const thread T&` beside a template that takes `const T&`, as the template matches a local value exactly and is called in its place
 - Return a large record from an operation called in several places through `by_reference`, so the compiler can call it in place of copying it
 - Mark the lambda it takes (`by_reference([&]() __attribute__((always_inline)) { ... })`), as the lambda gives its record by value
 - Add `[[gnu::always_inline]]` to a small operation that hands a large record on by value, and nowhere else
