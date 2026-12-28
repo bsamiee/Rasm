@@ -43,7 +43,7 @@ public closed record Distribution {
     public double End
         => this switch {
             Tabulated { Shares: var rows } => double.Clamp(rows.Last.Map(static row => row.X).IfNone(0f), Least, Most.IfNone(float.PositiveInfinity)),
-            _ => Most.IfNone(float.PositiveInfinity),
+            Fixed or Uniform or Normal or LogNormal or Power or Gamma or Weibull or Poisson or MarshallPalmer => Most.IfNone(float.PositiveInfinity),
         };
 
     public static Distribution Between(float least, float most) => new Uniform { Least = least, Most = most };
