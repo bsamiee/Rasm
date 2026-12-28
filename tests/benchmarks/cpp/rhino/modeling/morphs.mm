@@ -10,12 +10,12 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <random>
 #include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "bench/deterministic_lcg.hpp"
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "morphs.hpp"
@@ -47,7 +47,7 @@ struct Caged_morph {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto caged_morph(Deterministic_lcg& lcg) -> std::expected<Caged_morph, std::string> {
+auto caged_morph(std::mt19937& engine) -> std::expected<Caged_morph, std::string> {
     ON_MorphControl control;
     auto& cage = control.m_nurbs_cage;
     control.m_varient = static_cast<int>(rhino_control_kind_cage);
@@ -60,8 +60,8 @@ auto caged_morph(Deterministic_lcg& lcg) -> std::expected<Caged_morph, std::stri
                 const auto [r, s, t] = std::array{index % cage_order, index / cage_order % cage_order, index / cage_order / cage_order};
                 ON_3dPoint point;
                 const bool held = cage.GetCV(r, s, t, point);
-                return rhino::values::require(
-                    held && cage.SetCV(r, s, t, point + ON_3dVector{lcg.next_signed_unit(), lcg.next_signed_unit(), lcg.next_signed_unit()}), rhino::values::Rhino_error::invalid);
+                const auto jitter = [&engine] { return std::uniform_real_distribution<>{-1.0, 1.0}(engine); };
+                return rhino::values::require(held && cage.SetCV(r, s, t, point + ON_3dVector{jitter(), jitter(), jitter()}), rhino::values::Rhino_error::invalid);
             });
         })
         .and_then([&] {
@@ -72,8 +72,9 @@ auto caged_morph(Deterministic_lcg& lcg) -> std::expected<Caged_morph, std::stri
         .transform_error([](rhino::values::Rhino_error) static { return std::string{"Rhino refused the cage fixture"}; });
 }
 
-auto sampled_point(Deterministic_lcg& lcg) -> ON_3dPoint {
-    return ON_3dPoint{lcg.next_signed_unit() * half_extent, lcg.next_signed_unit() * half_extent * 0.25, lcg.next_signed_unit() * half_extent * 0.25};
+auto sampled_point(std::mt19937& engine) -> ON_3dPoint {
+    const auto along = [&engine](double reach) { return std::uniform_real_distribution<>{-reach, reach}(engine); };
+    return ON_3dPoint{along(half_extent), along(0.25 * half_extent), along(0.25 * half_extent)};
 }
 
 auto measured(benchmark::State& state, std::invocable auto apply, std::invocable auto refill) -> std::expected<void, std::string> {
@@ -88,10 +89,10 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
 
 [[gnu::aligned(128)]] auto morph_points(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
-    Deterministic_lcg lcg{deformation_seed ^ static_cast<std::uint32_t>(count)};
-    const auto matched = caged_morph(lcg).and_then([&](const Caged_morph& caged) {
+    std::mt19937 engine{deformation_seed ^ static_cast<std::uint32_t>(count)};
+    const auto matched = caged_morph(engine).and_then([&](const Caged_morph& caged) {
         std::vector<rhino_point> points(count);
-        std::ranges::generate(points, [&lcg] { return std::bit_cast<rhino_point>(sampled_point(lcg)); });
+        std::ranges::generate(points, [&engine] { return std::bit_cast<rhino_point>(sampled_point(engine)); });
         auto moved = points;
         return measured(
             state, [&] { return rhino_morph_points_apply(caged.morph.get(), moved.data(), moved.size()); }, [&] { std::ranges::copy(points, moved.begin()); })
@@ -109,10 +110,10 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
 [[gnu::aligned(128)]] auto morph_mesh(benchmark::State& state) -> void {
     const auto side = static_cast<int>(state.range(0));
     const int count = side * side;
-    Deterministic_lcg lcg{deformation_seed ^ static_cast<std::uint32_t>(count)};
-    const auto matched = caged_morph(lcg).and_then([&](const Caged_morph& caged) {
+    std::mt19937 engine{deformation_seed ^ static_cast<std::uint32_t>(count)};
+    const auto matched = caged_morph(engine).and_then([&](const Caged_morph& caged) {
         ON_Mesh flat{(side - 1) * (side - 1), count, true, true};
-        std::ranges::for_each(std::views::indices(count), [&](int index) { flat.SetVertex(index, sampled_point(lcg)); });
+        std::ranges::for_each(std::views::indices(count), [&](int index) { flat.SetVertex(index, sampled_point(engine)); });
         std::ranges::for_each(std::views::indices((side - 1) * (side - 1)), [&](int face) {
             const int first = face / (side - 1) * side + face % (side - 1);
             flat.SetQuad(face, first, first + 1, first + side + 1, first + side);
