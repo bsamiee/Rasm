@@ -14,11 +14,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "roughness.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float nearest_chip = 0.5F;
-constexpr constant float rarest_chip = 0x1p-8F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,13 +27,19 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_chipping {
     float gathering PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from the border over which chips thin out, 0 for chips on the border alone") USUAL(0.0F, 0.1F);
     uint32_t halvings PARAMETER(parameter_unit_one, 0, 6, "Halvings from the largest chip to the smallest, each size taking an equal share");
 #ifdef __METAL_VERSION__
+
+private:
+    static constexpr constant float nearest MEANING("Least distance from the border to the middle of a chip, over its radius") = 0.5F;
+    static constexpr constant float rarest MEANING("Draw past which none lies farther in") = 0x1p-8F;
+
+public:
     auto active() const -> bool { return share * size * slope > 0.0F; }
 
-    auto inside(const float radius, const float draw) const -> float { return metal::max(nearest_chip * radius, -gathering * metal::log(metal::max(draw, rarest_chip))); }
+    auto inside(const float radius, const float draw) const -> float { return metal::max(nearest * radius, -gathering * metal::log(metal::max(draw, rarest))); }
 
     auto stray() const -> float { return metal::sqrt(1.0F + farthest_deviation * jag) - 1.0F; }
 
-    auto reach() const -> float { return active() ? inside(0.5F * size, rarest_chip) + 0.5F * size * (1.0F + stray()) : 0.0F; }
+    auto reach() const -> float { return active() ? inside(0.5F * size, rarest) + 0.5F * size * (1.0F + stray()) : 0.0F; }
 
     auto lost(const Dual<2> outline, const Dual<2> face, const Surface_location stock, const uint key) const -> struct Chipped;
 #endif
@@ -76,7 +77,7 @@ inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, c
         const auto finer = [](const Chipped held, const Chipped drawn, const Boolean_level level) {
             return Chipped{max(held.loss, drawn.loss * level.seen), max(held.share, drawn.share * level.seen)};
         };
-        const Boolean_model law{.share = share, .size = size, .least = nearest_chip, .levels = halvings + 1U, .stray = stray()};
+        const Boolean_model law{.share = share, .size = size, .least = nearest, .levels = halvings + 1U, .stray = stray()};
         const Chipped found = boolean_fold<2>(law, stock, branch(key, 2U), Chipped{}, bitten, finer);
         return Chipped{found.loss * face, found.share * face};
     };
