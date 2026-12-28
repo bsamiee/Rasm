@@ -15,6 +15,7 @@ from rasm.materials.surfaces.color import color_matrix
 from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
+from rasm.materials.texture_maps.synthesis import make_repeating_material
 from rasm.records.faults import Outcome
 from rasm.textures.materials.listing import Listing, packaged_listing
 
@@ -22,7 +23,7 @@ from rasm.textures.materials.listing import Listing, packaged_listing
 
 
 class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
-    """Design trees over the stages of a listing, processes placed in shader nodes, setups, and texture set import."""
+    """Design trees over the stages of a listing, processes placed in shader nodes, setups, and materials from texture sets and photographs."""
 
     listing: Callable[[], Outcome[Listing]] = packaged_listing
     processes: ProcessMenu = ProcessMenu()
@@ -32,7 +33,7 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
         setups = (setup.ownership for setup in (Clay, Emissive, ShaderAovs, Textured))
         place = EditorRegion(space="PROPERTIES", region="WINDOW", context="material")
         design = Panel(key="material_design", title="Design", items=(DesignRows(self.listing),), at=(place,), condition=Offered())
-        return (*setups, FIELDS, *color_matrix.group.imported_ownership(), import_texture_set, design, self.processes)
+        return (*setups, FIELDS, *color_matrix.group.imported_ownership(), import_texture_set, make_repeating_material, design, self.processes)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

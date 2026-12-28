@@ -22,6 +22,7 @@ from rasm.materials.interchange import materials
 from rasm.materials.interchange.stages import export_hook, import_hook
 from rasm.materials.registration import MaterialRegistration
 from rasm.materials.texture_maps.imports import import_texture_set
+from rasm.materials.texture_maps.synthesis import make_repeating_material
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -109,7 +110,10 @@ def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
 
 declarations: Final = (
     MaterialRegistration(),
-    Append(target=MATERIAL_MT_context_menu, items=(Button(import_texture_set, text="Import Texture Set..."), Button(import_materialx, text="Import MaterialX..."))),
+    Append(
+        target=MATERIAL_MT_context_menu,
+        items=(Button(import_texture_set, text="Import Texture Set..."), Button(make_repeating_material, text="Make Repeating Material..."), Button(import_materialx, text="Import MaterialX...")),
+    ),
     Append(target=TOPBAR_MT_file_import, items=(Button(import_materialx, text="MaterialX (.mtlx)"), Button(import_usd, text="USD with Editable Materials (.usd*)"))),
     Append(target=TOPBAR_MT_file_export, items=(Button(export_usd_collection, text="Collection as USD (.usd*)"),)),
 )
