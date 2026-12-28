@@ -13,6 +13,7 @@ using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
+using Rasm.Metal.Passes;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
 using UnitsNet;
@@ -25,7 +26,7 @@ namespace Rasm.Metal.Pipelines;
 internal enum ShaderFunction {
     EffectBackgroundPoints, EffectBackgroundPointsVaried, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, ImagingAcesTable,
     ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingDeband, ImagingDepth, ImagingDepthVeil, ImagingDifferenceShown,
-    ImagingDigest, ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
+    ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
     ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid, ImagingPictureGrain,
     ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray, ImagingPresentFragment, ImagingPresentPlacedVertex,
     ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal, ImagingReferencePicture,
