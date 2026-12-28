@@ -387,7 +387,8 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
                     .Choose(absent => positions.Find(absent.Number)).Map(index => frames[index]).Find(other => other.Position != frame.Position && !read.Contains(other.Position));
 
         IO<T> Drawn<T>(JobFrame frame, Func<Seq<StagedFile>, IO<T>> then)
-            => from tiles in IO.lift(Tiled(frame))
+            => from index in IO.lift(positions.Find(frame.Position).ToFin(Fault.Of(RhinoReason.Missing, frame.Position)))
+               from tiles in IO.lift(Tiled(frame))
                from released in Released(scope)
                from opened in IO.lift(worker.Clock.GetTimestamp)
                from now in worker.Queue.Now
@@ -395,7 +396,6 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
                from shown in IO.lift(() => meter.Report((begun.Rendered.Count, opening.Title))).OnMainThread
                from told in worker.Report(new QueueEvent.Rendering(Job))
                from started in IO.lift(worker.Clock.GetTimestamp)
-               let index = positions[frame.Position]
                from done in plan.Job.At(frame, index > 0 ? frames[index - 1].Camera : None).Render(doc, view =>
                    from rendered in IO.lift(worker.Clock.GetTimestamp)
                    from files in plan.Files(frame, view)
