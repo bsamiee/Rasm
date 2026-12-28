@@ -62,10 +62,12 @@ def simplified(expr: Expr, /) -> Input:
 
 
 def substituted(expr: Expr, held: Expr, value: Input, suffix: Identifier, /) -> Input:
-    """What an expression comes to over another value in place of one it reads, its canvas aside.
+    """What an expression comes to over another value in place of one it reads.
 
-    Nodes the value does not reach stay shared, as do those that only measure an image. Each other
-    node adds the suffix to its key, so that both expressions can stand in one graph.
+    Returns:
+        A constant, or an expression that shares with the first every node the value does not reach
+        and every node that only measures an image. The others add the suffix to their keys, so that
+        both can stand in one graph. A constant takes no canvas from what it replaced.
     """
 
     def followed(node: Expr, address: str | int) -> bool:
