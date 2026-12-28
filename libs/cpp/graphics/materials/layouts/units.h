@@ -808,6 +808,7 @@ public:
                 return matched ? paired() : drawn();
             };
             const bool opened = found.behind > finest_relief;
+            const Dual<2> edge = max(found.corner.distance(), gone);
             const uint2 beside(row_at(units.bond.joints, found.joints[0]).name, row_at(units.bond.joints, found.joints[1]).name);
             const bool lying = metal::abs(unseated[0].x) >= metal::abs(unseated[0].y);
             const auto set_out = [&] {
@@ -839,8 +840,8 @@ public:
                     .break_depth = opened ? cut_open() : Dual<2>(),
                     .opening = -gone
                 },
-                max(found.corner.distance(), gone),
-                face + (fronted ? units.worked<&material_unit_work::crown, &material_units::crown>(found.own.kind).raised(square, half_extent, bow) : Dual<2>()),
+                edge,
+                face + (fronted ? units.worked<&material_unit_work::crown, &material_units::crown>(found.own.kind).raised(square, half_extent, bow) * unit_coverage(edge) : Dual<2>()),
                 sawn(),
                 1.0F - taken.x * taken.y
             };
@@ -1544,7 +1545,7 @@ template <typename Distort>
             const Unit placed = unfired ? fired(raw, held.edge, distortion) : Unit{raw, held.edge, Dual<2>(), held.stock, 1.0F};
             const material_crown risen = worked<&material_unit_work::crown, &material_units::crown>(taken.kind);
             const float2 extent = float3(placed.laid.half_extent).xy;
-            const Dual<2> face = present(extent) ? risen.raised(placed.laid.within, extent, 0.5F * distortion.curvature * extent * extent) + fallen : Dual<2>();
+            const Dual<2> face = present(extent) ? risen.raised(placed.laid.within, extent, 0.5F * distortion.curvature * extent * extent) * unit_coverage(placed.edge) + fallen : Dual<2>();
             const Unit unit = with<&Unit::face>(placed, placed.face + face);
             return finished(unit, joined ? beside() : unit, joined, unit.edge, held.unit.opening, {.across = unit.edge, .visibility = 1.0F}, 0U, distortion.soundness);
         };
