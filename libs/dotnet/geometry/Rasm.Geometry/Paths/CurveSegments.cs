@@ -20,6 +20,11 @@ internal static class CurveSegments {
                 => new VectorSegment.Arc(arc.Radius, arc.Radius, 0d, Large: turns / pieces > 1d, Sweep: arc.Sweep > 0d, arc.At((double)piece / pieces)));
         }).Strict();
 
+    public static Seq<VectorSegment> Of(ArcPolygon polygon)
+        => polygon.Sides.Map(static side => side.Arc.Match<VectorSegment>(
+            Some: arc => new VectorSegment.Arc(arc.Radius, arc.Radius, 0d, Large: double.Abs(arc.Sweep) > double.Pi, Sweep: arc.Sweep > 0d, side.To),
+            None: () => new VectorSegment.Line(side.To))).Strict();
+
     public static Fin<Seq<VectorSegment>> Of(ParametricCurve curve, double tolerance)
         => curve switch {
             ParametricCurve.Joined { Pieces: var pieces } => pieces.Traverse(piece => Of(piece, tolerance).Map(made => (Start: piece.At(piece.Domain.Start).Planar, Made: made))).As()

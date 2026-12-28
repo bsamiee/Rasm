@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Geometry.Curves;
 
 namespace Rasm.Masonry.Bonds;
 
@@ -75,7 +76,7 @@ public sealed record Brickwork(Bond Bond, (double Length, double Height) Brick) 
 
     // --- [LAYING]
 
-    public Seq<MasonryUnit> Over(UnitOutline region, double tolerance) {
+    public Seq<MasonryUnit> Over(ArcPolygon region, double tolerance) {
         (Complex low, Complex high) = region.Bounds;
         Box sought = new(new(low.Real - Datum.Real, high.Real - Datum.Real), new(low.Imaginary - Datum.Imaginary, high.Imaginary - Datum.Imaginary), new(0d, double.Max(Thickness, tolerance)));
         Box wall = new(Ends(Left, Right, Datum.Real, Gap(CourseAxis.Along) / 2d), Ends(Foot, Head, Datum.Imaginary, Gap(CourseAxis.Up) / 2d),
@@ -98,7 +99,7 @@ public sealed record Brickwork(Bond Bond, (double Length, double Height) Brick) 
             Reach along = new(box.Along.Low + gaps.Along.High / 2d, box.Along.High - gaps.Along.High / 2d);
             Reach up = new(box.Up.Low + gaps.Up.High / 2d, box.Up.High - gaps.Up.High / 2d);
             return along.Length > tolerance && up.Length > tolerance
-                ? Some(MasonryUnit.Of(unit.Kind, address, UnitOutline.Rectangle(along.Low + Datum.Real, up.Low + Datum.Imaginary, along.High + Datum.Real, up.High + Datum.Imaginary),
+                ? Some(MasonryUnit.Of(unit.Kind, address, ArcPolygon.Rectangle(along.Low + Datum.Real, up.Low + Datum.Imaginary, along.High + Datum.Real, up.High + Datum.Imaginary),
                     (unit.Quarters % 4) switch { 1 => Complex.ImaginaryOne, 2 => -Complex.One, 3 => -Complex.ImaginaryOne, _ => Complex.One }) with { Work = Work })
                 : None;
         }

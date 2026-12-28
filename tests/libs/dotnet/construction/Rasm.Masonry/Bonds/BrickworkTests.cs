@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using Rasm.Geometry.Curves;
 using Rasm.Masonry.Arches;
 using Rasm.Masonry.Bonds;
 using Rasm.Testing;
@@ -52,7 +53,7 @@ public sealed class BrickworkTests {
     [Fact]
     public void EveryFlemishHeaderStandsOverTheMiddleOfAStretcherAndKeepsItsIdentityInAnotherRegion() {
         Brickwork wall = Laid(Flemish) with { Datum = new Complex(0.03, -0.02) };
-        Seq<MasonryUnit> units = wall.Over(UnitOutline.Rectangle(-1d, -1d, 1d, 1d), Tolerance);
+        Seq<MasonryUnit> units = wall.Over(ArcPolygon.Rectangle(-1d, -1d, 1d, 1d), Tolerance);
         Seq<MasonryUnit> headers = units.Filter(static unit => unit.Kind.Name is "header" && double.Abs(unit.Middle.Real) < 0.5 && double.Abs(unit.Middle.Imaginary) < 0.8);
         Assert.NotEmpty(headers);
         Assert.All(headers, header => {
@@ -62,7 +63,7 @@ public sealed class BrickworkTests {
             Assert.Equal("stretcher", below.Kind.Name);
             Assert.Equal(header.Middle.Real, below.Middle.Real, 1e-9);
         });
-        Seq<MasonryUnit> moved = wall.Over(UnitOutline.Rectangle(-0.4, -0.4, 3d, 2d), Tolerance);
+        Seq<MasonryUnit> moved = wall.Over(ArcPolygon.Rectangle(-0.4, -0.4, 3d, 2d), Tolerance);
         Assert.All(headers.Filter(static unit => unit.Middle.Real > -0.2 && unit.Middle.Imaginary > -0.2), header =>
             Expect.Close(header.Middle, Assert.Single(moved, unit => unit.Element == header.Element).Middle, 1e-9));
     }
@@ -70,7 +71,7 @@ public sealed class BrickworkTests {
     [Fact]
     public void AStoppedEnglishWallShowsAHeaderAndACloserAtItsEndAndFillsItsFaceButForItsJoints() {
         Brickwork wall = Laid(English) with { Left = 0d, Right = 0.89, Foot = 0d, Head = 0.29 };
-        Seq<MasonryUnit> units = wall.Over(UnitOutline.Rectangle(0d, 0d, 0.89, 0.29), Tolerance);
+        Seq<MasonryUnit> units = wall.Over(ArcPolygon.Rectangle(0d, 0d, 0.89, 0.29), Tolerance);
         Assert.All(Enumerable.Range(0, 4), course => {
             Seq<MasonryUnit> row = toSeq(units.Filter(unit => unit.Address.Course == course).OrderBy(static unit => unit.Middle.Real));
             Assert.Equal(int.IsEvenInteger(course) ? "stretcher stretcher" : "header closer", string.Join(' ', row.Take(2).Map(static unit => unit.Kind.Name)));
@@ -88,14 +89,14 @@ public sealed class BrickworkTests {
     [Fact]
     public void AnArchInAWallLeavesNoBrickInsideItsRingOrTheJointAroundIt() {
         RingSection ring = new(ArchShape.First(ArchType.Persian), new ArchRing(0.215, 0.215) { Count = 21, Joint = 0.004, Keystone = true });
-        UnitOutline opening = ring.Opening(0.01, floor: -0.5);
-        Seq<MasonryUnit> bricks = Laid(Flemish).Over(UnitOutline.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Bind(unit => unit.Less(opening, Tolerance)).Strict();
-        Seq<MasonryUnit> cut = bricks.Filter(static unit => unit.Outline.Corners.Exists(static corner => corner.Sawn)).Strict();
+        ArcPolygon opening = ring.Opening(0.01, floor: -0.5);
+        Seq<MasonryUnit> bricks = Laid(Flemish).Over(ArcPolygon.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Bind(unit => unit.Less(opening, Tolerance)).Strict();
+        Seq<MasonryUnit> cut = bricks.Filter(static unit => unit.Outline.Vertices.Exists(static corner => corner.IsCut)).Strict();
         Assert.NotEmpty(cut);
         Assert.All(ring.Units(-0.4), stone => Assert.DoesNotContain(bricks, brick => brick.Outline.Contains(stone.Middle)));
-        Assert.All(cut, brick => Assert.False(brick.Outline.Corners.Exists(corner => opening.Grown(-1e-4).Contains(corner.Place))));
-        double face = Laid(Flemish).Over(UnitOutline.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Sum(static unit => unit.Outline.Area);
-        double removed = Laid(Flemish).Over(UnitOutline.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Bind(unit => unit.Within(opening, Tolerance)).Sum(static unit => unit.Outline.Area);
+        Assert.All(cut, brick => Assert.False(brick.Outline.Vertices.Exists(corner => opening.Grown(-1e-4).Contains(corner.Place))));
+        double face = Laid(Flemish).Over(ArcPolygon.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Sum(static unit => unit.Outline.Area);
+        double removed = Laid(Flemish).Over(ArcPolygon.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Bind(unit => unit.Within(opening, Tolerance)).Sum(static unit => unit.Outline.Area);
         Assert.Equal(face, bricks.Sum(static unit => unit.Outline.Area) + removed, 1e-6);
     }
 }

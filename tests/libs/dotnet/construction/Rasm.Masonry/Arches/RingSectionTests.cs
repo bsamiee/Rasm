@@ -70,7 +70,7 @@ public sealed class RingSectionTests {
             Assert.Equal(count, units.Map(static unit => unit.Element).Distinct().Count);
             Assert.All(units, (unit, stone) => {
                 double angle = double.Pi / count - ((stone is 0 ? 0d : 1d) + (stone == count - 1 ? 0d : 1d)) * joint;
-                Assert.Equal(4, unit.Outline.Corners.Count);
+                Assert.Equal(4, unit.Outline.Vertices.Count);
                 Assert.Equal((outer * outer - 0.25) * angle / 2d, unit.Outline.Area, 1e-9);
                 Assert.Equal(stone - count / 2, unit.Address.Place);
                 Assert.True(unit.Outline.Contains(Complex.FromPolarCoordinates((0.5 + outer) / 2d, double.Pi * (1d - (stone + 0.5) / count))));
@@ -81,9 +81,9 @@ public sealed class RingSectionTests {
     public void ABrickAcrossTheBackOfARingKeepsTheClayOutsideOneWallJoint() {
         RingSection section = new(ArchShape.First(ArchType.Semicircular), new ArchRing(0.1, 0.2));
         const double Reach = 0.5 + 0.1 + 0.01;
-        UnitOutline cut = Assert.Single(UnitOutline.Rectangle(0d, 0d, 1d, 1d).Less(section.Opening(0.01), 1e-7));
+        ArcPolygon cut = Assert.Single(ArcPolygon.Rectangle(0d, 0d, 1d, 1d).Less(section.Opening(0.01), 1e-7));
         Assert.Equal(1d - double.Pi * Reach * Reach / 4d, cut.Area, 1e-9);
-        UnitCorner sawn = Assert.Single(cut.Corners, static corner => corner.Sawn);
+        ArcVertex sawn = Assert.Single(cut.Vertices, static corner => corner.IsCut);
         Expect.Close(new Complex(0d, Reach), sawn.Place, 1e-9);
         Assert.Equal(-double.Tan(double.Pi / 8d), sawn.Bulge, 1e-9);
     }

@@ -31,6 +31,8 @@ public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, b
 
     public static VectorSubpath Of(ArcChain chain) => Ended(chain.Start, CurveSegments.Of(chain), chain.IsClosed);
 
+    public static VectorSubpath Of(ArcPolygon polygon) => new(polygon.Vertices[0].Place, CurveSegments.Of(polygon), Closed: true);
+
     private static VectorSubpath Ended(Complex start, Seq<VectorSegment> segments, bool closed)
         => new(start, closed ? segments.Init.Add(segments[^1] with { End = start }).Strict() : segments, closed);
 }
