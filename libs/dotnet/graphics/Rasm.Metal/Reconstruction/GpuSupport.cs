@@ -19,7 +19,7 @@ public sealed record ScaleRange(float Least, float Most) {
 }
 
 public sealed record GpuSupport {
-    [Description("Largest picture a texture holds")]
+    [Description("Largest picture a renderer draws. A texture may be larger on some GPUs")]
     public required PixelExtent Largest { get; init; }
 
     [Description("Whether the renderer was given a denoiser, which no GPU brings by itself")]
