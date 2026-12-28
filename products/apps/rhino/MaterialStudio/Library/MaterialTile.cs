@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Imaging.Analysis;
@@ -39,7 +40,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private Guid Id { get; init; } = Guid.NewGuid();
     private Option<Lazy<Fin<MaterialDesign>>> Read { get; init; }
 
-    public bool Equals(MaterialTile? other)
+    public bool Equals([NotNullWhen(true)] MaterialTile? other)
         => ReferenceEquals(this, other) || (other is not null && Key == other.Key && Entry == other.Entry && object.Equals(Content, other.Content)
             && string.Equals(Name, other.Name, StringComparison.Ordinal) && string.Equals(Source, other.Source, StringComparison.Ordinal));
 
@@ -77,11 +78,10 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     // --- [READS]
 
-    private bool IsDesign => Read.IsSome;
 
     internal Fin<MaterialDesign> Design => Read.ToFin(Fault.Of(RhinoReason.Unsupported, Name)).Bind(static read => read.Value);
 
-    internal bool Keeps => IsDesign || Physical.IsSome || Entry.Exists(static entry => entry.Editable);
+    internal bool Keeps => Read.IsSome || Physical.IsSome || Entry.Exists(static entry => entry.Editable);
 
     internal Fin<Subject> Offered
         => Entry.Match<Fin<Subject>>(
@@ -91,7 +91,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
                 None: () => Design.Map<Subject>(design => new Subject.Draft(Id, new MaterialFinish(design), Some(Name)))));
 
     internal IO<MaterialAppearance> Appearance(RhinoDoc doc)
-        => Entry.Filter(_ => !IsDesign).Match(
+        => Entry.Filter(_ => Read.IsNone).Match(
             Some: entry => entry.Content(doc).Bind(MaterialAppearance.Read).OnMainThread,
             None: () => IO.lift(() => Physical.Match(
                 Some: static held => held.Map<MaterialAppearance>(static read => read.Surface),
@@ -104,10 +104,18 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private Option<SavedDesign> Earlier => Kept.Bind(static preset => preset.Value.ToOption());
 
     internal IO<PictureAppearance> Look(RhinoDoc doc)
-        => (IsDesign ? Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width))) : Surface(doc)).OffMainThread;
+        => (Read.IsSome ? Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width))) : Appearance(doc)
+        .Bind(surface => surface switch {
+            PhysicalMaterial physical => physical.Textures.Find(static map => map is { Role: TextureType.PBR_BaseColor, Enabled: true }).Bind(static map => map.File).Match(
+                Some: file => PictureFile.Read(file.To()).Bind(picture => Measured(picture, physical.Repeat)),
+                None: () => IO.pure(Plain(physical.BaseColor))),
+            StoredMaterial { Content: var content } => use(() => content.ToMaterial(RenderTexture.TextureGeneration.Skip))
+                .Map(static simulation => Plain(new Color4f(simulation.DiffuseColor))).Bracket().OnMainThread,
+            _ => IO.fail<PictureAppearance>(Fault.Of(RhinoReason.Unsupported, Name)),
+        })).OffMainThread;
 
     internal IO<(Option<PictureAppearance> Look, Option<string> Picture)> Seen(RhinoDoc doc)
-        => Earlier.Filter(static saved => saved.Picture.IsSome).Map(static saved => IO.pure((saved.Look, saved.Picture))).IfNone(() => (IsDesign, DesignMaterial.Forming.IsSucc) switch {
+        => Earlier.Filter(static saved => saved.Picture.IsSome).Map(static saved => IO.pure((saved.Look, saved.Picture))).IfNone(() => (Read.IsSome, DesignMaterial.Forming.IsSucc) switch {
             (true, true) => (from sample in Sample(doc)
                              from look in Measured(sample.Picture, Some(sample.Width))
                              from picture in SavedDesigns.Encoded(sample.Picture)
@@ -125,16 +133,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private static IO<PictureAppearance> Measured(PixelFrame picture, Option<UnitsNet.Length> width)
         => IO.lift(() => PictureAppearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
 
-    private IO<PictureAppearance> Surface(RhinoDoc doc)
-        => Appearance(doc)
-        .Bind(surface => surface switch {
-            PhysicalMaterial physical => physical.Textures.Find(static map => map is { Role: TextureType.PBR_BaseColor, Enabled: true }).Bind(static map => map.File).Match(
-                Some: file => PictureFile.Read(file.To()).Bind(picture => Measured(picture, physical.Repeat)),
-                None: () => IO.pure(Plain(physical.BaseColor))),
-            StoredMaterial { Content: var content } => use(() => content.ToMaterial(RenderTexture.TextureGeneration.Skip))
-                .Map(static simulation => Plain(new Color4f(simulation.DiffuseColor))).Bracket().OnMainThread,
-            _ => IO.fail<PictureAppearance>(Fault.Of(RhinoReason.Unsupported, Name)),
-        });
+
 
     private static PictureAppearance Plain(Color4f color) => PictureAppearance.Of(Palette.Of(RhinoTheme.ToUnicolour(color)));
 

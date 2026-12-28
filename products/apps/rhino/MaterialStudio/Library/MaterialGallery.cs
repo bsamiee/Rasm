@@ -138,7 +138,7 @@ internal static class MaterialGallery {
 
     private static IO<Unit> Pasted(StudioState state, SKData picture)
         => from folder in IO.lift(static () => Session.SettingsFolder)
-           from name in IO.lift(() => NamePart.From(string.Create(CultureInfo.InvariantCulture, $"Pasted photo {ContentKeys.Of(nameof(Pasted), picture.AsSpan()):x32}.png")))
+           from name in IO.lift(() => NamePart.From($"Pasted photo {ContentKeys.Of(nameof(Pasted), picture.AsSpan()):x32}.png"))
            from file in IO.lift(folder.File([name]))
            from written in FilePublication.Together([(file, new BlobSource.Bytes(picture.ToArray()))], FileWriteMode.Overwrite)
            from looked in Looking(state, file)
@@ -230,7 +230,7 @@ internal static class MaterialGallery {
             Help = "The same real width in every tile, so sizes compare.",
             Presets = [("0.3 m", 0.3d), ("1 m", 1d), ("3 m", 3d)],
         },
-        Row.Run<StudioState>("Use Model Lights", UnderLamps) with {
+        Row.Run<StudioState>("Use Model Lights", static state => UnderLamps(state)) with {
             Help = "Compare designs at the target of the active view. Choose again after moving a lamp or the camera.",
         },
         Row.Run<StudioState>("Use Studio Lights", static state => Asking(state, static query => query with { Lighting = None })) with {
@@ -495,11 +495,11 @@ internal static class MaterialGallery {
         Ref<GalleryContents> contents = Held(state.Document);
         Seq<MaterialTile> own = Own(state);
         bool visual = Query(state).IsVisual;
-        IO<Fin<TileCatalog>> made = TileCatalog.Of(own).OffMainThread.Map(static catalog => Fin.Succ(catalog))
-            | @catch(static error => IO.pure(Fin.Fail<TileCatalog>(error)));
+        IO<Unit> Publish(Fin<TileCatalog> catalog)
+            => contents.Exchange(held => held.Own == Some(own) ? held with { Catalog = Some(catalog) } : held).Map(unit);
+        IO<Unit> load = TileCatalog.Of(own).OffMainThread.Bind(catalog => Publish(catalog)) | @catch(error => Publish(error));
         return from prior in contents.Exchange(held => held.Own == Some(own) ? held : held with { Own = Some(own), Catalog = None })
-               from started in when(prior.Own != Some(own), IO.lift(() => ignore(Session.StartAsync(made.Bind(catalog =>
-                   contents.Exchange(held => held.Own == Some(own) ? held with { Catalog = Some(catalog) } : held)).Map(static _ => unit))))).As()
+               from started in when(prior.Own != Some(own), IO.lift(() => ignore(Session.StartAsync(load)))).As()
                from measured in when(worded || visual, MaterialLooks.Measure(state.Document, visual ? own + MaterialTile.Stock : own)).As()
                select unit;
     }

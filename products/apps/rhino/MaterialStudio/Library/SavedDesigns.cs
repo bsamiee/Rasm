@@ -102,7 +102,7 @@ internal static class SavedDesigns {
                         FilePath.From(path).ToOption().Bind(file => moved.Find(file.To())).Bind(file => folder.RelativeKey(file).ToOption()).Map(key => (path, key)))),
                 },
             (PhysicalMaterial surface, _) => Stated(doc, surface),
-            _ => IO.fail<SavedDesign>(Fault.Of(RhinoReason.Unsupported, name)),
+            (_, PresetLocation.Document or PresetLocation.User or PresetLocation.Shared) => IO.fail<SavedDesign>(Fault.Of(RhinoReason.Unsupported, name)),
         }
            from added in Library.Add(Some(doc), name, to, saved with { Look = seen.Look, Picture = seen.Picture }, Some($"Keep {name}"))
            select unit;

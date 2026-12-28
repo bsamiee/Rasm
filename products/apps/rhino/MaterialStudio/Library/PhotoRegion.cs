@@ -64,18 +64,17 @@ internal sealed record PhotoRegion(FilePath File) {
         => new ImageView(photo.Picture) {
             Caption = Path.GetFileName(photo.File.To()),
             Overlays = bound.Value.Map<ImageOverlay>(region => new Interaction.Drag<PhotoRegion>(bound, region.Known.IsSome ? s_measured : s_marked)
-                .Drawn(ImageView.Plane, [Outlined(region), .. region.Known.Map(known => Ruled(known, written)).ToSeq()])).ToSeq(),
-        };
-
-    private static View Outlined(PhotoRegion region)
-        => new View.Mark(new Figure.Path(region.Corners.Map(static corner => corner.Vector).Add(region.Corners[0].Vector))) { Style = StyleRole.Ring };
-
-    private static View Ruled(KnownLine known, Func<UnitsNet.Length, string> written)
-        => new View.Plotted(ImageView.Plane,
+                .Drawn(ImageView.Plane, [Outlined(region), .. region.Known.Map(known => new View.Plotted(ImageView.Plane,
             new View.Mark(new Figure.Path([known.Line.From.Vector, known.Line.To.Vector])) { Style = StyleRole.Needle },
             new Positioned(known.Line.At(Fraction.Half).Vector, new View.Text(known.Length.Map(written).IfNone("Type its length")) {
                 Role = TypeRole.Label, Style = StyleRole.Chip,
-            }) { Align = UnitPoint.Center }).Grown();
+            }) { Align = UnitPoint.Center }).Grown()).ToSeq()])).ToSeq(),
+        };
+
+    private static View.Mark Outlined(PhotoRegion region)
+        => new View.Mark(new Figure.Path(region.Corners.Map(static corner => corner.Vector).Add(region.Corners[0].Vector))) { Style = StyleRole.Ring };
+
+
 }
 
 internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Picture, Option<float> FocalLength) {
