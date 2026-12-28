@@ -268,7 +268,8 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         await RhinoHost.RunAsync(RhinoHost.Native(
             from solid in use<GeometryBase>(() => extruded ? Extrusion.CreateBoxExtrusion(new Box(box), cap: true) : Brep.CreateFromBox(box))
             let wall = doc.Objects.Add(solid)
-            from ring in ArchObjects.Definition.Add(doc, Stones)
+            let arch = extruded ? Stones with { Ring = Stones.Ring.Map(static stone => stone with { CourseHeight = 0.5d, Keystone = true, KeySteps = 1 }) } : Stones
+            from ring in ArchObjects.Definition.Add(doc, arch)
             from picked in Calls.Accepted(() => doc.Objects.Select(wall))
             from opened in Macro.Of(WallOpening.Definition).Run(doc)
             from cut in IO.lift(() => {
@@ -288,6 +289,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from undone in UndoRecords.Move(doc, records - doc.GetUndoRecords().Length)
             from returned in IO.lift(() => {
                 Assert.Equal((false, true), (Filled(doc, wall, left), Filled(doc, wall, right)));
+                Assert.Equal(arch.Ring, State(doc, ring).ThrowIfFail().Ring);
                 RhinoHost.PointsClose(new(-5d, 0d, 0d), State(doc, ring).ThrowIfFail().Span.Start, doc.ModelAbsoluteTolerance);
             })
             select returned));

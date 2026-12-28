@@ -30,9 +30,6 @@ public sealed record ArchOrder {
     [Description("Stones with holes between them, turn about from header to header, as a chequer. It bears nothing")]
     public bool Open { get; init; }
 
-    [JsonIgnore]
-    public bool Bears => !Strip && !Open;
-
     [Description("How far it runs on along the wall from each foot in a level course, over the thickness of a header")]
     public double Returns { get; init; }
 
@@ -44,6 +41,9 @@ public sealed record ArchOrder {
 
     [Description("How far it reaches into the wall, as far as the arch where none is stated. An order that stands clear behind the one before it starts at the soffit again")]
     public Option<double> Depth { get; init; }
+
+    [JsonIgnore]
+    public bool Bears => !Strip && !Open;
 
     [Description("Orders alike, each set back by the step behind the one outside it")]
     public static Seq<ArchOrder> Recessed(int count, double step, ArchOrder order)
@@ -68,7 +68,7 @@ public sealed record ArchScreen(
 
     public bool Closed { get; init; }
 
-    public ArchScreen Scaled(double along, double through) => this with { Length = Length * along, Height = Height * along, Depth = Depth * through, Back = Back * through };
+    public ArchScreen Scaled(double along, double up, double through) => this with { Length = Length * along, Height = Height * up, Depth = Depth * through, Back = Back * through };
 }
 
 [Description("How the stones of an arch are cut and laid, in one unit of length. RingSection takes shares of the clear span")]
@@ -173,10 +173,10 @@ public sealed record ArchRing(
     public ArchRing Scaled(double along, double up, double through) => this with {
         Crown = Crown * up,
         Joint = Joint * along,
-        CourseHeight = CourseHeight * along,
+        CourseHeight = CourseHeight * up,
         Depth = Depth * through,
         KeyProud = KeyProud * through,
-        Screen = Screen.Map(screen => screen.Scaled(along, through)),
+        Screen = Screen.Map(screen => screen.Scaled(along, up, through)),
         Orders = Orders.Map(order => order with {
             Kind = order.Kind with { Projection = order.Kind.Projection * through },
             Proud = order.Proud * through,

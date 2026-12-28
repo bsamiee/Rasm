@@ -164,7 +164,9 @@ public sealed class ArchTests {
     [Fact]
     public void RepeatingInAnotherUnitSystemScalesStoneSizesButKeepsMortarInPhysicalUnits() {
         Arch prior = new(ArchShape.First(ArchType.Semicircular), Springings.Span.Reaching(10_000d).ThrowIfFail()) {
-            Ring = new ArchRing(700d, 2500d) { Joint = 12d, Taper = 1.4, Count = 7 },
+            Ring = new ArchRing(700d, 2500d) {
+                Joint = 12d, Taper = 1.4, Count = 7, CourseHeight = 90d, Screen = new ArchScreen(200d, 80d, 100d) { Back = 2400d },
+            },
         };
         PlacementSession again = (PlacementSession.First(ArchType.Semicircular) with { Stones = true, Metres = 0.001 }).Remembered(prior) with {
             Site = new PlacementSite.Springing(new ArchGround(Point3d.Origin, ArchGround.Coordinates, None)),
@@ -175,6 +177,8 @@ public sealed class ArchTests {
         Assert.Equal(0.784, stone.Foot, 1e-9);
         Assert.Equal(2d, stone.Depth, 1e-9);
         Assert.Equal(0.012, stone.Joint, 1e-12);
+        Assert.Equal(0.09, stone.CourseHeight, 1e-12);
+        Assert.Equal(0.08, stone.Screen.ToFin().ThrowIfFail().Height, 1e-12);
         Assert.Equal(7, stone.Count);
     }
 

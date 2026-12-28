@@ -58,7 +58,7 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
     public (Seq<Point3d> Front, Seq<Point3d> Back) Outline => (Bay.At(Face).Map(Bay.AtDepth(Through.T0)).Strict(), Bay.At(Face).Map(Bay.AtDepth(Through.T1)).Strict());
 
     public Seq<(Point3d Front, Point3d Back)> Corners
-        => (Unit.Beds.IsEmpty ? Unit.Face.Shell.Map(static corner => corner.Position) : Unit.Beds.Bind(static bed => Seq(bed.Intrados, bed.Extrados)))
+        => (Unit.Beds.IsEmpty || Bay.Ring.Exists(static ring => ring.CourseHeight > 0d) ? Unit.Face.Shell.Map(static corner => corner.Position) : Unit.Beds.Bind(static bed => Seq(bed.Intrados, bed.Extrados)))
             .Map(at => Bay.At(at)).Map(at => (Bay.AtDepth(Through.T0)(at), Bay.AtDepth(Through.T1)(at)));
 
     // --- [DATA]

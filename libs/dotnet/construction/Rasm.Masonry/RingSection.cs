@@ -13,11 +13,11 @@ namespace Rasm.Masonry;
 
 [Description("A ring of stones on an arch, its lengths as shares of the clear span. Stations run along the soffit, 0 at the left foot, 1 at the crown and 2 at the right foot")]
 public sealed class RingSection {
-    internal const double Drawn = 1e-5;
-    private const double Sliver = 0.02;
-
     [Description("An order in its place: its layer through the wall, the headers of its layer laid before it, the thickness its lengths are counted in, and how far each of its own headers runs from the soffit")]
     private sealed record Course(ArchOrder Order, int Layer, int Before, double Module, Seq<(RingDistance Low, RingDistance High)> Headers);
+
+    internal const double Drawn = 1e-5;
+    private const double Sliver = 0.02;
 
     private readonly RingLines _lines;
     private readonly Seq<Course> _courses;
@@ -187,42 +187,64 @@ public sealed class RingSection {
     private (RingBed From, RingBed To, int FromPoint) Flanks(int stone)
         => (_lines.Bed(Spans[stone].From), _lines.Bed(Spans[stone].To), Middle.IsSome ? 1 : stone - Ring.Count / 2);
 
-    private MasonryUnit Cut(UnitKind kind, UnitAddress address, (RingBed From, RingBed To, int FromPoint) ends, RingDistance low, RingDistance high, double tolerance, bool stepped = false) {
+    private MasonryUnit Cut(UnitKind kind, UnitAddress address, (RingBed From, RingBed To, int FromPoint) ends, RingDistance low, RingDistance high, double tolerance,
+        Option<(RingBed From, RingBed To)> joints = default) {
         (double Low, double High) from = (_lines.Station(low, ends.From), _lines.Station(high, ends.From));
         (double Low, double High) to = (_lines.Station(low, ends.To), _lines.Station(high, ends.To));
         Option<((double Low, double High) Before, (double Low, double High) After)> point
             = ends.FromPoint is -1 or 0 ? _lines.CrownCut(low, high, _lines.Bed(Spans[Ring.Count / 2 - 1].From), Ring.Joint / 2d) : None;
         ((double Low, double High) start, (double Low, double High) stop) = point.Map(plumb => ends.FromPoint is 0 ? (plumb.After, to) : (from, plumb.Before)).IfNone((from, to));
         Seq<ArcVertex> back = _lines.Traced(high, stop.High, start.High, tolerance);
-        return MasonryUnit.Of(kind, address, _lines.Traced(low, start.Low, stop.Low, tolerance), stepped ? Stepped(back, ends, point.IsSome, high) : back);
+        return MasonryUnit.Of(kind, address, _lines.Traced(low, start.Low, stop.Low, tolerance),
+            joints.Map(centers => Stepped(back, ends, centers, point.IsSome, high)).IfNone(back));
     }
 
     [Description("The back of a stone taken out along its beds to the courses of the wall. Where a bed runs out past the stone below, the side stands over that end")]
-    private Seq<ArcVertex> Stepped(Seq<ArcVertex> back, (RingBed From, RingBed To, int FromPoint) ends, bool pointed, RingDistance high) {
-        Complex from = Reaching(back[^1].Position, pointed && ends.FromPoint is 0 ? Complex.ImaginaryOne : ends.From.Outward, Ring.Joint / 2d);
-        Complex to = Reaching(back[0].Position, pointed && ends.FromPoint is -1 ? Complex.ImaginaryOne : ends.To.Outward, -Ring.Joint / 2d);
-        bool crowned = ends.From.Left && !ends.To.Left;
-        double top = double.Max(double.Max(from.Imaginary, to.Imaginary), crowned ? Coursed(_lines.At(high, _lines.Bed(1d)).Imaginary) : double.NegativeInfinity);
+    private Seq<ArcVertex> Stepped(Seq<ArcVertex> back, (RingBed From, RingBed To, int FromPoint) ends, (RingBed From, RingBed To) joints, bool pointed, RingDistance high) {
+        Complex from = Reaching(back[^1].Position, pointed && ends.FromPoint is 0 ? Complex.ImaginaryOne : ends.From.Outward, joints.From);
+        Complex to = Reaching(back[0].Position, pointed && ends.FromPoint is -1 ? Complex.ImaginaryOne : ends.To.Outward, joints.To);
+        bool crowned = ends.From.Left && !ends.To.Left && ends.To is not { Along: 1d, Outward.Real: 0d };
+        double higher = double.Max(from.Imaginary, to.Imaginary);
+        double top = crowned ? double.Max(higher, Coursed(_lines.Bed(1d)).IfNone(() => _lines.At(high, _lines.Bed(1d)).Imaginary)) : higher;
         double side = double.Abs(from.Real) > double.Abs(to.Real) ? from.Real : to.Real;
         (double left, double right) = (crowned || !ends.From.Left ? from.Real : side, crowned || ends.From.Left ? to.Real : side);
-        return Seq(to, new Complex(right, to.Imaginary), new Complex(right, top), new Complex(left, top), new Complex(left, from.Imaginary), from)
-            .Distinct().Map(static at => new ArcVertex(at)).Strict();
+        return Corners(Seq(to, new Complex(right, to.Imaginary), new Complex(right, top), new Complex(left, top), new Complex(left, from.Imaginary), from));
 
-        Complex Reaching(Complex outer, Complex outward, double toJoint) {
-            double reach = (Coursed(outer.Imaginary + toJoint * outward.Real) - outer.Imaginary) / outward.Imaginary;
-            return outward.Imaginary > ArchProfile.Tolerance && double.Abs(reach) <= high.Crown ? outer + reach * outward : outer;
+        Complex Reaching(Complex outer, Complex outward, RingBed center)
+            => outward.Imaginary <= ArchProfile.Tolerance ? outer : Coursed(center)
+                .Filter(level => double.Abs(level - outer.Imaginary) <= high.At(center.Along) * outward.Imaginary + ArchProfile.Tolerance)
+                .Map(level => new Complex(outer.Real + (level - outer.Imaginary) * outward.Real / outward.Imaginary, level)).IfNone(outer);
+
+        Option<double> Coursed(RingBed center) {
+            double height = Aim.IsSome ? high.Crown : _lines.At(high, center).Imaginary;
+            double level = _floor + Ring.CourseHeight * double.Ceiling((height - _floor) / Ring.CourseHeight - ArchProfile.Tolerance);
+            return level - height <= high.At(center.Along) * center.Outward.Imaginary + ArchProfile.Tolerance ? Some(level) : None;
         }
+    }
 
-        double Coursed(double height) => _floor + Ring.CourseHeight * double.Ceiling((height - _floor) / Ring.CourseHeight - ArchProfile.Tolerance);
+    [Description("The turns of the stepped edge. Two stones on the same course share a level, and a bed without mortar ends at one corner")]
+    private static Seq<ArcVertex> Corners(Seq<Complex> path) {
+        return path.Fold(Seq<ArcVertex>(), Added);
+
+        static Seq<ArcVertex> Added(Seq<ArcVertex> held, Complex at)
+            => held switch {
+                [.., var last] when Complex.Abs(last.Position - at) <= ArchProfile.Tolerance => held,
+                [.., var prior, var last] when Straight(prior.Position, last.Position, at) => Added(held.Init, at),
+                _ => held.Add(new ArcVertex(at)),
+            };
+
+        static bool Straight(Complex first, Complex middle, Complex last)
+            => double.Abs((middle - first).Cross(last - middle)) <= ArchProfile.Tolerance * (Complex.Abs(middle - first) + Complex.Abs(last - middle));
     }
 
     [Description("The outer edge of the stepped stones from the right foot to the left")]
     private Seq<ArcVertex> Rim(double tolerance) {
-        Seq<MasonryUnit> pieces = Laid(_courses[_outer], _outer, tolerance).Filter(static unit => unit.IntradosSides > 0).Strict();
-        Seq<MasonryUnit> outer = pieces.Filter(unit => !pieces.Exists(other => other.Address.Place == unit.Address.Place && other.Address.Course > unit.Address.Course)).Strict();
-        Seq<MasonryUnit> keyed = _outer == _first ? [] : Laid(_courses[_first], _first, tolerance).Filter(unit => Keyed(unit.Address.Place + Ring.Count / 2) > 0d).Strict();
-        return (keyed.IsEmpty ? outer : outer.Filter(static unit => unit.Address.Place < 0) + keyed + outer.Filter(static unit => unit.Address.Place > 0))
-            .Rev().Bind(static unit => unit.Edges.Extrados).Strict();
+        Seq<MasonryUnit> outer = toSeq(Laid(_courses[_outer], _outer, tolerance, returns: false)
+            .GroupBy(static unit => unit.Address.Place).Select(static pieces => pieces.Last())).Strict();
+        Seq<MasonryUnit> keyed = _outer == _first ? [] : Laid(_courses[_first], _first, tolerance, returns: false)
+            .Filter(unit => Keyed(unit.Address.Place + Ring.Count / 2) > 0d).Strict();
+        Seq<MasonryUnit> stones = keyed.IsEmpty ? outer : outer.Filter(static unit => unit.Address.Place < 0) + keyed + outer.Filter(static unit => unit.Address.Place > 0);
+        return Corners(stones.Rev().Bind(static unit => unit.Edges.Extrados.Map(static corner => corner.Position)));
     }
 
     // --- [BEDS]
@@ -269,7 +291,7 @@ public sealed class RingSection {
 
     public Complex Haunch {
         get {
-            Complex foot = Outer(0d);
+            Complex foot = _stepped ? Roof[0] : Outer(0d);
             return foot.Real < ArchProfile.Foot.Real ? foot : ArchProfile.Foot - Ring.Foot;
         }
     }
@@ -339,14 +361,19 @@ public sealed class RingSection {
     // --- [UNITS]
 
     [Description("Every unit as it is laid, from the left foot: that jamb upward, each order from the soffit out, the other jamb down, and the screen from the floor. Edges follow the arch to the tolerance")]
-    public Seq<MasonryUnit> Units(double tolerance, double floor = 0d)
-        => (Jambs(floor, -1).Bind(unit => Ended(unit, tolerance)) + _laid.GetOrAdd(tolerance, held => _courses.Map((course, index) => Laid(course, index, held)).Flatten().Bind(unit => Ended(unit, held)).Strict())
-            + Jambs(floor, 1).Rev().Bind(unit => Ended(unit, tolerance)) + Ring.Screen.Filter(_ => Profile.Rise - floor > 4d * Ring.Joint + tolerance).ToSeq().Bind(screen => Screened(screen, tolerance, floor))).Strict();
+    public Seq<MasonryUnit> Units(double tolerance, double floor = 0d) {
+        Seq<MasonryUnit> stones = _laid.GetOrAdd(tolerance, held => _courses.Map((course, index) => Laid(course, index, held)).Flatten().Bind(unit => Ended(unit, held)).Strict());
+        return (Jambs(floor, -1).Bind(unit => Ended(unit, tolerance)) + stones + Jambs(floor, 1).Rev().Bind(unit => Ended(unit, tolerance))
+            + Ring.Screen.Filter(_ => Profile.Rise - floor > 4d * Ring.Joint + tolerance).ToSeq().Bind(screen => Screened(screen, stones, tolerance, floor))).Strict();
+    }
 
     [Description("Bricks of the screen in level courses, those along the edge cut to it. The middle of the opening holds one of the lowest")]
-    private Seq<MasonryUnit> Screened(ArchScreen screen, double tolerance, double floor) {
+    private Seq<MasonryUnit> Screened(ArchScreen screen, Seq<MasonryUnit> stones, double tolerance, double floor) {
         ArcPolygon opening = Profile.Line.Opening(tolerance, floor).Inflated(-Ring.Joint);
-        (double left, double bottom, double right, double top) = (opening.Bounds.Min.X, opening.Bounds.Min.Y, opening.Bounds.Max.X, opening.Bounds.Max.Y);
+        Seq<ArcPolygon> clear = Ring.KeyDrop > 0d ? stones.Find(static stone => stone.Kind with { Projection = 0d } == UnitKind.Key)
+            .Map(key => opening.Difference(key.Face.Inflated(Ring.Joint), tolerance)).IfNone(Seq(opening)) : [opening];
+        Bounds bounds = opening.Bounds;
+        (double left, double bottom, double right, double top) = (bounds.Min.X, bounds.Min.Y, bounds.Max.X, bounds.Max.Y);
         (double along, double up) = (screen.Length + Ring.Joint, screen.Height + Ring.Joint);
         int reach = (int)double.Ceiling(double.Max(-left, right) / along) + 1;
         UnitKind kind = UnitKind.Screen with { Projection = -screen.Back };
@@ -356,12 +383,12 @@ public sealed class RingSection {
         Seq<MasonryUnit> Brick(int row, int place) {
             (double middle, double low) = ((place + (screen.Closed && int.IsOddInteger(row) ? 0.5 : 0d)) * along, bottom + row * up);
             ArcPolygon whole = ArcPolygon.Rectangle(middle - screen.Length / 2d, low, middle + screen.Length / 2d, low + screen.Height);
-            return toSeq(whole.Intersection(opening, tolerance).Filter(part => part.Area > Sliver * whole.Area).OrderByDescending(static part => part.Area)).Take(1)
+            return toSeq(clear.Bind(part => whole.Intersection(part, tolerance)).Filter(part => part.Area > Sliver * whole.Area).OrderByDescending(static part => part.Area)).Take(1)
                 .Map(part => MasonryUnit.Of(kind, new UnitAddress(place, row, -1), part, Complex.One) with { Depth = Some(screen.Back + screen.Depth) });
         }
     }
 
-    private Seq<MasonryUnit> Laid(Course course, int index, double tolerance) {
+    private Seq<MasonryUnit> Laid(Course course, int index, double tolerance, bool returns = true) {
         Option<int> key = Middle.Filter(_ => Ring.Keystone && course.Layer == _courses[_first].Layer);
         (double girth, Func<double, RingBed> at) = _lines.Beds(course.Headers[0].Low);
         bool whole = course.Order is { Strip: true, Length.IsNone: true };
@@ -369,8 +396,8 @@ public sealed class RingSection {
             ? Spans.Map((_, stone) => key.IsSome && Keyed(stone) is > 0d and var share
                 ? Seq(Cut((key == Some(stone) ? UnitKind.Key : UnitKind.Voussoir) with { Projection = Ring.KeyProud * share },
                     new UnitAddress(stone - Ring.Count / 2, key == Some(stone) ? 0 : course.Before, course.Layer), Flanks(stone),
-                    RingDistance.Soffit.Raised(key == Some(stone) ? -Ring.KeyDrop : 0d), _back.Raised(Raised(stone)), tolerance, _stepped))
-                : Pieces(stone - Ring.Count / 2, stone, Flanks(stone))).Flatten()
+                    RingDistance.Soffit.Raised(key == Some(stone) ? -Ring.KeyDrop : 0d), _back.Raised(Raised(stone)), tolerance, Centers(stone)))
+                : Pieces(stone - Ring.Count / 2, stone, Flanks(stone), Centers(stone))).Flatten()
             : key.Match(
                 Some: middle => {
                     int stone = middle - _steps;
@@ -379,7 +406,10 @@ public sealed class RingSection {
                     return Between(0d, side, stones, static count => -count) + Between(girth - side, girth, stones, static _ => 1);
                 },
                 None: () => Between(0d, girth, Ring.Count * girth / _lines.Length, static count => -(count / 2)));
-        return course.Order.Returns > 0d ? (Returned(laid[0].Address.Place, -1) + laid + Returned(laid[^1].Address.Place, 1)).Strict() : laid;
+        return returns && course.Order.Returns > 0d ? (Returned(laid[0].Address.Place, -1) + laid + Returned(laid[^1].Address.Place, 1)).Strict() : laid;
+
+        Option<(RingBed From, RingBed To)> Centers(int stone)
+            => _stepped ? Some((_lines.Bed(Beds[stone]), _lines.Bed(Beds[stone + 1]))) : None;
 
         Seq<MasonryUnit> Returned(int last, int side) {
             ArcPolygon spanned = Spanned(Ring.Joint, tolerance, 0d);
@@ -391,19 +421,25 @@ public sealed class RingSection {
             int count = whole ? 1 : Rounded(course.Order.Length.Map(length => (to - from) / (length * course.Module)).IfNone(stones))
                 | (key.IsNone && !course.Order.Strip && (Profile.Pointed || course.Order.Open || (course.Order.Proud, course.Order.Toothed) is not (0d, 0d)) ? 1 : 0);
             double joint = Ring.Joint / 2d;
-            return toSeq(Range(0, count)).Bind(stone => Pieces(first(count) + stone, from is 0d ? stone : count - 1 - stone, (
-                at(double.Lerp(from, to, (double)stone / count) + (stone is 0 && from is 0d ? 0d : joint)),
-                at(double.Lerp(from, to, (stone + 1d) / count) - (stone == count - 1 && to == girth ? 0d : joint)), 1)));
+            return toSeq(Range(0, count)).Bind(stone => {
+                double start = double.Lerp(from, to, (double)stone / count);
+                double end = double.Lerp(from, to, (stone + 1d) / count);
+                return Pieces(first(count) + stone, from is 0d ? stone : count - 1 - stone, (
+                    at(start + (stone is 0 && from is 0d ? 0d : joint)),
+                    at(end - (stone == count - 1 && to == girth ? 0d : joint)), 1),
+                    _stepped && index == _outer ? Some((at(start), at(end))) : None);
+            });
         }
 
-        Seq<MasonryUnit> Pieces(int place, int fromFoot, (RingBed From, RingBed To, int FromPoint) ends) {
+        Seq<MasonryUnit> Pieces(int place, int fromFoot, (RingBed From, RingBed To, int FromPoint) ends, Option<(RingBed From, RingBed To)> centers) {
             (ArchOrder order, bool turned) = (course.Order, int.IsOddInteger(fromFoot));
             Seq<int> starts = toSeq(Range(0, order.Headers)).Filter(header => order.Open || header is 0 || int.IsOddInteger(header) == turned).Strict();
             return starts.Zip(starts.Tail.Add(order.Headers)).Filter(piece => !order.Open || int.IsOddInteger(piece.First) == turned).Map(piece => {
                 (RingDistance low, RingDistance high) = (course.Headers[piece.First].Low, course.Headers[piece.Second - 1].High);
                 double shy = turned && piece.First is 0 ? order.Toothed : 0d;
                 MasonryUnit cut = Cut(order.Kind with { Projection = order.Kind.Projection + (turned ? 0d : order.Proud) }, new UnitAddress(place, course.Before + piece.First, course.Layer), ends,
-                    new RingDistance(double.Lerp(low.Crown, high.Crown, shy), double.Lerp(low.Foot, high.Foot, shy)), high, tolerance, _stepped && index == _outer && piece.Second == order.Headers);
+                    new RingDistance(double.Lerp(low.Crown, high.Crown, shy), double.Lerp(low.Foot, high.Foot, shy)), high, tolerance,
+                    index == _outer && piece.Second == order.Headers ? centers : None);
                 return (order.Rough && !whole ? cut.Whole() : cut) with { Depth = order.Depth };
             });
         }
@@ -433,7 +469,7 @@ public sealed class RingSection {
         Seq<(double From, double To, UnitKind Kind, int Layer, Option<double> Depth)> parts = Ring.JambsFollow
             ? _courses.Map(course => (course.Headers[0].Low.Foot / Ring.Foot, course.Headers[^1].High.Foot / Ring.Foot, Followed(course.Order), course.Layer, course.Order.Depth)).Strict()
             : [(0d, 1d, UnitKind.Jamb, 0, None)];
-        return toSeq(Range(0, rows)).Map(row => parts.Map((part, index) => {
+        return toSeq(Range(0, rows)).Bind(row => parts.Map((part, index) => {
             (double low, double high) = ((double)row / rows, (row + 1d) / rows);
             double bottom = row is 0 ? 0d : gap;
             (double inner, double outer) = (double.Lerp(ArchProfile.Foot.Real, toe, part.From), double.Lerp(ArchProfile.Foot.Real, toe, part.To));
@@ -442,7 +478,7 @@ public sealed class RingSection {
             Seq<Complex> corners = Seq(new Complex(inner, innerFrom), new Complex(inner, innerTo)) + (outerTo > outerFrom ? Seq(new Complex(outer, outerTo)) : []) + new Complex(outer, outerFrom);
             return MasonryUnit.Of(part.Kind, new UnitAddress(side * (index + 1), row - rows, part.Layer),
                 new ArcPolygon(corners.Map(at => new ArcVertex(side < 0 ? at : -Complex.Conjugate(at))).Strict()), Complex.One) with { Depth = part.Depth };
-        })).Flatten().Strict();
+        })).Strict();
 
         static UnitKind Followed(ArchOrder order)
             => order is { Returns: > 0d } or { Proud: not 0d } ? UnitKind.Jamb : order.Strip ? order.Kind : UnitKind.Jamb with { Projection = order.Kind.Projection };

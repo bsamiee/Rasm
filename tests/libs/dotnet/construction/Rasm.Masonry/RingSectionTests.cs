@@ -69,8 +69,12 @@ public sealed class RingSectionTests {
 
     [Fact]
     public void RingsOfAPointedArchFillItsThicknessUpToThePoint() {
-        RingSection section = Laid(ArchType.Equilateral, new ArchRing(0.24) { Count = 21, Orders = [new(), new(), new()] });
-        Assert.Equal(section.Opening(0d, 1e-7).Area - section.Shape.Profile.Line.Opening(1e-7).Area, section.Units(1e-7).Sum(static unit => unit.Face.Area), 1e-5);
+        ArchRing ring = new(0.24) { Count = 21, Orders = [new(), new(), new()] };
+        Assert.All(Seq(ring, ring with { CourseHeight = 0.05, Keystone = true, KeySteps = 1 }), static laid => {
+            RingSection section = Laid(ArchType.Equilateral, laid);
+            Assert.Equal(section.Opening(0d, 1e-7).Area - section.Shape.Profile.Line.Opening(1e-7).Area, section.Units(1e-7).Sum(static unit => unit.Face.Area), 1e-5);
+            Assert.All(section.Roof.Zip(section.Roof.Tail), static pair => Assert.NotEqual(pair.First, pair.Second));
+        });
     }
 
     public static TheoryData<int, Seq<int>, Seq<int>> Bonds
@@ -121,10 +125,11 @@ public sealed class RingSectionTests {
     public void JackArchJointsConvergeBelowTheMiddleWhileTheExtradosStaysLevel()
         => Gen.Int[45, 85].Select(Gen.Int[3, 30], Gen.Int[0, 8]).Sample(static (degrees, count, camber) => {
             ArchShape shape = ArchShape.First(ArchType.Flat).Risen(camber / 100d);
-            RingSection section = RingSection.Of(shape, new ArchRing(0.1) { Count = count, Slope = double.DegreesToRadians(degrees) }).ThrowIfFail();
+            RingSection section = RingSection.Of(shape, new ArchRing(0.1) { Count = count, Slope = double.DegreesToRadians(degrees), Joint = 0.001, CourseHeight = 0.05 }).ThrowIfFail();
             double below = 0.5 / double.TanPi((90d - degrees) / 180d);
             Assert.Equal(count + 1, section.Beds.Count);
             Assert.Equal(camber / 100d, section.Inner(1d).Imaginary, 1e-9);
+            Assert.All(section.Roof, static at => Assert.Equal(0.1, at.Imaginary, 1e-9));
             Assert.All(section.Beds, along => {
                 Complex inner = section.Inner(along);
                 Complex outer = section.Outer(along);
@@ -139,6 +144,9 @@ public sealed class RingSectionTests {
     public void ACompassCenterBeyondTenSpansIsOmittedFromTheJointGuides(double radius, int visible) {
         ArchShape shape = ArchShape.First(ArchType.Horseshoe).Risen(radius + double.Sqrt(radius * radius - 0.25));
         Assert.Equal(radius, shape.Profile.Arcs[0].Radius, 9);
-        Assert.Equal(visible, RingSection.Of(shape, new ArchRing(1d / 12d)).ThrowIfFail().JointCenters.Map(static center => center.At).Distinct().Count);
+        RingSection section = RingSection.Of(shape, new ArchRing(1d / 12d) { CourseHeight = 0.05 }).ThrowIfFail();
+        Assert.Equal(visible, section.JointCenters.Map(static center => center.At).Distinct().Count);
+        Expect.Close(section.Outer(0d), section.Roof[0], 1e-9);
+        Assert.Equal(double.Ceiling((shape.Rise + section.Ring.Crown) / 0.05) * 0.05, section.Roof.Max(static at => at.Imaginary), 1e-9);
     }
 }

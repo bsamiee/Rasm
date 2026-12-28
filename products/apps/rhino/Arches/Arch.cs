@@ -152,7 +152,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     private (double Clear, double Ring) ReachAt(int bay)
         => s_reaches.GetValue(Row.OwnAt(bay).IfNone(this), static own => new(() => {
             double clear = Beyond(own.Shape.Profile.Line.Opening(ArchStone.Drawn, own.Floor));
-            return (clear, own.Section.Map(section => double.Max(clear, Beyond(section.Opening(0d, ArchStone.Drawn, own.Floor)))).IfNone(clear));
+            double foot = own.Ring.Map(static ring => ring.Foot).IfNone(0d);
+            double reach = own.Section.Map(section => Beyond(section.Opening(0d, ArchStone.Drawn, own.Floor))).IfNone(0d);
+            return (clear, double.Max(clear, double.Max(foot, reach)));
 
             double Beyond(ArcPolygon face) => double.Max(0d, face.Bounds.Max.X + ArchProfile.Foot.Real) * own.Length;
         })).Value;

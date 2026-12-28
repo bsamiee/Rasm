@@ -213,7 +213,7 @@ internal static class ArchEditing {
                IO.lift(() => pair.Second.GetVolume() is > 0d and < double.PositiveInfinity and var held ? Fin.Succ(held) : Fault.Of(RhinoReason.Unreadable, id, ordinal))
                    .Bind(volume => Numbered(source, ordinal + 1, measured(volume), next => pair.First.Stone.Describe(next, pair.First.Row, volume))))))
            select (members, LocalText.Of("Stones of {0}", profile).Local, solids.Zip(attributes, static (solid, data) => new GeometryPair(solid, data)).Strict(),
-               rows.Map(static row => row.Stone.Unit.Placed(0d, row.Stone.Bay.Length) with { Depth = row.Stone.Through.T1 }).Strict());
+               rows.Map(static row => row.Stone.Unit.Placed(0d, row.Stone.Bay.Length) with { Depth = row.Stone.Through.Length }).Strict());
 
     private static IO<Seq<Guid>> Loosened(RhinoDoc doc, Seq<RhinoObject> source, string name, Seq<GeometryPair> pieces)
         => from placed in ObjectEdits.Add(doc, pieces)
