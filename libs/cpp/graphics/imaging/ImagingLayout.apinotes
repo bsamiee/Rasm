@@ -58,7 +58,6 @@ Tags:
 Enumerators:
     - { Name: sky_profile_threads, SwiftName: Sky_profile.threadCount }
     - { Name: sky_coarse_stride, SwiftName: Sky_profile.coarseStride }
-    - { Name: sort_row_texels, SwiftName: Spans_parameters.rowLimit }
     - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }
     - { Name: sort_walk_taps, SwiftName: Spans_parameters.walkTaps }
     - { Name: hue_curve_kind_code_hue_hue, SwiftName: hueVsHue }
