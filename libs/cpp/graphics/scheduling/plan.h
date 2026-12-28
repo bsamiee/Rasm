@@ -20,9 +20,9 @@ typedef struct scheduling_plan scheduling_plan;
 // --- [RESOURCES]
 
 typedef enum scheduling_format : uint32_t {
-    scheduling_format_any MEANING(
-        "A buffer, a texture whose format the caller chooses, or a previous one its reader takes in any format. Every other value is that of MTLPixelFormat, those without a name "
-        "here included") = 0,
+    scheduling_format_any
+    MEANING("A buffer, a texture whose format the caller chooses, or a previous one its reader takes in any format. Every other value is that of MTLPixelFormat, those without a name "
+            "here included") = 0,
     scheduling_format_r8_unorm = 10,
     scheduling_format_r16_unorm = 20,
     scheduling_format_r16_uint = 23,
@@ -103,8 +103,8 @@ typedef struct scheduling_argument {
     uint32_t level MEANING("One mip level, counted from 1. 0 for all of them");
     uint32_t plane MEANING("One plane or depth slice, counted from 1. 0 for all of them");
     scheduling_stage stage;
-    uint16_t reach MEANING(
-        "Texels around the matching place, along each axis, that decide the result of a thread, counted from 1 at the level it names, or at the first. 0 for all of the resource")[2];
+    uint16_t reach
+        MEANING("Texels around the matching place, along each axis, that decide the result of a thread, counted from 1 at the level it names, or at the first. 0 for all of the resource")[2];
     uint64_t offset;
     uint64_t size;
     const void* _Nullable bytes;
@@ -178,8 +178,8 @@ typedef struct scheduling_target {
 typedef struct scheduling_draw {
     const char* vertex MEANING("Vertex or mesh function");
     const char* _Nullable object;
-    const scheduling_target* _Nullable targets MEANING(
-        "Color targets in order. Neighboring draws into the same targets, the later ones updating them, run in one render pass, so a target nothing else reads needs no memory of its own");
+    const scheduling_target* _Nullable targets
+        MEANING("Color targets in order. Neighboring draws into the same targets, the later ones updating them, run in one render pass, so a target nothing else reads needs no memory of its own");
     size_t target_count;
     const scheduling_target* _Nullable depth;
     scheduling_primitive primitive;
@@ -211,8 +211,8 @@ typedef struct scheduling_pass {
     uint32_t origin MEANING("First thread, for a pass that covers one part of a picture. The first vertex and the first instance of a draw")[3];
     scheduling_unit unit;
     uint32_t group MEANING("Threads of a group, 0 where the pipeline decides. Whole groups that leave it to the pipeline get one row of as many threads as it allows")[3];
-    scheduling_axis_flags cut MEANING(
-        "Axes along which a host may split the grid into commands. None runs all of it in one command, however long that takes, so every kernel that reads its grid origin names some");
+    scheduling_axis_flags cut
+        MEANING("Axes along which a host may split the grid into commands. None runs all of it in one command, however long that takes, so every kernel that reads its grid origin names some");
     uint32_t counted MEANING("Buffer the grid is read from as the arguments of an indirect dispatch or draw, counted from 1. 0 for the grid above");
     uint64_t counted_offset;
     float weight MEANING("Work of one thread against the plainest use of the same function, by taps, sources or steps. 0 counts as 1");
@@ -227,9 +227,9 @@ struct scheduling_plan {
     uint64_t shape MEANING("Digest of all but identities and the bytes of the records. A frame of the same shape needs the same pipelines, lifetimes and memory");
     uint32_t reach MEANING("Pixels around a window of the finished picture that decide its content, along each axis, counted from 1. 0 where all of the picture does")[2];
     uint32_t step MEANING("Pixels a window starts on a multiple of");
-    uint32_t earlier MEANING(
-        "Pictures that decide this one, counted back from it: 1 where it decides itself, 2 where the one before counts too, 0 where all of them do. It holds for a request with every pair kept and for "
-        "the settings of this picture alone, so scheduling_first_frame asks each earlier picture for its own");
+    uint32_t earlier MEANING("Pictures that decide this one, counted back from it: 1 where it decides itself, 2 where the one before counts too, 0 where all of them do. It holds for a request with "
+                             "every pair kept and for "
+                             "the settings of this picture alone, so scheduling_first_frame asks each earlier picture for its own");
 };
 
 // --- [REQUEST]
@@ -264,8 +264,10 @@ static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_chain) == 40U 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Frame from which a stream runs, with no state before it, to show a frame as it looks after every one before it. held is the last frame whose state the caller has, 0 for none, and "
-                         "is the answer where a stream goes on from there") uint64_t scheduling_first_frame(uint64_t frame, uint64_t held, scheduling_frame_reader earlier, void* _Nullable context);
+[[gnu::nothrow]]
+MEANING("Frame from which a stream runs, with no state before it, to show a frame as it looks after every one before it. held is the last frame whose state the caller has, 0 for none, and "
+        "is the answer where a stream goes on from there") uint64_t
+scheduling_first_frame(uint64_t frame, uint64_t held, scheduling_frame_reader earlier, void* _Nullable context);
 
 #pragma clang assume_nonnull end
 

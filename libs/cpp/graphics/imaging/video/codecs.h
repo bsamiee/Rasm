@@ -125,7 +125,11 @@ typedef struct SUBJECT(quality) imaging_codec_stream {
         USUAL(0.0F, 0.15F);
     float interval SUPPLIED("Seconds since the picture shown before this one");
     float time SUPPLIED("Time of this picture in seconds, which its fields read");
-    uint32_t group PARAMETER(parameter_unit_one, 0U, 65536U, "Pictures from one whole picture to the next, 0 for none after the first. One that arrives everywhere, with no control that follows a field, starts the stream again, and nothing before it counts") USUAL(0.0F, 300.0F);
+    uint32_t group PARAMETER(parameter_unit_one,
+        0U,
+        65536U,
+        "Pictures from one whole picture to the next, 0 for none after the first. One that arrives everywhere, with no control that follows a field, starts the stream again, and nothing before it "
+        "counts") USUAL(0.0F, 300.0F);
     uint32_t frame SUPPLIED("Pictures since the shot began. 0 at a cut, which sends the whole picture");
 } imaging_codec_stream;
 
