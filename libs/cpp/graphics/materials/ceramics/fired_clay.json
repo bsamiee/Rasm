@@ -438,9 +438,9 @@
         "worn_glazed_headers": {
             "synonyms": ["lost header glaze", "headers that lost their glaze"],
             "base": "glazed_headers",
-            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: many burnt headers are pale where the glaze has gone. At the Samuel Neave House, HABS PA-1018, 9 of 12 headers of a course carry glaze in part, studies/evidence/references/brickwork.md. Depth of the skin and size of the patches left are estimates",
+            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: nearly every burnt header is pale over most of its face, with crisp islands of dark skin 5 to 20 mm wide left on it, by eye against the rod. Depth of the skin is an estimate",
             "units": "colonial_brick",
-            "kiln": { "flames": { "firehole": { "shed": { "share": 0.75, "size": 0.045, "hurst": 0.5, "seed": 21 }, "scale": 0.0015 } } }
+            "kiln": { "flames": { "firehole": { "licked": { "share": 0.95 }, "shed": { "share": 0.88, "size": 0.035, "hurst": 0.5, "seed": 21 }, "scale": 0.0012 } } }
         },
         "rubbed_arch": {
             "base": "handmade",
