@@ -3,7 +3,6 @@ using System.Text;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Vectors;
 using Rasm.Testing;
 using UnitsNet;
 using Xunit;

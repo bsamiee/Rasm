@@ -6,7 +6,6 @@ using Rasm.Geometry.Curves;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Vectors;
 using Rasm.Traversals;
 using ShimSkiaSharp;
 using Svg;
