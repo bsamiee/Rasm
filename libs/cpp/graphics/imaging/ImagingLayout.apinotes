@@ -44,6 +44,7 @@ Tags:
     - { Name: Hatch_layer, SwiftConformsTo: Swift.Equatable }
     - { Name: Codec_limit, EnumKind: CFClosedEnum }
     - { Name: Codec_unknown_motion, EnumKind: CFClosedEnum }
+    - { Name: Imaging_flow_role, EnumKind: CFClosedEnum }
     - { Name: Jpeg_limit, EnumKind: CFClosedEnum }
     - { Name: Jpeg_color_code, EnumKind: CFClosedEnum }
     - { Name: Video_color_system, EnumKind: CFClosedEnum }
@@ -103,6 +104,7 @@ Enumerators:
     - { Name: film_stock_code_vision3_250d, SwiftName: vision3Daylight250 }
     - { Name: film_stock_code_ektachrome_100d, SwiftName: ektachrome100 }
 Globals:
+    - { Name: imaging_flow_footage, SwiftName: Imaging_flow.footage }
     - { Name: codec_motion_blocks, SwiftName: Codec_motion.blocks }
     - { Name: codec_motion_macroblocks, SwiftName: Codec_motion.macroblocks }
     - { Name: codec_prediction_stream, SwiftName: Codec_prediction.stream }

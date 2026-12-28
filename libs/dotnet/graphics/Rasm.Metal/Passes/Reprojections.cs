@@ -61,25 +61,37 @@ internal static class Reprojections {
                 new Work.Kernel(Kernel(new Frame_motion { current = moved.Current.Metric(), previous = moved.Previous.Parameters() }), [moved.Depth]),
             Reprojection.Flow { Settings: var settings } flow =>
                 from valid in Fault.Unless(settings is {
-                    Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Steps: > 0 and <= (int)InternalMetalTypes.optical_flow_most_steps,
-                    Tolerance: > 0f and < float.PositiveInfinity, Relative: >= 0f and <= 1f,
+                    Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Steps: > 0 and <= (int)InternalMetalTypes.imaging_flow_most_steps,
+                    Tolerance: > 0f and < float.PositiveInfinity, Relative: >= 0f and <= 1f, Cut: >= 0f and <= 1f,
                 }, ImagingReason.Range, settings)
                 from pictures in Levels(flow.Picture, settings)
                 from targets in Levels(flow.Target, settings)
                 let pairs = pictures.Zip(targets).Rev().Strict()
                 let forward = Descended(settings, pairs)
                 let backward = Descended(settings, pairs.Map(static pair => (First: pair.Second, Second: pair.First)))
-                select (Work)Dispatch(new Flow_agreement { tolerance = settings.Tolerance, relative = settings.Relative }, [forward, backward], taps: 2L),
+                from shot in PixelExtent.Validated(1, 1)
+                from lanes in PixelExtent.Validated((int)InternalMetalTypes.reprojection_tile_lanes, 1)
+                let record = Matching(settings)
+                let cut = new PixelPass.Kernel(new PixelKernel<Imaging_flow>(record) with { Entry = "imaging_flow_cut", Taps = 1L << 15, Group = lanes }, [forward, backward, flow.Picture], shot)
+                select (Work)Kernel(new PixelKernel<Imaging_flow>(record) with { Entry = "imaging_flow_agreement", Taps = 2L }, [forward, backward, cut]),
             Reprojection.Between between =>
                 from valid in Fault.Unless(between.Moment is >= 0f and <= 1f && between.Tile is > 0 and <= (int)CameraTypes.metal_motion_most_tile, ImagingReason.Range, between)
                 let forward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Picture, between.Next, between.Settings))
                 let backward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Next, between.Picture, between.Settings))
-                let record = new Camera_blur { depth = ShaderTypes.Metered, discontinuity = 1f, motion = Tiled(between.Settings.Reach, between.Tile) }
-                from first in Fastest(record, forward, Flat)
-                from second in Fastest(record, backward, Flat)
-                select (Work)Dispatch(new Interpolated_frame { moment = between.Moment, reach = record.motion.reach, tile = record.motion.tile },
-                    [between.Picture, between.Next, forward, backward, first, second], taps: 2L * (TileReads(record.motion) + 6L)),
+                let motion = Tiled(between.Settings.Reach, between.Tile)
+                from tiles in Tiles((int)motion.tile)
+                from lanes in PixelExtent.Validated((int)InternalMetalTypes.reprojection_tile_lanes, 1)
+                let fastest = new PixelKernel(typeof(KernelPrograms).Assembly, "imaging_fastest_motion", (long)motion.tile * motion.tile, BitConverter.GetBytes(motion.tile)) { Group = lanes }
+                select (Work)new Work.Kernel(
+                    Kernel(new Imaging_frame_between { moment = between.Moment, tile = motion.tile }, 2L * (TileReads(motion) + 6L)) with { Companion = Parameters.Of(Matching(between.Settings)).Bytes },
+                    [between.Picture, between.Next, forward, backward, new PixelPass.Kernel(fastest, [forward], tiles), new PixelPass.Kernel(fastest, [backward], tiles)]),
         };
+
+        Imaging_flow Matching(FlowSettings settings)
+            => new() {
+                contrast = settings.Contrast, outlier = settings.Outlier, reach = (float)settings.Reach.Pixels(extent), tolerance = settings.Tolerance, relative = settings.Relative, cut = settings.Cut,
+                steps = (uint)settings.Steps,
+            };
 
         metal_motion_blur Tiled(ShortSideLength reach, int tile) {
             int side = int.Min(tile, int.Max(extent.Width, extent.Height));
@@ -92,9 +104,11 @@ internal static class Reprojections {
             long Span(int length) => long.Min((length - 1) / motion.tile + 1L, 2L + (long)float.Ceiling(2f * (motion.reach + 1f) / motion.tile));
         }
 
+        Fin<PixelExtent> Tiles(int side) => PixelExtent.Validated((extent.Width - 1) / side + 1, (extent.Height - 1) / side + 1);
+
         Fin<PixelPass> Fastest(Camera_blur blur, PixelPass velocity, PixelPass depth) {
             int tile = (int)blur.motion.tile;
-            return from tiles in PixelExtent.Validated((extent.Width - 1) / tile + 1, (extent.Height - 1) / tile + 1)
+            return from tiles in Tiles(tile)
                    from lanes in PixelExtent.Validated((int)InternalMetalTypes.reprojection_tile_lanes, 1)
                    select (PixelPass)new PixelPass.Kernel(
                        new PixelKernel<Camera_blur>(blur) with { Entry = "camera_motion_maximum", Constants = DepthPicture, Taps = 4L + (long)tile * tile, Group = lanes }, [velocity, depth], tiles);
@@ -107,7 +121,7 @@ internal static class Reprojections {
         }
 
         PixelPass Descended(FlowSettings settings, Seq<((PixelPass Picture, PixelExtent Extent) First, (PixelPass Picture, PixelExtent Extent) Second)> pairs) {
-            PixelKernel<Optical_flow> matched = new(new Optical_flow { contrast = settings.Contrast, outlier = settings.Outlier, steps = (uint)settings.Steps }) { Taps = 166L + 25L * settings.Steps };
+            PixelKernel<Imaging_flow> matched = new PixelKernel<Imaging_flow>(Matching(settings)) with { Entry = "imaging_flow_match", Taps = 166L + 25L * settings.Steps };
             return pairs.Fold(Clear, (coarse, pair) => toSeq(Range(0, pair.First.Extent == extent ? 1 : 2)).Fold(coarse, (held, _) =>
                 new PixelPass.Kernel(matched, [pair.First.Picture, pair.Second.Picture, held], pair.First.Extent)));
         }
