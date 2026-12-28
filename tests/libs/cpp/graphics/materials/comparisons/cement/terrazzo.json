@@ -39,42 +39,8 @@
             { "stage": "material_pointing", "base": "grey_grout" }
         ]
     },
-    {
-        "name": "paver",
-        "reference": "Rectangular Terrazzo Stone Paver_13538_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "stage": "material_terrazzo", "base": "terrazzo_tile", "mixes": { "floor": { "base": "basalt_mix", "chips": { "packing": { "volume": 0.53, "grading": "chips_1_2" } }, "exposure": { "cut": 0.015 } } }, "panels": { "size": [0.615, 0.406], "joint": [0.01, 0.011], "bond": "stack" } },
-            { "stage": "material_abrasion", "base": "terrazzo_honed" },
-            { "stage": "material_pointing", "base": "grey_grout", "mortar": { "matrix": { "body": { "color": [0.4, 0.345, 0.29], "roughness": 0.85 } } } }
-        ]
-    },
-    {
-        "name": "cool-grey-slab",
-        "reference": "Polished Terrazzo Slab, Cool Grey_12969_Poliigon",
-        "width": 2.5,
-        "formed": [
-            {
-                "stage": "material_terrazzo",
-                "base": "venetian",
-                "mixes": {
-                    "floor": {
-                        "chips": {
-                            "parts": [
-                                { "kind": "granite", "share": 0.45 },
-                                { "kind": "limestone", "share": 0.35 },
-                                { "kind": "breccia", "share": 0.2 }
-                            ]
-                        },
-                        "matrix": "grey_terrazzo_paste"
-                    }
-                },
-                "panels": { "size": [0, 0], "joint": [0, 0] }
-            },
-            { "chain": "venetian_ground_and_grouted" },
-            { "stage": "material_abrasion", "base": "terrazzo_polished" }
-        ]
-    },
+    {"name": "paver", "reference": "Rectangular Terrazzo Stone Paver_13538_Poliigon", "width": 2.5, "formed": [{"stage": "material_terrazzo", "base": "terrazzo_tile", "mixes": {"floor": {"base": "basalt_paving_mix"}}, "panels": {"size": [0.48, 0.48], "joint": [0.012, 0.012]}}, {"stage": "material_abrasion", "base": "terrazzo_honed"}, {"stage": "material_pointing", "base": "grey_grout", "mortar": {"matrix": {"body": {"color": [0.4, 0.345, 0.29], "roughness": 0.85}}}, "joint": {"recess": 0.002, "hollow": 0.0003}}]},
+    {"name": "cool-grey-slab", "reference": "Polished Terrazzo Slab, Cool Grey_12969_Poliigon", "width": 2.5, "formed": [{"stage": "material_terrazzo", "base": "venetian", "mixes": {"floor": {"base": "pebble_mix"}}, "panels": {"size": [0, 0], "joint": [0, 0]}}, {"stage": "material_abrasion", "base": "terrazzo_polished"}]},
     {
         "name": "stone-chip",
         "reference": "Terrazzo Stone_Textures",
@@ -113,26 +79,8 @@
             { "stage": "material_abrasion", "base": "terrazzo_polished" }
         ]
     },
-    {
-        "name": "black-tile",
-        "reference": "Large Chip Square Terrazzo Tile, Black Onyx_9339_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "stage": "material_terrazzo", "base": "terrazzo_tile", "mixes": { "floor": { "base": "marble_slivers", "exposure": { "cut": 0.015 } } }, "panels": { "size": [0.621, 0.621], "joint": [0.004, 0.004], "bond": "stack" } },
-            { "stage": "material_abrasion", "base": "terrazzo_polished" },
-            { "stage": "material_pointing", "base": "grey_grout", "mortar": { "matrix": { "body": { "color": [0.023, 0.022, 0.021] } } } }
-        ]
-    },
-    {
-        "name": "polyhaven-terrazzo-tiles",
-        "reference": "Terrazzo Tiles_Poly Haven",
-        "width": 2.0,
-        "formed": [
-            { "stage": "material_terrazzo", "base": "terrazzo_tile", "mixes": { "floor": { "base": "red_mosaic_mix", "exposure": { "cut": 0.015 } } }, "panels": { "size": [0.2485, 0.2485], "joint": [0.001, 0.001], "bond": "stack" } },
-            { "stage": "material_abrasion", "base": "terrazzo_honed" },
-            { "stage": "material_pointing", "base": "grey_grout", "joint": { "recess": 0.0003 }, "mortar": { "matrix": { "body": { "color": [0.36, 0.22, 0.14] } } } }
-        ]
-    },
+    {"name": "black-tile", "reference": "Large Chip Square Terrazzo Tile, Black Onyx_9339_Poliigon", "width": 2.5, "formed": [{"stage": "material_terrazzo", "base": "terrazzo_tile", "mixes": {"floor": {"base": "marble_slivers"}}, "panels": {"size": [0.515, 0.515], "joint": [0.004, 0.004]}}, {"stage": "material_abrasion", "base": "terrazzo_polished"}, {"stage": "material_pointing", "base": "grey_grout", "mortar": {"matrix": {"body": {"color": [0.023, 0.022, 0.021]}}}, "joint": {"recess": 0.00082}}]},
+    {"name": "polyhaven-terrazzo-tiles", "reference": "Terrazzo Tiles_Poly Haven", "width": 2.0, "formed": [{"stage": "material_terrazzo", "base": "terrazzo_tile", "mixes": {"floor": {"base": "red_graniglia"}}, "panels": {"size": [0.2485, 0.2485], "joint": [0.001, 0.001]}}, {"stage": "material_abrasion", "base": "terrazzo_honed"}, {"stage": "material_pointing", "base": "grey_grout", "joint": {"recess": 0.0006, "hollow": 0.0001}, "mortar": {"matrix": {"body": {"color": [0.256, 0.139, 0.08]}}}}]},
     {
         "name": "ambientcg-terrazzo-005",
         "reference": "Terrazzo 005_ambientCG#procedural",
