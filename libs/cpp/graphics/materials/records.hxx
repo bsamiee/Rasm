@@ -186,6 +186,7 @@ struct Numbering {
     std::function<std::expected<std::uint32_t, Refusal>(const Source&, const std::string&)> field;
     std::function<std::expected<std::uint32_t, Refusal>(const std::string&, const std::string&)> surface;
     std::function<std::span<const Node>()> fields;
+    std::uint32_t seed{};
 };
 
 struct Object_member {
@@ -210,6 +211,7 @@ struct Importer {
     std::span<const material_node> fields{};
     std::function<std::string(std::uint32_t)> surface{};
     std::span<const std::string> added{};
+    std::uint32_t seed{};
 
     auto step(const material_node& node, const std::string& place) const -> std::expected<Step, Refusal>;
 
@@ -239,6 +241,8 @@ auto shown(const glz::generic& value) -> std::string;
 auto is_name(std::string_view text) -> bool;
 
 auto word_number(std::string_view word) -> std::uint32_t;
+
+auto write_count(std::uint32_t& held, const glz::generic& value, const std::string& place, std::uint32_t least, std::uint32_t most) -> std::expected<void, Refusal>;
 
 auto write_text(std::string& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal>;
 

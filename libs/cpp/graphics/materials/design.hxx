@@ -3,6 +3,7 @@
 #include <glaze/json/generic_fwd.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <map>
 #include <memory>
@@ -34,6 +35,7 @@ struct Variant {
 };
 
 struct Document {
+    std::uint32_t seed{};
     std::map<std::string, std::vector<Step>> given{};
     std::vector<Step> formed{};
     std::vector<Step> weathered{};
@@ -47,6 +49,7 @@ struct Built {
     std::vector<Node> nodes{};
     std::vector<Node> fields{};
     std::size_t formed{};
+    std::uint32_t seed{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

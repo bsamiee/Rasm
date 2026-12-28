@@ -64,6 +64,7 @@ typedef struct material_graph {
     size_t image_count;
     const material_variant* _Nullable variants MEANING("Named states of the design, each a list of edits");
     size_t variant_count;
+    uint32_t seed MEANING("Optional design seed from 0 to 4294967295. Zero keeps the draws of the stages and fields. Other values change them together without changing their authored seeds");
 } material_graph;
 
 // --- [INSTANCES]

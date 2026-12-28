@@ -55,7 +55,7 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array<std::string_view, 7U> design_words{"given", "formed", "weathered", "fields", "chains", "variants", "source"};
+constexpr std::array<std::string_view, 8U> design_words{"seed", "given", "formed", "weathered", "fields", "chains", "variants", "source"};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -211,6 +211,9 @@ auto decoded(const Catalog& catalog, Document& held, const glz::generic& value, 
     const auto* const object = value.get_if<glz::generic::object_t>();
     const auto list = [&](std::vector<Step>& into [[clang::lifetimebound]]) { return [&](const glz::generic& stated, const std::string& at) { return stages.steps(into, stated, at); }; };
     const auto chain = [&](Chain& into, const glz::generic& stated, const std::string& at) { return chain_of(catalog, into, stated, at, inserted); };
+    const auto seed = [&](const glz::generic& stated, const std::string& at) {
+        return stated.is_null() ? accepted().transform([&] { held.seed = 0U; }) : write_count(held.seed, stated, at, 0U, UINT32_MAX);
+    };
     const auto given = [&](const glz::generic& stated, const std::string& at) {
         return change_named(
             held.given, stated, at, [&](std::vector<Step>& rows, const glz::generic& item, const std::string& spot) { return stages.rows(rows, spot.substr(at.size() + 1U), item, spot); });
@@ -219,7 +222,8 @@ auto decoded(const Catalog& catalog, Document& held, const glz::generic& value, 
                              : read_object(*object,
                                    {},
                                    "a design and names no stage or field of it",
-                                   {{.name = "given", .read = given},
+                                   {{.name = "seed", .read = seed},
+                                       {.name = "given", .read = given},
                                        {.name = "formed", .read = list(held.formed)},
                                        {.name = "weathered", .read = list(held.weathered)},
                                        {.name = "fields", .read = [&](const glz::generic& stated, const std::string& at) { return fields_of(catalog, held.fields, stated, at); }},
@@ -259,7 +263,8 @@ auto variant_json(const Variant& held) -> glz::generic { return json_object({{"e
 
 auto document_json(const Document& held) -> glz::generic {
     return json_object(
-        {{"given", named_json(held.given, rows_json)},
+        {{"seed", held.seed != 0U ? std::optional{glz::generic(static_cast<double>(held.seed))} : std::nullopt},
+            {"given", named_json(held.given, rows_json)},
             {"formed", steps_json(held.formed)},
             {"weathered", held.weathered.empty() ? std::nullopt : std::optional{steps_json(held.weathered)}},
             {"fields", named_json(held.fields, step_json)},
@@ -398,6 +403,7 @@ struct Builder {
             .field = [this, &laying](const Source& held, const std::string& place) { return source(held, laying, place); },
             .surface = [this, &laying](const std::string& name, const std::string& place) -> std::expected<std::uint32_t, Refusal> { return surface(name, laying, place); },
             .fields = [this] { return std::span<const Node>{made.fields}; },
+            .seed = document.get().seed,
         };
     }
 
@@ -597,6 +603,7 @@ struct Builder {
         return stages(document.get().formed, root, 0U, "formed")
             .and_then([&](std::uint32_t last) {
                 made.formed = last;
+                made.seed = document.get().seed;
                 return stages(document.get().weathered, root, last, "weathered");
             })
             .and_then(rest)
@@ -643,6 +650,7 @@ auto part_of(const Catalog& catalog, const Document& whole, const std::string& p
     const auto fill = [&] {
         const auto part = [&](std::string_view key) { return member(*stood, key).transform([](const glz::generic& held) static { return held; }); };
         const auto rows = [&] { return stood->is_array() ? *stood : glz::generic(field ? glz::generic::array_t{} : glz::generic::array_t{*stood}); };
+        made.seed = whole.seed;
         made.given = whole.given;
         return decoded(catalog,
             made,
@@ -1215,7 +1223,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
         .fields = [&graph] { return std::span<const Node>{graph.fields}; },
     };
     const Importer standing{.catalog = catalog, .added = numbers};
-    const Importer reader{.catalog = catalog, .added = names};
+    const Importer reader{.catalog = catalog, .added = names, .seed = graph.graph.seed};
     const auto concerned = [&](const auto& pair) {
         const Node& held = std::get<0>(pair);
         const auto lists = [&](std::string_view part) {
@@ -1276,7 +1284,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
                : node.size % stride != 0U ? refused(material_refusal_malformed, place, std::format("holds {} bytes, no whole number of {}", node.size, node.stage))
                                           : fill();
     };
-    Built made{.nodes = graph.nodes, .fields = graph.fields, .formed = graph.graph.formed};
+    Built made{.nodes = graph.nodes, .fields = graph.fields, .formed = graph.graph.formed, .seed = graph.graph.seed};
     const auto close = [&](const Opened& held) { return node_of(catalog, held.record, held.node.get().place, numbering).transform([&](Node next) { held.node.get().made = std::move(next.made); }); };
     return data::outcomes::traverse(std::views::zip(std::views::concat(made.nodes, made.fields), graph.described) | std::views::filter(concerned), open)
         .and_then([&](std::vector<Opened> opened) { return each(given, [&](const material_node& node) { return give(opened, node); }).and_then([&] { return each(opened, close); }); })
@@ -1293,7 +1301,7 @@ material_design::material_design(
       variants{document.variants | std::views::transform([](const auto& row) static {
           return material_variant{.name = row.first.c_str(), .approved = row.second.approved};
       }) | std::ranges::to<std::vector>()},
-      graph{std::move(made.nodes), std::move(made.fields), made.formed} {
+      graph{std::move(made.nodes), std::move(made.fields), made.formed, made.seed} {
     graph.graph.variants = variants.data();
     graph.graph.variant_count = variants.size();
 }

@@ -113,7 +113,7 @@ struct Node {
 };
 
 struct Graph {
-    Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t relieved);
+    Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t relieved, std::uint32_t seed = 0U);
 
     Graph(Graph&&) = delete;
 

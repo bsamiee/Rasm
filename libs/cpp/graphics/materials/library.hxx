@@ -156,7 +156,7 @@ auto prepare(const Library& library, std::span<const Node> nodes, std::span<cons
 
 struct Program {
     Program(const Library& held, Built made, std::vector<float> stated, id<NSObject> _Nullable owner)
-        : library{held.shared_from_this()}, backing{std::move(owner)}, surfaces{pictured(std::move(made.nodes)), pictured(std::move(made.fields)), made.formed}, spans{std::move(stated)} {}
+        : library{held.shared_from_this()}, backing{std::move(owner)}, surfaces{pictured(std::move(made.nodes)), pictured(std::move(made.fields)), made.formed, made.seed}, spans{std::move(stated)} {}
 
     std::shared_ptr<const Library> library;
     id<NSObject> _Nullable backing;

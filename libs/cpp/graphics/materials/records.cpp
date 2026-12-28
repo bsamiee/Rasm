@@ -43,6 +43,7 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/pictures.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/vector/outlines.h"
 #include "graphics/vector/scrolls.h"
 #include "layouts/unit_list.h"
@@ -1062,6 +1063,10 @@ struct Record_decoder {
 
 // --- [BYTES]
 
+auto drawn(const material_parameter& parameter, double value, std::uint32_t seed) -> double {
+    return seed != 0U && (parameter.flags & material_parameter_flags_seed) != 0U ? static_cast<double>(static_cast<std::uint32_t>(value) ^ shading_mixed_word(seed)) : value;
+}
+
 struct Laid_response {
     field_response response;
     std::size_t list;
@@ -1162,7 +1167,7 @@ struct Writer {
         };
         const auto lane = [&](std::uint32_t index) {
             return (limited ? allowed(parameter, held.lanes[index], parameter.lanes > 1U ? indexed(place, index) : place, row.list != 0U ? row.index + 1U : 0U) : accepted()).transform([&] {
-                write(index, held.lanes[index]);
+                write(index, drawn(parameter, held.lanes[index], numbering.get().seed));
             });
         };
         const auto followed = [&](const Follower& follower) -> std::expected<void, Refusal> {
@@ -1389,6 +1394,11 @@ auto word_number(std::string_view word) -> std::uint32_t { return material_word_
 
 auto is_name(std::string_view text) -> bool { return !text.empty() && !text.contains('.') && !text.contains('[') && !text.contains(']'); }
 
+auto write_count(std::uint32_t& held, const glz::generic& value, const std::string& place, std::uint32_t least, std::uint32_t most) -> std::expected<void, Refusal> {
+    const material_parameter count{.name = place.c_str(), .code = "1", .least = static_cast<double>(least), .most = static_cast<double>(most), .scalar = parameter_scalar_uint32, .lanes = 1U};
+    return lane_of(count, value, place).and_then([&](double stated) { return Writer::allowed(count, stated, place).transform([&] { held = static_cast<std::uint32_t>(stated); }); });
+}
+
 auto write_text(std::string& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
     const auto* const text = value.get_if<std::string>();
     held = text != nullptr ? *text : std::string{};
@@ -1461,10 +1471,7 @@ auto Decoder::step(Step& held, const glz::generic& value, const std::string& pla
         return rows != nullptr ? each(*rows, one) : unfit(stated, at, ", no fields for the chain");
     };
     const auto repeated = [&](const glz::generic& stated, const std::string& at) -> std::expected<void, Refusal> {
-        const material_parameter times{.name = "times", .code = "1", .least = 1.0, .most = 1024.0, .scalar = parameter_scalar_uint32, .lanes = 1U};
-        const auto count = [&](const glz::generic& item, const std::string& spot) {
-            return lane_of(times, item, spot).and_then([&](double number) { return Writer::allowed(times, number, spot).transform([&] { held.repeat.times = static_cast<std::uint32_t>(number); }); });
-        };
+        const auto count = [&](const glz::generic& item, const std::string& spot) { return write_count(held.repeat.times, item, spot, 1U, 1024U); };
         const auto field = [&](const glz::generic& item, const std::string& spot) { return write_text(held.repeat.field, item, spot); };
         const auto once = [&] { return accepted().transform([&] { held.repeat = {}; }); };
         const auto* const parts = stated.get_if<glz::generic::object_t>();
@@ -1587,7 +1594,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
                     const auto& [number, one] = row;
                     std::ranges::for_each(std::views::indices(std::size_t{parameter.lanes}), [&](std::size_t lane) {
                         const auto there = own.subspan((number * parameter.lanes + lane) * word);
-                        one.lanes[lane] = with_scalar(parameter.scalar, [&]<typename Number> { return static_cast<double>(got<Number>(there)); });
+                        one.lanes[lane] = drawn(parameter, with_scalar(parameter.scalar, [&]<typename Number> { return static_cast<double>(got<Number>(there)); }), seed);
                     });
                     one.name = std::ranges::contains(name_kinds, parameter.kind) ? named(one, spot(number)) : std::string{};
                     one.lanes[0] = one.name.empty() ? one.lanes[0] : 0.0;

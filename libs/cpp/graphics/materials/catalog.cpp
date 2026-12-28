@@ -223,7 +223,7 @@ auto Record_bytes::lay(std::span<std::byte> contents, std::uint64_t address) con
     });
 }
 
-Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t relieved)
+Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t relieved, std::uint32_t seed)
     : nodes{std::move(stages)}, fields{std::move(drivers)} {
     const auto every = std::views::concat(nodes, fields);
     entries.assign_range(every | std::views::transform([](const Node& node) static {
@@ -279,6 +279,7 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
         .field_count = drawn.size(),
         .images = images.data(),
         .image_count = images.size(),
+        .seed = seed,
     };
 }
 
