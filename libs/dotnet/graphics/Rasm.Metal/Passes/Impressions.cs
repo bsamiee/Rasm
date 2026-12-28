@@ -146,10 +146,11 @@ internal static unsafe class Impressions {
         return (PlannedOperation.Of(nameof(Planners.imaging_print_plan), pins => print.Parameters(
             process_count: 0u, process_texel_size: view.TexelSize, process_center: view.Center, process_place: sheet.Middle, process_size: sheet.Size, process_paper: default,
             process_registration: Seeded(print.Process.Registration, 0u, nameof(PrintProcess.Registration)), process_screen: Seeded(print.Process.Screen, 0u, nameof(PrintProcess.Screen)),
-            process_press: Seeded(print.Process.Press, 0u, nameof(PrintProcess.Press)), pins: pins, working: Gamut.StandardRgb, impression: sheet.Impression,
+            process_press: Seeded(print.Process.Press, 0u, nameof(PrintProcess.Press)), process_alternatives: 0u, process_time: 0f,
+            pins: pins, working: Gamut.StandardRgb, impression: sheet.Impression,
             columns: (uint)sheet.Pixels.Width, rows: (uint)sheet.Pixels.Height, exposed_rows: exposed.Map(static held => (uint)held.Rows).IfNone(0u),
             head_marks_origin: default, sheet_paper_seed: Seeded(print.Sheet.Paper.Seed, 0u, nameof(WholeSheet.Paper)),
-            interval: seconds, motion: field) with {
+            interval: seconds, motion: field, time: 0f) with {
             setter = pins.Of(exposed.Map(static held => held.Setter.Parameters(first_column: (uint)held.First.X, first_row: (uint)held.First.Y))),
         }, written, read).Following(sheet.Motion.IsSome && print.Slack > 0f && !sheet.Rows.IsEmpty) with { Size = view.Extent },
             (print, view, sheet.Middle, sheet.Size, sheet.Pixels, sheet.Impression, (seconds, field), exposed));
