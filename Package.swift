@@ -381,7 +381,10 @@ let layouts: [Target] = [
     .systemLibrary(name: "Meshes", path: "libs/cpp/geometry/meshes"),
     .target(
         name: "EffectsLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
-        sources: ["layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp"], publicHeadersPath: ".",
+        exclude: [
+            "environment", "ground", "imaging", "particles", "transitions", "volumes", "water", "layers/body.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
+            "layers/styles.metal", "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal", "sky/stars.metal"
+        ], sources: ["layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ImagingLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/imaging",
