@@ -181,7 +181,7 @@ class Answering(Listed):
         self.knots.clear()
         for at, value in msgspec.convert(answer.get("knots", ()), tuple[tuple[float, ControlValue], ...]):
             self._add(at, value)
-        self.held.id_properties_clear()
+        self.held.id_properties_ensure().clear()
         choices = self.choices
         for name, chosen in answer.items():
             if name in choices:
@@ -409,7 +409,7 @@ class InputSocket(FieldSocket):
     def vary(self, value: ControlValue | None, /) -> None:
         """Holds a value here, or gives the input back to the shared design."""
         field = self.constant
-        self.held.id_properties_clear()
+        self.held.id_properties_ensure().clear()
         if value is not None and field is not None and field.value is not None:
             hold(self.held, "value", field.outline.controls["value"], value, field.value, field.unit)
 
@@ -579,7 +579,7 @@ class StageNode(DesignNode, bpy.types.Node):
             if self.stage != step.stage.name:
                 self.stage = step.stage.name
                 self.slots.clear()
-                self.controls.id_properties_clear()
+                self.controls.id_properties_ensure().clear()
             whole = step.entries.get("", Entry())
             self.base, self.source, self.unit = whole.base or "", whole.source or "", length_scale(bpy.context.scene)
             _rows(self.slots, (*held.slots, *(path for path in held.parts if path)))
