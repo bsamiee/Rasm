@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -28,11 +29,14 @@ public sealed record MeasuredObject(
 
 [SupportedOSPlatform("macos")]
 public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures Measures) {
-    private sealed record Wall(BoundedObject Body, Seq<ComponentIndex> Faces, UInt128 Alone, UInt128 Among);
+    private sealed record Wall(BoundedObject Body, Seq<ComponentIndex> Faces, double Texel, UInt128 Alone, UInt128 Among);
 
     private sealed record Scene(Tolerances Tolerances, double Meters, Neighbors Neighbors, Option<double> Ground, Seq<BoundedObject> Bodies, Seq<Option<Wall>> Walls);
 
     private readonly record struct Standing(PlacedMesh Placed, Transform Stretch, Transform Turn);
+
+    [Description("Texels along the longest side of an object at most. A larger one is measured in texels twice as wide, or four times, whatever is measured with it")]
+    public int Most { get; init; } = 1 << 10;
 
     public ObjectTarget Shelter { get; init; } = new Neighbors(0d).Among;
 
@@ -69,11 +73,13 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
            let bodies = scene.Subject + scene.Around
            from keys in IO.lift(() => bodies.Map(static body => (Body: body, body.Object.Path, Key: Key(body))).Strict()).OnMainThread
            select new Scene(tolerances, meters, neighbors, ground, bodies, asked.Map(wanted => keys.Find(row => row.Path == wanted.Path).Map(row => {
-               UInt128 alone = ContentKeys.Of(nameof(MeasuredObject), hash => hash.Integer(row.Key).Integer(Measures.Digest).Number(Texel.Meters.ToDouble())
+               double finest = Texel.Meters.ToDouble();
+               double texel = finest * double.Exp2(double.Max(0d, double.Ceiling(double.Log2(row.Body.Bounds.Diagonal.MaximumCoordinate * meters / (finest * Most)))));
+               UInt128 alone = ContentKeys.Of(nameof(MeasuredObject), hash => hash.Integer(row.Key).Integer(Measures.Digest).Number(texel)
                    .Rows(wanted.Faces, static (rows, face) => rows.Integer((int)face.ComponentIndexType).Integer(face.Index)));
                Seq<UInt128> others = toSeq(keys.Filter(other => other.Path != row.Path && neighbors.Roles(tolerances, row.Body.Bounds, other.Body.Bounds) is not NeighborRoles.None)
                    .Map(static other => other.Key).Order()).Strict();
-               return new Wall(row.Body, wanted.Faces, alone, ContentKeys.Of(nameof(Neighbors), hash => hash.Integer(alone).Rows(ground.ToSeq(), static (rows, altitude) => rows.Number(altitude)).Rows(others, static (rows, key) => rows.Integer(key))));
+               return new Wall(row.Body, wanted.Faces, texel, alone, ContentKeys.Of(nameof(Neighbors), hash => hash.Integer(alone).Rows(ground.ToSeq(), static (rows, altitude) => rows.Number(altitude)).Rows(others, static (rows, key) => rows.Integer(key))));
            })).Strict());
 
     private static UInt128 Key(BoundedObject body)
@@ -124,7 +130,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             from faces in IO.lift(wall.Faces.IsEmpty ? Fin.Succ(Option<Seq<int>>.None) : Chosen(own.Row.Placed, wall.Faces).Map(static rows => Some(rows)))
             from stretched in Scopes.Acquired(Calls.Copied(own.Row.Placed.Mesh))
             from sized in unless(own.Row.Stretch.IsIdentity, Stretched(stretched, own.Row.Stretch)).As()
-            from laid in Scopes.Acquired(new SurfaceAtlas(Texel.Meters.ToDouble() / found.Meters) {
+            from laid in Scopes.Acquired(new SurfaceAtlas(wall.Texel / found.Meters) {
                 Faces = faces, Up = new Vector3d(Measures.Up.X, Measures.Up.Y, Measures.Up.Z), Crease = Measures.Crease,
             }.Run(found.Tolerances, stretched))
             from shapes in Prepared(Seq(Body(laid.Mesh, Transform.Identity, found.Meters)))

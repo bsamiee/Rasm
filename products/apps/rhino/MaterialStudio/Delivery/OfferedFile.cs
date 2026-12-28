@@ -1,6 +1,7 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Pixels;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Render.Materials;
@@ -35,14 +36,15 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
         => offered.Filter(file => !state.Bench.Delivery.Losses.ContainsKey(file.Key)).Strict() switch {
             [] => unitIO,
             [var first, ..] fresh => from source in first.Finish.Maps(Some(state.Document))
-                                     from maps in MaterialBake.InBackground(source.Read(Texels, []))
+                                     from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
+                                     from maps in MaterialBake.InBackground(source.Read(extent, []))
                                      from losses in MaterialBake.InBackground(IO.lift(() => fresh.Map(file => (file.Key, Lost: file.Lost(maps))).Strict()))
                                      from kept in state.Bring(bench => bench with { Delivery = bench.Delivery with { Losses = bench.Delivery.Losses.AddOrUpdateRange(losses) } })
                                      select kept,
         };
 
     internal Fin<Seq<PropertyFidelity>> Lost(MaterialMaps maps)
-        => (OnObject || Format.IsNone ? MaterialSampling.Losses.Of(maps) : Fin.Succ(Seq<PropertyFidelity>()), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
+        => (Format.IsNone || (OnObject && DesignMaterial.Forming.IsFail) ? MaterialSampling.Losses.Of(maps) : Fin.Succ(Seq<PropertyFidelity>()), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
             (host + file.IfNone([]).Filter(row => !host.Exists(held => held.Property == row.Property && held.Rule.Fidelity is Fidelity.Dropped)))
                 .Filter(static row => row.IsSeen && row.Rule.Fidelity is not Fidelity.Kept).Strict()).As();
 

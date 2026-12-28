@@ -176,13 +176,13 @@ internal static class MaterialFiles {
     private static IO<Unit> Baked(StudioState state, OfferedFile offered, RhinoObject found, ComponentIndex part)
         => from format in IO.lift(offered.Format.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFormat))))
            from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
-           from maps in ObjectMaps.Read(state.Document, found, part, state.Bench.Delivery)
-           from shape in ObjectMaps.Shape(state.Document, found)
+           from read in ObjectMaps.Read(state.Document, found, part, state.Bench.Delivery, format.Properties)
+           let shape = read.Shape
            from saved in MaterialBake.InBackground((format switch {
                GltfMaterials gltf => gltf with { Shape = shape },
                UsdMaterials usd => usd with { Shape = shape },
                _ => format,
-           }).Write(maps, file.To()))
+           }).Write(read.Maps, file.To()))
            from told in Notice.Tell(shape.IsSome && format is GltfMaterials or UsdMaterials
                ? $"{Path.GetFileName(file.To())} holds this object at its place in the model, with its maps."
                : $"{Path.GetFileName(file.To())} holds the maps of this object, in its own texture space.")

@@ -155,6 +155,13 @@ public sealed record LaidObject {
         return PixelExtent.Validated(finer * measured.Width, finer * measured.Height);
     }
 
+    [Description("Largest picture with no side longer than this, at the size it was measured or larger")]
+    public Fin<PixelExtent> Extent(int side) {
+        PixelExtent measured = Measured.Surface.Coverage.Extent;
+        int finer = int.Max(1, int.Min(side, Largest) / int.Max(measured.Width, measured.Height));
+        return PixelExtent.Validated(finer * measured.Width, finer * measured.Height);
+    }
+
     [Description("Width of one texel in the material, for a picture of this size")]
     public UnitsNet.Length Texel(PixelExtent extent)
         => UnitsNet.Length.FromMeters(Quantities.Exact(Measured.Surface.Texel.Meters.ToDouble() * Measured.Surface.Coverage.Extent.Width / (extent.Width * Scale)));

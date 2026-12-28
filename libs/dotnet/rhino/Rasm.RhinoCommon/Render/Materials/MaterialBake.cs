@@ -212,6 +212,13 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
                select name;
     }
 
+    [Description("What a slot holds at each texel, colors in linear light, or none where it is the same everywhere")]
+    public IO<Option<PixelFrame>> Picture(MaterialSlot slot)
+        => slot.Textured
+            ? InBackground(Imaging.Files.ImageFile.Read(Path.Join(Folder, slot.Picture), values: true)
+                .Bind(stored => IO.lift(() => (MaterialTexture.Colored(slot.Role) ? MaterialSampling.Recoded(stored, Gamma, 1f) : Fin.Succ(stored)).Map(static pixels => Some(pixels)))))
+            : IO.pure(Option<PixelFrame>.None);
+
     internal IO<MaterialBake> Coded(float gamma) {
         MaterialBake next = this with { Gamma = gamma };
         return gamma == Gamma || !IsAvailable ? IO.pure(this) : InBackground(toSeq(Slots).MapM(slot => MaterialTexture.Colored(slot.Role) switch {

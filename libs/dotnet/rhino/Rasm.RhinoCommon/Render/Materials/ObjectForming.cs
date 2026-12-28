@@ -185,12 +185,12 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     // --- [FILES]
 
-    [Description("Properties of a finish on one object, in the lengths of the object, with the mesh whose texture coordinates place them. Any property can be asked for, also those Rhino has no slot for")]
-    public IO<(MaterialMaps Maps, MeasuredObject Surface)> Maps(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, Seq<material_property> properties)
+    [Description("Properties of a finish on one object, in the lengths of the object, in a picture no wider or higher than side. The mesh of the answer has their texture coordinates, and is the caller's to dispose. Any property can be asked for, also those Rhino has no slot for")]
+    public IO<(MaterialMaps Maps, MeasuredObject Surface)> Maps(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side, Seq<material_property> properties)
         => (from measured in Scopes.Acquired(Measuring.Measure(doc, [surface]))
             from laid in LaidObject.Of(doc, finish, measured[0], Measuring.Measures)
             from source in finish.Maps(laid, Some(doc))
-            from extent in IO.lift(laid.Extent(Texel.IfNone(() => finish.Width / finish.Texels)))
+            from extent in IO.lift(laid.Extent(side))
             from maps in MaterialBake.InBackground(source.Read(extent, properties))
             from sized in IO.lift(maps.At(measured[0].Surface.Texel * measured[0].Surface.Coverage.Extent.Width))
             select (sized, measured[0])).BracketFail();
