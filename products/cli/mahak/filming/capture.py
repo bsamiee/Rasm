@@ -1,7 +1,7 @@
 """Clips of a stated scene, solved and drawn by the native libraries of a Mac, with the manifest a comparison reads."""
 
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
-from functools import partial, reduce
+from functools import cache, partial, reduce
 from itertools import chain, starmap
 import math
 from pathlib import Path
@@ -25,7 +25,7 @@ from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied, Coding, Depth, reduced, srgb_curve
 from rasm.rasters.files.clips import write_clips
 from rasm.rasters.files.formats import Storage
-from rasm.rasters.files.images import default_config, ImageFile, read_file
+from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, keyed, Outcome, Reason
 from rasm.records.files import atomic_write, RecordFile
 from rasm.records.hashes import file_hash
@@ -142,9 +142,15 @@ def began(playback: Playback, take: Take, progress: Progress, /) -> Outcome[floa
 # --- [GROUNDS]
 
 
+@cache
+def color_config() -> PyOpenColorIO.Config:
+    """Reads the color spaces a picture can be tagged with once."""
+    return PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
+
+
 def light_of(path: Path, /) -> Outcome[Plane]:
     """Reads a picture in linear Rec.709."""
-    config = default_config()
+    config = color_config()
     return read_file(path, config).bind(lambda image: space_processor(config, image.colorspace, REC709_SCENE).map(lambda convert: image.transformed(convert, REC709_SCENE).rgba()))
 
 
@@ -194,7 +200,7 @@ def recorded(stage: Stage, take: Take, source: Path, folder: Path, run: Run, /) 
     def finished(index: int, pictures: Mapping[str, Texture], /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
         planes = tuple(numpy.divide(pictures[ending].read()[..., :3], take.white, dtype=numpy.float32) for _, ending in run.clips)
         stills = (
-            ImageFile(pixels=plane, colorspace=REC709_SCENE).written(path.with_suffix(f".{index:04d}.exr"), Storage(depth=Depth.HALF), {}, default_config())
+            ImageFile(pixels=plane, colorspace=REC709_SCENE).written(path.with_suffix(f".{index:04d}.exr"), Storage(depth=Depth.HALF), {}, color_config())
             for path, plane in zip(paths, planes, strict=True)
             if index in kept
         )

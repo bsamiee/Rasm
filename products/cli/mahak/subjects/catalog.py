@@ -17,7 +17,7 @@ from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Capture, Captures, described, INCH, metered, Provenance, Reading, Route, Ruler, STILLS
 from rasm.mahak.subjects.surfaces import Design, Document, Maps, shelved, titled
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.shots import Channel, Conditions, View
+from rasm.mahak.views.shots import Channel, Conditions, taken_in, View
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.photos import distinct, SUFFIXES
 from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, Reason
@@ -281,7 +281,7 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
         numbers = tuple(int(digits[-1]) for file in found if file.suffix.lower() not in Clip.suffixes and (digits := re.findall(r"\d+", file.stem)))
         rate, views = row.rate or self.rate, () if self.medium is None else self.medium.views
         played = rate is not None or (bool(views and numbers) and all(view.shot.rate is not None for view in views) and numbers[-1] - numbers[0] == len(found) - 1)
-        names = {**{light: Conditions(light=light) for light in Light}, **{"-".join(condition.names): condition for view in views for condition in view.conditions()}}
+        names = {**{str(light): Conditions(light=light) for light in Light}, **{"-".join(condition.names): condition for view in views for condition in taken_in(view)}}
 
         def named(file: Path, /) -> Capture:
             said = names.get(re.sub(r"-(place)?\d+$", "", re.sub(r"[\s_]+", "-", file.stem.casefold())), Conditions())
@@ -309,7 +309,7 @@ def told(text: str, /) -> Outcome[Captures]:
     """
     pixel, size = r"\d*\.?\d+", r"(?=[\d.]*[1-9])\d*\.?\d+"
     kinds = ("route", (Route.PHOTOGRAPH, Route.SCAN, Route.RENDER)), ("light", Light), ("view", View), ("channel", Channel)
-    names = {**{name: {field: name} for field, kind in kinds for name in kind}, "pieces": {"specimen": "*"}}
+    names: Mapping[str, Mapping[str, str]] = {**{str(name): {field: str(name)} for field, kind in kinds for name in kind}, "pieces": {"specimen": "*"}}
 
     def read(part: str, /) -> Outcome[Mapping[str, object]]:
         found = re.fullmatch(rf"(?:(?P<ends>{pixel}(?:,{pixel}){{3}})=)?(?P<length>{size})(?P<unit>dpi|{'|'.join(filter(None, UNITS))}|)", part)

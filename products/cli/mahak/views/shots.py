@@ -159,15 +159,6 @@ class View(FieldEnum):
 
     shot: Shot
 
-    def conditions(self, *, opaque: bool = False) -> "tuple[Conditions, ...]":
-        """The conditions it is taken in, one for each of its lights, maps and settings, without light behind the flat panel of an opaque thing."""
-        shot = self.shot
-        return (
-            *(Conditions(view=self, light=light) for light in shot.lights if not (opaque and light is Light.TRANSMITTED and shot.form is Form.PANEL)),
-            *(Conditions(view=self, channel=channel) for channel in shot.channels),
-            *(Conditions(view=self, setting=setting) for setting in shot.settings),
-        ) or (Conditions(view=self),)
-
 
 class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """What decides which pictures may stand beside each other, None for what nobody states.
@@ -218,9 +209,17 @@ class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     def shot(self) -> Shot:
         """The shot of its view, or one that can show anything where it names none and shows no map."""
         view = self.view or (None if self.channel is None else View.MAPS)
-        return _UNNAMED if view is None else view.shot
+        return Shot(elevation=None, form=None) if view is None else view.shot
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-_UNNAMED: Final = Shot(elevation=None, form=None)
+
+def taken_in(view: View, /, *, opaque: bool = False) -> tuple[Conditions, ...]:
+    """The conditions a view is taken in, one for each of its lights, maps and settings, without light behind the flat panel of an opaque thing."""
+    shot = view.shot
+    return (
+        *(Conditions(view=view, light=light) for light in shot.lights if not (opaque and light is Light.TRANSMITTED and shot.form is Form.PANEL)),
+        *(Conditions(view=view, channel=channel) for channel in shot.channels),
+        *(Conditions(view=view, setting=setting) for setting in shot.settings),
+    ) or (Conditions(view=view),)

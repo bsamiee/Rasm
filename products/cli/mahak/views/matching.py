@@ -12,7 +12,7 @@ import numpy
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.frames import CONDITIONS, differences, Frame, Side
-from rasm.mahak.views.shots import CROP
+from rasm.mahak.views.shots import CROP, taken_in
 from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -199,7 +199,7 @@ def cut_alike[P: tuple[Frame, ...]](view: P, squares: Iterable[tuple[int, int, i
 
 def asked(medium: Medium, attributes: frozenset[Attribute], /, *, thickness: float | None) -> Iterator[str]:
     """Names the fewest pictures that show some attributes, the one that shows most of them first."""
-    taken = (condition for view in medium.views for condition in view.conditions(opaque=thickness is None) if condition.channel is None)
+    taken = (condition for view in medium.views for condition in taken_in(view, opaque=thickness is None) if condition.channel is None)
     match max(taken, key=lambda condition: (len(attributes.intersection(condition.shot.attributes)), len(condition.shot.attributes)), default=None):
         case condition if condition is not None and (gained := attributes.intersection(condition.shot.attributes)):
             across = f", {condition.shot.across:g} m across" if condition.shot.across is not None else ""
