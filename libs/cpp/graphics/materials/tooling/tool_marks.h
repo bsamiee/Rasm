@@ -343,6 +343,8 @@ struct Tool_contact {
     float breadth MEANING("Width of the grain in meters") = INFINITY;
     bool distinct MEANING("False where the pixel holds many such grains") = true;
     float crest MEANING("Sum of both curvatures of the face over the breadth of a loaded tool, per meter, which bears harder on an arris") = 0.0F;
+    Dual<2> rind MEANING("Meters of that matter before the tool meets another") = 0x1p20F;
+    Dual<2> core MEANING("Mohs over 10 of the one it meets there") = hardness;
 
     Tool_contact(const Worked_relief met = {})
         : relief(met) {}
@@ -357,8 +359,14 @@ struct Tool_contact {
         const float bare = 1.0F - held.surface.coat.a;
         const bool shown = bare > 0.5F;
         const float wide = shown ? held.constituent_breadth : INFINITY;
-        return with<&Tool_contact::hardness, &Tool_contact::edge, &Tool_contact::breadth, &Tool_contact::distinct>(
-            even, mix(even.body, held.hardness, bare), shown ? held.constituent_edge : Dual<2>(-FLT_MAX), wide, wide > held.site.footprint());
+        const bool clad = shown && held.rind.value > 0.0F;
+        return with<&Tool_contact::hardness, &Tool_contact::edge, &Tool_contact::breadth, &Tool_contact::distinct, &Tool_contact::rind, &Tool_contact::core>(even,
+            mix(even.body, held.hardness, bare),
+            shown ? held.constituent_edge : Dual<2>(-FLT_MAX),
+            wide,
+            wide > held.site.footprint(),
+            clad ? held.rind.field() : Dual<2>(0x1p20F),
+            clad ? held.core_hardness.field() : held.hardness);
     }
 
     auto bordered(const float reach) const -> Dual<2> {
@@ -834,8 +842,13 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
     const Dual<2> own = choosing ? yielded(met.hardness) : Dual<2>(1.0F);
     const Dual<2> whole = choosing ? yielded(met.body) : Dual<2>(1.0F);
     const Dual<2> bearing_down = load * grit.pressed(path) * metal::exp(metal::clamp(0.25F * bridging * met.crest, -sharpest, sharpest));
-    const Dual<2> lowered = (leveling ? load : bearing_down * whole / yielded(reference)) * depth();
-    const Dual<2> sunk = lowered * mix(own / whole, 1.0F, met.bordered(bridging));
+    const auto passed = [&](const Dual<2> taken, const Dual<2> rate) {
+        const bool through = choosing && !leveling && taken.value > met.rind.value;
+        return through ? met.rind + (taken - met.rind) * (yielded(met.core) / rate) : taken;
+    };
+    const Dual<2> given = (leveling ? load : bearing_down * whole / yielded(reference)) * depth();
+    const Dual<2> lowered = passed(given, whole);
+    const Dual<2> sunk = passed(given * mix(own / whole, 1.0F, met.bordered(bridging)), own);
     const Dual<2> proud = leveling ? Dual<2>() : max((met.relief.height - met.relief.crest).without_unresolved_variance(), 0.0F);
     const Worked_relief resting = with<&Worked_relief::height>(met.relief, met.relief.height - proud);
     const Dual<2> lowest = sunk - path.level;

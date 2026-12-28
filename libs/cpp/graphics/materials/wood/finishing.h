@@ -70,6 +70,7 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_greying {
     packed_float3 mildew COLOR("Color of the mildew in open wood");
     float mildew_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the washed wood it darkens: 0.1 where a face dries fast, 0.4 to the north, all of it where water stays") USUAL(0.0F, 0.4F);
     material_fracture_network checks MEANING("Splits that open along the grain as the face dries, on fresh wood too, fine ones between wide ones, and along the rays on an end");
+    material_strands splinters MEANING("Splinters and slabs that came off along the grain, each baring wood of an age of its own, none at a density of 0");
     material_fracture_network blocks MEANING("Cracks that part an old end along its rays and its years instead, their rounding the depth to which the edges between them wore round. None by default");
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time outdoors, no longer than since the face was laid") USUAL(0.0F, 50.0F);
     float brightness PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Light on the face over open daylight: 1.2 on a wall to the south, 0.5 to the north, 1.6 on a roof") USUAL(0.05F, 2.0F);
@@ -116,13 +117,19 @@ struct Grain_split {
     Dual<2> share MEANING("Share of the face the cracks open") = 0.0F;
 };
 
+struct Splintered {
+    Dual<2> depth MEANING("Meters it lies under the face around it") = 0.0F;
+    Dual<2> share = 0.0F;
+    float age MEANING("Years since it came off, over those of the face") = 1.0F;
+};
+
 struct Weathered_wood {
     Wood_sample wood;
     Dual<2> browned MEANING("Share of its lignin the sun broke down");
     Dual<2> washed MEANING("Share of its color the rain then took");
     float mildewed MEANING("Share of that washed wood under mildew");
     Grain_split split MEANING("Cracks in it");
-    Dual<2> loss MEANING("Meters worn off and parted");
+    Dual<2> loss MEANING("Meters worn off, parted and split away");
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -192,7 +199,7 @@ struct Grain_face {
 
     [[gnu::always_inline]] auto split(const material_fractures set, const Surface_state held, const float opened, const float reach) const -> Grain_split {
         const auto ground = with<&Fracture_ground::pieces, &Fracture_ground::worn>(Fracture_ground(chart), held.pieces, held.surroundings.worn.value);
-        const auto parted = [&]() -> Grain_split {
+        const auto parted = [&]() __attribute__((always_inline)) -> Grain_split {
             const Fractured crack = fractures(set, ground, 1.0F, -metal::log(least_share) * reach);
             const Dual<2> share = crack.presence * crack.within(crack.opening) + crack.unseen * safe_div(set.network.aperture, set.network.spacing);
             return {crack, slotted(set, crack, crack.stock.pixel(), 1.0F), metal::isfinite(crack.edge.value) ? saturate(share) : Dual<2>()};
@@ -237,8 +244,8 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::haze>(
             toned.surface, mixed_roughness(held.surface.roughness, roughness, coal), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - coal)));
         const Dual<2> firm = saturate((held.hardness * (1.0F - weakening * coal) - wood_hardness.x) * (1.0F / wood_hardness.y));
-        return Wood_sample{firm, wood.pore}.in(toned).with<&Surface_state::surface, &Surface_state::heat, &Surface_state::local_visibility>(
-            face, metal::max(held.heat, heat), held.local_visibility * metal::mix(1.0F, cracked(held).slot.light, degree));
+        return Wood_sample{firm, wood.pore}.in(toned).with<&Surface_state::surface, &Surface_state::heat, &Surface_state::local_visibility, &Surface_state::rind, &Surface_state::core_hardness>(
+            face, metal::max(held.heat, heat), held.local_visibility * metal::mix(1.0F, cracked(held).slot.light, degree), Differential(max(left, 0.0F)), Differential(held.hardness));
     };
     return degree > 0.0F ? burnt() : held;
 }
@@ -253,14 +260,21 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
     const Wood_sample wood = Wood_sample::met(held);
     const Dual<2> soft = wood.softness();
     const Dual<2> cloud = unevenness > 0.0F ? undulation(held.stock, float3(patch_length, 1.0F, 1.0F) * patch, branch(field, 1U)) * unevenness : Dual<2>();
-    const Dual<2> elapsed = max(1.0F + cloud + unevenness * (soft - 0.5F), 0.0F) * metal::min(years, held.age);
+    const Grain_face face = Grain_face::of(held);
+    const auto shed = [&] {
+        const auto own = with<&material_strands::seed>(splinters, branch(field, splinters.seed));
+        const float seen = frequency_clamp(face.chart.footprint() / splinters.width);
+        const Strand_sample slab = own.sampled(straight_guide(face.chart, M_PI_2_F, held.period));
+        return Splintered{-slab.height, slab.area(), metal::mix(0.5F, unit_draws(slab.element).x, seen)};
+    };
+    const Splintered slab = splinters.active() && !face.end ? shed() : Splintered{};
+    const Dual<2> elapsed = max(1.0F + cloud + unevenness * (soft - 0.5F), 0.0F) * (metal::min(years, held.age) * (1.0F - slab.share * (1.0F - slab.age)));
     const Dual<2> sunned = elapsed * (brightness * metal::saturate(around.visibility.value * held.local_visibility));
     const float rinsed = safe_div(rain * (around.rain + around.splash), washing);
     const float soaked = soaked_share(held, 0.0F).value;
     const float coal = charcoal(held.heat);
     const Dual<2> spent = -expm1(sunned * safe_div(-1.0F, lifetime)) * (1.0F - coal);
     const float settled = -expm1(-metal::powr(elapsed.value * safe_div(metal::max(wet, soaked), settling), lateness));
-    const Grain_face face = Grain_face::of(held);
     const bool blocked = face.end && blocks.aperture > 0.0F;
     const material_fractures set{.network = blocked ? blocks : checks, .filling = {.open = 1.0F}};
     const float round = blocked ? blocks.rounding * blocks.finest : 0.0F;
@@ -271,7 +285,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         spent * -expm1(elapsed * -rinsed),
         settled * metal::mix(mildew_share * (0.5F + soft.value + cloud.value) + wood.pore.share.value, 1.0F, soaked),
         split,
-        soft * sunned * (erosion * -expm1(-rinsed) * (1.0F - standing * coal)) + split.slot.depth + split.crack.influence(round) * round
+        soft * sunned * (erosion * -expm1(-rinsed) * (1.0F - standing * coal)) + split.slot.depth + split.crack.influence(round) * round + slab.depth
     };
 }
 
@@ -296,7 +310,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
 // --- [STAINING]
 
 [[gnu::always_inline]] inline auto material_iron_stain::operator()(const Surface_state held) const -> Surface_state {
-    const auto stained = [&]() -> Surface_state {
+    const auto stained = [&]() __attribute__((always_inline)) -> Surface_state {
         const metal::float3x3 into = surface_axes(held.unit.within) * metal::transpose(surface_axes(held.site));
         const float2 fall = safe_normalize((into * run.on(held).down).xy);
         const float carried = washed * metal::saturate(held.surroundings.rain);
