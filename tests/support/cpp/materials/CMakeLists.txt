@@ -23,4 +23,4 @@ target_link_libraries(material-comparison PRIVATE rasm-test-materials magic_enum
 
 add_executable(material-stand stand.mm)
 target_link_libraries(material-stand PRIVATE rasm-outcomes rasm-test-materials)
-target_frameworks(material-stand PRIVATE CoreGraphics Foundation ImageIO Metal)
+target_frameworks(material-stand PRIVATE Foundation ImageIO Metal)
