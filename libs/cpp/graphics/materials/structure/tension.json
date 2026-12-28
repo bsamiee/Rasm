@@ -17,12 +17,7 @@
         },
         "eyelets": {
             "source": "Eyelets 1 m apart, mipaindustries.com and hptarp.com. Size of a ring, pull and sag assumed",
-            "ties": [
-                { "place": [0.05, 0.05], "radius": 0.011, "pull": 0.02 },
-                { "place": [1.05, 0.05], "radius": 0.011, "pull": 0.016 },
-                { "place": [1.05, 1.05], "radius": 0.011, "pull": 0.02 },
-                { "place": [0.05, 1.05], "radius": 0.011, "pull": 0.012 }
-            ],
+            "ties": [{ "place": [0.05, 0.05], "pitch": [1.0, 1.0], "radius": 0.011, "pull": 0.016 }],
             "thickness": 0.00022,
             "opening": 0.55,
             "ring": [0.91, 0.92, 0.92],
@@ -35,12 +30,7 @@
         },
         "hooks": {
             "source": "Cloth of 0.4 mm on hooks 0.12 m apart. Pull and sag assumed",
-            "ties": [
-                { "place": [0.03, 0.02], "radius": 0.004, "pull": 0.05 },
-                { "place": [0.15, 0.02], "radius": 0.004, "pull": 0.05 },
-                { "place": [0.27, 0.02], "radius": 0.004, "pull": 0.05 },
-                { "place": [0.39, 0.02], "radius": 0.004, "pull": 0.05 }
-            ],
+            "ties": [{ "place": [0.03, 0.02], "pitch": [0.12, 0.0], "radius": 0.004, "pull": 0.05 }],
             "thickness": 0.0004,
             "span": 0.12,
             "gathering": 1.0,

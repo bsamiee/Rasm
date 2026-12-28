@@ -207,6 +207,10 @@ struct Lattice_repeat {
     auto key(const float2 index, const uint field, const uint stream) const -> uint4 { return pcg(uint4(as_type<uint2>(int2(wrapped(index))), field, stream)); }
 };
 
+MEANING("Steps between copies of one thing on a tile: the pitch stated as the tile takes it, or the tile itself where none is, 0 on a side that never repeats")
+
+static inline auto copy_steps(const Pattern_period period, const float2 pitch) -> float2 { return metal::select(period.length, Lattice_repeat::fitted(period, pitch).pitch, pitch > 0.0F); }
+
 MEANING("Steps of upright rows and columns, or of either alone where the other distance is 0")
 
 static inline auto grid_steps(const float2 pitch, const float angle = 0.0F) -> Pattern_steps {

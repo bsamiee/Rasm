@@ -26,6 +26,8 @@ constexpr constant float wrinkle_spacing = 2.0155F;
 
 typedef struct material_tie {
     packed_float2 place PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the eyelet, nail, knot or sealed corner");
+    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance to the next one like it, to the right and down, 0 for one alone. Each comes round with a repeating tile")
+        USUAL(0.0F, 2.0F);
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius within which it holds the sheet, 0 for none") USUAL(0.002F, 0.015F);
     float pull PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Stretch of the sheet at that radius, which eases with distance") USUAL(0.0F, 0.3F);
 } material_tie;
@@ -74,8 +76,7 @@ typedef struct ROLE(finish, 0.3F) material_tension {
     float whitening PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light the voids of a sheet stretched to twice that turn aside, evenly every way") USUAL(0.0F, 40000.0F);
     uint32_t seed MEANING("Draw of the wrinkles");
 #ifdef __METAL_VERSION__
-    auto pulled(const Surface_location at) const -> struct Taut_sheet;
-    auto whitened(const metal_surface_properties sheet, const float reached) const -> metal_surface_properties;
+    auto pulled(const Surface_location at, const Pattern_period period) const -> struct Taut_sheet;
 #endif
     STAGE
 } material_tension;
@@ -160,7 +161,7 @@ inline auto material_slack::hung(const Surface_location at, const float thicknes
 
 // --- [TENSION]
 
-inline auto material_tension::pulled(const Surface_location at) const -> Taut_sheet {
+inline auto material_tension::pulled(const Surface_location at, const Pattern_period period) const -> Taut_sheet {
     constexpr float narrowing = 0.45F;
     constexpr float amplitude = M_SQRT2_F * M_1_PI_F;
     constexpr float cell = 0.6F;
@@ -168,8 +169,18 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
     constexpr float contrast = 0.6F;
     constexpr float lobes = 3.0F;
     const float stiffness = wrinkle_spacing * metal::sqrt(thickness);
-    const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
-    const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F));
+    const auto place = in_plane(at);
+    const auto over_ties = [&](const auto start, const auto visit) {
+        return fold(Steps<field_rows_limit>(ties.count), start, [&](const uint index, const auto held) {
+            const material_tie tie = ties.first[index];
+            const float2 step = copy_steps(period, float2(tie.pitch));
+            const auto around = [&](const Dual_vector<2, 2> offset, const auto before) {
+                const auto near = [&](const int axis) { return step[axis] > 0.0F ? max(1.0F - squared(offset[axis] / step[axis]), 0.0F) : Dual<2>(1.0F); };
+                return visit(index, tie, offset, near(0) * near(1), before);
+            };
+            return tie.radius > 0.0F ? over_copies(place - float2(tie.place), step, held, around) : held;
+        });
+    };
     const auto stretched = [&]() -> Taut_sheet {
         const auto axis = rotation(-direction);
         const Surface_location own = metal::float3x3(float3(axis[0], 0.0F), float3(axis[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
@@ -179,11 +190,8 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
         const Dual<2> uneven = banding > 0.0F ? max(1.0F + contrast * undulation(own, float3(banding, 8.0F * banding, 1.0F), branch(seed, 2U)), 0.0F) : Dual<2>(1.0F);
         return {folds, strain * uneven};
     };
-    const auto tied = [&](const uint index, const Taut_sheet held) -> Taut_sheet {
-        const material_tie tie = ties.first[index];
-        const Dual<2> dx = x - tie.place.x;
-        const Dual<2> dy = y - tie.place.y;
-        const Dual<2> away = length(dx, dy);
+    const auto tied = [&](const uint index, const material_tie tie, const Dual_vector<2, 2> offset, const Dual<2> near, const Taut_sheet held) -> Taut_sheet {
+        const Dual<2> away = length(offset);
         const Dual<2> eased = away.value > tie.radius ? tie.radius / away : Dual<2>(1.0F);
         const auto gathered = [&] {
             const float scale = stiffness * metal::powr(tie.pull * tie.radius, -0.25F);
@@ -194,13 +202,13 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
             const Dual<2> number = max(powr(away / settled, 0.25F * joining) * around_tie, fewest);
             const Dual<2> doubling = log(number / fewest) * M_LOG2E_F;
             const float octave = metal::floor(doubling.value);
-            const Dual<2> around = turn(dx, dy);
+            const Dual<2> around = turn(offset[0], offset[1]);
             const auto wave = [&](const float level) {
                 const float2 draw = unit_draws(seed, index, as_type<uint>(int(level))).xy;
                 return cospi((around * (fewest * metal::exp2(level)) + draw.x) * 2.0F) * (1.0F + contrast * cospi((around * lobes + draw.y) * 2.0F));
             };
             const Dual<2> finer = smoothstep(0.0F, 1.0F, doubling - octave);
-            const Dual<2> fading = 1.0F / (1.0F + squared(away * safe_div(1.0F, span)));
+            const Dual<2> fading = near / (1.0F + squared(away * safe_div(1.0F, span)));
             const float share = metal::sqrt(gathering * tie.pull);
             const float width = math_tau * away.value / number.value;
             const float seen = frequency_clamp(at.footprint() / width);
@@ -210,24 +218,22 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
         };
         const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
         const float hollow = opening * tie.radius;
-        const Dual<2> hole = opening > 0.0F ? shape_coverage(away - hollow) : Dual<2>();
-        const Dual<2> metal_ring = opening > 0.0F ? shape_coverage(away - tie.radius) * (1.0F - hole) : Dual<2>();
-        const Dual<2> crown = 1.0F - squared((away * 2.0F - (tie.radius + hollow)) / (tie.radius - hollow));
-        const Dual<2> raised = opening > 0.0F ? max(crown, 0.0F) * (0.25F * (tie.radius - hollow)) : Dual<2>();
-        return tie.radius > 0.0F ? Taut_sheet{held.rise + folds + raised, held.strain + tie.pull * eased, max(held.hole, hole), max(held.ring, metal_ring)} : held;
+        const auto ringed = [&](const Taut_sheet pulled) -> Taut_sheet {
+            const Dual<2> hole = shape_coverage(away - hollow);
+            const Dual<2> crown = 1.0F - squared((away * 2.0F - (tie.radius + hollow)) / (tie.radius - hollow));
+            return {pulled.rise + max(crown, 0.0F) * (0.25F * (tie.radius - hollow)), pulled.strain, max(pulled.hole, hole), max(pulled.ring, shape_coverage(away - tie.radius) * (1.0F - hole))};
+        };
+        const Taut_sheet drawn = with<&Taut_sheet::rise, &Taut_sheet::strain>(held, held.rise + folds, held.strain + tie.pull * eased);
+        return opening > 0.0F ? ringed(drawn) : drawn;
     };
     const auto hung = [&] {
-        const Dual<2> middle = plane_axis(at, bearing(direction)) / span;
-        const auto lowered = [&](const uint index, const Dual<2> hanging) {
-            const float2 place(ties.first[index].place);
-            const Dual<2> away = (squared(x - place.x) + squared(y - place.y)) * (4.0F / (span * span));
-            return hanging * -expm1(-away);
-        };
-        const Dual<2> between = ties.count > 0U ? Dual<2>(1.0F) : 0.5F - 0.5F * cospi(middle * 2.0F);
-        return fold(Steps<field_rows_limit>(ties.count), between, lowered) * -sag;
+        const Dual<2> between = ties.count > 0U ? Dual<2>(1.0F) : 0.5F - 0.5F * cospi(plane_axis(at, bearing(direction)) / span * 2.0F);
+        return over_ties(between, [&](const uint, const material_tie, const Dual_vector<2, 2> offset, const Dual<2>, const Dual<2> hanging) {
+            return hanging * -expm1(length_squared(offset) * (-4.0F / (span * span)));
+        }) * -sag;
     };
     const Taut_sheet drawn = strain * span > 0.0F ? stretched() : Taut_sheet{0.0F, strain};
-    const Taut_sheet held = fold(Steps<field_rows_limit>(ties.count), drawn, tied);
+    const Taut_sheet held = over_ties(drawn, tied);
     const Dual<2> loose = fold(Steps<field_rows_limit>(slacks.count), held.rise, [&](const uint index, const Dual<2> rise) {
         const material_slack slack = slacks.first[index];
         return rise + slack.hung(at, thickness, branch(branch(seed, 3U), index));
@@ -235,22 +241,18 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
     return with<&Taut_sheet::rise>(held, span > 0.0F && sag != 0.0F ? loose + hung() : loose);
 }
 
-inline auto material_tension::whitened(const metal_surface_properties sheet, const float reached) const -> metal_surface_properties {
-    const auto drawn = [&] {
-        const material_constituent body = material_constituent::of(sheet);
-        const float voided = yielding > 0.0F ? metal::smoothstep(yielding, 2.0F * yielding, reached) : 1.0F;
-        const float turned = metal::dot(float3(body.scattering), float3(1.0F / 3.0F));
-        const float returned = whitening * voided;
-        const auto pale = body.attenuating(float3(body.absorption), float3(body.scattering) + returned, body.asymmetry * safe_div(turned, turned + returned));
-        return pale.filling(sheet, sheet.thickness * (1.0F + strain) / (1.0F + reached));
-    };
-    return sheet.transmission.a > 0.0F ? drawn() : sheet;
-}
-
 inline auto material_tension::operator()(const Surface_state held) const -> Surface_state {
     const auto taut = [&] {
-        const Taut_sheet found = pulled(held.site);
-        const auto sheet = whitened(held.surface, found.strain.value);
+        const Taut_sheet found = pulled(held.site, held.period);
+        const float reached = found.strain.value;
+        const auto drawn = [&] {
+            const material_constituent body = material_constituent::of(held.surface);
+            const float turned = metal::dot(float3(body.scattering), float3(1.0F / 3.0F));
+            const float returned = whitening * (yielding > 0.0F ? metal::smoothstep(yielding, 2.0F * yielding, reached) : 1.0F);
+            const auto pale = body.attenuating(float3(body.absorption), float3(body.scattering) + returned, body.asymmetry * safe_div(turned, turned + returned));
+            return pale.filling(held.surface, held.surface.thickness * (1.0F + strain) / (1.0F + reached));
+        };
+        const auto sheet = held.surface.transmission.a > 0.0F ? drawn() : held.surface;
         const auto open = with<&metal_surface_properties::opacity>(sheet, sheet.opacity * (1.0F - found.hole.value));
         const auto metal_ring = metallic_beneath(dielectric_surface(), float3(ring), ring_roughness, 0.0F);
         return held.with<&Surface_state::surface>(phase_mixed(open, metal_ring, found.ring.value)).raised(found.rise);

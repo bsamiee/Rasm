@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
@@ -92,6 +93,17 @@ static inline auto from_nearest(const Dual_vector<2, 2> offset, const float2 ste
     const float2 steps = safe_div(offset.value(), step);
     const float2 nearest = metal::rint(steps);
     return offset - (nearest + metal::copysign(beyond, steps - nearest)) * step;
+}
+
+MEANING("Folds the copies of a place around a point, up to two on each axis it repeats along")
+
+template <typename State, typename Visit>
+[[gnu::always_inline]] static inline auto over_copies(const Dual_vector<2, 2> offset, const float2 step, const State start, const Visit visit) -> State {
+    constexpr uint copies = 4U;
+    return fold(Steps<copies>(), start, [&](const uint copy, const State held) {
+        const float2 beyond(uint2(copy, copy >> 1U) & 1U);
+        return metal::all(step >= FLT_MIN * beyond) ? visit(from_nearest(offset, step, beyond), held) : held;
+    });
 }
 
 static inline auto round_guide(const Surface_location at, const float2 center) -> Strand_guide {
