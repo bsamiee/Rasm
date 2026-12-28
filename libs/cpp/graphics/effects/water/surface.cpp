@@ -68,6 +68,10 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         .and_then([&] { return within("lamp_count", scene.lamp_count, 0.0, effect_water_most_lamps); })
         .and_then([&] { return within_limits(scene, scene.steps, scene.samples); })
         .and_then([&] { return within("ripples.highest", double{scene.ripples.highest}, 0.0, scheduling::greatest_finite); })
+        .and_then([&] {
+            const auto least = scheduling::includes(request.held, effect_water_role_ripples) ? scheduling::least_normal : 0.0;
+            return within("ripples.size", double{std::fmin(std::abs(scene.ripples.size.x), std::abs(scene.ripples.size.y))}, least, scheduling::greatest_finite);
+        })
         .transform([&] {
             Plan plan{request, effect_water_role_picture};
             const auto supplied = [&](effect_water_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
