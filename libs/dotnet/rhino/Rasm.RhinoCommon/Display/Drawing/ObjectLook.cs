@@ -1,10 +1,8 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Display.Drawing;
 
@@ -78,7 +76,7 @@ public sealed record ObjectLook(ObjectScope Scope) {
     internal unsafe Seq<rhino_look_effect> Effects => Seq(
         Conversions.Present(Hidden, new rhino_look_effect { kind = rhino_look_kind.hidden }),
         Motion.Map(static motion => new rhino_look_effect { kind = rhino_look_kind.placed, data = new() { pose = motion } }),
-        Material.Map(static material => new rhino_look_effect { kind = rhino_look_kind.shaded, data = new() { material = (void*)ConstPointer(material) } }),
+        Material.Map(static material => new rhino_look_effect { kind = rhino_look_kind.shaded, data = new() { material = (void*)Native.ConstPointer(material) } }),
         Transparency.Map(static amount => new rhino_look_effect { kind = rhino_look_kind.dithered, data = new() { dither = (float)amount } }),
         Wireframe.Map(static wireframe => new rhino_look_effect {
             kind = rhino_look_kind.wireframe,
@@ -124,7 +122,4 @@ public sealed record ObjectLook(ObjectScope Scope) {
             return result;
         }
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    private static extern nint ConstPointer(CommonObject value);
 }
