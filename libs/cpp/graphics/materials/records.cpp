@@ -796,7 +796,9 @@ struct Record_decoder {
         const auto most = parameter.count > 0U ? std::size_t{parameter.count} : std::size_t{field_rows_limit};
         const auto* const row = value.get_if<glz::generic::array_t>();
         const auto* const object = value.get_if<glz::generic::object_t>();
-        const auto stands = [&](const Record& entry, std::size_t index) { return standing.and_then([&](const Value& usual) { return entry_of(usual.records, entry, index); }); };
+        const auto stands = [&](const Record& entry, std::size_t index) {
+            return standing.and_then([&](const Value& usual [[clang::lifetimebound]]) { return entry_of(usual.records, entry, index); });
+        };
         const auto replaced = [&] {
             const auto before = std::exchange(held, {});
             return each(std::views::indices(row->size()), [&](std::size_t index) {
@@ -1245,8 +1247,9 @@ auto laid_on(const Catalog& catalog, const Record& record, std::optional<const R
             auto rows = !stays && is_list(record.definition->parameters[index]) ? theirs->records : own.records;
             std::ranges::for_each(numbered(rows), [&](const auto& entry) -> void {
                 const auto& [number, inner] = entry;
-                std::ranges::for_each(entry_of(own.records, inner, number),
-                    [&](const Record& mine) { inner = laid_on(catalog, mine, theirs.and_then([&](const Value& held) { return entry_of(held.records, mine, number); }), keeps); });
+                std::ranges::for_each(entry_of(own.records, inner, number), [&](const Record& mine) {
+                    inner = laid_on(catalog, mine, theirs.and_then([&](const Value& held [[clang::lifetimebound]]) { return entry_of(held.records, mine, number); }), keeps);
+                });
             });
             return Value{.records = std::move(rows), .stated = own.stated};
         };
@@ -1708,7 +1711,7 @@ auto pairs_in(Record& record, std::optional<const Record&> other, const std::str
         made.push_back({.place = at, .parameter = parameter, .mine = value, .theirs = theirs});
         std::ranges::for_each(numbered(value.records), [&](const auto& entry) -> void {
             const auto& [number, inner] = entry;
-            const auto partner = theirs.and_then([&](const Value& held) { return entry_of(held.records, inner, number); });
+            const auto partner = theirs.and_then([&](const Value& held [[clang::lifetimebound]]) { return entry_of(held.records, inner, number); });
             made.append_range(pairs_in(inner, partner, is_list(parameter) ? indexed(at, number) : at));
         });
     });
