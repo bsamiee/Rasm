@@ -47,11 +47,14 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public int Bays => Arch.Row.Bays;
     public double Pier => Arch.Pier;
     public ArchType Type => Arch.Shape.Type;
-    public string Title => toSeq(Arch.Shape.Named().Filter(static row => row.Name.Source.IsSome).Map(static row => row.Name.Title).Distinct()) is { IsEmpty: false } names
-        ? string.Join(" · ", names) : Type.Title;
+    public string Title => Titled(Arch.Shape);
     public ArchCrown Crown => Arch.Shape.Crown;
     public int Lobes => Arch.Shape.Lobes;
     public ArchFamily Family => Menu.Map(static menu => menu.Family).IfNone(Arch.Shape.Type.Family);
+
+    internal static string Titled(ArchShape shape)
+        => toSeq(shape.Named().Filter(static row => row.Name.Source.IsSome).Map(static row => row.Name.Title).Distinct()) is { IsEmpty: false } names
+            ? string.Join(" · ", names) : shape.Type.Title;
 
     public double Metre => 1d / Metres;
 

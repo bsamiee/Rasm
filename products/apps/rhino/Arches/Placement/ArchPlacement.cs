@@ -113,6 +113,9 @@ internal static class ArchPlacement {
         Domain = static _ => s_types,
     };
 
+    private static readonly Property<PlacementSession, string> s_name = ArchParameters.Naming<PlacementSession>(
+        static placing => ArchState.Titled(placing.Shape), static (placing, named) => placing.Taking(named.Type, Some(named.Rise)));
+
     private static readonly Property<PlacementSession, ArchFamily> s_family = new(ArchParameters.Family.Key, ArchParameters.Family.Name, static placing => placing.Type.Family) {
         Write = Some<Func<PlacementSession, ArchFamily, Fin<PlacementSession>>>(static (placing, family) => placing.Taking(family.Types[0]) with { Named = false }),
     };
@@ -169,6 +172,7 @@ internal static class ArchPlacement {
     private static readonly Seq<(Property<PlacementSession> Value, Func<PlacementSession, bool> Offered)> s_options = [
         (s_family, static _ => true),
         (Type, static _ => true),
+        (s_name, static _ => true),
         (s_rise, static placing => placing.AtSpan.IsNone && placing.Type.Reach.IsSome),
         (s_crown, static placing => placing.Type.Crowns.Count > 1),
         (s_lobes, static placing => placing.Type.Lobes.IsSome),
@@ -398,7 +402,7 @@ internal static class ArchPlacement {
                select unit)
            let format = RhinoQuantities.Of(run.Document)
            let final = new ArchState(placed.Arch, [], metres)
-           from said in Notice.Tell($"{placed.Arch.Shape.Type.Title} · {ArchParameters.Span.Said(final, format)} · {ArchParameters.Rise.Said(final, format)}")
+           from said in Notice.Tell($"{final.Title} · {ArchParameters.Span.Said(final, format)} · {ArchParameters.Rise.Said(final, format)}")
            from told in placed.Refusals.IterM(refusal => Notice.Tell(refusal.Written(format)))
            select unit;
 }
