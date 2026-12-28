@@ -1,6 +1,5 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/imaging/relief/heights.h"
-#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/sampling/pages.h"
@@ -25,25 +24,15 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void material_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    constant Relief_sky_view& settings [[buffer(0)]],
+[[kernel]] void material_joined(metal::texture2d<float, metal::access::read_write> map [[texture(0)]],
+    constant float2& measured [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]],
     constant metal_grid_origin* raster [[buffer(2)]],
     constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
     const uint2 pixel = grid_position();
-    output.write(supplied_under(supplies, domain, raster, pixel).sky(sky_view(heights, domain, settings, pixel)), pixel);
-}
-
-[[kernel]] void material_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    constant Relief_curvature& settings [[buffer(0)]],
-    constant Relief_domain& domain [[buffer(1)]],
-    constant metal_grid_origin* raster [[buffer(2)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
-    const uint2 pixel = grid_position();
-    const auto [convexity, axis] = principal_curvature(relief_dual(heights, domain, shading::sample_position(pixel), settings.radius), domain.texel_size);
-    output.write(float4(supplied_under(supplies, domain, raster, pixel).convexity(convexity, settings.radius), axis), pixel);
+    const float4 relief = map.read(pixel);
+    const auto known = supplied_under(supplies, domain, raster, pixel);
+    map.write(measured.x > 0.0F ? known.sky(relief) : float4(known.convexity(relief.xy, measured.y), relief.zw), pixel);
 }
 
 [[kernel]] void material_surrounded(metal::texture2d<float, metal::access::sample> sky [[texture(0)]],

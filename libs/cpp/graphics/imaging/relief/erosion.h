@@ -3,7 +3,7 @@
 #include "domain.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "outlines.h"
+#include "padding.h"
 
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"

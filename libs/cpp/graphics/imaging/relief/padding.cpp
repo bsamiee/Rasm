@@ -17,7 +17,6 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/textures.h"
-#include "outlines.h"
 
 using graphics::imaging::Nearest_sites;
 using graphics::scheduling::buffer;
@@ -30,6 +29,8 @@ using graphics::scheduling::plane;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
 using graphics::scheduling::stated;
+using graphics::scheduling::storage;
+using graphics::scheduling::texture;
 using graphics::scheduling::within;
 
 namespace {
@@ -41,7 +42,7 @@ struct Kernels {
     const char* continued;
 };
 
-struct Seam_side {
+struct Tile_side {
     Resource mask;
     Resource sites;
     std::array<Resource, relief_planes> planes;
@@ -51,16 +52,11 @@ struct Seam_side {
 
 // --- [ARGUMENTS]
 
-auto bound(scheduling_argument_kind kind, std::uint32_t slot, Resource resource, scheduling_access access = scheduling_access_read) -> scheduling_argument {
-    return {.kind = kind, .slot = slot, .resource = std::to_underlying(resource), .access = access};
-}
-
-auto textures(std::uint32_t first, const std::array<Resource, relief_planes>& planes, scheduling_access access = scheduling_access_read) -> std::vector<scheduling_argument> {
-    const auto placed = [&](const auto& entry) {
+auto textures(std::uint32_t first, const std::array<Resource, relief_planes>& planes, scheduling_access access = scheduling_access_read) {
+    return std::views::enumerate(planes) | std::views::transform([=](const auto& entry) {
         const auto& [index, resource] = entry;
-        return bound(scheduling_argument_kind_texture, first + static_cast<std::uint32_t>(index), resource, access);
-    };
-    return std::views::enumerate(planes) | std::views::transform(placed) | std::ranges::to<std::vector>();
+        return texture(first + static_cast<std::uint32_t>(index), resource, access);
+    }) | std::ranges::to<std::vector>();
 }
 
 // --- [REFUSALS]
@@ -111,13 +107,6 @@ constexpr auto kernels_for(imaging_padding_numbers numbers) -> Kernels {
     }
 }
 
-auto kept_channels(const imaging_padding& asked) -> std::uint32_t {
-    return std::ranges::fold_left(std::views::enumerate(asked.lanes), 0U, [](std::uint32_t held, const auto& entry) static {
-        const auto& [channel, lane] = entry;
-        return held | static_cast<std::uint32_t>(lane.turn == imaging_turn_kept) << static_cast<std::uint32_t>(channel);
-    });
-}
-
 auto padded(const imaging_padding& asked, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_padding_role_padded};
     const auto whole = laid_out(asked, request);
@@ -131,7 +120,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
             .threshold = asked.threshold, .first = 1U << asked.channel, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
         };
         const auto marked = plan.required(mask, whole);
-        return Seam_side{.mask = marked, .sites = Nearest_sites::of(plan, covered, marked, whole.extent[0], whole.extent[1]).storage, .planes = each_plane([&](std::uint32_t index) {
+        return Tile_side{.mask = marked, .sites = Nearest_sites::of(plan, covered, marked, whole.extent[0], whole.extent[1]).storage, .planes = each_plane([&](std::uint32_t index) {
                              return wanted(index) || index == 0U ? plan.required(first + index, whole) : Resource::none;
                          })};
     };
@@ -140,11 +129,10 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
 
     // --- [NEAREST]
 
-    const Chart_padding settings{.first = asked.first, .squared_radius = asked.reach * asked.reach, .kept = kept_channels(asked)};
     plan.add({.function = kernels.nearest, .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
-        std::views::concat(textures(0U, outputs, scheduling_access_written), textures(relief_planes, here.planes), std::views::single(bound(scheduling_argument_kind_buffer, 0U, here.sites)))
+        std::views::concat(textures(0U, outputs, scheduling_access_written), textures(relief_planes, here.planes), std::views::single(storage(0U, here.sites)))
             | std::ranges::to<std::vector>(),
-        {.records = {Record{settings}}});
+        {.records = {Record{asked}}});
 
     // --- [CONTINUATIONS]
 
@@ -152,23 +140,13 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
         const bool leaves = plan.holds(imaging_padding_role_far_mask);
         const auto there = leaves ? side(imaging_padding_role_far_mask, imaging_padding_role_far_planes) : here;
         const auto rows = plan.required(imaging_padding_role_continuations, buffer(count * sizeof(imaging_continuation)));
-        imaging_carried_planes carried{
-            .source = asked.corner,
-            .output = {asked.corner.x + asked.first.x, asked.corner.y + asked.first.y},
-            .beyond = leaves ? asked.beyond : packed_float2{static_cast<float>(asked.corner.x), static_cast<float>(asked.corner.y)},
-            .coverage = asked.channel
-        };
-        std::ranges::copy(asked.lanes, std::ranges::begin(carried.lanes));
+        auto carried = asked;
+        carried.beyond = leaves ? asked.beyond : packed_float2{static_cast<float>(asked.corner.x), static_cast<float>(asked.corner.y)};
         plan.add({.function = kernels.continued, .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x},
             std::views::concat(textures(0U, outputs, scheduling_access_updated),
                 textures(relief_planes, here.planes),
                 textures(2U * relief_planes + 1U, there.planes),
-                std::array{
-                    bound(scheduling_argument_kind_texture, 2U * relief_planes, here.mask),
-                    bound(scheduling_argument_kind_buffer, 0U, here.sites),
-                    bound(scheduling_argument_kind_buffer, 2U, rows),
-                    bound(scheduling_argument_kind_buffer, 3U, there.sites)
-                })
+                std::array{texture(2U * relief_planes, here.mask), storage(0U, here.sites), storage(2U, rows), storage(3U, there.sites)})
                 | std::ranges::to<std::vector>(),
             {.records = {Record{carried}}});
     };
@@ -180,7 +158,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-extern "C" auto imaging_padding_plan(const imaging_padding* padding, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
+extern "C" auto imaging_padding_plan(const imaging_padding* padding, const scheduling_request* request, void* _Nullable room, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return stated([&] { return accepted(*padding, *request).transform([&] { return padded(*padding, *request); }); }, storage, size, refusal);
+    return stated([&] { return accepted(*padding, *request).transform([&] { return padded(*padding, *request); }); }, room, size, refusal);
 }

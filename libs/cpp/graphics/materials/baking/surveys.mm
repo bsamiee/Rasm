@@ -60,7 +60,7 @@ auto carries(const Relief_erosion& weather) -> bool { return weather.ground.diss
 
 auto erosion_bytes(const Domain& domain, const Relief_erosion& stated) -> Held_bytes {
     const auto bit = [](imaging_erosion_role role) static { return std::uint64_t{1U} << role; };
-    const imaging_erosion asked{.domain = domain.relief, .process = stated, .continuations = static_cast<std::uint32_t>(domain.bounds.continuation_count)};
+    const imaging_erosion asked{.domain = domain.relief, .process = stated, .continuations = domain.continued()};
     const scheduling_request request{
         .width = static_cast<std::uint32_t>(domain.raster.width),
         .height = static_cast<std::uint32_t>(domain.raster.height),
@@ -331,7 +331,7 @@ auto Surveys::bytes_over(const Relief_survey& survey, const Window& over) const 
     const auto heights = reads_heights(requests, survey) ? pyramid_share * sizeof(float) : 0.0;
     const auto fields = std::ranges::fold_left(survey.fields, 0.0, [&](double sum, const Relief_field& field) { return sum + (field.shelters ? sky : sizeof(simd_float4)); });
     const auto grouped = requests.grouping ? sizeof(simd_float4) + sizeof(std::uint32_t) + region_bytes() + recorder.domain.nearest_bytes() : 0.0;
-    const auto shares = heights > 0.0 && !recorder.domain.covers_all() ? pyramid_share * sizeof(std::uint16_t) : 0.0;
+    const auto shares = heights > 0.0 && !recorder.domain.covers_all() ? 0.25 * pyramid_share * sizeof(std::uint16_t) : 0.0;
     const auto ground = requests.weathering.transform([](const Relief_erosion& weather) static { return 4.0 * sky + (carries(weather) ? sizeof(float) : 0.0); }).value_or(0.0);
     const bool keeps = requests.finest > 0.0F || requests.weathering || requests.ground != nil;
     const auto kept = (keeps ? heights : 0.0) + (requests.opens ? sky : 0.0) + fields + static_cast<double>(lanes) + erosion.kept + (requests.grouping ? sizeof(std::uint32_t) : 0.0);
@@ -388,37 +388,24 @@ auto Surveys::planes_of(std::size_t index) const -> std::vector<material_plane> 
     return formed | std::views::filter([](const material_plane& plane) static { return plane.texture != nullptr; }) | std::ranges::to<std::vector>();
 }
 
-auto Surveys::reduce(id<MTLTexture> _Nullable heights, const Relief_domain& over) -> void {
-    const auto levels = heights != nil ? heights.mipmapLevelCount : 1UZ;
-    const auto grid = [&](std::size_t level) { return MTLSizeMake(std::max(heights.width >> level, 1UZ), std::max(heights.height >> level, 1UZ), 1U); };
-    const bool parted = levels > 1U && !recorder.domain.covers_all();
-    const id<MTLTexture> _Nullable shares = parted ? recorder.storing.image({.format = MTLPixelFormatR16Unorm, .extent = grid(0U), .levels = levels}) : nil;
-    std::ranges::for_each(std::views::iota(1UZ, levels), [&](std::size_t level) {
-        recorder.dispatch("relief_statistics",
-            grid(level),
-            {levels_of(heights, level), levels_of(heights, level - 1U), levels_of(shares, level), level > 1U ? levels_of(shares, level - 1U) : nil},
-            {{.slot = 0U, .value = bytes(Relief_level{})}});
-    });
-    std::ranges::for_each(std::views::indices(parted ? levels - 1U : 0UZ) | std::views::reverse,
-        [&](std::size_t level) { recorder.dispatch("imaging_height_fill", grid(level), {levels_of(heights, level), levels_of(heights, level + 1U)}, {{.slot = 1U, .value = bytes(over)}}); });
-}
-
-auto Surveys::map_relief(id<MTLTexture> relief, const Window& over, const Window& need, MTLPixelFormat format, std::array<const char*, 2U> kernels, std::vector<std::byte> settings, double weight)
-    -> id<MTLTexture> {
+auto Surveys::measure(imaging_relief asked, const Window& over, const Window& need, id<MTLTexture> levels, imaging_relief_role role) const -> id<MTLTexture> {
     const auto& domain = recorder.domain;
-    const id<MTLTexture> map = recorder.image(format, over.size);
-    const auto inside = domain.interior(over, need);
-    recorder.enqueue(environment.supply({
-        .kernel = {.name = kernels[environment.supplies.empty() ? 0U : 1U]},
-        .grid = inside.grid,
-        .origin = inside.origin,
-        .textures = {map, relief},
-        .arguments =
-            {{.slot = 0U, .value = std::move(settings)},
-                {.slot = 1U, .value = bytes(domain.over(over))},
+    const auto [origin, grid] = domain.interior(over, need);
+    asked.domain = domain.over(over);
+    asked.part = {.x = static_cast<std::uint32_t>(origin.width), .y = static_cast<std::uint32_t>(origin.height), .width = static_cast<std::uint32_t>(grid.width), .height = static_cast<std::uint32_t>(grid.height)};
+    const auto map = recorder.run<imaging_relief_plan>(asked, MTLSizeMake(levels.width, levels.height, 1U), {{imaging_relief_role_levels, levels}}, {{role, nil}}).texture(role);
+    const simd_float2 joined{role == imaging_relief_role_sky ? 1.0F : 0.0F, asked.curvature.radius};
+    std::ranges::for_each(filled(environment.supplies.empty() ? nil : map), [&](id<MTLTexture> relief) {
+        recorder.enqueue(environment.supply({
+            .kernel = {.name = "material_joined"},
+            .grid = grid,
+            .origin = origin,
+            .textures = {relief},
+            .arguments = {{.slot = 0U, .value = bytes(joined)},
+                {.slot = 1U, .value = bytes(asked.domain)},
                 {.slot = 2U, .value = bytes(std::array{domain.origin_of(over), metal_grid_origin{.x = domain.bounds.width, .y = domain.bounds.height}})}},
-        .weight = weight,
-    }));
+        }));
+    });
     return map;
 }
 
@@ -429,17 +416,15 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
     const auto raster = recorder.domain.raster;
     const auto measured_over = recorder.domain.over(over);
     const auto heights = made.heights;
-    reduce(heights, measured_over);
+    std::ranges::for_each(filled(heights), [&](id<MTLTexture> levels) {
+        const imaging_relief asked{.domain = measured_over, .complete = recorder.domain.covers_all() ? 1U : 0U};
+        recorder.run<imaging_relief_plan>(asked, MTLSizeMake(levels.width, levels.height, 1U), {}, {{imaging_relief_role_levels, levels}});
+    });
 
     // --- [RELIEF]
 
-    const auto opened = [&](const Relief_sky_view& search) {
-        const auto weight = search_weight(search, simd_reduce_min(recorder.domain.relief.texel_size));
-        return heights != nil ? map_relief(heights, over, need, MTLPixelFormatRGBA16Float, {"relief_sky_view", "material_sky"}, bytes(search), weight) : nil;
-    };
-    const auto curved = [&](float radius) {
-        return heights != nil ? map_relief(heights, over, need, MTLPixelFormatRGBA32Float, {"relief_curvature", "material_curvature"}, bytes(Relief_curvature{.radius = radius}), 1.0) : nil;
-    };
+    const auto opened = [&](const Relief_sky_view& search) { return heights != nil ? measure({.sky_view = search}, over, need, heights, imaging_relief_role_sky) : nil; };
+    const auto curved = [&](float radius) { return heights != nil ? measure({.curvature = {.radius = radius}}, over, need, heights, imaging_relief_role_curvature) : nil; };
     const id<MTLTexture> _Nullable sky = requests.opens ? opened(search_of(requests.search)) : nil;
     std::ranges::for_each(survey.fields, [&](Relief_field& field) {
         const auto opening = [&] {
@@ -458,7 +443,10 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
         return recorder
             .run<imaging_regions_plan>(search,
                 raster,
-                {{imaging_region_role_values, values}, {imaging_region_role_elements, borrowed(bounds.charts)}, {imaging_region_role_coverage, borrowed(bounds.positions)}},
+                {{imaging_region_role_values, values},
+                    {imaging_region_role_charts, borrowed(bounds.charts)},
+                    {imaging_region_role_positions, borrowed(bounds.positions)},
+                    {imaging_region_role_continuations, recorder.domain.continuations}},
                 {{imaging_region_role_entries, nil}})
             .texture(imaging_region_role_entries);
     };
@@ -469,7 +457,7 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
         };
         const auto lane = [&](MTLTextureSwizzle channel) { return lane_of(made.matter, channel); };
         const auto& domain = recorder.domain;
-        const imaging_erosion asked{.domain = domain.relief, .process = *requests.weathering, .continuations = static_cast<std::uint32_t>(domain.bounds.continuation_count)};
+        const imaging_erosion asked{.domain = domain.relief, .process = *requests.weathering, .continuations = domain.continued()};
         const auto worn = recorder.run<imaging_erosion_plan>(asked,
             raster,
             {{imaging_erosion_role_levels, levels},

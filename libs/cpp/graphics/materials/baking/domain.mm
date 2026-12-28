@@ -58,15 +58,22 @@ auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_
     const auto& bounds = recorder.domain.bounds;
     const MTLTextureSwizzleChannels channels{.red = static_cast<MTLTextureSwizzle>(MTLTextureSwizzleRed + outline.channel)};
     const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(borrowed(outline.mask), 0U, 1U, channels), "the mask has no view of its channel"); });
-    const imaging_outline drawn{.domain = recorder.domain.relief, .boundary = {.level = level}};
+    const id<MTLBuffer> _Nullable continuations = recorder.domain.continuations;
+    const imaging_outline drawn{.domain = recorder.domain.relief, .boundary = {.level = level}, .continuations = recorder.domain.continued()};
     const auto edges = recorder.run<imaging_outline_plan>(drawn,
         raster,
-        {{imaging_outline_role_mask, mask}, {imaging_outline_role_coverage, borrowed(bounds.positions)}, {imaging_outline_role_charts, borrowed(bounds.charts)}},
+        {{imaging_outline_role_mask, mask},
+            {imaging_outline_role_coverage, borrowed(bounds.positions)},
+            {imaging_outline_role_charts, borrowed(bounds.charts)},
+            {imaging_outline_role_continuations, continuations}},
         {{imaging_outline_role_distance, nil}});
     const auto search = region_search(recorder.domain, {.low = level, .high = INFINITY, .diagonal = outline.diagonal, .capacity = outline.capacity});
     const auto found = recorder.run<imaging_regions_plan>(search,
         raster,
-        {{imaging_region_role_values, mask}, {imaging_region_role_elements, borrowed(bounds.charts)}, {imaging_region_role_coverage, borrowed(bounds.positions)}},
+        {{imaging_region_role_values, mask},
+            {imaging_region_role_charts, borrowed(bounds.charts)},
+            {imaging_region_role_positions, borrowed(bounds.positions)},
+            {imaging_region_role_continuations, continuations}},
         {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}});
     const id<MTLBuffer> regions = found.buffer(imaging_region_role_regions);
     const auto capacity = regions.length / sizeof(Region);
@@ -324,7 +331,7 @@ auto placement_bytes(const Domain& domain, const Environment& environment) -> He
 auto region_search(const Domain& domain, Region_rule rule) -> imaging_region_search {
     rule.step = rule.step > 0.0F ? rule.step : INFINITY;
     rule.capacity = rule.capacity > 0U ? std::min(rule.capacity, domain.bounds.width * domain.bounds.height) + 1U : 0U;
-    return {.domain = domain.relief, .rule = rule, .stock = {}};
+    return {.domain = domain.relief, .rule = rule, .stock = {}, .continuations = domain.continued()};
 }
 
 auto region_bytes() -> double { return static_cast<double>(sizeof(Region_piece) + sizeof(Region)) / static_cast<double>(texels_per_region); }

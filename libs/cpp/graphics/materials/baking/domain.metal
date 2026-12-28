@@ -59,10 +59,13 @@
         [&](const uint index, const Surface_state held) { return known.opens(index) ? supplied(held, supplies[index].property, known.lanes(index)) : held; });
     const auto drawn = [&] {
         const bool pictured = outlines == nullptr;
-        const Surface_location own = pictured ? Surface_location{float3(seat.at * step, 0.0F), float3(seat.steps[0] * step, 0.0F), float3(seat.steps[1] * step, 0.0F)} : place;
+        const uint4 entry = pictured ? units.read(raster) : uint4(0U);
+        const bool meshed = entry.x != 0U && !metal::is_null_texture(positions);
+        const Region_plane plane = meshed ? Region_plane::of(positions, charts, entry.w - 1U) : Region_plane{};
+        const auto pictured_place = [&] { return Surface_location{float3(seat.at * step, 0.0F), float3(seat.steps[0] * step, 0.0F), float3(seat.steps[1] * step, 0.0F)}; };
+        const Surface_location own = meshed ? plane.laid(within(place, region)) : pictured ? pictured_place() : place;
         const auto texels = [&]() -> Drawn_edge {
             const float4 edge = distances.read(raster);
-            const uint4 entry = units.read(raster);
             const float2 slope = edge.yz * float2(region.domain.texel_size);
             return {
                 seat.seen(Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX) + metal::dot(slope, seat.beside()), slope)),
@@ -79,9 +82,12 @@
         const auto laid = [&] {
             const material_set_unit row = rows[edge.unit];
             const Drawn_unit unit = Drawn_unit::of(row, *stock, own, edge.copy);
+            const auto middle = [&] { return placed(Surface_location{plane.lifted(float2(row.middle) * float2(1.0F, -1.0F)), float3(0.0F), float3(0.0F)}, region).point; };
+            const Surface_unit own_unit =
+                with<&Surface_unit::period, &Surface_unit::center>(unit.laid, period.length, meshed ? metal::packed_float3(middle()) : unit.laid.center);
             return risen
                 .with<&Surface_state::stock, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(
-                    pictured ? placed(unit.stock, region) : unit.stock, uint(row.element), uint(row.lot), with<&Surface_unit::period>(unit.laid, period.length))
+                    pictured ? placed(unit.stock, region) : unit.stock, uint(row.element), uint(row.lot), own_unit)
                 .raised(unit.lift);
         };
         return (edge.unit != field_none ? laid() : risen).with<&Surface_state::edge>(edge.distance);

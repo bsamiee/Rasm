@@ -12,9 +12,9 @@ extension Relief_domain {
 // --- [MEASURES]
 
 extension imaging_relief {
-    public init(over domain: Relief_domain, channel: UInt32 = 0, part: imaging_relief_part = .init()) {
+    public init(over domain: Relief_domain, channel: UInt32 = 0, part: imaging_relief_part = .init(), isComplete: Bool = false) {
         self.init()
-        (self.domain, self.channel, self.part) = (domain, channel, part)
+        (self.domain, self.channel, self.part, self.complete) = (domain, channel, part, isComplete ? 1 : 0)
     }
 
     public func plan(
@@ -30,11 +30,19 @@ extension imaging_relief {
 // --- [SHAPES]
 
 extension imaging_outline {
-    public init(over domain: Relief_domain, channel: UInt32 = 0, level: Float = 0.5) { self.init(domain: domain, boundary: .init(level: level, channel: channel)) }
+    public init(over domain: Relief_domain, channel: UInt32 = 0, level: Float = 0.5) {
+        self.init()
+        (self.domain, self.boundary) = (domain, .init(level: level, channel: channel))
+    }
 
-    public func plan(of mask: any MTLTexture, covered: (any MTLTexture)? = nil, charts: (any MTLTexture)? = nil, into distance: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_outline_role: (any MTLTexture)?] = [.mask: mask, .coverage: covered, .charts: charts]
-        return Pass.Plan(imaging_outline_plan, self, reading: reading.mapValues { texture in texture.map { .texture($0) } }, writing: [.distance: .texture(distance)], library: .imaging)
+    public func plan(
+        of mask: any MTLTexture, covered: (any MTLTexture)? = nil, charts: (any MTLTexture)? = nil, continuing rows: [imaging_continuation] = [], into distance: any MTLTexture
+    ) -> Pass.Plan {
+        let pictures: [imaging_outline_role: (any MTLTexture)?] = [.mask: mask, .coverage: covered, .charts: charts]
+        let reading = pictures.mapValues { texture in texture.map { Pass.Plan.Resource.texture($0) } }.merging([.continuations: rows.isEmpty ? nil : .array(rows)]) { held, _ in held }
+        var record = self
+        record.continuations = UInt32(rows.count)
+        return Pass.Plan(imaging_outline_plan, record, reading: reading, writing: [.distance: .texture(distance)], library: .imaging)
     }
 }
 
@@ -44,16 +52,19 @@ extension imaging_region_search {
         stock: Region_stock = .init()
     ) {
         let rule = Region_rule(low: values.lowerBound, high: values.upperBound, step: step, channel: channel, diagonal: joiningCorners ? 1 : 0, capacity: capacity)
-        self.init(domain: domain, rule: rule, stock: stock)
+        self.init(domain: domain, rule: rule, stock: stock, continuations: 0)
     }
 
     public func plan(
-        of values: any MTLTexture, reading held: [imaging_region_role: Pass.Plan.Resource] = [:], into results: [imaging_region_role: Pass.Plan.Resource] = [:], making: Set<imaging_region_role> = [],
-        stream: Pass.Plan.Stream? = nil
+        of values: any MTLTexture, reading held: [imaging_region_role: Pass.Plan.Resource] = [:], continuing rows: [imaging_continuation] = [],
+        into results: [imaging_region_role: Pass.Plan.Resource] = [:], making: Set<imaging_region_role> = [], stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
-        Pass.Plan(
-            imaging_regions_plan, self, size: SIMD2(values.width, values.height), reading: held.merging([.values: .texture(values)]) { _, values in values }.mapValues(Optional.some), writing: results,
-            making: making, stream: stream, library: .imaging)
+        let stated: [imaging_region_role: Pass.Plan.Resource?] = [.values: .texture(values), .continuations: rows.isEmpty ? nil : .array(rows)]
+        var record = self
+        record.continuations = UInt32(rows.count)
+        return Pass.Plan(
+            imaging_regions_plan, record, size: SIMD2(values.width, values.height), reading: held.mapValues(Optional.some).merging(stated) { _, stated in stated }, writing: results, making: making,
+            stream: stream, library: .imaging)
     }
 }
 

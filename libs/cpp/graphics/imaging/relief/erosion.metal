@@ -7,7 +7,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "outlines.h"
+#include "padding.h"
 #include "sky_view.h"
 
 namespace {
