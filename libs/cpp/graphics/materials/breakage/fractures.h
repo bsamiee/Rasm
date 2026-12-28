@@ -218,6 +218,9 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(age) material_shrinkage {
     float cycles PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Times it swelled and shrank again, which turns square corners into six-sided plates and closes the distance between cracks")
         USUAL(0.0F, 30.0F);
     float ripening PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times after which half that turn is done") USUAL(3.0F, 10.0F);
+    float curl_spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the radius it curls to, as its thickness and its drying differ from place to place")
+        USUAL(0.0F, 1.2F);
+    float curl_patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance along an edge over which that radius changes, 0 for one radius everywhere") USUAL(0.01F, 0.1F);
     float seams PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the edges it meets that it drew back from, as the wall of a print, the side of a brick or a frame") USUAL(0.0F, 0.7F);
 #ifdef __METAL_VERSION__
     auto active(const float layer) const -> bool { return layer * spacing * loss > 0.0F && pattern.network.active(); }
@@ -286,6 +289,7 @@ struct Fractured {
     Surface_wall nearest MEANING("Middle of the nearest crack that stands open"){};
     Dual<2> unseen;
     Dual<2> settled MEANING("Meters a loose piece came to rest above the face, running to the one beside it across the wall between them");
+    Dual<2> bend MEANING("Radius its plates curl to here over the mean one") = 1.0F;
 
     auto influence(const Dual<2> reach) const -> Dual<2> {
         const auto falloff = [&] {
@@ -295,7 +299,11 @@ struct Fractured {
         return reach.value > 0.0F && metal::isfinite(edge.value) ? falloff() : Dual<2>();
     }
 
-    auto lift(const material_fracture_motion motion, const Dual<2> share) const -> Dual<2> { return motion.curl * influence(motion.curl_reach) * presence * share; }
+    MEANING("Meters a loosened plate stands up that near its edge, never more than what came loose") auto curled(const material_fracture_motion motion, const Dual<2> near) const -> Dual<2> {
+        return bend.value != 1.0F ? min(near * motion.curl / bend, motion.curl_reach) : near * motion.curl;
+    }
+
+    auto lift(const material_fracture_motion motion, const Dual<2> share) const -> Dual<2> { return curled(motion, influence(motion.curl_reach)) * presence * share; }
 
     static auto contact_share(const Dual<2>& part) -> Dual<2> {
         const float spread = metal::fdim(part.value, part.value * part.value);
@@ -1480,7 +1488,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 
 [[gnu::always_inline]] inline auto material_shrinkage::split(const thread material_fractures& set, const thread Fracture_ground& ground, const Dual<2>& reached, const float beyond) const
     -> Fractured {
-    enum Stream : uint { seam = 16U };
+    enum Stream : uint { seam = 16U, curling = 17U };
 
     constexpr float fraying = 0.5F;
     const Fractured found = fractures(set, ground, reached, beyond);
@@ -1496,7 +1504,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
             found, edge, opening, open, altered, own, 1.0F, set.network.depth);
         return wall.joined(found, set.network.rounding * plate);
     };
-    return seams > 0.0F && metal::abs(ground.edge.value) < plate ? drawn_back() : found;
+    const Fractured whole = seams > 0.0F && metal::abs(ground.edge.value) < plate ? drawn_back() : found;
+    return curl_spread * curl_patch > 0.0F ? with<&Fractured::bend>(whole, uneven(ground.stock, curl_patch, curl_spread, branch(set.network.seed, curling))) : whole;
 }
 
 [[gnu::always_inline]] static inline auto bordered(const thread material_fractures& set, const thread Fractured& found, const Surface_state plates) -> Surface_state {

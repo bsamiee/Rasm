@@ -362,21 +362,21 @@ inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickn
 
 // --- [ROLL]
 
-[[gnu::always_inline]] static inline auto rolled_back(const Layer_loss gone, const material_fracture_motion motion) -> Film_roll {
+[[gnu::always_inline]] static inline auto rolled_back(const Layer_loss gone, const material_fracture_motion motion, const Dual<2> bend) -> Film_roll {
     constexpr float upright = M_PI_2_F;
-    const float radius = 0.5F * safe_div(motion.curl_reach * motion.curl_reach, motion.curl);
+    const Dual<2> radius = bend * (0.5F * safe_div(motion.curl_reach * motion.curl_reach, motion.curl));
     const auto turned = [&]() -> Film_roll {
-        const Dual<2> turn = min((gone.inside + gone.standing * gone.pace) * (1.0F / radius), 3.0F * upright);
+        const Dual<2> turn = min((gone.inside + gone.standing * gone.pace) / radius, 3.0F * upright);
         const auto curled = [&]() -> Film_roll {
             const Dual<2> breadth = (1.0F - sin(turn)) * radius;
             const Dual<2> bare = shape_coverage(gone.inside);
-            const Dual<2> along = min(max(gone.inside, 0.0F) * (1.0F / radius), 2.0F);
+            const Dual<2> along = min(max(gone.inside, 0.0F) / radius, 2.0F);
             const Dual<2> arched = sqrt(along.mapped(along.value * (2.0F - along.value), 2.0F * (1.0F - along.value), -2.0F));
             return {saturate(safe_div(shape_coverage(gone.inside - breadth) - bare, 1.0F - bare)), (1.0F + arched) * radius, gone.standing.value};
         };
         return turn.value > upright ? curled() : Film_roll{};
     };
-    return radius > 0.0F && metal::isfinite(gone.inside.value) ? turned() : Film_roll{};
+    return radius.value > 0.0F && metal::isfinite(gone.inside.value) ? turned() : Film_roll{};
 }
 
 // --- [COAT]
@@ -480,7 +480,7 @@ template <typename Body, typename Top>
     const Layer_section cut = uncut.grooved(gap, cracks.depth > 0.0F && gap.value > 0.0F ? Layer_section::remaining(remains.height - cracks.depth) : Layer_section{});
     const Layer_section section = cut.grooved(1.0F - bound, Layer_section::remaining(sagged - laying.worn));
     const Dual<2> attached = bound * uncut.area;
-    const Film_roll rolled = rolled_back(gone, dry.set.motion);
+    const Film_roll rolled = rolled_back(gone, dry.set.motion, crack.bend);
 
     // --- [FILM]
 
@@ -561,7 +561,8 @@ template <typename Body, typename Top>
     });
     const auto rolled = [&] {
         const material_coating stated = coats.first[all.back];
-        const auto coat = with<&material_coating::pigments>(stated, with<&material_pigmentation::chalking>(stated.pigments, 0.0F));
+        const float open = metal::saturate(safe_div(all.roll.years, metal::max(loss.age, stated.loss.age)));
+        const auto coat = with<&material_coating::pigments>(stated, with<&material_pigmentation::chalking>(stated.pigments, stated.pigments.chalking * open));
         const Layer_section strip{all.roll.share, coat.film.total()};
         const Surface_state shown = coat.filmed(all.sealed, {}, strip, all.roll.rise, [&](const Dual<2> thickness) { return coat.pigments.mixture(coat.film.ior, thickness); });
         return shown.with<&Surface_state::age>(strip.area.value > 0.5F ? metal::min(shown.age, all.roll.years) : shown.age);

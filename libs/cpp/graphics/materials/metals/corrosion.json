@@ -715,12 +715,20 @@
             "climate": "sheltered"
         },
         "peeling_galvanized": {
-            "source": "Poly Haven worn_corrugated_iron, CC0, 1.8 m by its publisher: gray paint and its red undercoat left clean gray zinc together. Openings reach 50 by 13 mm, and their edges roll back 4 to 10 mm wide and 13 to 55 mm long, run with the ribs and end in a point. Years, rates and the shares of the pigments are estimates",
+            "source": "Poly Haven worn_corrugated_iron, CC0, 1.8 m by its publisher: gray paint and its red undercoat left clean gray zinc together. Openings reach 50 by 13 mm, and their edges roll back 4 to 10 mm wide and 13 to 55 mm long, run with the ribs and end in a point. Steps at those edges have a median of 2.6 mm, the middle half 1.1 to 5.4, which the spread of the radius is set to. The back of the undercoat is red where it opened last and chalks with the years it has been open. Years, rates and the shares of the pigments are estimates",
             "synonyms": ["paint rolling off zinc"],
             "paint": {
                 "coats": [
-                    { "name": "primer", "base": "red_oxide" },
-                    { "name": "color", "base": "enamel", "film": { "roughness": 0.5 }, "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.035 } }, "chalking": 0.12 }, "cracks": { "spacing": 4.0, "loss": 0.015, "cycles": 0 }, "blisters": { "share": 0.0 }, "loss": { "age": 0.0 } }
+                    { "name": "primer", "base": "red_oxide", "pigments": { "chalking": 0.5 } },
+                    {
+                        "name": "color",
+                        "base": "enamel",
+                        "film": { "roughness": 0.5 },
+                        "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.035 } }, "chalking": 0.12 },
+                        "cracks": { "spacing": 4.0, "loss": 0.017, "cycles": 0, "curl_spread": 1.2, "curl_patch": 0.03 },
+                        "blisters": { "share": 0.0 },
+                        "loss": { "age": 0.0 }
+                    }
                 ],
                 "loss": {
                     "fronts": { "preference": { "edge": 1.5, "seam": 2.0, "reach": 0.01, "clustering": 0.9, "cluster": 0.4 }, "sites": { "spacing": 0.12, "delay": 14.0, "speed": 0.007, "speed_spread": 1.2, "raggedness": 0.4, "generations": 3 }, "drift": [0.0, 0.012], "grain": 0.06, "seed": 77 },
