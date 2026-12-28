@@ -48,7 +48,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
         => from control in use(() => new InterfaceControl(declared.Clock, ViewportPaneHost.InterceptsKey(doc)))
            from view in atomIO(Option<PanelView>.None)
            from store in Scoped(state, RhinoQuantities.Of(doc))
-           from model in new WidgetDefinition<TState>(declared.Model) { Clock = declared.Clock }
+           from model in new WidgetDefinition<TState>(declared.Model) { Clock = declared.Clock, InViewport = declared.InViewport }
                .Show(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc) }.Where(view => declared.Viewports(view.View))) {
                    Drafted = declared.Drafted.Map<Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>>(draft => held => draft(doc, held)),
                    Panel = view,
