@@ -12,7 +12,7 @@ namespace Rasm.Grasshopper.Parameters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record KeyForm(Type KeyType, Func<object, Fin<object>> Key, Func<object, Fin<object>> FromKey);
+internal sealed record KeyForm(StateShape Shape, Func<object, Fin<object>> Key, Func<object, Fin<object>> FromKey);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,9 +30,9 @@ internal static class ShapeArchive {
 
     private static Format FormatOf(StateShape shape) => s_formats.GetValue(shape, static held => held.Read(new Formatting(held)));
 
-    private static Option<ITypeAssistant> Assistant(StateShape shape) => shape is StateShape.Value ? Assistant(shape.Type) : None;
-
-    private static Option<ITypeAssistant> Assistant(Type type) => Optional(TypeAssistantServer.FindByType(type)).Filter(static assistant => assistant.ZupportsReadWrite);
+    private static Option<ITypeAssistant> Assistant(StateShape shape)
+        => Optional(TypeAssistantServer.FindByType(shape.Type)).Filter(assistant => assistant.ZupportsReadWrite
+            && (shape is StateShape.Value || (assistant is IModelParts && assistant.Type == shape.Type)));
 
     private static Option<ITypeAssistant> Assistant(StateShape.Cases cases, StateShape payload) => payload.Type.IsAssignableTo(cases.Type) ? None : Assistant(payload);
 
@@ -44,12 +44,12 @@ internal static class ShapeArchive {
     private static Fin<Unit> Written(IWriter writer, Name name, StateShape shape, object value, Option<ITypeAssistant> assistant)
         => shape switch {
             StateShape.Value when value is IStorable storable => fun(() => writer.Storable(name, storable))(),
-            StateShape.Value => assistant.Map(held => Fault.Unless(held.Write(writer, name, value), RhinoReason.Unwritable, (name, shape.Type)))
-                .IfNone(() => FormatOf(shape).Key.Match(
-                    Some: form => form.Key(value).Bind(key => Written(writer, name, StateShape.Of(form.KeyType), key, Assistant(form.KeyType))),
-                    None: Fin<Unit> () => FormatOf(shape).Members is { IsEmpty: false } members
-                        ? Members(writer.CreateWriter(name), members, value)
-                        : Fault.Unless(Garden.WritePear(writer.CreateWriter(name), Garden.IPear(value)), RhinoReason.Unsupported, shape.Type))),
+            _ when assistant.IsSome => Fault.Unless(assistant.Exists(held => held.Write(writer, name, value)), RhinoReason.Unwritable, (name, shape.Type)),
+            StateShape.Value => FormatOf(shape).Key.Match(
+                Some: form => form.Key(value).Bind(key => Written(writer, name, form.Shape, key, Assistant(form.Shape))),
+                None: Fin<Unit> () => FormatOf(shape).Members is { IsEmpty: false } members
+                    ? Members(writer.CreateWriter(name), members, value)
+                    : Fault.Unless(Garden.WritePear(writer.CreateWriter(name), Garden.IPear(value)), RhinoReason.Unsupported, shape.Type)),
             StateShape.Record => Members(writer.CreateWriter(name), FormatOf(shape).Members, value),
             StateShape.Choice { Items: var items } => items.Find(item => Equals(item.Item, value)).ToFin(Fault.Of(RhinoReason.Mismatched, value))
                 .Map(item => fun(() => writer.String(name, item.Identifier))()),
@@ -98,13 +98,13 @@ internal static class ShapeArchive {
         => shape switch {
             StateShape.Value when shape.Type.IsAssignableTo(typeof(IStorable)) =>
                 Optional<object>(reader.Storable(name)).ToFin(Fault.Of(RhinoReason.Missing, name)),
-            StateShape.Value => assistant.Map(held => Fault.Unless(reader.HasItemOrNode(name), RhinoReason.Missing, name)
-                    .Bind(_ => Optional(held.Read(reader, name, out object made) ? made : null).ToFin(Fault.Of(RhinoReason.Unreadable, (name, shape.Type)))))
-                .IfNone(() => FormatOf(shape).Key.Match(
-                    Some: form => Restored(reader, name, StateShape.Of(form.KeyType), Assistant(form.KeyType)).Bind(form.FromKey),
-                    None: () => Child(reader, name).Bind(node => FormatOf(shape).Members.IsEmpty
-                        ? Optional(Garden.ReadPear(node)).Map(static pear => pear.Item).ToFin(Fault.Of(RhinoReason.Unreadable, (name, shape.Type)))
-                        : shape.Read(new Building(node, shape))))),
+            _ when assistant.IsSome => Fault.Unless(reader.HasItemOrNode(name), RhinoReason.Missing, name)
+                .Bind(_ => assistant.Bind(held => Optional(held.Read(reader, name, out object made) ? made : null)).ToFin(Fault.Of(RhinoReason.Unreadable, (name, shape.Type)))),
+            StateShape.Value => FormatOf(shape).Key.Match(
+                Some: form => Restored(reader, name, form.Shape, Assistant(form.Shape)).Bind(form.FromKey),
+                None: () => Child(reader, name).Bind(node => FormatOf(shape).Members.IsEmpty
+                    ? Optional(Garden.ReadPear(node)).Map(static pear => pear.Item).ToFin(Fault.Of(RhinoReason.Unreadable, (name, shape.Type)))
+                    : shape.Read(new Building(node, shape)))),
             StateShape.Record => Child(reader, name).Bind(node => shape.Read(new Building(node, shape))),
             StateShape.Choice { Items: var items } =>
                 from text in Field(reader, name, DataType.String, reader.String)
@@ -194,7 +194,7 @@ internal static class ShapeArchive {
     private sealed record Keying<T> : IShapeReader<Option<KeyForm>> where T : notnull {
         public Option<KeyForm> Read<TKey>() where TKey : notnull
             => StateShape.Keys<T, TKey>().Map(static form => new KeyForm(
-                typeof(TKey),
+                StateShape.Of<TKey>(),
                 value => value is T held ? form.ToKey(held) : Fault.Of(RhinoReason.Mismatched, (value.GetType(), typeof(T))),
                 key => key is TKey held ? form.FromKey(held).Map(static object (made) => made) : Fault.Of(RhinoReason.Mismatched, (key.GetType(), typeof(TKey)))));
     }

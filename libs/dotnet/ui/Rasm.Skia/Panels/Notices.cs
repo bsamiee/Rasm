@@ -7,7 +7,6 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -41,7 +40,7 @@ public sealed record Toast(string Text) {
             Action = Action.Map(action => (messages.Localized(culture, action.Name), action.Run)),
         };
 
-    internal NodaTime.Duration Lifetime(Waits waits) => NodaTime.Duration.Max(waits.Reading.Least, waits.Reading.Each * new StringInfo(Text).LengthInTextElements);
+    internal NodaTime.Duration Lifetime((NodaTime.Duration Least, NodaTime.Duration Each) reading) => NodaTime.Duration.Max(reading.Least, reading.Each * new StringInfo(Text).LengthInTextElements);
 }
 
 internal sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {

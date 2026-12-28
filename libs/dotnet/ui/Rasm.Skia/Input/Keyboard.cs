@@ -12,20 +12,6 @@ namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record PendingChord<TTarget>(Seq<(TTarget Target, Shortcut.Pressed Next)> Armed, NodaTime.Duration Due) {
-    internal Option<PendingChord<TTarget>> Filtered(Func<TTarget, bool> keep)
-        => Some(this with { Armed = Armed.Filter(row => keep(row.Target)).Strict() }).Filter(static kept => !kept.Armed.IsEmpty);
-
-    internal static (Option<(TTarget Target, Shortcut Keys)> Fired, Option<PendingChord<TTarget>> Pending) Struck(
-        Option<PendingChord<TTarget>> pending, Seq<(TTarget Target, Shortcut Keys)> bindings, Func<Shortcut, bool> struck, NodaTime.Duration now, NodaTime.Duration wait) {
-        Seq<(TTarget Target, Shortcut Keys)> continued = pending.Filter(held => now < held.Due).Map(static held => held.Armed).IfNone([])
-            .Map(static row => (row.Target, Keys: (Shortcut)row.Next)).Filter(row => struck(row.Keys)).Strict();
-        (Seq<(TTarget Target, Shortcut Keys)> fired, Seq<(TTarget Target, Shortcut.Pressed Next)> armed) =
-            Shortcut.Advance(continued.IsEmpty ? bindings : continued);
-        return (fired.Head, Some(new PendingChord<TTarget>(armed.Strict(), now + wait)).Filter(next => fired.IsEmpty && !next.Armed.IsEmpty));
-    }
-}
-
 internal sealed record Keyboard {
     internal static Keyboard Idle { get; } = new();
 
@@ -133,20 +119,20 @@ internal static class KeyboardRouting {
         // --- [TRANSFERS]
 
         internal Option<Mount> Pasting(Seq<Key> path)
-            => path.Head.Map(pane => (mount with {
+            => path.IsEmpty ? None : Some((mount with {
                 Keys = mount.Keys with {
                     Pastes = mount.Keys.Pastes.Add((mount.Keys.Asked, path, mount.Keys.Revision(mount.Laid.Map, path))),
                     Asked = mount.Keys.Asked + 1u,
                 },
-            }).Requested(new HostRequest.Paste(pane, mount.Keys.Asked)).Handled);
+            }).Requested(new HostRequest.Paste { Number = mount.Keys.Asked }).Handled);
 
-        internal Mount Pasted(Key pane, InputEvent.Pasted pasted)
-            => mount.Keys.Pastes.Find(held => held.Request == pasted.Request && held.Path.Head == Some(pane)).Map(asked => {
+        internal Mount Pasted(uint number, DataTransfer transfer)
+            => mount.Keys.Pastes.Find(held => held.Request == number).Map(asked => {
                 HitMap map = mount.Laid.Map;
-                Seq<(uint Request, Seq<Key> Path, Option<int> Revision)> pending = mount.Keys.Pastes.Filter(held => held.Path != asked.Path || held.Request > asked.Request).Strict();
+                Seq<(uint Request, Seq<Key> Path, Option<int> Revision)> pending = mount.Keys.Pastes.Filter(held => held.Path != asked.Path || held.Request > number).Strict();
                 Mount answered = mount with { Keys = mount.Keys with { Pastes = pending } };
-                return map.Inert(pane) || mount.Keys.Revision(map, asked.Path) != asked.Revision ? answered
-                    : answered.Landed(map, asked.Path, pasted.Transfer).Map(landed => landed with {
+                return asked.Path.Head.Exists(map.Inert) || mount.Keys.Revision(map, asked.Path) != asked.Revision ? answered
+                    : answered.Landed(map, asked.Path, transfer).Map(landed => landed with {
                         Keys = landed.Keys with {
                             Pastes = landed.Keys.Pastes.Map(later => later.Path == asked.Path && later.Revision == asked.Revision
                                 ? later with { Revision = landed.Keys.Revision(map, asked.Path) } : later).Strict(),
@@ -168,10 +154,10 @@ internal static class KeyboardRouting {
             HitMap map = mount.Laid.Map;
             ModifierConvention convention = mount.Theme.Host.Modifiers;
             KeyModifiers modifiers = pressed.Modifiers;
-            KeyEquivalent key = pressed.CanonicalKey;
+            KeyEquivalent key = pressed.Key.Canonical;
             Mount held = mount.Remodified(modifiers);
             Mount resting = held with { Keys = held.Keys with { Pending = None } };
-            Option<InputAction> action = InputAction.Of(pressed, Some(convention));
+            Option<InputAction> action = convention.Bindings(key, modifiers).Filter(act => !pressed.Repeated || convention.Repeats(act));
             return (resting.Keys.Recorded(map, pressed, key).Map(recorded => (resting with { Keys = recorded.Next }).WithEffects(recorded.Effects).Handled)
                 || resting.Keys.Focused.Bind(focus => map.Owner(focus).Bind(owner => TextKeyed(focus, owner)))
                 || (key is ConsoleKey.Escape
@@ -180,13 +166,13 @@ internal static class KeyboardRouting {
                 || key.NumericText(mount.Theme.Host.Format.Culture.NumberFormat)
                     .Bind(text => resting.Numbered(new InputEvent.Inserted(text) { Modifiers = modifiers }, now))).IfNone(resting);
 
-            Option<Mount> Acted() => action.Bind(act => resting.Targeted(pane, new InputEvent.Perform(act, new EventTarget.Focused()) { Modifiers = modifiers }));
+            Option<Mount> Acted() => action.Bind(act => resting.Performed(pane, new InputEvent.Perform(act) { Modifiers = modifiers }));
 
             bool Struck(Shortcut keys) => keys.Struck(key, modifiers, convention);
 
             Option<Mount> Triggered() {
                 (Option<(Seq<Key> Target, Shortcut Keys)> fired, Option<PendingChord<Seq<Key>>> pending) = PendingChord<Seq<Key>>.Struck(
-                    held.Keys.Pending, resting.Keys.Chorded(map, pane).Filter(row => Struck(row.Keys)), Struck, now, mount.Waits.Chord);
+                    held.Keys.Pending, resting.Keys.Chorded(map, pane), Struck, now, mount.Theme.Host.ChordDelay);
                 return fired.Bind(row => row.Keys switch {
                     Shortcut.Pressed => resting.Addressed(map, new Gesture.Perform(InputAction.Press), row.Target),
                     Shortcut.Held when resting.Keys.Held.ContainsKey(key) || pressed.Repeated => Some(resting.Handled),
@@ -224,7 +210,7 @@ internal static class KeyboardRouting {
 
         internal Mount Unpressed(InputEvent.Released released) {
             Mount held = mount.Remodified(released.Modifiers);
-            KeyEquivalent key = released.CanonicalKey;
+            KeyEquivalent key = released.Key.Canonical;
             return (from node in held.Keys.Held.Find(key)
                     let up = held with { Keys = held.Keys with { Held = held.Keys.Held.Remove(key) } }
                     select up.Addressed(up.Laid.Map, new Gesture.Perform(InputAction.Press), node).IfNone(up)).IfNone(held);

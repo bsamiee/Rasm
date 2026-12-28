@@ -275,7 +275,7 @@ internal static class MaterialFiles {
         },
         new Group<StudioState>(
             Row.Run<StudioState>("Make This Model Portable", static state => Portable(state.Document)) with {
-                Shown = static state => state.Materials.Exists(static entry => entry.Finish.IsSome),
+                Shown = static state => toSeq(state.Document.RenderMaterials).Exists(static material => material is DesignMaterial or FormedMaterial),
                 Help = "Bake every design to a Physically Based material with the maps it shows, as one undo. Walls with maps of their own keep those. Each keeps its source design.",
             },
             Row.Run<StudioState>("Light with an Image", static state => Environment(state.Document)) with {

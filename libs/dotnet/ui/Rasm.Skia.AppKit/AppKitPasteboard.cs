@@ -15,7 +15,7 @@ namespace Rasm.Skia.AppKit;
 
 [Register]
 internal sealed class AppKitDragging : NSObject, INSDraggingSource {
-    private HashMap<nint, (Option<string> Token, Option<Func<EditPhase, IO<bool>>> Outside)> _carried;
+    private HashMap<nint, Func<EditPhase, IO<bool>>> _followed;
     private Option<(nint Sequence, nint ChangeCount, Option<DataTransfer> Value)> _read;
 
     internal AppKitDragging() { }
@@ -43,12 +43,11 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
 
     internal Fin<Unit> Begun(NSView source, NSEvent dragged, HostRequest.Drag request, Option<NSImage> preview) {
         using NSImage? image = preview.ValueUnsafe();
-        Option<string> token = LocalTransfer.Carry(request.Transfer);
-        return Try.lift(Fin<Unit> () => AppKitPasteboard.WithWriters(request.Transfer, token, writers =>
+        return Try.lift(Fin<Unit> () => AppKitPasteboard.WithWriters(request.Transfer, request.Transfer.Lend(), writers =>
                 AppKitPasteboard.Owned(toSeq(writers.Index()).Map(held => new Func<NSDraggingItem>(() => Item(held.Item, preview.Filter(_ => held.Index is 0), request.At))),
                     items => Optional(source.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(SkiaReason.Refused, request.Pane))
-                        .Map(session => ignore(_carried = _carried.Add(session.DraggingSequenceNumber, (token, request.Outside)))))))
-            .Run().MapFail(error => token.Iter(LocalTransfer.Released).Return(error));
+                        .Map(session => request.Outside.Iter(outside => _followed = _followed.Add(session.DraggingSequenceNumber, outside))))))
+            .Run();
     }
 
     private static NSDraggingItem Item(INSPasteboardWriting writer, Option<NSImage> picture, SKPoint at) {
@@ -63,36 +62,30 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
     public NSDragOperation Masked(NSDraggingSession session, NSDraggingContext context)
         => context switch {
             NSDraggingContext.WithinApplication => NSDragOperation.Copy | NSDragOperation.Move,
-            NSDraggingContext.OutsideApplication => LocalTransfer.Resolve(_carried.Find(session.DraggingSequenceNumber).Bind(static held => held.Token)
-                    || Optional(session.DraggingPasteboard.GetStringForType(LocalTransfer.Format)))
+            NSDraggingContext.OutsideApplication => DataTransfer.Read(Optional(session.DraggingPasteboard.GetStringForType(DataTransfer.Format)))
                 .Exists(static transfer => transfer is Seq<Seq<Key>>) ? NSDragOperation.None : NSDragOperation.Copy,
         };
 
     [Export("draggingSession:movedToPoint:")]
     public void Moved(NSDraggingSession session, CGPoint _)
-        => _carried.Find(session.DraggingSequenceNumber).Bind(static held => held.Outside).Iter(outside =>
+        => _followed.Find(session.DraggingSequenceNumber).Iter(outside =>
             session.AnimatesToStartingPositionsOnCancelOrFail = !Followed(outside, EditPhase.Step));
 
     private static bool Followed(Func<EditPhase, IO<bool>> outside, EditPhase phase)
-        => MainThread.Observed(outside(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None).IfFail(alternative: false);
+        => HostFaults.Observed(outside(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None).IfFail(alternative: false);
 
     [Export("draggingSession:endedAtPoint:operation:")]
     public void Ended(NSDraggingSession session, CGPoint _, NSDragOperation operation) {
         nint sequence = session.DraggingSequenceNumber;
-        Option<(Option<string> Token, Option<Func<EditPhase, IO<bool>>> Outside)> ended = _carried.Find(sequence);
-        _carried = _carried.Remove(sequence);
-        ended.Bind(static held => held.Token).Iter(LocalTransfer.Released);
-        ended.Bind(static held => held.Outside).Iter(outside =>
+        Option<Func<EditPhase, IO<bool>>> ended = _followed.Find(sequence);
+        _followed = _followed.Remove(sequence);
+        ended.Iter(outside =>
             ignore(Followed(outside, operation is NSDragOperation.None && NSEvent.CurrentPressedMouseButtons is 0u ? EditPhase.Commit : EditPhase.Cancel)));
         _read = _read.Filter(held => held.Sequence != sequence);
     }
 
     protected override void Dispose(bool disposing) {
-        if (disposing) {
-            _carried.Iter(static (_, held) => held.Token.Iter(LocalTransfer.Released));
-            (_carried, _read) = ([], None);
-        }
-
+        if (disposing) (_followed, _read) = ([], None);
         base.Dispose(disposing);
     }
 }
@@ -106,7 +99,7 @@ public static class AppKitPasteboard {
     private static string FileType => Named(NSPasteboardType.FileUrl.GetConstant());
     private static string ColorType => Named(NSPasteboardType.Color.GetConstant());
 
-    internal static string[] Kinds => [LocalTransfer.Format, FileType, ColorType, TextType];
+    internal static string[] Kinds => [DataTransfer.Format, FileType, ColorType, TextType];
 
     internal static bool IsText(string kind) => string.Equals(kind, TextType, StringComparison.Ordinal);
 
@@ -114,8 +107,8 @@ public static class AppKitPasteboard {
 
     // --- [READING]
 
-    public static Option<DataTransfer> Read(NSPasteboard board, bool clipboard = false)
-        => LocalTransfer.Resolve(Optional(board.GetStringForType(LocalTransfer.Format)), clipboard)
+    public static Option<DataTransfer> Read(NSPasteboard board)
+        => DataTransfer.Read(Optional(board.GetStringForType(DataTransfer.Format)))
             || ReadFiles(board)
             || ReadColor(board)
             || Written(board).Map(static DataTransfer (text) => text);
@@ -126,7 +119,7 @@ public static class AppKitPasteboard {
         if (board.GetAvailableTypeFromArray([FileType]) is null) return None;
         Seq<NSObject> items = toSeq(board.ReadObjectsForClasses([s_url], options: null)).Strict();
         try {
-            return LocalTransfer.Files(items.Choose(static item => Optional(item as NSUrl))
+            return DataTransfer.Files(items.Choose(static item => Optional(item as NSUrl))
                 .Filter(static url => url.IsFileUrl)
                 .Choose(static url => Optional(url.FilePathUrl?.Path ?? url.Path)));
         } finally {
@@ -143,11 +136,11 @@ public static class AppKitPasteboard {
     // --- [WRITING]
 
     public static Fin<Unit> Copy(DataTransfer transfer)
-        => LocalTransfer.Copied(transfer, token => WithWriters(transfer, token, static writers => {
+        => WithWriters(transfer, transfer.Lend(copied: true), static writers => {
             NSPasteboard board = NSPasteboard.GeneralPasteboard;
             _ = board.ClearContents();
             return Fault.Unless(board.WriteObjects([.. writers]), SkiaReason.Refused, board.Name);
-        }));
+        });
 
     internal static bool Write(NSPasteboard board, string text) {
         _ = board.ClearContents();
@@ -166,7 +159,7 @@ public static class AppKitPasteboard {
 
         Fin<T> WithItem(Func<NSPasteboardItem, bool> fill) {
             using NSPasteboardItem item = new();
-            return Fault.Unless(token.ForAll(identity => item.SetStringForType(identity, LocalTransfer.Format)) && fill(item), SkiaReason.Refused, transfer)
+            return Fault.Unless(token.ForAll(identity => item.SetStringForType(identity, DataTransfer.Format)) && fill(item), SkiaReason.Refused, transfer)
                 .Bind(_ => consume([item]));
         }
 

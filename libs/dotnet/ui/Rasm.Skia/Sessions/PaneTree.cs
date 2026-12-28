@@ -197,10 +197,10 @@ internal sealed record PaneTree {
             toSeq(toSeq(Index.Keys).Filter(held => held != path && label.Ends(held))
                 .OrderByDescending(held => path.AsSpan().CommonPrefixLength(held.AsSpan()))).Head).ToSeq()).Strict();
 
-    internal Seq<TouchShape> Touching() {
+    internal Seq<(SKRect Frame, Corners Corners, Touches Takes)> Touching() {
         return Within(Layout);
 
-        Seq<TouchShape> Within(LayoutNode layout)
+        Seq<(SKRect Frame, Corners Corners, Touches Takes)> Within(LayoutNode layout)
             => layout.View.Behavior switch {
                 _ when !layout.Visible => [],
                 var behavior when layout.HasBackground || behavior.Interaction.IsSome || behavior.Lift.IsSome || behavior.Drop.IsSome || !behavior.Menu.IsEmpty || layout.View is View.Opening
@@ -208,8 +208,8 @@ internal sealed record PaneTree {
                 _ => (layout.View.Hovers ? Frame(layout, Touches.None) : []) + layout.Children.Bind(Within),
             };
 
-        Seq<TouchShape> Frame(LayoutNode layout, Touches kinds)
-            => Visible(layout.Path).Map(frame => new TouchShape(frame, layout.Corners, kinds)).ToSeq();
+        Seq<(SKRect Frame, Corners Corners, Touches Takes)> Frame(LayoutNode layout, Touches kinds)
+            => Visible(layout.Path).Map(frame => (frame, layout.Corners, kinds)).ToSeq();
 
         static Touches TouchKinds(LayoutNode layout)
             => layout.Preorder.Fold(Touches.Press, static (flags, node) =>

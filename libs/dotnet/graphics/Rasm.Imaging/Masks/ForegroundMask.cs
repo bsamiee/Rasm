@@ -1,18 +1,21 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using CoreGraphics;
 using CoreImage;
 using Foundation;
 using ImageIO;
 using Metal;
-using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Vision;
 
-namespace Rasm.Metal.Frames;
+namespace Rasm.Imaging.Masks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[Description("White where a photograph shows its subject, as macOS finds it")]
+[SupportedOSPlatform("macos26.0")]
 public static class ForegroundMask {
     private static readonly ConditionalWeakTable<PixelFrame, PixelFrame> s_masks = [];
     private static readonly PixelFrame s_empty = PixelFrame.Row([Vector4.UnitW], new PixelContent.Values()).ThrowIfFail();
@@ -32,7 +35,7 @@ public static class ForegroundMask {
                .ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb)))))
            from told in use(() => new CIImageInitializationOptions { ColorSpace = space }.Dictionary)
            from tags in use(() => NSDictionary<NSString, NSObject>.FromObjectsAndKeys(told.Values, told.Keys, (nint)told.Count))
-           from image in use(IO.lift(() => Optional(CIImage.FromMetalTexture(texture, tags)).ToFin(Fault.Of(MetalReason.Refused, texture.PixelFormat))))
+           from image in use(IO.lift(() => Optional(CIImage.FromMetalTexture(texture, tags)).ToFin(Fault.Of(ImagingReason.Unsupported, texture.PixelFormat))))
            select image;
 
     private static IO<PixelFrame> Pictured(PixelFrame picture)

@@ -2,12 +2,8 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Eto.Drawing;
 using Eto.Forms;
-using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Skia.Hosting;
-using Rasm.Skia.Input;
 using Rasm.Testing;
-using SkiaSharp;
 using Xunit;
 
 namespace Rasm.Skia.Eto.Tests;
@@ -33,11 +29,8 @@ public sealed partial class WpfDialogTests {
 
     [Theory(Timeout = 30000, DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(Choices))]
-    public async Task ClosingTheSystemFileDialogAnswersThePaneWithNoPath(FileChoice choice) {
+    public async Task ClosingTheSystemFileDialogGivesNoPath(FileChoice choice) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        Key pane = new Key.Ordinal(1u);
-        Key field = new Key.Named(nameof(field));
-        TaskCompletionSource<HostSignal.Received> answered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         await using RasterPage page = await RasterPage.ShownAsync(new Size(320, 240));
         nint owner = await Application.Instance.InvokeAsync(() => page.Owner.NativeHandle);
         const uint Show = 0x8002;
@@ -56,14 +49,9 @@ public sealed partial class WpfDialogTests {
         });
         Win32Exception? release;
         try {
-            await Application.Instance.InvokeAsync(() => {
-                page.Host.Listen(signal => IO.lift(() => signal is HostSignal.Received { Event: InputEvent.Picked } received && answered.TrySetResult(received))).Run();
-                page.Host.Present(page.Host.Pane(pane, PanePlane.Docked, SKRect.Create(320f, 240f)));
-                page.Host.Request(new HostRequest.Browse(pane, field, new FileRules(choice), None, SKRect.Empty)).Run();
-            });
+            Option<string> chosen = await Application.Instance.InvokeAsync(() => page.Host.Docked.Browse(new FileRules(choice), None)).WaitAsync(token);
             await closed.Task.WaitAsync(token);
-            HostSignal.Received received = await answered.Task.WaitAsync(token);
-            Assert.Equal(new HostSignal.Received(new InputEvent.Picked(field, None)) { Pane = pane }, received);
+            Assert.Equal(None, chosen);
         } finally {
             release = await Application.Instance.InvokeAsync(() => UnhookWinEvent(hook) is 0 ? new Win32Exception(Marshal.GetLastPInvokeError()) : null);
             GC.KeepAlive(shown);

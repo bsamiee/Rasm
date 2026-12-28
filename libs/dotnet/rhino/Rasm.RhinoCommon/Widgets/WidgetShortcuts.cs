@@ -6,6 +6,7 @@ using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Skia.AppKit;
 using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
@@ -130,18 +131,12 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
         => NSApplication.SharedApplication.CurrentEvent switch {
             { Type: NSEventType.FlagsChanged or NSEventType.KeyUp } => unitIO,
             { Type: NSEventType.KeyDown, Window.IsKeyWindow: true } current
-                when current.Characters is [var character] && !char.IsSurrogate(character) && current.CharactersIgnoringModifiers is [_] => Struck(current)
-                    .Map(key => new Stroke(viewport, key, MacKeys.Modifiers((ulong)current.ModifierFlags)))
+                when current.Characters is [var character] && !char.IsSurrogate(character) && current.CharactersIgnoringModifiers is [_] => current.Stroke
+                    .Map(struck => new Stroke(viewport, struck.Key, struck.Modifiers))
                     .Filter(stroke => stroke.Key.Canonical is not ConsoleKey.Escape && stroke.Available(input))
                     .Map(stroke => Dispatched(document, stroke, routing)).IfNone(IO.lift(Clear)),
             _ => IO.lift(Clear),
         };
-
-    [SupportedOSPlatform("macos")]
-    private static Option<KeyEquivalent> Struck(NSEvent current)
-        => MacKeys.Of((current.ModifierFlags.HasFlag(NSEventModifierMask.CommandKeyMask)
-            ? current.GetCharacters(NSEventModifierFlags.Command | (NSEventModifierFlags)(current.ModifierFlags & NSEventModifierMask.ShiftKeyMask))
-            : current.CharactersIgnoringModifiers) ?? "", current.KeyCode);
 
     private static IO<Unit> Dispatched(RhinoDoc document, Stroke stroke, Routing routing) {
         bool Active() => s_routing.Value.Revision == routing.Revision && Input(document).Exists(stroke.Available) && ViewportOf(document) == stroke.Viewport;

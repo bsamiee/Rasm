@@ -1,14 +1,21 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using Rasm.Typography;
 using SkiaSharp;
 using SuperLinq;
 
 namespace Rasm.Skia.Accessibility;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("What assistive technology asks of an element: an action, a command of its menu, a number or a text for its value, a selection in its text, or a change of what its list holds selected")]
+public readonly union AccessibilityAction(InputAction, Key, double, string, TextSelection, SelectionChange);
 
 public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properties, Seq<InputAction> Actions, Phase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
     internal Seq<Key> Path {
@@ -43,20 +50,23 @@ public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properti
 
     public bool Focusable => Enabled && Actions.Exists(static act => act != InputAction.ScrollToVisible);
 
-    public Option<InputEvent> Focus => Focusable ? Some<InputEvent>(new InputEvent.FocusRequested(FullPath)) : None;
+    public bool Offers(InputAction act) => act == InputAction.Focus ? Focusable : Enabled && Actions.Exists(act.Equals);
 
-    public bool Offers(InputAction act) => Enabled && Actions.Exists(act.Equals);
-
-    public Option<InputEvent> Perform(InputAction act) => Offers(act) ? Some<InputEvent>(new InputEvent.Perform(act, new EventTarget.Element(FullPath))) : None;
-
-    public Option<InputEvent> Invoke(Key command)
-        => Enabled && NamedActions.Exists(action => action.Command == command) ? Some<InputEvent>(new InputEvent.Invoke(FullPath, command)) : None;
+    [Description("The input that asks for an action, where the element offers it")]
+    public Option<InputEvent> Act(AccessibilityAction action)
+        => Some<InputEvent>(new InputEvent.Act(FullPath, action)).Filter(_ => action switch {
+            InputAction act => Offers(act),
+            Key command => Enabled && NamedActions.Exists(named => named.Command == command),
+            double => WritableRange.IsSome,
+            string => Text().Writable,
+            TextSelection => Enabled && Text().Navigable,
+            SelectionChange => Enabled && CanSelect,
+            null => false,
+        });
 
     // --- [VALUES]
 
     public Option<AccessibilityRange> WritableRange => Properties.Range.Filter(range => Enabled && range.Settable);
-
-    public Option<InputEvent> Assign(double value) => WritableRange.Map<InputEvent>(_ => new InputEvent.Assign(FullPath, value));
 
     public Option<bool> Checked => Phase.Has(StyleState.Mixed) ? None : Some(Selected);
 

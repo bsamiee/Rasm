@@ -1,38 +1,41 @@
 using System.Collections.Generic;
-using System.Reflection;
+using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
-namespace Rasm.Storage.Serialization;
+namespace Rasm.Traversals;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class LanguageExtJson : IJsonTypeInfoResolver {
-    private static readonly MethodInfo s_patch = StoreCodec.Family(Patched<object>);
+[Description("JSON of Option, Seq, Lst, Arr, Set, HashSet, Map and HashMap: a missing Option is null, a map is an object by key and every other is an array. A converter in the options for one of these comes first")]
+public sealed class LanguageExtJson : IJsonTypeInfoResolver {
+    private static readonly Func<JsonSerializerOptions, JsonTypeInfo> s_patch = Patched<object>;
 
-    private static readonly FrozenDictionary<Type, MethodInfo> s_families = new Dictionary<Type, MethodInfo> {
-        [typeof(Option<>)] = StoreCodec.Family(Optional<object>),
-        [typeof(Seq<>)] = StoreCodec.Family(Sequence<object>),
-        [typeof(Lst<>)] = StoreCodec.Family(Listed<object>),
-        [typeof(Arr<>)] = StoreCodec.Family(Arrayed<object>),
-        [typeof(Set<>)] = StoreCodec.Family(Ordered<object>),
-        [typeof(LanguageExt.HashSet<>)] = StoreCodec.Family(Hashed<object>),
-        [typeof(Map<,>)] = StoreCodec.Family(Mapped<object, object>),
-        [typeof(HashMap<,>)] = StoreCodec.Family(HashMapped<object, object>),
+    private static readonly FrozenDictionary<Type, Func<JsonSerializerOptions, JsonTypeInfo>> s_families = new Dictionary<Type, Func<JsonSerializerOptions, JsonTypeInfo>> {
+        [typeof(Option<>)] = Optional<object>,
+        [typeof(Seq<>)] = Sequence<object>,
+        [typeof(Lst<>)] = Listed<object>,
+        [typeof(Arr<>)] = Arrayed<object>,
+        [typeof(Set<>)] = Ordered<object>,
+        [typeof(LanguageExt.HashSet<>)] = Hashed<object>,
+        [typeof(Map<,>)] = Mapped<object, object>,
+        [typeof(HashMap<,>)] = HashMapped<object, object>,
     }.ToFrozenDictionary();
 
-    internal static LanguageExtJson Instance { get; } = new();
+    public static LanguageExtJson Instance { get; } = new();
 
     public JsonTypeInfo? GetTypeInfo(Type type, JsonSerializerOptions options)
         => type switch {
-            { IsConstructedGenericType: true, GenericTypeArguments: [{ IsConstructedGenericType: true } inner] }
-                when type.GetGenericTypeDefinition() == typeof(Option<>) && inner.GetGenericTypeDefinition() == typeof(Option<>)
-                => StoreCodec.Closed<Func<JsonSerializerOptions, JsonTypeInfo>>(s_patch, inner.GenericTypeArguments)(options),
-            { IsConstructedGenericType: true } when s_families.TryGetValue(type.GetGenericTypeDefinition(), out MethodInfo? family)
-                => StoreCodec.Closed<Func<JsonSerializerOptions, JsonTypeInfo>>(family, type.GenericTypeArguments)(options),
-            _ => null,
+            { IsConstructedGenericType: false } => null,
+            _ when !s_families.ContainsKey(type.GetGenericTypeDefinition()) || options.Converters.Any(converter => converter.CanConvert(type)) => null,
+            { GenericTypeArguments: [{ IsConstructedGenericType: true } inner] }
+                when type.GetGenericTypeDefinition() == typeof(Option<>) && inner.GetGenericTypeDefinition() == typeof(Option<>) => Closed(s_patch, inner.GenericTypeArguments)(options),
+            _ => Closed(s_families[type.GetGenericTypeDefinition()], type.GenericTypeArguments)(options),
         };
+
+    private static Func<JsonSerializerOptions, JsonTypeInfo> Closed(Func<JsonSerializerOptions, JsonTypeInfo> family, Type[] arguments)
+        => family.Method.GetGenericMethodDefinition().MakeGenericMethod(arguments).CreateDelegate<Func<JsonSerializerOptions, JsonTypeInfo>>();
 
     private static JsonTypeInfo<Option<Option<TItem>>> Patched<TItem>(JsonSerializerOptions options)
         => JsonMetadataServices.CreateValueInfo<Option<Option<TItem>>>(options, new OptionPatchJson<TItem>());

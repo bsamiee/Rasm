@@ -16,6 +16,7 @@ using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
+using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
@@ -66,8 +67,8 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
     internal static IO<Fixture<Seq<QueuedRender>>> Prints(params Seq<QueuedRender> entries)
         => IO.lift(() => RhinoHost.OwnedFixture(entries, _ => KeptFrames.Drop(entries.Map(static entry => entry.Id)).OnMainThread));
 
-    internal static IO<GradedFrame> Opened(RhinoDoc doc, KeptGeneration kept)
-        => KeptFrames.Find(doc, kept, KeptSize.Print).Bind(found => use(IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, kept)))));
+    internal static IO<GradedFrame> Opened(RhinoDoc doc, KeptGeneration kept, KeptSize? size = null)
+        => KeptFrames.Find(doc, kept, size ?? KeptSize.Print).Bind(found => use(IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, kept)))));
 
     internal async Task<(FolderPath Folder, OutputCapture Capture)> PlacedAsync(params Seq<OutputTarget> targets) {
         FolderPath folder = FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail();

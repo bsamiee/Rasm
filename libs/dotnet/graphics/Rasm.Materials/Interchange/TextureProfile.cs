@@ -2,10 +2,12 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Rasm.Imaging;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Maps;
+using Rasm.Traversals;
 
 namespace Rasm.Materials.Interchange;
 
@@ -181,7 +183,7 @@ internal sealed record TextureListing(
     ImmutableDictionary<string, Seq<TextureFile>> Profiles, ImmutableDictionary<string, TextureKind> FileNames, ImmutableDictionary<string, TextureLane> PackedLetters) {
     internal static JsonSerializerOptions Json { get; } = new(JsonSerializerOptions.Strict) {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, IgnoreReadOnlyProperties = true,
-        Converters = { new SeqConverterFactory() },
+        TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver()),
     };
 
     internal static TextureListing Current { get; } = JsonSerializer.Deserialize<TextureListing>(MaterialListing.Source.Span, Json) ?? throw new JsonException(nameof(TextureListing));

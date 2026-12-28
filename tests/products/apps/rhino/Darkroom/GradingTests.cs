@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Numerics;
+using CsCheck;
 using Darkroom.Filmstrips;
 using Darkroom.Grading;
+using Darkroom.Pictures;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -11,8 +14,8 @@ using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Controls.Forms;
 using Rhino;
 using Xunit;
 
@@ -40,22 +43,89 @@ public sealed class GradingTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task TheLightControlsGradeTheWholePictureAndLeaveLocalCorrectionsAsTheyWere() {
+    public async Task CancellingTheFirstWarmthDragRemovesTheNewBaseAndLeavesTheLocalCorrectionAlone() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect cooled = EffectSamples.Entry(WhiteBalance.Default) with { Where = Coverage.Shadows };
-        Effect glowing = EffectSamples.Entry(GlareScene.Bloom) with { Where = Coverage.Shadows, Mix = 0.8f };
-        Effect<GlareScene> dark = EffectSamples.Entry(GlareScene.Bloom with { Causes = [] }) with { Mix = 0f };
-        EffectChain Graded(Effect<GlareScene> glow)
-            => BaseAdjustments.Warmth.Written(Studio.Room(doc) with { Stack = EffectChain.Validated([cooled, glowing, glow]).ThrowIfFail() }, new(3200d))
-                .Bind(static warm => BaseAdjustments.Glow.Written(warm, Fraction.Half)).ThrowIfFail().Stack;
+        Effect local = EffectSamples.Entry(WhiteBalance.Default) with { Where = Coverage.Shadows };
+        EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local)).ThrowIfFail();
+        Workspace room = Studio.Room(doc) with { Stack = stack, View = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
 
-        EffectChain revived = Graded(dark);
-        Effect<GlareScene> faint = dark with { State = GlareScene.Veil };
+        (EffectChain dragged, EffectChain released) = await RhinoHost.RunAsync((
+            from store in use(StateSource.Held(room).Open(new(CultureInfo.InvariantCulture)))
+            from before in store.Now
+            let hand = BaseAdjustments.Warmth.In(before)
+            from started in hand.Write(EditPhase.Begin, new(3200d))
+            from moved in hand.Write(EditPhase.Preview, new(3200d))
+            from preview in store.Now
+            from escaped in hand.Write(EditPhase.Cancel, new(3200d))
+            from after in store.Now
+            select (Assert.Single(preview.Targets).Stack, Assert.Single(after.Targets).Stack)).Bracket().OnMainThread);
 
-        Assert.Equal(3200d, Assert.Single(revived.Effects.OfType<Effect<WhiteBalance>>(), static effect => effect.Where == Coverage.Whole).State.White.Cct);
-        Assert.Equal(Seq(cooled, glowing), revived.Effects.Filter(static effect => effect.Where != Coverage.Whole));
-        Assert.Contains(dark with { Mix = 0.5f, State = GlareScene.Bloom }, revived.Effects);
-        Assert.Contains(faint with { Mix = 0.5f }, Graded(faint).Effects);
+        Assert.Contains(local, dragged.Effects);
+        Assert.Equal(3200d, Assert.Single(dragged.Effects.OfType<Effect<WhiteBalance>>(), static effect => effect.Where == Coverage.Whole).State.White.Cct);
+        Assert.Equal(stack.Effects, released.Effects);
+    }
+
+    [Theory]
+    [InlineData(0f, true)]
+    [InlineData(0.23f, false)]
+    public async Task GlowChangesTheMixAndRevivesOnlyAZeroStrength(float share, bool revived) {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Effect<GlareScene> whole = EffectSamples.Entry(GlareScene.Bloom with { Causes = [new GlareCause { Kind = new GlareHalo { Share = new Vector3(share) } }] }) with { Mix = 0f };
+        Effect<GlareScene> local = whole with { Id = Guid.NewGuid(), Where = Coverage.Shadows, Mix = 0.8f };
+        EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local), new EffectEdit.Insert(whole)).ThrowIfFail();
+
+        Workspace changed = BaseAdjustments.Glow.Written(Studio.Room(doc) with { Stack = stack }, Fraction.Half).ThrowIfFail();
+
+        Assert.Equal(Seq(local, whole with { Mix = 0.5f, State = revived ? GlareScene.Bloom : whole.State }), toSeq(changed.Stack.Effects.OfType<Effect<GlareScene>>()));
+    }
+
+    [Fact]
+    public async Task EditingOneFilmByIdReplacesItInPlacePassesTheEditsRefusalAndRefusesAnIdTheStackLacks() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Effect first = EffectSamples.Entry(new SceneExposure(-1.5f));
+        Effect second = EffectSamples.Entry(new SceneExposure(0.75f));
+        Workspace room = Studio.Room(doc) with { Stack = EffectChain.Validated([first, second]).ThrowIfFail() };
+
+        Workspace edited = room.Edited(second.Id, static effect => effect with { Mix = 0.25f }).ThrowIfFail();
+
+        Assert.Equal(Seq(first, second with { Mix = 0.25f }), edited.Stack.Effects);
+        Expect.FailedReason(room.Edited(second.Id, static effect => Fault.Of(FinishingReason.LookChannels, effect.Id)), FinishingReason.LookChannels);
+        Expect.FailedReason(room.Edited(Guid.NewGuid(), static effect => effect), FinishingReason.Missing);
+    }
+
+    [Fact]
+    public void HoveringPreviewsTheSameIndependentCopyThatClickingInserts() {
+        EffectKind light = EffectSamples.Entry(SceneExposure.Default).Kind;
+        EffectKind print = EffectSamples.Entry(Posterize.Default).Kind;
+        Effect formation = EffectSamples.Entry(ImageFormation.Default);
+        EffectChain preview = EffectChain.Validated([formation]).ThrowIfFail().TryInsert(light.First).ThrowIfFail().Stack;
+        Assert.Equal(SceneExposure.Default, Assert.Single(preview.Effects.OfType<Effect<SceneExposure>>()).State);
+
+        Gen.Bool.Array[1, 16].Sample(choices => {
+            Effect<SceneExposure> held = EffectSamples.Entry(new SceneExposure(-2f));
+            Seq<bool> clicks = [.. choices, true, false, false];
+            EffectChain clicked = clicks.Fold(EffectChain.Validated([held, formation]).ThrowIfFail(), (stack, scene) =>
+                stack.Applied(stack.TryInsert((scene ? light : print).First).ThrowIfFail().Edit).ThrowIfFail());
+            (EffectEdit.Insert click, EffectChain hovered) = clicked.TryInsert(light.First).ThrowIfFail();
+            Assert.Equal(clicked.Applied(click).ThrowIfFail().Effects, hovered.Effects);
+            Assert.Equal(clicked.Effects, hovered.Effects.Filter(effect => clicked.Find(effect.Id).IsSome));
+            Assert.Equal(held, clicked.Effects[0]);
+            Assert.Distinct(clicked.Effects.Map(static effect => effect.Id));
+            int scenes = 1 + clicks.Count(static scene => scene);
+            Seq<EffectKind> order = [.. Enumerable.Repeat(light, scenes), formation.Kind, .. Enumerable.Repeat(print, clicks.Count + 1 - scenes)];
+            Assert.Equal(order, clicked.Effects.Map(static effect => effect.Kind));
+            Assert.Equal(formation, clicked.Effects[scenes]);
+        });
+    }
+
+    [Fact]
+    public void HoveringDefocusPreviewsItsDeclaredAperture() {
+        EffectKind blur = EffectSamples.Entry(Defocus.Default).Kind;
+        Effect<Defocus> preview = Assert.Single(EffectChain.Empty.TryInsert(blur.First).ThrowIfFail().Stack.Effects.OfType<Effect<Defocus>>());
+        Property<Effect, ShortSideLength> radius = Effect.Setting(static (Defocus state) => state.Radius.Value);
+
+        Assert.Equal(Defocus.Default.Radius.Value, preview.State.Radius.Value);
+        Assert.True(radius.Domain(preview).Admitted(preview.State.Radius.Value).IsSucc);
     }
 
     [Fact]
@@ -74,6 +144,7 @@ public sealed class GradingTests(Fixtures fixtures) {
         Exposed(bands[1], -0.375f, -0.125f, 0.125f, 0.375f, 0.625f);
 
         void Exposed(Seq<TestBand> shown, params Seq<float> values)
-            => Assert.Equal(values.Map(value => Seq<Effect>(other, picked with { State = new SceneExposure(value) })), shown.Map(static band => Assert.Single(band.Chain.ToSeq()).Effects));
+            => Assert.Equal(values.Map(value => (value == picked.State.Stops, Seq<Effect>(other, picked with { State = new SceneExposure(value) }))),
+                shown.Map(static band => (band.Current, Assert.Single(band.Chain.ToSeq()).Effects)));
     }
 }

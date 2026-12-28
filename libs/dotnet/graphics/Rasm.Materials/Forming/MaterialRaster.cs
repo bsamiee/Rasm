@@ -61,6 +61,8 @@ public sealed record MaterialWindow {
     [Description("Texels of the domain along each side of one that is written")]
     public uint Reduction { get; init; } = 1u;
 
+    internal Seq<SurfaceTexture> Textures => Planes.Map(static plane => plane.Texture) + Rows.Map(static rows => rows.Texture).ToSeq();
+
     internal unsafe material_window Parameters(MaterialLibrary library, PinnedMemory pins) => new() {
         planes = pins.Of<material_plane>(Planes.Map(plane => plane.Parameters(library, pins)).ToArray()),
         plane_count = (nuint)Planes.Count,
@@ -152,21 +154,17 @@ public sealed unsafe class MaterialRaster : IDisposable {
 
     internal static IO<MaterialRaster> Of(MaterialProgram program, MaterialDomain domain, float memory, WorkPace pace)
         => IO.lift(() => {
-            using PinnedMemory pins = new();
-            material_domain planned = domain.Parameters(program, pins);
-            material_environment around = domain.Surroundings.Parameters(program.Library, pins);
             Atom<Option<Unfinished>> unfinished = Atom(Option<Unfinished>.None);
             material_interface* table = program.Library.Table;
-            return from extent in PixelExtent.Validated((int)planned.width, (int)planned.height)
-                   from session in MaterialSession.Of(program, domain, (form, instance, error) => {
-                       (material_domain over, material_environment beside) = (planned, around);
-                       material_bake* made = null;
-                       return (table->bake_create(form, instance, &over, &beside, memory, pace.Parameters, &made, error), (nint)made);
-                   }, address => {
-                       table->bake_destroy((material_bake*)address);
-                       ignore(Abandoned(unfinished));
-                   })
-                   select new MaterialRaster(session, unfinished, extent, domain.Placement(planned));
+            return from planned in MaterialSession.Of(program, domain, (form, instance, over, around, error) => {
+                material_bake* made = null;
+                return (table->bake_create(form, instance, over, around, memory, pace.Parameters, &made, error), (nint)made);
+            }, address => {
+                table->bake_destroy((material_bake*)address);
+                ignore(Abandoned(unfinished));
+            })
+                   from extent in PixelExtent.Validated((int)planned.Domain.width, (int)planned.Domain.height)
+                   select new MaterialRaster(planned.Session, unfinished, extent, domain.Placement(planned.Domain));
         });
 
     [Description("Stops what is running and lets go of what the bake holds. Finished textures stay with whoever asked for them")]
@@ -246,10 +244,10 @@ public sealed unsafe class MaterialRaster : IDisposable {
     [Description("Fills textures of the caller. A write that was stopped goes on when the same window is asked for again")]
     public IO<Unit> Write(MaterialWindow window, Option<IProgress<double>> progress = default) => _session.InTurn(Written(window, progress));
 
-    private IO<Unit> Written(MaterialWindow window, Option<IProgress<double>> progress, Seq<SurfaceTexture> targets = default) => Writing(window, 0u, progress, targets).Map(static _ => unit);
+    private IO<Unit> Written(MaterialWindow window, Option<IProgress<double>> progress) => Writing(window, 0u, progress).Map(static _ => unit);
 
-    private IO<double> Writing(MaterialWindow window, uint parts, Option<IProgress<double>> progress, Seq<SurfaceTexture> targets = default)
-        => _session.Watched((address, cancelled, share, error) => (Sent(window, 0, parts, cancelled, share, address, error), *share), window, progress, targets);
+    private IO<double> Writing(MaterialWindow window, uint parts, Option<IProgress<double>> progress)
+        => _session.Watched((address, cancelled, share, error) => (Sent(window, 0, parts, cancelled, share, address, error), *share), window, progress, window.Textures);
 
     [Description("Measures so many parts more. None until every part is measured")]
     public IO<Option<MaterialMeasure>> Advance(uint parts, Seq<material_property> properties = default)
@@ -287,7 +285,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
                None: () => Begun(asked, reduction, Part(progress, 0d, MeasureShare))))
            from written in planes.Textures.IsEmpty ? unitIO : Written(new MaterialWindow {
                Planes = planes.Textures.Map(static row => new MaterialPlane(row.Texture, MaterialPlane.Every(row.Property))).Strict(), Reduction = reduction,
-           }, Part(progress, MeasureShare, 1d - MeasureShare), planes.Textures.Map(static row => row.Texture)).Catch(static error => !error.Is(Errors.Cancelled), error =>
+           }, Part(progress, MeasureShare, 1d - MeasureShare)).Catch(static error => !error.Is(Errors.Cancelled), error =>
                IO.lift(() => Abandoned(_unfinished)).Bind(_ => IO.fail<Unit>(error)))
            from finished in IO.lift(() => _unfinished.Swap(static _ => None))
            select planes;
@@ -320,7 +318,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
                 from targets in varying.MapM(property => use(Library.Texture(size, property.Channel.Lanes)).Map(texture => (Property: property, Texture: texture)))
                 from written in Written(new MaterialWindow {
                     Planes = targets.Map(static target => new MaterialPlane(target.Texture, MaterialPlane.Every(target.Property))).Strict(), First = window.Location,
-                }, Part(progress, window, area), targets.Map(static target => target.Texture))
+                }, Part(progress, window, area))
                 from planes in IO.lift(() => targets.Traverse(target =>
                     PropertyPlane.Of(target.Property, Extent, window, () => target.Texture.Texels<float>(), covered(target.Property))).As())
                 from part in IO.lift(MaterialMaps.Of(constants, planes))

@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO.Hashing;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using LanguageExt.Traits.Domain;
@@ -20,10 +22,34 @@ namespace Rasm.Materials.Designs;
 
 [Description("Picture a design shows, and the slot that shows it")]
 public sealed record MaterialImage(string Place, string Path, bool Color) {
+    internal static readonly OutputDepth SavedDepth = OutputDepth.Float32;
+    private static readonly ConditionalWeakTable<PixelFrame, StrongBox<UInt128>> s_written = [];
+
     [Description("Held in memory, under a path made from its content. No file stands there until the design is saved")]
     public Option<PixelFrame> Picture { get; init; }
 
     public IO<PixelFrame> Open() => Picture.Map(static held => IO.pure(held)).IfNone(() => ImageFile.Read(Path, values: !Color));
+
+    [Description("One number for its content, the same in memory as in the file a design saves it to")]
+    internal IO<UInt128> Digest => Picture.Match(
+        Some: held => IO.lift(() => s_written.TryGetValue(held, out StrongBox<UInt128>? known) ? Some(known.Value) : None).Bind(known => known.Match(Some: IO.pure, None: () => Written(held))),
+        None: () => MaterialReason.Found(Path, use(IO.lift(() =>
+            new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous))).Bind(static stream => Read(stream)).Bracket()));
+
+    private IO<UInt128> Written(PixelFrame picture)
+        => (from stream in use(static () => new MemoryStream())
+            from file in IO.lift(ImageFile.Of(picture, Path, SavedDepth))
+            from written in file.Write(FileMetadata.Empty, stream)
+            from started in IO.lift(() => stream.Position = 0L)
+            from number in Read(stream)
+            from kept in IO.lift(() => s_written.AddOrUpdate(picture, new StrongBox<UInt128>(number)))
+            select number).Bracket();
+
+    private static IO<UInt128> Read(Stream stream) => IO.liftAsync(async environment => {
+        XxHash128 digest = new XxHash128().Integer(stream.Length);
+        await digest.AppendAsync(stream, environment.Token).ConfigureAwait(false);
+        return digest.GetCurrentHashAsUInt128();
+    });
 }
 
 [Description("""
@@ -163,7 +189,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
            let folder = file.Folder.To()
            let whole = Whole()
            from drawn in toSeq(whole.Pictures.AsIterable()).Filter(row => whole.Images.Exists(image => string.Equals(image.Path, row.Key, StringComparison.Ordinal)))
-               .IterM(row => ((PixelStream)row.Value).Save(Path.Combine(folder, row.Key), OutputDepth.Float32))
+               .IterM(row => ((PixelStream)row.Value).Save(Path.Combine(folder, row.Key), MaterialImage.SavedDepth))
            from moved in IO.lift(() => whole.Relocated(folder))
            from saved in FilePublication.Write(file, stream => IO.liftVAsync(environment => stream.WriteAsync(Encoding.UTF8.GetBytes(moved.To()), environment.Token).ToUnit()), durability: Durability.Atomic)
            select moved with { Pictures = HashMap<string, PixelFrame>() };
@@ -186,21 +212,22 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             Some: picture => image with { Picture = picture },
             None: () => image with { Path = image.Path.Length is 0 ? "" : Origin.Match(Some: folder => Path.GetFullPath(image.Path, folder), None: () => Path.GetFullPath(image.Path)) })).Strict()).IfFail([]);
 
-    [Description("One number for the content of all its pictures, read from their files")]
-    public IO<UInt128> AssetDigest
-        => from digest in IO.lift(static () => new XxHash128())
-           from appended in toSeq(Images.DistinctBy(static image => image.Path)).IterM(image => image.Picture.IsSome
-               ? IO.lift(() => ignore(digest.Text(image.Path)))
-               : IO.liftAsync(async environment => {
-                   FileStream stream = new(image.Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous);
-                   await using (stream.ConfigureAwait(false)) {
-                       _ = digest.Text(image.Path).Integer(stream.Length);
-                       await digest.AppendAsync(stream, environment.Token).ConfigureAwait(false);
-                   }
-
-                   return unit;
-               }))
-           select digest.GetCurrentHashAsUInt128();
+    [Description("""
+        One number for all it states: its stages, the state it shows and the content of its pictures. Where the pictures lie does not count, and one held in memory counts as the file it is saved to.
+        Fails with MaterialReason.Missing and the path where a picture is not there
+        """)]
+    public IO<UInt128> Identity {
+        get {
+            MaterialDesign whole = Whole();
+            Seq<MaterialImage> shown = (whole.Images + Images).Filter(static image => image.Path.Length > 0).Strict();
+            return from numbers in toSeq(shown.DistinctBy(static image => image.Path)).MapM(static image => image.Digest.Map(number => (image.Path, Number: number)))
+                   let known = toHashMap(numbers)
+                   from placeless in IO.lift(shown.IsEmpty ? whole : whole.Edit([.. whole.Images.Filter(static image => image.Path.Length > 0).DistinctBy(static image => image.Place)
+                       .Select(image => MaterialEdit.Set(image.Place, known[image.Path].ToString("x32", CultureInfo.InvariantCulture)))]))
+                   select ContentKeys.Of(nameof(Identity), hash => hash.Text(placeless.To()).Optional(State, static (held, state) => held.Text(state))
+                       .Rows(shown, (held, image) => held.Integer(known[image.Path])));
+        }
+    }
 
     // --- [READING]
 

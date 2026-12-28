@@ -94,6 +94,21 @@ internal sealed class Reach : IDefined<ObjectDefinition> {
         });
 }
 
+internal sealed record Even(double Share);
+
+internal sealed record Beside(Curve Edge, double Reach = 0.5);
+
+internal readonly union Fade(Even, Beside);
+
+internal sealed class Fading : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x83f5c20e, 0x6a1b, 0x4d79, 0xb0, 0x3c, 0xe7, 0x14, 0x9f, 0x52, 0x8d, 0x26),
+        static (Fade fade) => fade switch {
+            Even { Share: var share } => share,
+            Beside { Reach: var reach } => reach,
+        });
+}
+
 internal closed record Swing {
     public static Swing Level { get; } = new Plain(nameof(Level));
 
@@ -271,6 +286,21 @@ public sealed class PortTests {
             let third = shown()
             from again in Definition.Solved<double>(graph)
             from observed in IO.lift(() => Assert.Equal(((true, Seq(0.5)), (false, Seq(-1d)), (true, Seq(0.5))), ((first, angle), (second, spine), (third, again))))
+            select unit).Bracket());
+
+    [Fact]
+    public Task AnEmptySocketOfARecordCaseNamesTheDefaultThatAppliesOnceTheCaseIsSupplied()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Fading>()
+            let inputs = toHashMap(toSeq(graph.Component.Parameters.Inputs).Map(static input => (Wire.Keyed(input).Label, input)))
+            from filled in graph.Document.Edit(("Fill", "Edge"), DocumentEdit.SetData(inputs["fade_Beside_Edge"],
+                Garden.TreeFromList<Curve>([new LineCurve(Point3d.Origin, new Point3d(1, 0, 0))])))
+            from faded in Definition.Solved<double>(graph)
+            from observed in IO.lift(() => {
+                Assert.Equal(0, inputs["fade_Beside_Reach"].PersistentDataWeak.ItemCount);
+                Assert.EndsWith("0.5 when empty.", inputs["fade_Beside_Reach"].Nomen.Info, StringComparison.Ordinal);
+                Assert.Equal([0.5], faded);
+            })
             select unit).Bracket());
 
     // --- [OUTPUTS]

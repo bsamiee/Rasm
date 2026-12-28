@@ -7,11 +7,11 @@ namespace Rasm.Skia.Input;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record FrameSchedule {
-    public sealed record Event : FrameSchedule;
+    internal sealed record Event : FrameSchedule;
 
-    public sealed record Frame : FrameSchedule;
+    internal sealed record Frame : FrameSchedule;
 
-    public sealed record At(NodaTime.Duration Due) : FrameSchedule;
+    internal sealed record At(NodaTime.Duration Due) : FrameSchedule;
 
     internal FrameSchedule Sooner(FrameSchedule other)
         => (this, other) switch {
@@ -64,7 +64,7 @@ internal sealed record Timers {
             Hovers = mount.Laid.Openings.Pending(map, pointers.Pointer).Map((path, delay) => Hovers.Find(path).IfNone(() => now + delay)),
             Rest = Armed(Rest, from path in mount.HelpTarget
                                where pointers.HelpDismissed != Some(path) && pointers.Help.ForAll(help => help.Node != path)
-                               select (path, mount.Waits.Rest)),
+                               select (path, mount.Theme.Host.HelpDelay)),
             Repeats = Armed(Repeats, from tracking in pressed
                                      from owner in map.EnabledInteractionAt(tracking.Owner)
                                      from button in Optional(owner.Interaction as Interaction.Press)
@@ -73,12 +73,12 @@ internal sealed record Timers {
             Held = Armed(Held, from tracking in pressed
                                where !tracking.Opened
                                from view in map.OpeningAround(tracking.Owner, static held => held.Opening.Trigger is Trigger.Held)
-                               select (view.Anchor, mount.Waits.Held)),
+                               select (view.Anchor, mount.Theme.Host.HoldDelay)),
             Holding = Armed(Holding, from tracking in pressed
                                      where !tracking.Rested && mount.Laid.FadesWhileHeld
                                      from owner in map.EnabledInteractionAt(tracking.Owner)
                                      where owner.Interaction.Edits
-                                     select (tracking.Owner, mount.Waits.Held)),
+                                     select (tracking.Owner, mount.Theme.Host.HoldDelay)),
         };
 
         Option<(Seq<Key> Node, NodaTime.Duration Due)> Armed(Option<(Seq<Key> Node, NodaTime.Duration Due)> held, Option<(Seq<Key> Node, NodaTime.Duration Wait)> wanted)

@@ -114,9 +114,22 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal Seq<double> Piers => toSeq(Range(0, int.Max(0, Row.Bays - 1))).Map(PierAfter).Strict();
 
-    internal double Pier => PierAfter(Row.Lead);
+    internal int PierBay => int.Max(0, int.Min(Row.Lead, Row.Bays - 2));
 
-    private double PierAfter(int bay) => Row.Piers.IsEmpty ? FootAt(bay) + FootAt(bay + 1) : Row.Piers[bay % Row.Piers.Count];
+    internal double Pier => PierAfter(PierBay);
+
+    internal double PierLimit
+        => toSeq(Range(0, int.Max(1, Row.Bays - 1))).Filter(bay => Row.Piers.IsEmpty || bay % Row.Piers.Count == PierBay % Row.Piers.Count).Map(FeetAfter).Max(0d);
+
+    internal double FootLimit
+        => Row.Piers.IsEmpty ? double.PositiveInfinity : toSeq(Range(0, int.Max(0, Row.Bays - 1))).Choose(bay => {
+            Seq<int> altered = Seq(bay, bay + 1).Filter(side => Row.OwnAt(side).IsSome).Strict();
+            return altered.Count < 2 ? Some((PierAfter(bay) - altered.Sum(side => FootAt(side))) / (2 - altered.Count)) : None;
+        }).Min(double.PositiveInfinity);
+
+    private double PierAfter(int bay) => Row.Piers.IsEmpty ? FeetAfter(bay) : Row.Piers[bay % Row.Piers.Count];
+
+    private double FeetAfter(int bay) => FootAt(bay) + FootAt(bay + 1);
 
     private double FootAt(int bay) => Row.OwnAt(bay).IfNone(this).Ring.Map(static ring => ring.Foot).IfNone(0d);
 
@@ -177,7 +190,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
                && held.CrestElevation.ForAll(double.IsFinite)),
                ArchReason.Degenerate, Wall)
            from piers in Fault.Unless(Row.Piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.Degenerate, Row.Piers)
-           from apart in Fault.Unless(Row.Piers.IsEmpty || Piers.Map((pier, bay) => pier >= FootAt(bay) + FootAt(bay + 1)).ForAll(identity),
+           from apart in Fault.Unless(Row.Piers.IsEmpty || Piers.Map((pier, bay) => pier >= FeetAfter(bay) - RhinoMath.ZeroTolerance).ForAll(identity),
                ArchReason.RingsOverlap, Row.Piers)
            from ring in Ring.Traverse(held => Accepted(held, tolerance)).As()
            let accepted = Ring == ring ? this : this with { Ring = ring }

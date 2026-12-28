@@ -4,9 +4,11 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 
 namespace Rasm.Materials.Interchange;
 
@@ -57,7 +59,8 @@ public sealed record FidelityTable(string Reader, FidelityRule Otherwise, HashMa
 
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower), new OptionConverterFactory(), new SeqConverterFactory() },
+        TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver()),
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
     private static readonly FrozenDictionary<string, FidelityTable> s_listed = Read(MaterialListing.Source.Span);
 

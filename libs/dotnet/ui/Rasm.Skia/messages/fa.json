@@ -107,6 +107,7 @@
     "InputAction.Confirm": "تأیید",
     "InputAction.Cancel": "لغو",
     "InputAction.ShowMenu": "نمایش منو",
+    "InputAction.Focus": "تمرکز",
     "InputAction.ScrollToVisible": "آوردن به محدودهٔ دید",
     "InputAction.Increment": "افزایش",
     "InputAction.Decrement": "کاهش",

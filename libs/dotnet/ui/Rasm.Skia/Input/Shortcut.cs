@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Rasm.Editing;
@@ -26,21 +27,21 @@ public closed record Shortcut(KeyEquivalent Key) {
 
     public KeyModifiers Modifiers { get; init; } = KeyModifiers.Primary;
 
+    [Description("Typed as text in a field, so it rests while a field has the keyboard")]
     internal bool Rests
-        => (Modifiers.Canonical & (KeyModifiers.Primary | KeyModifiers.Control | KeyModifiers.Option)) is KeyModifiers.None
-            && Key.Canonical is not (ConsoleKey and >= ConsoleKey.F1 and <= ConsoleKey.F24);
+        => (Modifiers & ~KeyModifiers.Shift) is KeyModifiers.None && Key.Canonical is not (ConsoleKey and >= ConsoleKey.F1 and <= ConsoleKey.F24);
 
     // --- [MATCHING]
 
     public virtual bool Equals([NotNullWhen(true)] Shortcut? other)
-        => other is not null && EqualityContract == other.EqualityContract && Modifiers.Canonical == other.Modifiers.Canonical && Key.Canonical == other.Key.Canonical;
+        => other is not null && EqualityContract == other.EqualityContract && Modifiers == other.Modifiers && Key.Canonical == other.Key.Canonical;
 
-    public override int GetHashCode() => HashCode.Combine(EqualityContract, Modifiers.Canonical, Key.Canonical);
+    public override int GetHashCode() => HashCode.Combine(EqualityContract, Modifiers, Key.Canonical);
 
     public Seq<(KeyEquivalent Key, KeyModifiers Modifiers)> Sequence
         => this switch {
-            Pressed pressed => pressed.Strokes.Map(static chord => (Key: chord.Key.Canonical, Modifiers: chord.Modifiers.Canonical)),
-            Held => [(Key.Canonical, Modifiers.Canonical)],
+            Pressed pressed => pressed.Strokes.Map(static chord => (Key: chord.Key.Canonical, chord.Modifiers)),
+            Held => [(Key.Canonical, Modifiers)],
         };
 
     public bool Struck(KeyEquivalent key, KeyModifiers modifiers, ModifierConvention? convention = null)
@@ -54,19 +55,20 @@ public closed record Shortcut(KeyEquivalent Key) {
 
     // --- [CHORDS]
 
+    [Description("What one stroke fires and what it arms for the next. Shortcuts that wait for this stroke come before the others")]
     public static (Seq<TTarget> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advance<TTarget>(
         Seq<(TTarget Target, Shortcut Keys)> bindings, Seq<(TTarget Target, Pressed Pending)> armed, KeyEquivalent key, KeyModifiers modifiers, ModifierConvention? convention = null) {
-        bool Strikes((TTarget Target, Shortcut Keys) row) => row.Keys.Struck(key, modifiers, convention);
-        Seq<(TTarget Target, Shortcut Keys)> continued = armed.Map(static row => (row.Target, Keys: (Shortcut)row.Pending)).Filter(Strikes).Strict();
-        (Seq<(TTarget Target, Shortcut Keys)> fired, Seq<(TTarget Target, Pressed Next)> next) = Advance(continued.IsEmpty ? bindings.Filter(Strikes) : continued);
-        return (fired.Map(static entry => entry.Target), next);
+        (Seq<(TTarget Target, Shortcut Keys)> fired, Seq<(TTarget Target, Pressed Next)> next) = Advanced(bindings, armed, keys => keys.Struck(key, modifiers, convention));
+        return (fired.Map(static row => row.Target), next);
     }
 
-    public static (Seq<(TTarget Target, Shortcut Keys)> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advance<TTarget>(
-        Seq<(TTarget Target, Shortcut Keys)> struck)
-        => struck.Strict().Partition(static row => row.Keys is Pressed { Then.IsSome: true }) switch {
-            (var pending, var fired) => (fired, pending.Choose(static row => row.Keys is Pressed { Then: var then } ? then.Map(rest => (row.Target, rest)) : None)),
+    internal static (Seq<(TTarget Target, Shortcut Keys)> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advanced<TTarget>(
+        Seq<(TTarget Target, Shortcut Keys)> bindings, Seq<(TTarget Target, Pressed Pending)> armed, Func<Shortcut, bool> struck) {
+        Seq<(TTarget Target, Shortcut Keys)> continued = armed.Map(static row => (row.Target, Keys: (Shortcut)row.Pending)).Filter(row => struck(row.Keys)).Strict();
+        return (continued.IsEmpty ? bindings.Filter(row => struck(row.Keys)).Strict() : continued).Partition(static row => row.Keys is Pressed { Then.IsSome: true }) switch {
+            (var pending, var fired) => (fired, pending.Choose(static row => row.Keys is Pressed { Then: var then } ? then.Map(rest => (row.Target, rest)) : None).Strict()),
         };
+    }
 
     // --- [SPELLING]
 
@@ -87,5 +89,17 @@ public closed record Shortcut(KeyEquivalent Key) {
                 return s_named.TryGetValue(key, out ConsoleKey named)
                     ? catalog.Localized(culture ?? CultureInfo.CurrentUICulture, $"{nameof(ConsoleKey)}.{named}", plain) : plain;
             });
+    }
+}
+
+internal sealed record PendingChord<TTarget>(Seq<(TTarget Target, Shortcut.Pressed Next)> Armed, NodaTime.Duration Due) {
+    internal Option<PendingChord<TTarget>> Filtered(Func<TTarget, bool> keep)
+        => Some(this with { Armed = Armed.Filter(row => keep(row.Target)).Strict() }).Filter(static kept => !kept.Armed.IsEmpty);
+
+    internal static (Option<(TTarget Target, Shortcut Keys)> Fired, Option<PendingChord<TTarget>> Pending) Struck(
+        Option<PendingChord<TTarget>> pending, Seq<(TTarget Target, Shortcut Keys)> bindings, Func<Shortcut, bool> struck, NodaTime.Duration now, NodaTime.Duration wait) {
+        (Seq<(TTarget Target, Shortcut Keys)> fired, Seq<(TTarget Target, Shortcut.Pressed Next)> armed) =
+            Shortcut.Advanced(bindings, pending.Filter(held => now < held.Due).Map(static held => held.Armed).IfNone([]), struck);
+        return (fired.Head, Some(new PendingChord<TTarget>(armed, now + wait)).Filter(next => fired.IsEmpty && !next.Armed.IsEmpty));
     }
 }

@@ -7,6 +7,7 @@ using System.Text.Json.Serialization.Metadata;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using Rasm.Traversals;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -217,9 +218,9 @@ file static class SetupJson {
     private static readonly JsonSerializerOptions s_members = new(JsonSerializerOptions.Strict) {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         IgnoreReadOnlyProperties = true,
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { Paired, Asked } },
+        TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver { Modifiers = { Paired, Asked } }),
         Converters = {
-            new LinearColorConverter(), new SeqConverterFactory(), new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower),
+            new LinearColorConverter(), new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower),
             new NumberConverter<Angle>(static radians => Angle.FromRadians(radians), static angle => (double)angle.Radians),
             new NumberConverter<Illuminance>(static lux => Illuminance.FromLux(lux), static light => (double)light.Lux),
             new NumberConverter<UnitsNet.Temperature>(static kelvins => UnitsNet.Temperature.FromKelvins(kelvins), static body => (double)body.Kelvins),

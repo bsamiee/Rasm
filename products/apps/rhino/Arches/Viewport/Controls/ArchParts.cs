@@ -231,8 +231,10 @@ internal static class ArchParts {
     }
 
     private static Seq<Handle> Piers(Bound<double> pier, Arch arch, WidgetState<ArchState> _)
-        => (arch.Row.Rail.IsNone ? Some(Handles.Along(pier, new Ray3d(arch.Span.End, arch.Span.Frame.XAxis)))
+        => (arch.Row.Rail.IsNone ? Some(Handles.Along(pier, new Ray3d(PierStart(arch), arch.Span.Frame.XAxis)))
             : RowTracks(arch).Pier.Map(curve => Handles.Of(new PartMotion.Along(pier, curve)))).ToSeq().Map(static handle => Quiet(handle, 2, 12d, 90d));
+
+    private static Point3d PierStart(Arch arch) => arch.Stood.At(arch.PierBay).Map(static bay => bay.Span.End).IfNone(arch.Span.End);
 
     private static (Option<Track> Bays, Option<Track> Pier) RowTracks(Arch arch)
         => s_rowTracks.GetValue(arch, static held => new(() => held.Row.Rail
@@ -243,10 +245,10 @@ internal static class ArchParts {
         int count = arch.Row.Bays;
         double Foot(Point3d point) => curve.ClosestPoint(point, out double parameter)
             ? parameter <= curve.Domain.T0 ? 0d : curve.GetLength(new Interval(curve.Domain.T0, parameter)) : 0d;
-        double first = Foot(arch.Span.End);
-        double second = arch.Stood.At(arch.Row.Lead + 1).Map(bay => Foot(bay.Span.Start)).IfNone(first);
+        double first = Foot(PierStart(arch));
+        double second = arch.Stood.At(arch.PierBay + 1).Map(bay => Foot(bay.Span.Start)).IfNone(first);
         double gap = count > 1 ? double.Max(second - first, 0d) : arch.Pier;
-        double minimum = arch.Ring.Map(static ring => 2d * ring.Foot).IfNone(0d);
+        double minimum = double.Min(arch.PierLimit, arch.Pier);
         double maxPier = count > 1 ? (length - count * Rhino.RhinoMath.ZeroTolerance) / (count - 1d) : 0d;
         int maxBays = gap > 0d ? int.Min(arch.RowCapacity, int.CreateSaturating(1d + length / gap)) : arch.RowCapacity;
         int divisions = int.Log2(arch.RowCapacity) + 2;

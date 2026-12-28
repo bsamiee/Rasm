@@ -23,6 +23,7 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
+using Rasm.Skia.Styling;
 using Rasm.Typography;
 using SkiaSharp;
 
@@ -54,13 +55,16 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     private IO<HostAppearance> Styled(Canvas canvas, ShadeState state)
         => EtoAppearance.Read(canvas, _fonts).Map(platform => CanvasAppearance.Of(platform, canvas.Skin, state));
 
-    private IO<Unit> Watch(Canvas canvas, CanvasHost host)
-        => from watched in Scopes.Acquired(EtoAppearance.Watch(canvas, IO.lift(() => ShadeState.Of(owner, canvas)).Bind(state => Styled(canvas, state)).Bind(host.Restyle)))
-           from themed in CanvasAppearance.Watch(canvas, owner).Within(shade => Styled(canvas, shade).Bind(host.Restyle))
-           from focus in HostEvent.Of(handler => LostFocus += handler, handler => LostFocus -= handler).Within(_ => IO.lift(Cleared))
-           from swapped in CanvasOperations.DocumentChanged(canvas).Within(_ => IO.lift(() =>
-               ReferenceEquals(canvas, _canvas) && canvas.Document != owner.Document ? Close() : unit), Delivery.Posted)
-           select unit;
+    private IO<Unit> Watch(Canvas canvas, CanvasHost host) {
+        return from watched in Scopes.Acquired(EtoAppearance.Watch(canvas, IO.lift(() => ShadeState.Of(owner, canvas)).Bind(Restyled)))
+               from themed in CanvasAppearance.Watch(canvas, owner).Within(Restyled)
+               from focus in HostEvent.Of(handler => LostFocus += handler, handler => LostFocus -= handler).Within(_ => IO.lift(Cleared))
+               from swapped in CanvasOperations.DocumentChanged(canvas).Within(_ => IO.lift(() =>
+                   ReferenceEquals(canvas, _canvas) && canvas.Document != owner.Document ? Close() : unit), Delivery.Posted)
+               select unit;
+
+        IO<Unit> Restyled(ShadeState state) => Styled(canvas, state).Bind(appearance => host.Send(appearance)).Map(static _ => unit);
+    }
 
     public void Dispose() {
         try {
@@ -98,7 +102,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
                 from state in IO.lift(source)
                 from appearance in Styled(canvas, ShadeState.Of(owner, canvas))
                 from host in Scopes.Acquired(IO.lift(() => new CanvasHost(appearance, clock) { Invalidated = Redraw, Requested = Requested }))
-                from sized in host.Resize(stage)
+                from sized in host.Send(stage)
                 let start = declaration.Start.IfNone(() => new Key.Named(owner.Nomen.Name))
                 from session in Scopes.Acquired(declaration.Open(host, state, clock, StateSource.Held(new SessionLayout(start))))
                 from raster in Scopes.Acquired(IO.lift(static () => new RasterSurface()))
@@ -141,7 +145,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     private Fin<Unit> Painted(Opened live, Context context, RectangleF box, Stage stage) {
         _drawing = context;
         try {
-            return Session.Run(live.Host.Resize(stage)).Bind(_ => _dirty ? Repainted() : live.Raster.Drawn(context.Graphics, box));
+            return Session.Run(live.Host.Send(stage)).Bind(_ => _dirty ? Repainted() : live.Raster.Drawn(context.Graphics, box));
         } finally {
             _drawing = null;
         }
@@ -175,20 +179,13 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     // --- [REQUESTS]
 
     private IO<Unit> Requested(HostRequest request)
-        => IO.lift(() => request switch {
-            HostRequest.Copy copy => EtoTransfer.Copy(copy.Transfer),
-            HostRequest.Paste paste => Asked(_ => EtoTransfer.Read(Clipboard.Instance).Map<InputEvent>(transfer => new InputEvent.Pasted(transfer, paste.Request))),
-            HostRequest.Browse browse => Asked(canvas => Some<InputEvent>(new InputEvent.Picked(browse.Field, canvas.Browse(browse.Rules, browse.Current)))),
-            HostRequest.Drag or HostRequest.Announce or HostRequest.Haptic => unit,
-        });
-
-    private Unit Asked(Func<Canvas, Option<InputEvent>> read) {
-        (Canvas? canvas, Opened? opened) = (_canvas, _opened);
-        Application.Instance.AsyncInvoke(() => Optional(canvas).Filter(_ => Current()).Bind(read).Filter(_ => Current()).Iter(input => Sent(input)));
-        return unit;
-
-        bool Current() => Attached && ReferenceEquals(_canvas, canvas) && ReferenceEquals(_opened, opened);
-    }
+        => request switch {
+            HostRequest.Copy copy => IO.lift(() => EtoTransfer.Copy(copy.Transfer)),
+            HostRequest.Paste paste => IO.lift(static () => EtoTransfer.Read(Clipboard.Instance)).Bind(read => read.Map(paste.Answer).IfNone(unitIO)),
+            HostRequest.Browse browse => IO.lift(() => Application.Instance.AsyncInvoke(() => Optional(_canvas).Filter(_ => Attached)
+                .Bind(canvas => canvas.Browse(browse.Rules, browse.Current)).Iter(path => ignore(Session.Run(browse.Answer(path)))))),
+            HostRequest.Drag or HostRequest.Announce or HostRequest.Haptic => unitIO,
+        };
 
     // --- [INPUT]
 

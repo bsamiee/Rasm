@@ -350,7 +350,7 @@ internal static class ThrustDrawing {
                         Fill = GuideDrawing.Wash(GuideDrawing.Ground.With(new ColorModifier.Mix(GuideDrawing.Ink, 0.045d)), 0.97d, 0.94d),
                         Corners = Corners.Round(6f).ThrowIfFail(),
                         Shadow = shadow,
-                        Leave = ArchMotion.Leaving,
+                        Leave = ArchPreview.Leaving,
                     },
                 };
                 Seq<WidgetPart> axes = [

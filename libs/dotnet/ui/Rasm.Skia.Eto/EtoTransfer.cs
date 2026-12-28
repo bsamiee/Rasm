@@ -25,15 +25,14 @@ public static class EtoTransfer {
         Fin<Unit> Publish(Clipboard clipboard)
             => OperatingSystem.IsMacOS() && clipboard.Platform.IsMac
                 ? PublishAppKit(transfer)
-                : LocalTransfer.Copied(transfer, token => {
-                    using DataObject data = new();
-                    return EtoAppearance.Wpf(data) && PublishWpf(data, transfer, token) ? unit : Replace();
+                : Published(clipboard, transfer.Lend(copied: true));
 
-                    Unit Replace() {
-                        clipboard.Clear();
-                        return Write(clipboard, transfer, token);
-                    }
-                });
+        Unit Published(Clipboard clipboard, Option<string> token) {
+            using DataObject data = new();
+            if (EtoAppearance.Wpf(data) && PublishWpf(data, transfer, token)) return unit;
+            clipboard.Clear();
+            return Write(clipboard, transfer, token);
+        }
     }
 
     [SupportedOSPlatform("macos")]
@@ -49,16 +48,16 @@ public static class EtoTransfer {
 
     public static Option<DataTransfer> Read(IDataObject source)
         => (OperatingSystem.IsMacOS() ? ReadAppKit(source) : None)
-            || LocalTransfer.Resolve(Optional(source.GetString(LocalTransfer.Format)), source is Clipboard)
+            || DataTransfer.Read(Optional(source.GetString(DataTransfer.Format)))
             || ReadFiles(source)
             || Optional(source.Text).Map(static DataTransfer (text) => text);
 
     [SupportedOSPlatform("macos")]
     private static Option<DataTransfer> ReadAppKit(IDataObject source)
-        => Optional((source as Widget)?.ControlObject as NSPasteboard).Bind(board => AppKitPasteboard.Read(board, source is Clipboard));
+        => Optional((source as Widget)?.ControlObject as NSPasteboard).Bind(AppKitPasteboard.Read);
 
     private static Option<DataTransfer> ReadFiles(IDataObject source)
-        => LocalTransfer.Files(toSeq(source.Uris ?? []).Where(static uri => uri.IsAbsoluteUri && uri.IsFile).Select(static uri => uri.LocalPath));
+        => DataTransfer.Files(toSeq(source.Uris ?? []).Where(static uri => uri.IsAbsoluteUri && uri.IsFile).Select(static uri => uri.LocalPath));
 
     // --- [DRAGGING]
 
@@ -66,10 +65,9 @@ public static class EtoTransfer {
         Option<Func<EditPhase, IO<bool>>> outside = default) {
         using DataObject data = new();
         using UITimer following = new() { Interval = 1d / 60d };
-        Option<string> token = LocalTransfer.Carry(transfer);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try {
-            _ = Write(data, transfer, token);
+            _ = Write(data, transfer, transfer.Lend());
             source.DragEnd += Ended;
             source.UnLoad += Unloaded;
             following.Elapsed += Moved;
@@ -80,7 +78,6 @@ public static class EtoTransfer {
             await ended.Task.ConfigureAwait(true);
         } finally {
             following.Elapsed -= Moved;
-            token.Iter(LocalTransfer.Released);
             source.DragEnd -= Ended;
             source.UnLoad -= Unloaded;
         }
@@ -97,11 +94,11 @@ public static class EtoTransfer {
             if (ended.TrySetResult()) Follow(phase);
         }
 
-        void Follow(EditPhase phase) => outside.Iter(follow => ignore(UiThread.Observed(follow(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None)));
+        void Follow(EditPhase phase) => outside.Iter(follow => ignore(HostFaults.Observed(follow(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None)));
     }
 
     private static Unit Write(IDataObject target, DataTransfer transfer, Option<string> token) {
-        token.Iter(identity => target.SetString(identity, LocalTransfer.Format));
+        token.Iter(identity => target.SetString(identity, DataTransfer.Format));
         return transfer switch {
             null or Seq<Seq<Key>> => unit,
             string text => ignore(target.Text = text),

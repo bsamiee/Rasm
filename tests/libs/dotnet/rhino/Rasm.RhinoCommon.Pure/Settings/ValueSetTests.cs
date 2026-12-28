@@ -29,7 +29,7 @@ public sealed class ValueSetTests {
     public void SwitchingExposureKindsDiscardsFieldsThatShareANameWithTheOldKind() {
         Exposure current = new Exposure.Manual(3, 11);
         ValueSet automatic = new(HashMap((EntryKey.Named("camera", "$kind"), "\"auto\"")));
-        Assert.Equal(new Exposure.Automatic(), automatic.Recalled("camera", current).ThrowIfFail());
+        Assert.Equal(new Exposure.Automatic(), automatic.Recalled("camera", current).ThrowIfFail().State);
     }
 
     [Fact]

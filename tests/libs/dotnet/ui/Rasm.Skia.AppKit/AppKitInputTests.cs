@@ -1,7 +1,7 @@
 using ObjCRuntime;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Skia.Input;
+using Rasm.Skia.Hosting;
 using Rasm.Typography;
 using SkiaSharp;
 using Xunit;
@@ -32,9 +32,9 @@ public sealed class AppKitTextInputTests {
     [InlineData("moveToEndOfParagraphAndModifySelection:", 8, 8, 13)]
     public Task AParagraphSelectorStaysInTheParagraphOfTheCaret(string selector, int caret, int anchor, int focus)
         => TestHost.RunAsync(() => {
-            InputEvent.SelectText selected = Assert.IsType<InputEvent.SelectText>(Sent(selector, caret));
+            TextSelection wanted = Assert.IsType<TextSelection>(Assert.IsType<InputEvent.Act>(Sent(selector, caret)).Action.Value);
 
-            Assert.Equal((anchor, focus), (selected.Start, selected.End));
+            Assert.Equal((anchor, focus), (wanted.Anchor, wanted.Focus));
         });
 
     [Theory]

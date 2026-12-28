@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using Rasm.Geometry.Meshes;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 using Rasm.Storage.Digests;
 
 namespace Rasm.Materials.Meshes;
@@ -12,6 +14,10 @@ namespace Rasm.Materials.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
+    private static readonly Seq<material_property> s_weathering = [
+        material_property.convexity, material_property.sky, material_property.visibility, material_property.facing, material_property.rain, material_property.splash, material_property.flow,
+    ];
+
     [Description("Every property a mesh can be asked for")]
     public static Seq<material_property> All { get; } = toSeq(SurfaceMeasure.Items).Bind(static measure => measure.Properties).Strict();
 
@@ -33,6 +39,11 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
         .Bytes(MemoryMarshal.AsBytes<mesh_openness>([Sky]))
         .Bytes(MemoryMarshal.AsBytes<mesh_thickness>([Depth]))
         .Bytes(MemoryMarshal.AsBytes<mesh_rain>([Rain])));
+
+    [Description("Properties a design reads from an object: those that weather it, and whatever its controls follow. Measure at least these")]
+    public static Seq<material_property> Reads(MaterialDesign design)
+        => (s_weathering + design.Fields.Choose(static field => field.Record<material_reading>()).Map(static reading => reading.property)
+            .Filter(static property => All.Exists(known => known == property))).Distinct().Strict();
 
     public static bool ReadsNeighbors(material_property property) => SurfaceMeasure.Items.Any(measure => measure.Among && measure.Properties.Exists(held => held == property));
 
@@ -60,6 +71,33 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
            from planes in toSeq(SurfaceMeasure.Items).Filter(measure => measure.Properties.Exists(Asks)).TraverseM(measure => measure.Planes(place)).As()
            select new MeasuredSurface(place.Frame(laid.Sites, static site => new Vector4(site.coverage)), UnitsNet.Length.FromMeters(atlas.Pitch),
                planes.Flatten().Filter(plane => Asks(plane.Property)).Strict());
+
+    // --- [FORMING]
+
+    [Description("""
+        One of several bodies as a design forms on it among the others, laid flat by its texture coordinates and upright in the material. What the design reads is measured: the shelter, rain, edges and
+        curves of the body. The measuring can be coarser than the maps, whose size it takes where it is omitted. Its textures last as long as the scope that asks, and a raster keeps them for itself
+        """)]
+    public IO<MaterialDomain.Object> Domain(MaterialProgram program, Seq<MeshBody> bodies, int body, PixelExtent extent, Option<PixelExtent> measured = default) {
+        PixelExtent size = measured.IfNone(extent);
+        Seq<float> radii = program.Radii.Map(static radius => (float)radius.Meters).Strict();
+        SurfaceMeasures asked = this with { Properties = Reads(program.Design).Filter(property => property is not material_property.convexity || !radii.IsEmpty).Strict(), Radii = Some(radii) };
+        return from found in (from made in MeshShape.Prepared(bodies)
+                              from shapes in made.TraverseM(static shape => use(() => shape)).As()
+                              from scene in use(MeshScene.Of(shapes.Map(static shape => new MeshPlacement(shape)).Strict()))
+                              from atlas in use(shapes[body].Atlas(new mesh_raster { slot = uint.MaxValue, width = (uint)size.Width, height = (uint)size.Height }))
+                              from surface in asked.Over(scene, body, atlas)
+                              select surface).Bracket()
+               from laid in use(MaterialAtlas.Of(program.Library, bodies[body], extent))
+               from supplies in found.Supplies(program.Library, reach: Reach)
+               select new MaterialDomain.Object(laid) { Turn = Upright, Surroundings = new() { Supplies = supplies } };
+    }
+
+    [Description("Turns the way up into that of a material, whose y runs down")]
+    private Quaternion Upright => Vector3.Normalize(Up) switch {
+        { Y: > 0.99999f } => Quaternion.CreateFromAxisAngle(Vector3.UnitX, float.Pi),
+        var up => Quaternion.Normalize(new Quaternion(Vector3.Cross(up, -Vector3.UnitY), 1f - up.Y)),
+    };
 
     private bool Asks(material_property property) => Properties.Exists(asked => asked == property);
 }

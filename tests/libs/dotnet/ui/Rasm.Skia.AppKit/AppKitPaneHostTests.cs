@@ -17,10 +17,10 @@ public sealed class AppKitPaneHostTests {
     private static readonly Key s_pane = new Key.Ordinal(1u);
     private static readonly SKRect s_frame = SKRect.Create(20f, 24f, 100f, 60f);
 
-    private static Atom<Seq<HostSignal.Received>> Heard(AppKitPaneHost host, Func<InputEvent, bool> of) {
-        Atom<Seq<HostSignal.Received>> heard = Atom(Seq<HostSignal.Received>());
-        host.Listen(signal => signal is HostSignal.Received received && of(received.Event)
-            ? heard.SwapIO(prior => prior.Add(received)).Map(static _ => true)
+    private static Atom<Seq<InputEvent>> Heard(AppKitPaneHost host, Func<InputEvent, bool> of) {
+        Atom<Seq<InputEvent>> heard = Atom(Seq<InputEvent>());
+        host.Listen(signal => signal is InputEvent input && of(input)
+            ? heard.SwapIO(prior => prior.Add(input)).Map(static _ => true)
             : IO.pure(value: false)).Run();
         return heard;
     }
@@ -39,11 +39,11 @@ public sealed class AppKitPaneHostTests {
             window.Content.AddSubview(editor);
             host.Cover([window.Covered(2u)]).Run();
             host.Present(host.Pane(s_pane, PanePlane.Above, s_frame));
-            Atom<Seq<HostSignal.Received>> presses = Heard(host, static input => input is InputEvent.Pressed);
+            Atom<Seq<InputEvent>> presses = Heard(host, static input => input is InputEvent.Pressed);
             using NSEvent command = Undo(window);
 
             Assert.True(window.Overlay.PerformKeyEquivalent(command));
-            HostSignal.Received expected = new(new InputEvent.Pressed('z') { Modifiers = KeyModifiers.Primary }) { Pane = s_pane };
+            InputEvent expected = new InputEvent.Pressed('z') { Modifiers = KeyModifiers.Primary, Pane = s_pane };
             Assert.Equal(expected, Assert.Single(presses.Value));
             Assert.True(window.MakeFirstResponder(editor));
 
@@ -61,7 +61,7 @@ public sealed class AppKitPaneHostTests {
             using AppKitPaneHost host = new(TimeProvider.System);
             host.Cover([main.Covered(2u), another.Covered(3u)]).Run();
             host.Present(new Presentation([host.Pane(s_pane, PanePlane.Above, s_frame)]) { Focused = Some(s_pane) }).Run();
-            Atom<Seq<HostSignal.Received>> presses = Heard(host, static input => input is InputEvent.Pressed);
+            Atom<Seq<InputEvent>> presses = Heard(host, static input => input is InputEvent.Pressed);
             using NSEvent elsewhere = Undo(another);
             using NSEvent here = Undo(main);
 
@@ -154,7 +154,7 @@ public sealed class AppKitPaneHostTests {
             host.Present(shown);
             NSView surface = Assert.Single(window.Panes);
             NSAccessibilityElement focused = Assert.IsType<NSAccessibilityElement>(Assert.Single(surface.AccessibilityChildren ?? []), exactMatch: false);
-            Atom<Seq<HostSignal.Received>> performed = Heard(host, static _ => true);
+            Atom<Seq<InputEvent>> performed = Heard(host, static _ => true);
 
             AccessibilityNode next = first with { Properties = first.Properties with { Label = "Resume" } };
             host.Present(shown with { Accessibility = AccessibilityTree.Empty with { Roots = [next] } });
@@ -168,7 +168,7 @@ public sealed class AppKitPaneHostTests {
             Assert.False(current.IsAccessibilitySelectorAllowed(new Selector("accessibilityPerformIncrement")));
             Assert.False(current.AccessibilityPerformIncrement());
             Assert.True(current.AccessibilityPerformPress());
-            Assert.Equal(new HostSignal.Received(new InputEvent.Perform(InputAction.Press, new EventTarget.Element(button))) { Pane = s_pane }, Assert.Single(performed.Value));
+            Assert.Equal(new InputEvent.Act(button, InputAction.Press) { Pane = s_pane }, Assert.Single(performed.Value));
         });
 
     [Fact]

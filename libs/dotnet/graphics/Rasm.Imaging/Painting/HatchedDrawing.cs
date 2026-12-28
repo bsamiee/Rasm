@@ -29,7 +29,8 @@ public sealed record HatchedDrawing(
 
     public static HatchedDrawing Default { get; } = new([hatch_layer_engraved, hatch_layer_engraved_crossing]);
     public static HatchedDrawing AlongForm { get; } = Default with { Form = Some(new FormGuides()), Toning = 1f };
-    public static HatchedDrawing Burin { get; } = AlongForm with {
+    [Description("Engraving after Hendrick Goltzius. Where the second family of lines breaks off toward the light, dots stand in the lozenges between the two")]
+    public static HatchedDrawing DotAndLozenge { get; } = AlongForm with {
         Layers = [hatch_layer_engraved, hatch_layer_engraved_crossing with { marks = hatch_layer_engraved_crossing.marks with { breaking = 0.7f }, counted = 1u }, hatch_layer_engraved_dots],
     };
     public static HatchedDrawing Pen { get; } = AlongForm with { Layers = [hatch_layer_pen, hatch_layer_pen with { marks = hatch_layer_pen.marks with { onset = 0.25f }, angle = 0.9f }] };
