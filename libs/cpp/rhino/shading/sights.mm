@@ -174,21 +174,19 @@ auto Surface::of(const rhino_shaded_surface& stated) -> std::expected<Surface, v
     const auto instances = values::elements_of(stated.instances_outermost_first, stated.instance_count).transform([](std::span<const rhino_uuid> rows) static {
         return rows | std::views::transform([](const rhino_uuid& id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
     });
-    const auto mapping = values::decode_optional(borrowed(stated.texture_mapping == nullptr ? nullptr : &stated),
-        [](const rhino_shaded_surface& held) static { return values::as<ON_TextureMapping>(held.texture_mapping).transform([](const ON_TextureMapping& found) static { return found; }); });
-    const auto made = [&stated](std::vector<ON_COMPONENT_INDEX> parts, std::vector<ON_UUID> path, std::optional<ON_TextureMapping> laid, const ON_Xform& to_material) {
+    const auto made = [&stated](std::vector<ON_COMPONENT_INDEX> parts, std::vector<ON_UUID> path, const ON_Xform& to_material) {
         return Surface{
             .object = std::bit_cast<ON_UUID>(stated.object),
             .instances = std::move(path),
             .faces = std::move(parts),
             .to_material = to_material,
-            .mapping = std::move(laid),
+            .mapping = borrowed(stated.texture_mapping).transform([](const ON_TextureMapping& laid) static { return laid; }),
             .slot = stated.slot,
             .translucent = stated.translucent
         };
     };
     return values::require(stated.slot != rhino_shading_no_slot, values::Rhino_error::out_of_range).and_then([&] {
-        return values::build_from(made, faces, instances, mapping, values::check(std::bit_cast<ON_Xform>(stated.object_to_material_meters)));
+        return values::build_from(made, faces, instances, values::check(std::bit_cast<ON_Xform>(stated.object_to_material_meters)));
     });
 }
 

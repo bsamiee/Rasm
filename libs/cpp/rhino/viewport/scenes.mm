@@ -181,16 +181,16 @@ auto capture_as(const ON_Geometry& source, const auto& capture) -> std::expected
     return shape == nullptr ? capture_as<Rest...>(source, capture) : capture(*shape);
 }
 
-auto capture_geometry(const ON_DepthImage& image, const ON_Geometry& source, const ON_MeshParameters& parameters, bool use_render_mesh)
-    -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture_geometry(const ON_DepthImage& image, const ON_Geometry& source, std::optional<const ON_MeshParameters&> stated) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
+    const auto parameters = stated.value_or(ON_MeshParameters::DefaultMesh);
     const auto mesh = [&image](std::optional<const ON_Mesh&> input) { return capture_meshes(image, std::views::single(input)); };
     const auto surface = [&](const ON_Surface& shape) {
         ON_Mesh generated;
         return mesh(borrowed<const ON_Mesh>(shape.CreateMesh(parameters, &generated)));
     };
     const auto point = [&image](const ON_3dPoint& at) { return rhino_depth_scene::Point{.location = at, .rows = rows_of(image, at)}; };
-    const auto tessellate = [use_render_mesh](auto cached, auto generate) {
-        return values::require(use_render_mesh, values::Rhino_error::declined).and_then(cached).or_else([&](values::Rhino_error) { return generate(); });
+    const auto tessellate = [&stated](auto cached, auto generate) {
+        return values::require(!stated, values::Rhino_error::declined).and_then(cached).or_else([&](values::Rhino_error) { return generate(); });
     };
     const Overloaded capture{
         [&](const ON_Mesh& input) { return mesh(input); },
@@ -233,11 +233,8 @@ auto capture_geometry(const ON_DepthImage& image, const ON_Geometry& source, con
 
 auto capture_object(const ON_DepthImage& image, const rhino_depth_object& entry) -> std::expected<rhino_depth_scene::Object, values::Rhino_error> {
     return values::require(entry.id != 0U, values::Rhino_error::invalid)
-        .and_then([&] {
-            return values::build_from([&](const ON_Geometry& source, const ON_MeshParameters& parameters) { return capture_geometry(image, source, parameters, entry.mesh_parameters == nullptr); },
-                values::as<ON_Geometry>(entry.geometry),
-                values::mesh_parameters_of(borrowed(entry.mesh_parameters)));
-        })
+        .and_then([&] { return values::present(entry.geometry, values::Rhino_error::invalid); })
+        .and_then([&](const ON_Geometry& source) { return capture_geometry(image, source, borrowed(entry.mesh_parameters)); })
         .transform([id = entry.id](rhino_depth_scene::Geometry geometry) { return rhino_depth_scene::Object{.geometry = std::move(geometry), .id = id}; });
 }
 
@@ -270,7 +267,7 @@ auto capture_scene(std::uint32_t width, std::uint32_t height, const ON_Viewport&
 
 }
 
-extern "C" rhino_status rhino_depth_scene_create(const void* projection,
+extern "C" rhino_status rhino_depth_scene_create(const ON_Viewport* projection,
     uint32_t width,
     uint32_t height,
     const rhino_depth_object* _Nullable objects,
@@ -278,12 +275,13 @@ extern "C" rhino_status rhino_depth_scene_create(const void* projection,
     const rhino_depth_region* _Nullable clipping,
     size_t clipping_count,
     rhino_depth_scene* _Nullable* _Nonnull scene) noexcept {
-    return values::boundary(borrowed(scene), [=] {
-        return values::build_from(std::bind_front(capture_scene, width, height),
-            values::as<ON_Viewport>(projection),
-            values::elements_of(objects, object_count),
-            values::elements_of(clipping, clipping_count).and_then(clipping_of));
-    });
+    return values::boundary(
+        borrowed(scene),
+        [=](const ON_Viewport& view) {
+            return values::build_from(
+                std::bind_front(capture_scene, width, height, std::cref(view)), values::elements_of(objects, object_count), values::elements_of(clipping, clipping_count).and_then(clipping_of));
+        },
+        borrowed(projection));
 }
 
 extern "C" void rhino_depth_scene_destroy(rhino_depth_scene* _Nullable scene) noexcept { const std::unique_ptr<rhino_depth_scene> owned{scene}; }

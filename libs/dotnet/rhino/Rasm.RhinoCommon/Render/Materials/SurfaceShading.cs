@@ -50,7 +50,7 @@ internal sealed unsafe class SurfaceShading {
                         face_count = (nuint)row.Reached.Faces.Count,
                         instances_outermost_first = (Guid*)firstOuter + at.Outer,
                         instance_count = (nuint)row.Reached.Placed.Within.Count,
-                        texture_mapping = (void*)Native.ConstPointer(row.Mapping),
+                        texture_mapping = (ON_TextureMapping*)Native.ConstPointer(row.Mapping),
                         @object = row.Reached.Placed.Object.Id,
                         slot = at.Slot,
                         translucent = row.Translucent,
