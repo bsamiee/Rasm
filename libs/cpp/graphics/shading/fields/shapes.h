@@ -486,8 +486,6 @@ static inline auto primal(const Dual<N> level) -> float {
     return level.value;
 }
 
-static inline auto abs(const float level) -> float { return metal::abs(level); }
-
 static inline auto sqrt(const float level) -> float { return metal::sqrt(level); }
 
 static inline auto powr(const float level, const float exponent) -> float { return metal::fast::powr(level, exponent); }
@@ -540,6 +538,7 @@ static inline auto affine_product(const metal::float3x2 outer, const metal::floa
 
 template <typename Number>
 static inline auto smooth_minimum(const Number first, const Number second, const float smoothing) -> Number {
+    using metal::abs;
     const Number low = min(first, second);
     const Number overlap = smoothing - abs(first - second);
     return primal(overlap) > 0.0F ? low - overlap * overlap * (0.25F / smoothing) : low;
@@ -592,6 +591,7 @@ template <int N>
 
 template <typename Number>
 inline auto Shape_sample<Number>::outlined(const float line) const -> Shape_sample {
+    using metal::abs;
     return {abs(distance) - 0.5F * line, line, metal::max((primal(distance) > 0.0F ? gap : width) - line, 0.0F)};
 }
 
@@ -599,6 +599,7 @@ inline auto Shape_sample<Number>::outlined(const float line) const -> Shape_samp
 
 static inline auto superellipse(const float2 extent, const float exponent, const float hole = 0.0F) {
     return [=](const auto x, const auto y) {
+        using metal::abs;
         const float2 inverse = 1.0F / extent;
         const float interior = metal::min(extent.x, extent.y);
         const auto across = abs(x) * inverse.x;
@@ -625,6 +626,7 @@ static inline auto superellipse(const float2 extent, const float exponent, const
 
 static inline auto rounded_box(const float2 extent, const float radius, const float exponent = 2.0F) {
     return [=](const auto x, const auto y) {
+        using metal::abs;
         const auto across = abs(x) - (extent.x - radius);
         const auto up = abs(y) - (extent.y - radius);
         const bool curved = exponent != 2.0F && radius > 0.0F && metal::min(primal(across), primal(up)) > 0.0F;
@@ -664,6 +666,7 @@ static inline auto capsule(const float2 start, const float2 end, const float fro
         const float slant = metal::sqrt(metal::max(metal::length_squared(axis) - lean * lean, 0.0F));
         const auto across = x - start.x;
         const auto up = y - start.y;
+        using metal::abs;
         const auto beside = abs(across * rate.y - up * rate.x);
         const auto along = across * rate.x + up * rate.y;
         const float place = slant > 0.0F ? primal(along) - lean * primal(beside) / slant : float(lean < 0.0F);
@@ -694,6 +697,7 @@ static inline auto star_polygon(const float2 extent, const float sides, const fl
             const float2 half_sector = bearing(M_PI_F / sides);
             const float valley = half_sector.x * (1.0F - inset);
             const float2 turn = bearing(math_tau / sides * metal::rint(metal::precise::atan2(primal(x), primal(y)) * sides / math_tau));
+            using metal::abs;
             const auto across = abs(x * turn.x - y * turn.y);
             const auto up = x * turn.y + y * turn.x;
             const float2 tip(0.0F, 1.0F - roundness);
@@ -710,6 +714,7 @@ static inline auto heart(const float2 extent) {
     constexpr float radius = 0.25F * M_SQRT2_F;
     return stretched(
         [=](const auto x, const auto y) {
+            using metal::abs;
             const auto across = abs(x);
             const auto up = y + 0.5F * (lobe.y + radius);
             const auto sum = across + up;
