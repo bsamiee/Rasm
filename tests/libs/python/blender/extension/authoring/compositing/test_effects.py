@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Literal
 
 import bpy
-from colour.models import eotf_inverse_ST2084, eotf_ST2084
 from expression import NOTHING
 from msgspec.structs import replace
 import numpy
@@ -66,6 +65,7 @@ from rasm.image_data.color import display_view
 from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.geometry.fields import named_attribute
 from rasm.nodes.settings.curves import CurvePoints
+from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.film import Film
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
@@ -296,7 +296,7 @@ def test_exposures_add_up_by_opacity_and_reach_the_sharpening_before_them(regist
 def test_color_codes_follow_their_standards(addon: Addon) -> None:
     """SMPTE ST 2084 both ways as Colour computes it, and BT.709 luma with the differences of blue and red at each primary."""
     light = numpy.array([[0.0, 1e-4, 1e-3], [0.01, 0.1, 0.18], [0.4, 0.75, 1.0]], dtype=numpy.float32)
-    codes = numpy.asarray(eotf_inverse_ST2084(light * 10000.0), dtype=numpy.float32)
+    codes = numpy.asarray(colour.models.eotf_inverse_ST2084(light * 10000.0), dtype=numpy.float32)
     held, encoded, color = (named_attribute(name, bpy.types.NodeSocketVector) for name in ("light", "codes", "color"))
     parts = ycc(color, REC709)
     fields = st2084(held, PyOpenColorIO.TRANSFORM_DIR_FORWARD), st2084(encoded, PyOpenColorIO.TRANSFORM_DIR_INVERSE), *parts, from_ycc(*parts, REC709)
@@ -356,8 +356,8 @@ def test_tone_curves_keep_their_fixed_point_the_order_of_tones_and_the_hue(shown
 def test_peak_mapping_keeps_the_picture_below_the_knee_and_reaches_the_peak(shown: Shown) -> None:
     """BT.2390 leaves a picture mastered at 4,000 nits as it is up to 499 on a display of 1,000."""
     nits = numpy.array([1.0, 100.0, 400.0, 600.0, 2000.0, 4000.0])
-    codes = shown(_swatches(*map(_gray, eotf_inverse_ST2084(nits).tolist())), HDRPeakMapping(source_peak=4000.0, target_peak=1000.0))[0, :, 0]
-    mapped = numpy.asarray(eotf_ST2084(codes))
+    codes = shown(_swatches(*map(_gray, colour.models.eotf_inverse_ST2084(nits).tolist())), HDRPeakMapping(source_peak=4000.0, target_peak=1000.0))[0, :, 0]
+    mapped = numpy.asarray(colour.models.eotf_ST2084(codes))
     numpy.testing.assert_allclose(mapped[[0, 1, 2, 5]], (1.0, 100.0, 400.0, 1000.0), rtol=2e-3)
     assert 400.0 < mapped[3] < 600.0
     assert mapped[3] < mapped[4] < 1000.0
