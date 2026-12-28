@@ -70,12 +70,12 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         Graph graph = new([Stage("clay"), Stage("kiln"), Stage("glaze"), Stage("wax")], [Link("clay", "kiln"), Link("kiln", "glaze"), Link("glaze", "wax")]);
         Interaction.Drag<Graph> drag = Assert.Single(Drawn(graph, Atom(Seq<(string Name, Edit<Graph> Edit)>())).Choose(static view =>
             view.Behavior.Interaction.Bind(static held => held is Interaction.Drag<Graph> nodes ? Some(nodes) : None)));
-        PlacedGraph before = GraphLayout.Default.Solve(graph, s_plane);
+        PlacedGraph before = new GraphLayout().Solve(graph, s_plane);
         Key kiln = new Key.Named("kiln");
         Vector2 to = before.Positions[kiln] + new Vector2(0f, 400f);
 
         Graph moved = drag.Grips.Moved(graph, [new Grip(kiln, to)], KeyModifiers.None).Value;
-        PlacedGraph after = GraphLayout.Default.Solve(moved, s_plane);
+        PlacedGraph after = new GraphLayout().Solve(moved, s_plane);
 
         Assert.Equal([kiln], moved.Placed.Keys);
         Assert.All(before.Positions.AsIterable(), held => Assert.Equal(held.Key == kiln ? to : held.Value, after.Positions[held.Key]));

@@ -33,8 +33,6 @@ public sealed partial class GraphLayoutKind {
 
 [Description("How the nodes of a graph are placed and its wires run")]
 public sealed record GraphLayout {
-    public static GraphLayout Default { get; } = new();
-
     public GraphLayoutKind Kind { get; init; } = GraphLayoutKind.Layered;
 
     [Description("Width of a node and height of one of its rows, in units of the plane. Gaps and wires follow it unless stated")]

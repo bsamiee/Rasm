@@ -40,7 +40,7 @@ public sealed class WireRoute {
     public SKRect Bounds { get; }
 
     [Description("Halfway along, where its label goes")]
-    public Option<Vector2> Middle { get; }
+    public Vector2 Middle { get; }
 
     internal WireRoute(Seq<Vector2> points, bool isCubic, float hitWidth) {
         (Points, IsCubic, HitWidth) = (points, isCubic, hitWidth);

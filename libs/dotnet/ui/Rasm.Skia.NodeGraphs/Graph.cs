@@ -26,8 +26,6 @@ public sealed partial class ParallelWires {
 
 [Description("What wires a graph may hold")]
 public sealed record GraphSchema {
-    public static GraphSchema Default { get; } = new();
-
     public bool Acyclic { get; init; }
     public bool SelfLoops { get; init; }
 
@@ -118,31 +116,20 @@ internal sealed record Slot(GraphNode Node, Port Port, bool Output, int Index) {
     Values of another kind are edited as one through the Snapshot of their editor: In reads the graph from the value, and writes back what Since finds changed
     """)]
 public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
-    private sealed class Lookup {
-        internal ILookup<Key, GraphNode> Nodes { get; }
-        internal ILookup<PortKey, Slot> Slots { get; }
-        internal ILookup<Key, Wire> Wires { get; }
-        internal ILookup<PortKey, Wire> WiresByPort { get; }
-        internal ILookup<Key, Wire> WiresByNode { get; }
-        internal HashMap<Key, uint> Types { get; }
-        internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Topology { get; }
-        internal Lazy<bool> Acyclic { get; }
-
-        internal Lookup(Graph graph) {
-            Seq<Slot> slots = graph.Nodes.Bind(static node => node.Slots).Strict();
-            Nodes = graph.Nodes.ToLookup(static node => node.Key);
-            Slots = slots.ToLookup(static slot => slot.Key);
-            Wires = graph.Wires.ToLookup(static wire => wire.Identity);
-            WiresByPort = Incidence(graph.Wires, static port => port);
-            WiresByNode = Incidence(graph.Wires, static port => port.Node);
-            Types = toHashMap(slots.Map(static slot => slot.Port.Type).Distinct().Map(static (type, index) => (type, (uint)index)));
-            Topology = new(() => {
-                ILookup<Key, SEquatableEdge<Key>> edges = graph.Wires.Filter(wire => Nodes.Contains(wire.From.Node) && Nodes.Contains(wire.To.Node))
-                    .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
-                return graph.Nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false).ToArrayBidirectionalGraph();
-            });
-            Acyclic = new(() => Topology.Value.IsDirectedAcyclicGraph());
-        }
+    private sealed class Lookup(Graph graph) {
+        internal ILookup<Key, GraphNode> Nodes { get; } = graph.Nodes.ToLookup(static node => node.Key);
+        internal ILookup<PortKey, Slot> Slots { get; } = graph.Nodes.Bind(static node => node.Slots).ToLookup(static slot => slot.Key);
+        internal ILookup<Key, Wire> Wires { get; } = graph.Wires.ToLookup(static wire => wire.Identity);
+        internal ILookup<PortKey, Wire> WiresByPort { get; } = Incidence(graph.Wires, static port => port);
+        internal ILookup<Key, Wire> WiresByNode { get; } = Incidence(graph.Wires, static port => port.Node);
+        internal HashMap<Key, uint> Types { get; } = toHashMap(graph.Nodes.Bind(static node => node.Slots).Map(static slot => slot.Port.Type).Distinct()
+            .Map(static (type, index) => (type, (uint)index)));
+        internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Topology { get; } = new(() => {
+            ILookup<Key, SEquatableEdge<Key>> edges = graph.Wires.Filter(wire => graph.FindNode(wire.From.Node).IsSome && graph.FindNode(wire.To.Node).IsSome)
+                .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
+            return graph.Nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false).ToArrayBidirectionalGraph();
+        });
+        internal Lazy<bool> Acyclic { get; } = new(() => graph.Topology.IsDirectedAcyclicGraph());
 
         private static ILookup<T, Wire> Incidence<T>(Seq<Wire> wires, Func<PortKey, T> end) where T : notnull
             => (from wire in wires
@@ -154,7 +141,7 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     public static Graph Empty { get; } = new([], []);
 
-    public GraphSchema Schema { get; init; } = GraphSchema.Default;
+    public GraphSchema Schema { get; init; } = new();
     public Seq<NodeFrame> Frames { get; init; }
 
     [Description("Corners of the nodes a person placed. The layout places the others and leaves these alone")]

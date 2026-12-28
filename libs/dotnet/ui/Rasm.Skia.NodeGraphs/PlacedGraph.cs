@@ -165,11 +165,8 @@ public sealed class PlacedGraph {
     [Description("Places for nodes with equal gaps between the first and the last")]
     public HashMap<Key, Vector2> Distributed(Seq<Key> nodes, PhysicalAxis axis) {
         Seq<Placed<GraphNode>> targets = toSeq(nodes.Choose(_nodes.Find).OrderBy(target => axis.Of(target.Box.Location))).Strict();
-        if (targets.Count <= 2)
-            return toHashMap(targets.Map(static target => (target.Value.Key, (Vector2)target.Box.Location)));
-
-        float start = axis.Of(targets[0].Box.Location);
-        float gap = (axis.End(targets[^1].Box) - start - targets.Sum(target => axis.Of(target.Box.Size))) / (targets.Count - 1);
+        float start = targets.Head.Map(first => axis.Of(first.Box.Location)).IfNone(0f);
+        float gap = (targets.Last.Map(last => axis.End(last.Box)).IfNone(0f) - start - targets.Sum(target => axis.Of(target.Box.Size))) / int.Max(1, targets.Count - 1);
         return toHashMap(targets.Zip(targets.Scan(start, (cursor, target) => cursor + axis.Of(target.Box.Size) + gap),
             (target, at) => (target.Value.Key, axis.With(target.Box.Location, at))));
     }
@@ -196,8 +193,7 @@ internal static class GraphBounds {
 
     internal static HashMap<Key, Vector2> Separate(
         Seq<(Key Key, SKRect Box, bool Fixed, Option<PhysicalAxis> Travel)> boxes, Vector2 gap, CancellationToken token) {
-        float across = gap.X is > 0f and < float.PositiveInfinity ? gap.X : 0f;
-        float down = gap.Y is > 0f and < float.PositiveInfinity ? gap.Y : 0f;
+        Vector2 room = Figure.Placeable(gap) ? Vector2.Max(gap, Vector2.Zero) : Vector2.Zero;
         return toSeq(boxes.OrderBy(static item => item.Fixed ? 0 : item.Travel.IsSome ? 1 : 2))
             .Fold((Positions: HashMap<Key, Vector2>(), Walls: Seq<SKRect>()), (state, item) => {
                 token.ThrowIfCancellationRequested();
@@ -206,7 +202,7 @@ internal static class GraphBounds {
                 SKRect settled = SKRect.Create(corner, box.Size);
                 float reach = float.Max(float.Max(float.Abs(settled.Left), float.Abs(settled.Right)), float.Max(float.Abs(settled.Top), float.Abs(settled.Bottom)));
                 float rounding = 4f * (float.BitIncrement(reach) - reach);
-                return (state.Positions.TryAdd(item.Key, corner), state.Walls.Add(SKRect.Inflate(settled, across - rounding, down - rounding)));
+                return (state.Positions.TryAdd(item.Key, corner), state.Walls.Add(SKRect.Inflate(settled, room.X - rounding, room.Y - rounding)));
             }).Positions;
 
         Vector2 Closest(SKRect box, Seq<SKRect> walls, Option<PhysicalAxis> travel) {
