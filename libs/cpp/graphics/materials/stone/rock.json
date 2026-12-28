@@ -1238,7 +1238,7 @@
                 "clear": { "body": { "color": [0.765, 0.246, 0.044], "free_path": [0.0064, 0.0056, 0.0043], "roughness": 0.12 } },
                 "gray": { "name": "amber", "body": { "color": [0.554, 0.119, 0.024], "free_path": [0.0049, 0.0037, 0.0026], "roughness": 0.13 }, "beds": { "contrast": 0.31 }, "laminae": { "contrast": 0.42 }, "gathering": 0.56 },
                 "blue": { "name": "iron", "body": { "color": [0.308, 0.062, 0.019], "free_path": [0.0024, 0.0016, 0.0012], "roughness": 0.16 }, "beds": { "contrast": 0.28 }, "laminae": { "contrast": 0.23 }, "gathering": 0.26 },
-                "milk": { "body": { "color": [0.735, 0.723, 0.707], "free_path": [0.002, 0.0017, 0.0014], "roughness": 0.12 }, "beds": { "contrast": 0.43 }, "laminae": { "contrast": 0.58 }, "gathering": -1.03 }
+                "milk": { "body": { "color": [0.735, 0.723, 0.707], "free_path": [0.002, 0.0017, 0.0014], "roughness": 0.12 }, "beds": { "contrast": 0.43 }, "laminae": { "contrast": 0.58 }, "gathering": -1 }
             },
             "partings": [
                 { "name": "break in growth", "mineral": "iron", "seam": { "occupancy": 0.007 } },
