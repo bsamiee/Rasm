@@ -161,10 +161,10 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     private Seq<PaneContent> Wanted(Pointers pointers)
         => (Contents.Filter(content => content.Place switch {
-                Place.Pointer pointer => !Stage.Moving && pointers.Capture.IsNone && (pointer.Anchor.IsSome || pointers.Pointer.IsSome),
-                Place.Beside { Source: var source } => source.ForAll(key => Located(key).IsSome),
-                Place.Panel or Place.Floating or Place.Modal => true,
-            })
+            Place.Pointer pointer => !Stage.Moving && pointers.Capture.IsNone && (pointer.Anchor.IsSome || pointers.Pointer.IsSome),
+            Place.Beside { Source: var source } => source.ForAll(key => Located(key).IsSome),
+            Place.Panel or Place.Floating or Place.Modal => true,
+        })
             + pointers.Help.Map(help => new PaneContent(Slots.Help, new Place.Beside(Some(Slots.Help)), Tier.Tag,
                 new View.Layers(help.Content) { Style = StyleRole.Tooltip })).ToSeq()
             + pointers.Rejected(Map).Map(refusal => new PaneContent(Slots.Refusal, new Place.Beside(Some(Slots.Refusal)), Tier.Tag,
