@@ -90,6 +90,7 @@
         }
     },
     "material_alloy": {
+        "pewter": { "synonyms": ["tin with lead"], "source": "Technè 49: tin with a tenth of lead and 7% mercury, shown by the metal of tin", "metal": "shading_conductor_tin", "hardness": 0.15 },
         "aluminum": { "metal": "shading_conductor_aluminium", "hardness": 0.28 },
         "brass": { "metal": "shading_conductor_brass_70_30", "hardness": 0.35 },
         "bronze": { "synonyms": ["gunmetal"], "metal": "shading_conductor_brass_90_10", "hardness": 0.35 },

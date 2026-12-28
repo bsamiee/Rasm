@@ -1,5 +1,25 @@
 {
     "shading_ornament_design": {
+        "scrollwork": {
+            "title": "Scrollwork in brass",
+            "synonyms": ["arabesque", "Boulle scrolls"],
+            "source": "Volutes of 7 and 4 mm that spring from one stem, mirrored, in rows half a step apart. The drawing is made here",
+            "form": "drawn",
+            "arcs": [
+                { "from": [0.13, -1.62], "to": [1.5295736, -1.6444296], "bulge": -0.9826973, "widths": [1.0, 1.1] },
+                { "from": [1.5295736, -1.6444296], "to": [0.5495736, -1.6444296], "bulge": -1.0, "widths": [1.1, 1.0] },
+                { "from": [0.5495736, -1.6444296], "to": [1.1331071, -1.5933771], "bulge": -0.9163312, "widths": [1.0, 0.9] },
+                { "from": [1.1331071, -1.5933771], "to": [0.9009122, -1.7882117], "bulge": -0.5773503, "widths": [0.9, 1.1] },
+                { "from": [0.13, -1.62], "to": [0.5188605, -2.1651623], "bulge": 0.3394543, "widths": [1.0, 0.35] },
+                { "from": [0.3331071, -1.1509511], "to": [0.4573268, -0.1848864], "bulge": 0.3394543, "widths": [0.8, 1.0] },
+                { "from": [0.4573268, -0.1848864], "to": [1.1489367, 0.2172029], "bulge": -1.0, "widths": [1.0, 1.0] },
+                { "from": [1.1489367, 0.2172029], "to": [0.7685512, -0.0039462], "bulge": -1.0, "widths": [1.0, 1.1] }
+            ],
+            "symmetry": { "turns": 1, "mirrored": 1, "axis": 1.5707963 },
+            "along": [4.4, 0.0],
+            "up": [2.2, 2.8]
+        },
+        "long_hexagons": { "title": "Row of long hexagons", "form": "sides", "corners": [{ "place": [-1.65, 0.0] }, { "place": [-1.25, -0.7] }, { "place": [1.25, -0.7] }, { "place": [1.65, 0.0] }, { "place": [1.25, 0.7] }, { "place": [-1.25, 0.7] }], "tiles": [{ "corners": 6 }], "along": [3.5, 0.0] },
         "khatam": {
             "title": "Khatam rod",
             "synonyms": ["star marquetry of rods"],
@@ -71,6 +91,60 @@
     },
     "field_figure": { "turned": { "shape": { "operation": "repeated", "frame": { "rows": { "[0]": [0.0, 0.0], "[1]": [0.0, 0.0] } }, "second": [1.0, 0.0, 1.0, 0.0] } } },
     "material_bond": {
+        "strapwork": {
+            "synonyms": ["gereh-chini", "joined Persian strapwork", "گره‌چینی"],
+            "source": "The lines of eight_pointed_stars as battens 0.05 of the repeat wide, mitered where they cross and turn, around panels of one piece each",
+            "kinds": [{ "name": "batten", "projection": 0.006 }, { "name": "star" }, { "name": "small_star" }, { "name": "hexagon" }, { "name": "upright_hexagon" }],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{ "place": [0.0, 0, 0, 0.43467] }, { "place": [0.0900197, 0, 0, 0.2173361] }, { "place": [0.1170803, 0, 0, 0.2826639] }, { "place": [0.0270597, 0, 0, 0.5] }, { "place": [0.0, 0, 0, 0.5] }], "kind": "batten" },
+                    { "corners": [{ "place": [0.0900197, 0, 0, 0.2173361] }, { "place": [0.3073573, 0, 0, 0.3073573] }, { "place": [0.35355, 0, 0, 0.35355] }, { "place": [0.3344158, 0, 0, 0.3726843] }, { "place": [0.1170803, 0, 0, 0.2826639] }], "kind": "batten" },
+                    { "corners": [{ "place": [0.2826639, 0, 0, 0.1170803] }, { "place": [0.3726843, 0, 0, 0.3344158] }, { "place": [0.35355, 0, 0, 0.35355] }, { "place": [0.3073573, 0, 0, 0.3073573] }, { "place": [0.2173361, 0, 0, 0.0900197] }], "kind": "batten" },
+                    { "corners": [{ "place": [0.2173361, 0, 0, 0.0900197] }, { "place": [0.43467, 0, 0, 0.0] }, { "place": [0.5, 0, 0, 0.0] }, { "place": [0.5, 0, 0, 0.0270597] }, { "place": [0.2826639, 0, 0, 0.1170803] }], "kind": "batten" },
+                    { "corners": [{ "place": [0.399743, 0, 0, 0.399743] }, { "place": [0.4412697, 0, 0, 0.5] }, { "place": [0.3871503, 0, 0, 0.5] }, { "place": [0.3344158, 0, 0, 0.3726843] }, { "place": [0.35355, 0, 0, 0.35355] }], "kind": "batten" },
+                    { "corners": [{ "place": [0.3726843, 0, 0, 0.3344158] }, { "place": [0.5, 0, 0, 0.3871503] }, { "place": [0.5, 0, 0, 0.4412697] }, { "place": [0.399743, 0, 0, 0.399743] }, { "place": [0.35355, 0, 0, 0.35355] }], "kind": "batten" },
+                    {
+                        "corners": [
+                            { "place": [0.43467, 0, 0, 0.0] },
+                            { "place": [0.2173361, 0, 0, 0.0900197] },
+                            { "place": [0.3073573, 0, 0, 0.3073573] },
+                            { "place": [0.0900197, 0, 0, 0.2173361] },
+                            { "place": [0.0, 0, 0, 0.43467] },
+                            { "place": [-0.0900197, 0, 0, 0.2173361] },
+                            { "place": [-0.3073573, 0, 0, 0.3073573] },
+                            { "place": [-0.2173361, 0, 0, 0.0900197] },
+                            { "place": [-0.43467, 0, 0, 0.0] },
+                            { "place": [-0.2173361, 0, 0, -0.0900197] },
+                            { "place": [-0.3073573, 0, 0, -0.3073573] },
+                            { "place": [-0.0900197, 0, 0, -0.2173361] },
+                            { "place": [0.0, 0, 0, -0.43467] },
+                            { "place": [0.0900197, 0, 0, -0.2173361] },
+                            { "place": [0.3073573, 0, 0, -0.3073573] },
+                            { "place": [0.2173361, 0, 0, -0.0900197] }
+                        ],
+                        "kind": "star"
+                    },
+                    {
+                        "corners": [
+                            { "place": [0.600257, 0, 0, 0.600257] },
+                            { "place": [0.5, 0, 0, 0.5587303] },
+                            { "place": [0.399743, 0, 0, 0.600257] },
+                            { "place": [0.4412697, 0, 0, 0.5] },
+                            { "place": [0.399743, 0, 0, 0.399743] },
+                            { "place": [0.5, 0, 0, 0.4412697] },
+                            { "place": [0.600257, 0, 0, 0.399743] },
+                            { "place": [0.5587303, 0, 0, 0.5] }
+                        ],
+                        "kind": "small_star"
+                    },
+                    { "corners": [{ "place": [0.5, 0, 0, 0.0270597] }, { "place": [0.7173361, 0, 0, 0.1170803] }, { "place": [0.6273157, 0, 0, 0.3344158] }, { "place": [0.5, 0, 0, 0.3871503] }, { "place": [0.3726843, 0, 0, 0.3344158] }, { "place": [0.2826639, 0, 0, 0.1170803] }], "kind": "hexagon" },
+                    { "corners": [{ "place": [-0.0270597, 0, 0, 0.5] }, { "place": [-0.1170803, 0, 0, 0.7173361] }, { "place": [-0.3344158, 0, 0, 0.6273157] }, { "place": [-0.3871503, 0, 0, 0.5] }, { "place": [-0.3344158, 0, 0, 0.3726843] }, { "place": [-0.1170803, 0, 0, 0.2826639] }], "kind": "upright_hexagon" }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0, 0, 0, 1],
+                "symmetry": { "turns": 2, "mirrored": 1 }
+            }
+        },
         "tumbling_blocks": {
             "kinds": [{ "name": "top" }, { "name": "left" }, { "name": "right" }],
             "tiling": {
@@ -109,6 +183,18 @@
         }
     },
     "material_units": {
+        "strapwork": {
+            "synonyms": ["gereh-chini"],
+            "source": "Battens of 20 by 24 mm with their arrises broken by 1.5 mm, as in a window of wwwood.ir/modern-orosi-window-girih-hasht, and 1.5 mm left for the panels to move. A repeat of 0.4 m, panels 6 mm behind the battens and joints of 0.3 mm are estimates",
+            "bond": "strapwork",
+            "edge": "square",
+            "size": [0.3997, 0.3997],
+            "joint": [0.0003, 0.0003],
+            "depth": 0.024,
+            "works": [{ "kind": "batten", "edge": "square", "crown": { "rise": [0.0, 0.0015], "fullness": 8.0, "share": 1.0, "rolls": 1 } }],
+            "turns": 1,
+            "seed": 85
+        },
         "tumbling_blocks": { "source": "Lozenges of 60 and 120 degrees with sides of 50 mm, three to a block. The size is a choice", "bond": "tumbling_blocks", "edge": "square", "size": [0.0866025, 0.075], "depth": 2e-5, "turns": 2, "seed": 81 },
         "fan_inlay": {
             "source": "A half fan of 13 rays let into one sheet of veneer. The sizes are a choice",
@@ -149,6 +235,10 @@
         }
     },
     "material_adjustment": {
+        "aged_purpleheart": { "source": "Purpleheart browned in the light under old varnish: CIELAB of the pictures 18-1 and 18-22 in Getty, French furniture of the 18th century, entry 18 on Oeben, against the heartwood of the log", "property": "base", "operation": "product", "value": [0.78, 1.14, 0.254, 1.0] },
+        "aged_iron_green": { "source": "Today over new: CIELAB of the pictures 18-1 and 18-22 in Getty, French furniture of the 18th century, entry 18 on Oeben", "property": "base", "operation": "product", "value": [0.78, 0.596, 0.376, 1.0] },
+        "aged_indigo": { "source": "Today over new: CIELAB of the pictures 18-1 and 18-22 in Getty, French furniture of the 18th century, entry 18 on Oeben", "property": "base", "operation": "product", "value": [1.374, 0.626, 0.19, 1.0] },
+        "aged_holly": { "source": "Today over new: CIELAB of the pictures 18-1 and 18-22 in Getty, French furniture of the 18th century, entry 18 on Oeben", "property": "base", "operation": "product", "value": [0.753, 0.385, 0.139, 1.0] },
         "hide_glue": {
             "source": "Hide glue with the dirt of use in it, 0.1 mm between two veneers, half of it on each side. Color and width are estimates. A saw leaves 0.2 mm, and a knife or a slanted saw nothing: Getty, French furniture of the 18th century, entries 17 to 19 on Oeben",
             "property": "base",
@@ -165,7 +255,20 @@
             }
         }
     },
-    "material_dye": { "copper_green": { "source": "Pale veneer boiled in copper salts. The color is an estimate", "color": [0.1, 0.22, 0.09], "ground": [0.691, 0.521, 0.374], "depth": 1.0, "absorption": 0.3, "mottling": 0.15, "reach": 0.04, "seed": 6 } },
+    "material_dye": {
+        "iron_green": {
+            "source": "Holly dyed olive green with iron, as new: CIELAB of the pictures 18-1 and 18-22 in Getty, French furniture of the 18th century, entry 18 on Oeben, with the white flower of the same picture taken for pale veneer",
+            "color": [0.105, 0.077, 0.061],
+            "ground": [0.691, 0.521, 0.374],
+            "depth": 1.0,
+            "absorption": 0.3,
+            "mottling": 0.15,
+            "reach": 0.04,
+            "seed": 7
+        },
+        "indigo_blue": { "base": "iron_green", "source": "Holly dyed blue, as new, measured likewise", "color": [0.088, 0.128, 0.15], "seed": 8 },
+        "copper_green": { "source": "Pale veneer boiled in copper salts. The color is an estimate", "color": [0.1, 0.22, 0.09], "ground": [0.691, 0.521, 0.374], "depth": 1.0, "absorption": 0.3, "mottling": 0.15, "reach": 0.04, "seed": 6 }
+    },
     "material_filling": {
         "mastic": { "source": "Shellac or pitch with lampblack, rubbed into engraved lines and scraped level. Every figure is an estimate", "filler": { "color": [0.012, 0.01, 0.009], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "place": { "share": 1.0 }, "sinking": 0.03, "least": 0.0001, "grooves": 1.0 },
         "mastic_red": { "base": "mastic", "source": "The same with vermilion, which French engravers used beside the black: Getty, entries 17 to 19 on Oeben", "filler": { "color": [0.42, 0.045, 0.02] } }
@@ -208,7 +311,406 @@
             "seed": 85
         }
     },
+    "material_backing": { "vermilion": { "source": "Red paint or paper under turtle shell. The color is an estimate", "color": [0.5, 0.035, 0.018], "share": 1.0 } },
     "chains": {
+        "new_dyed_marquetry": {
+            "synonyms": ["dyed veneers", "French marquetry when new"],
+            "source": "A white flower, green leaves and a blue ribbon in purpleheart as dye analysis restores them: CIELAB of the pictures 18-1 and 18-22 in Getty, French furniture of the 18th century, entry 18 on Oeben. The drawing is made here",
+            "width": 0.2,
+            "fields": {
+                "petals": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "turned", "shape": { "second": [6.0, 0.0, 1.0, 0.0], "frame": { "rows": { "[2]": [0.0175, 0.0] } } } },
+                        { "base": "spoke", "shape": { "first": [0.0085, 0.0, 0.0265, 0.0], "second": [0.0042, 0.0098, 0.0, 0.0] } }
+                    ],
+                    "depth": 1,
+                    "place": { "origin": [0.1, 0.1, 0.0] }
+                },
+                "leaves": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "turned", "shape": { "second": [2.0, 0.0, 3.0, 0.0], "frame": { "rows": { "[2]": [0.060294, -0.0268446] } } } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[0]": [0.9135455, 0.4067366], "[1]": [-0.4067366, 0.9135455], "[2]": [-0.066, -0.028337] } }, "first": [0.039837, 0.039837, 2.0, 0.0] } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[0]": [0.9135455, 0.4067366], "[1]": [-0.4067366, 0.9135455], "[2]": [-0.066, 0.028337] } }, "first": [0.039837, 0.039837, 2.0, 0.0] } },
+                        { "shape": { "operation": "intersection" } }
+                    ],
+                    "depth": 2,
+                    "place": { "origin": [0.1, 0.1, 0.0] }
+                },
+                "ribbon": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "first": [0.11, 0.004, 0.0, 0.0] } }], "place": { "origin": [0.1, 0.1, 0.0] } },
+                "joints": {
+                    "stage": "field_combination",
+                    "operation": "least",
+                    "first": { "stage": "field_combination", "operation": "least", "first": { "stage": "field_combination", "operation": "apart", "first": "petals", "share": 1.0 }, "second": { "stage": "field_combination", "operation": "apart", "first": "leaves", "share": 1.0 }, "share": 1.0 },
+                    "second": { "stage": "field_combination", "operation": "apart", "first": "ribbon", "share": 1.0 },
+                    "share": 1.0
+                }
+            },
+            "stages": [
+                { "stage": "material_sawing", "base": "quarter" },
+                { "stage": "material_log", "base": "purpleheart" },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "ribbon", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_sawing", "base": "quarter" },
+                        { "stage": "material_log", "base": "maple" },
+                        { "stage": "material_dye", "base": "indigo_blue" }
+                    ]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "leaves", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_sawing", "base": "quarter" },
+                        { "stage": "material_log", "base": "maple" },
+                        { "stage": "material_dye", "base": "iron_green" }
+                    ]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "petals", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_sawing", "base": "quarter" },
+                        { "stage": "material_log", "base": "maple" }
+                    ]
+                },
+                { "stage": "material_adjustment", "base": "hide_glue", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0001 }, "second": "joints", "share": 1.0 } } },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "wax" }
+            ]
+        },
+        "aged_dyed_marquetry": {
+            "synonyms": ["faded marquetry", "French marquetry today"],
+            "source": "The same as it stands today, the blue nearly gone and the white golden: CIELAB of the pictures 18-1 and 18-22 in Getty, French furniture of the 18th century, entry 18 on Oeben",
+            "width": 0.2,
+            "fields": {
+                "petals": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "turned", "shape": { "second": [6.0, 0.0, 1.0, 0.0], "frame": { "rows": { "[2]": [0.0175, 0.0] } } } },
+                        { "base": "spoke", "shape": { "first": [0.0085, 0.0, 0.0265, 0.0], "second": [0.0042, 0.0098, 0.0, 0.0] } }
+                    ],
+                    "depth": 1,
+                    "place": { "origin": [0.1, 0.1, 0.0] }
+                },
+                "leaves": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "turned", "shape": { "second": [2.0, 0.0, 3.0, 0.0], "frame": { "rows": { "[2]": [0.060294, -0.0268446] } } } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[0]": [0.9135455, 0.4067366], "[1]": [-0.4067366, 0.9135455], "[2]": [-0.066, -0.028337] } }, "first": [0.039837, 0.039837, 2.0, 0.0] } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[0]": [0.9135455, 0.4067366], "[1]": [-0.4067366, 0.9135455], "[2]": [-0.066, 0.028337] } }, "first": [0.039837, 0.039837, 2.0, 0.0] } },
+                        { "shape": { "operation": "intersection" } }
+                    ],
+                    "depth": 2,
+                    "place": { "origin": [0.1, 0.1, 0.0] }
+                },
+                "ribbon": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "first": [0.11, 0.004, 0.0, 0.0] } }], "place": { "origin": [0.1, 0.1, 0.0] } },
+                "joints": {
+                    "stage": "field_combination",
+                    "operation": "least",
+                    "first": { "stage": "field_combination", "operation": "least", "first": { "stage": "field_combination", "operation": "apart", "first": "petals", "share": 1.0 }, "second": { "stage": "field_combination", "operation": "apart", "first": "leaves", "share": 1.0 }, "share": 1.0 },
+                    "second": { "stage": "field_combination", "operation": "apart", "first": "ribbon", "share": 1.0 },
+                    "share": 1.0
+                }
+            },
+            "stages": [
+                { "stage": "material_sawing", "base": "quarter" },
+                { "stage": "material_log", "base": "purpleheart" },
+                { "stage": "material_adjustment", "base": "aged_purpleheart" },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "ribbon", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_sawing", "base": "quarter" },
+                        { "stage": "material_log", "base": "maple" },
+                        { "stage": "material_dye", "base": "indigo_blue" },
+                        { "stage": "material_adjustment", "base": "aged_indigo" }
+                    ]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "leaves", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_sawing", "base": "quarter" },
+                        { "stage": "material_log", "base": "maple" },
+                        { "stage": "material_dye", "base": "iron_green" },
+                        { "stage": "material_adjustment", "base": "aged_iron_green" }
+                    ]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "petals", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_sawing", "base": "quarter" },
+                        { "stage": "material_log", "base": "maple" },
+                        { "stage": "material_adjustment", "base": "aged_holly" }
+                    ]
+                },
+                { "stage": "material_adjustment", "base": "hide_glue", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0001 }, "second": "joints", "share": 1.0 } } },
+                { "stage": "material_tooling", "base": "sanded" },
+                { "stage": "material_oiling", "base": "wax" }
+            ]
+        },
+        "boulle_marquetry": {
+            "synonyms": ["Boulle work", "brass and turtle shell", "buhl"],
+            "source": "Met 238447, CC0: brass scrolls of 1.2 to 1.7 mm beside black gaps of 0.3 to 0.6 mm, some of it gone green, in one clear sheet of shell over red, and an engraved line along every scroll. Colors are estimates",
+            "width": 0.12,
+            "fields": {
+                "scrolls": { "stage": "field_ornament", "design": "scrollwork", "strap": { "base": "line", "width": 0.15, "inlay": 0.1 }, "size": 0.01, "reading": "piece" },
+                "engraved": { "stage": "field_ornament", "design": "scrollwork", "strap": { "base": "line", "width": 0.15, "inlay": 0.1 }, "size": 0.01, "reading": "strap" },
+                "green": { "stage": "field_noise", "wavelength": [0.03, 0.03, 0.0], "seed": 87 }
+            },
+            "stages": [
+                { "stage": "material_solid", "base": "turtle_shell" },
+                { "stage": "material_backing", "base": "vermilion" },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.00045 }, "second": "scrolls", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_matrix", "body": { "color": [0.012, 0.01, 0.009], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "porosity": 0.0 },
+                        {
+                            "stage": "material_mixture",
+                            "share": {
+                                "field": "green",
+                                "knots": [
+                                    [0.55, 0.0],
+                                    [0.75, 1.0]
+                                ]
+                            },
+                            "with": [{ "stage": "material_matrix", "body": { "color": [0.03, 0.075, 0.045], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "porosity": 0.0 }]
+                        }
+                    ]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "scrolls", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_alloy", "base": "brass" },
+                        { "stage": "material_metal_finish", "base": "polish" },
+                        {
+                            "stage": "material_mixture",
+                            "share": {
+                                "field": "engraved",
+                                "lane": "z",
+                                "knots": [
+                                    [0.0, 0.0],
+                                    [1.0, 1.0]
+                                ]
+                            },
+                            "with": [{ "stage": "material_matrix", "body": { "color": [0.012, 0.01, 0.009], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "porosity": 0.0 }]
+                        }
+                    ]
+                }
+            ]
+        },
+        "cracked_pewter_inlay": {
+            "synonyms": ["Boulle pewter", "brass in pewter"],
+            "source": "Technè 49 on three Boulle pieces of the Louvre: pewter 0.7 mm thick, tin with a tenth of lead and 7% mercury, breaks into a net of cracks with paler ridges 0.1 mm high as the wood moves under it. Cracks 8 mm apart are an estimate",
+            "width": 0.12,
+            "fields": { "scrolls": { "stage": "field_ornament", "design": "scrollwork", "strap": { "base": "line", "width": 0.15, "inlay": 0.1 }, "size": 0.01, "reading": "piece" } },
+            "stages": [
+                { "stage": "material_alloy", "base": "pewter" },
+                { "stage": "material_metal_finish", "base": "polish" },
+                { "stage": "material_shrinkage", "base": "gesso", "depth": 0.0007, "spacing": 0.115, "growth": 1.0, "loss": 0.012, "drying": 0.0, "curl": 1.0, "loosened": 5.0 },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.00045 }, "second": "scrolls", "share": 1.0 } },
+                    "with": [{ "stage": "material_matrix", "body": { "color": [0.012, 0.01, 0.009], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "porosity": 0.0 }]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "scrolls", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_alloy", "base": "brass" },
+                        { "stage": "material_metal_finish", "base": "polish" }
+                    ]
+                }
+            ]
+        },
+        "bone_inlaid_box": {
+            "synonyms": ["Damascus inlay", "Syrian bone inlay", "tarsia of bone"],
+            "source": "Met 447394, CC0, a Syrian or Egyptian box: bone let piece by piece into solid wood in black mastic 1 to 2 mm wide with a ragged edge, flowers of 19 mm, triangles of 8 to 9 mm, hexagons of 33 by 14 mm in the border, and rods of khatam in a star of 150 mm",
+            "width": 0.32,
+            "fields": {
+                "flowers": { "stage": "field_ornament", "base": "hexagon_stars", "strap": { "base": "line", "contact": 1.0471976, "width": 0.13, "wander": 0.02, "wander_reach": 0.15, "raggedness": 0.6, "stray": 0.015, "seed": 88 }, "size": 0.011, "reading": "piece", "place": { "origin": [0.16, 0.16, 0.0] } },
+                "border": {
+                    "stage": "field_ornament",
+                    "design": "long_hexagons",
+                    "strap": { "base": "line", "width": 0.04, "wander": 0.012, "wander_reach": 0.2, "raggedness": 0.6, "seed": 89 },
+                    "size": 0.01,
+                    "reading": "piece",
+                    "border": { "half_extent": [0.15, 0.15], "width": 0.02, "sides": 4, "corner": "mitered" },
+                    "place": { "origin": [0.16, 0.16, 0.0] }
+                },
+                "panel": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "first": [0.122, 0.122, 0.0, 0.0] } }], "place": { "origin": [0.16, 0.16, 0.0] } },
+                "star": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "first": [0.075, 0.075, 8.0, 0.235] } }], "place": { "origin": [0.16, 0.16, 0.0] } }
+            },
+            "stages": [
+                { "stage": "material_sawing", "base": "plain", "name": "cut" },
+                { "stage": "material_log", "base": "walnut" },
+                { "stage": "material_tooling", "base": "sanded" },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "border", "other": -0.0014, "share": 1.0 } },
+                    "with": [{ "stage": "material_matrix", "body": { "color": [0.012, 0.01, 0.009], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "porosity": 0.0 }]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "border", "other": 0.0, "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_matrix", "body": { "color": [0.7, 0.61, 0.45], "free_path": [0.00044, 0.0004, 0.00036], "roughness": 0.4, "ior": 1.55, "hardness": 0.3 }, "porosity": 0.03 },
+                        {
+                            "stage": "material_adjustment",
+                            "name": "piece_by_piece",
+                            "property": "base",
+                            "operation": "product",
+                            "value": [0.8, 0.71, 0.55, 1.0],
+                            "share": {
+                                "field": "border",
+                                "lane": "z",
+                                "knots": [
+                                    [0.0, 0.0],
+                                    [1.0, 0.8]
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "panel", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_matrix", "body": { "color": [0.012, 0.01, 0.009], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "porosity": 0.0 },
+                        {
+                            "stage": "material_mixture",
+                            "share": { "field": { "stage": "field_combination", "operation": "above", "first": "flowers", "other": 0.0, "share": 1.0 } },
+                            "with": [
+                                { "stage": "material_matrix", "body": { "color": [0.7, 0.61, 0.45], "free_path": [0.00044, 0.0004, 0.00036], "roughness": 0.4, "ior": 1.55, "hardness": 0.3 }, "porosity": 0.03 },
+                                {
+                                    "stage": "material_adjustment",
+                                    "name": "piece_by_piece",
+                                    "property": "base",
+                                    "operation": "product",
+                                    "value": [0.8, 0.71, 0.55, 1.0],
+                                    "share": {
+                                        "field": "flowers",
+                                        "lane": "z",
+                                        "knots": [
+                                            [0.0, 0.0],
+                                            [1.0, 0.8]
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0015 }, "second": "star", "share": 1.0 } },
+                    "with": [{ "stage": "material_matrix", "body": { "color": [0.012, 0.01, 0.009], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "porosity": 0.0 }]
+                },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "star", "share": 1.0 } }, "with": [{ "chain": "khatam" }] },
+                { "stage": "material_oiling", "base": "wax" }
+            ]
+        },
+        "granada_taracea": {
+            "synonyms": ["Nasrid taracea", "Hispano-Islamic inlay", "Granada inlay"],
+            "source": "Alhambra, The Hispano-Islamic taracea inlay technique, read as a summary: pieces 1 to 2 mm thick in dark and pale woods and bone. Stars of eight 12 mm wide, their woods and the bone line of 1 mm are estimates",
+            "width": 0.12,
+            "fields": { "stars": { "stage": "field_ornament", "base": "octagon_stars", "strap": { "base": "line", "contact": 1.1780972, "width": 0.1, "stray": 0.01, "seed": 90 }, "size": 0.0052, "reading": "piece" } },
+            "stages": [
+                { "stage": "material_sawing", "base": "quarter", "name": "cut" },
+                { "stage": "material_log", "base": "walnut" },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": "stars", "first_lane": "y", "other": 0.5, "share": 1.0 } }, "with": [{ "stage": "material_log", "base": "mahogany", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": "stars", "first_lane": "y", "other": 1.5, "share": 1.0 } }, "with": [{ "stage": "material_log", "base": "satinwood", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.5 }, "second": "stars", "second_lane": "y", "share": 1.0 } }, "with": [{ "stage": "material_log", "base": "ebony", "on": "cut" }] },
+                {
+                    "stage": "material_adjustment",
+                    "name": "piece_by_piece",
+                    "property": "base",
+                    "operation": "product",
+                    "value": [0.8, 0.71, 0.55, 1.0],
+                    "share": {
+                        "field": "stars",
+                        "lane": "z",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 0.8]
+                        ]
+                    }
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0 }, "second": "stars", "share": 1.0 } },
+                    "with": [{ "stage": "material_matrix", "body": { "color": [0.7, 0.61, 0.45], "free_path": [0.00044, 0.0004, 0.00036], "roughness": 0.4, "ior": 1.55, "hardness": 0.3 }, "porosity": 0.03 }]
+                },
+                { "stage": "material_adjustment", "base": "hide_glue", "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.0001 }, "second": { "stage": "field_combination", "operation": "apart", "first": "stars", "share": 1.0 }, "share": 1.0 } } },
+                { "chain": "hardwax_finish" }
+            ]
+        },
+        "damascus_room_panel": {
+            "synonyms": ["ajami", "'ajami", "Damascus room"],
+            "source": "Met, The Damascus Room, read as a summary: a paste of gypsum and glue raised on poplar boards, tin leaf under tinted glazes, gold leaf and egg tempera, all browned by later varnish. No height was found, so 1.5 mm is an estimate, as are the colors",
+            "width": 0.3,
+            "fields": {
+                "stars": { "stage": "field_ornament", "base": "octagon_stars", "strap": { "base": "line", "contact": 1.1780972, "width": 0.14 }, "size": 0.03, "reading": "piece" },
+                "raised": { "stage": "field_ornament", "base": "octagon_stars", "strap": { "base": "line", "contact": 1.1780972, "width": 0.14, "crown": 2.0, "rim": 1.0 }, "size": 0.03, "reading": "strap" }
+            },
+            "stages": [
+                { "stage": "material_matrix", "body": { "color": [0.03, 0.07, 0.075], "roughness": 0.6, "ior": 1.52, "hardness": 0.12 }, "porosity": 0.2 },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": "stars", "first_lane": "y", "other": 0.5, "share": 1.0 } },
+                    "with": [{ "stage": "material_matrix", "body": { "color": [0.3, 0.05, 0.022], "roughness": 0.6, "ior": 1.52, "hardness": 0.12 }, "porosity": 0.2 }]
+                },
+                {
+                    "stage": "material_mixture",
+                    "share": { "field": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.5 }, "second": "stars", "second_lane": "y", "share": 1.0 } },
+                    "with": [
+                        { "stage": "material_metal_leaf", "base": "silver", "metal": "shading_conductor_tin" },
+                        { "stage": "material_paint", "name": "glaze", "coats": [{ "name": "glaze", "base": "varnish", "pigments": { "colorants": [{ "name": "verdigris", "pigment": { "color": [0.02, 0.3, 0.09], "scattering": 600.0 }, "share": 0.4 }] } }] }
+                    ]
+                },
+                {
+                    "stage": "material_layer",
+                    "share": {
+                        "field": "raised",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 1.0]
+                        ]
+                    },
+                    "thickness": {
+                        "field": "raised",
+                        "lane": "y",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 0.0015]
+                        ]
+                    },
+                    "with": [
+                        { "stage": "material_matrix", "body": { "color": [0.7, 0.66, 0.57], "roughness": 0.7, "ior": 1.52, "hardness": 0.1 }, "porosity": 0.25 },
+                        { "stage": "material_metal_leaf", "base": "matte_gold" }
+                    ]
+                },
+                { "stage": "material_paint", "name": "browned", "coats": [{ "name": "varnish", "base": "gold_varnish", "pigments": { "colorants": [{ "name": "saffron", "pigment": { "color": [0.42, 0.16, 0.03] }, "share": 0.35 }] } }] }
+            ]
+        },
+        "strapwork_panel": {
+            "synonyms": ["gereh-chini", "Persian joined door", "girih joinery"],
+            "source": "Wulff, The Traditional Crafts of Persia, page 87: pale panels loose in dark battens. The grain runs along each batten and turns at every knot. Walnut and maple are a choice",
+            "width": 0.8,
+            "stages": [
+                { "stage": "material_units", "base": "strapwork" },
+                { "stage": "material_sawing", "base": "plain_shorts", "name": "cut" },
+                { "stage": "material_log", "base": "maple" },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "kind", "named": "batten" } }, "with": [{ "stage": "material_log", "base": "walnut", "on": "cut" }] },
+                { "chain": "oil_finish" }
+            ]
+        },
         "tumbling_block_parquetry": {
             "synonyms": ["cube parquetry", "perspective cubes", "lozenge parquetry"],
             "source": "One wood to each face of a block, the grain along a side of its lozenge",
@@ -304,7 +806,7 @@
                             }
                         },
                         { "stage": "material_log", "base": "maple" },
-                        { "stage": "material_dye", "base": "copper_green" },
+                        { "stage": "material_dye", "base": "iron_green" },
                         {
                             "stage": "material_charring",
                             "base": "hot_sand",
@@ -526,7 +1028,7 @@
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "green" } },
                     "with": [
                         { "stage": "material_log", "base": "maple", "on": "cut" },
-                        { "stage": "material_dye", "base": "copper_green" }
+                        { "stage": "material_dye", "base": "iron_green" }
                     ]
                 },
                 { "stage": "material_charring", "base": "hot_sand", "degree": { "field": "heated" } },
