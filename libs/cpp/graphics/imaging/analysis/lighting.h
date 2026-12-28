@@ -13,7 +13,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { reference_scene_lights = 64, imaging_light_longest_side = 128, imaging_light_facing_side = 16 };
+enum { imaging_light_longest_side = 128, imaging_light_facing_side = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,19 +34,9 @@ typedef struct Lighting_band {
     uint32_t excess MEANING("1 to weight a sample by its level above the darkest kept, 0 to count each alike");
 } Lighting_band;
 
-typedef struct Reference_scene {
-    packed_float3 tint;
-    float level;
-    packed_float2 gradient;
-    float rim;
-    float vignette;
-    float blinds;
-} Reference_scene;
-
 static_assert(sizeof(Lighting_levels) == 16U && alignof(Lighting_levels) == 4U);
 static_assert(sizeof(Lighting_gradients) == 4U && alignof(Lighting_gradients) == 4U);
 static_assert(sizeof(Lighting_band) == 20U && alignof(Lighting_band) == 4U);
-static_assert(sizeof(Reference_scene) == 36U && alignof(Reference_scene) == 4U);
 
 // --- [LIGHT_OF_A_PICTURE]
 
@@ -68,13 +58,13 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_light_role : ui
     imaging_light_role_subject MEANING("Share of each pixel that belongs to the subject, in red. Only the subject is read then, and its outline stands in for its shape"),
     imaging_light_role_normals MEANING("Unit vectors of the surfaces"),
     imaging_light_role_depth MEANING("Distance of each pixel, in the coding of the view"),
-    imaging_light_role_present MEANING(
-        "Light on the scene as a share of the full light, where the caller knows it, as from a render or a lamp taken out of the scene. The way the light comes is read from it then. Leave it out "
-        "where the only source is imaging_present_light, whose estimate flattens the shading the way is read from"),
+    imaging_light_role_present
+    MEANING("Light on the scene as a share of the full light, where the caller knows it, as from a render or a lamp taken out of the scene. The way the light comes is read from it then. Leave it out "
+            "where the only source is imaging_present_light, whose estimate flattens the shading the way is read from"),
     imaging_light_role_readings MEANING("Table for imaging_light_read, 7 texels wide and a row for each imaging_light_row"),
-    imaging_light_role_facings MEANING(
-        "Light on surfaces that face each way: a ball lit as the scene is, 16 texels a side. A facing right by x, up by y and toward the viewer by z lies at (x, y) / (1 + z) from the middle, "
-        "the edge being 1. It takes a subject, normals or a depth")
+    imaging_light_role_facings
+    MEANING("Light on surfaces that face each way: a ball lit as the scene is, 16 texels a side. A facing right by x, up by y and toward the viewer by z lies at (x, y) / (1 + z) from the middle, "
+            "the edge being 1. It takes a subject, normals or a depth")
 } imaging_light_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_light_row : uint32_t {
@@ -150,8 +140,8 @@ extern "C" {
 #endif
 
 [[gnu::nothrow]] MEANING("Passes that read where the light of a picture comes from, from the picture alone or with a subject, normals or a depth. imaging_light_read turns the readings into the "
-                         "answer") size_t
-    imaging_lighting_plan(const imaging_lighting* _Nonnull lighting, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+                         "answer")
+size_t imaging_lighting_plan(const imaging_lighting* _Nonnull lighting, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Light the readings speak of. Facings are null where none were asked for") void imaging_light_read(
     const imaging_lighting* _Nonnull lighting, const float* _Nonnull readings, const float* _Nullable facings, imaging_light* _Nonnull light);

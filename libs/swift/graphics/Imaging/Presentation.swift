@@ -163,19 +163,15 @@ public enum ImageGuide: Sendable {
 }
 
 @MemberwiseInit(.public) public struct ImageStudioLight: Sendable {
-    @MemberwiseInit(.public) public struct Highlight: Sendable {
-        public var center: SIMD2<Float>
-        public var sharpness: Float
-        public var intensity: Float
-        public var color: SIMD3<Float>
-    }
-
-    public var ambient: Reference_scene
-    public var highlights: [Highlight] = []
+    public var lighting: imaging_reference_lighting
+    public var highlights: [imaging_highlight] = []
 
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let samples = highlights.flatMap { light in [SIMD4(light.center.x, light.center.y, light.sharpness, light.intensity), SIMD4(light.color.x, light.color.y, light.color.z, 0)] } + [.zero]
+        let samples =
+            highlights.flatMap { lamp in
+                [SIMD4(lamp.center.x, lamp.center.y, lamp.sharpness, lamp.intensity), SIMD4(lamp.gel.color.x, lamp.gel.color.y, lamp.gel.color.z, 0)]
+            } + [.zero]
         let table = try ImageGPU.table(samples, on: target.device, rowWidth: samples.count)
-        return [ImageGPU.kernel("reference_scene", into: target, reading: [table], buffers: [.value(ambient)])]
+        return [ImageGPU.kernel("imaging_reference_picture", into: target, reading: [table], buffers: [.value(lighting)])]
     }
 }
