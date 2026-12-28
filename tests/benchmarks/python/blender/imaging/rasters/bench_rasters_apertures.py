@@ -1,4 +1,4 @@
-"""Spectral diffraction kernels baked for Darkroom glare."""
+"""Spectral diffraction kernels for glare from a camera aperture."""
 
 from functools import partial
 
