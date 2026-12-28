@@ -57,13 +57,13 @@ public static partial class Instances {
         public IO<Seq<TextFields.InstanceAttributeField>> AttributeFields
             => IO.lift(() => toSeq(Conversions.Rows(definition.GetObjects()).Choose(static member => Optional(member.Geometry as AnnotationBase))
                 .Bind(static text => toSeq(TextFields.GetInstanceAttributeFields(BlockAttributeText.Replace(text.PlainTextWithFields ?? "", "%<UserText(\"block\","))))
-                .DistinctBy(static field => field.Key, StringComparer.OrdinalIgnoreCase)).Strict()).OnMainThread;
+                .DistinctBy(static entry => entry.Key, StringComparer.OrdinalIgnoreCase)).Strict()).OnMainThread;
     }
 
     extension(InstanceObject instance) {
         public IO<Seq<(TextFields.InstanceAttributeField Field, string Value)>> AttributeFields
             => IO.lift(() => Conversions.Required(instance.InstanceDefinition)).Bind(static definition => definition.AttributeFields)
-                .Map(fields => fields.Map(field => (field, Value: Conversions.Present(instance.Attributes.GetUserString(field.Key)).IfNone(field.DefaultValue ?? ""))).Strict())
+                .Map(entries => entries.Map(entry => (Field: entry, Value: Conversions.Present(instance.Attributes.GetUserString(entry.Key)).IfNone(entry.DefaultValue ?? ""))).Strict())
                 .OnMainThread;
 
         public IO<Option<RhinoObject>> SubObject(ComponentIndex component)

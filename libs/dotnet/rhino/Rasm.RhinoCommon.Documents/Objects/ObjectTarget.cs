@@ -87,7 +87,7 @@ public closed record ObjectTarget {
 
     public sealed record Definition(Guid Id) : ObjectTarget;
 
-    public sealed record InstancesOf(Guid Definition) : ObjectTarget;
+    public sealed record InstancesOf(Guid Id) : ObjectTarget;
 
     public sealed record At(params Seq<Seq<Guid>> Paths) : ObjectTarget;
 
@@ -133,8 +133,8 @@ public closed record ObjectTarget {
             Named named => named.State.ObjectIds(doc).Bind(ids => IO.lift(() => Located(ids, doc.Objects.FindId))),
             Definition definition => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(definition.Id, ignoreDeletedInstanceDefinitions: true), subject: definition.Id)
                 .Map(static found => Conversions.Rows(found.GetObjects()))),
-            InstancesOf placed => Definitions.Local(doc, placed.Definition).Bind(_ => All.Every(ObjectType.InstanceReference).In(doc))
-                .Map(found => found.Filter(item => item is InstanceObject { InstanceDefinition: { } definition } && definition.Id == placed.Definition).Strict()).Bracket(),
+            InstancesOf placed => Definitions.Local(doc, placed.Id).Bind(_ => All.Every(ObjectType.InstanceReference).In(doc))
+                .Map(found => found.Filter(item => item is InstanceObject { InstanceDefinition: { } definition } && definition.Id == placed.Id).Strict()).Bracket(),
             At => Placed(doc).Map(static found => Unique(found.Map(static placed => placed.Object))),
             InGroup group => Groups.Find(doc, group.Address).Map(found => Conversions.Rows(doc.Groups.GroupMembers(found.Index))),
             LayerTree tree => Layers.Table.Find(doc, tree.Root).Bind(root => {
