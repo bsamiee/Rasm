@@ -160,7 +160,7 @@ typedef struct material_supply {
 } material_supply;
 
 typedef struct material_passes {
-    const Relief_relaxation* _Nullable relaxation MEANING("Passes over the heights found from normals, null for 8 of 0.8");
+    const uint32_t* _Nullable cycles MEANING("Cycles that settle heights found from normals, null for 2 and 0 for what the slopes add up to");
     const Relief_sky_view* _Nullable exposure MEANING("Search for the sky. A radius of 0 is a sixteenth of the width the program shows itself at, counts of 0 are 8. Null searches with those values "
                                                       "where a plane or row reads the sky and nowhere else");
     const Relief_erosion* _Nullable weathering MEANING("Erosion and deposition, null for a sheltered surface");

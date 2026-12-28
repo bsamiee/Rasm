@@ -9,26 +9,6 @@
 #include "heights.h"
 #include "padding.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-namespace {
-
-struct Block_rise {
-    float2 within;
-    float2 onward;
-    float twist;
-
-    static auto of(const metal::texture2d<float, metal::access::read> rises, const int2 block) -> Block_rise {
-        const auto [corner, right] = clamped_pair<2, 1>(rises, 2 * block);
-        const auto [below, opposite] = clamped_pair<2, 1>(rises, 2 * block, int2(0, 1));
-        const float2 paired = float2(2 * block + 1 < int2(texture_extent(rises)));
-        const float2 far(below.x, right.y);
-        return {0.5F * paired * (corner.xy + far), 0.5F * (opposite.xy + float2(right.x, below.y)), 0.5F * paired.x * paired.y * metal::dot(far - corner.xy, float2(1.0F))};
-    }
-};
-
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [MEASURES]
@@ -87,10 +67,13 @@ struct Block_rise {
 
 [[kernel]] void relief_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
     constant Relief_curvature& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const auto [convexity, axis] = principal_curvature(relief_dual(heights, domain, shading::sample_position(pixel), settings.radius), domain.texel_size);
+    const Relief_domain own = domain_at(domain, positions, charts, pixel);
+    const auto [convexity, axis] = principal_curvature(relief_dual(heights, own, shading::sample_position(pixel), settings.radius), own.texel_size);
     output.write(float4(convexity, axis), pixel);
 }
 
@@ -131,67 +114,44 @@ struct Block_rise {
 
 // --- [INTEGRATION]
 
-[[kernel]] void relief_rises(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> normals [[texture(1)]],
-    metal::texture2d<float, metal::access::read> finer [[texture(2)]],
+[[kernel]] void relief_slopes(metal::texture2d<float, metal::access::write> slopes [[texture(0)]],
+    metal::texture2d<float, metal::access::write> joints [[texture(1)]],
+    metal::texture2d<float, metal::access::read> normals [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
     constant Relief_domain& domain [[buffer(1)]],
     const device packed_ushort2* sites [[buffer(2)]]) {
+    constexpr float borrowed = 0x1p-8F;
     const uint2 pixel = grid_position();
-    const auto stated = [&] {
-        const Covered_sites covered{sites, texture_extent(normals)};
-        const auto slope = [&](const int2 offset) {
-            const int2 near = texel_index(domain, int2(pixel) + offset, covered.extent);
-            const float2 found = normal_slope(raster_up(fetched(normals, metal::all(near >= 0) ? int2(covered.nearest(uint2(near))) : near).xyz));
-            return metal::select(float2(0.0F), found, metal::isfinite(found));
+    const Covered_sites covered{sites, texture_extent(normals)};
+    const uint2 site = covered.nearest(pixel);
+    const float2 found = normal_slope(raster_up(normals.read(site).xyz));
+    const auto squared = [](const uint2 from, const uint2 to) { return metal::length_squared(float2(int2(to) - int2(from))); };
+    const auto joint = [&](const int2 step) {
+        const int2 near = texel_index(domain, int2(pixel) - step, covered.extent);
+        const auto weighed = [&] {
+            const uint2 before = uint2(near);
+            const uint2 other = covered.nearest(before);
+            const bool alike = metal::is_null_texture(charts) || charts.read(site).x == charts.read(other).x;
+            const bool beside = squared(site, other) <= metal::max3(2.0F, squared(pixel, site), squared(before, other));
+            return !alike ? 0.0F : covered.covers(pixel) && covered.covers(before) ? 1.0F : beside ? borrowed : 0.0F;
         };
-        return 0.5F * float2(domain.texel_size) * (slope(int2(0)) + float2(slope(int2(1, 0)).x, slope(int2(0, 1)).y));
+        return metal::all(near >= 0) ? weighed() : 1.0F;
     };
-    const auto reduced = [&] {
-        const auto block = [&](const uint2 step) { return Block_rise::of(finer, int2((pixel + step) % texture_extent(output))); };
-        const Block_rise own = block(uint2(0U));
-        return own.onward + 0.5F * (own.within + float2(block(uint2(1U, 0U)).within.x, block(uint2(0U, 1U)).within.y));
-    };
-    output.write(float4(metal::is_null_texture(normals) ? reduced() : stated(), 0.0F, 1.0F), pixel);
-}
-
-[[kernel]] void relief_heights(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> rises [[texture(1)]],
-    metal::texture2d<float, metal::access::read> coarse [[texture(2)]]) {
-    const uint2 pixel = grid_position();
-    const Block_rise block = Block_rise::of(rises, int2(pixel / 2U));
-    const float2 side = float2(pixel % 2U) - 0.5F;
-    const float mean = read_or(coarse, pixel / 2U, float4(0.0F)).r;
-    output.write(float4(mean + metal::dot(side, block.within) + side.x * side.y * block.twist, 0.0F, 0.0F, 1.0F), pixel);
-}
-
-[[kernel]] void relief_relaxation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> rises [[texture(1)]],
-    metal::texture2d<float, metal::access::read> heights [[texture(2)]],
-    constant Relief_relaxation& settings [[buffer(0)]],
-    constant Relief_domain& domain [[buffer(1)]]) {
-    const uint2 pixel = grid_position();
-    const float height = heights.read(pixel).r;
-    const float2 stiffness = float2(domain.texel_size).yx * float2(domain.texel_size).yx;
-    const auto pulled = [&](const int2 step) {
-        const int2 at = texel_index(domain, int2(pixel) + step, texture_extent(rises));
-        const auto met = [&] {
-            const float rise = metal::dot(rises.read(step.x + step.y > 0 ? pixel : uint2(at)).xy, float2(step));
-            return metal::dot(stiffness, metal::abs(float2(step))) * float2(heights.read(uint2(at)).r - height - rise, 1.0F);
-        };
-        return metal::all(at >= 0) && metal::any(at != int2(pixel)) ? met() : float2(0.0F);
-    };
-    const float2 pull = pulled(int2(1, 0)) + pulled(int2(-1, 0)) + pulled(int2(0, 1)) + pulled(int2(0, -1));
-    output.write(float4(height + settings.relaxation * safe_div(pull.x, pull.y), 0.0F, 0.0F, 1.0F), pixel);
+    slopes.write(float4(metal::select(float2(0.0F), found, metal::isfinite(found)), 0.0F, 1.0F), pixel);
+    metal::is_null_texture(joints) ? void() : joints.write(float4(joint(int2(1, 0)), joint(int2(0, 1)), 0.0F, 1.0F), pixel);
 }
 
 // --- [TRANSPORT]
 
 [[kernel]] void relief_downslope(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
     constant Relief_downslope& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const float2 pull = float2(settings.drift) - relief_dual(heights, domain, shading::sample_position(pixel), settings.radius).slope / float2(domain.texel_size);
+    const Relief_domain own = domain_at(domain, positions, charts, pixel);
+    const float2 pull = float2(settings.drift) - relief_dual(heights, own, shading::sample_position(pixel), settings.radius).slope / float2(own.texel_size);
     output.write(float4(safe_div(pull, float2(metal::length(pull) + settings.steepness)), 0.0F, 1.0F), pixel);
 }
 

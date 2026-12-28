@@ -13,7 +13,7 @@ file(GLOB_RECURSE implementations CONFIGURE_DEPENDS "*.cpp" "*.mm")
 add_library(${PROJECT_NAME} SHARED ${implementations})
 target_interface(${PROJECT_NAME})
 target_limits(${PROJECT_NAME} graphics/simulation)
-target_link_libraries(${PROJECT_NAME} PRIVATE rasm-effects rasm-outcomes rasm-scheduling)
+target_link_libraries(${PROJECT_NAME} PRIVATE rasm-effects rasm-imaging rasm-outcomes rasm-scheduling)
 target_exports(${PROJECT_NAME} simulation_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 
@@ -21,7 +21,9 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 
 get_target_property(kernels ${PROJECT_NAME} SOURCE_SET_kernels)
 get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
-target_metallib(${PROJECT_NAME} SOURCES ${kernels} ${ordering} INCLUDE_TARGETS ${PROJECT_NAME} rasm-effects)
+get_target_property(multigrid rasm-imaging SOURCE_SET_kernels)
+list(FILTER multigrid INCLUDE REGEX "/potentials/multigrid[.]metal$")
+target_metallib(${PROJECT_NAME} SOURCES ${kernels} ${ordering} ${multigrid} INCLUDE_TARGETS ${PROJECT_NAME} rasm-effects)
 
 # --- [LISTING]
 

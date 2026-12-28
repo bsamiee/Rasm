@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <iterator>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -55,9 +56,9 @@ struct Nearest_sites {
             .offsets = plan.scratch(scheduling::buffer(std::uint64_t{sets} * width * height * sizeof(std::int16_t))),
             .storage = plan.scratch(room_for_sites(transform, width, height))
         };
-        made.add(plan, "imaging_distance_rows", {height, sets, 1U}, width, {scheduling::texture(0U, mask), scheduling::storage(0U, made.offsets, scheduling_access_written)});
+        made.add(plan, {.function = "imaging_distance_rows"}, {height, sets, 1U}, width, {scheduling::texture(0U, mask), scheduling::storage(0U, made.offsets, scheduling_access_written)});
         made.add(plan,
-            "imaging_distance_columns",
+            {.function = "imaging_distance_columns"},
             {width, sets, 1U},
             height,
             {scheduling::texture(0U, mask), scheduling::storage(0U, made.storage, scheduling_access_written), scheduling::storage(3U, made.offsets)});
@@ -73,10 +74,11 @@ struct Nearest_sites {
         const bool antialiased = transform.antialiased != 0U;
         const auto edges = antialiased ? plan.scratch(scheduling::buffer(std::uint64_t{shapes} * width * height * sizeof(std::uint32_t))) : scheduling::Resource::none;
         const auto written = plan.result(content);
-        std::ranges::for_each(std::views::indices(antialiased ? 1U : 0U),
-            [&](std::uint32_t) { add(plan, "imaging_distance_edges", {width, height, shapes}, 1U, {scheduling::texture(0U, mask), scheduling::storage(0U, edges, scheduling_access_written)}); });
+        std::ranges::for_each(std::views::indices(antialiased ? 1U : 0U), [&](std::uint32_t) {
+            add(plan, {.function = "imaging_distance_edges"}, {width, height, shapes}, 1U, {scheduling::texture(0U, mask), scheduling::storage(0U, edges, scheduling_access_written)});
+        });
         add(plan,
-            "imaging_distance_field",
+            {.function = "imaging_distance_field"},
             {width, 2U, 1U},
             height,
             {scheduling::texture(0U, written, scheduling_access_written),
@@ -92,11 +94,12 @@ private:
         return scheduling::buffer(std::uint64_t{imaging_distance_sets(transform)} * imaging_distance_laps(transform.down) * width * height * sizeof(std::uint32_t));
     }
 
-    auto add(scheduling::Plan& plan, const char* function, const std::array<std::uint32_t, 3>& grid, std::uint32_t steps, std::vector<scheduling_argument> arguments) const -> void {
+    auto add(scheduling::Plan& plan, scheduling_pass pass, const std::array<std::uint32_t, 3>& grid, std::uint32_t steps, std::vector<scheduling_argument> arguments) const -> void {
         arguments.append_range(std::array{scheduling::texture(1U, charts.numbers), scheduling::storage(2U, charts.sites)});
-        plan.add({.function = function, .grid = {grid[0], grid[1], grid[2]}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(steps)},
-            std::move(arguments),
-            {.records = {scheduling::Record{transform}}, .constants = {scheduling::constant(imaging_distance_constant_antialiased, transform.antialiased != 0U)}});
+        std::ranges::copy(grid, std::begin(pass.grid));
+        pass.cut = scheduling_axis_flags_all;
+        pass.weight = static_cast<float>(steps);
+        plan.add(pass, std::move(arguments), {.records = {scheduling::Record{transform}}, .constants = {scheduling::constant(imaging_distance_constant_antialiased, transform.antialiased != 0U)}});
     }
 };
 

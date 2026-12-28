@@ -142,7 +142,7 @@ struct Environment {
     explicit Environment(const material_environment& stated);
 
     std::vector<material_supply> supplies;
-    std::optional<Relief_relaxation> relaxation;
+    std::optional<std::uint32_t> cycles;
     std::optional<Relief_sky_view> exposure;
     std::optional<Relief_erosion> weathering;
     std::optional<material_wash> wash;

@@ -184,7 +184,7 @@ template <typename Read>
     const device simulation_balance& balance [[buffer(0)]],
     constant simulation_fluid_frame& step [[buffer(1)]]) {
     const uint3 index = grid_index();
-    const Grid grid = Grid::of(step.domain, velocity);
+    const Grid grid = grid_over(step.domain, velocity);
     const int3 cell = int3(index);
     const bool free = metal::is_null_texture(faces);
     const auto passing = [&](const uint3 at, const uint axis) {
@@ -210,7 +210,7 @@ template <typename Read>
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const int3 cell = int3(index);
-    const Heaviness heaviness{Grid::of(step.domain, weights), loads, step.even != 0U};
+    const Heaviness heaviness{grid_over(step.domain, weights), loads, step.even != 0U};
     const float3 open = metal::is_null_texture(faces) ? float3(1.0F) : faces.read(index).xyz;
     const float3 across = along_axes([&](const uint axis) { return heaviness.yielding(heaviness.surplus(cell, axis)); });
     weights.write(float4(open * across, heaviness.yielding(heaviness.surplus(cell))), index);
@@ -225,7 +225,7 @@ template <typename Read>
     const metal::texture3d<float, metal::access::read> walls [[texture(5)]],
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const Grid grid = Grid::of(step.domain, velocity);
+    const Grid grid = grid_over(step.domain, velocity);
     const Heaviness heaviness{grid, loads, step.even != 0U};
     const int3 cell = int3(index);
     const float held = pressure.read(index).r;

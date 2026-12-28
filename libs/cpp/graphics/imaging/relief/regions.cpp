@@ -8,6 +8,7 @@
 #include <expected>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <utility>
@@ -58,8 +59,11 @@ auto accepted(const imaging_region_search& asked, const scheduling_request& requ
 
 // --- [PASSES]
 
-auto over(const char* function, std::uint32_t across, std::uint32_t down = 1U, std::uint32_t weight = 1U) -> scheduling_pass {
-    return {.function = function, .grid = {across, down, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(weight)};
+auto over(scheduling_pass pass, std::uint32_t across, std::uint32_t down = 1U, std::uint32_t weight = 1U) -> scheduling_pass {
+    std::ranges::copy(std::array{across, down, 1U}, std::begin(pass.grid));
+    pass.cut = scheduling_axis_flags_all;
+    pass.weight = static_cast<float>(weight);
+    return pass;
 }
 
 auto each_when(bool holds, std::invocable auto work) -> void {
@@ -110,30 +114,34 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
 
     // --- [LABELS]
 
-    ruled(over("region_runs", height, 1U, width), scheduling_access_written, {storage(2U, counts, scheduling_access_written)});
-    ruled(over("region_joins", width, height), scheduling_access_updated, {});
-    each_when(asked.continuations > 0U, [&] { ruled(over("region_continuations", asked.continuations, around), scheduling_access_updated, {storage(2U, lies.sites), storage(3U, lies.rows)}); });
-    plan.add(over("region_roots", width, height), {texture(2U, labels, scheduling_access_updated), storage(2U, counts, scheduling_access_updated)}, search);
+    ruled(over({.function = "region_runs"}, height, 1U, width), scheduling_access_written, {storage(2U, counts, scheduling_access_written)});
+    ruled(over({.function = "region_joins"}, width, height), scheduling_access_updated, {});
+    each_when(asked.continuations > 0U,
+        [&] { ruled(over({.function = "region_continuations"}, asked.continuations, around), scheduling_access_updated, {storage(2U, lies.sites), storage(3U, lies.rows)}); });
+    plan.add(over({.function = "region_roots"}, width, height), {texture(2U, labels, scheduling_access_updated), storage(2U, counts, scheduling_access_updated)}, search);
     const auto above = graphics::scheduling::summed(plan, counts, height);
-    plan.add(over("region_numbers", height, 1U, width),
+    plan.add(over({.function = "region_numbers"}, height, 1U, width),
         {texture(2U, labels, scheduling_access_updated), storage(2U, above), storage(3U, pieces, scheduling_access_written), storage(5U, regions, scheduling_access_written)},
         search);
 
     // --- [SEAMS]
 
     const auto joined = repeats ? scheduling_access_updated : scheduling_access_read;
-    each_when(repeats,
-        [&] { ruled(over("region_seams", sides, lines), scheduling_access_read, {positions, storage(3U, pieces, scheduling_access_updated), storage(4U, links, scheduling_access_written)}); });
+    each_when(repeats, [&] {
+        ruled(over({.function = "region_seams"}, sides, lines), scheduling_access_read, {positions, storage(3U, pieces, scheduling_access_updated), storage(4U, links, scheduling_access_written)});
+    });
     each_when(repeats || meshed, [&] {
-        plan.add(over("region_places", height, 1U, width),
+        plan.add(over({.function = "region_places"}, height, 1U, width),
             {texture(2U, labels), charts, positions, storage(3U, pieces, joined), storage(4U, links), storage(5U, regions, joined), storage(6U, middles, scheduling_access_updated)},
             search);
     });
 
     // --- [MEASURES]
 
-    plan.add(over("region_measures", height, 1U, width), {texture(2U, labels), charts, positions, storage(3U, pieces), storage(6U, middles), storage(7U, spreads, scheduling_access_updated)}, search);
-    plan.add(over("region_shapes", rule.capacity),
+    plan.add(over({.function = "region_measures"}, height, 1U, width),
+        {texture(2U, labels), charts, positions, storage(3U, pieces), storage(6U, middles), storage(7U, spreads, scheduling_access_updated)},
+        search);
+    plan.add(over({.function = "region_shapes"}, rule.capacity),
         {texture(2U, labels),
             positions,
             storage(2U, above, scheduling_access_read, std::uint64_t{height} * sizeof(std::uint32_t)),
@@ -148,8 +156,8 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     const auto measured = held(imaging_region_role_regions, shaped, regions);
     const auto numbered = plan.result(imaging_region_role_numbers, plan.picture(scheduling_format_rgba32_uint));
     const auto name = [&](Resource target, Resource shapes) {
-        plan.add(
-            over("imaging_region_texels", width, height), {texture(0U, target, scheduling_access_written), texture(2U, labels), storage(3U, pieces), storage(5U, shapes), storage(6U, lies.sites)});
+        plan.add(over({.function = "imaging_region_texels"}, width, height),
+            {texture(0U, target, scheduling_access_written), texture(2U, labels), storage(3U, pieces), storage(5U, shapes), storage(6U, lies.sites)});
     };
     name(numbered, measured);
     name(plan.result(imaging_region_role_entries, plan.picture(scheduling_format_r32_uint)), Resource::none);
@@ -157,7 +165,7 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
         return texture(slot, plan.wants(role) ? plan.result(role, plan.picture(format)) : Resource::none, scheduling_access_written);
     };
     const bool measures = plan.wants(imaging_region_role_places) || plan.wants(imaging_region_role_cuts) || plan.wants(imaging_region_role_lifts);
-    plan.add(over("region_frames", width, height),
+    plan.add(over({.function = "region_frames"}, width, height),
         {framed(0U, imaging_region_role_places),
             framed(1U, imaging_region_role_cuts),
             framed(2U, imaging_region_role_lifts),

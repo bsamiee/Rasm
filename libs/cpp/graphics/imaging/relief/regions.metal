@@ -287,7 +287,7 @@ inline auto gram_determinant(const long3 moments) -> float {
             metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_uint*>(&counts[row]), amount, metal::memory_order_relaxed);
         };
         order < prior ? added(at.y, 1U) : void();
-        order < prior&& prior < region_linked ? added(prior / region_side, ~0U) : void();
+        (order < prior && prior < region_linked) ? added(prior / region_side, ~0U) : void();
         root != link_to(at) ? void(labels.atomic_fetch_min(at, uint4(root))) : void();
     };
     (own & region_numbered) == 0U ? rooted() : void();

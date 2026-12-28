@@ -265,8 +265,7 @@ auto Formation::change(std::shared_ptr<const Program> stated, Host_object owner,
     const auto prior = stages.program;
     const auto unchanged = unchanged_stages(*prior, *stated);
     const auto risen = [this] {
-        const auto relaxed = environment.relaxation.transform([](const Relief_relaxation& held) static { return scheduling::bytes(held); });
-        return std::tuple{environment.supplied(material_property_height), environment.supplied(material_property_geometry_normal), relaxed, environment.outline.has_value()};
+        return std::tuple{environment.supplied(material_property_height), environment.supplied(material_property_geometry_normal), environment.cycles, environment.outline.has_value()};
     };
     const auto before = risen();
     const bool same = std::exchange(domain.owner, owner) == owner && prior->library == stated->library;

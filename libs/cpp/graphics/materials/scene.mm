@@ -518,7 +518,7 @@ auto surrounded(const material_shape& shape, const material_environment& around,
             key.add(static_cast<std::uint64_t>(pass != nullptr));
             std::ranges::for_each(data::outcomes::borrowed(pass), [&](const auto& held) { key.add(bytes(held)); });
         };
-        added(passes.relaxation);
+        added(passes.cycles);
         added(passes.exposure);
         added(passes.weathering);
         added(passes.wash);

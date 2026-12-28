@@ -32,7 +32,7 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr Relief_relaxation usual_relaxation{.relaxation = 0.8F, .passes = 8U};
+constexpr auto usual_cycles = 2U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -99,9 +99,14 @@ auto rising(const Domain& domain, id<MTLTexture> normals, const Environment& env
     const simd_float2 extent{static_cast<float>(normals.width), static_cast<float>(normals.height)};
     return {
         .domain = {.texel_size = domain.size() / extent, .across = domain.relief.across, .down = domain.relief.down},
-        .relaxation = environment.relaxation.value_or(usual_relaxation),
+        .cycles = environment.cycles.value_or(usual_cycles),
         .complete = domain.bounds.positions == nullptr ? 1U : 0U
     };
+}
+
+auto shaded_by(const Domain& domain, id<MTLTexture> normals) -> std::map<std::uint32_t, id<MTLResource> _Nullable> {
+    const bool alike = normals.width == static_cast<NSUInteger>(domain.extent.x) && normals.height == static_cast<NSUInteger>(domain.extent.y);
+    return {{imaging_relief_role_normals, normals}, {imaging_relief_role_mesh_charts, alike ? borrowed(domain.bounds.charts) : nil}};
 }
 
 // --- [SUPPLIES]
@@ -271,7 +276,7 @@ auto states_supply(const Library& library, std::size_t index, const material_sup
 
 Environment::Environment(const material_environment& stated)
     : supplies{std::from_range, data::outcomes::borrowed(stated.supplies, stated.supply_count)},
-      relaxation{data::outcomes::borrowed(stated.passes.relaxation)},
+      cycles{data::outcomes::borrowed(stated.passes.cycles)},
       exposure{data::outcomes::borrowed(stated.passes.exposure)},
       weathering{data::outcomes::borrowed(stated.passes.weathering)},
       wash{data::outcomes::borrowed(stated.passes.wash)},
@@ -355,9 +360,7 @@ auto place(Recorder& recorder, const Domain& domain, const Environment& environm
                                            : Placement_maps{.rows = environment.units, .stock = recorder.storing.copy(std::span{&outline.stock, 1UZ}), .outlines = environment.outlines};
     };
     const auto risen = [&](id<MTLTexture> normals) {
-        return recorder
-            .run<imaging_relief_plan>(
-                rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
+        return recorder.run<imaging_relief_plan>(rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), shaded_by(domain, normals), {{imaging_relief_role_heights, nil}})
             .texture(imaging_relief_role_heights);
     };
     auto maps = environment.outline.transform(drawn).value_or(Placement_maps{});
@@ -375,7 +378,7 @@ auto placement_bytes(const Domain& domain, const Environment& environment) -> He
     };
     const auto risen = [&](id<MTLTexture> normals) {
         return Recorder::footprint<imaging_relief_plan>(
-            rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), {}, {imaging_relief_role_normals}, {imaging_relief_role_heights});
+            rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), shaded_by(domain, normals), {}, {imaging_relief_role_heights});
     };
     const Held_bytes given{.kept = static_cast<double>(environment.outlines.length + environment.units.length)};
     return given.beside(environment.outlines == nil ? environment.outline.transform(drawn).value_or(Held_bytes{}) : Held_bytes{})

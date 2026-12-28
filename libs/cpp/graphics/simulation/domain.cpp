@@ -10,6 +10,7 @@
 #include <limits>
 #include <ranges>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
@@ -87,13 +88,13 @@ auto field_of(const simulation_domain& domain, const std::array<std::uint32_t, 3
 }
 
 auto run(scheduling::Plan& plan,
-    const char* function,
+    const std::string& function,
     const std::array<std::uint32_t, 3>& cells,
     const std::vector<scheduling::Resource>& targets,
     const scheduling::Reads& reads,
     double weight,
     scheduling_access access) -> void {
-    plan.update({.function = function, .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(weight)}, targets, reads, access);
+    plan.update({.function = function.c_str(), .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(weight)}, targets, reads, access);
 }
 
 extern "C" auto simulation_domain_cells_read(const simulation_domain* domain, float cell, uint32_t* cells) noexcept -> void {

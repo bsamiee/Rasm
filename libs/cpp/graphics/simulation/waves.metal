@@ -105,7 +105,7 @@ struct Wave_field {
     const metal::texture3d<float, metal::access::read> openness [[texture(2)]],
     constant simulation_wave_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const float height = is_open(openness, index) ? pictured(raised, Grid::of(step.domain, output), float3(index) + 0.5F, float4(0.0F)).x : 0.0F;
+    const float height = is_open(openness, index) ? pictured(raised, grid_over(step.domain, output), float3(index) + 0.5F, float4(0.0F)).x : 0.0F;
     output.write(float4(height, 0.0F, 0.0F, 0.0F), index);
 }
 
@@ -116,7 +116,7 @@ struct Wave_field {
     const metal::texture3d<float> forcing [[texture(4)]],
     constant simulation_wave_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const Wave_field field{Grid::of(step.domain, state), state, openness, speeds, int3(index)};
+    const Wave_field field{grid_over(step.domain, state), state, openness, speeds, int3(index)};
     const float driven = pictured(forcing, field.grid, float3(field.cell) + 0.5F, float4(0.0F)).x;
     output.write(float4(field.advanced(step.speed, step.damping, step.absorption, driven, step.interval), 0.0F, 0.0F), index);
 }
@@ -127,5 +127,5 @@ struct Wave_field {
     const metal::texture3d<float> speeds [[texture(3)]],
     constant simulation_wave_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    output.write(Wave_field{Grid::of(step.domain, state), state, openness, speeds, int3(index)}.surface(), index);
+    output.write(Wave_field{grid_over(step.domain, state), state, openness, speeds, int3(index)}.surface(), index);
 }
