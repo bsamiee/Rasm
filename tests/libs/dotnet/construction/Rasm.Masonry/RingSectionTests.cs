@@ -37,6 +37,27 @@ public sealed class RingSectionTests {
         => Expect.FailedReason(RingSection.Of(ArchShape.First(ArchType.Flat), new ArchRing(0.1) { Slope = double.DegreesToRadians(degrees) }),
             steep ? MasonryReason.AbutmentSteep : MasonryReason.AbutmentFlat);
 
+    public static TheoryData<ArchType, Func<double, double, (double Height, double Fall)>> Curves
+        => new() {
+            { ArchType.Catenary, static (x, _) => (double.Cosh(1d) - double.Cosh(x), double.Sinh(x)) },
+            { ArchType.Parabolic, static (x, drop) => (drop * (1d - x * x), 2d * drop * x) },
+            { ArchType.Elliptical, static (x, drop) => (drop * double.Sqrt(1d - x * x), drop * x / double.Sqrt(1d - x * x)) },
+        };
+
+    [Theory]
+    [MemberData(nameof(Curves), DisableDiscoveryEnumeration = true)]
+    public void AtEqualSagTheSoffitAndItsBedsFollowTheEquationOfTheCurve(ArchType type, Func<double, double, (double Height, double Fall)> ordinate) {
+        double drop = double.Cosh(1d) - 1d;
+        RingSection section = RingSection.Of(ArchShape.First(type).Risen(drop / 2d), new ArchRing(0.05)).ThrowIfFail();
+        Assert.All(Enumerable.Range(1, 19), station => {
+            Complex at = section.Inner(1d + station / 20d);
+            Complex bed = section.Outer(1d + station / 20d) - at;
+            (double height, double fall) = ordinate(2d * at.Real, drop);
+            Assert.Equal(height / 2d, at.Imaginary, 1e-9);
+            Assert.Equal(fall * bed.Imaginary, bed.Real, 1e-9);
+        });
+    }
+
     [Theory]
     [InlineData(1d)]
     [InlineData(1.5)]
@@ -62,6 +83,15 @@ public sealed class RingSectionTests {
 
         Assert.All(Seq(ArchType.ThreeCenteredOgee, ArchType.FourCenteredOgee, ArchType.Tented), static type =>
             Assert.Equal(double.Sqrt(3d) / 2d + 0.1, Laid(type, new ArchRing(0.1)).Outer(1d).Imaginary, 1e-9));
+    }
+
+    [Fact]
+    public void AKeystoneThatStandsFreeOnALancetIsShortenedToStayInsideTheHollowOfAnOgee() {
+        const double Hollow = 0.5;
+        ArchRing ring = new(0.4) { Keystone = true, Projection = 0.5 };
+
+        Assert.Equal(0.2, Laid(ArchType.Lancet, ring).Ring.KeyProjection, 1e-9);
+        Assert.True(Laid(ArchType.ThreeCenteredOgee, ring).Ring.KeyProjection is > 0d and < Hollow - 0.4);
     }
 
     [Fact]
