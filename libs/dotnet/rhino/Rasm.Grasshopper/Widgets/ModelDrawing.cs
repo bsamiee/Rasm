@@ -2,8 +2,8 @@ using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
@@ -52,9 +52,9 @@ internal sealed record MaterialSurfaces(MaterialAppearance Appearance, bool Rais
 internal sealed class ModelDrawing {
     private readonly Atom<Seq<MaterialSurfaces>> _surfaces = Atom(Seq<MaterialSurfaces>());
     private readonly Atom<Seq<Figure>> _figures = Atom(Seq<Figure>());
-    private readonly Atom<int> _refined = Atom(0);
     private readonly Ref<Option<Owned<uint>>> _conduit = Ref(Option<Owned<uint>>.None);
-    private readonly Ref<HashMap<MaterialAppearance, Owned<Atom<DisplayMaterial>>>> _materials = Ref(HashMap<MaterialAppearance, Owned<Atom<DisplayMaterial>>>());
+    private readonly Ref<HashMap<MaterialAppearance, Owned<Ref<Option<Owned<DisplayMaterial>>>>>> _materials =
+        Ref(HashMap<MaterialAppearance, Owned<Ref<Option<Owned<DisplayMaterial>>>>>());
     private readonly Ref<HashMap<PlacedSurfaces, Owned<Seq<Seq<Mesh>>>>> _meshes = Ref(HashMap<PlacedSurfaces, Owned<Seq<Seq<Mesh>>>>());
 
     internal BoundingBox Bounds => _figures.Value.Fold(BoundingBox.Empty, static (box, figure) => BoundingBox.Union(box, figure.Bounds));
@@ -86,30 +86,39 @@ internal sealed class ModelDrawing {
     }
 
     private Unit Drawn()
-        => ignore(_figures.Swap(_ => _surfaces.Value.Bind(shown => _materials.Value.Find(shown.Appearance).ToSeq().Bind(material =>
-            shown.Figures(material.Value.Value, shown.Placed.Bind(placed => _meshes.Value.Find(placed)).Map(static meshes => meshes.Value)))).Strict()));
+        => ignore(_figures.Swap(_ => _surfaces.Value.Bind(shown => _materials.Value.Find(shown.Appearance).Bind(static slot => slot.Value.Value).ToSeq().Bind(material =>
+            shown.Figures(material.Value, shown.Placed.Bind(placed => _meshes.Value.Find(placed)).Map(static meshes => meshes.Value)))).Strict()));
 
     private IO<uint> Attached(RhinoDoc document)
-        => from enabled in new ViewConduit {
+        => new ViewConduit {
             Binding = new ConduitBinding(document, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
             PostDrawObjects = [_figures],
-        }.Enable(new Redraw.AllViews(Deferred: true))
-           from refined in HostEvent.Of(_refined).PerTurn().Within(_ => IO.lift(Drawn).OnMainThread)
-           select document.RuntimeSerialNumber;
+        }.Enable(new Redraw.AllViews(Deferred: true)).Map(_ => document.RuntimeSerialNumber);
 
     // --- [RESOURCES]
 
-    private IO<Atom<DisplayMaterial>> Dressed(RhinoDoc document, MaterialAppearance appearance)
-        => IO.lift(() => appearance.Simulated(document).Strict()).Bind(stages => stages switch {
-            [var only] => Surfaced(only).Map(static material => Atom(material)),
-            _ => Scopes.Started<Atom<DisplayMaterial>>(ready => stages.Fold(IO.pure(Option<Atom<DisplayMaterial>>.None), (earlier, stage) =>
-                from held in earlier
-                from material in Surfaced(stage)
-                from worn in held.Match(
-                    Some: shown => (shown.SwapIO(_ => material) >> _refined.SwapIO(static count => count + 1)).Map(_ => shown),
-                    None: () => IO.pure(Atom(material)).Bind(first => ready(first).Map(_ => first)))
-                select Some(worn)).Map(static _ => unit)),
-        });
+    private IO<Ref<Option<Owned<DisplayMaterial>>>> Dressed(RhinoDoc document, MaterialAppearance appearance) {
+        IO<Seq<IO<Material>>> simulated = IO.lift(() => appearance.Simulated(document).Strict());
+        return from slot in IO.lift(static () => Ref(Option<Owned<DisplayMaterial>>.None))
+               from stages in simulated
+               from worn in stages switch {
+                   [var only] => Worn(slot, only),
+                   _ => Scopes.Started<Unit>(ready => stages.IterM(stage => Worn(slot, stage) >> ready(unit))),
+               }
+               from followed in appearance switch {
+                   StoredMaterial { Content.Id: var content } => Contents.Changes.In(document).Choose(change => Conversions.Present(change.Covers(content), unit)).PerTurn()
+                       .Within(_ => simulated.Bind(edited => edited.IterM(stage => Worn(slot, stage)))),
+                   _ => unitIO,
+               }
+               select slot;
+    }
+
+    private IO<Unit> Worn(Ref<Option<Owned<DisplayMaterial>>> slot, IO<Material> stage)
+        => from next in Scopes.Owned(Surfaced(stage))
+           from prior in slot.Exchange(_ => Some(next))
+           from drawn in when(prior.IsSome, IO.lift(Drawn).OnMainThread).As()
+           from released in prior.Traverse(static held => held.Release).As()
+           select unit;
 
     private static IO<DisplayMaterial> Surfaced(IO<Material> stage) => stage.Bind(static material => use(() => new DisplayMaterial(material)).OnMainThread);
 
