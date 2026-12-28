@@ -96,8 +96,12 @@ inline auto material_nacre::operator()(const Surface_state held) const -> Surfac
         const float3 straight = returned(1.0F);
         const float3 tilted = safe_div(returned(oblique), metal::max(straight, faintest * metal::max3(straight.x, straight.y, straight.z)), float3(1.0F));
         const float3 flash = straight * (weight * facing * facing);
-        const auto pearly = with<&metal_surface_properties::edge>(flashing(held.surface, flash, metal::max(held.surface.roughness, mosaic), across.xy * metal::sign(facing)),
-            metal::max(1.0F + (tilted - 1.0F) * ((1.0F - conductor_edge_cosine * conductor_edge_cosine) / (1.0F - oblique * oblique)), 0.0F));
+        const auto pearly = with<&metal_surface_properties::edge, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
+            flashing(held.surface, flash, metal::max(held.surface.roughness, mosaic), across.xy * metal::sign(facing)),
+            metal::max(1.0F + (tilted - 1.0F) * ((1.0F - conductor_edge_cosine * conductor_edge_cosine) / (1.0F - oblique * oblique)), 0.0F),
+            1.0F,
+            (ior * thickness.value + organic_ior * organic) / held.surface.ior,
+            held.surface.ior);
         return held.with<&Surface_state::surface>(pearly);
     };
     return weight * metal::abs(facing) > 0.0F ? lustrous() : held;
