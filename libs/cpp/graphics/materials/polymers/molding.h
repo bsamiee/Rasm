@@ -196,7 +196,7 @@ inline auto material_molding::reached(const Dual_vector<2, 2> place, const Patte
     };
     const auto silvered = [&](const Surface_state so) {
         const auto thrown = with<&material_strands::seed>(splay, branch(splay.seed, filling.gate));
-        const Strand_contact streaks = thrown.contact(round_guide(at, at.point.xy - filling.offset.value()));
+        const Strand_sample streaks = thrown.sampled(round_guide(at, at.point.xy - filling.offset.value()));
         return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), silvering * streaks.coverage())).raised(streaks.height);
     };
     const auto jetted = [&](const Surface_state so) {
