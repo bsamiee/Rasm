@@ -28,7 +28,7 @@ internal static class WarpMaps {
 
     internal static Fin<Picture> Moved(Picture input, Warp warp, Option<PlaneRole> role = default, Option<PixelExtent> extent = default)
         => Chained(warp, input).Map(record => {
-            warp_content content = role.Map(plane => plane.IsColor ? warp_content.color : s_mixed.Contains(plane) ? warp_content.averaged : warp_content.exact)
+            warp_content content = role.Map(plane => plane.IsColor ? warp_content.color : s_mixed.Exists(mixed => mixed == plane) ? warp_content.averaged : warp_content.exact)
                 .IfNone(() => input.Content is PixelContent.Values ? warp_content.averaged : warp_content.color);
             float absent = role == Some(PlaneRole.Depth) ? float.PositiveInfinity : 0f;
             return new KernelRun(KernelRecord.Kernel(ShaderFunction.ImagingWarp) with {
