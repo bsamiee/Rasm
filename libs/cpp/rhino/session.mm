@@ -13,6 +13,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stop_token>
 #include <utility>
 
 #include "arguments.hpp"
@@ -59,7 +60,6 @@
 #include "rhino/widgets/lists/values.hpp"
 #include "rhino/widgets/primitives/apertures.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
-#include "session.hpp"
 #include "threads.hpp"
 
 using data::outcomes::borrowed;
@@ -70,6 +70,20 @@ namespace rhino::session {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
+
+struct Session final : values::Protected_region::Retire_node {
+    std::stop_source closing{};
+    const std::unique_ptr<rhino::document::Leases> document;
+    const std::unique_ptr<rhino::events::Watchers> events;
+    const std::unique_ptr<rhino::render::Display_updates> render;
+    const std::unique_ptr<rhino::render::Realtime_modes> realtime;
+    const std::shared_ptr<rhino::viewport::Displays> viewport;
+    const std::unique_ptr<rhino::shading::Shadings> shading;
+    const std::unique_ptr<rhino::widgets::State> widgets;
+
+    explicit Session(const ON_UUID& product);
+    ~Session() noexcept;
+};
 
 class Sessions {
 public:

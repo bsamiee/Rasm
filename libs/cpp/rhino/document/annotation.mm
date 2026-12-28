@@ -29,7 +29,6 @@
 #include <vector>
 
 #include "annotation.hpp"
-#include "components.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
