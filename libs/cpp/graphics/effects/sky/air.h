@@ -133,7 +133,7 @@ static_assert(
 
 // --- [PRESETS]
 
-PRESET effect_sky_air effect_sky_air_earth = {
+PRESET effect_sky_air effect_sky_air_earth SOURCE("Haze scatters as the grains over Greenbelt, Dubovik et al. 2002, table 1") = {
     .matter =
         {{.extinction = 1.3558e-5F, .power = 4.0F, .color = {1.0F, 1.0F, 1.0F}, .thickness = 8000.0F, .phase = {.first = {.alpha = 1.0F}}},
             {.extinction = 1.881e-6F, .spectrum = {0.0662F, 0.4577F, 1.3349F, 0.9186F}, .height = 25000.0F, .thickness = 15000.0F, .profile = effect_sky_profile_layer},
@@ -142,7 +142,7 @@ PRESET effect_sky_air effect_sky_air_earth = {
                 .color = {0.92F, 0.913F, 0.905F},
                 .thickness = 1200.0F,
                 .datum = effect_sky_datum_ground,
-                .phase = {.first = {.asymmetry = 0.737F}, .second = {.asymmetry = 0.97F}, .share = 0.1F}}},
+                .phase = {.first = {.asymmetry = 0.557F}, .second = {.asymmetry = 0.962F}, .share = 0.055F}}},
     .count = 3U,
     .ground = {0.18F, 0.17F, 0.15F},
     .radius = 6.36e6F,
@@ -153,14 +153,14 @@ PRESET effect_sky_matter effect_sky_matter_fog = {
     .extinction = 0.0196F, .color = {1.0F, 1.0F, 1.0F}, .height = 40.0F, .thickness = 20.0F, .datum = effect_sky_datum_ground, .phase = {.first = {.asymmetry = 0.85F}}
 };
 
-PRESET effect_sky_matter effect_sky_matter_dust = {
+PRESET effect_sky_matter effect_sky_matter_dust SOURCE("Scatters as the grains over Solar Village, Dubovik et al. 2002, table 1") = {
     .extinction = 2.0e-4F,
     .power = 0.2F,
     .color = {0.97F, 0.95F, 0.92F},
     .height = 3000.0F,
     .thickness = 2500.0F,
     .profile = effect_sky_profile_layer,
-    .phase = {.first = {.asymmetry = 0.65F}, .second = {.asymmetry = 0.97F}, .share = 0.25F}
+    .phase = {.first = {.asymmetry = 0.476F}, .second = {.asymmetry = 0.946F}, .share = 0.389F}
 };
 
 PRESET effect_sky_matter effect_sky_matter_smoke = {
