@@ -237,7 +237,7 @@ public closed record Healing : IEffect<Healing> {
                 },
             },
             Cloned cloned => around with { Donors = [new RepairDonor(input, Recorded: false) { Offset = Vector2.Round(cloned.Offset * context.Canvas.ShortSide) }] },
-            Recorded => context.Beside.Traverse(static held => ((Healing)held.State).Lent(held.Light, held.Context)).As().Map(frames => around with {
+            Recorded => context.Beside.Bind(static beside => beside.Traverse(static held => ((Healing)held.State).Lent(held.Light, held.Context)).As()).Map(frames => around with {
                 Donors = frames.Map(frame => new RepairDonor(frame.Open, Recorded: true) {
                     Motion = Some((context.Motion(new Picture.Filtered(input, around), frame.Closed), ShadingTypes.motion_field_displacement(1f), 1f)),
                 }).Strict(),

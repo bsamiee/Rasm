@@ -247,6 +247,12 @@ internal static class KeptFrames {
             .Select(moment => (moment.Key, moment.OrderByDescending(row => (moment.Key == kept.Moment.To() && row.Generation == kept.Generation, row.Generation)).First().Folder))
             .Select(static row => (row.Key, toSeq(KeptSize.Items).Map(size => row.Folder[size.File, s_layers]).Filter(static file => File.Exists(file.To())).Strict())))))).As());
 
+    [Description("The shot a run renders, with the frames of it that are kept here. One that isn't yet is missed by its number")]
+    internal static IO<FrameSequence> Shot(AnimationSeries series, Seq<KeptGeneration> frames)
+        => Scanned(folder => new FrameSequence(series.Rate, toHashMap(frames
+            .Map(frame => (Number: frame.Moment.To(), Files: toSeq(KeptSize.Items).Choose(size => Located(folder, frame, size)).Distinct().Strict()))
+            .Filter(static row => !row.Files.IsEmpty))) { Frames = Some(series.Count) });
+
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(path =>
             from run in GradeEffect.Run(Some(doc), EffectChain.Empty)

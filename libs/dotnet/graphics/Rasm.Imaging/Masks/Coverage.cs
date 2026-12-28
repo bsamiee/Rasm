@@ -117,15 +117,16 @@ public closed record CoverageSource {
             return new(Threshold, context.Working) { Spots = radius, Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = 5f * radius, Growth = float.Max(1f, radius / 2f) };
         }
 
-        internal Picture Marked(Picture light, EffectContext context) {
+        internal Fin<Picture> Marked(Picture light, EffectContext context) {
             ImageFilter.Defects search = Search(context);
             Picture still = new Picture.Filtered(light, search);
             Picture without = new Picture.Filtered(light, new ImageFilter.Repair(still) { Widest = Across(context).Map(static pixels => (float)pixels) });
-            Picture marks = (Frames ? context.Beside : []).Map(held => (Picture: held.Light, Motion: Some(context.Motion(without, held.Light)))).Strict() switch {
-                [] => still,
-                [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((first, frames[^1])) }),
-            };
-            return new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque;
+            return (Frames ? context.Beside : Seq<(IEffect State, Picture Light, EffectContext Context)>())
+                .Map(beside => beside.Map(held => (Picture: held.Light, Motion: Some(context.Motion(without, held.Light)))).Strict() switch {
+                    [] => still,
+                    [var first, ..] frames => new Picture.Filtered(light, search with { Frames = Some((first, frames[^1])) }),
+                })
+                .Map(static marks => new Picture.Positional(marks, new PositionalOperation.Channels(marks, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha, ChannelSource.InputAlpha)).Opaque);
         }
     }
 
@@ -236,7 +237,7 @@ public closed record CoverageSource {
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some(context.Field(new ProceduralField.Peaks(context.Decoded(input), (float)size.Pixels(context.Canvas), stops, within, context.Working))),
-            Dust dust => Some(dust.Marked(context.Decoded(input), context)),
+            Dust dust => dust.Marked(context.Decoded(input), context).Map(static marks => Some(marks)),
             Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
                     Some: depth => Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)beyond.Meters / 2f, (float)beyond.Meters)),

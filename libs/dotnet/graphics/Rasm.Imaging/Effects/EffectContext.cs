@@ -167,20 +167,26 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time), None).Map(static held => (held.Input, held.Context));
 
+    [Description("Another frame of the shot as the effect that asks finds it, none past either end. One a shot of a stated length has and nobody rendered yet fails by its number, so no picture is finished without it")]
+    internal Fin<Option<(IEffect State, Picture Input, EffectContext Context)>> Neighbor(int frame)
+        => Ahead(frame, None).Match<Fin<Option<(IEffect State, Picture Input, EffectContext Context)>>>(
+            Succ: static held => Some(held), Fail: error => frame >= 0 && Shot.Bind(static shot => shot.Frames).Exists(count => frame < count) ? error : Option<(IEffect, Picture, EffectContext)>.None);
+
     [Description("Light of the frames before and after this one, each with the effect that asks as it is then and what is known of that frame. Fewer where the shot begins or ends, none for a still")]
-    internal Seq<(IEffect State, Picture Light, EffectContext Context)> Beside
-        => Seq(-1, 1).Filter(step => Shot.Exists(shot => shot.Key(Number + step) != shot.Key(Number)))
-            .Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => (held.State, held.Context.Decoded(held.Input), held.Context)).Strict();
+    internal Fin<Seq<(IEffect State, Picture Light, EffectContext Context)>> Beside
+        => Seq(-1, 1).Filter(step => Shot.Exists(shot => shot.Key(Number + step) != shot.Key(Number))).Traverse(step => Neighbor(Number + step)).As()
+            .Map(static found => found.Somes().Map(static held => (held.State, held.Context.Decoded(held.Input), held.Context)).Strict());
 
     [Description("Vectors that lead from the light of this frame to that of another, with their trust")]
     internal Picture Motion(Picture light, Picture other) => Field(new Reprojection.Flow(light, other, FlowSettings.Default));
 
     [Description("Motion of a picture since the frame before, how its vectors read, and the seconds between both. None for a still")]
-    internal Option<(Picture Vectors, motion_field Field, float Seconds)> Since(Picture seen, ColorEncoding encoding)
-        => from shot in Shot.Filter(_ => Time.IsSome)
-           let before = Ahead(Number - 1, None).Map(held => held.Input.Converted(held.Context.Encoding, encoding)).IfFail(seen)
-           let seconds = (float)(1d / shot.Rate)
-           select (Motion(seen, before), ShadingTypes.motion_field_displacement(-seconds), seconds);
+    internal Fin<Option<(Picture Vectors, motion_field Field, float Seconds)>> Since(Picture seen, ColorEncoding encoding)
+        => Shot.Filter(_ => Time.IsSome).Traverse(shot => Neighbor(Number - 1).Map(found => {
+            Picture before = found.Map(held => held.Input.Converted(held.Context.Encoding, encoding)).IfNone(seen);
+            float seconds = (float)(1d / shot.Rate);
+            return (Motion(seen, before), ShadingTypes.motion_field_displacement(-seconds), seconds);
+        })).As();
 
     [Description("Direction toward the sun of the scene")]
     internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));
@@ -361,6 +367,9 @@ public sealed record Shot(
     [property: Description("Names what a frame shows, so a frame rendered again has another key")] Func<int, UInt128> Key,
     [property: Description("A frame by its number at the size drawn. Asked for a size, it is as near to it as the source comes, and the context names the size it has")]
     Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> Frame) {
+    [Description("How many frames it has. Unset, a frame its source lacks counts as one past the end")]
+    public Option<int> Frames { get; init; }
+
     [Description("Whether nobody stated a shot, so every frame is the picture in hand and none tells what its viewer saw before")]
     internal bool Unstated { get; init; }
 }

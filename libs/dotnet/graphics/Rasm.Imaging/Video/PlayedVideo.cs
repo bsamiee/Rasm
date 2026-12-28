@@ -155,9 +155,10 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
                from wall in Wall.Traverse(Opened).As()
                from tile in Tile.Traverse(Opened).As()
                from least in PixelExtent.Validated(1, 1)
+               from later in Following(context, light)
                select new PlayedFrame(this with { Display = Display.Map(display => Fitted ? Shaped(display) : display) }, input.Converted(context.Encoding, light)) {
                    Time = time, Held = held, Runs = Clock.Pace is not 0f && context.Time.IsSome,
-                   Later = Following(context, light), Drives = drives, Wall = wall, Tile = tile, Window = drawn.Window || Some((drawn.Canvas, Point.Empty)), Passing = Some(least),
+                   Later = later, Drives = drives, Wall = wall, Tile = tile, Window = drawn.Window || Some((drawn.Canvas, Point.Empty)), Passing = Some(least),
                };
 
         Display Shaped(Display display)
@@ -172,13 +173,12 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     }
 
     [Description("Picture every field of an interlaced frame but the first shows, where the shot has moved on by then. The last frame of a shot shows all its fields")]
-    private Option<Picture> Following(EffectContext context, ColorEncoding light)
-        => from raster in Interlaced
-           from now in context.Time
-           let then = now + raster.Line * ((double)raster.Lines / raster.Active.Fields / (Clock.Pace is 0f ? 1d : double.Abs(Clock.Pace)))
-           where context.Numbered(then) != context.Number
-           from next in context.At(then).ToOption()
-           select next.Input.Converted(next.Context.Encoding, light);
+    private Fin<Option<Picture>> Following(EffectContext context, ColorEncoding light)
+        => (from raster in Interlaced
+            from now in context.Time
+            let then = context.Numbered(now + raster.Line * ((double)raster.Lines / raster.Active.Fields / (Clock.Pace is 0f ? 1d : double.Abs(Clock.Pace))))
+            where then != context.Number
+            select then).Traverse(then => context.Neighbor(then)).As().Map(found => found.Flatten().Map(next => next.Input.Converted(next.Context.Encoding, light)));
 }
 
 [Description("A picture on its way through a video, in linear Rec.709, with what plays beside it. Phosphor, slow cells, the locks of the set and links that feed on the display go on from the one before")]
