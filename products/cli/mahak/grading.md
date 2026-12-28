@@ -257,6 +257,7 @@ Pictures of one view, light, setting and place stand beside each other. Pictures
 - Pictures of an object, and those of a camera that looks along the plane, keep their frame and need equal widths
 - Pictures along the plane from a stated distance end where the surface lies four times as far as in their middle, on both sides, as a drawn surface ends there
 - Pairs in which a side states no width stand beside each other as wholes
+- Recordings of one film are cut to the part of its picture both hold, the same part at every moment, as each scanner frames it its own way
 - Form, elevation, distance, thickness, exposure, cadence and speed that both sides state must agree, and so must the angles of lamps and sky and how far the thing leans
 - Pictures with a ruled `backdrop` stand beside those with one at the same distance alone
 - Both sides are shown in the black and white of a reference without color, and Color stays open

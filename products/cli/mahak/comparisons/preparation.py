@@ -3,12 +3,15 @@
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 import copy
 from functools import partial
-from itertools import chain, starmap
+from itertools import batched, chain, starmap
 from pathlib import Path
+from typing import Final
 
 from anyio import to_thread
 from expression import Error, Ok
 import msgspec
+import numpy
+from numpy.typing import NDArray
 
 from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.comparisons.comparison import Comparison, named
@@ -17,6 +20,7 @@ from rasm.mahak.rendering.settings import formed, Selection
 from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.rendering.workers import drawing_code, Renderer
 from rasm.mahak.rubric.media import Medium
+from rasm.mahak.subjects.captures import visited
 from rasm.mahak.subjects.catalog import Catalog, owned
 from rasm.mahak.subjects.designs import Design
 from rasm.mahak.subjects.sources import Evidence, Subject
@@ -25,8 +29,14 @@ from rasm.mahak.views.frames import Conditions, Factor, Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
 from rasm.mahak.views.windows import planned, Window
+from rasm.rasters.analysis.registration import Registration
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import grouped
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+AGREEING: Final = 0.6
+APART: Final = 0.005
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -68,6 +78,45 @@ def both(captured: Mapping[Side, Evidence], made: Iterable[tuple[Side, Evidence]
     return {side: sides[side] for side in Side if side in sides}
 
 
+def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -> Outcome[Mapping[Side, Evidence]]:
+    """Cuts two recordings of one film to the part of its picture both hold, as each scanner frames it its own way.
+
+    One cut serves every moment of a clip, so the weave of a gate stays. Recordings of other pictures stay as they are, and so do those that lie over each other already.
+    """
+    tracks = grouped(((own.source, other.source), (own, other)) for own, other in comparison.matching.pairs if not own.crop)
+    chosen = tuple(pair for held in tracks.values() for pair in held[:: len(held) // 5 + 1])
+    whole = {frame.source: (frame.columns, frame.rows) for evidence in recorded.values() for frame, _ in evidence.frames}
+
+    def small(frame: Frame, /) -> Frame:
+        share = min(1.0, 512.0 / min(frame.columns, frame.rows))
+        return frame.cut((0.0, 0.0, frame.columns, frame.rows), (round(frame.columns * share), round(frame.rows * share)))
+
+    def parts(pairs: tuple[tuple[Frame, Frame], ...], found: Registration, /) -> Iterator[tuple[str, tuple[int, int, int, int]]]:
+        """Names what each source of a track keeps by its left, top, width and height in pixels."""
+        left, top, width, height = numpy.array([frame.native for frame in pairs[0]]).T
+        middles = numpy.stack((left + width / 2.0, top + height / 2.0), 1)
+        ends = (numpy.array(((0.0, 0.0), whole[frame.source])) for frame in pairs[0])
+        spans = found.overlap(*((corners - middle) / across for corners, middle, across in zip(ends, middles, width, strict=True)))
+        for frame, span, middle, across in zip(pairs[0], spans, middles, width, strict=True):
+            (x, y), (right, down) = numpy.rint(span * across + middle).astype(int).tolist()
+            yield frame.source, (x, y, right - x, down - y)
+
+    def cut(planes: tuple[NDArray[numpy.float64], ...], /) -> Mapping[Side, Evidence]:
+        laid = grouped(((own.source, other.source), Registration.of(*pair)) for (own, other), pair in zip(chosen, batched(planes, 2, strict=True), strict=True))
+        middle = {track: numpy.median([(held.scale, *held.shift, held.agreement) for held in found], 0).tolist() for track, found in laid.items()}
+        found = {track: Registration(scale=scale, shift=(right, down), agreement=agreement) for track, (scale, right, down, agreement) in middle.items()}
+        framed = {track: held for track, held in found.items() if held.agreement >= AGREEING and max(abs(held.scale - 1.0), *map(abs, held.shift)) > APART}
+        kept = dict(chain.from_iterable(parts(tracks[track], held) for track, held in framed.items()))
+
+        def shown(frame: Frame, /) -> Frame:
+            x, y, across, down = kept[frame.source]
+            return frame.cut((x, y, across, down), (across, down))
+
+        return {side: copy.replace(own, frames=tuple((shown(frame) if frame.source in kept else frame, path) for frame, path in own.frames)) for side, own in recorded.items()}
+
+    return visited(((small(frame), comparison.source(frame)) for pair in chosen for frame in pair), lambda _, codes: Ok(codes.mean(-1))).map(cut)
+
+
 def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], selection: Selection, /, *, study: str, home: Path, reference: str | None = None) -> Outcome[Prepared]:
     """Reads what a subject and its own reference, or the one named here, hold and plans what is left to draw.
 
@@ -98,7 +147,7 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
                 yield copy.replace(window, frames=tuple(frames))
 
         drawings = {(side, name): (own, tuple(windows(side, name, own, (at, len(held))))) for side, held in surfaces.items() for at, (name, own) in enumerate(held.items())}
-        foreseen = (
+        foreseen = tuple(
             (side, Evidence(frames=tuple((frame, Path()) for window in shown for frame in window.frames), identity=own.name, provenance=own.provenance)) for (side, _), (own, shown) in drawings.items()
         )
         stages = (stage for item in subjects.values() if isinstance(item.source, Design) for stage in item.source.document.stages)
@@ -106,7 +155,7 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
         synonyms = {name.replace("_", " ") for name in chains}.union(*(finished[name].synonyms for name in chains & finished.keys()))
         own, described = subjects[Side.CANDIDATE], {side: item.source.described(medium) for side, item in subjects.items()}
 
-        def known(held: Comparison, /) -> Prepared:
+        def known(captured: Mapping[Side, Evidence], held: Comparison, /) -> Prepared:
             """Names the comparison. A name of a file or a specimen counts by where it comes again alone, as that decides what stands beside what and what is one sample."""
             said = tuple((side, source, stated, (specimen, held.called.get(source, ""))) for side, evidence in captured.items() for source, specimen, stated in evidence.said)
             order = tuple(dict.fromkeys(chain.from_iterable(names for *_, names in said)))
@@ -138,7 +187,8 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
             anchor=own.anchor,
             missing=own.missing,
         )
-        return comparison.assembled(both(captured, foreseen)).map(known)
+        seen = comparison.assembled(both(captured, foreseen)).bind(lambda held: framed_alike(held, captured)) if medium is Medium.FILM and len(captured) == len(Side) else Ok(captured)
+        return seen.bind(lambda own: comparison.assembled(both(own, foreseen)).map(partial(known, own)))
 
     def opposed(beside: Mapping[Side, Subject], /) -> Outcome[Prepared]:
         """Goes on in the medium of both sides, which one can state for the other."""
