@@ -47,7 +47,7 @@ public sealed partial class DisplayChoice {
     public static readonly DisplayChoice WithoutColor = new();
 }
 
-public sealed record HostAppearance(Palette Palette, TextFace Face, float TextSize, float ControlHeight, float CornerShare, NodaTime.Duration Repeat, QuantityFormat Format, Shaping Shaping) {
+public sealed record HostAppearance(ColorScheme ColorScheme, TextFace Face, float TextSize, float ControlHeight, float CornerShare, NodaTime.Duration Repeat, QuantityFormat Format, Shaping Shaping) {
     public HashSet<DisplayChoice> Choices { get; init; }
     public float Headroom { get; init; } = 1f;
     public TextFace CodeFace { get; init; } = TextFace.Tabular;

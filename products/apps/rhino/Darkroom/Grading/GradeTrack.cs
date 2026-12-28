@@ -54,7 +54,7 @@ internal static class GradeTrack {
         (StyleRole.Handle, TrackLine(new ColorValue.Ground()) with {
             Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.MaxValue))),
             States = [(StyleState.Hovered, ViewStyle.Unpainted with {
-                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Hue(PaletteHue.Mark))),
+                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Hue(HueRole.Mark))),
             })],
         }),
         (StyleRole.Span, ViewStyle.Unpainted with {

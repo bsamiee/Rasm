@@ -25,9 +25,9 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ColorValue s_mark = new ColorValue.Ink(Ink.Mark);
     private static readonly ColorValue s_fill = new ColorValue.Fill();
     private static readonly ColorValue s_pressed = new ColorValue.Fill(StyleState.Pressed);
-    private static readonly ColorValue s_accent = new ColorValue.Hue(PaletteHue.Accent);
-    private static readonly ColorValue s_changed = new ColorValue.Hue(PaletteHue.Changed);
-    private static readonly ColorValue s_failed = new ColorValue.Hue(PaletteHue.Failed);
+    private static readonly ColorValue s_accent = new ColorValue.Hue(HueRole.Accent);
+    private static readonly ColorValue s_changed = new ColorValue.Hue(HueRole.Changed);
+    private static readonly ColorValue s_failed = new ColorValue.Hue(HueRole.Failed);
     private static readonly ColorValue s_onAccent = new ColorValue.Contrasting(s_accent, [s_ground, s_strong]);
     private static readonly ColorValue s_onInk = new ColorValue.Contrasting(s_strong, [s_ground, s_strong]);
     private static readonly ColorValue s_inherited = new ColorValue.Current(ContextColor.Text);
@@ -198,7 +198,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
         (StyleRole.Badge, ViewStyle.Unpainted with { Fills = Solid(s_accent), Text = s_onAccent, Face = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
             Lengths = [(LengthProperty.Extent, new Metric.Gaps(Gap.Row, 2f)), (LengthProperty.Inset, Gap.Row)] }),
-        (StyleRole.Mark, ViewStyle.Unpainted with { Face = Marked(new ColorValue.Hue(PaletteHue.Warning)), States = Signals(static signal => new ViewStyle { Face = Marked(signal) }) }),
+        (StyleRole.Mark, ViewStyle.Unpainted with { Face = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { Face = Marked(signal) }) }),
         (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = s_italic }),
         (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
         (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.Gapped } }),
@@ -373,6 +373,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static HashMap<StyleState, ViewStyle> Emphasized(ViewStyle style) => [(StyleState.Chosen, style), (StyleState.Highlighted, style)];
 
     private static HashMap<StyleState, ViewStyle> Signals(Func<ColorValue, ViewStyle> style)
-        => toHashMap(Seq((State: StyleState.Good, Hue: PaletteHue.Good), (State: StyleState.Warning, Hue: PaletteHue.Warning), (State: StyleState.Refused, Hue: PaletteHue.Failed))
+        => toHashMap(Seq((State: StyleState.Good, Hue: HueRole.Good), (State: StyleState.Warning, Hue: HueRole.Warning), (State: StyleState.Refused, Hue: HueRole.Failed))
             .Map(signal => (signal.State, style(new ColorValue.Hue(signal.Hue)))));
 }

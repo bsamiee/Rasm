@@ -366,7 +366,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, style.StrokeOffset))
             .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome
                 && style.Solid.Bind(value => context.Color(value,
-                    layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.Palette.Contrast.Mark)))
+                    layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.ColorScheme.Contrast.Mark)))
             .Iter(held => style.Strokes.Iter(stroke => context.Color(held.Bounding ? s_mark : stroke.Color, layout)
                 .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[LengthProperty.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
         return geometricShadow;

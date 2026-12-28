@@ -70,7 +70,7 @@ internal sealed record RoleStyle {
         Faded = under || dims;
         Shown = disabled ? Phase.With(StyleState.Rest) : Phase;
         Cascaded = Accessible(disabled ? Basis.For(Shown).Style : active);
-        Opacity = (dims ? (float)theme.Theme.Palette.Faint : 1f)
+        Opacity = (dims ? (float)theme.Theme.ColorScheme.Faint : 1f)
             * (float)(ownsRole || !enclosing.Exists(held => held.Cascaded.Opacity == Cascaded.Opacity) ? Cascaded.Opacity.IfNone(Fraction.MaxValue) : Fraction.MaxValue);
         Lengths = enclosing.Map(static held => held.Lengths.Filter(static (length, _) => length.Inherited)).IfNone([])
             .Union(Cascaded.Lengths, Merge: static (_, _, over) => over);
@@ -158,7 +158,7 @@ internal sealed record RoleStyle {
 
     private Option<(Unicolour Pigment, Lazy<SKColorF> Color)> Resolved(ColorValue value, Option<ColorValue> data)
         => s_inks.GetValue(this, static _ => new(capacity: 64)).GetOrAdd((value, data), static (input, style) =>
-            style.Pigment(input.Ink, input.Data, [], style.Shown).Map(pigment => (pigment, new Lazy<SKColorF>(() => pigment.Mapped(style.Solved.Theme.Palette.Gamut)))), this);
+            style.Pigment(input.Ink, input.Data, [], style.Shown).Map(pigment => (pigment, new Lazy<SKColorF>(() => pigment.Mapped(style.Solved.Theme.ColorScheme.Gamut)))), this);
 
     private Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
         Seq<ColorValue> next = value.Cons(path);
@@ -172,7 +172,7 @@ internal sealed record RoleStyle {
             ColorValue.Ground => Some(Colors.Ground.WithAlpha(phase.Has(StyleState.LessTransparency) ? 1d : (float)Colors.Opacity)),
             ColorValue.Ink { Level: var level } => Some(Colors.Inked(level)),
             ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(phase.Tone))),
-            ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent)),
+            ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.ColorScheme, Accent)),
             ColorValue.Current current => CurrentColor(current.Of, current.State, data, next, phase),
             ColorValue.Data => data.Bind(color => Pigment(color, None, next, phase)),
             ColorValue.Fixed or ColorValue.Mixed or ColorValue.Contrasting or ColorValue.Relative => None,
@@ -227,7 +227,7 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
             RoleStyle style = new(scope.Theme, own, scope.Colors, scope.Sheet, entry.Role.IfNone(scope.Enclosing.Role), entry.States, scope.Enclosing,
                 entry.Tint, entry.Motion, entry.Type, ground, entry.Role.IsSome);
             HashMap<StyleRole, ViewStyle> within = style.Cascaded.Within;
-            Configuration gamut = scope.Theme.Theme.Palette.Gamut;
+            Configuration gamut = scope.Theme.Theme.ColorScheme.Gamut;
             (PaneColors colors, SKColorF background) = entry.Surface.Filter(_ => style.Covers)
                 .Map(amount => ContextColor.Fill.Colors(style.Cascaded).Choose(style.Color).Map(pigment => pigment.WithAlpha(pigment.Alpha * (float)amount * style.Opacity).ToUnicolour(gamut)))
                 .IfNone([])

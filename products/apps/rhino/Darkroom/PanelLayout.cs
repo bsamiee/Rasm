@@ -17,7 +17,7 @@ namespace Darkroom;
 
 internal static class PanelLayout {
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
-    private static readonly ColorValue s_failure = new ColorValue.Hue(PaletteHue.Failed);
+    private static readonly ColorValue s_failure = new ColorValue.Hue(HueRole.Failed);
     private static readonly StyleRole s_band = new();
     private static readonly StyleRole s_line = new();
 

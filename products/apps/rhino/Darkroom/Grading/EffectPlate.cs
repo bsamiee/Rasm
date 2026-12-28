@@ -23,7 +23,7 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
         Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f))],
         States = [
             (StyleState.Hovered, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) }),
-            (StyleState.Chosen, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Hue(PaletteHue.Mark))),
+            (StyleState.Chosen, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Hue(HueRole.Mark))),
                 Lengths = [(LengthProperty.Stroke, new Metric.Stems(2f))] }),
         ],
     })]);

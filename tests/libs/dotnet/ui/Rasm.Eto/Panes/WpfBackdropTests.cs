@@ -41,7 +41,7 @@ public sealed partial class WpfBackdropTests {
                 new PaneChange.Opened(pane, PanePlane.Above),
                 new PaneChange.Moved(pane, None, frame, frame, 1f),
                 new PaneChange.Backed(pane, [new BackdropShape(behind, SKRect.Create(frame.Size), Corners.Round(radius).ThrowIfFail(),
-                    CornerCurve.Continuous, page.Host.Appearance.Run().Palette.Ground)]),
+                    CornerCurve.Continuous, page.Host.Appearance.Run().ColorScheme.Ground)]),
             ]).Run();
             FloatingForm popup = page.Popup;
 

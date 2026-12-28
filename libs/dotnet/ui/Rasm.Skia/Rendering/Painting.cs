@@ -39,7 +39,7 @@ public sealed record Painting {
                 root.Preorder.Exists(static node => (node.View.Style.Role.IsSome && node.Style.Inputs.RequestsHeadroom)
                     || node.View is View.Image { Rules.Scale.IsSome: true } || (node.View is View.Mark && node.Style.Cascaded.Scale.IsSome))));
 
-    internal Configuration Gamut => Root.Cascade.Theme.Theme.Palette.Gamut;
+    internal Configuration Gamut => Root.Cascade.Theme.Theme.ColorScheme.Gamut;
 
     internal bool Blends => Roots.Exists(static root => root.HasTrait(NodeTrait.Blended));
 

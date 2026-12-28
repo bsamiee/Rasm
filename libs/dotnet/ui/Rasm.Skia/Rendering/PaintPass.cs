@@ -38,7 +38,7 @@ internal sealed record PaintContext(SKMatrix Device) {
 
     internal Option<SKColorF> Color(ColorValue value, LayoutNode layout)
         => Tones.IsEmpty ? layout.Style.Color(value, Data(layout, layout.Style))
-            : Pigment(value, layout).Map(pigment => pigment.Mapped(layout.Cascade.Theme.Theme.Palette.Gamut));
+            : Pigment(value, layout).Map(pigment => pigment.Mapped(layout.Cascade.Theme.Theme.ColorScheme.Gamut));
 
     internal Option<Unicolour> Pigment(ColorValue value, LayoutNode layout)
         => Tones switch {

@@ -72,7 +72,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
         return Value.Settable ? new Opening(marker, Opened) { Trigger = new Trigger.Secondary() } : marker;
 
         View Opened() {
-            Configuration gamut = Gamut.IfNone(context.Theme.Theme.Palette.Gamut);
+            Configuration gamut = Gamut.IfNone(context.Theme.Theme.ColorScheme.Gamut);
             Bound<Unicolour> stopColor = Value.Focused(
                 held => held.Stops.At(key).Map(stop => (stop.Color.Literal || context.Enclosing.Bind(scope => scope.Enclosing.Color(stop.Color))
                     .Map(color => color.ToUnicolour(gamut))).IfNone(() => new Unicolour(gamut, ColourSpace.Rgb, 0d))),

@@ -17,9 +17,9 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
-    private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(PaletteHue.Mark));
+    private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(HueRole.Mark));
     private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
-    private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(PaletteHue.Mark));
+    private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(HueRole.Mark));
 
     public ControlForm Form { get; init; } = ControlForm.Bar;
     public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;

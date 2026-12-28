@@ -45,7 +45,7 @@ internal static class PanelInterface {
     private static readonly StyleRole s_search = new();
     private static readonly StyleRole s_render = new(StyleRole.Button);
     private static readonly StyleSheet s_dock = Rules(Inked(Fraction.MaxValue));
-    private static readonly StyleSheet s_tintedDock = Rules(new ColorValue.Hue(PaletteHue.Accent));
+    private static readonly StyleSheet s_tintedDock = Rules(new ColorValue.Hue(HueRole.Accent));
 
     internal static TimingCurve.Eased Move { get; } = new(NodaTime.Duration.FromMilliseconds(460), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
 
@@ -155,7 +155,7 @@ internal static class PanelInterface {
                     Most = Fraction.Create(0.8f),
                     Least = Fraction.Create(0.42f),
                 }
-                : tier == Tier.Panel ? style with { AccentFloor = host.Palette.Dark ? 8.5d : 4.6d } : style),
+                : tier == Tier.Panel ? style with { AccentFloor = host.ColorScheme.Dark ? 8.5d : 4.6d } : style),
         },
     };
 
@@ -298,7 +298,7 @@ internal static class PanelInterface {
             Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f)), (LengthProperty.Radius, new Metric.Points(4f))],
             States = [(StyleState.WithoutColor, renderEdge)],
         };
-        ColorValue warning = new ColorValue.Hue(PaletteHue.Failed);
+        ColorValue warning = new ColorValue.Hue(HueRole.Failed);
         ViewStyle remove = new() {
             Text = Inked(Fraction.Create(0.92f)),
             Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),

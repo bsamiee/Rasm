@@ -54,8 +54,8 @@ public static class EtoAppearance {
     private static Fin<HostAppearance> ReadEto(Control control, Shaping shaping) {
         CultureInfo culture = CultureInfo.CurrentUICulture;
         MeasuredMetrics metrics = Metrics(culture.Name, s_version.Value);
-        Skia.Styling.Palette palette = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
-        return new HostAppearance(palette, metrics.Face, metrics.Size, metrics.ControlHeight, Rounding.Standard.Share, metrics.Repeat, new QuantityFormat(culture), shaping) {
+        Skia.Styling.ColorScheme scheme = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
+        return new HostAppearance(scheme, metrics.Face, metrics.Size, metrics.ControlHeight, Rounding.Standard.Share, metrics.Repeat, new QuantityFormat(culture), shaping) {
             CodeFace = metrics.Code,
             Choices = Wpf(control) ? Choices : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [],
             Modifiers = Application.Instance.CommonModifier is Keys.Application ? ModifierConvention.Apple : ModifierConvention.Standard,

@@ -35,7 +35,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         };
 
     public override View Drawn(Context context) {
-        Configuration gamut = Gamut.IfNone(context.Theme.Theme.Palette.Gamut);
+        Configuration gamut = Gamut.IfNone(context.Theme.Theme.ColorScheme.Gamut);
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Seq<Unicolour> offered = Swatches.IfNone(() => Value.Domain is Domain<Unicolour>.Offered choices ? choices.Items : []);
         Option<Unicolour> current = Value.Value.Map(color => In(color, gamut));
