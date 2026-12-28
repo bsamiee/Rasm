@@ -6,6 +6,7 @@ public import OrderedCollections
 public import Rendering
 public import SchedulingLayout
 public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -81,6 +82,7 @@ public import ShadingLayout
     let handle: material_library
     let imaging: ImagingQueue
     let pictures = RasterCache<MaterialPicture, any MTLTexture>(.init(bytes: PixelBudget.memory.bytes / 4, unreadFrames: nil, idle: nil))
+    let used = Mutex<[MaterialPicture: UsedPicture]>([:])
     public let queue: any MTL4CommandQueue
     public let stages: OrderedDictionary<String, Stage>
     public let chains: OrderedDictionary<String, Chain>

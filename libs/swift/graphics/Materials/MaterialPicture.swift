@@ -1,9 +1,11 @@
 @unsafe @preconcurrency internal import CoreImage
 internal import CoreImage.CIFilterBuiltins
 public import Foundation
+internal import ImageIO
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
 public import Rendering
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,6 +19,8 @@ struct MaterialPicture: Hashable, Sendable {
     }
 }
 
+struct UsedPicture: Sendable { weak var texture: (any MTLTexture)? }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialLibrary {
@@ -26,11 +30,18 @@ extension MaterialLibrary {
 
     func binding(of picture: FieldPicture, isMipmapped: Bool = true) async throws(RenderingError) -> MaterialProgram.ImageBinding {
         switch picture.source {
-        case .texture(let texture): MaterialProgram.ImageBinding(texture)
+        case .texture(let texture): return MaterialProgram.ImageBinding(texture)
         case .file, .image, .content, .made:
-            MaterialProgram.ImageBinding(
-                try await pictures.prepare(MaterialPicture(picture, isMipmapped: isMipmapped)) { [imaging] () async throws(RenderingError) in
-                    try await imaging.texture(of: picture, isMipmapped: isMipmapped)
+            let key = MaterialPicture(picture, isMipmapped: isMipmapped)
+            return MaterialProgram.ImageBinding(
+                try await pictures.prepare(key) { [self] () async throws(RenderingError) in
+                    switch used.withLock({ held in held[key]?.texture }) {
+                    case let texture?: return texture
+                    case nil:
+                        let texture = try await imaging.texture(of: picture, isMipmapped: isMipmapped)
+                        used.withLock { held in held = held.filter { _, other in other.texture != nil }.merging([key: UsedPicture(texture: texture)]) { _, latest in latest } }
+                        return texture
+                    }
                 })
         }
     }
@@ -39,8 +50,8 @@ extension MaterialLibrary {
 extension ImagingQueue {
     fileprivate func texture(of picture: FieldPicture, isMipmapped: Bool) async throws(RenderingError) -> any MTLTexture {
         let isColor = picture.holds == .color
-        let (name, image) = try picture.opened(as: isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()])
-        let (layout, bounds) = (BitmapLayout(holding: image), try image.extent.finitePixelExtent())
+        let (name, image, layout) = try picture.opened(as: isColor ? [.applyOrientationProperty: true] : [.applyOrientationProperty: true, .colorSpace: NSNull()])
+        let bounds = try image.extent.finitePixelExtent()
         let isEncoded = isColor && layout.depth == .byte && image.colorSpace?.name == CGColorSpace.sRGB
         let isSingle = !isColor && layout.isGray && layout.isOpaque
         let format: MTLPixelFormat = isEncoded ? .rgba8Unorm : isColor ? .rgba16Float : layout.metalFormat
@@ -56,8 +67,7 @@ extension ImagingQueue {
             destination.isFlipped = true
         }
         let shown = try texture.viewed(as: isEncoded ? .rgba8Unorm_srgb : format, isSingle: isSingle)
-        let levels = try MipPyramid(isEncoded ? shown : texture).levels
-        let passes = try levels.count > 1 ? ImagePyramid.passes(of: levels[0], into: [nil] + levels.dropFirst(), reduction: .average) : []
+        let passes = try MipPyramid(isEncoded ? shown : texture).reductions()
         _ = try await passes.isEmpty ? nil : Renderer.shared(for: device).run(passes)
         return shown
     }
@@ -75,17 +85,23 @@ extension ImagingQueue {
 }
 
 extension FieldPicture {
-    fileprivate func opened(as options: [CIImageOption: Any]) throws(RenderingError) -> (name: String, image: CIImage) {
-        let (name, image): (String, CIImage?) =
-            switch source {
-            case .file(let url): (url.lastPathComponent, CIImage(contentsOf: url, options: options))
-            case .image(let drawn): ("The image", CIImage(cgImage: drawn, options: options))
-            case .content, .made, .texture: throw .unmet(.requiredInput)
+    fileprivate func opened(as options: [CIImageOption: Any]) throws(RenderingError) -> (name: String, image: CIImage, layout: BitmapLayout) {
+        switch source {
+        case .file(let url):
+            switch CIImage(contentsOf: url, options: options) {
+            case let image?: return (url.lastPathComponent, image, BitmapLayout(stating: image.properties))
+            case nil: throw .unreadable(url)
             }
-        switch image {
-        case let image?: return (name, image)
-        case nil: throw .unreadable(fileURL)
+        case .image(let drawn): return ("The image", CIImage(cgImage: drawn, options: options), BitmapLayout(holding: CIImage(cgImage: drawn)))
+        case .content, .made, .texture: throw .unmet(.requiredInput)
         }
+    }
+}
+
+extension BitmapLayout {
+    fileprivate init(stating facts: [String: Any]) {
+        let depth = Depth(bits: facts[kCGImagePropertyDepth as String] as? Int ?? UInt32.bitWidth, isFloating: facts[kCGImagePropertyIsFloat as String] as? Bool ?? false)
+        self.init(depth, isGray: facts[kCGImagePropertyColorModel as String] as? String == kCGImagePropertyColorModelGray as String, isOpaque: facts[kCGImagePropertyHasAlpha as String] as? Bool != true)
     }
 }
 
