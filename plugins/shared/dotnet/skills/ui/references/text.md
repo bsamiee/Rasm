@@ -1,31 +1,26 @@
 # [TEXT]
 
-Covers HarfBuzzSharp and RichTextKit over SkiaSharp, from shaping pipeline to editing.
+Covers HarfBuzzSharp over SkiaSharp with the Unicode tables of `Meziantou.Framework.Unicode`, from reading order to editing.
 
 ## [01]-[PIPELINE]
 
-Text becomes glyphs in stages, each owned by one type and rerun only when its input changes:
+Text becomes glyphs in stages, each rerun only when its input changes:
 
-| [INDEX] | [STAGE]  | [INPUT]                               | [OWNER]                                   | [OUTPUT]                            |
-| :-----: | :------- | :------------------------------------ | :---------------------------------------- | :---------------------------------- |
-|  [01]   | Itemize  | Code points, styles, base direction   | `TextBlock`, `FontMapper`, `FontFallback` | Runs of one script, level, and face |
-|  [02]   | Shape    | One run, features, axes               | `Font.Shape(Buffer, Feature[])`           | Glyph ids, clusters, positions      |
-|  [03]   | Break    | Shaped runs, `MaxWidth`               | `TextBlock.Layout`                        | Lines with run slices               |
-|  [04]   | Position | Lines, `Alignment`, `LineHeight`      | `TextBlock`, `TextLine`, `FontRun`        | Glyph coordinates in block space    |
-|  [05]   | Paint    | Positioned glyphs, `TextPaintOptions` | `TextBlock.Paint`, `SKFont`, `SKCanvas`   | Pixels                              |
+| [INDEX] | [STAGE]  | [INPUT]                              | [OWNER]                                | [OUTPUT]                       |
+| :-----: | :------- | :----------------------------------- | :------------------------------------- | :----------------------------- |
+|  [01]   | Case     | Written text, language               | `UnicodeCaseMapping`                   | Shown text, offset maps        |
+|  [02]   | Order    | Shown text, base direction           | `UnicodeBidi.ResolveLevels`            | Level per UTF-16 unit          |
+|  [03]   | Itemize  | Levels, scripts, styles, coverage    | `EnumerateScriptRuns`, `SKFontManager` | Runs of one script and face    |
+|  [04]   | Shape    | One run, features, axes              | `Font.Shape(Buffer, Feature[])`        | Glyph ids, clusters, positions |
+|  [05]   | Break    | Advances, break opportunities, width | `Unicode.EnumerateLineBreaks`          | Lines with run slices          |
+|  [06]   | Position | Lines, levels, alignment             | `UnicodeBidi.GetVisualOrder`           | Glyph coordinates              |
+|  [07]   | Paint    | Positioned glyphs, paint             | `SKTextBlob`, `SKCanvas`               | Pixels                         |
 
-- Text, style, width, or direction changes rerun every stage, and paint runs per frame and reshapes nothing
+- Text, style, or direction changes rerun every stage, a new width reruns from breaking on, and paint reshapes nothing
 - Items are uniform in script, direction, language, face, and features
+- Levels, items, clusters, breaks, and carets hold UTF-16 offsets into the shown text, the unit `string` and native text input use
+- Case changes can lengthen text (`ß` to `SS`), so offset maps between written and shown text go grapheme by grapheme
 - HarfBuzz caches a shape plan per face, segment properties, features, and axes, and repeated runs with equal properties pay for glyph work alone
-- `FontMapper.TypefaceFromStyle` maps family, weight, width, and slant to an `SKTypeface`, and an override returns app typefaces first
-- `TextBlock.FontMapper` sets a mapper per block, and `FontMapper.Default` serves the rest
-
-```csharp
-internal sealed class Mapper(SKTypeface brand) : FontMapper {
-    public override SKTypeface TypefaceFromStyle(IStyle style, bool ignoreFontVariants) =>
-        brand.FamilyName.Equals(style.FontFamily, StringComparison.Ordinal) ? brand : base.TypefaceFromStyle(style, ignoreFontVariants);
-}
-```
 
 ## [02]-[HARFBUZZ_OBJECTS]
 
@@ -42,6 +37,7 @@ Native HarfBuzz objects reference-count, and a scene owns them for its lifetime:
 - `Face` keeps its own blob reference and `Font` its own face reference, and blob and face handles dispose once the font exists
 - `MakeImmutable()` on a `Blob`, `Face`, or `FontFunctions` lets threads share it and makes later setters fail silently
 - `Font` and `Buffer` instances serve one thread
+- Finalizers of HarfBuzzSharp objects leave the native handle open, so each object needs its `Dispose()` call
 - `new Font(parent)` derives a sub-font that inherits the parent's functions and overrides scale or axes alone
 - `Font.SetFunctionsOpenType()` reads advances and extents from the tables, and `SetFontFunctions(FontFunctions)` installs a host's metrics callbacks
 - `SetScale(x, y)` sets the integer units positions return in, and a new font defaults to `UnitsPerEm`
@@ -58,7 +54,7 @@ internal sealed class Shapers : IDisposable {
     private readonly AtomHashMap<(SKTypeface Typeface, Seq<Variation> Axes), Font> fonts = AtomHashMap<(SKTypeface Typeface, Seq<Variation> Axes), Font>();
 
     public IO<Font> Shaper(SKTypeface typeface) =>
-        Shaper(typeface, toSeq(typeface.VariationDesignPosition).Map(static at => new Variation { Tag = at.Axis, Value = at.Value }).Strict());
+        Shaper(typeface, toSeq(typeface.VariationDesignPosition).Map(static at => new Variation { Tag = (uint)at.Axis, Value = at.Value }).Strict());
 
     public void Dispose() => fonts.Values.Iter(static held => held.Dispose());
 
@@ -74,14 +70,14 @@ internal sealed class Shapers : IDisposable {
 }
 ```
 
-- A creation losing the `FindOrAdd` race owns a native font, which it disposes as the map keeps the winner
+- Creations that lose the `FindOrAdd` race own a native font, which they dispose as the map keeps the winner
 - Each shaping worker holds its own `HarfBuzzSharp.Buffer`, as shaping writes the buffer in place
 
 ## [03]-[BUFFER_PROTOCOL]
 
 Buffers hold code points before `Shape` and glyphs after. Protocol around one shape decides edge correctness, and positions return as integers in the `Font.SetScale` scale:
-- `AddUtf32(text, itemOffset, itemLength)` adds one item with the whole text as context for joining and mark attachment at run edges
-- `AddUtf32` and `AddCodepoints` make clusters code point indexes, and `AddUtf16` makes them UTF-16 offsets
+- `AddUtf16(text, itemOffset, itemLength)` adds one item with the whole text as context for joining and mark attachment at run edges
+- `AddUtf16` makes clusters offsets into the whole `string`, and `AddUtf32` and `AddCodepoints` make them code point indexes
 - Itemizers set `Direction`, `Script`, and `Language` before `Shape`, and `GuessSegmentProperties()` fills unset ones from content and process locale
 - `Shape` throws when `Direction` is `Invalid` or `ContentType` is not `Unicode`, and a shaped one reads `Glyphs` until `ClearContents()`
 - `ClearContents()` clears direction, script, and language, and `Reset()` restores buffer policy defaults and Unicode functions
@@ -92,7 +88,6 @@ Buffers hold code points before `Shape` and glyphs after. Protocol around one sh
 - Right-to-left output comes back in visual order with descending clusters, and `ReverseClusters()` turns it back to logical order
 - `GlyphInfo.Codepoint` is the glyph id after shaping, and `Cluster` its text index
 - `GlyphFlags.UnsafeToBreak` absent means a break at this cluster reshapes to the same glyphs
-- Line breakers shape the paragraph once and split at cluster starts, reshaping lines broken at a flagged cluster alone
 - `GetGlyphInfoSpan()` and `GetGlyphPositionSpan()` read native memory until the next buffer write, and `GlyphInfos` and `GlyphPositions` copy
 - `NormalizeGlyphs()` gives canonical in-cluster order for comparing output
 - `ReplacementCodepoint` replaces invalid input, and `InvisibleGlyph` sets the glyph for hidden characters
@@ -101,18 +96,19 @@ Buffers hold code points before `Shape` and glyphs after. Protocol around one sh
 - `XAdvance` accumulates into the pen, `YAdvance` does for vertical scripts, and `XOffset` and `YOffset` displace a glyph alone
 - HarfBuzz y grows up and Skia y grows down, and a glyph origin is `(pen + XOffset * s, baseline - YOffset * s)`
 - `SKFont.Size`, `ScaleX`, `SkewX`, and `Embolden` change rasterization alone, and `SKFont.Hinting` stays `None` under a scaled canvas
-- Features RichTextKit lacks take a layout engine that shapes with them before wrapping, as advances and clusters feed breaks and carets
 
 ## [04]-[FEATURES_AND_VARIATIONS]
 
 Features select substitutions and positions per run, and variations select a design per font:
 - `Feature.Parse` reads HarfBuzz syntax: `"tnum"` enables, `"-liga"` disables, `"aalt=2"` selects an alternate, `"ss01[3:5]"` covers clusters 3 to 4
-- `Feature(tag, value, start, end)` ranges are cluster values in the indexes passed to `AddUtf32`
+- `Feature(tag, value, start, end)` ranges are cluster values, in the units of the text added
 - Overlapping same-tag features let a later feature win
 - Every run gets `ccmp`, `locl`, `mark`, `mkmk`, `rlig`, `abvm`, and `blwm`, and user features override defaults
 - Horizontal text adds `calt`, `clig`, `curs`, `dist`, `kern`, `liga`, and `rclt`
 - `Font.Shape(buffer, features, shapers)` names shaper engines in order, with `"ot"` as the OpenType shaper
 - Kerning and ligatures form inside one item alone, and runs stay as long as their properties allow
+- Letter spacing widens clusters after shaping. It turns `liga` and `clig` off, and scripts with joined letters take none
+- Raised and lowered text takes `sups` or `subs`, and fonts without them take the size and offset their `OpenTypeMetrics` state
 - Variations change advances, and a slider over `wght` reshapes per step
 - `SKTypeface` painting the glyphs holds the same variation, or outlines and advances disagree
 
@@ -123,107 +119,148 @@ internal static class Axes {
 }
 ```
 
-## [05]-[RICHTEXTKIT_BLOCKS]
+## [05]-[READING_ORDER]
 
-`StyledText` holds code points with style runs, `TextBlock` lays one paragraph out, and `RichString` builds blocks from a fluent description:
-- `InsertText`, `DeleteText`, and `ApplyStyle` edit in code point positions
-- Layout property and text writes mark a block stale, and the next measured read, `Paint`, `HitTest`, or `GetCaretInfo` lays it out
-- `MaxWidth` at `null` lifts wrapping, and `RenderWidth` sets the alignment width there
-- `MaxLines` and `MaxHeight` truncate, `EllipsisEnabled` appends the ellipsis, and `Truncated` reports one
-- `MeasuredWidth` and `MeasuredHeight` are the advance box, `MeasuredOverhang` glyph bounds past it, `MeasuredPadding` space inside it
-- `Copy(from, length)` and `AddEllipsis()` serve multi-block flows
-- `Style` setters throw `InvalidOperationException` once `Seal()` ran, and `Modify(...)` derives a changed copy
-- `StyleManager.Default` holds one manager per thread
-- `IStyle.ReplacementCharacter` substitutes every code point for a password field
-- `FontVariant.SuperScript` and `SubScript` scale and shift the run
-- `LineHeight` multiplies the natural height, and `LetterSpacing` adds pixels per cluster
-- `TextPaintOptions` defaults to `Antialias` edging, `Normal` hinting, and `SubpixelPositioning`
-- `TextPaintOptions.ConfigurePaint(paint, style, isHalo)` runs per drawn run on every paint and assigns handles built once
-- `ConfigurePaint` covers underline and strikethrough, and background and selection colors draw outside it
-- `FontRun` fields describe completed layout, and replacing glyphs or positions leaves wrapping and caret metrics stale
-- RichTextKit shapes each `FontRun` with one shaper per `SKTypeface` kept for the process, at scale 512 through `SetFunctionsOpenType`
-- RichTextKit's shaper adds the run's code points alone, guesses script and language, and passes no features
-- `TextBlock.ResetPooledMemory()` releases the pooled arrays large blocks grew
+Levels say how text reads, an odd level from right to left. They resolve per paragraph, then reset and order per line:
+- `ResolveLevels(paragraph, direction, levels)` takes one paragraph with its separator last and returns the level of the paragraph
+- `Auto` follows the first strong letter. Text without one (digits, marks) takes the direction of its culture, `TextInfo.IsRightToLeft`
+- Parts that keep a direction of their own (a path, a code span, a quoted name) stand between isolate marks (U+2066 to U+2069) in the text resolved
+- Isolate marks added for resolving shift offsets, so their levels drop out before levels meet the text
+- `ResetLineLevels(line, paragraphLevel, levels)` gives trailing spaces the level of the paragraph, and runs once lines are known
+- Runs shape in the order written, and `GetVisualOrder(levels, visualToLogical)` places those of one line from left to right
+- HarfBuzz turns brackets in a right-to-left run and returns its glyphs in visual order
+
+Programs that draw one glyph per character from left to right (a terminal, a DXF reader, a CAD annotation) take text already ordered:
+- Break lines first, order each line by itself, and move whole graphemes, so marks stay behind their letter
+- Joined letters become presentation forms by `UnicodeProperties.GetJoiningType` of their neighbors, in a font that holds those forms
+- Brackets at an odd level take `UnicodeProperties.TryGetBidiMirroringGlyph`, and default ignorables drop out after joining
 
 ```csharp
-internal static class Bounds {
-    public static SKRect Invalidation(TextBlock block, SKPoint origin) =>
-        Grown(block.MeasuredOverhang, SKRect.Create(origin, new SKSize(block.MeasuredWidth, block.MeasuredHeight)));
-
-    private static SKRect Grown(SKRect over, SKRect box) => new(box.Left - over.Left, box.Top - over.Top, box.Right + over.Right, box.Bottom + over.Bottom);
+internal static class Visual {
+    public static Seq<T> Ordered<T>(Seq<T> runs, Func<T, byte> level) {
+        int[] order = new int[runs.Count];
+        UnicodeBidi.GetVisualOrder([.. runs.Map(level)], order);
+        return toSeq(order).Map(index => runs[index]).Strict();
+    }
 }
 ```
 
-## [06]-[FALLBACK_CARETS_AND_HITS]
+## [06]-[BOUNDARIES]
 
-Every code point a face lacks moves its run to another face once per layout, and lines and runs expose the geometry a caret or hit test reads:
-- `FontFallback.GetFontRuns(codePoints, typeface, replacementCharacter)` splits at missing glyphs on grapheme boundaries and names a face per piece
-- Spaces trigger no fallback
-- `FontFallback.CharacterMatcher` is a static `ICharacterMatcher` that passes no language, and CJK unification takes a matcher passing `bcp47`
-- Runs shaped through HarfBuzz use one `Face`, and each fallback piece shapes with its own `Font`
-- Code point indexes address every RichTextKit member, and `CodePointToCharacterIndex` and `CharacterToCodePointIndex` bridge host `string` offsets
-- `FontRun.GetXCoordOfCodePointIndex` gives a caret x inside the run
-- `HitTest(x, y)` and `HitTestLine(line, x)` return `OverLine` and `OverCodePointIndex`, -1 outside the glyphs
-- `ClosestLine`, `ClosestCodePointIndex`, and `AltCaretPosition` on a hit are always answered
-- `CaretPosition(codePointIndex, altPosition)` with `altPosition` sits at a previous line's end on a wrap or across a bidi boundary
-- `GetCaretInfo(position)` returns `CaretXCoord`, `LineIndex`, and a `CaretRectangle` sloped for italics
-- `CaretIndicies`, `WordBoundaryIndicies`, and `LineIndicies` list legal stops, and `LookupCaretIndex(codePointIndex)` finds a position in the first
-- `TextRange.UpdateForEdit(offset, oldLength, newLength)` moves a range across an edit, and `Clamp(maxCodePointIndex)` bounds one
+Tables hold their own Unicode version, where `StringInfo` and `char` follow the runtime, so one table answers every boundary of a layout:
+- `EnumerateGraphemeClusters` gives the stops of a caret, `EnumerateWordBoundaries` words, spaces, and marks apart from each other
+- `EnumerateLineBreaks` gives the offset each next line can start at, and `IsMandatory` marks a line end and the end of the text
+- Its strictness and word break parameters match `line-break` and `word-break` of CSS. `KeepAll` holds Korean words together
+- Soft hyphens (U+00AD) are break opportunities, and a line broken at one is shaped again with a hyphen in its place
+- Thai, Lao, Khmer, and Burmese lines break between words only with a dictionary, which `Meziantou.Framework.Unicode.Dictionaries` holds
+- `CreateLineBreakDictionary()` builds its word list on the first call, which text without those scripts can skip
+- `EnumerateWordBoundaries` finds no words in those scripts, Chinese, or Japanese
+- Neighboring pieces that share an `IcuDictionaryBreakEngine` form one run, which its `FindBreaks` cuts into words
+- Enumerators are `ref struct` values, so a method gathers their stops before a query or lambda reads them
+
+```csharp
+internal static class Boundaries {
+    public static Seq<(int At, bool Ends)> Lines(string text) {
+        List<(int At, bool Ends)> stops = [];
+        foreach (UnicodeLineBreak stop in Unicode.EnumerateLineBreaks(text, Words(text)))
+            stops.Add((stop.Index, stop.IsMandatory));
+        return toSeq(stops).Strict();
+    }
+
+    private static LineBreakDictionary? Words(string text) =>
+        text.Any(static letter => UnicodeProperties.GetLineBreakClass(letter) is UnicodeLineBreakClass.ComplexContext) ? IcuWordDictionary.CreateLineBreakDictionary() : null;
+}
+```
+
+## [07]-[LINES]
+
+Paragraphs shape once, and one running sum of advances over the shown text measures every line:
+- Sums run in the order written, so the last entry of a line less its first is its width, whatever the direction of its runs
+- Lines measure to the end of their last letter, as spaces at a break hang past the width
+- Breaks at the start of a cluster without `GlyphFlags.UnsafeToBreak` slice the shaped glyphs, and the run at a flagged one shapes again
+- Runs shaped again at a break take the line as their text, so letters that joined across the break get their final and initial forms
+- New widths come back from shaping again, so a line that no longer fits takes the opportunity before
+- Words wider than the line break between graphemes, one grapheme at least
+- Text ending in a mandatory break has an empty last line, which takes its height from the primary face
+- Tabs end at a stop measured from the start of their line, so their advance is known after breaking
+- Ellipses join the kept text as one new text, whose levels resolve again in the direction of the paragraph
+- Justified lines widen spaces, and in joined scripts also letters, by kashida glyphs (U+0640)
+- `BufferFlags.ProduceSafeToInsertTatweel` marks the clusters a kashida can go before as `GlyphFlags.SafeToInsertTatweel`
+
+```csharp
+internal sealed record Measured(Seq<float> Reach, Seq<(int At, int Inked, bool Ends)> Stops) {
+    public Seq<(int Start, int End)> Lines(float width) =>
+        toSeq(SuperEnumerable.Generate(Line(0, width), line => Line(line.End, width)).TakeUntil(line => line.End == Stops[^1].At)).Strict();
+
+    private (int Start, int End) Line(int start, float width) {
+        Seq<(int At, int Inked, bool Ends)> ahead = toSeq(Stops.AsEnumerable().SkipWhile(stop => stop.At <= start).TakeUntil(static stop => stop.Ends)).Strict();
+        return (start, ahead.TakeWhile(stop => Reach[stop.Inked] - Reach[start] <= width).Last.IfNone(ahead[0]).At);
+    }
+}
+```
+
+`Reach` holds the sum of advances before each offset, and `Inked` the offset after the last letter ahead of a stop. Empty text has no stops and takes one empty line.
+
+## [08]-[FALLBACK]
+
+Faces resolve per grapheme, so a base, its marks, joiners, and variation selector stay in one face:
+- Faces cover a grapheme when `Font.TryGetGlyph` finds each code point other than controls and default ignorables
+- `Font.TryGetVariationGlyph(base, selector, out glyph)` tells whether a face holds a variation sequence as its own glyph
+- `MatchCharacter` picks Han forms by its language tag, and the tag `und-Zsye` asks for color emoji
+- `UnicodeEmoji.HasEmojiPresentation`, U+FE0F, a keycap, and a flag ask for the emoji face even where the text face has a glyph
+- U+FE0E keeps the text face
+- Neighboring graphemes of one face form one run, as kerning, ligatures, and joins stop at its ends
+- Each fallback run shapes with the `Font` of its own face, scaled to the size of the text
+
+## [09]-[CARETS_AND_HITS]
+
+Clusters tie glyphs to text, and carets, hits, and selections read one list of caret places per run:
+- Widths of the glyphs of one cluster add up, and the graphemes inside a ligature share its width evenly
+- Carets of a right-to-left run count from its right side, so their place is the width of the run less the distance read so far
+- Offsets inside a grapheme take the place of its start
+- Offsets where directions meet or a line wraps have a place on each side, so a caret holds its side beside its offset
+- Hits find the line by height, the run by its place in visual order, and then the nearest caret
+- Points before or after a line take the caret at that end
+- Selections over mixed directions are one rectangle per visual run, joined where they touch
+- Left and right move through carets by place, and word and line moves by offset
+- Moves up and down keep the place of the first move until the caret moves otherwise
 
 ```csharp
 internal static class Carets {
-    public static SKRect Rect(TextBlock block, CaretPosition caret) => block.GetCaretInfo(caret).CaretRectangle;
+    public static Seq<(int Offset, float X)> Of(Seq<(int Cluster, float Advance)> glyphs, Seq<int> graphemes, int end, bool rightToLeft) {
+        Seq<(int Cluster, float Width)> drawn = toSeq(glyphs.AsEnumerable()
+            .GroupAdjacent(static glyph => glyph.Cluster, static (cluster, held) => (cluster, held.Sum(static glyph => glyph.Advance)))).Strict();
+        Seq<(int Cluster, float Width)> written = rightToLeft ? drawn.Rev() : drawn;
+        float width = written.Sum(static held => held.Width);
+        return toSeq(from cell in written.AsEnumerable().Zip(written.Scan(0f, static (at, held) => at + held.Width), written.Tail.Map(static next => next.Cluster).Add(end))
+                     let stops = graphemes.Filter(stop => stop >= cell.First.Cluster && stop < cell.Third).Strict()
+                     from stop in stops.Map((offset, index) => (Offset: offset, Read: cell.Second + cell.First.Width * index / stops.Count))
+                     select (stop.Offset, rightToLeft ? width - stop.Read : stop.Read)).Add((end, rightToLeft ? 0f : width)).Strict();
+    }
 
-    public static CaretPosition Hit(TextBlock block, SKPoint point) => block.HitTest(point.X, point.Y).CaretPosition;
-
-    public static int WordStart(TextBlock block, int codePoint) => toSeq(block.WordBoundaryIndicies).Filter(stop => stop <= codePoint).Last.IfNone(0);
-
-    public static string Selected(TextBlock block, TextRange range, string text) => text[block.CodePointToCharacterIndex(range.Minimum)..block.CodePointToCharacterIndex(range.Maximum)];
+    public static int Hit(Seq<(int Offset, float X)> carets, float x) => carets.AsEnumerable().MinBy(caret => float.Abs(caret.X - x)).Offset;
 }
 ```
 
-## [07]-[EDITING]
+`glyphs` holds the output of one `Shape` call as HarfBuzz returns it, and `graphemes` the grapheme stops of the text.
 
-`TextDocument` holds paragraphs, undo, and IME state for an editor no native field can host, and one `ITextDocumentView` per surface receives its changes:
-- `ReplaceText(view, range, text, semantics, style)` is one edit
-- `EditSemantics.Typing`, `Backspace`, `ForwardDelete`, and `Overtype` coalesce consecutive edits into one undo unit, and `None` seals each
-- `Navigate(position, kind, pageSize, ref ghostXCoord)` moves a caret by `NavigationKind` and keeps the column
-- `DocumentChangeInfo` holds `CodePointIndex`, `OldLength`, `NewLength`, `Semantics`, `IsUndoing`, and `ImeCaretOffset`
-- `UndoManager.OpenGroup(description)` joins edits into one unit, and `Seal()` stops coalescing
-- `UndoManager.IsModified` and `MarkUnmodified()` back the saved state
-- `StartImeComposition(view, selection)`, `UpdateImeComposition(view, styledText, caretOffset)`, and `FinishImeComposition(view)` bind IME events
-- `Paint(canvas, fromYCoord, toYCoord, options)` paints the paragraphs intersecting a vertical window
-- `PlainTextMode` with one `DefaultStyle` drops spans while editing, and a styled editor keeps `PlainTextMode` off
+## [10]-[EDITING]
+
+Editors no native field can host hold text, selection, marked range, and history as one value, and each input event returns the next:
+- Marked text replaces the range the last composition marked, and the selection that comes with it counts inside the marked text
+- Compositions enter the history once, on commit. Cancelling puts back the text and selection from before the first marked text
+- Typed letters join one undo step until the caret moves, and a paste or a deletion of a selection starts another
+- Line ends become `\n` as text enters, and offsets that come with the text move by what was dropped before them
+- Backspace takes a whole grapheme, and in scripts that type marks apart from letters (Arabic, Hebrew, Devanagari) the last code point
+- Input methods place their candidate window by the caret rectangle of the marked range, so layout follows each marked text
+- Password fields shape one mask glyph per grapheme over the offsets of the hidden text
 
 ```csharp
-internal sealed class DocumentView(IStyle style, float width) : ITextDocumentView {
-    private readonly TextDocument document = new() { PlainTextMode = true, LineWrap = true, DefaultStyle = style, PageWidth = width };
-    private readonly Atom<TextRange> selection = Atom(new TextRange(0));
-
-    public static IO<DocumentView> Registered(IStyle style, float width) =>
-        from view in IO.lift(() => new DocumentView(style, width))
-        from registered in IO.lift(() => view.document.RegisterView(view))
-        select view;
-
-    public void Type(string text) => document.ReplaceText(this, selection.Value, text, EditSemantics.Typing);
-
-    public void Select(SelectionKind kind) => selection.Swap(held => document.GetSelectionRange(held.CaretPosition, kind));
-
-    public void Paint(TextPaintOptions options, SKCanvas canvas, float top, float bottom) => document.Paint(canvas, top, bottom, options);
-
-    void ITextDocumentView.OnReset() => selection.Swap(static _ => new TextRange(0));
-
-    void ITextDocumentView.OnRedraw() => Clamped();
-
-    void ITextDocumentView.OnDocumentWillChange(ITextDocumentView view) => Clamped();
-
-    void ITextDocumentView.OnDocumentDidChange(ITextDocumentView view) => Clamped();
-
-    void ITextDocumentView.OnDocumentChange(ITextDocumentView view, DocumentChangeInfo info) =>
-        selection.Swap(held => ReferenceEquals(view, this) || info.IsUndoing
-            ? new TextRange(info.CodePointIndex + info.NewLength)
-            : held.UpdateForEdit(info.CodePointIndex, info.OldLength, info.NewLength));
-
-    private TextRange Clamped() => selection.Swap(held => held.Clamp(document.Length - 1));
+internal sealed record Edited(string Text, int Anchor, int Focus, Option<(int Start, int End)> Marked = default) {
+    public Edited Entered(string text, bool marking) {
+        (int start, int end) = Marked.IfNone((int.Min(Anchor, Focus), int.Max(Anchor, Focus)));
+        int caret = start + text.Length;
+        return new(string.Concat(Text.AsSpan(..start), text, Text.AsSpan(end..)), caret, caret, marking && text.Length > 0 ? Some((start, caret)) : None);
+    }
 }
 ```
