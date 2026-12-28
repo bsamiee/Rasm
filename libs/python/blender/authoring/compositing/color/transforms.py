@@ -12,7 +12,7 @@ import numpy
 import PyOpenColorIO
 
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color import display_view_properties
+from rasm.image_data.color import display_view_properties, EmulationMode
 from rasm.nodes.expressions.conditions import compare, where
 from rasm.nodes.expressions.simplification import substituted
 from rasm.nodes.expressions.values import combine_color, combine_matrix, combine_transform, combine_xyz, Component, Expr, Input, invert_matrix, math, mix, set_alpha, transform_direction, vector_math
@@ -64,12 +64,23 @@ def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, 
     return combined(space_endpoint(config, source), space_endpoint(config, target)).map(build)
 
 
-def convert_to_display(key: Identifier, image: Expr, view: DisplayView, /) -> Expr:
-    """Applies the display transform, after exposure in stops and ahead of gamma."""
-    exposed = image if view.exposure == 0.0 else vector_math("SCALE", image, 2.0**view.exposure)
-    members = display_view_properties(view, exposure=False)
-    formed = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=(("Image", exposed),), members=members, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key)
-    return formed if view.gamma == 1.0 else Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", formed), ("Gamma", view.inverse_gamma)), socket="Color", socket_type=bpy.types.NodeSocketColor)
+def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = False, emulation: EmulationMode = "AUTO", key: Identifier | None = None) -> Expr:
+    """Applies the display transform, after exposure in stops and ahead of gamma, or takes a picture formed that way back to scene light."""
+
+    def exposed[T: Input](source: T, stops: float) -> T | Expr:
+        return source if stops == 0.0 else vector_math("SCALE", source, 2.0**stops)
+
+    def powered[T: Input](source: T, exponent: float) -> T | Expr:
+        return source if exponent == 1.0 else Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", source), ("Gamma", exponent)), socket="Color", socket_type=bpy.types.NodeSocketColor)
+
+    def directed[T: Input](forward: T, inverse: T) -> T | Expr:
+        return forward if invert is False or forward is inverse else inverse if invert is True else where(invert, inverse, forward)
+
+    inputs = ("Image", directed(exposed(image, view.exposure), powered(image, view.gamma))), ("Invert", invert)
+    members = display_view_properties(view, emulation=emulation, exposure=False)
+    node = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=inputs, members=members, socket="Image", socket_type=bpy.types.NodeSocketColor)
+    formed = node if key is None else node.keyed(key)
+    return directed(powered(formed, view.inverse_gamma), exposed(formed, -view.exposure))
 
 
 # --- [ALPHA]

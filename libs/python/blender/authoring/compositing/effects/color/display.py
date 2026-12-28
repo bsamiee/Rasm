@@ -62,7 +62,7 @@ class ViewTransform(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Forms straight color, as a view on half-covered light would brighten every soft edge."""
-        return pointwise_color("formed", inputs.color, lambda color: Ok(convert_to_display(DISPLAY_NODE, color, self.display_view)))
+        return pointwise_color("formed", inputs.color, lambda color: Ok(convert_to_display(color, self.display_view, key=DISPLAY_NODE)))
 
 
 class HDRPeakMapping(CompositorRecord, frozen=True, kw_only=True):
