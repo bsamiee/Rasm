@@ -410,8 +410,11 @@ auto Evaluations::bind(scheduling::Pass& pass, std::size_t stage) const -> void 
     const auto& held = stages_[stage];
     pass.arguments.push_back({.slot = 0U, .value = Range{.buffer = held.record}});
     std::ranges::for_each(filled(held.following), [&](id<MTLBuffer> found) { pass.arguments.push_back({.slot = 1U, .value = Range{.buffer = found}}); });
-    pass.kernel.constants.insert(
-        pass.kernel.constants.end(), domain_.spatial && !held.guides.empty() ? 1U : 0U, {.index = material_spatial_guides_constant, .value = 1U, .type = scheduling_constant_type_bool});
+    const bool spatial = domain_.spatial && !held.guides.empty();
+    pass.kernel.constants.insert(pass.kernel.constants.end(), spatial ? 1U : 0U, {.index = material_spatial_guides_constant, .value = 1U, .type = scheduling_constant_type_bool});
+#ifdef __OBJC__
+    pass.kernel.reachable.insert(pass.kernel.reachable.end(), spatial ? 1U : 0U, "material_guide_sample");
+#endif
     std::ranges::for_each(std::views::keys(held.guides), [&](std::size_t index) {
         const auto& guide = guides_[index];
         pass.reached.append_range(filled(guide.source));

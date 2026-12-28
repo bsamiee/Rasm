@@ -23,7 +23,7 @@ constant bool material_spatial_guides [[function_constant(material_spatial_guide
 
 static inline auto spatial_guides() -> bool { return is_function_constant_defined(material_spatial_guides) && material_spatial_guides; }
 
-[[gnu::noinline]] auto material_guide_sample(const device void* source, const Surface_location& at) -> Field_sample;
+[[visible, gnu::noinline]] auto material_guide_sample(const device void* source, const Surface_location& at) -> Field_sample;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -33,7 +33,7 @@ struct Bare_surface {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline]] auto material_guide_sample(const device void* const source, const Surface_location& at) -> Field_sample {
+[[visible, gnu::noinline]] auto material_guide_sample(const device void* const source, const Surface_location& at) -> Field_sample {
     const device field_grid* const grid = static_cast<const device field_grid*>(source);
     const device void* const chain = grid + 1;
     const Field_site site(at);
