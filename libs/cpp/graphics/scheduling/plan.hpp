@@ -599,10 +599,11 @@ constexpr auto any_size(scheduling_resource content) -> scheduling_resource {
     return content;
 }
 
-constexpr auto halved(scheduling_resource content) -> scheduling_resource {
-    content.extent[0] = (content.extent[0] + 1U) / 2U;
-    content.extent[1] = (content.extent[1] + 1U) / 2U;
-    content.step = std::max(content.step, 1U) * 2U;
+constexpr auto halved(scheduling_resource content, std::uint32_t times = 1U) -> scheduling_resource {
+    const auto last = (1U << times) - 1U;
+    content.extent[0] = (content.extent[0] + last) >> times;
+    content.extent[1] = (content.extent[1] + last) >> times;
+    content.step = std::max(content.step, 1U) << times;
     return content;
 }
 
