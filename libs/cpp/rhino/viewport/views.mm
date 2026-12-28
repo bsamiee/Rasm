@@ -160,18 +160,8 @@ auto edit_viewport(CRhinoViewport& viewport, const rhino_viewport_edit& edit) ->
             return set_camera(viewport, camera, viewport.ViewportId(), camera.TargetPoint(), edit.records_projection);
         });
     };
-    const auto show_z_axis = [&viewport](bool visible) {
-        const auto shown = [&] { return viewport.View().m_bShowConstructionZAxis == visible; };
-        const auto show = [&] {
-            ON_3dmView changed{viewport.View()};
-            changed.m_bShowConstructionZAxis = visible;
-            viewport.SetView(changed);
-            return shown();
-        };
-        return values::require(shown() || show(), values::Rhino_error::declined);
-    };
     const auto apply = [](auto stated, auto change) static { return stated.transform(change).value_or(values::all()); };
-    return apply(borrowed(edit.state), restore).and_then([&] { return apply(borrowed(edit.projection), place); }).and_then([&] { return apply(borrowed(edit.construction_z_axis), show_z_axis); });
+    return apply(borrowed(edit.state), restore).and_then([&] { return apply(borrowed(edit.projection), place); });
 }
 
 }
