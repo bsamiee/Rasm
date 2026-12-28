@@ -61,7 +61,7 @@ public closed record ThrustSubject {
             from regions in Scopes.Acquired(new RailOutlines(cuts).Run(conditions, (ring.Intrados, ring.Extrados)))
             from masses in MassProperties.Area.Measure(conditions, regions.Geometry, static mass => (mass.Area, mass.Centroid))
             from section in IO.lift(Sectioned(conditions, frame,
-                cuts.Map(cut => new Joint(Planar(frame, ring.Intrados.PointAt(cut.Inner)), Planar(frame, ring.Extrados.PointAt(cut.Outer)))), masses))
+                cuts.Map(cut => new Joint(ring.Intrados.PointAt(cut.Inner).ToComplex(frame), ring.Extrados.PointAt(cut.Outer).ToComplex(frame))), masses))
             select section);
 
     private IO<ThrustSection> Stacked(Conditions conditions, Solids solids)
@@ -78,13 +78,13 @@ public closed record ThrustSubject {
                 .Bind(found => IO.lift(() => Shared(conditions.Tolerances.Absolute, pair.First, found, index + 1)))))
             from first in Springing(conditions, outlines[0], shared[0], 0)
             from last in Springing(conditions, outlines[^1], shared[^1], outlines.Count - 1)
-            let ends = first.Cons(shared).Add(last).Map(end => new Joint(Planar(frame, end.First), Planar(frame, end.Second))).Strict()
+            let ends = first.Cons(shared).Add(last).Map(end => new Joint(end.First.ToComplex(frame), end.Second.ToComplex(frame))).Strict()
             let travel = ends.Zip(ends.Tail, static (first, next) => next.Middle - first.Middle).Strict()
             let ordered = ends.Zip(travel.Add(travel[^1]), static (joint, along) =>
                 (System.Numerics.Complex.Conjugate(along) * joint.Span).Imaginary > 0d ? joint : Reversed(joint)).Strict()
             from reverse in IO.lift(solids.IntradosAtStart.Match(
                 Some: point => Fault.Unless(point.IsValid && double.Abs(frame.DistanceTo(point)) <= conditions.Tolerances.Absolute, RhinoReason.Mismatched, point)
-                    .Bind<bool>(_ => Planar(frame, point) switch {
+                    .Bind<bool>(_ => point.ToComplex(frame) switch {
                         var at when System.Numerics.Complex.Abs(ordered[0].Intrados - at) <= conditions.Tolerances.Absolute => false,
                         var at when System.Numerics.Complex.Abs(ordered[0].Extrados - at) <= conditions.Tolerances.Absolute => true,
                         _ => Fault.Of(RhinoReason.Mismatched, point),
@@ -94,7 +94,7 @@ public closed record ThrustSubject {
             select section);
 
     private Fin<ThrustSection> Sectioned(Conditions conditions, Plane frame, Seq<Joint> joints, Seq<(double Measure, Point3d Centroid)> masses)
-        => from weights in Calls.Each(masses, (mass, index) => Load.Weight(mass.Measure, Planar(frame, mass.Centroid), Density)
+        => from weights in Calls.Each(masses, (mass, index) => Load.Weight(mass.Measure, mass.Centroid.ToComplex(frame), Density)
                .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, mass, index)))
            from placed in Calls.Each(Loads, (load, index) =>
                from block in Conversions.Within(load.Block, masses.Count)
@@ -102,7 +102,7 @@ public closed record ThrustSubject {
                from planar in Fault.Unless(double.Abs(frame.DistanceTo(load.At)) <= conditions.Tolerances.Absolute
                    && double.Abs(load.Force * frame.ZAxis) <= conditions.Tolerances.Relative * load.Force.Length, RhinoReason.Mismatched, load, index)
                select load)
-           let applied = placed.ToLookup(static load => load.Block, load => new Load(Planar(frame, load.At), Planar(frame, load.Force)))
+           let applied = placed.ToLookup(static load => load.Block, load => new Load(load.At.ToComplex(frame), load.Force.ToComplex(frame)))
            from ring in RigidBlockRing.Validated(joints, weights.Map((weight, block) => weight.Cons(toSeq(applied[block]))), conditions.Tolerances.Absolute)
                .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, joints))
            select new ThrustSection(frame, ring);
@@ -154,8 +154,4 @@ public closed record ThrustSubject {
             { IsValid: true } frame => frame,
             _ => Fault.Of(RhinoReason.Mismatched, horizontal),
         };
-
-    private static System.Numerics.Complex Planar(Plane frame, Point3d point) => Planar(frame, point - frame.Origin);
-
-    private static System.Numerics.Complex Planar(Plane frame, Vector3d vector) => new(vector * frame.XAxis, vector * frame.YAxis);
 }
