@@ -21,7 +21,7 @@ def test_rows_of_a_cropped_file_read_top_first(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "value,shape", [pytest.param(numpy.nan, (2,), id="nan-against-nan"), pytest.param(numpy.inf, (2,), id="infinity-against-infinity"), pytest.param(0.5, (3, 2), id="shape-that-broadcasts")]
+    "value,shape", [pytest.param(numpy.nan, (2,), id="nan-against-nan"), pytest.param(numpy.inf, (2,), id="infinity-against-infinity"), pytest.param(0.5, (), id="one-value-against-an-image")]
 )
 def test_comparison_refuses_what_numpy_takes_as_equal(value: float, shape: tuple[int, ...]) -> None:
     """A render full of NaN is no match for an expectation full of it."""
