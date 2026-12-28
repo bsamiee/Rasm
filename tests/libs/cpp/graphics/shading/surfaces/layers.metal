@@ -1,11 +1,13 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/surfaces/layers.h"
+#include "graphics/shading/surfaces/lit_surface.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -59,6 +61,19 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const device metal_light*>{lamps + item, 1U}, float3(0.0F)};
     const float3 sampled = response.illuminated<paths_per_thread>(shading::Light{lamps[item]}, float3(0.0F), sample_sequence(uint2(index, 0U), 0U, 0U, paths_per_thread));
     output[index] = packed_float2(response.lit(around).x, sampled.x);
+}
+
+[[kernel]] void sheet_probe(device float* output [[buffer(0)]],
+    constant metal_surface_properties& surface [[buffer(1)]],
+    const device packed_float4* views [[buffer(2)]],
+    const device metal_light* lamps [[buffer(3)]],
+    const uint index [[thread_position_in_grid]]) {
+    const shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), float3(0.0F, 0.0F, 1.0F)};
+    const shading::Surface_relief relief{.base = {.mean = float2(0.2F, 0.1F)}, .coat = {.mean = float2(-0.1F, 0.05F)}};
+    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const device metal_light*>{lamps + index, 1U}, float3(0.0F)};
+    const metal_surface_properties held = surface;
+    const float3 toward = float4(views[index]).xyz;
+    output[index] = shading::Lit_surface::facing(held, relief, plane, toward).lit(around, toward, 1.0F, 1.0F).x;
 }
 
 [[kernel]] void glint_probe(device float* output [[buffer(0)]],
