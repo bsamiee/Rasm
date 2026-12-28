@@ -5,7 +5,6 @@ using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -144,9 +143,8 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
     public static ContentDefinition<MaterialFinish> Definition { get; } = new(
         "Procedural", "A surface built and weathered at physical scale",
         new IconResource.Embedded(typeof(DesignMaterial).Assembly, "material.svg"),
-        new MaterialFinish((MaterialListing.Current.Records.Find(static record => record.Role == Some(material_role.substance) && !record.Presets.IsEmpty)
-            .ToFin(Fault.Of(ImagingReason.Missing, material_role.substance)).Bind(static record => MaterialDesign.Of(record, record.Presets[0]))
-                | MaterialDesign.From(new JsonObject { ["formed"] = new JsonArray() }.ToJsonString())).As().ThrowIfFail())) {
+        new MaterialFinish(MaterialListing.Current.Records.Find(static record => record.Role == Some(material_role.substance) && !record.Presets.IsEmpty)
+            .ToFin(Fault.Of(ImagingReason.Missing, material_role.substance)).Bind(static record => MaterialDesign.Of(record, record.Presets[0])).ThrowIfFail())) {
         Context = Some<Func<MaterialFinish, MaterialFinish, MaterialFinish>>(static (held, finish) =>
             held.Reading.Previous.Exists(previous => ReferenceEquals(previous, finish.Design)) ? held
                 : held with { Reading = (Some(finish.Design), Sources(finish.Design), None) }),
