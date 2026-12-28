@@ -93,10 +93,6 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto submerged(const metal_surface_properties bed, const material_constituent liquid, const float roughness, const float depth) -> metal_surface_properties {
-    return liquid.over(bed, depth, roughness);
-}
-
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
     const auto floating = [&] {
         const Dual<2> dense = min(amount * uneven(wet.site, raft, parting, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
