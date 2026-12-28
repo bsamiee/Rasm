@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
+from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cache, cached_property, partial
 from itertools import chain, starmap
@@ -223,7 +224,8 @@ class Reconciliation:
         )
 
 
-class TreeEdit(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+@dataclass(kw_only=True, eq=False)
+class TreeEdit:
     """One tree brought to one graph, every step that is still there on the node it had.
 
     What the last edit declared stays in the tree. A value, member, frame or link a person changed
@@ -238,11 +240,11 @@ class TreeEdit(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     interface: Interface | None
     digest: ContentHash
     adopt: Mapping[Identifier, bpy.types.Node]
-    placed: dict[Identifier, bpy.types.Node] = {}
+    placed: dict[Identifier, bpy.types.Node] = field(default_factory=dict, init=False)
     """Live node of every step."""
-    made: set[bpy.types.Node] = msgspec.field(default_factory=set)
+    made: set[bpy.types.Node] = field(default_factory=set, init=False)
     """Nodes this edit added, which a rollback removes whole."""
-    changed: dict[Identifier, frozenset[tuple[str, bool]]] = {}
+    changed: dict[Identifier, frozenset[tuple[str, bool]]] = field(default_factory=dict, init=False)
     """Sockets a person gave another value, by identifier and side, of every step whose declaration changed."""
 
     # --- [BEFORE]

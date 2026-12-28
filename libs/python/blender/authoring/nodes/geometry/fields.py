@@ -69,9 +69,10 @@ def named_attribute(name: Input, socket_type: type[bpy.types.NodeSocket] | None 
 
 
 def shader_attribute(name: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, /, *, source: Literal["GEOMETRY", "OBJECT", "INSTANCER", "VIEW_LAYER"] = "GEOMETRY") -> Expr:
-    """Reads an attribute of the mesh, the object, its instance or the view layer in a shader, zero where that lacks it."""
-    outputs = {bpy.types.NodeSocketFloat: "Fac", bpy.types.NodeSocketVector: "Vector", bpy.types.NodeSocketColor: "Color"}
-    return Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": source, "attribute_name": name}, socket=outputs[socket_type], socket_type=socket_type)
+    """Reads an attribute of the mesh, the object, its instance or the view layer in a shader, zero where that lacks it. Any other type is read as a number, as Blender does."""
+    shape = base_socket(socket_type)
+    output = "Vector" if shape is bpy.types.NodeSocketVector else "Color" if shape is bpy.types.NodeSocketColor else "Fac"
+    return Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": source, "attribute_name": name}, socket=output, socket_type=bpy.types.NodeSocketFloat if output == "Fac" else shape)
 
 
 INDEX: Final = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt, structure_type="FIELD")

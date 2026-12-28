@@ -16,10 +16,10 @@
                 "stage": "material_rock",
                 "base": "cipollino",
                 "slabs": { "turn": 1.05 },
-                "minerals": { "calcite": { "body": { "color": [0.27, 0.29, 0.19], "free_path": [0.0003, 0.0003, 0.0002] } }, "chlorite": { "body": { "color": [0.1, 0.135, 0.055] } }, "ochre": { "body": { "color": [0.25, 0.085, 0.02] } }, "mica": { "body": { "color": [0.16, 0.19, 0.105] } } },
+                "minerals": { "calcite": { "body": { "color": [0.27, 0.29, 0.19], "free_path": [0.0003, 0.0003, 0.0002] } }, "chlorite": { "body": { "color": [0.1, 0.135, 0.055] } }, "epidote": { "body": { "color": [0.25, 0.085, 0.02] } }, "muscovite": { "body": { "color": [0.16, 0.19, 0.105] } } },
                 "strata": { "schist": { "content": [0.42, 0.02, 0.3] } },
-                "layering": { "laminae": { "thickness": 0.003 }, "folds": { "minor": { "amplitude": 0.05, "wavelength": 0.4 }, "crenulation": { "amplitude": 0.06, "wavelength": 1.2 } } },
-                "partings": [{ "name": "seams", "seam": { "thickness": 0.0022, "occupancy": 0.03, "reach": 0.12, "swelling": 2.5 }, "mineral": "ochre" }]
+                "layering": { "laminae": { "thickness": 0.003 }, "folds": { "major": { "amplitude": 0.05, "wavelength": 0.4 }, "crenulation": { "amplitude": 0.06, "wavelength": 1.2 } } },
+                "partings": [{ "name": "seams", "seam": { "thickness": 0.0022, "occupancy": 0.03, "reach": 0.12, "swelling": 2.5 }, "mineral": "epidote" }]
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -49,7 +49,7 @@
                     "milk": { "body": { "color": [0.58, 0.4, 0.26], "roughness": 0.07 }, "gathering": -1.0, "laminae": { "contrast": 2.4, "coherence": 0.2 } }
                 },
                 "mottle": { "contrast": 0.696 },
-                "layering": { "folds": { "swirl": { "amplitude": 0.01, "wavelength": 0.05 }, "sweep": { "amplitude": 0.16, "wavelength": 0.24, "hinge": 0.26, "persistence": 0.2, "vergence": 0.8, "cuspation": 0.15 } } },
+                "layering": { "folds": { "swell": { "amplitude": 0.16, "wavelength": 0.24, "hinge": 0.26, "persistence": 0.2, "vergence": 0.8, "cuspation": 0.15 } } },
                 "veins": { "healed": { "fractures": { "network": { "aperture": 0 } } } }
             },
             { "stage": "material_abrasion", "base": "polished" }

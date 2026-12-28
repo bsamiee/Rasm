@@ -54,7 +54,7 @@ class ExportedFile(msgspec.Struct, frozen=True, kw_only=True):
     """
 
     files: tuple[Path, ...]
-    contents: Mapping[str, Counter[str]]
+    contents: Mapping[str, Mapping[str, int]]
     warnings: tuple[str, ...] = ()
     translated: Mapping[str, tuple[Fault, ...]] = MappingProxyType({})
 
@@ -75,8 +75,8 @@ class ExportedFile(msgspec.Struct, frozen=True, kw_only=True):
             A fault for each lost layer, group, modifier, custom property or surface input by object and material, and one naming the file for each it lost whole.
         """
 
-        def lost(held: Mapping[str, Counter[str]], name: str, counted: Counter[str]) -> tuple[Fault, ...]:
-            return tuple(fault for part in counted - held[name] for fault in Fault.of(Reason.ABSENT, name, member=part)) if name in held else Fault.of(Reason.ABSENT, self.path, member=name)
+        def lost(held: Mapping[str, Counter[str]], name: str, counted: Mapping[str, int]) -> tuple[Fault, ...]:
+            return tuple(fault for part in Counter(counted) - held[name] for fault in Fault.of(Reason.ABSENT, name, member=part)) if name in held else Fault.of(Reason.ABSENT, self.path, member=name)
 
         def compared(read: ImportedFile) -> Outcome[Mapping[str, tuple[Fault, ...]]]:
             held = _contents(read.blocks)
@@ -153,9 +153,8 @@ def import_file(operator: OperatorFunction, path: Path, /, *, view_layer: bpy.ty
     answer, _, warnings = reported(lambda: ready.bind(lambda held, settings: imported(*held, settings)))
     created = tuple(block for block in bpy.data.all_ids if block not in before)
     translated, untranslated = by_translation(reports)
-    return answer.map(lambda _: ImportedFile(path=path, blocks=created, warnings=warnings, translated=translated, untranslated=untranslated)).map_error(
-        lambda faults: (*faults, *remove_ids(created).swap().default_value(()))
-    )
+    undone = remove_ids(created) if answer.is_error() else Ok(0)
+    return combined(answer, undone).map(lambda *_: ImportedFile(path=path, blocks=created, warnings=warnings, translated=translated, untranslated=untranslated))
 
 
 # --- [COLLECTIONS]
@@ -307,8 +306,9 @@ def _write_files(path: Path, run: Callable[[Path], Outcome[object]], /) -> Outco
     Returns:
         The files in their places, or the faults of `run`, an `ABSENT` one where it ended without a file.
     """
-    absent, beside = Fault.of(Reason.ABSENT, path, member="exported file"), catch(TemporaryDirectory[str], exception=OSError)
-    neighbor = None if path.parent.is_mount() else beside(dir=path.parent.parent, prefix=".", ignore_cleanup_errors=True).to_option().to_optional()
+    absent = Fault.of(Reason.ABSENT, path, member="exported file")
+    beside = catch(lambda: TemporaryDirectory(dir=path.parent.parent, prefix=".", ignore_cleanup_errors=True), exception=OSError)
+    neighbor = None if path.parent.is_mount() else beside().to_option().to_optional()
     if neighbor is None:
         return run(path).bind(lambda _: Ok((path,)) if path.is_file() else Error(absent))
 

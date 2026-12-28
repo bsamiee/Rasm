@@ -118,7 +118,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 items = getattr(*place)
                 index = region_index(context, name, list_id(place)).map(read_index) if active is None else active.at(context, data).map(lambda held: getattr(*held))
                 chosen: int | BpyStruct | None = index.to_optional()
-                if isinstance(chosen, bpy.types.bpy_struct):
+                if chosen is not None and not isinstance(chosen, int):
                     return (chosen,)
                 if chosen is not None and len(items) and (active is None or 0 <= chosen < len(items)):
                     return (items[min(max(chosen, 0), len(items) - 1)],)

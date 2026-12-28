@@ -118,7 +118,7 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
             lying = plain(chosen)
             match domain.formed.get(slots):
                 case held, earlier, Raster(edited=edited) if held is atlas and earlier == lying and edited is not None:
-                    raster = edited(program)
+                    raster = edited(program, atlas.given)
                 case _:
                     raster = program.raster(atlas, **chosen)
             for made in raster.to_option().to_list():

@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager, contextmanager
 import graphlib
 from inspect import get_annotations
 from types import FunctionType, MappingProxyType, prepare_class
-from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGuard
+from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGuard, TypeIs
 
 import bpy
 from expression import Option, option, Some
@@ -194,6 +194,11 @@ def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callabl
             return function.__code__.co_argcount != arity or (name == "items" and function.__code__ not in kept_items.__code__.co_consts)
         case _:
             return callable(callback)
+
+
+def is_stated(callbacks: object, /) -> TypeIs[Mapping[str, PropertyCallbacks[Never]]]:
+    """Whether callbacks are stated by name, in place of a function or a scope that gives them."""
+    return isinstance(callbacks, Mapping)
 
 
 def scoped_form[G: bpy.types.PropertyGroup](

@@ -52,7 +52,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
     Attributes:
         binary: Blender program.
-        files: Folder of the queues this machine keeps to itself.
+        files: Folder where a queue nobody gave another one is saved. The one a program that calls `supervise` states also keeps the order in which this machine renders for its queues, so all of them state the same.
         supervise: Arguments that start a program calling `supervise` with the `Run` its last argument holds as base64 JSON, `("--command", "<name>")` for a command an extension registers.
         work: Arguments that start one calling `receive_batch`, `("--python-expr", "<code>")` for a script's own.
         logs: Opens a handler writing to a log file.

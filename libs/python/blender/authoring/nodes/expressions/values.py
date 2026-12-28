@@ -62,7 +62,7 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         kind: type[bpy.types.Node],
         /,
         *operands: "Input | tuple[Expr, ...]",
-        inputs: Mapping[str | int, Input] = MappingProxyType({}),
+        inputs: Mapping[str, Input] = MappingProxyType({}),
         socket: str | int = 0,
         socket_type: type[bpy.types.NodeSocket] | None = None,
         structure_type: StructureType = "AUTO",

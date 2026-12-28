@@ -63,10 +63,10 @@ class OpenFiles[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.St
         def chosen(operator: _Opening, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             return Ok(body.chose(operator, context, _selected_paths(operator.filepath, operator.directory, operator.files)))
 
-        def opened(operator: _Opening, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set[str]]:
+        def opened(operator: _Opening, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             if not operator.properties.is_property_set("filepath") and (paths := _selected_paths("", operator.directory, operator.files)):
                 operator.filepath = str(paths[0])
-            show: Callable[[bpy.types.Context, str], set[str]] = MethodType(ImportHelper.invoke_popup, operator)
+            show: Callable[[bpy.types.Context, str], set[rna_enums.OperatorReturnItems]] = MethodType(ImportHelper.invoke_popup, operator)
             return Ok(show(context, self.confirm_text))
 
         return (_browser(body, base, _Opening, chosen, opened, native=ImportHelper, properties={"filter_glob": _globbed(self.extensions)}),)
@@ -130,8 +130,8 @@ class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
         def extension(operator: bpy.types.Operator) -> str:
             return (self.extensions(body.properties(operator)) if callable(self.extensions) else self.extensions)[0]
 
-        def opened(operator: _Saving, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set[str]]:
-            show: Callable[[bpy.types.Context, bpy.types.Event], set[str]] = MethodType(ExportHelper.invoke, operator)
+        def opened(operator: _Saving, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+            show: Callable[[bpy.types.Context, bpy.types.Event], set[rna_enums.OperatorReturnItems]] = MethodType(ExportHelper.invoke, operator)
             return Ok(show(context, event))
 
         unchecked = {"check_existing": bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})} if destinations is not None else {}
@@ -193,7 +193,7 @@ def _browser[T: bpy.types.PropertyGroup, O: bpy.types.Operator](
     base: type[bpy.types.Operator],
     helper: type[O],
     choose: Callable[[O, bpy.types.Context], Outcome[set["rna_enums.OperatorReturnItems"]]],
-    open_browser: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Iterable[str] | None]],
+    open_browser: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[set["rna_enums.OperatorReturnItems"]]],
     /,
     *,
     properties: dict[str, bpy.props._PropertyDeferred],

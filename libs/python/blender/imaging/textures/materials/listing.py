@@ -396,12 +396,12 @@ def _parts(records: Mapping[str, _Record], /) -> tuple[Part, ...]:
         slots = tuple(
             Slot(path=held.path, kind=SlotKind(held.kind), part=held.part or "", title=held.title, meaning=held.meaning, record=part(held.part) if held.part in records else None)
             for held in members
-            if held.kind in set(SlotKind)
+            if held.kind in SlotKind
         )
         kind = Part if record.role is None else Stage
         return kind(
             **{field: getattr(record, field) for field in kind.__struct_fields__ if field in _Record.__struct_fields__},
-            controls=tuple(member for member in members if member.kind not in set(SlotKind)),
+            controls=tuple(member for member in members if member.kind not in SlotKind),
             parts=tuple(slot for slot in slots if slot.kind is SlotKind.PART),
             slots=tuple(slot for slot in slots if slot.kind is not SlotKind.PART),
             _presets=record.presets,

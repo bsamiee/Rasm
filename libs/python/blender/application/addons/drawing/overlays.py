@@ -163,12 +163,12 @@ def triggered(addon: Addon, triggers: tuple[RedrawTrigger, ...], refresh: Callab
                 match trigger:
                     case RedrawSignal():
                         return trigger.followed(refresh)
+                    case Handlers():
+                        return Handler(trigger, deferring).held(addon)
                     case type():
                         return Handler(bpy.app.handlers.depsgraph_update_post, when_updated((trigger,), deferring)).held(addon)
-                    case tuple():
-                        return Subscription(trigger[0], (trigger[1],), refresh).held(addon)
-                    case event:
-                        return Handler(event, deferring).held(addon)
+                    case owner, name:
+                        return Subscription(owner, (name,), refresh).held(addon)
 
             yield accumulated(stack.enter_context(held(trigger)) for trigger in triggers).map(lambda _: None)
 

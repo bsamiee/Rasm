@@ -79,8 +79,8 @@ class MachinePool(Case, frozen=True, kw_only=True):
     roots: tuple[str, ...] = ()
     settings: RunSettings = RunSettings()
 
-    def submit(self, queue: RenderQueue, host: HostCommands) -> "Outcome[Submission]":
-        """Saves the queue and starts every machine on it, going on without those that cannot start as long as one can.
+    def submit(self, queue: RenderQueue, host: HostCommands, *, key: str | None = None) -> "Outcome[Submission]":
+        """Saves the queue under its content key, or the one given, and starts every machine on it, going on without those that cannot start as long as one can.
 
         Returns:
             Where it went, or an `OUTSIDE` fault for each path of a job that `shared` refuses.
@@ -88,7 +88,7 @@ class MachinePool(Case, frozen=True, kw_only=True):
         files = host.files if self.folder is None else QueueFiles(folder=Path(self.folder).absolute())
 
         def recorded(root: Path | None) -> Outcome[QueueFile]:
-            return files.record(queue if root is None else queue.with_paths(lambda path: Path(os.path.relpath(path, files.folder)).as_posix()))
+            return files.record(queue if root is None else queue.with_paths(lambda path: Path(os.path.relpath(path, files.folder)).as_posix()), key=key)
 
         return self.shared(files.folder, *(path for job in queue.jobs for path in (job.file, job.output_root))).bind(recorded).bind(lambda file: self.start(file, host))
 
@@ -137,9 +137,9 @@ class Renderon(Case, frozen=True, kw_only=True):
     executable: str | None = None
     blender: str = "Default"
 
-    def submit(self, queue: RenderQueue, host: HostCommands) -> "Outcome[Submission]":
+    def submit(self, queue: RenderQueue, host: HostCommands, *, key: str | None = None) -> "Outcome[Submission]":
         """Writes animation jobs and optionally starts B-Renderon, on its own from then on, its output added to this machine's log."""
-        saved = host.files.queue(queue.key)
+        saved = host.files.queue(key or queue.key)
 
         def ranges(job: Job) -> Iterable[tuple[int, int]]:
             frames = job.frames
@@ -196,10 +196,10 @@ class JobFile(Case, frozen=True, kw_only=True):
     command: str | None = None
     arguments: tuple[str, ...] = ()
 
-    def submit(self, queue: RenderQueue, host: HostCommands) -> "Outcome[Submission]":
+    def submit(self, queue: RenderQueue, host: HostCommands, *, key: str | None = None) -> "Outcome[Submission]":
         """Writes the queue file into the folder when set, then runs the command over it when set, its output written to the run's log."""
-        file = QueueFiles(folder=Path(self.folder or host.files.folder).absolute()).queue(queue.key)
-        log = host.files.queue(queue.key).log(host.machine)
+        file = QueueFiles(folder=Path(self.folder or host.files.folder).absolute()).queue(key or queue.key)
+        log = host.files.queue(file.key).log(host.machine)
         return (
             file.jobs
             .write(queue)
