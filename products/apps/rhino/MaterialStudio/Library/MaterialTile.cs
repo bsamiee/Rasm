@@ -6,6 +6,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Display;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
@@ -157,7 +158,7 @@ internal closed record MaterialTile {
         => ItemPicture.Live.Of((entry.Id, entry.Hash), size => (
             from content in entry.Content(doc)
             from image in Scopes.Acquired(new ContentPreview(new(size.Width, size.Height)) { Quality = Utilities.PreviewQuality.None }.Image(content))
-            from picture in Rasm.RhinoCommon.UI.Styling.DrawnIcons.Pixels(image)
+            from picture in BitmapImages.Of(image)
             select picture).Bracket().OnMainThread);
 
     private static IO<Rasm.Skia.Media.ImageSource> Drawn(StudioState state, MaterialDesign design, SKSizeI size) {
