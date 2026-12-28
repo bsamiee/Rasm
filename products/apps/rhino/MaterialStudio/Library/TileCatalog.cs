@@ -38,7 +38,7 @@ internal sealed class TileCatalog {
             .Map(static last => last.Found).IfNone(static () => (Seq<MaterialMatch>(), Seq<MaterialMatch>()))
             .Map(found => {
                 Seq<(MaterialTile Tile, MaterialMatch Match)> laid = found.Finishes.Choose(match => held.Bind(body => MaterialTile.Laid(body, match.Material)).Map(tile => (Tile: tile, Match: match))).Strict();
-                return Shown(laid + found.Bodies.Filter(match => laid.IsEmpty || match.Missed.IsEmpty)
+                return Shown(laid + found.Bodies.Filter(match => match.Missed.IsEmpty || !laid.Exists(static row => row.Match.Missed.IsEmpty))
                         .Choose(match => tiles.Find(MaterialTile.KeyOf(match.Material)).Map(tile => (Tile: Answering(tile, match), Match: match))),
                     Conversions.Present(held.IsNone && !found.Finishes.IsEmpty, $"To lay \"{asked.Words}\" over a material, work on that material first."));
             });
@@ -48,12 +48,23 @@ internal sealed class TileCatalog {
         => from bodies in _materials.Find(asked, material => tiles.Find(MaterialTile.KeyOf(material)).Bind(looks.Find).Bind(static look => look.ToOption()),
                material => tiles.ContainsKey(MaterialTile.KeyOf(material)))
            from finishes in asked.Words.Length is 0 ? Seq<MaterialMatch>() : _materials.Find(asked, among: static material => MaterialTile.Laying(material).IsSome)
-           select (bodies, finishes.Filter(static match => match.Missed.IsEmpty && match.Why.Exists(static clue => clue is MaterialClue.Told { Fact: MaterialFact.Name })).Strict());
+           select (bodies, finishes.Filter(match => Named(match) switch {
+               [] => false,
+               var named => match.Missed.IsEmpty || !bodies.Exists(body => named.ForAll(word => Answers(body, word))),
+           }).Strict());
+
+    private static Seq<string> Named(MaterialMatch match)
+        => match.Why.Filter(static clue => clue is MaterialClue.Told { Fact: MaterialFact.Name }).Bind(static clue => clue.Words).Strict();
+
+    private static bool Answers(MaterialMatch body, string word)
+        => body.Why.Exists(clue => clue is MaterialClue.Told { Fact: MaterialFact.Name or MaterialFact.Look or MaterialFact.Layer }
+            && clue.Words.Exists(held => string.Equals(held, word, StringComparison.Ordinal)));
 
     private static FoundTiles Shown(Seq<(MaterialTile Tile, MaterialMatch Match)> found, Option<string> loose) {
         Seq<(MaterialTile Tile, MaterialMatch Match)> rows = toSeq(found.DistinctBy(static row => row.Tile.Key)).Strict();
-        Option<string> missed = rows.Head.Map(static row => row.Match.Missed).Filter(static words => !words.IsEmpty)
-            .Map(static words => $"Nothing answers {string.Join(", ", words)}. These come closest.");
+        Option<string> missed = rows.Head.Filter(_ => rows.ForAll(static row => !row.Match.Missed.IsEmpty))
+            .Map(first => first.Match.Missed.Filter(word => rows.ForAll(row => row.Match.Missed.Exists(left => string.Equals(left, word, StringComparison.Ordinal)))).Strict())
+            .Map(static words => words.IsEmpty ? "No material answers all of these words. These come closest." : $"Nothing answers {string.Join(", ", words)}. These come closest.");
         return new(rows.Map(static row => row.Tile).Strict()) { Matches = toHashMap(rows.Map(static row => (row.Tile.Key, row.Match))), Note = loose || missed };
     }
 
