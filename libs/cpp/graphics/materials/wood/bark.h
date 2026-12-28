@@ -349,15 +349,17 @@ inline auto material_bark_plates::fallen(const Surface_location& place, const fl
     const auto dated = [&](const float draw) { return since + (season > 0.0F ? season * metal::floor(draw * window / season) : draw * window); };
     const float stray = metal::min(widest * raggedness, 1.0F);
     const Dual<2> ragged = raggedness > 0.0F ? max(rough(at, size[1], outline, branch(field, 1U)) * raggedness, -stray) : Dual<2>();
-    const auto parted = [&](const Fall before, const Boolean_element<2> plate) {
+    const auto parted = [&](const Fall before, const Boolean_element<2> plate) __attribute__((always_inline)) {
         const Dual<2> edge = (length(plate.local) + ragged - 1.0F) * plate.radius;
         return before.met(dated(plate.draw.y), shape_coverage(edge), edge * safe_div(pixel, metal::length(edge.slope)));
     };
     const Fall none{since + window, since + window};
-    const Fall top = boolean_fold<2, boolean_layer_visits>(
-        Boolean_model{.share = falls, .size = size[1], .least = least, .stray = stray}, at, branch(field, 2U), none, parted, [](const Fall, const Fall drawn, const Boolean_level level) {
-            return with<&Fall::seen>(drawn, level.seen);
-        });
+    const Fall top = boolean_fold<2, boolean_layer_visits>(Boolean_model{.share = falls, .size = size[1], .least = least, .stray = stray},
+        at,
+        branch(field, 2U),
+        none,
+        parted,
+        [](const Fall, const Fall drawn, const Boolean_level level) __attribute__((always_inline)) { return with<&Fall::seen>(drawn, level.seen); });
 
     const auto toned = [&](const float years) __attribute__((always_inline)) {
         const float gone = safe_div(years, turning);
