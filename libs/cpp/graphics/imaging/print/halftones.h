@@ -424,7 +424,7 @@ static inline auto marks_order(const Print_screen screen, const float2 cell, con
         const float4 drawn = unit_draws(int4(own, 0, 0), sequence.seed);
         const float place = metal::mix(bayer_threshold(uint2(own), doublings), drawn.z, sequence.disorder);
         const float mark = sized(named.sense * (cell - at - 0.5F) - sequence.jitter * (2.0F * drawn.xy - 1.0F));
-        const float hole = shape.joining > 0.0F ? sized(cell - at) : 0.0F;
+        const float hole = shape.joining > 0.0F ? sized(named.sense * (cell - at)) : 0.0F;
         return metal::min(held, float2(sequence.dispersion * (place + float(mark > 1.0F)) + grown * mark, hole));
     });
     return nearest.x - shape.joining * grown * nearest.y;
@@ -434,8 +434,9 @@ template <typename Table>
 static inline auto order_share(const Table thresholds, const uint plate, const float order) -> float {
     constexpr uint side = screen_tile_side;
     const auto held = [&](const uint at) { return thresholds.read(uint2(side, side * plate + at)).x; };
-    const uint below = partition_point(0U, side, [&](const uint at) { return held(at) < order; });
-    const uint through = partition_point(below, side, [&](const uint at) { return held(at) <= order; });
+    const float alike = 0x1p-18F * (held(side - 1U) - held(0U));
+    const uint below = partition_point(0U, side, [&](const uint at) { return held(at) < order - alike; });
+    const uint through = partition_point(below, side, [&](const uint at) { return held(at) <= order + alike; });
     const auto between = [&] { return float(below) - 0.5F + linearstep(held(below - 1U), held(below), order); };
     return metal::saturate((through > below ? 0.5F * float(below + through) : below > 0U && below < side ? between() : float(below)) / float(side));
 }
