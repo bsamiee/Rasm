@@ -42,7 +42,7 @@
         <RecordType Include="$(RootNamespace).FluidScene" Declaration="simulation_fluid_parameters" />
         <RecordType Include="$(RootNamespace).FluidScene" Declaration="simulation_fluid_scene" />
         <RecordType Include="$(RootNamespace).FluidSource" Declaration="simulation_fluid_source" />
-        <RecordType Include="$(RootNamespace).Medium" Declaration="simulation_medium" />
+        <RecordType Include="$(RootNamespace).AmbientFluid" Declaration="simulation_medium" />
         <RecordType Include="$(RootNamespace).OceanFoam" Declaration="simulation_foam" />
         <RecordType Include="$(RootNamespace).ParticleGravity" Declaration="simulation_particle_gravity" />
         <RecordType Include="$(RootNamespace).ParticleSource.Children" Declaration="simulation_particle_child_source" />

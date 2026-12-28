@@ -130,7 +130,7 @@ public sealed record ParticleDesign {
     };
 
     [Description("What the particles fly through")]
-    public Medium Medium { get; init; } = Medium.Air;
+    public AmbientFluid Medium { get; init; } = AmbientFluid.Air;
 
     public ParticleOverflow Overflow { get; init; }
 
