@@ -138,10 +138,34 @@
         "width": 0.5,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_alloy", "base": "copper" },
-            { "stage": "material_metal_finish", "base": "buff", "roughness": 0.078 },
-            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.009 } },
-            { "stage": "material_tarnish", "base": "handled", "age": 13, "thickness": 1.09, "spread": 0.38, "size": 0.063, "rubbed": 0 }
+            {
+                "stage": "material_alloy",
+                "base": "copper"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "buff",
+                "roughness": 0.078,
+                "lane": 0.00056,
+                "loss": 0.08,
+                "mottle": 0.15
+            },
+            {
+                "stage": "material_scratches",
+                "base": "wiping",
+                "strokes": {
+                    "density": 0.009
+                }
+            },
+            {
+                "stage": "material_tarnish",
+                "base": "handled",
+                "age": 13,
+                "thickness": 1.09,
+                "spread": 0.38,
+                "size": 0.063,
+                "rubbed": 0
+            }
         ]
     }
 ]

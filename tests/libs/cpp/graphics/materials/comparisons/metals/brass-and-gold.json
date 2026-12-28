@@ -65,10 +65,35 @@
         "reference": "Pitted Cast Gold Metal_13380_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_alloy", "base": "gold" },
-            { "chain": "pitted_cast_skin" },
-            { "stage": "material_metal_finish", "base": "polish", "roughness": 0.32, "tool": { "grit": { "grooves": { "density": 1.2 }, "grades": 3 }, "removal": 6e-7 }, "loss": 0.24, "rebound": 0.67 },
-            { "stage": "material_tarnish", "base": "fresh" }
+            {
+                "stage": "material_alloy",
+                "base": "gold"
+            },
+            {
+                "chain": "pitted_cast_skin"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "polish",
+                "roughness": 0.32,
+                "tool": {
+                    "grit": {
+                        "grooves": {
+                            "density": 1.2
+                        },
+                        "grades": 3
+                    },
+                    "removal": 6e-7
+                },
+                "loss": 0.19,
+                "rebound": 0.67,
+                "lane": 0.00043,
+                "mottle": 0.15
+            },
+            {
+                "stage": "material_tarnish",
+                "base": "fresh"
+            }
         ]
     },
     {

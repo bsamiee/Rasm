@@ -4,10 +4,42 @@
         "reference": "Metal 046B_ambientCG#procedural",
         "width": 0.5,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.031, 0.031, 0.032], "roughness": 0.5 } }, "thickness": 0.48, "spread": 0.32, "size": 0.041 },
-            { "stage": "material_tarnish", "matter": "magnetite", "thickness": 0.071, "spread": 1.2, "size": 0.005 }
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "roll_ground",
+                "lane": 0.0017,
+                "loss": 0.16,
+                "mottle": 0.15
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.031,
+                            0.031,
+                            0.032
+                        ],
+                        "roughness": 0.5
+                    }
+                },
+                "thickness": 0.48,
+                "spread": 0.32,
+                "size": 0.041,
+                "rubbed": 0.56
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": "magnetite",
+                "thickness": 0.071,
+                "spread": 1.2,
+                "size": 0.005
+            }
         ]
     },
     {

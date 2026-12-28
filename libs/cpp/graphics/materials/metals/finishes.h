@@ -24,6 +24,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
     float mottle_size PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between patches across the lay, up to 3 times that along a single direction of work") USUAL(0.005F, 0.1F);
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a wider lobe scatters");
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
+    float lane PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of a band of grit wearing together across the path of the tool, 0 for even work") USUAL(0.0002F, 0.002F);
     float loss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Fraction of the clean metal's reflected light lost in grooves and dents, 0 for a bright finish") USUAL(0.0F, 0.4F);
     float rebound PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Times light strikes the metal again inside grooves and dents before it leaves, each deepening the color as gold, copper and titanium show")
         USUAL(0.0F, 0.8F);
@@ -67,7 +68,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
         const float metallic = surface.conductor.a;
         const float film = micrometer * surface.film_thickness;
         const Worked_relief met = Worked_relief::found(held);
-        const Worked_face contact = tool.over(Tool_contact(met).grained(held), tool.path(held, at, seed), at, film);
+        const Tool_path path = tool.path(held, at, seed);
+        const Worked_face contact = tool.over(Tool_contact(met).grained(held), path, at, film);
 
         const Striking blows = fold(Steps<field_rows_limit>(dents.count), Striking{}, [&](const uint index, const Striking before) -> Striking {
             const device material_marks& cause = dents.first[index];
@@ -91,14 +93,22 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
         const float area = metal::max(marking ? contact.area : 0.0F, beaten);
         const float scored = metal::saturate(safe_div(contact.pressed.value * contact.grooved, area));
         const float hollow = metal::saturate(safe_div(-struck.rise.value * landing.value, blows.depth * area));
-        const float trapped = scored + (1.0F - scored) * hollow;
+        const auto band = [&] {
+            const Strand_guide guide = path.guide;
+            const Strand_guide straight = guide.closed ? Strand_guide{0.0F, guide.across, false} : guide;
+            const float length = metal::max(lane, tool.grit.grooves.length);
+            return undulation(straight.location(), float3(length, lane, lane), branch(seed, 17U)).value * path.seen;
+        };
+        const float wear = lane > 0.0F && (loss > 0.0F || mottle > 0.0F) ? band() : 0.0F;
+        const float track = lane > 0.0F ? metal::saturate(scored + (1.0F - scored) * (0.5F + wear)) : scored;
+        const float trapped = track + (1.0F - track) * hollow;
         const float intact = contact.intact * (blows.depth > film ? 1.0F - beaten : 1.0F);
         const float opened = metal::saturate(safe_div(1.0F - intact, area));
 
         const auto mottled = [&]() __attribute__((always_inline)) {
             const float stretch = metal::mix(1.0F, patch_stretch, tool.grit.alignment() * metal::abs(metal::cos(tool.grit.grooves.crossing)));
             const Dual<2> patches = material_waviness{mottle, mottle_size, stretch}(at, tool.lay.direction + tool.grit.grooves.orientation, branch(seed, 16U));
-            return metal::saturate(roughness * metal::exp2(patches.value + 2.0F * M_LN2_F * patches.variance));
+            return metal::saturate(roughness * metal::exp2(wear * mottle + patches.value + 2.0F * M_LN2_F * patches.variance));
         };
         const float smooth = mottle > 0.0F && mottle_size > 0.0F ? mottled() : roughness;
         const float bared = surface.roughness * surface.roughness * metallic * etch;
