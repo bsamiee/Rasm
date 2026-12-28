@@ -228,7 +228,7 @@ inline auto mote_twinkles(constant Particle_layer& particles, const Mote mote) -
     const float2 spark = 1024.0F * unit_draws(as_type<int4>(mote.draw), glint).xy;
     const auto level = [&](const uint step) {
         const float delay = -particles.shutter * float(step) / last;
-        return noise_sample(particles.glint, float4(spark, 0.0F, particles.twinkle_rate * (particles.elements.time + delay)), glint).value;
+        return noise_sample<float>(particles.glint, float4(spark, 0.0F, particles.twinkle_rate * (particles.elements.time + delay)), glint);
     };
     const bool twinkling = particles.twinkle != 0.0F && particles.radiance > 0.0F;
     const float still = twinkling ? level(0U) : 0.0F;

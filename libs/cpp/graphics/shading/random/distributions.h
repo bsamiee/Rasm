@@ -19,14 +19,15 @@ typedef enum metal_distribution_code : uint32_t {
     metal_distribution_code_gamma,
     metal_distribution_code_poisson,
     metal_distribution_code_marshall_palmer,
-    metal_distribution_code_tabulated
+    metal_distribution_code_tabulated,
+    metal_distribution_code_weibull MEANING("Sizes of crushed and sieved grains by mass, after Rosin and Rammler")
 } metal_distribution_code;
 
 typedef struct metal_distribution_parameters {
     metal_table_texture table MEANING("Rows of a histogram, each a value and the share of draws below it, ascending");
     metal_distribution_code law MEANING("Fixed draws are all 1");
-    float location MEANING("Mean of a normal or Poisson law, median of a log-normal, scale of a gamma, rain in mm/h of a Marshall-Palmer");
-    float spread MEANING("Deviation of a normal law, of the logarithm of a log-normal, exponent of N(>x) of a power, shape of a gamma, draw units in a meter of a Marshall-Palmer");
+    float location MEANING("Mean of a normal or Poisson law, median of a log-normal, scale of a gamma or Weibull, rain in mm/h of a Marshall-Palmer");
+    float spread MEANING("Deviation of a normal law, of the logarithm of a log-normal, exponent of N(>x) of a power, shape of a gamma or Weibull, draw units in a meter of a Marshall-Palmer");
     float least MEANING("Smallest draw");
     float most MEANING("Largest draw. A law without an end stops at the rarest rank a draw can have");
     uint32_t reserved;
@@ -94,6 +95,9 @@ static inline auto apply_law(const metal_distribution_parameters law, const Use 
         const float scale = law.spread * metal::powr(law.location, rain_exponent) / slope_per_meter;
         return use([&](const float x) { return metal::exp(-metal::max(x, 0.0F) / scale); }, [&](const float tail) { return -scale * metal::log(tail); });
     }
+    case metal_distribution_code_weibull:
+        return use([&](const float x) { return metal::exp(-metal::powr(metal::max(x, 0.0F) / law.location, law.spread)); },
+            [&](const float tail) { return law.location * metal::powr(-metal::log(tail), 1.0F / law.spread); });
     case metal_distribution_code_tabulated:
         return use([&](const float x) { return 1.0F - table_interpolated(law.table, x, false); }, [&](const float tail) { return table_interpolated(law.table, 1.0F - tail, true); });
     }
@@ -135,6 +139,39 @@ struct Distribution {
     auto operator()(const float rank) const -> float { return drawn(law, metal::mix(tails.x, tails.y, rank)); }
 };
 
+struct Number_distribution {
+    static constexpr constant uint classes = 16U;
+    float most;
+    float step;
+    metal::array<float, classes> pieces;
+
+    static auto of(const metal_distribution_parameters mass, const float dimensions) -> Number_distribution {
+        struct Graded {
+            Number_distribution counted;
+            float retained;
+            float total;
+        };
+
+        const float step = metal::log(mass.most / mass.least) / float(classes);
+        const Graded start{{mass.most, step, {}}, Distribution::beyond(mass, mass.most), 0.0F};
+        const auto sieved = [&](const uint index, const Graded held) {
+            const float retained = Distribution::beyond(mass, mass.most * metal::exp(-step * float(index + 1U)));
+            const float total = held.total + metal::max(retained - held.retained, 0.0F) * metal::exp(dimensions * step * (float(index) + 0.5F));
+            Graded next{held.counted, retained, total};
+            next.counted.pieces[index] = total;
+            return next;
+        };
+        return fold(Steps<classes>(), start, sieved).counted;
+    }
+
+    auto operator()(const float rank) const -> float {
+        const float sought = rank * pieces[classes - 1U];
+        const uint at = partition_point<5U>(0U, classes - 1U, [&](const uint index) { return pieces[index] <= sought; });
+        const float larger = at > 0U ? pieces[at - 1U] : 0.0F;
+        return most * metal::exp(-step * (float(at) + safe_div(sought - larger, pieces[at] - larger)));
+    }
+};
+
 template <typename T>
 static inline auto correlated(const float tail, const T own, const T correlation) -> T {
     const auto blended = [&] {
@@ -147,5 +184,38 @@ static inline auto correlated(const float tail, const T own, const T correlation
 }
 
 static inline auto lognormal(const float deviation, const float standard) -> float { return Unevenness<float>{standard}(deviation); }
+
+// --- [NORMAL_SCORES]
+
+struct Normal_scores {
+    static constexpr constant float reach = 4.0F;
+    metal_table_texture quantiles;
+
+    auto scored(const float4 value) const -> float4 {
+        constexpr uint doublings = 12U;
+        const uint last = metal::min(table_size(quantiles), 1U << doublings) - 1U;
+        return lanes_of<4, float>([&](const int lane) {
+            const auto held = [&](const uint index) { return table_entry(quantiles, index)[lane]; };
+            const uint upper = metal::max(partition_point<doublings>(0U, last, [&](const uint index) { return held(index) < value[lane]; }), 1U);
+            const float2 ends(held(upper - 1U), held(upper));
+            const float place = float(upper - 1U) + metal::saturate(safe_div(value[lane] - ends.x, ends.y - ends.x));
+            return reach * (2.0F * place / float(last) - 1.0F);
+        });
+    }
+
+    auto restored(const float4 score) const -> float4 {
+        const uint last = table_size(quantiles) - 1U;
+        return lanes_of<4, float>([&](const int lane) {
+            const float place = metal::saturate(0.5F + 0.5F * score[lane] / reach) * float(last);
+            const uint lower = metal::min(uint(place), last - 1U);
+            return metal::mix(table_entry(quantiles, lower)[lane], table_entry(quantiles, lower + 1U)[lane], place - float(lower));
+        });
+    }
+
+    auto restored(const float4 score, const float4 hidden) const -> float4 {
+        const float4 apart = metal::sqrt(3.0F * hidden);
+        return metal::any(hidden > 0.0F) ? (4.0F * restored(score) + restored(score - apart) + restored(score + apart)) / 6.0F : restored(score);
+    }
+};
 
 #endif

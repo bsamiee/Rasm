@@ -17,10 +17,13 @@ typedef enum shading_pattern_case : uint32_t {
     shading_pattern_case_octaves,
     shading_pattern_case_eroded,
     shading_pattern_case_ridged,
+    shading_pattern_case_turbulence,
+    shading_pattern_case_white,
     shading_pattern_case_wavelets,
     shading_pattern_case_phasor,
     shading_pattern_case_threshold,
     shading_pattern_case_distance,
+    shading_pattern_case_smooth_distance,
     shading_pattern_case_border,
     shading_pattern_case_triangular_border
 } shading_pattern_case;
@@ -101,6 +104,10 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
         return then(noise.octaves(cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 2.0F)));
     case shading_pattern_case_ridged:
         return then(noise.octaves(cascade(metal_fractal_code_ridged_multifractal, 1.0F, 2.0F, 0.0F)));
+    case shading_pattern_case_turbulence:
+        return then(noise.octaves(cascade(metal_fractal_code_turbulence, 0.0F, 0.0F, 0.0F)));
+    case shading_pattern_case_white:
+        return then(white_noise(seed));
     case shading_pattern_case_wavelets:
         return then(gabor_noise(wavelets, seed));
     case shading_pattern_case_phasor:
@@ -109,6 +116,8 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
         return then(noise.shaped(smooth_step(0.05F, 0.25F)));
     case shading_pattern_case_distance:
         return then(Cells<>{{}, 1.0F, 0.0F}.distance());
+    case shading_pattern_case_smooth_distance:
+        return then(Cells<>{{}, 1.0F, 0.0F}.softened(0.18F));
     case shading_pattern_case_border:
         return then(Cells<>{{}, 1.0F, 0.2F}.border());
     case shading_pattern_case_triangular_border:

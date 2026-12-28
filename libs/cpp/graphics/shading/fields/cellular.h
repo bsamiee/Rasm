@@ -54,9 +54,11 @@ struct Minkowski_norm {
 
     auto limits(const int rank) const -> float2 { return float2(1.0F, metal::max(metal::powr(float(rank), 1.0F / exponent - 0.5F), 1.0F)); }
 
-    template <int L, int N>
-    [[gnu::always_inline]] auto windowed(const Dual<N>& peak) const -> Dual<N> {
-        const Dual<N> kept = max(smootherstep(saturate(float(window(L)) - peak)), FLT_EPSILON);
+    template <int L, typename Number>
+    [[gnu::always_inline]] auto windowed(const Number peak) const -> Number {
+        using metal::max;
+        using metal::saturate;
+        const Number kept = max(smootherstep(saturate(float(window(L)) - peak)), FLT_EPSILON);
         return (1.0F - kept) / kept * ((1.0F - exponent) * metal::powr(float(L), 1.0F / exponent));
     }
 
@@ -66,14 +68,10 @@ struct Minkowski_norm {
         const auto summed = [&](const auto term) { return unrolled<1, lanes>(term(metal::abs(at[0])), [&](const int axis, const Number sum) { return sum + term(metal::abs(at[uint(axis)])); }); };
         const auto peak = [&] { return unrolled<1, lanes>(metal::abs(at[0]), [&](const int axis, const Number held) { return metal::max(held, metal::abs(at[uint(axis)])); }); };
         const auto powered = [&] { return metal::powr(summed([this](const Number x) { return metal::powr(x, exponent); }), Number(1.0F / exponent)); };
-        const auto windowed = [&] {
-            const Number kept = metal::max(smootherstep(metal::saturate(float(window(lanes)) - peak())), FLT_EPSILON);
-            return powered() + (1.0F - kept) / kept * ((1.0F - exponent) * metal::powr(float(L), 1.0F / exponent));
-        };
         return exponent == 2.0F       ? metal::sqrt(squared_length(at))
                : exponent == 1.0F     ? summed([](const Number x) { return x; })
                : exponent == INFINITY ? peak()
-               : exponent < 1.0F      ? windowed()
+               : exponent < 1.0F      ? powered() + windowed<lanes>(peak())
                                       : powered();
     }
 
@@ -227,6 +225,10 @@ constexpr constant metal::array<Cell_distances, 4> second_samples{
 
 constexpr constant metal::array<float2, 4> border_samples{{{0.031F, 1.00F}, {0.022F, 0.50F}, {0.030F, 1.10F}, {0.035F, 1.25F}}};
 
+constexpr constant metal::array<float2, 4> radius_samples{{{0.1255F, 0.1431F}, {0.1680F, 0.1066F}, {0.1686F, 0.0878F}, {0.1582F, 0.0764F}}};
+
+constexpr constant float4 smoothing_samples(0.50F, 1.35F, 2.48F, 3.76F);
+
 constexpr constant float2 level_samples{0.30F, 0.50F};
 
 // --- [CELLS]
@@ -265,8 +267,16 @@ struct Cells {
         return read([](const auto& found) __attribute__((always_inline)) { return found.second_distance(); });
     }
 
+    auto difference() const {
+        return read([](const auto& found) __attribute__((always_inline)) { return found.second_distance() - found.distance(); });
+    }
+
     auto border() const {
         return nearest().read([](const auto& found) __attribute__((always_inline)) { return found.border(); });
+    }
+
+    auto radius() const {
+        return nearest().read([](const auto& found) __attribute__((always_inline)) { return found.radius(); });
     }
 
     auto levels() const {
@@ -411,7 +421,7 @@ struct Cellular {
             return whole + (0.5F + cells.jitter * (unit_draws(cell_word(mixed, axis)) - 0.5F)) - lattice.local[axis];
         };
         return {
-            collected([&](const uint axis) { return int(axis) < Rank ? placed(int(axis)) : float4(0.0F); }, metal::make_integer_sequence<uint, uint(L)>{}),
+            collected<uint(L)>([&](const uint axis) { return int(axis) < Rank ? placed(int(axis)) : float4(0.0F); }),
             cells.weight * unit_draws(mixed_word(cell_word(mixed, 0))),
             unit_draws(cell_word(mixed, 3)),
             mixed
@@ -421,7 +431,7 @@ struct Cellular {
     auto level(const Batch sites) const -> float4 { return cells.norm.quadratic() ? squared_length(sites.from) : cells.norm(sites.from, sites.spin); }
 
     auto order(const metal::vec<float, L> from, const float spin) const -> float {
-        return cells.norm.quadratic() ? metal::length_squared(from) : cells.norm(collected([&](const uint axis) { return from[int(axis)]; }, metal::make_integer_sequence<uint, uint(L)>{}), spin);
+        return cells.norm.quadratic() ? metal::length_squared(from) : cells.norm(collected<uint(L)>([&](const uint axis) { return from[int(axis)]; }), spin);
     }
 
     auto reach(const float level) const -> float {
@@ -508,10 +518,11 @@ struct Cellular {
         return {level.value, -level.slope, level.curvature};
     }
 
-    auto spectrum(const Cell_distances sampled) const -> Spectrum {
+    auto spectrum(const Cell_distances sampled, const float smoothing = 0.0F) const -> Spectrum {
         const float size = metal::powr(cells.norm.volume(Rank), -1.0F / float(Rank));
         const float deviation = size * (sampled.deviation.x + cells.jitter * sampled.deviation.y);
-        return {size * (sampled.mean.x + cells.jitter * sampled.mean.y), deviation * deviation, sampled.width, sampled.falloff};
+        const float mean = size * (sampled.mean.x + cells.jitter * sampled.mean.y) - smoothing_samples[Rank - 1] * smoothing * smoothing / size;
+        return {mean, deviation * deviation, sampled.width, sampled.falloff};
     }
 
     [[gnu::always_inline]] auto distance() const -> Dual<N> {
@@ -580,7 +591,7 @@ struct Cellular {
             return Reach{gap + reach(cells.norm.quadratic() ? span * span - first.weight : first.order + gap * cells.norm.limits(Rank).y), metal::max(cells.norm.ball(), 2.0F)};
         };
         const auto level = [&](const Batch sites) {
-            const auto toward = collected([&](const uint axis) { return (sites.from[axis] - first.from[int(axis)]) * frequency[int(axis)]; }, metal::make_integer_sequence<uint, uint(L)>{});
+            const auto toward = collected<uint(L)>([&](const uint axis) { return (sites.from[axis] - first.from[int(axis)]) * frequency[int(axis)]; });
             return 0.5F * (squared_length(sites.from) - sites.weight - first.order) * metal::rsqrt(squared_length(toward));
         };
         const auto halved = [&] { return ranked<1U>(lattice.local, first.offset, level, [&](const float gap) { return bound(Nearest{gap, first.offset}); }).first; };
@@ -607,14 +618,6 @@ struct Cellular {
         const float mean = 0.5F * cells.norm.roundness() / float(Rank + 1);
         const float2 sampled = border_samples[Rank - 1];
         return at.resolved({mean, mean * mean * float(Rank) / float(Rank + 2), sampled.x, sampled.y}, [&]() __attribute__((always_inline)) { return lifted(max(nearest_wall().gap, 0.0F)); });
-    }
-
-    auto radius() const -> float {
-        const auto level = [&](const Batch sites) {
-            return squared_length(collected([&](const uint axis) { return sites.from[axis] - first.from[int(axis)]; }, metal::make_integer_sequence<uint, uint(L)>{}));
-        };
-        const float squared = ranked<1U>(lattice.local + first.from, first.offset, level, [](const float held) { return Reach{metal::sqrt(held), 2.0F}; }).level.x;
-        return 0.5F * metal::sqrt(squared);
     }
 
     auto section(const metal::vec<float, L> origin, const metal::vec<float, L> axis) const -> Section {
@@ -653,20 +656,33 @@ struct Cellular {
 
     auto draws(const uint stream) const -> float4 { return unit_draws(pcg(first.words + stream)); }
 
-    [[gnu::always_inline]] auto level() const -> Dual<N> {
-        const auto drawn = [](const Cell_site<L> found) { return unit_draws(pcg(found.words)).y; };
+    template <typename Read>
+    [[gnu::always_inline]] auto per_cell(const float mean, const float variance, const Read read) const -> Dual<N> {
         if constexpr (At::filtered) {
-            const Dual<N> seen = at.resolved({0.5F, 1.0F / 12.0F, level_samples.x, level_samples.y}, [&]() __attribute__((always_inline)) {
+            const Dual<N> seen = at.resolved({mean, variance, level_samples.x, level_samples.y}, [&]() __attribute__((always_inline)) {
                 const auto found = nearest_wall();
                 const Dual<N> gap = lifted(found.gap);
                 const float inside = metal::saturate(0.5F + gap.value / metal::max(metal::length(at.across(gap)), FLT_MIN));
-                const float jump = drawn(first) - drawn(found.beyond);
-                return Dual<N>(drawn(found.beyond) + inside * jump, 0.0F, metal::matrix<float, N, N>(0.0F), inside * (1.0F - inside) * jump * jump);
+                const float own = read(first);
+                const float jump = inside < 1.0F ? own - read(found.beyond) : 0.0F;
+                return Dual<N>(own - (1.0F - inside) * jump, 0.0F, metal::matrix<float, N, N>(0.0F), inside * (1.0F - inside) * jump * jump);
             });
             return {seen.value, 0.0F, metal::matrix<float, N, N>(0.0F), seen.variance};
         } else {
-            return drawn(first);
+            return read(first);
         }
+    }
+
+    [[gnu::always_inline]] auto level() const -> Dual<N> {
+        return per_cell(0.5F, 1.0F / 12.0F, [](const Cell_site<L> found) { return unit_draws(pcg(found.words)).y; });
+    }
+
+    [[gnu::always_inline]] auto radius() const -> Dual<N> {
+        const float2 sampled = cells.jitter * radius_samples[Rank - 1];
+        return per_cell(0.5F - sampled.x, sampled.y * sampled.y, [&](const Cell_site<L> middle) {
+            const auto apart = [&](const Batch sites) { return squared_length(collected<uint(L)>([&](const uint axis) { return sites.from[axis] - middle.from[int(axis)]; })); };
+            return 0.5F * metal::sqrt(ranked<1U>(lattice.local + middle.from, middle.offset, apart, [](const float held) { return Reach{metal::sqrt(held), 2.0F}; }).level.x);
+        });
     }
 
     // --- [BLENDS]
@@ -702,8 +718,12 @@ struct Cellular {
     }
 
     [[gnu::always_inline]] auto soft_distance(const float width) const -> Dual<N> {
+        return at.resolved(spectrum(nearest_samples[Rank - 1], width), [&]() __attribute__((always_inline)) { return lifted(away(first).value - log(softened_mass(width)) * width); });
+    }
+
+    [[gnu::always_inline]] auto softened_mass(const float width) const -> Dual<L> {
         const float rate = 1.0F / metal::max(width, FLT_EPSILON);
-        const Dual<L> mass = blended(width, Dual<L>(), [&](const Dual<L> held, const Batch sites, const float4 shares) __attribute__((always_inline)) {
+        return blended(width, Dual<L>(), [&](const Dual<L> held, const Batch sites, const float4 shares) __attribute__((always_inline)) {
             return unrolled<0, 4>(held, [&](const int lane, const Dual<L> sum) __attribute__((always_inline)) {
                 const auto from = lanes_of<L, float>([&](const int axis) { return sites.from[uint(axis)][lane]; });
                 const metal::vec<float, L> ramp = metal::saturate(blend_window - metal::abs(from));
@@ -716,7 +736,6 @@ struct Cellular {
                 return sum + Dual<L>{shares[lane], shares[lane] * steep, shares[lane] * bend};
             });
         });
-        return lifted(away(first).value - log(mass) * width);
     }
 };
 
