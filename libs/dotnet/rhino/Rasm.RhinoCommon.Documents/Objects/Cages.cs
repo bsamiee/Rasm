@@ -2,7 +2,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
@@ -35,13 +34,9 @@ public static unsafe class Cages {
                 add.Attributes.ValueUnsafe(),
                 add.History.ValueUnsafe(),
                 add.Reference)).ToFin(Fault.Of(RhinoReason.Declined, place)),
-            CagePlace.Cage { Attributes: var attributes } => Placed(doc, control, place, Guid.Empty, attributes),
-            CagePlace.Replacing { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, place)).Bind(held => Placed(doc, control, place, held, None)),
+            CagePlace.Cage { Attributes: var attributes } => ObjectEdits.SetGeometry(doc, place, Guid.Empty, control, attributes),
+            CagePlace.Replacing { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, place)).Bind(held => ObjectEdits.SetGeometry(doc, place, held, control)),
         }).OnMainThread;
-
-    private static Fin<Guid> Placed(RhinoDoc doc, MorphControl control, CagePlace place, Guid replaced, Option<ObjectAttributes> attributes)
-        => Native.Value<Guid>(place, id => DocumentNative.rhino_cage_object_set(Native.Address(doc, replaced), (ON_Geometry*)Interop.NativeGeometryConstPointer(control),
-            (ON_3dmObjectAttributes*)attributes.Map(Native.ConstPointer).IfNone(nint.Zero), id), control, attributes.ValueUnsafe());
 
     // --- [CAPTIVES]
 

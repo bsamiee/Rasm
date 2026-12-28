@@ -212,9 +212,9 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     private static unsafe Fin<Seq<LinetypeShape>> ReadShapes(Linetype linetype)
         => Native.Available
-            ? Native.GeometryRows<rhino_linetype_shape, LinetypeShape>(
+            ? Native.GeometryRows<double, LinetypeShape>(
                     linetype.Name,
-                    (row, geometry) => Conversions.Required(geometry, subject: linetype.Name).Map(held => new LinetypeShape(held, row.local_offset)),
+                    (offset, geometry) => Conversions.Required(geometry, subject: linetype.Name).Map(held => new LinetypeShape(held, offset)),
                     rows => DocumentNative.rhino_linetype_shapes_read((ON_Linetype*)Native.ConstPointer(linetype), *rows),
                     linetype)
             : Native.Unavailable;

@@ -87,9 +87,7 @@ internal static unsafe class ComponentContent {
 
     internal static bool Same<T>(T live, T staged) where T : CommonObject
         => ReferenceEquals(live, staged) || (live, staged) switch {
-            (ObjectAttributes left, ObjectAttributes right) => (Native.Available
-                    ? Native.Value<bool>(nameof(ObjectAttributes), same => DocumentNative.rhino_component_same((ON_Object*)Native.ConstPointer(left), (ON_Object*)Native.ConstPointer(right), same), left, right).ToOption()
-                    : None)
+            (ObjectAttributes left, ObjectAttributes right) => Digest(left).Bind(held => Digest(right).Map(other => held == other))
                 .IfNone(() => string.Equals(left.ToJSON(options: null), right.ToJSON(options: null), StringComparison.Ordinal)),
             (GeometryBase left, GeometryBase right) => left.GetType() == right.GetType()
                 && GeometryBase.GeometryEquals(left, right)

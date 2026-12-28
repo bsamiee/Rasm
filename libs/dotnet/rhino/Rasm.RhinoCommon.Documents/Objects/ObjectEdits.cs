@@ -138,14 +138,17 @@ public static unsafe class ObjectEdits {
             from written in geometry switch {
                 Light light => IO.lift(() => Conversions.Cast<LightObject>(found, id)).Bind(row => Lights.Modified(doc, row, light)).Map(_ => id),
                 _ => (preserveGrips && Native.Available
-                        ? +(IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace(
-                                Native.Address(doc, id), (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(unit)
+                        ? +(IO.lift(() => SetGeometry(doc, id, id, geometry, ignoresModes: modes.Ignores)).Map(unit)
                             | @catch(static error => error.Only(RhinoReason.Declined), _ => swapped))
                         : swapped)
                     .Map(_ => id)
                     | @catch(static error => error.Only(RhinoReason.Declined), _ => Readded(doc, found, geometry, modes)),
             }
             select written).OnMainThread;
+
+    internal static Fin<Guid> SetGeometry(RhinoDoc doc, object subject, Guid id, GeometryBase geometry, Option<ObjectAttributes> attributes = default, bool ignoresModes = false)
+        => Native.Value<Guid>(subject, held => DocumentNative.rhino_object_geometry_set(Native.Address(doc, id), (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry),
+            (ON_3dmObjectAttributes*)attributes.Map(Native.ConstPointer).IfNone(nint.Zero), ignoresModes, keep_grips: true, held), geometry, attributes);
 
     internal static bool Swapped(RhinoDoc doc, Guid id, GeometryBase geometry, bool ignoreModes) {
         return geometry switch {

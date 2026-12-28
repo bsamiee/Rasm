@@ -449,26 +449,26 @@ public static unsafe class Grips {
 
     public static IO<Seq<GripReference.Installed>> Neighbors(RhinoDoc doc, GripReference grip, bool wrap = false)
         => grip.Find(doc).Bind(found => IO.lift(() => Native.Rows<uint, uint>(
-                grip, static serial => serial, rows => DocumentNative.rhino_grip_neighbors_read(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, wrap, *rows))
+                grip, static serial => serial, rows => DocumentNative.rhino_grip_read(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, wrap, cvs: default, *rows))
             .Bind(serials => Calls.Each(serials, (serial, index) => GripAt(doc, serial, index))))).OnMainThread;
 
     public static IO<(Transform Value, bool Full)> Transformation(RhinoDoc doc, GripReference grip)
         => grip.Find(doc).Bind(found => IO.lift(() => ReadTransformation(doc, found))).OnMainThread;
 
-    private static Fin<(Transform Value, bool Full)> ReadTransformation(RhinoDoc doc, GripObject grip)
-        => Native.Value<rhino_grip_xform>(grip.RuntimeSerialNumber,
-            row => DocumentNative.rhino_grip_xform_read(doc.RuntimeSerialNumber, grip.RuntimeSerialNumber, row))
+    private static Fin<(Transform Value, bool Full)> ReadTransformation(RhinoDoc doc, GripObject grip, Option<bool> watched = default)
+        => Native.Value<rhino_grip_xform>(grip.RuntimeSerialNumber, row => Native.Sent(watched,
+            enabled => DocumentNative.rhino_grip_xform_set(doc.RuntimeSerialNumber, grip.RuntimeSerialNumber, enabled, row)))
             .Map(static row => (row.value, row.full));
 
     public static IO<Unit> WatchTransformation(RhinoDoc doc, GripReference grip, bool enabled = true)
-        => grip.Find(doc).Bind(found => IO.lift(() => Native.Value<byte>(grip,
-                _ => DocumentNative.rhino_grip_xform_enable(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, enabled)).Map(static _ => unit))).OnMainThread;
+        => grip.Find(doc).Bind(found => IO.lift(() => ReadTransformation(doc, found, enabled))).Map(static _ => unit).OnMainThread;
 
     // --- [CONTROL_POINTS]
 
     public static IO<Seq<GripControlPoint>> ControlPoints(RhinoDoc doc, GripReference grip)
         => grip.Find(doc).Bind(found => IO.lift(() => Native.Available
-            ? Native.Rows<rhino_grip_cv, GripControlPoint>(grip, ControlPoint, rows => DocumentNative.rhino_grip_cvs_read(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, *rows))
+            ? Native.Rows<rhino_grip_cv, GripControlPoint>(grip, ControlPoint,
+                rows => DocumentNative.rhino_grip_read(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, wrap: false, *rows, neighbors: default))
             : found.Owner is { ObjectType: ObjectType.Mesh or ObjectType.Cage or ObjectType.MorphControl } ? Native.Unavailable : ManagedControls(found))).OnMainThread;
 
     private static GripControlPoint ControlPoint(rhino_grip_cv cv)
