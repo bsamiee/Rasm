@@ -598,7 +598,7 @@ inline auto material_cord::strand_at(const Cord_form form, const float2 place) c
     return laid() ? found() : 0.0F;
 }
 
-inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, const Cut_stretch cut, const float2 point, const metal::float2x2 footprint) const -> Cloth_sample {
+[[gnu::noinline]] inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, const Cut_stretch cut, const float2 point, const metal::float2x2 footprint) const -> Cloth_sample {
     constexpr uint beside = 3U;
     const Cord_form form = formed();
     const float flatness = 1.0F - compression;
@@ -711,7 +711,7 @@ inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, c
                         footprint);
             };
             const bool seen = (index < beside || both) && metal::abs(course(path.along.value, number, side).y.value - path.across.value) < 1.25F * reach * form.slant;
-            return seen ? by_reference(followed) : Yarn_section{};
+            return seen ? by_reference<true>(followed) : Yarn_section{};
         };
         const auto sections = collected<2U * beside>(traced);
         const float crest = path.lift.value + form.rise;
