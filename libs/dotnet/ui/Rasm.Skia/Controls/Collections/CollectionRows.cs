@@ -7,7 +7,6 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
 
@@ -63,9 +62,10 @@ internal sealed class CollectionRows<T> where T : notnull {
         => field = field.IsEmpty ? Keyed.Index(Rows.Map(static (row, index) => (row.Key, (row, index)))) : field;
 
     internal CollectionRows(Seq<OutlineRow<CollectionItem<T>>> rows, bool sectioned = false) {
-        Rows = toSeq(rows.DistinctBy(static row => row.Key)).Strict();
-        Sections = Rows.IsEmpty ? [] : !sectioned ? [(None, Rows)]
-            : toSeq(Rows.GroupAdjacent(static row => row.Item.Index.Section, static (name, section) => (name, toSeq(section).Strict()))).Strict();
+        Seq<OutlineRow<CollectionItem<T>>> held = toSeq(rows.DistinctBy(static row => row.Key)).Strict();
+        Sections = held.IsEmpty ? [] : !sectioned ? [(None, held)]
+            : toSeq(held.GroupBy(static row => row.Item.Index.Section, static (name, section) => (name, toSeq(section).Strict()))).Strict();
+        Rows = sectioned ? Sections.Bind(static section => section.Rows).Strict() : held;
     }
 
     internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
