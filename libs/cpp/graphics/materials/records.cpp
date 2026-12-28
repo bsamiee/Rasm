@@ -42,6 +42,7 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/pictures.h"
+#include "layouts/unit_list.h"
 #include "library.h"
 #include "slots.h"
 #include "stage.h"
@@ -1299,10 +1300,7 @@ auto shown(const glz::generic& value) -> std::string {
     return whole.size() > 64U ? whole.substr(0U, 61U) + "..." : whole;
 }
 
-auto word_number(std::string_view word) -> std::uint32_t {
-    const auto held = std::ranges::fold_left(word, 0U, [](std::uint32_t sum, char byte) static { return sum * 31U + std::bit_cast<std::uint8_t>(byte); });
-    return held != 0U ? held : 1U;
-}
+auto word_number(std::string_view word) -> std::uint32_t { return material_word_number(word.data(), word.size()); }
 
 auto is_name(std::string_view text) -> bool { return !text.empty() && !text.contains('.') && !text.contains('[') && !text.contains(']'); }
 

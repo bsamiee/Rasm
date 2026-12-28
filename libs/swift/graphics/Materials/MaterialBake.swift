@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import Foundation
 public import MaterialsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -63,18 +64,41 @@ public enum MaterialLanes: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Instance: @unsafe LibraryRecord, Sendable {
+        public struct Given: Hashable, Sendable {
+            fileprivate let stage: String
+            fileprivate let place: String?
+            fileprivate let rows: Data
+
+            public init<Row: BitwiseCopyable>(_ rows: [Row], at place: String? = nil) {
+                (stage, self.place, self.rows) = (String(describing: Row.self), place, rows.withUnsafeBytes { bytes in unsafe Data(bytes) })
+            }
+        }
+
         public var textures: [(any MTLTexture)?] = []
+        public var walls: [MaterialWall] = []
+        public var given: [Given] = []
         public var object: UInt32 = 0
         public var instance: UInt32 = 0
         public var face: UInt32 = 0
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_instance {
             let held = try unsafe textures.map { texture throws(RenderingError) in try unsafe texture.map(library.opaque) }
+            let walls = unsafe walls.map { wall in unsafe wall.record(in: arena) }
+            let own = unsafe walls.isEmpty
+                ? [] : [Self.node(String(describing: material_unit_object.self), at: nil, holding: arena.copy(walls), size: walls.count * MemoryLayout<material_unit_object>.stride, in: arena)]
+            let nodes = unsafe own + given.map { rows in unsafe Self.node(rows.stage, at: rows.place, holding: arena.copy(rows.rows), size: rows.rows.count, in: arena) }
             var record = unsafe material_instance()
+            unsafe (record.given, record.given_count) = (arena.buffer(nodes), nodes.count)
             unsafe record.textures = arena.buffer(held)
             unsafe record.texture_count = held.count
             unsafe (record.object, record.instance, record.face) = (object, instance, face)
             return unsafe record
+        }
+
+        @unsafe private static func node(_ stage: String, at place: String?, holding rows: UnsafeRawPointer, size: Int, in arena: RecordArena) -> material_node {
+            unsafe material_node(
+                stage: arena.text(stage), place: place.map(arena.text), record: rows, standard: nil, size: size, controls: nil, control_count: 0, held: nil, held_count: 0, entries: nil,
+                entry_count: 0, stated: nil, stated_count: 0, before: 0, second: 0)
         }
     }
 
@@ -177,7 +201,9 @@ extension MaterialLanes: Equatable {
 }
 
 extension MaterialBake.Instance: Equatable {
-    public static func == (one: Self, other: Self) -> Bool { (one.object, one.instance, one.face) == (other.object, other.instance, other.face) && one.textures.elementsEqual(other.textures, by: ===) }
+    public static func == (one: Self, other: Self) -> Bool {
+        (one.object, one.instance, one.face, one.walls, one.given) == (other.object, other.instance, other.face, other.walls, other.given) && one.textures.elementsEqual(other.textures, by: ===)
+    }
 }
 
 extension AsyncLock where Key == Never {

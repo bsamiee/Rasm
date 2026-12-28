@@ -6,6 +6,7 @@ using Rasm.ClangSharp;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
 using Rasm.Materials.Designs;
+using static Rasm.Materials.MaterialTypes;
 
 namespace Rasm.Materials.Layouts;
 
@@ -16,8 +17,11 @@ namespace Rasm.Materials.Layouts;
 [Description("Kind, lot or joint of a layout, with the number its name stands for")]
 public sealed record LayoutEntry(uint Number, Option<string> Name) {
     [Description("The kind or lot a design calls by this name, for a drawing that names what no wall has listed")]
-    public static LayoutEntry Of(string name)
-        => new(uint.Max(1u, Encoding.UTF8.GetBytes(name).Aggregate(0u, static (number, letter) => unchecked((number * 31u) + letter))), name);
+    public static unsafe LayoutEntry Of(string name) {
+        byte[] letters = Encoding.UTF8.GetBytes(name);
+        fixed (byte* first = letters)
+            return new(material_word_number((sbyte*)first, (nuint)letters.Length), name);
+    }
 }
 
 [Description("Place of a unit: along its course, course from the level line up, and leaf into the wall. A voussoir has leaf -1")]

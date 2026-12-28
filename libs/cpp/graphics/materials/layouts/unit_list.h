@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+#endif
+
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/slots.h"
@@ -133,3 +137,22 @@ static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 40U);
 static_assert(sizeof(material_set_unit) == 96U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+#pragma clang assume_nonnull begin
+#pragma clang unsafe_buffer_usage begin
+
+MEANING("Number a name in UTF-8 stands for, as that of a kind, a lot, a joint, a zone or an ending, never 0") static inline uint32_t material_word_number(const char* const name, const size_t size) {
+    const uint8_t* const bytes = STATIC_CAST(const uint8_t*, STATIC_CAST(const void*, name));
+    uint32_t held = 0U;
+    for (size_t at = 0U; at < size; at++) {
+        held = STATIC_CAST(uint32_t, STATIC_CAST(uint64_t, held) * 31U + bytes[at] & 0xFFFFFFFFU);
+    }
+    return held != 0U ? held : 1U;
+}
+
+#pragma clang unsafe_buffer_usage end
+#pragma clang assume_nonnull end
+#endif
