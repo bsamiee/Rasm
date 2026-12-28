@@ -28,13 +28,14 @@ struct Neighbor {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Place, typename Bent>
-[[gnu::always_inline]] inline auto relief_at(const Place place, const Bent bent, const thread viewport::View& view, const float4 center, const float reach, const int radius) -> Relief {
+template <typename Bent>
+[[gnu::always_inline]] inline auto relief_at(const Bent bent, const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const float4 center, const float reach, const int radius) -> Relief {
     constexpr uint pairs = 4U;
+    const thread viewport::View& view = surfaces.view;
     const float depth = view.distance(center);
     const float height = view.extent.y * metal::length(view.screen[1]);
     const auto beside = [&](const int2 offset) {
-        const float4 point = place(offset);
+        const float4 point = surfaces.place(int2(pixel) + offset);
         const float distance = view.distance(point);
         const float rise = view.spread > 0.0F ? depth / distance - 1.0F : (depth - distance) / height;
         return Neighbor{safe_normalize(point.xyz - center.xyz), metal::isfinite(distance) ? rise : 0.0F, metal::abs(distance - depth) < reach};
@@ -63,11 +64,11 @@ template <typename Place, typename Bent>
     constant packed_float4* const colors [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const viewport_tone_table tones = settings;
-    const viewport::View view = viewport::View::from(tones.camera);
-    const viewport::Surface surface = given.surfaces(tones.camera).at(pixel, view);
+    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(tones.camera);
+    const viewport::Surface surface = surfaces.at(pixel);
     const float3 light(tones.light);
     const auto leaning = [&] {
-        const float3 right = safe_normalize(view.right - surface.eye * metal::dot(view.right, surface.eye));
+        const float3 right = safe_normalize(surfaces.view.right - surface.eye * metal::dot(surfaces.view.right, surface.eye));
         return rotation(-tones.turn) * float2(metal::dot(surface.normal, right), metal::dot(surface.normal, metal::cross(surface.eye, right)));
     };
     const auto value = [&](const viewport_tone tone) {
@@ -81,7 +82,7 @@ template <typename Place, typename Bent>
         case viewport_tone_facing:
             return metal::dot(surface.normal, surface.eye);
         case viewport_tone_depth:
-            return view.distance(surface.position);
+            return surfaces.view.distance(surface.position);
         case viewport_tone_measure:
             return read_or(measure, pixel, float4(NAN)).r;
         }
@@ -121,12 +122,12 @@ template <typename Place, typename Bent>
     const uint2 pixel = grid_position();
     const viewport_lighting lighting = settings;
     const shading_camera_view seen = lighting.light;
-    const viewport::View view = viewport::View::from(lighting.camera);
-    const viewport::Surface surface = given.surfaces(lighting.camera).at(pixel, view);
+    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(lighting.camera);
+    const viewport::Surface surface = surfaces.at(pixel);
     const bool covered = surface.coverage > 0.0F;
-    const float2 at = camera_pixel(seen, covered ? float4(surface.position, 1.0F) : float4(view.ray(shading::sample_position(pixel)).direction, 0.0F)).point - 0.5F;
+    const float2 at = camera_pixel(seen, covered ? float4(surface.position, 1.0F) : float4(-surface.eye, 0.0F)).point - 0.5F;
     const float2 last = float2(texture_extent(light)) - 1.0F;
-    const float reach = lighting.tolerance * view.distance(surface.position);
+    const float reach = lighting.tolerance * surfaces.view.distance(surface.position);
     const uint2 name = viewport_identity_packed(surface.identity);
     const auto shows = [&](const uint2 texel) {
         const float meters = seen.depth(light_depths.read(texel).r);
@@ -157,13 +158,11 @@ template <typename Place, typename Bent>
     const constant viewport_relief& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport_relief relief = settings;
-    const viewport::View view = viewport::View::from(relief.camera);
+    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(relief.camera);
     const float4 base = color.read(pixel);
-    const auto stored = given.surfaces(relief.camera).placed(view);
-    const auto place = [&](const int2 offset) { return stored(int2(pixel) + offset); };
-    const float4 center = place(int2(0));
+    const float4 center = surfaces.place(int2(pixel));
     const auto shade = [&] {
-        const float3 eye = -view.ray(shading::sample_position(pixel)).direction;
+        const float3 eye = -surfaces.view.ray(shading::sample_position(pixel)).direction;
         const auto normal = [&](const int2 offset) { return sampled_normal(given.normals, uint2(int2(pixel) + offset)); };
         const auto bent = [&](const int2 offset, const float3 first, const float3 second) {
             const float3 folded = first + second;
@@ -173,9 +172,9 @@ template <typename Place, typename Bent>
             };
             return metal::is_null_texture(given.normals) ? -2.0F * metal::copysign(metal::length(folded), metal::dot(folded, eye)) : turned();
         };
-        const auto read = [&](const int radius) { return relief_at(place, bent, view, center, relief.reach, radius); };
-        const int near = view.pixels(relief.near_radius, relief.pixel);
-        const int far = view.pixels(relief.far_radius, relief.pixel);
+        const auto read = [&](const int radius) { return relief_at(bent, surfaces, pixel, center, relief.reach, radius); };
+        const int near = surfaces.view.pixels(relief.near_radius, relief.pixel);
+        const int far = surfaces.view.pixels(relief.far_radius, relief.pixel);
         const Relief fine = relief.far_share < 1.0F || near == far ? read(near) : Relief{0.0F, 0.0F};
         const Relief wide = relief.far_share > 0.0F && near != far ? read(far) : fine;
         const float bend = metal::mix(fine.bend, wide.bend, relief.far_share);

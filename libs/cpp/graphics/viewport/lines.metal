@@ -175,8 +175,6 @@ static inline auto pen_of(constant viewport_pen* const pens, const uint count, c
     }).pen;
 }
 
-[[gnu::always_inline]] static inline auto toward_eye(const viewport::View view, const float3 point) -> float3 { return metal::mix(-view.forward, view.origin - point, view.spread); }
-
 static inline auto left_by(constant viewport_section& section, const float3 start, const float3 end, const uint own) -> float4 {
     const float sense = notched ? 1.0F : -1.0F;
     const float2 shared = fold(Steps<viewport_section_most_planes>(section.count), float2(0.0F, 1.0F), [&](const uint index, const float2 held) {
@@ -199,7 +197,7 @@ static inline auto left_by(constant viewport_section& section, const float3 star
     const uint corner = sides.x == edge ? 0U : sides.y == edge ? 1U : 2U;
     const uint far = (corner + 1U) % 3U;
     const bool along = metal::all(triangle.points[corner] == start);
-    const auto cosine = [&](const uint at) { return metal::dot(triangle.normals[at], safe_normalize(toward_eye(view, triangle.points[at]))); };
+    const auto cosine = [&](const uint at) { return metal::dot(triangle.normals[at], view.toward_eye(triangle.points[at])); };
     const float3 heading = triangle.points[far] - triangle.points[corner];
     return {
         safe_normalize(triangle.normals[corner] + triangle.normals[far]),
@@ -310,7 +308,7 @@ template <typename Visit>
     case viewport_field_distance:
         return each_corner([&](const uint corner) { return viewport::beyond(plane, triangle.points[corner]); }) + (level.cut > 0U ? section.tolerance : 0.0F);
     case viewport_field_facing:
-        return each_corner([&](const uint corner) { return metal::dot(triangle.normals[corner], safe_normalize(toward_eye(view, triangle.points[corner]))); });
+        return each_corner([&](const uint corner) { return metal::dot(triangle.normals[corner], view.toward_eye(triangle.points[corner])); });
     case viewport_field_light:
         return each_corner([&](const uint corner) { return metal::dot(triangle.normals[corner], safe_normalize(light.xyz - light.w * triangle.points[corner])); });
     case viewport_field_attribute:
@@ -645,10 +643,8 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const float2 across = metal::any(along != 0.0F) ? float2(-along.y, along.x) : float2(1.0F, 0.0F);
         const float2 middle = metal::mix(part.from, part.to, (float(place) + 0.5F) / float(part.count));
         const auto beside = [&](const float side) { return uint2(metal::clamp(metal::floor(middle + side * across), float2(0.0F), view.extent - 1.0F)); };
-        const auto reached = [&] {
-            const auto place = viewport::Surfaces{positions, {}, identities, depths, section.camera.depth}.placed(view);
-            return metal::max(view.distance(place(int2(beside(-1.0F)))), view.distance(place(int2(beside(1.0F)))));
-        };
+        const viewport::Surfaces<viewport::View> surfaces{view, positions, {}, identities, depths};
+        const auto reached = [&] { return metal::max(surfaces.distance(int2(beside(-1.0F))), surfaces.distance(int2(beside(1.0F)))); };
         const auto named = [&](const float side) { return viewport_identity_unpacked(identities.read(beside(side)).xy); };
         const float behind = metal::min((bare ? INFINITY : reached()) - distance, farthest);
         const float4 kept(segment.kept);
