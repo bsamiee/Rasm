@@ -280,13 +280,13 @@ internal sealed record StudioState {
             None: () => Read(Worn));
 
     private IO<Candidate> Read(Option<MaterialEntry> found)
-        => found.Match(None: static () => IO.pure(new Candidate()), Some: entry =>
+        => found.Match(Some: entry =>
             from content in entry.Content(Document)
             from uses in Contents.Uses(Document, entry.Id)
             from appearance in MaterialAppearance.Read(content)
             select new Candidate(new Subject.Stored(entry.Id)) {
                 Entry = Some(entry with { Uses = uses, IsCurrent = content is not DesignMaterial { IsFormed: false } }), Appearance = Some(appearance), Name = Some(entry.Name),
-            });
+            }, None: static () => IO.pure(new Candidate()));
 
     internal static StateScope<StudioState, MaterialDesign> Designed { get; } = new(static state => state.Finish.Map(static finish => finish.Design)) {
         Write = Some<Func<StudioState, MaterialDesign, Fin<StudioState>>>(static (state, design) =>

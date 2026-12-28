@@ -42,7 +42,7 @@ internal static class MaterialBar {
     };
 
     internal static Field<StudioState, bool> Original { get; } = Row.Of(static (StudioState state) => state.Bench.Original)
-        .Styled(control: ControlKind.Momentary, keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })) with {
+        .Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }), control: ControlKind.Momentary) with {
         Help = "Hold to see the model as it is.",
         Shown = static state => state.IsPreviewed || state.Bench.Original,
     };
@@ -83,7 +83,12 @@ internal static class MaterialBar {
 
     private static Option<View> Drawn(StudioState state, Snapshot<StudioState> snapshot, SessionView session, SolvedTheme theme) {
         bool open = session.Panel == PanelState.Docked || session.Panel == PanelState.Undocked;
-        (string title, Option<string> standing) = Described(state);
+        (string title, Option<string> standing) = (state.Shown, state.Wearing.Count) switch {
+            ( { Entry.IsSome: true } shown, _) => (shown.Title, shown.Entry.Map(Used)),
+            ( { Appearance.IsSome: true } shown, _) => (shown.Title, "Draft"),
+            (_, > 1 and var mixed) => (LocalText.Write("{count, number} materials", ("count", mixed)), None),
+            (var none, _) => (none.Title, None),
+        };
         return Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
             (Material with { Name = string.Join(", ", title.Cons(standing.ToSeq())) }).Button(snapshot, face: Faced(Swatch(state), title, standing)) with {
                 Width = new Sizing.Grow(Factor.Clamped(1_000f)) { Max = new StyleLength { Controls = 7f } },
@@ -144,12 +149,7 @@ internal static class MaterialBar {
 
     private static string Used(MaterialEntry entry) => LocalText.Write("{count, plural, =0 {Not used} one {{count, number} use} other {{count, number} uses}}", ("count", entry.Uses));
 
-    private static (string Title, Option<string> Standing) Described(StudioState state) => (state.Shown, state.Wearing.Count) switch {
-        ( { Entry.IsSome: true } shown, _) => (shown.Title, shown.Entry.Map(Used)),
-        ( { Appearance.IsSome: true } shown, _) => (shown.Title, "Draft"),
-        (_, > 1 and var mixed) => (LocalText.Write("{count, number} materials", ("count", mixed)), None),
-        (var none, _) => (none.Title, None),
-    };
+
 
     private static Option<string> Hint(StudioState state) => state switch {
         { Bench.Original: true } => "The model as it is",
