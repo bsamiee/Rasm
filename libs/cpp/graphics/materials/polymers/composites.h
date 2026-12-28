@@ -16,6 +16,7 @@
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/symmetry.h"
@@ -186,8 +187,8 @@ inline auto material_honeycomb::cut(const Surface_state held, const float depth,
     const Dual<2> below(-at.point.z, float2(-at.dx.z, -at.dy.z));
     const Dual<2> climbed = fillet > 0.0F ? fillet * squared(max(1.0F - min(below, depth - below) / fillet, 0.0F)) : Dual<2>();
     const Dual<2> open = found.distance(place) - half_wall;
-    const Dual<2> foil = coverage(open);
-    const Dual<2> solid = coverage(open - climbed);
+    const Dual<2> foil = shape_coverage(open);
+    const Dual<2> solid = shape_coverage(open - climbed);
 
     const auto reached = [&](const float2 facing) {
         const float rate = -metal::dot(outward.xy, facing);
@@ -252,7 +253,7 @@ static inline auto tow_section(const material_weave& cloth, const Surface_locati
         const Dual<2> beside = (across - (number + 0.5F) * pitch[side]) / width;
         const Dual<2> above = (rise - level * (0.5F * thickness - height)) / height;
         const float seen = frequency_clamp(at.footprint() / (2.0F * height));
-        return coverage(squared(beside) + squared(above) - 1.0F) * seen + M_PI_F * width * height / (pitch[side] * thickness) * (1.0F - seen);
+        return shape_coverage(squared(beside) + squared(above) - 1.0F) * seen + M_PI_F * width * height / (pitch[side] * thickness) * (1.0F - seen);
     };
     return {metal::min(height, width) > 0.0F ? lens() : Dual<2>(), float3(facing.yx, 0.0F), as_type<uint>(int(number)) * 2U + uint(side)};
 }
@@ -317,7 +318,7 @@ static inline auto between_tows(const float2 pitch) {
         const Dual<2> level = raw.height + crown + cover * poured + holes.rise;
         const Dual<2> top = sanded > 0.0F ? min(crest, level) : crest;
         const Dual<2> depth = level - top;
-        const Dual<2> filled = coverage(-depth);
+        const Dual<2> filled = shape_coverage(-depth);
         const float submersion = metal::max(depth.value, 0.0F);
 
         const auto bubbled = [&] {
@@ -325,7 +326,7 @@ static inline auto between_tows(const float2 pitch) {
             const float ring = 1.0F - critical * critical;
             const auto caught = [&](const Dual<2> over, const Boolean_element<2> pocket) {
                 const Dual<2> rim = length(pocket.local);
-                return over + (1.0F - over) * (coverage(rim - 1.0F) - coverage(rim - critical));
+                return over + (1.0F - over) * (shape_coverage(rim - 1.0F) - shape_coverage(rim - critical));
             };
             const auto merged = [&](const Dual<2> over, const Dual<2> found, const Boolean_level sieve) { return over + (1.0F - over) * (found * sieve.seen + sieve.covered() * ring); };
             const float largest = air.grading.openings().x;
@@ -387,7 +388,7 @@ static inline auto between_tows(const float2 pitch) {
                 const auto bare = layer.state.surface;
                 const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::thin_wall>(
                     beneath(bare, wet(bare.base.rgb, chopped.fiber, load)), metal::max(bare.roughness, layup.adhesive.roughness), 0.0F);
-                const Dual<2> taken = layer.opacity * coverage(above);
+                const Dual<2> taken = layer.opacity * shape_coverage(above);
                 return body.replaced(face, taken, 1U).with<&Surface_state::element>(taken.value > 0.5F ? layer.state.element : body.element);
             };
             const auto pitted = [&](const Surface_state cured) {

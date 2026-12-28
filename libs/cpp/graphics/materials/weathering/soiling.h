@@ -72,6 +72,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
 
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -99,7 +100,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
     const float shadow = depth.value * density * covering;
     const auto speck = [&](const float clear, const Boolean_element<2> place) {
         const auto lying = rotation(math_tau * place.draw.z) * place.local;
-        return clear * (1.0F - coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
+        return clear * (1.0F - shape_coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
     };
     const float bare = boolean_fold<2>(Boolean_model{.share = specks * shadow / M_LN2_F, .size = grain, .least = 0.0F},
         held.site,
@@ -122,7 +123,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
     const auto wiped = [&] {
         const Dual<2> beside = abs(path(held.site)).without_unresolved_variance();
         const float streaked = left * uneven(float3(beside.value, 0.0F, 0.0F), streak, brownian, streaking, metal::length(beside.slope), seed);
-        return held.surroundings.loose * coverage(beside - 0.5F * width, margin) * (1.0F - metal::min(streaked, 1.0F));
+        return held.surroundings.loose * shape_coverage(beside - 0.5F * width, margin) * (1.0F - metal::min(streaked, 1.0F));
     };
     return path.stated() && held.surroundings.loose.value > 0.0F ? wiped() : Dual<2>();
 }

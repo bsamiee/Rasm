@@ -8,6 +8,7 @@
 #include "kiln.h"
 #include "motif.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/random/distributions.h"
@@ -67,12 +68,12 @@ inline auto material_perforations::bored(const Surface_state held) const -> Dual
         const Surface_location local{frame.point - float3(index * repeat, 0.0F), frame.dx, frame.dy};
         const float radius = metal::min(corner, 0.5F * metal::min(opening.x, opening.y));
         const auto side = [&](const float2 axis) { return abs(plane_axis(local, axis)) - (0.5F * metal::dot(opening, axis) - radius); };
-        const Dual<2> cavity = coverage(corner_distance(side(float2(1.0F, 0.0F)), side(float2(0.0F, 1.0F))) - radius, bevel);
+        const Dual<2> cavity = shape_coverage(corner_distance(side(float2(1.0F, 0.0F)), side(float2(0.0F, 1.0F))) - radius, bevel);
         const float2 span = frame.span().xy / repeat;
         const float seen = frequency_clamp(metal::max(span.x, span.y));
         const auto mean = [&] {
             const float2 extent = (limit + 0.5F) * repeat;
-            const auto inside = [&](const float2 axis) { return band_coverage(plane_axis(frame, axis), metal::dot(extent, axis)); };
+            const auto inside = [&](const float2 axis) { return outline_coverage(plane_axis(frame, axis), 2.0F * metal::dot(extent, axis)); };
             const float open = opening.x * opening.y - (4.0F - M_PI_F) * radius * radius;
             return inside(float2(1.0F, 0.0F)) * inside(float2(0.0F, 1.0F)) * (open / (repeat.x * repeat.y));
         };
@@ -95,7 +96,7 @@ inline auto material_fired_clay::operator()(const Surface_state held) const -> S
         const auto filled = [&] {
             const Dual<2> edge = inlay.motif.traced(shaped, frame).edge;
             const Dual<2> left = 1.0F - Opened_body::of(shaped).deeper(0.9F * inlay.depth, inlay.depth);
-            const Dual<2> share = coverage(edge) * left;
+            const Dual<2> share = shape_coverage(edge) * left;
             const Dual<2> sunk = share * (inlay.depth * (kiln.shrunk(inlay.clay, exposure.temperature) - lost));
             const Dual<2> gap = inlay.gape > 0.0F ? power_cap(edge * (2.0F / inlay.gape), 1.0F, true) * left * (0.5F * farthest_deviation * inlay.gape) : Dual<2>();
             return Inlaid{share.value > before.share.value ? inlay.clay : before.clay, max(before.share, share), before.rise - sunk - gap};

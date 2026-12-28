@@ -8,6 +8,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/random/hash.h"
@@ -58,8 +59,8 @@ typedef struct ROLE(join, 2.0F) material_patching {
         });
         const Dual<2> strayed = wander > 0.0F ? rough(held.site, metal::max(size.x, size.y), brownian, branch(seed, 1U)) * wander : Dual<2>();
         const Dual<2> edge = outline + strayed;
-        const Dual<2> sealed = band * thickness > 0.0F ? band_coverage(edge, 0.5F * band) : Dual<2>();
-        const Surface_state filled = covered(held, second.raised(rise), coverage(edge));
+        const Dual<2> sealed = band * thickness > 0.0F ? outline_coverage(edge, band) : Dual<2>();
+        const Surface_state filled = covered(held, second.raised(rise), shape_coverage(edge));
         return filled.replaced(sealant.surface(), sealed, filled.constituent).raised(sealed * thickness);
     };
     return metal::min(spacing.x, spacing.y) * size.x * size.y > 0.0F ? cut_out() : held;

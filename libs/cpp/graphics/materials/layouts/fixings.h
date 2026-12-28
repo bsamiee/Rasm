@@ -4,6 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
@@ -53,7 +54,7 @@ struct Fixing {
         const auto met = [&] {
             const Dual<2> edge = distance() - radius;
             const Dual<2> seen = frequency_clamp(2.0F * length(gradient(edge.without_unresolved_variance())) / metal::min(apart.x, apart.y));
-            return coverage(edge) * seen + metal::min(M_PI_F * radius * radius / (apart.x * apart.y), 1.0F) * (1.0F - seen);
+            return shape_coverage(edge) * seen + metal::min(M_PI_F * radius * radius / (apart.x * apart.y), 1.0F) * (1.0F - seen);
         };
         return own && radius > 0.0F ? met() : Dual<2>();
     }

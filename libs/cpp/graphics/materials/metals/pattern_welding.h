@@ -25,6 +25,7 @@ typedef struct material_forging {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the billet was drawn out in");
     uint32_t seed SEED("Draw of the marks, bars and tiles");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto pressed(const Dual<2> along, const Dual<2> across) const -> Dual<2>;
     auto undone(const struct Surface_location at, const bool beyond) const -> struct Billet_place;
 #endif
@@ -154,7 +155,7 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
         const auto contrast = [&](const Layer band, const material_rhythm rhythm) {
             const float width = rhythm.gradation * rhythm.thickness / (1.0F + metal::abs(rhythm.fading));
             const float shift = width * rhythm.fading * (band.nearest == band.index ? 1.0F : -1.0F);
-            const Dual<2> across = coverage(along(band.contact, cut) - shift, metal::length(float2(undercut, 2.0F * width)));
+            const Dual<2> across = shape_coverage(along(band.contact, cut) - shift, metal::length(float2(undercut, 2.0F * width)));
             return (1.0F - 2.0F * across) * along((band.index & 1) != 0 ? -band.resolved : band.resolved, cut);
         };
         const Dual<2> order = contrast(stack.bed, billet.beds);
@@ -163,7 +164,7 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
     const Billet_place own = forging.undone(face, false);
     const Etched_steel seen = fold(Steps<2U>(own.weld.value < face.footprint() ? 2U : 1U), Etched_steel{}, [&](const uint index, const Etched_steel here) -> Etched_steel {
         const Etched_steel next = etched(index == 0U ? own.at : forging.undone(face, true).at);
-        return index == 0U ? next : Etched_steel{mix(next.share, here.share, coverage(-own.weld)), here.key};
+        return index == 0U ? next : Etched_steel{mix(next.share, here.share, shape_coverage(-own.weld)), here.key};
     });
     const float4 conductor = held.surface.conductor;
     const auto dark = with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(

@@ -41,6 +41,7 @@ typedef struct material_cut {
     uint32_t teeth PARAMETER(parameter_unit_one, 0, material_cutter_teeth, "Edges of the cutter, the runout repeating after as many cuts, 0 for cuts that differ at random");
     uint32_t interval PARAMETER(parameter_unit_one, 0, 4096, "Cuts from one score of the proud tooth to the next");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto tip() const -> float { return metal::max(nose * flank, FLT_MIN); }
 
     auto profile(const float side) const -> float { return flank * side * side / (metal::sqrt(side * side + tip() * tip()) + tip()); }
@@ -412,7 +413,7 @@ inline auto material_tool_marks::steps() const -> Pattern_steps { return share >
         const bool kept = old.value < found.first.value;
         const Dual<2> gap = (kept ? found.first : min(found.second, old)) - (kept ? old : found.first);
         const Dual<2> beside = gap * safe_div(metres, sqrt(gap.slope_energy()) * cut.burr_width, 0x1p60F);
-        return beside.value < 1.0F ? coverage(beside * 2.0F - 1.0F, 2.0F) * (cut.burr * visible) : Dual<2>();
+        return beside.value < 1.0F ? shape_coverage(beside * 2.0F - 1.0F, 2.0F) * (cut.burr * visible) : Dual<2>();
     };
     const Moments worn = fold(Steps<3U>(), Moments{}, [&](const uint index, const Moments sum) -> Moments {
         constexpr metal::array<float2, 3> quadrature{{{0.112701665F, 0.277777778F}, {0.5F, 0.444444444F}, {0.887298335F, 0.277777778F}}};
@@ -456,7 +457,7 @@ inline auto material_scratch_pattern::scored() const -> material_strands {
         constexpr float overlap = 9.0F / 35.0F;
         const Dual<2> visible = frequency_clamp(sqrt(place.without_unresolved_variance().slope_energy()));
         const auto stripped = [&] {
-            const Dual<2> blend = coverage(join - place, pattern.lap);
+            const Dual<2> blend = shape_coverage(join - place, pattern.lap);
             const auto strip = [&](const float index) { return Dual<2>(triangular_quantile(unit_draws(as_type<uint>(int(index)), path.key, 3U).x)); };
             return mix(strip(join - 1.0F), strip(join), blend) * visible;
         };
@@ -511,7 +512,7 @@ inline auto material_scratch_pattern::scored() const -> material_strands {
             const float through = depth > cover ? core * metal::sqrt(1.0F - metal::sqrt(cover / depth)) : 0.0F;
             const float visible = frequency_clamp(pixel / grooves.width);
             const float removed = through * marks.coverage();
-            return visible > 0.0F ? metal::mix(removed, coverage(height + cover).value, visible) : removed;
+            return visible > 0.0F ? metal::mix(removed, shape_coverage(height + cover).value, visible) : removed;
         };
         return {held.relief + height * retained + hidden(height, variance), held.untouched * Dual<2>(marks.clear, -marks.edge), grooves.depth < 0.0F ? held.intact * (1.0F - scoured()) : held.intact};
     });

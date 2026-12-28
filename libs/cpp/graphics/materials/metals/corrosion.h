@@ -53,6 +53,7 @@ typedef struct material_corrosion_product {
     float wetness PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Logarithm of the weight it gains from a place that dries to one that stays wet") USUAL(-2.0F, 4.0F);
     uint32_t reserved;
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto weight(const material_climate climate, const float years, const float wet) const -> float;
     auto expansion(const float metal_density) const -> float;
 #endif
@@ -335,8 +336,8 @@ inline auto material_corrosion::stained(const Surface_state held, const Dual<2> 
 [[gnu::always_inline]] static inline auto streaked(const material_streaking streaking, const Surface_state held, const Dual<2> age, const Corrosion_layers under) -> Corrosion_layers {
     const auto cut = [&]() -> Corrosion_layers {
         const Dual<2> flow = streaking.run(streaking.tracks.drawn(held), held, age) - streaking.threshold;
-        const Dual<2> track = coverage(0.5F * streaking.softness - flow, streaking.softness);
-        const Dual<2> border = coverage(-0.5F * streaking.softness - flow, streaking.softness) * (1.0F - track);
+        const Dual<2> track = shape_coverage(0.5F * streaking.softness - flow, streaking.softness);
+        const Dual<2> border = shape_coverage(-0.5F * streaking.softness - flow, streaking.softness) * (1.0F - track);
         const Deposit outer{
             under.outer.depth * (1.0F - track * streaking.washed + border * (streaking.washed * streaking.dried)),
             under.outer.age * metal::mix(1.0F, 1.0F - streaking.washed, border.value),

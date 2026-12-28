@@ -6,6 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "constituents.h"
 #include "fractures.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/geometry.h"
 #include "layering.h"
@@ -530,9 +531,9 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
         const bool paired = before.arrivals.second.time < FLT_MAX;
         const Dual<3> outline = generation.confluent ? Dual<3>(-FLT_MAX) : growth_distance(first.arrival - 1.0F);
         const Dual<3> meeting = paired ? growth_distance(first.arrival - second.arrival) : Dual<3>(-FLT_MAX);
-        const auto bounded = [&] { return generation.confluent ? Dual<2>(1.0F) : coverage(along(outline, at), crystals.merging); };
+        const auto bounded = [&] { return generation.confluent ? Dual<2>(1.0F) : shape_coverage(along(outline, at), crystals.merging); };
         const Dual<2> covered = before.arrivals.first.time < FLT_MAX ? before.open * bounded() * resolved : Dual<2>(0.0F);
-        const Dual<2> nearer = paired ? coverage(along(meeting, at), crystals.merging) : Dual<2>(1.0F);
+        const Dual<2> nearer = paired ? shape_coverage(along(meeting, at), crystals.merging) : Dual<2>(1.0F);
         const Dual<2> bared = generation.confluent || generation.last < count || before.open.value < 1.0F ? Dual<2>() : max(1.0F - covered - (1.0F - resolved) * generation.covering, 0.0F);
 
         const auto laid = [&](const Progress held, const Crystallite crystal, const Dual<2> share) {
@@ -554,7 +555,7 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
                 const float mantle = 2.0F * phase.habit.mantle * whole.draw.w;
                 const auto mantled = [&] {
                     const Dual<3> rim = growth_distance(whole.arrival - (1.0F - mantle));
-                    const Dual<2> core = coverage(along(rim, at));
+                    const Dual<2> core = shape_coverage(along(rim, at));
                     const uint grown_as = metal::min(phase.overgrowth, Phases - 1U);
                     const Crystallite crust =
                         with<&Crystallite::edge, &Crystallite::draw, &Crystallite::phase, &Crystallite::key>(whole, max(outward, -rim), whole.draw.wzyx, grown_as, branch(whole.key, grown_as));

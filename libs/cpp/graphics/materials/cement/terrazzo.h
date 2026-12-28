@@ -13,6 +13,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/diffuse.h"
@@ -80,8 +81,8 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
     const thread Surface_state& other = between ? panel : gap;
     const bool drawn = figure.field != 0U;
     const Dual<2> border = drawn ? figure(held.site) : Dual<2>(FLT_MAX);
-    const Dual<2> within = drawn ? coverage(border) : Dual<2>();
-    const Dual<2> bent = drawn && outline > 0.0F ? band_coverage(border, 0.5F * outline) : Dual<2>();
+    const Dual<2> within = drawn ? shape_coverage(border) : Dual<2>();
+    const Dual<2> bent = drawn && outline > 0.0F ? outline_coverage(border, outline) : Dual<2>();
 
     const auto fitting = [&](const bool inside) {
         const Unit_identity own = panel.unit.own;

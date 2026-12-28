@@ -4,6 +4,7 @@
 #include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
@@ -46,7 +47,7 @@ inline auto material_board_marks::nearest(const Surface_state board) const -> Bo
         const Dual<2> distance = length(x[0], y[0]) - radius;
         const Dual<2> seen = frequency_clamp(2.0F * length(gradient(distance.without_unresolved_variance())) / metal::min(pitch.x, pitch.y));
         const float mean = metal::min(M_PI_F * radius * radius / (pitch.x * pitch.y), 1.0F);
-        return Board_mark{distance, coverage(distance) * seen + mean * (1.0F - seen), hashed(int4(int2(2.0F * float2(x[1].value, y[1].value)), 0, 0), board.element).x};
+        return Board_mark{distance, shape_coverage(distance) * seen + mean * (1.0F - seen), hashed(int4(int2(2.0F * float2(x[1].value, y[1].value)), 0, 0), board.element).x};
     };
     return metal::all(float2(spacing) > 0.0F) && radius > 0.0F ? placed() : Board_mark{};
 }

@@ -29,6 +29,7 @@ typedef struct ROLE(substance, 0.5F) material_paste {
     float laitance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face under weak pale fines that bled up");
     uint32_t seed MEANING("Draw of the pour");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto formed(const Surface_state held) const -> Particle_bed;
 #endif
     STAGE
@@ -325,16 +326,16 @@ inline auto material_ties::operator()(const Surface_state held) const -> Surface
         const Dual<2> x = tie.across;
         const Dual<2> y = tie.above;
         const Dual<2> distance = length(x, y);
-        const Dual<2> mouth = coverage(distance - radius);
+        const Dual<2> mouth = shape_coverage(distance - radius);
         const float bottom = radius * taper;
         const float run = radius - bottom;
         const Dual<2> cone = run > 0.0F ? saturate(0.5F + (0.5F * (radius + bottom) - distance) * (1.0F / metal::max(run, metal::length(distance.slope)))) : mouth;
         const float bore = bottom * sleeve;
-        const Dual<2> bored_out = cone * depth + (bore * sleeve_depth > 0.0F ? coverage(distance - bore) * sleeve_depth : Dual<2>());
+        const Dual<2> bored_out = cone * depth + (bore * sleeve_depth > 0.0F ? shape_coverage(distance - bore) * sleeve_depth : Dual<2>());
         const uint key = tie.key;
         const Chipped torn = chips.lost(radius - distance, 1.0F - mouth, held.site, key);
         const Dual<2> rise = -max(bored_out, torn.loss);
-        const Dual<2> filled = unit_draws(uint2(key, 0U)).x < plugged ? min(mouth, coverage(rise - plug_rise)) : Dual<2>();
+        const Dual<2> filled = unit_draws(uint2(key, 0U)).x < plugged ? min(mouth, shape_coverage(rise - plug_rise)) : Dual<2>();
         const float lost = halo > 0.0F ? tone * metal::exp(-metal::max(distance.value - radius, 0.0F) / halo) * lognormal(unevenness, tie.standard) : 0.0F;
         const auto exposed = recolored(held.surface, held.surface.base.rgb * (1.0F + lost * (1.0F - mouth.value)));
         const Surface_state open = held.with<&Surface_state::surface, &Surface_state::wear>(exposed, metal::max(held.wear, torn.share.value)).raised(mix(rise, plug_rise, filled));
@@ -385,7 +386,7 @@ inline auto material_dressing::over(const Particle_bed bed, const metal_surface_
     };
     const Dual<2> bare = share > 0.0F && share < 1.0F && patch > 0.0F ? detached() : Dual<2>(share);
     const Dual<2> clearance = level - held.height;
-    const Dual<2> reached = cutting ? bare * (clearance.variance > 0.0F ? positive_share(-clearance) : coverage(clearance)) : bare;
+    const Dual<2> reached = cutting ? bare * (clearance.variance > 0.0F ? positive_share(-clearance) : shape_coverage(clearance)) : bare;
     const auto dressed_height = [&](const Dual<2>& top) {
         const Dual<2> gap = level - top;
         const auto struck = [&] {

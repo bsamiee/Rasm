@@ -15,6 +15,7 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -98,7 +99,7 @@ static inline auto plaster_support(const Surface_state ground, const Dual<2> are
         const Application_sample hand = tool.laid(split.stock, 0.0F, tear * peak > 0.0F ? dragged() : Dual<2>(), ground.period);
         const float level = peak - struck;
         const Dual<2> plane = hand.rise + level;
-        const Dual<2> contact = struck > 0.0F ? coverage(plane - thrown.height) : Dual<2>(1.0F);
+        const Dual<2> contact = struck > 0.0F ? shape_coverage(plane - thrown.height) : Dual<2>(1.0F);
         const Dual<2> struck_off = struck > 0.0F ? min(thrown.height, plane) - metal::min(level, 0.0F) : thrown.height + hand.rise;
         const Dual<2> closed = hand.closed * contact;
         const float batch = variety > 0.0F && hand.day != 0U ? lognormal(variety, normal_quantile(unit_draws(uint2(hand.day, 5U)).x)) : 1.0F;
@@ -113,7 +114,7 @@ static inline auto plaster_support(const Surface_state ground, const Dual<2> are
         const Layer_loss lifted = drums.share * drums.radius > 0.0F ? fallen.joined(drums(ground.site, metal::float3x3(0.0F), branch(mix.seed, 4U))) : fallen;
         const auto cut = [&] {
             const Dual<2> border = figure(ground.site);
-            return Layer_loss{.share = coverage(border), .inside = border};
+            return Layer_loss{.share = shape_coverage(border), .inside = border};
         };
         const Layer_loss loss = figure.field != 0U ? lifted.joined(cut()) : lifted;
         const Surface_state cracked = shrunk.active() ? mineralized(trowelled, filled(checks, split), uint2(trowelled.constituent)) : trowelled;

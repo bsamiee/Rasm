@@ -36,6 +36,7 @@ typedef struct material_mold {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of that sheet");
     float deckle PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance over which pulp that crept under the deckle thins out, 0 for a cut edge") USUAL(0.002F, 0.015F);
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     static auto relief(const material_interlacing laid, const Surface_location at, const Pattern_period period) -> Dual<2>;
 
     auto bounded() const -> bool { return size.x > 0.0F && size.y > 0.0F; }
@@ -165,7 +166,7 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         float4(float3(caliper), 1.0F),
         caliper * mass.value,
         float4(shading::brightener_light, brightener),
-        remaining * coverage(rim).value);
+        remaining * shape_coverage(rim).value);
     return held.replaced(sheet, 1.0F, held.constituent)
         .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::edge, &Surface_state::boundary_distance, &Surface_state::element>(
             open * (1.0F - sizing), mass * caliper, max(held.edge, rim), metal::min(held.boundary_distance, metal::max(-rim.value, 0.0F)), strewn.element)

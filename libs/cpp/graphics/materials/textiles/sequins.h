@@ -6,6 +6,7 @@
 #include "motif.h"
 #include "stitching.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
@@ -153,7 +154,7 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
             const Dual<2> wide = abs(u) - corner;
             const Dual<2> high = abs(below) / elongation - corner;
             const Dual<2> outline = length(max(wide, 0.0F), max(high, 0.0F)) + min(max(wide, high), 0.0F) - (radius - corner);
-            const Dual<2> cover = coverage(max(outline, hole * radius - length(u, v)));
+            const Dual<2> cover = shape_coverage(max(outline, hole * radius - length(u, v)));
             const auto hanging = [&]() -> Sewn_piece {
                 const auto walled = [&] {
                     const float sector = math_tau / float(facets);
@@ -162,7 +163,7 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
                 };
                 const bool flipped = turned.x < 0.0F;
                 const Dual<2> wall = cup != 0.0F ? (facets > 0U ? walled() : reach) * (flipped ? -cup : cup) : Dual<2>();
-                const Dual<2> string = thread_diameter > 0.0F && u.value > 0.0F ? coverage(abs(beside) - 0.5F * thread_diameter) : Dual<2>();
+                const Dual<2> string = thread_diameter > 0.0F && u.value > 0.0F ? shape_coverage(abs(beside) - 0.5F * thread_diameter) : Dual<2>();
                 const Dual<2> bead = 0.5F * thread_diameter * string * (1.0F - squared(min(abs(beside) * (2.0F / metal::max(thread_diameter, FLT_MIN)), 1.0F)));
                 return {(v + tall * (1.0F - seat)) * turned.y + u * stray.x + v * stray.y + wall + thickness + bead, cover, string, key, flipped};
             };
@@ -223,7 +224,7 @@ inline auto material_beadwork::operator()(const Surface_state held) const -> Sur
             const Dual<2> y = line.across * turn.x - run * turn.y;
             const Dual<2> end = abs(x) * (2.0F / (length * size));
             const Dual<2> girth = radius * size * (1.0F - (rounding * (1.0F - hole)) * squared(squared(min(end, 1.0F))));
-            const Dual<2> cover = coverage(max(abs(x) - 0.5F * length * size, abs(y) - girth));
+            const Dual<2> cover = shape_coverage(max(abs(x) - 0.5F * length * size, abs(y) - girth));
             const auto faceted = [&] {
                 const float sector = math_tau / float(facets);
                 const float start = sector * (unit_draws(key).z - 0.5F);

@@ -10,6 +10,7 @@
 #include "forming.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
@@ -84,7 +85,7 @@ typedef struct ROLE(finish, 0.5F) material_glass_enamel {
             return min(nearest, length(beside - pitch.x * metal::rint(beside.value / pitch.x), down - pitch.y * (row + 0.5F)));
         });
         const Dual<2> mean = saturate(squared(breadth) * (M_PI_4_F / (pitch.x * pitch.y)));
-        return breadth.value > 0.0F ? mix(mean, coverage(center - breadth * 0.5F), frequency_clamp(held.site.footprint() / metal::min(pitch.x, pitch.y))) : Dual<2>();
+        return breadth.value > 0.0F ? mix(mean, shape_coverage(center - breadth * 0.5F), frequency_clamp(held.site.footprint() / metal::min(pitch.x, pitch.y))) : Dual<2>();
     };
     return pitch.x > 0.0F && pitch.y > 0.0F ? dotted() : Dual<2>(1.0F);
 }

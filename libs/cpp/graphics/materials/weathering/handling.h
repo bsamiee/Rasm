@@ -17,6 +17,7 @@ typedef struct ROLE(wear, 0.1F) material_scratches {
         parameter_unit_one, 0.0F, 1.0F, "Hardness of the matter their depth is stated for, Mohs over 10, softer matter scored deeper and harder less, 0 for strokes alike in everything")
         USUAL(0.0F, 0.7F);
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto cut(const Surface_state held) const -> struct Strand_contact;
 #endif
     WEAR
@@ -64,7 +65,7 @@ inline auto material_scratches::operator()(const Surface_state held, const Dual<
 inline auto material_stripping::operator()(const Surface_state held, const Surface_state below, const Dual<2> area) const -> Surface_state {
     const Dual<2> cut = held.coat - depth;
     const Dual<2> toward = below.coat - cut;
-    const Dual<2> reached = depth + held.surroundings.worn.value > 0.0F ? coverage(-toward) : Dual<2>();
+    const Dual<2> reached = depth + held.surroundings.worn.value > 0.0F ? shape_coverage(-toward) : Dual<2>();
     const auto polished = [&](const Surface_state face) {
         const auto smooth = with<&metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(
             face.surface, face.surface.roughness * (1.0F - polish), face.surface.coat_roughness * (1.0F - polish));

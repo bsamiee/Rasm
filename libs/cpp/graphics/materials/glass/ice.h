@@ -21,6 +21,7 @@ typedef struct material_ice_growth {
         "Angle between the way the ice grew and the way into its stock, 0 for a sheet seen from above and 1.5708 for its sawn edge. A placement that turns the stock leaves it alone");
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it grew along that face, 1.5708 down the picture");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto axis() const -> float3;
     auto frame() const -> metal::float3x3;
     auto grown(const Surface_state held) const -> Dual<2>;
@@ -151,7 +152,7 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
                     const Dual<2> rim = rim_of();
                     const float inside = metal::clamp(rim.value, 0.0F, 0.999F);
                     const float mirrored = air_gap_reflectance(along_view * inside * metal::rsqrt(1.0F - inside * inside), index);
-                    return found.behind(float3(1.0F), coverage(rim - 1.0F).value * (1.0F - (1.0F - frosting) * (1.0F - mirrored)), below);
+                    return found.behind(float3(1.0F), shape_coverage(rim - 1.0F).value * (1.0F - (1.0F - frosting) * (1.0F - mirrored)), below);
                 };
                 return below > 0.0F && below < body ? lit() : found;
             });
@@ -207,7 +208,7 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
         const uint key = crystal.identity();
         const Dual<2> wall = crystal.border() * breadth;
         const float seen = frequency_clamp(at.footprint() / breadth);
-        const Dual<2> mouth = mix(Dual<2>(metal::min(2.0F * parting / breadth, 1.0F)), coverage(wall - 0.5F * parting), seen);
+        const Dual<2> mouth = mix(Dual<2>(metal::min(2.0F * parting / breadth, 1.0F)), shape_coverage(wall - 0.5F * parting), seen);
         const Dual<2> relief = (standing * normal_quantile(unit_draws(key, 4U).x) - exp(-squared(wall / parting)) * groove) * seen;
         const auto frosted = with<&metal_surface_properties::roughness>(beneath(deep.surface, float3(1.0F)), 1.0F);
         return deep.replaced(frosted, mouth * whitening, held.constituent).with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F)).raised(relief);

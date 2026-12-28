@@ -536,8 +536,8 @@ struct Grown_branch {
             const Dual<3> lift = flow.value > 0.0F ? flow * exp(-apart / flow) * healed * 0.5F : Dual<3>(0.0F);
             const Dual<2> rim = composed<3>(length(radius, max(run - (shed - reach), 0.0F)) - reach, cut.point);
             const bool within = run.value < shed && rim.value < 0.0F;
-            const Dual<2> knot = run.value < shed ? coverage(rim) : Dual<2>();
-            const float bark = run.value < shed && !live ? coverage(rim - set.bark).value - knot.value : 0.0F;
+            const Dual<2> knot = run.value < shed ? shape_coverage(rim) : Dual<2>();
+            const float bark = run.value < shed && !live ? shape_coverage(rim - set.bark).value - knot.value : 0.0F;
             const float ripening = metal::min(radius.value / reach.value, 1.0F);
             const Dual<3> collar = max(reach + flow, FLT_EPSILON);
             const Dual<3> give = exp(-squared(apart / collar)) * healed;
@@ -692,7 +692,7 @@ static inline auto vessels_cut(const Vessel_population set, const Grain_point at
                     const Dual<2> length_along = at.along / set.open_length + draw[1].z;
                     const float number = metal::floor(length_along.value);
                     const float half_width = 0.5F * set.plugged * (0.5F + unit_draws(int4(column, line, int(number), 1), field).x);
-                    return tube * (1.0F - band_coverage(length_along - (number + 0.5F), half_width));
+                    return tube * (1.0F - outline_coverage(length_along - (number + 0.5F), 2.0F * half_width));
                 };
                 return set.closed() > 0.0F ? between_plugs() : tube;
             };
@@ -897,7 +897,7 @@ inline auto material_shakes::opened(const Grain_point at, const float scale, con
     const Dual<2> beside = (place - (number + 0.25F + 0.5F * draw.x)) * radius * (math_tau / turns);
     const float farthest = reach * scale * metal::exp2(spread * triangular_quantile(draw.y));
     const Dual<2> gape = max(1.0F - radius / farthest, 0.0F) * (width * scale * (0.5F + draw.z));
-    const Dual<2> share = gape.value > 0.0F ? band_coverage(beside, 0.5F * gape) : Dual<2>();
+    const Dual<2> share = gape.value > 0.0F ? outline_coverage(beside, gape) : Dual<2>();
     return {share, share * gape * depth};
 }
 
@@ -959,7 +959,7 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     const Fiber_sample strand = sample_fiber_orientation(wood, fibers, point, straight, cut, branch(body, 10U));
     const Growth_ring_sample year = sample_growth_ring(wood, stem, point, strand.bundle * fibers.fray, cut, branch(tree, 11U));
     const float cloud = fibers.sample_mottle(straight.location(), branch(body, 15U));
-    const float ripe = coverage(straight.growth - (stem.radius - wood.living) + cloud * wood.ring, wood.ring).value;
+    const float ripe = shape_coverage(straight.growth - (stem.radius - wood.living) + cloud * wood.ring, wood.ring).value;
 
     // --- [CELLS]
 
@@ -967,7 +967,7 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     const Dual_vector<2, 2> facing{{{dot(normal, cut.direction(point.across)), dot(normal, cut.direction(point.through))}}};
     const Dual<2> swerve = strand.bundle * (0.25F * wood.earlywood_vessel);
     const Grain_point bent{straight.growth, straight.along, straight.across - swerve * outward[2], straight.through + swerve * outward[1]};
-    const Dual<2> core = wood.pith_width > 0.0F ? coverage(length(straight.across, straight.through) - 0.5F * wood.pith_width * metal::sqrt(point.size)) : Dual<2>();
+    const Dual<2> core = wood.pith_width > 0.0F ? shape_coverage(length(straight.across, straight.through) - 0.5F * wood.pith_width * metal::sqrt(point.size)) : Dual<2>();
     const Lumen_sample ray = rays_cut(wood.broad_rays, bent, branch(body, 13U)) + rays_cut(wood.fine_rays, bent, branch(body, 14U));
     const Dual<2> radiating = saturate(ray.share) * (1.0F - point.knot) * (1.0F - core);
     const Lumen_sample vessels = sample_vessel_relief(wood, strand.wound, year, facing, fibers.length, branch(body, 12U));
@@ -1035,9 +1035,9 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     const auto barked = [&](const Surface_state board_face) {
         const Dual<2> beyond = point.limb == 0U ? straight.growth - stem.radius : Dual<2>(-stem.radius);
         const Dual<2> outside = beyond - bark_thickness;
-        const Surface_state clad = board_face.replaced(bark.surface(board_face.surface), coverage(-beyond), material_wood_bark);
+        const Surface_state clad = board_face.replaced(bark.surface(board_face.surface), shape_coverage(-beyond), material_wood_bark);
         return clad.with<&Surface_state::surface, &Surface_state::edge>(
-            with<&metal_surface_properties::opacity>(clad.surface, clad.surface.opacity * coverage(outside).value), max(clad.edge, outside));
+            with<&metal_surface_properties::opacity>(clad.surface, clad.surface.opacity * shape_coverage(outside).value), max(clad.edge, outside));
     };
     const Surface_state planed =
         held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(at,

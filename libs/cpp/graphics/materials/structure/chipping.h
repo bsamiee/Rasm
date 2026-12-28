@@ -6,6 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/numerics/dual.h"
@@ -68,9 +69,9 @@ inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, c
         const Dual<2> jagged = min(ruggedness(stock, size, raggedness, branch(key, 1U)) * jag, farthest_deviation * jag);
         const auto bitten = [&](const Chipped held, const Boolean_element<2> chip) {
             const Dual<2> middle = outline - dot(normal, chip.local) * chip.radius + inside(chip.radius, chip.draw.y);
-            const Dual<2> attached = coverage(-middle, metal::sqrt(metal::max(middle.slope_variance(), 0.0F)));
+            const Dual<2> attached = shape_coverage(-middle, metal::sqrt(metal::max(middle.slope_variance(), 0.0F)));
             const Dual<2> cut = (1.0F - length_squared(chip.local) + jagged) * (slope * chip.radius);
-            return Chipped{max(held.loss, cut * attached), max(held.share, coverage(-cut) * attached)};
+            return Chipped{max(held.loss, cut * attached), max(held.share, shape_coverage(-cut) * attached)};
         };
         const auto finer = [](const Chipped held, const Chipped drawn, const Boolean_level level) {
             return Chipped{max(held.loss, drawn.loss * level.seen), max(held.share, drawn.share * level.seen)};
@@ -88,7 +89,7 @@ inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, c
     return held.with<&Surface_state::unit, &Surface_state::wear>(unit, metal::max(held.wear, broken.value));
 }
 
-[[gnu::always_inline]] inline auto material_chipping::lost(const Surface_state held) const -> Dual<2> { return lost(held.edge, coverage(held.edge), held.stock, held.element).loss; }
+[[gnu::always_inline]] inline auto material_chipping::lost(const Surface_state held) const -> Dual<2> { return lost(held.edge, shape_coverage(held.edge), held.stock, held.element).loss; }
 
 [[gnu::always_inline]] inline auto material_chipping::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     constexpr float lip = 0x1p-4F;

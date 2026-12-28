@@ -13,6 +13,7 @@ typedef struct material_contribution {
     material_property property MEANING("Stored property the second surface gives. A slope comes with its height, and a distance or an identity is taken as it is");
     field_operation operation MEANING("How it meets what the first surface holds");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto joined(const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift) const -> Surface_state;
 #endif
 } material_contribution;
@@ -307,7 +308,7 @@ inline auto material_layer::operator()(const Surface_state held, const Surface_s
     const float carried = 1.0F - leveling;
     const Dual<2> left = thickness - held.surroundings.worn;
     const Dual<2> lift = held.coat * carried + left;
-    const Dual<2> covering = area * coverage(held.coat * leveling - second.coat - left, blend) * second.surface.opacity;
+    const Dual<2> covering = area * shape_coverage(held.coat * leveling - second.coat - left, blend) * second.surface.opacity;
     const auto solid = with<&metal_surface_properties::opacity>(second.surface, 1.0F);
     const Surface_state over = second.with<&Surface_state::surface>(solid);
     return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift) : covered(held, over.raised(lift), covering, carried);

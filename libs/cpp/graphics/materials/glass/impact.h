@@ -10,6 +10,7 @@
 enum { material_impact_plies = 3 };
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 constexpr constant float counted_square = 0.05F;
 #endif
 
@@ -82,7 +83,7 @@ struct Glass_pane {
 
     auto line(const float width, const Dual<2> away, const float gap) const -> Dual<2> {
         const float mean = metal::min(safe_div(width, gap), 1.0F);
-        return width > 0.0F && metal::isfinite(away.value) ? mix(Dual<2>(mean), band_coverage(away, 0.5F * width), gap > 0.0F ? frequency_clamp(pixel / gap) : 0.0F) : Dual<2>();
+        return width > 0.0F && metal::isfinite(away.value) ? mix(Dual<2>(mean), outline_coverage(away, width), gap > 0.0F ? frequency_clamp(pixel / gap) : 0.0F) : Dual<2>();
     }
 };
 
@@ -196,7 +197,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     const Dual<2> spalled = shelled(blow.spall);
     const auto coned = [&] {
         const Dual<2> border = star.radius - blow.cone;
-        const float disc = coverage(border).value * air_gap_reflectance(pane.ply / blow.cone, pane.index);
+        const float disc = shape_coverage(border).value * air_gap_reflectance(pane.ply / blow.cone, pane.index);
         return before.within.behind(float3(1.0F), metal::max(disc, glint * pane.line(opening, border, blow.cone).value), pane.ply * metal::min(star.radius.value / blow.cone, 1.0F));
     };
     const Embedded_body loose = blow.cone > 0.0F && pane.ply > 0.0F ? coned() : before.within;
@@ -288,7 +289,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     const Surface_state seen = within.seen_in(glass, held.constituent);
     const auto powdered = with<&metal_surface_properties::roughness, &metal_surface_properties::coat>(beneath(seen.surface, float3(1.0F)), 1.0F, float4(1.0F, 1.0F, 1.0F, 0.0F));
     const Surface_state crushed = seen.replaced(powdered, all.lines, held.constituent).with<&Surface_state::height>(select(seen.height, seen.coat, all.lines.value > 0.5F)).raised(all.crumbs);
-    const float standing = metal::isfinite(all.rim.value) ? 1.0F - coverage(all.rim).value : 1.0F;
+    const float standing = metal::isfinite(all.rim.value) ? 1.0F - shape_coverage(all.rim).value : 1.0F;
     const auto& broken_glass = crushed.surface;
     const float2 kept = pane.laid ? float2(1.0F, standing) : float2(standing, 1.0F);
     return crushed.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::edge, &Surface_state::pieces>(

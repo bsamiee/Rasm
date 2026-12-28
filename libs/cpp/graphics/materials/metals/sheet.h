@@ -37,6 +37,7 @@ typedef struct ROLE(finish, 1.0F) material_profile {
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the coil sheets are cut from") USUAL(0.0F, 10.0F);
     uint32_t seed MEANING("Draw of the sheets");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto spacings() const -> metal::array<Pattern_steps, 1>;
 #endif
     STAGE
@@ -168,7 +169,9 @@ inline auto material_profile::operator()(const Surface_state held) const -> Surf
         const Section_sample rib = section(across, 1.0F, pitch);
 
         const auto border = [](const Dual<2> inside, const float whole, const float over) { return over * whole > 0.0F ? inside.value < 0.5F * whole ? inside : inside - whole : Dual<2>(INFINITY); };
-        const auto lapped = [&](const Dual<2> inside, const float over) { return metal::isfinite(inside.value) ? coverage(-inside) * coverage(inside - over, over) * gauge : Dual<2>(0.0F); };
+        const auto lapped = [&](const Dual<2> inside, const float over) {
+            return metal::isfinite(inside.value) ? shape_coverage(-inside) * shape_coverage(inside - over, over) * gauge : Dual<2>(0.0F);
+        };
         const Dual<2> end = border(down, sheet.x, end_lap);
         const Dual<2> edge = border(across, sheet.y, side_lap);
 
@@ -257,7 +260,7 @@ inline auto material_stamping::operator()(const Surface_state held) const -> Sur
         const Dual<2> crest = worn * traffic > 0.0F ? trodden() : Dual<2>(INFINITY);
         const float rubbed = metal::saturate(safe_div(pressed.value - crest.value, worn));
         const bool inside = nearest.outside.value < 0.0F;
-        const float cut = open * metal::mix(metal::min(measure.x, 1.0F), coverage(nearest.outside).value, visible);
+        const float cut = open * metal::mix(metal::min(measure.x, 1.0F), shape_coverage(nearest.outside).value, visible);
         return held.raised(min(pressed, crest) + held.stock.hidden(rim.power * measure.y, visible))
             .with<&Surface_state::surface, &Surface_state::recess, &Surface_state::edge, &Surface_state::element, &Surface_state::wear>(
                 with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - cut)),
@@ -350,7 +353,7 @@ inline auto material_weld::operator()(const Surface_state held) const -> Surface
         };
         const bool dropped = drops.rise.value > metal::max(added.value, 0.0F);
         const bool fused = toe.value < 0.0F && added.value > 0.0F;
-        const auto filled = with<&metal_surface_properties::opacity>(held.surface, metal::max(held.surface.opacity, coverage(toe).value));
+        const auto filled = with<&metal_surface_properties::opacity>(held.surface, metal::max(held.surface.opacity, shape_coverage(toe).value));
         return heated(held.with<&Surface_state::surface>(filled))
             .raised(dropped ? drops.rise : added)
             .with<&Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(max(held.edge, -abs(toe)),

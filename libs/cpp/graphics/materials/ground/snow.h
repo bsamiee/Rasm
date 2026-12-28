@@ -14,6 +14,7 @@
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/composition.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
@@ -130,7 +131,7 @@ inline auto material_snow::operator()(const Surface_state substrate) const -> Su
             facets / (M_PI_F * crystal * crystal),
             metal::mix(0.05F, 0.4F, snow.moisture));
         const Surface_state plated = crust.plates.network.active() ? fractured(crust.plates, skin, [](const Surface_state whole_crust) { return whole_crust; }) : skin;
-        return covered(substrate, plated, coverage(-depth, seam));
+        return covered(substrate, plated, shape_coverage(-depth, seam));
     };
     return depth.value > 0.0F && settled * grain > 0.0F ? covering() : substrate;
 }

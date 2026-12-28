@@ -6,6 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "constituents.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
@@ -288,12 +289,12 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             const Dual<2> since = from - lane * step;
             const Dual<2> until = (lane < lanes - 1.0F ? step : width) - since;
             const auto lapped = [&] {
-                const Dual<2> entered = coverage(0.5F * soft - since, soft);
-                const Dual<2> remaining = coverage(since - (width - step) - 0.5F * soft, soft);
+                const Dual<2> entered = shape_coverage(0.5F * soft - since, soft);
+                const Dual<2> remaining = shape_coverage(since - (width - step) - 0.5F * soft, soft);
                 return carried(own) * entered + (remaining.value > 0.0F ? carried(drawn(lane - 1.0F)) * remaining : Dual<2>());
             };
             const float strip = returned[0] * width;
-            const Dual<2> back = returned[0] * returned[1] > 0.0F ? coverage(since - strip, soft) : Dual<2>();
+            const Dual<2> back = returned[0] * returned[1] > 0.0F ? shape_coverage(since - strip, soft) : Dual<2>();
             const Dual<2> leveled = back * returned[1];
             const auto ridged = [&] {
                 const Dual<2> beside = abs(circling && lane == 0.0F ? until : min(since, until));
@@ -322,7 +323,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             const Surface_location local = patch.path.location();
             const auto streaked = [&](const float spacing, const uint field) { return ruggedness(local, float3(circling ? spacing : size.x, spacing, spacing), roughest, branch(patch.key, field)); };
             const auto frayed = [&] { return patch.edge + ruggedness(local, 4.0F * fade, roughest, branch(patch.key, 1U)) * (fade / farthest_deviation); };
-            const Dual<2> inside = coverage(fade > 0.0F && metal::abs(patch.edge.value) < border ? -frayed() : -patch.edge, fade);
+            const Dual<2> inside = shape_coverage(fade > 0.0F && metal::abs(patch.edge.value) < border ? -frayed() : -patch.edge, fade);
             const Application_lane run = run_at(patch);
             const Dual<2> reaching = compliance > 0.0F ? run.load + (ground.height - ground.plane) * (1.0F / compliance) : run.load;
             const bool thirsty = dry * streak > 0.0F && reaching.value < dry;

@@ -6,6 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
@@ -81,7 +82,7 @@ inline auto material_cutwork::operator()(const Surface_state held) const -> Surf
     const Dual<2> nearest = eyeleted ? min(eyelet(), drawn) : drawn;
     const auto cut = [&] {
         const Dual<2> edge = frayed_edge(nearest, at, raggedness, seed);
-        const Dual<2> cloth = coverage(-edge);
+        const Dual<2> cloth = shape_coverage(-edge);
         const Surface_state turned = held.raised(turned_edge(max(edge, 0.0F), roll, thickness) * cloth);
         return turned.with<&Surface_state::surface, &Surface_state::edge>(with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * cloth.value), max(held.edge, -edge));
     };
@@ -96,7 +97,7 @@ inline auto material_applique::operator()(const Surface_state held, const Surfac
     const float carried = 1.0F - leveling;
     const Dual<2> rim = outline.field != 0U ? turned_edge(max(inside, 0.0F), roll, thickness) : Dual<2>();
     const Surface_state patch = second.raised(held.coat * carried + thickness + rim);
-    const Dual<2> cover = (outline.field != 0U ? coverage(-inside) : Dual<2>(1.0F)) * area * second.surface.opacity;
+    const Dual<2> cover = (outline.field != 0U ? shape_coverage(-inside) : Dual<2>(1.0F)) * area * second.surface.opacity;
     return covered(held, patch.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(patch.surface, 1.0F)), cover, carried);
 }
 

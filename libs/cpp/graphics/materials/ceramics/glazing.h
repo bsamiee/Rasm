@@ -10,6 +10,7 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/fields/coverage.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -83,12 +84,12 @@ struct Dressed_clay {
 
 // --- [PAINTING]
 
-inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { return shoulder > 0.0F ? power_cap(edge * (1.0F / shoulder) + 1.0F, 2.0F, false) : coverage(edge); }
+inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { return shoulder > 0.0F ? power_cap(edge * (1.0F / shoulder) + 1.0F, 2.0F, false) : shape_coverage(edge); }
 
 [[gnu::always_inline]] inline auto material_decoration::laid(const Dressed_clay before, const Surface_state bare, const Tile_frame tile, const material_film film) const -> Dressed_clay {
     const Motif_trace mark = motif.traced(before.clay, tile);
     const float load = 1.0F - metal::saturate(wiped(mark.place).value);
-    const Dual<2> share = coverage(mark.edge, bleeding);
+    const Dual<2> share = shape_coverage(mark.edge, bleeding);
     const Glaze_melt melt = before.melt;
     const auto painted = [&](const bool dry) {
         const Pigment soaked = color.dissolved(melt.reduction) * (thickness * load);
@@ -144,7 +145,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         float(luster.metalness * luster.cover > 0.0F),
         luster.cover,
         ior);
-    const float covered = coverage(mark.edge, bleeding).value * (luster.metalness > 0.0F ? load : 1.0F);
+    const float covered = shape_coverage(mark.edge, bleeding).value * (luster.metalness > 0.0F ? load : 1.0F);
     return glazed.with<&Surface_state::surface>(phase_mixed(under, enamel, covered)).raised(raised);
 }
 

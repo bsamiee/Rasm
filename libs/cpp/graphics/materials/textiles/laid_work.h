@@ -38,6 +38,7 @@ typedef struct ROLE(finish, 0.05F) material_laid_work {
     uint32_t seed SEED("Draw of the cords");
     STAGE
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto spacings() const -> metal::array<Pattern_steps, 2>;
 
 private:
@@ -175,7 +176,7 @@ inline auto material_laid_work::operator()(const Surface_state held) const -> Su
                     return run.cord > 0U && run.count > 0U ? sum + mean(run.cord, heading) * (float(run.count) / round) : sum;
                 });
             };
-            const Dual<2> area = drawn ? plane_field(held.stock, coverage(figure(held.stock))) : Dual<2>(1.0F);
+            const Dual<2> area = drawn ? plane_field(held.stock, shape_coverage(figure(held.stock))) : Dual<2>(1.0F);
             return fold(stack, Cloth_sample{}, [&](const uint layer, const Cloth_sample above) {
                 const float2 heading = laid[layer & 1U].axes[0];
                 const float depth = below * float(layer);

@@ -17,6 +17,7 @@ typedef struct material_run {
     float fall PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction water runs in, 1.5708 down the picture");
     float filling PARAMETER(parameter_unit_year, 0.001F, 500.0F, "Time in which a run builds up");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto operator()(const struct Front_ground ground, const struct Surface_state held, const Dual<2> years, const float retention = 0.0F) const -> Dual<2>;
 
     auto operator()(const material_line_source line, const struct Surface_state held, const Dual<2> years, const float clustering, const uint seed) const -> Dual<2>;
@@ -72,7 +73,7 @@ static_assert(sizeof(material_leaks) == 464U);
     const Surface_location at = held.site;
     const float2 direction = bearing(fall);
     const Dual<2> since = years - (line.arrival.stated() ? line.arrival(at) : Dual<2>());
-    const Dual<2> strength = filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : coverage(-since);
+    const Dual<2> strength = filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : shape_coverage(-since);
     const auto traced = [&] {
         const float2 falling = plane_axis(at, direction).slope;
         const Climb climbed = fold(
@@ -142,7 +143,7 @@ static_assert(sizeof(material_leaks) == 464U);
                     const Dual<2> down = x * heading[0] + y * heading[1] - saturating_growth(radius, row_pitch * size);
                     const Dual<2> aside = y * heading[0] - x * heading[1];
                     const Dual<2> since = drainage_age(spring.pace) - spring.wait;
-                    const Dual<2> strength = filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : coverage(-since);
+                    const Dual<2> strength = filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : shape_coverage(-since);
                     return strength * below(down, aside, scale);
                 };
                 return summed + beside(0) + beside(1) + beside(2);

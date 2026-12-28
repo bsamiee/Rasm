@@ -9,6 +9,7 @@
 #include "treads.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -188,19 +189,19 @@ struct Impression_section {
     auto reach() const -> float { return safe_div(-metal::log(unseen_energy) * rim.value, spill); }
 
     auto over(const Impression& before, const Dual<2>& edge, const Dual<2>& kept, const float rest) const -> Impression {
-        const Dual<2> inside = coverage(edge);
+        const Dual<2> inside = shape_coverage(edge);
         const Dual<2> level = rest - depth;
-        const Dual<2> reached = coverage(level - before.rise);
+        const Dual<2> reached = shape_coverage(level - before.rise);
         const Dual<2> heaved = rim * reached;
         const auto sunk = [&] {
             const Dual<2> floor = level + kept;
             const Dual<2> brink = before.rise + heaved;
             const Dual<2> bank = brink + edge * wall;
-            return min(mix(floor, bank, coverage(floor - bank)), brink);
+            return min(mix(floor, bank, shape_coverage(floor - bank)), brink);
         };
         const auto pushed = [&] { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * heaved; };
         const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
-        const Dual<2> met = kept.value < depth.value ? inside * reached * coverage(kept - depth) : Dual<2>();
+        const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
         return with<&Impression::rise, &Impression::pressed>(before, inside.value > 0.0F ? mix(beside, sunk(), inside) : beside, before.pressed + met * (1.0F - before.pressed));
     }
 
@@ -263,7 +264,7 @@ inline auto material_silhouette::measured(const float size) const -> Outline_mea
         return fold(Steps<side * side>(), Outline_measure{.reach = 0.5F * metal::length(page)}, [&](const uint index, const Outline_measure held) {
             const float2 middle = (float2(index % side, index / side) + 0.5F) * cell - 0.5F * page;
             const Dual_vector<2, 2> place{{{Dual<2>(middle.x, float2(cell.x, 0.0F)), Dual<2>(middle.y, float2(0.0F, cell.y))}}};
-            const Dual<2> covered = coverage((*this)(place, size).edge);
+            const Dual<2> covered = shape_coverage((*this)(place, size).edge);
             const float area = cell.x * cell.y;
             return with<&Outline_measure::area, &Outline_measure::girth>(held, held.area + covered.value * area, held.girth + metal::length(covered.slope / cell) * area);
         });

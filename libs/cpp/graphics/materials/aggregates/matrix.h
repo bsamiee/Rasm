@@ -8,6 +8,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -156,7 +157,7 @@ template <typename Emerged>
             const Spot_cap own = cap(spot.radius);
             const auto shown = [&] {
                 const Dual<2> distance = length(spot.local) + ragged;
-                const Dual<2> cover = coverage((distance - own.breadth) * spot.radius, grading * spot.radius);
+                const Dual<2> cover = shape_coverage((distance - own.breadth) * spot.radius, grading * spot.radius);
                 const Dual<2> crown = max(1.0F - squared(distance / own.breadth), 0.0F) * own.rise * spot.radius;
                 const bool higher = metal::abs(crown.value) > metal::abs(before.rise.value);
                 return Spot_sample{max(before.cover, cover), cover.value > before.cover.value ? cover.value * spot.draw.y : before.tone, higher ? crown : before.rise};

@@ -10,6 +10,7 @@
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/optics.h"
@@ -289,10 +290,10 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
             const auto lying = rotation(-direction - disorder * (2.0F * place.draw.y - 1.0F)) * place.local;
             const float ripe = bounded * metal::rsqrt(metal::max(1.0F - place.draw.x * place.draw.x, FLT_EPSILON));
             const Dual<2> rim = length(lying[0] * ripe + strayed.x, lying[1] * (ripe * drawn_out) + strayed.y);
-            const float covered = coverage(rim - 1.0F).value;
+            const float covered = shape_coverage(rim - 1.0F).value;
             const float cosine = metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
             const float reflected = dielectric_fresnel(cosine, 1.0F, index);
-            const float clear = (1.0F - matter) * coverage(rim - critical).value * (1.0F - reflected) / (1.0F + reflected);
+            const float clear = (1.0F - matter) * shape_coverage(rim - critical).value * (1.0F - reflected) / (1.0F + reflected);
             const float chord = 2.0F * place.radius / (ripe * drawn_out) * cosine;
             const float4 passed = host.transmitted(2.0F * body * metal::mix(shallowest, deepest, place.draw.z));
             const float solid = matter * covered;
@@ -345,9 +346,9 @@ inline auto material_clefts::over(const Surface_state held, const material_const
                 return ended * 2.0F * reflected / (1.0F + reflected) * metal::saturate(air * (1.0F + contrast * broken.y));
             };
             const auto seen = [&] {
-                const Dual<2> line = coverage(found.edge) * found.presence;
+                const Dual<2> line = shape_coverage(found.edge) * found.presence;
                 const Dual<2> sharp = max(before.cut, line);
-                const Dual<2> cut = radius > 0.0F ? max(sharp, coverage(face.edge) * face.presence) : sharp;
+                const Dual<2> cut = radius > 0.0F ? max(sharp, shape_coverage(face.edge) * face.presence) : sharp;
                 const float4 passed = host.transmitted(2.0F * run);
                 const float share = facing > 0.0F && run < deep * (1.0F + fraying) ? found.presence.value * sheet() * passed.a : 0.0F;
                 return Veiled{face, before.seen.behind(float3(1.0F), air * (line.value + (cut.value - sharp.value))).behind(passed.rgb, share), cut};

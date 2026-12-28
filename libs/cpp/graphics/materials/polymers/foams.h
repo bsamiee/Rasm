@@ -7,6 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -75,7 +76,7 @@ typedef struct ROLE(finish, 0.05F) material_foaming {
                 const float2 draw = unit_draws(pcg(uint3(words.xy, index))).xy;
                 const float slant = metal::mix(0.35F, 0.8F, draw.y);
                 const float2 around = slant * bearing(math_tau * (float(index) + draw.x) / float(material_foam_openings));
-                return max(before, coverage(rim - (lengthwise * around.x + crosswise * around.y + inward * metal::sqrt(1.0F - slant * slant)), 0x1p-4F));
+                return max(before, shape_coverage(rim - (lengthwise * around.x + crosswise * around.y + inward * metal::sqrt(1.0F - slant * slant)), 0x1p-4F));
             });
         };
         const auto deepest = [&](const Dual<2> above, const Boolean_element<2> cell) {

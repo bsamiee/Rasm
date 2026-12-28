@@ -11,6 +11,7 @@
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/textiles/cloth.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
@@ -157,7 +158,7 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
         const int place = int(beat.wrapped(float2(number, 0.0F)).x);
         const float4 draw = unit_draws(int4(place, 1, 0, 0), stalk);
         const Dual<2> above = along - (number + stray * (2.0F * draw.x - 1.0F)) * pitch;
-        const auto dusted = [&] { return coverage(above) * exp(min(above, 0.0F) / dust_reach) * dusting; };
+        const auto dusted = [&] { return shape_coverage(above) * exp(min(above, 0.0F) / dust_reach) * dusting; };
         const Culm_node ringed{
             .swell = max(held.swell, mound(above - width, 0.5F * width, pixel)),
             .rim = max(held.rim, mound(above, 0.15F * width, pixel)),
@@ -169,7 +170,7 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
             const Dual<2> turned = angle - (side + 0.5F * float(place & 1));
             const Dual<2> beside = (turned - metal::rint(turned.value)) * (math_tau * radius);
             const Dual<2> spear = exp(-squared((above - width - bud) / bud) - squared(beside * (2.0F / bud)));
-            const Dual<2> run = coverage(-above, width) * saturate(1.0F - above / pitch) * exp(-squared(beside / (0.4F * radius)));
+            const Dual<2> run = shape_coverage(-above, width) * saturate(1.0F - above / pitch) * exp(-squared(beside / (0.4F * radius)));
             return with<&Culm_node::bud, &Culm_node::channel>(ringed, max(held.bud, spear), max(held.channel, run));
         };
         return draw.y < buds && bud > 0.0F ? budded() : ringed;
@@ -224,7 +225,7 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
 
     constexpr float membrane = 0.85F;
     constexpr float rind = 0.1F;
-    const Dual<2> covered = skin_depth > 0.0F ? coverage(radius - grain.growth - skin_depth) : Dual<2>();
+    const Dual<2> covered = skin_depth > 0.0F ? shape_coverage(radius - grain.growth - skin_depth) : Dual<2>();
     const Dual<2> lined = wall < radius ? smoothstep(membrane, 1.0F, depth) : Dual<2>();
     const Dual<2> outer = 1.0F - smoothstep(0.0F, rind, depth);
     const Dual<2> sealed = node.swell * lined;
@@ -235,7 +236,7 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
         const Dual<2> turned = angle - draw.y;
         const Dual<2> closing = 1.0F - squared(2.0F * (stem[0] / beat.pitch.x - number) - 1.0F);
         const Dual<2> beside = (turned - metal::rint(turned.value)) * (math_tau * radius);
-        return draw.x < splitting ? band_coverage(beside, (0.25F + 0.25F * draw.z) * split * closing) : Dual<2>();
+        return draw.x < splitting ? outline_coverage(beside, (0.5F + 0.5F * draw.z) * split * closing) : Dual<2>();
     };
     const Dual<2> crack = jointed && splitting * split > 0.0F ? parted() : Dual<2>();
     const Dual<2> open = share * exposed;
@@ -330,7 +331,7 @@ inline auto material_lashing::spacings() const -> metal::array<Pattern_steps, 1>
             return crossed != 0U ? stacked(wound(0U), wound(1U), footprint) : wound(0U);
         };
         const auto far = [&](const float pixel) {
-            const float band = band_coverage(tie_at(held.site.point.xy).across.pulled_back(steps), half_turns * width).value;
+            const float band = outline_coverage(tie_at(held.site.point.xy).across.pulled_back(steps), 2.0F * half_turns * width).value;
             return cord.averaged(form, rows.axes[0]) * metal::mix(metal::min(2.0F * half_turns * width / rows.pitch, 1.0F), band, frequency_clamp(pixel / rows.pitch));
         };
         return sample_filtered_cloth<3U>(held.site, metal::min(width, strand), near, far).bedded(held.with<&Surface_state::stock>(held.site)).with<&Surface_state::stock>(held.stock);

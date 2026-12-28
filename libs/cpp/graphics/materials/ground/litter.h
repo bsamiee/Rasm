@@ -15,6 +15,7 @@
 #include "graphics/materials/structure/blades.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -110,7 +111,7 @@ struct Fallen {
         const float2 outward = planar_normal(at, edge) * (lip * metal::exp(metal::min(safe_div(edge.value, lip), 0.0F)));
         const float2 shifted(metal::dot(outward, safe_normalize(at.dx.xy)), metal::dot(outward, safe_normalize(at.dy.xy)));
         const Dual<2> height = max(resting, beneath.coat + body) + top.height;
-        const Dual<2> area = spread > 0.0F ? Dual<2>(spread) : with<&Dual<2>::value>(coverage(edge), top.surface.opacity) * seen;
+        const Dual<2> area = spread > 0.0F ? Dual<2>(spread) : with<&Dual<2>::value>(shape_coverage(edge), top.surface.opacity) * seen;
         const Surface_state piled = top.with<&Surface_state::surface,
             &Surface_state::stock,
             &Surface_state::height,
