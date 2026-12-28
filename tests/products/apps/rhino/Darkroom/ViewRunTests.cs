@@ -118,14 +118,14 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Png());
         EffectChain bright = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(EffectSamples.Entry(new SceneExposure(1f)))).ThrowIfFail();
-        Look.Stack look = new(Guid.NewGuid(), "Evening", LookPlace.Document, bright);
+        Look.Stack look = new(Guid.NewGuid(), "Evening", RenderSettingsSource.Stored, bright);
         ViewList views = new([Studio.Shot("Roof") with { Look = Some(look.Id) }, Studio.Shot("Off") with { Active = false }, Studio.Shot("Court")],
             capture with { Naming = [NameField.View, NameField.Look] });
         RenderQueue queue = RenderQueue.In(folder);
 
         (bool held, Seq<(Seq<NamePart> Scope, Seq<Effect> Films)> plans) = await RhinoHost.RunAsync((
             from added in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
-            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(look), "Save Evening")
+            from saved in LookLibrary.Save(doc, look)
             from listed in ViewList.Of(doc).Write(new Commit<ViewList>("List the views", _ => views))
             from sent in QueueRun.Start(doc, new QueueTarget.JobFile(capture.Folder))
             from queued in queue.Read(ViewRendering.Program)

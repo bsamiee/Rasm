@@ -111,7 +111,7 @@ internal static class EffectGallery {
         Seq<Looks.Look.Stack> looks = workspace.Looks.Stacks.Filter(look => search.Matches(look.DisplayName(culture).Cons(look.Description(culture).ToSeq()), culture)).Strict();
         HashSet<EffectKind> offered = toHashSet(available);
         Seq<Looks.Look.Single> presets = toSeq(workspace.Looks.Looks.OfType<Looks.Look.Single>())
-            .Filter(look => offered.Contains(look.Effect.Kind) && (search.Terms.IsEmpty ? look.Place.Writable : search.Matches(look.Name.Cons(look.Effect.Kind.SearchTerms), culture)))
+            .Filter(look => offered.Contains(look.Effect.Kind) && (search.Terms.IsEmpty ? look.Location.IsSome : search.Matches(look.Name.Cons(look.Effect.Kind.SearchTerms), culture)))
             .Strict();
         return (looks, presets, families);
     }
@@ -119,20 +119,17 @@ internal static class EffectGallery {
     internal static IO<Unit> Submit(Workspace workspace, Bound<string> query, string text, CultureInfo culture)
         => Some(text).Filter(static phrase => !string.IsNullOrWhiteSpace(phrase)).Bind(phrase => {
             (Seq<Looks.Look.Stack> looks, Seq<Looks.Look.Single> presets, Seq<(EffectFamily Family, Seq<EffectKind> Members)> families) = Searched(workspace, phrase, culture);
-            return looks.Head.Map(look => ApplyLook(workspace, look, culture))
+            return looks.Head.Map(look => ApplyLook(workspace, look))
                 || families.Head.Bind(static family => family.Members.Head).Map(kind => Add(workspace, kind.First))
                 || presets.Head.Map(look => ApplyPreset(workspace, look));
         }).Map(run => run >> CloseSearch(workspace, query)).IfNone(unitIO);
 
     private static IO<Unit> ApplyPreset(Workspace workspace, Looks.Look.Single look)
-        => LookLibrary.Ready(workspace.Document, look) >> Add(workspace, look.Effect);
+        => LookLibrary.Ready(workspace.Document, look.Effect.Needs) >> Add(workspace, look.Effect);
 
-    internal static IO<Unit> ApplyLook(Workspace workspace, Looks.Look.Stack look, CultureInfo culture)
-        => LookLibrary.Apply(workspace.Document, look, Wording.AppliedLook(look.DisplayName(culture), culture))
+    internal static IO<Unit> ApplyLook(Workspace workspace, Looks.Look.Stack look)
+        => LookLibrary.Apply(workspace.Document, look)
             >> Workspace.Write(workspace.Document, static view => view with { ModelReference = None });
-
-    internal static IO<Unit> Updated(Workspace workspace, LookEdit edit, CultureInfo culture)
-        => LookLibrary.Edit(workspace.Document, edit, Wording.Undo(edit, workspace.Looks, culture));
 
     private static IO<Unit> Add(Workspace workspace, Effect effect)
         => Commits.Commit(workspace.Document, Wording.Write(LocalText.Culture, "Undo.Effect.Added", ("name", effect.Kind.Name)),
@@ -156,9 +153,9 @@ internal static class EffectGallery {
                 .. Cards(new Key.Named(nameof(Looks.Look.Stack)), renderLooks, looks, static look => PanelInterface.KeyOf(look.Id),
                     static (state, look) => state.Picture.Frame.Bind(frame => LookLibrary.ForFrame(look, state.Stack, frame).ToOption())
                         .Map<PicturePreview>(static stack => new PicturePreview.Chain(stack)),
-                    (state, look) => ApplyLook(state, look, culture),
+                    ApplyLook,
                     (state, look) => new Item<Looks.Look.Stack>(look.DisplayName(culture)) {
-                        Note = EffectRows.MissingNote(EffectRows.MissingGuides(state, look.Needs.Guides), culture) || look.Description(culture),
+                        Note = EffectRows.MissingNote(EffectRows.MissingGuides(state, look.Effects.Needs.Guides), culture) || look.Description(culture),
                     }.Styled(picture: state.Picture.Frame.Map<ItemPicture>(frame => {
                         Fin<EffectChain> grade = LookLibrary.ForFrame(look, state.Stack, frame);
                         return new ItemPicture.Live((frame, state.Picture.Revision, grade), size =>

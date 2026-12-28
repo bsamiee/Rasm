@@ -137,8 +137,8 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
     private static View EffectLooks(Workspace workspace, Effect target) {
         CultureInfo culture = LocalText.Culture;
         return new Group<Unit>(workspace.Looks.Fitting(target.Kind).Map<Row<Unit>>(look => Row.Run<Unit>(
-            Wording.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", Wording.Place(look.Place, culture))),
-            _ => LookLibrary.Apply(workspace.Document, look, target.Id, Wording.AppliedLook(look.DisplayName(culture), culture))))) {
+            Wording.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", Wording.Place(look.Location, culture))),
+            _ => LookLibrary.Apply(workspace.Document, look, target.Id)))) {
             Key = new Key.Named(nameof(EffectLooks)).Under(PanelInterface.KeyOf(target.Id)),
             Name = Wording.Write(culture, "Picture.ApplyEffectLook"),
             Folded = true,

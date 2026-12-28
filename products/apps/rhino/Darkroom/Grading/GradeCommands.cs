@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.PostEffects;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
@@ -65,21 +66,19 @@ internal static class GradeCommands {
                     Default = stack.Effects.Map(static (entry, index) => (entry.Id, Position: index + 1)).Find(row => row.Id == effect.Id).Map(static row => row.Position),
                 }).Ask(doc).Map<EffectEdit>(entered => new EffectEdit.Move(effect.Id, entered.Value - 1)))))) { Refusal = Refused },
         new("DarkroomLook", static run => Worked(run, "Command.Look",
-            ("Restore", Looking(run, static library => library.Stacks.Map(static Look (stack) => stack), AppliedLook)),
+            ("Restore", Looking(run, static library => library.Stacks, (_, look) => LookLibrary.Apply(run.Document, look))),
             ("Save", Saved(run)),
             ("Import", Imported(run)),
-            ("Export", Looking(run, static library => library.Looks, static (command, _, look) => Export(command.Document, look))),
-            ("Update", Looking(run, static library => library.Stacks.Filter(static look => look.Place.Writable).Map(static Look (look) => look),
-                static (command, library, look) => ReadStack(command.Document)
-                    .Bind(stack => Edited(command, library, new LookEdit.Updated(look.Id, stack))))),
-            ("MoveTo", Looking(run, WritableLooks, static (command, library, look) => Chosen(command.Document, "Command.Place",
-                library.SavePlaces.Filter(place => place != look.Place), static place => Wording.Place(place, LocalText.Culture))
-                .Bind(place => Edited(command, library, new LookEdit.Moved(look.Id, place))))),
-            ("Rename", Looking(run, WritableLooks, static (command, library, look) =>
-                Named(command.Document, Some(look.Name)).Bind(name => when(!string.Equals(name, look.Name, StringComparison.Ordinal),
-                    Edited(command, library, new LookEdit.Renamed(look.Id, name))).As()))),
-            ("Delete", Looking(run, WritableLooks, static (command, library, look) =>
-                Edited(command, library, new LookEdit.Deleted(look.Id)))))) { Refusal = Refused },
+            ("Export", Looking(run, static library => library.Looks, (_, look) => Export(run.Document, look))),
+            ("Update", Looking(run, static library => library.Stacks.Filter(static look => look.Location.IsSome),
+                (_, look) => ReadStack(run.Document).Bind(stack => LookLibrary.Edit(run.Document, look, held => held with { Effects = stack })))),
+            ("MoveTo", Looking(run, Writable, (library, look) => Chosen(run.Document, "Command.Place",
+                library.Places.Filter(place => Some(place) != look.Location), static place => Wording.Place(place, LocalText.Culture))
+                .Bind(place => LookLibrary.Edit(run.Document, look, held => held with { Location = place })))),
+            ("Rename", Looking(run, Writable, (_, look) =>
+                Named(run.Document, Some(look.Name)).Bind(name => when(!string.Equals(name, look.Name, StringComparison.Ordinal),
+                    LookLibrary.Edit(run.Document, look, held => held with { Name = name })).As()))),
+            ("Delete", Looking(run, Writable, (_, look) => LookLibrary.Delete(run.Document, look))))) { Refusal = Refused },
         ];
 
         static IO<Unit> Set(CommandRun run)
@@ -90,17 +89,16 @@ internal static class GradeCommands {
             => from target in Target(run.Document)
                from looks in LookLibrary.Read(run.Document)
                from look in Chosen(run.Document, "Command.WhichLook", looks.Fitting(target.Effect.Kind), LookChoice)
-               from applied in LookLibrary.Apply(run.Document, look, target.Effect.Id, Wording.AppliedLook(look.Name, LocalText.Culture))
+               from applied in LookLibrary.Apply(run.Document, look, target.Effect.Id)
                select applied;
 
         static IO<Unit> Switched(CommandRun run, bool on) => Editing(run, (_, _, effect) => IO.pure<EffectEdit>(new EffectEdit.Replace(effect with { On = on })));
 
         static IO<Unit> Saved(CommandRun run)
             => from current in LookLibrary.ReadWithGrade(run.Document)
-               let id = Guid.CreateVersion7()
                from name in Named(run.Document)
-               from place in Chosen(run.Document, "Command.Place", current.Looks.SavePlaces, static place => Wording.Place(place, LocalText.Culture))
-               from saved in Edited(run, current.Looks, new LookEdit.Saved(new Look.Stack(id, name, place, current.Grade.Stack)))
+               from place in Chosen(run.Document, "Command.Place", current.Looks.Places, static place => Wording.Place(place, LocalText.Culture))
+               from saved in LookLibrary.Save(run.Document, new Look.Stack(Guid.CreateVersion7(), name, place, current.Grade.Stack))
                select saved;
 
         static IO<Unit> Imported(CommandRun run)
@@ -152,16 +150,13 @@ internal static class GradeCommands {
 
     // --- [LOOKS]
 
-    private static Seq<Look> WritableLooks(LookLibrary library) => library.Looks.Filter(static look => look.Place.Writable);
+    private static Seq<Look> Writable(LookLibrary library) => library.Looks.Filter(static look => look.Location.IsSome);
 
-    private static IO<Unit> Looking(CommandRun run, Func<LookLibrary, Seq<Look>> offered, Func<CommandRun, LookLibrary, Look, IO<Unit>> act)
+    private static IO<Unit> Looking<TLook>(CommandRun run, Func<LookLibrary, Seq<TLook>> offered, Func<LookLibrary, TLook, IO<Unit>> act) where TLook : Look
         => from library in LookLibrary.Read(run.Document)
            from look in Chosen(run.Document, "Command.WhichLook", offered(library), LookChoice)
-           from applied in act(run, library, look)
+           from applied in act(library, look)
            select applied;
-
-    private static IO<Unit> AppliedLook(CommandRun run, LookLibrary _, Look look)
-        => LookLibrary.Apply(run.Document, look, Wording.AppliedLook(look.DisplayName(LocalText.Culture), LocalText.Culture));
 
     internal static IO<Unit> Export(RhinoDoc doc, Look look)
         => from file in LookFile(doc, FileChoice.Save)
@@ -172,15 +167,12 @@ internal static class GradeCommands {
     private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice)
         => Filed(doc, choice, choice == FileChoice.Open ? "Look.Import" : "Look.Export", "Command.WhichLook", CodecKind.Json.Key);
 
-    private static IO<Unit> Edited(CommandRun run, LookLibrary library, LookEdit edit)
-        => LookLibrary.Edit(run.Document, edit, Wording.Undo(edit, library, LocalText.Culture));
-
-    private static string LookChoice(Look look) => Placed(look.DisplayName(LocalText.Culture), look.Place);
+    private static string LookChoice(Look look) => Placed(look.DisplayName(LocalText.Culture), look.Location);
 
     // --- [PROMPTS]
 
-    internal static string Placed(string name, LookPlace place)
-        => Wording.Write(LocalText.Culture, "Command.LookChoice", ("name", name), ("place", Wording.Place(place, LocalText.Culture)));
+    internal static string Placed(string name, Option<PresetLocation> location)
+        => Wording.Write(LocalText.Culture, "Command.LookChoice", ("name", name), ("place", Wording.Place(location, LocalText.Culture)));
 
     internal static IO<string> Named(RhinoDoc doc, Option<string> current = default, string prompt = "Command.Name")
         => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
