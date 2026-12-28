@@ -488,7 +488,7 @@ auto with_rows(std::vector<Resource> reads, std::span<const Resource> rows) -> s
     return reads;
 }
 
-auto separated(Plan& plan, const Shop& shop) -> Resource {
+auto separated(Plan& plan, const Shop& shop, Resource films) -> Resource {
     const auto& proof = shop.proof;
     const auto content = stacked(scheduling_format_rgba16_float, proof.columns, proof.rows, shop.groups);
     const auto over_planes = [&](const char* function) { return scheduling_pass{.function = function, .grid = {0U, 0U, shop.groups}}; };
@@ -498,8 +498,8 @@ auto separated(Plan& plan, const Shop& shop) -> Resource {
         const auto finished = as_role(imaging_print_role_separations, content);
         const auto picture = made.supplied(imaging_print_role_picture, plane(scheduling_format_any, proof.columns, proof.rows));
         const auto artwork = made.supplied(imaging_print_role_artwork, stacked(scheduling_format_any, proof.columns, proof.rows, channels));
-        const auto tones =
-            made.run(over_planes("imaging_plate_separations"), altered ? content : finished, {.resources = {picture, film_table(made, shop), artwork}, .records = {separated_job(shop)}});
+        const auto table = &made == &plan ? films : film_table(made, shop);
+        const auto tones = made.run(over_planes("imaging_plate_separations"), altered ? content : finished, {.resources = {picture, table, artwork}, .records = {separated_job(shop)}});
         return altered ? made.run(over_planes("imaging_plate_traps"), finished, {.resources = {tones, ink_table(made, shop)}, .records = {separated_job(shop)}}) : tones;
     });
 }
@@ -691,9 +691,8 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const auto paths = rip_paths(plan, shop);
     const auto sheet = formed(plan, shop, view, paths, true);
     const auto inks = ink_table(plan, shop);
-    const auto _ = film_table(plan, shop);
     const auto pictured = plane(scheduling_format_any, proof.columns, proof.rows);
-    const auto tones = separated(plan, shop);
+    const auto tones = separated(plan, shop, film_table(plan, shop));
     const Exposing from{
         .tones = tones,
         .thresholds = threshold_tiles(plan, shop),
