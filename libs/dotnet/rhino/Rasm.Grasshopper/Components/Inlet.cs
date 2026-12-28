@@ -283,23 +283,22 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
 
     private static Inlet Cases(Slot slot, StateShape.Cases cases) {
         Name key = slot.Named(cases.Type);
-        Alternatives alternatives = new(cases);
-        return cases.HasPayloads ? Union(slot, cases, key, alternatives) : Selected(slot, cases, key, alternatives);
+        return cases.HasPayloads ? Union(slot, cases, key) : Selected(slot, cases, key);
     }
 
-    private static Inlet Selected(Slot slot, StateShape.Cases cases, Name key, Alternatives alternatives) {
+    private static Inlet Selected(Slot slot, StateShape.Cases cases, Name key) {
         Option<(int Index, object Payload)> preferred = slot.Fallback.Bind(cases.Unmarshal);
         int selected = preferred.Map(static row => row.Index).IfNone(0);
-        Inlet Variant(int index, bool separate) => alternatives.Instance(index).Match(
+        Inlet Variant(int index, bool separate) => Slot.Instance(cases, index).Match(
             Some: instance => new Inlet([], _ => instance),
-            None: () => cases.Variants[index].Shape.Read(new Input((separate ? alternatives.Under(slot, index) : slot) with {
+            None: () => cases.Variants[index].Shape.Read(new Input((separate ? slot.Under(cases, index) : slot) with {
                 Fallback = preferred.Filter(held => held.Index == index).Map(static held => held.Payload),
             })));
         Seq<Inlet> shared = cases.Variants.Map((variant, index) => Variant(index, variant.Shape is not StateShape.Record)).Strict();
         bool clashes = shared.Bind(static inlet => inlet.Ports).GroupBy(static port => port.Key)
             .Any(static group => group.DistinctBy(static port => port with { MemberPaths = [] }).Skip(1).Any());
         Seq<Inlet> variants = clashes ? cases.Variants.Map((_, index) => Variant(index, separate: true)).Strict() : shared;
-        Inlet chooser = Supplied(slot, Item<int>(slot with { Key = Some(key), Fallback = Some<object>(selected), Range = None }, alternatives.Chooser));
+        Inlet chooser = Supplied(slot, Item<int>(slot with { Key = Some(key), Fallback = Some<object>(selected), Range = None }, Slot.Chooser(cases)));
         Seq<Port> ports = toSeq(variants.SelectMany((inlet, index) => inlet.Ports.Select(port => (Port: port, Index: index)))
             .GroupBy(static row => row.Port.Key).Select(group => {
                 Port offered = group.FirstOrDefault(row => row.Index == selected).Port ?? group.First().Port;
@@ -322,9 +321,9 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
             select (object?)made) { Errors = variants.Bind(static variant => variant.Errors).Strict() };
     }
 
-    private static Inlet Union(Slot slot, StateShape.Cases cases, Name key, Alternatives alternatives) {
+    private static Inlet Union(Slot slot, StateShape.Cases cases, Name key) {
         Option<(int Index, object Payload)> preferred = slot.Fallback.Bind(cases.Unmarshal);
-        Seq<Inlet> payloads = cases.Variants.Map((variant, index) => (alternatives.Under(slot, index) with {
+        Seq<Inlet> payloads = cases.Variants.Map((variant, index) => (slot.Under(cases, index) with {
             Vacant = true,
             Fallback = preferred.Filter(held => held.Index == index).Map(static held => held.Payload),
         }) switch {

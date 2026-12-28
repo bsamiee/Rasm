@@ -8,7 +8,7 @@ using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;
 
-namespace Rasm.Metal.Tests.Vectors;
+namespace Rasm.Metal.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -19,10 +19,10 @@ public sealed class VectorPictureTests {
 
     [Fact]
     public async Task AMaskByLightnessWeighsLinearLightByTheLuminanceOfItsPrimariesAsCssDoes() {
-        VectorDrawing half = Shape("M0 0H4V4H0Z", new VectorInk.Fill(s_red)) with { Opacity = Fraction.Half };
-        VectorDrawing masked = Shape("M0 0H4V4H0Z", new VectorInk.Fill(s_red)) with { Mask = new VectorMask(half) { Key = MaskKey.Lightness(Gamut.StandardRgb) } };
+        VectorDrawing half = Shape("M0 0H4V4H0Z", s_red) with { Opacity = Fraction.Half };
+        VectorDrawing masked = Shape("M0 0H4V4H0Z", s_red) with { Mask = new VectorMask(half) { Key = MaskKey.Lightness(Gamut.StandardRgb) } };
 
-        PixelFrame drawn = await TestHost.Renderer.Rendered(masked.Read(new VectorView(PixelExtent.Validated(4, 4).ThrowIfFail()), VectorReading.Ink)).RunAsync(TestContext.Current.CancellationToken);
+        PixelFrame drawn = await TestHost.Renderer.Rendered(new VectorView(masked, PixelExtent.Validated(4, 4).ThrowIfFail()).Picture()).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(0.5f * 0.2126f, drawn.Block[3], 0.002f);
     }

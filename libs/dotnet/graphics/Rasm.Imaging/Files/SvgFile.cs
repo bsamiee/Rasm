@@ -136,26 +136,23 @@ public static class SvgFile {
         => from plain in IO.lift(Fault.Unless(paint is { ColorFilter: null, ImageFilter: null }, ImagingReason.Unsupported, (paint.ColorFilter, paint.ImageFilter)))
            from blend in IO.lift(Blended(paint.BlendMode))
            from color in Painted(paint, unit)
-           let fill = new VectorInk.Fill(color) { Rule = Ruled(path) }
            let inks = paint.Style switch {
-               SKPaintStyle.Fill => Seq<VectorInk>(fill),
+               SKPaintStyle.Fill => Seq<VectorInk>(color),
                SKPaintStyle.Stroke => Seq<VectorInk>(Stroked(paint, color, unit)),
-               _ => Seq<VectorInk>(fill, Stroked(paint, color, unit)),
+               _ => Seq<VectorInk>(color, Stroked(paint, color, unit)),
            }
-           select (VectorDrawing)new VectorDrawing.Shape(Outlined(path), inks) { Blend = blend };
+           select (VectorDrawing)new VectorDrawing.Shape(Outlined(path), inks) { Rule = Ruled(path), Blend = blend };
 
-    private static VectorInk.Stroke Stroked(SKPaint paint, VectorPaint color, UnitsNet.Length unit) {
+    private static VectorStroke Stroked(SKPaint paint, VectorPaint color, UnitsNet.Length unit) {
         (float[] lengths, float phase) = paint.PathEffect is DashPathEffect { Intervals: { } intervals, Phase: var start } ? (intervals, start) : ([], 0f);
-        VectorCap cap = paint.StrokeCap switch { SKStrokeCap.Round => VectorCap.Round, SKStrokeCap.Square => VectorCap.Square, _ => VectorCap.Butt };
-        return new VectorInk.Stroke(color, unit * paint.StrokeWidth) {
-            Measure = paint.IsStrokeNonScaling ? VectorMeasure.Sheet : VectorMeasure.Drawing,
+        vector_cap cap = paint.StrokeCap switch { SKStrokeCap.Round => vector_cap.round, SKStrokeCap.Square => vector_cap.square, _ => vector_cap.butt };
+        return new VectorStroke(color, unit * paint.StrokeWidth) {
+            NonScaling = paint.IsStrokeNonScaling,
             StartCap = cap,
             EndCap = cap,
-            Join = paint.StrokeJoin switch { SKStrokeJoin.Round => VectorJoin.Round, SKStrokeJoin.Bevel => VectorJoin.Bevel, _ => VectorJoin.Miter },
+            Join = paint.StrokeJoin switch { SKStrokeJoin.Round => vector_join.round, SKStrokeJoin.Bevel => vector_join.bevel, _ => vector_join.miter },
             MiterLimit = paint.StrokeMiter,
-            Dashes = toSeq((int.IsOddInteger(lengths.Length) ? lengths.Concat(lengths) : lengths).Index())
-                .Filter(static dash => int.IsEvenInteger(dash.Index) || dash.Item > 0f)
-                .Map(dash => unit * (int.IsEvenInteger(dash.Index) ? dash.Item : -dash.Item)).Strict(),
+            Dashes = toSeq(lengths).Map(length => unit * length).Strict(),
             DashPhase = unit * phase,
         };
     }
@@ -167,7 +164,7 @@ public static class SvgFile {
            let place = Matrix3x2.CreateTranslation(-image.Source.Left, -image.Source.Top)
                * Matrix3x2.CreateScale(image.Dest.Width / image.Source.Width, image.Dest.Height / image.Source.Height)
                * Matrix3x2.CreateTranslation(image.Dest.Left, image.Dest.Top)
-           select (VectorDrawing)new VectorDrawing.Shape(new VectorPath(Framed(image.Dest)), new VectorInk.Fill(new VectorPaint.Image(Picture.Of(frame)) { Transform = place })) {
+           select (VectorDrawing)new VectorDrawing.Shape(new VectorPath(Framed(image.Dest)), new VectorPaint.Image(Picture.Of(frame)) { Transform = place }) {
                Opacity = image.Paint is { } paint ? Opacity(paint) : Fraction.MaxValue,
                Blend = blend,
            };
@@ -192,7 +189,7 @@ public static class SvgFile {
                     FocalPoint = At(focal.Start), FocalRadius = focal.StartRadius, Wrap = Wrapped(focal.Mode), Transform = Affine(focal.LocalMatrix), Tint = tint,
                 }),
             PictureShader { Src: { } source, Tile: var tile } repeated => Drawn(source, unit).Map<VectorPaint>(cell =>
-                new VectorPaint.Repeated(cell with { Mask = VectorMask.Clip(new VectorPath(Framed(tile))) }, tile.Width, new Complex(0d, tile.Height)) {
+                new VectorPaint.Pattern(cell with { Mask = VectorMask.Clip(new VectorPath(Framed(tile))) }, tile.Width, new Complex(0d, tile.Height)) {
                     Transform = Affine(repeated.LocalMatrix), Tint = tint,
                 }),
             var shader => IO.fail<VectorPaint>(Fault.Of(ImagingReason.Unsupported, shader.GetType())),
@@ -271,7 +268,7 @@ public static class SvgFile {
 
     private static VectorSegment.Arc Turned(float across, float down, Complex end) => new(across, down, 0d, Large: false, Sweep: true, end);
 
-    private static VectorFillRule Ruled(SKPath path) => path.FillType is SKPathFillType.EvenOdd ? VectorFillRule.EvenOdd : VectorFillRule.NonZero;
+    private static vector_fill_rule Ruled(SKPath path) => path.FillType is SKPathFillType.EvenOdd ? vector_fill_rule.evenodd : vector_fill_rule.nonzero;
 
     private static Complex At(SKPoint point) => new(point.X, point.Y);
 

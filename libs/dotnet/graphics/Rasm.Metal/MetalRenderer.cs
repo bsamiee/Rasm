@@ -8,6 +8,7 @@ using System.Text.Json;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
+using Rasm.Imaging.Color;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
@@ -156,7 +157,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     public Fin<EffectReach> Reach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
-    public Fin<EffectReach> Reach(ImageFilter filter) => Filtering.Reach(filter);
+    public Fin<EffectReach> Reach(PictureStep step)
+        => step switch {
+            ImageFilter filter => Filtering.Reach(filter),
+            QuantizationScheme scheme => QuantizationKernels.Reach(scheme),
+        };
 
     private MetalRenderer(
         IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {

@@ -125,6 +125,8 @@ internal sealed record Workbench {
         Laying = Laying.Rested(),
     };
 
+    internal Workbench Comparing(Subject other, bool leads = false) => this with { Compared = Some(new Comparison(other) { OtherLeads = leads }), Tried = None, Hovered = None };
+
     internal Workbench Divided(Option<Division> division) => this with { Compared = Compared.Map(held => held with { Division = division }) };
 
     internal Workbench Laid => this with { SettingOut = None, Compared = Compared.Map(static held => held.Beside.IsSome ? held with { Division = None } : held) };
@@ -210,7 +212,7 @@ internal sealed record StudioState {
     internal Candidate Edited { get; init; } = new();
     internal Option<Candidate> Rival { get; private init; }
     internal Option<Candidate> Tried { get; private init; }
-    internal GalleryContents Gallery { get; private init; } = GalleryContents.Empty;
+    internal GalleryContents Gallery { get; private init; } = new();
     internal BuildingReading Measured { get; private init; } = BuildingReading.Empty;
     internal Seq<ReachedSurface> Reached { get; private init; }
     internal Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Painted { get; init; }

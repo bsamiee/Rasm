@@ -197,37 +197,21 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     // --- [SUPPORT]
 
     bool ITypeAssistant.ZupportsDraw => definition.HasGeometry;
-
     bool ITypeAssistant.ZupportsBake => definition.HasGeometry;
-
     bool ITypeAssistant.ZupportsLink => definition.Link.IsSome;
-
     bool ITypeAssistant.ZupportsPick => definition.Pick.IsSome;
-
     bool ITypeAssistant.ZupportsReadWrite => true;
-
     bool ITypeAssistant.ZupportsRoundTripping => syntax.IsSome;
-
     bool ITypeAssistant.ZupportsDeform => definition.Geometry.IsSome;
-
     bool ITypeAssistant.ZupportsTransform => definition.Geometry.IsSome;
-
     bool ITypeAssistant.ZupportsBoundingBox => definition.HasGeometry;
-
     bool ITypeAssistant.ZupportsTransformBox => definition.HasGeometry;
-
     bool ITypeAssistant.ZupportsLength => definition.Measures(Metric.Length);
-
     bool ITypeAssistant.ZupportsArea => definition.Measures(Metric.Area);
-
     bool ITypeAssistant.ZupportsAreaCentroid => definition.Measures(Metric.Area);
-
     bool ITypeAssistant.ZupportsVolume => definition.Measures(Metric.Volume);
-
     bool ITypeAssistant.ZupportsVolumeCentroid => definition.Measures(Metric.Volume);
-
     bool ITypeAssistant.ZupportsClosestPoint => definition.HasGeometry;
-
     bool ITypeAssistant.ZupportsFurthestPoint => definition.HasGeometry;
 
     // --- [PARTS]

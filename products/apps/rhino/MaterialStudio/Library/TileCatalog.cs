@@ -49,8 +49,6 @@ internal sealed class MaterialLooks(HashMap<object, Option<Fin<Appearance>>> mea
 }
 
 internal sealed record MaterialQuery {
-    internal static MaterialQuery Everything { get; } = new();
-
     public Option<PhotoRegion> Photo { get; init; }
     public Option<Appearance> Seen { get; init; }
     public Option<Palette> Colors { get; init; }

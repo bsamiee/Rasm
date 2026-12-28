@@ -189,8 +189,8 @@ public closed class Picture : KernelResource {
                 PositionalOperation.Alpha { Convention: var held } => pass.Input.Content.WithAlpha(held),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated { Field: DrawnVectors drawn } => drawn.Reading switch {
-                VectorReading.Ink => new PixelContent.Colors(AlphaConvention.Associated, Some(drawn.Page)),
+            Generated { Field: VectorView view } => view.Reading switch {
+                VectorReading.Ink => new PixelContent.Colors(AlphaConvention.Associated, Some(view.Page)),
                 VectorReading.Shape => new PixelContent.Values { Whole = true },
                 _ => s_values,
             },

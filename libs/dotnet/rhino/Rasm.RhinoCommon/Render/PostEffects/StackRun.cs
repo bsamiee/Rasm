@@ -119,7 +119,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Time = Time,
                Rendering = Rendering,
                Denoiser = Reaching.Map<Func<GuidePrefilter, Fin<EffectReach>>>(static renderer => renderer.Reach),
-               Reads = Reaching.Map<Func<ImageFilter, Fin<EffectReach>>>(static renderer => renderer.Reach),
+               Reads = Reaching.Map<Func<PictureStep, Fin<EffectReach>>>(static renderer => renderer.Reach),
                Guides = Measured(needs.RequestedGuides, held, static role => new Picture.Guide(role), loaded ? size : source, meters)
                    .Map((role, plane) => Windowed(plane, source, size, Sampled(role), window, loaded)),
            }, static (context, samples) => context with { Samples = samples })

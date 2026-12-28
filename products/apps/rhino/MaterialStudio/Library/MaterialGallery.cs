@@ -34,15 +34,13 @@ namespace MaterialStudio.Library;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record GalleryPosition {
-    public MaterialQuery Query { get; init; } = MaterialQuery.Everything;
+    public MaterialQuery Query { get; init; } = new();
     public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromMeters(1d);
     public bool SelectionOnly { get; init; }
     public Option<Key> Tile { get; init; }
 }
 
 internal sealed record GalleryContents {
-    internal static GalleryContents Empty { get; } = new();
-
     internal Seq<MaterialTile> Saved { get; init; }
     internal Option<(FilePath File, Option<Fin<Photo>> Opened)> Opening { get; init; }
     internal MaterialLooks Looks { get; init; } = new([]);
@@ -282,7 +280,9 @@ internal static class MaterialGallery {
             Actions = [
                 Row.Run<MaterialTile>("Apply", held => (Offered(state, held), state.Target).Apply((subject, target) => state.Assign(subject, target)).As()) with { Shown = _ => state.Target.IsSucc },
                 Row.Run<MaterialTile>("Work on It", held => Taken(state, held)),
-                Row.Run<MaterialTile>("Compare with This", held => held.Offered.Map(subject => state.Bring(bench => bench with { Compared = Some(new Comparison(subject)) }))),
+                Row.Run<MaterialTile>("Compare with This", held => held.Offered.Map(subject => state.Bring(bench => bench.Comparing(subject)) >> StudioPanel.Open(state.Document, StudioTools.Compare))) with {
+                    Shown = _ => state.Appearance.IsSome,
+                },
                 Row.Run<MaterialTile>("Select Its Uses", held => Stored(held).Map(entry => new MaterialTarget.Uses(entry.Id).Select(state.Document).Map(static _ => unit))) with {
                     Shown = static held => held.Entry.IsSome,
                 },
@@ -370,7 +370,7 @@ internal static class MaterialGallery {
 
     private static Preference<GalleryPosition> Place { get; } = Preference.Current(new GalleryPosition());
 
-    private static Ref<GalleryContents> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(GalleryContents), static _ => Ref(GalleryContents.Empty));
+    private static Ref<GalleryContents> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(GalleryContents), static _ => Ref(new GalleryContents()));
 
     internal static IO<GalleryContents> Read(RhinoDoc doc) => Held(doc).ValueIO;
 

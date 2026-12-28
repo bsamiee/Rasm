@@ -102,7 +102,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
                 _ = Session.Run(
                     from model in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: InstanceId))
                     from edited in GripTool.Edit(model, this)
-                    select unit).IfFail(static error => error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error))) {
+                    select unit).IfFail(static error => SolveNotice.Cancels(error) ? unit : Session.Failed(error))) {
             CloseOnActivate = true,
             Enabled = CanDrag,
         }).ToSeq();
@@ -133,7 +133,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
             from started in IO.lift(() => Fault.Unless(Editor.BeginRhinoGetter(document), RhinoReason.Declined, typeof(T)))
             from value in pick
             select value).OnMainThread)
-            .IfFail(static error => (error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error)).Return(Option<TResult>.None)).ValueUnsafe();
+            .IfFail(static error => (SolveNotice.Cancels(error) ? unit : Session.Failed(error)).Return(Option<TResult>.None)).ValueUnsafe();
 
     // --- [MODIFIERS]
 
@@ -172,7 +172,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
             IO<Tree<T>> work = enabled.Fold(changed, static (held, modifier) => held.Bind(modifier.Apply));
             _ = Session.Run(work.Scoped(Some(scope))).Match(
                 Succ: processed => fun(() => intermediateResult.SetTree(processed))(),
-                Fail: error => error.IsCancellation || error.Is(Errors.Cancelled)
+                Fail: error => SolveNotice.Cancels(error)
                     ? unit : fun(() => intermediateResult.AddMessage(Message.Error(Nomen.Name, error.Message)))());
         });
         return base.ProcessResult(solution, intermediateResult);
