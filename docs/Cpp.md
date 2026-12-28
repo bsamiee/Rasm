@@ -325,7 +325,8 @@ Member options from `package.cmake`:
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
 Triplets:
-- `llvm` is the base triplet: static ports on a dynamic CRT, built Release alone outside Windows, and every other triplet includes it
+- `llvm` is the base triplet: static ports, built Release alone outside Windows, and every other triplet includes it
+- Windows ports and libraries link Microsoft's C++ runtime statically, as neither Windows nor .NET installs its DLLs
 - System name, `CMAKE_CROSSCOMPILING=OFF`, and `CMAKE_SYSTEM_PROCESSOR` keep vcpkg from building a port as a cross build
 - `VCPKG_ENV_PASSTHROUGH` hashes `MACOSX_DEPLOYMENT_TARGET`, `SDKROOT`, and `VCPKG_ABI_ENVIRONMENT_ID` into ABIs, and `PATH` passes unhashed
 - `VCPKG_HASH_ADDITIONAL_FILES` covers toolchains, triplets, SDK version and libc++ configuration, and Unreal’s `Build.version`

@@ -9,7 +9,7 @@ vcpkg_from_github(
 
 # --- [BUILD] ----------------------------------------------------------------------------
 
-vcpkg_check_linkage(ONLY_DYNAMIC_LIBRARY)
+set(VCPKG_LIBRARY_LINKAGE dynamic)
 set(VCPKG_BUILD_TYPE release)
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/CMakeLists.txt" DESTINATION "${SOURCE_PATH}")
 vcpkg_cmake_configure(SOURCE_PATH "${SOURCE_PATH}")
