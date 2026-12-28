@@ -88,15 +88,15 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
         => new Picture.Generated(Camera.Lens.Extent, new SurfacePicture(this with { Before = None }, work) { Scene = scene, Table = table });
 }
 
-[Description("What a view of surfaces can show. Each effect draws the same over the picture of a chain")]
-public readonly union SurfaceWork(AmbientOcclusion, SunShadow, SurfaceReflection, SurfaceRelief, SurfaceTones, DepthRelight, SurfacePrint, SurfaceReading);
+[Description("What a view of surfaces can show. An effect among them draws the same over the picture of a chain")]
+public readonly union SurfaceWork(AmbientOcclusion, SunShadow, SurfaceReflection, SurfaceRelief, SurfaceTones, SurfaceTexture, DepthRelight, SurfacePrint, SurfaceReading);
 
 public sealed record SurfacePicture(ViewSurface View, SurfaceWork Work) : ProceduralField {
     public Option<Picture> Scene { get; init; }
     public Option<Picture> Table { get; init; }
 
     [Description("Whether the picture holds numbers in place of colors")]
-    internal bool Counts => Work is SurfaceReading || (Scene.IsNone && Work is AmbientOcclusion or SunShadow);
+    internal bool Counts => Work is SurfaceReading or SurfaceTexture { Relief.IsSome: true } || (Scene.IsNone && Work is AmbientOcclusion or SunShadow);
 }
 
 [Description("A number read from each pixel of a surface, in red with its coverage in green")]

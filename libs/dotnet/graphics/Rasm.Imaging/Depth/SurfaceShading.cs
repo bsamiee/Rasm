@@ -345,3 +345,34 @@ public sealed record SurfaceTones(
            select Some<EffectResult>(new EffectResult.Layer(context.Encoded(
                surface.Drawn(tones, context.Decoded(input), sphere.Map(frame => Picture.Of(frame, ColorEncoding.Linear(context.Working)))))));
 }
+
+[Description("A picture laid over surfaces again and again from the planes they face. It gives a color, over the picture drawn on, or the normals of its relief")]
+public sealed record SurfaceTexture(
+    [property: Description("Linear color, or directions with right in red and up in green, its first row at the top")] Picture Picture,
+    [property: Description("Width and height of one repeat")] UnitsNet.Length Tile) {
+    [Description("Plane it starts on, upright along its up. It lies on the planes square to that one as well")]
+    public ScenePlane Plane { get; init; } = ScenePlane.Level;
+    public Angle Turn { get; init; } = Angle.Zero;
+
+    [Description("Height of the relief its directions give. Without one the picture is a color")]
+    public Option<float> Relief { get; init; }
+
+    [Description("Whether those directions run from -1 to 1, in place of 0 to 1")]
+    public bool Signed { get; init; }
+
+    [Description("Power by which one plane gives way to the next on a turning surface")]
+    [Range(1f, 32f), Usual(1d, 16d)] public float Sharpness { get; init; } = 4f;
+
+    [Description("Share of a repeat by which copies move apart, so that no repeat shows. 0 lays the plain tile")]
+    [Range(0f, 1f)] public float Shifting { get; init; }
+
+    [Description("Share of a whole turn by which copies turn apart")]
+    [Range(0f, 1f)] public float Turning { get; init; }
+
+    [Description("Power by which one copy gives way to the next")]
+    [Range(1f, 16f), Usual(1d, 8d)] public float Blend { get; init; } = 4f;
+
+    [Description("Number of the material that has the texture. Without one every material has")]
+    public Option<uint> Material { get; init; }
+    public int Seed { get; init; }
+}

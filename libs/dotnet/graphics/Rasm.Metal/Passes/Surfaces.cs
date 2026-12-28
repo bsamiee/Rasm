@@ -27,7 +27,7 @@ internal static class Surfaces {
                             from row in PixelFrame.Row(ramp.Samples.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(drawn.View.Working)))
                             select drawn with { Table = Picture.Of(row) }),
             SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Dashes.Count <= (int)ShadingTypes.hatch_most_dashes), ImagingReason.Miscounted, print.Marks).Map(_ => drawn),
-            AmbientOcclusion or SurfaceReflection or SurfaceRelief or SurfaceReading => Fin.Succ(drawn),
+            AmbientOcclusion or SurfaceReflection or SurfaceRelief or SurfaceTexture or SurfaceReading => Fin.Succ(drawn),
         }).Map(ready => Work.Draw(ready, extent, Drawn));
 
     private static unsafe IO<Unit> Drawn(CommandScope scope, SurfacePicture drawn, MPSImage destination) {
@@ -60,6 +60,14 @@ internal static class Surfaces {
                 .. Seen<viewport_tone_role>(view), (viewport_tone_role.table, drawn.Table), (viewport_tone_role.color, drawn.Scene),
                 (viewport_tone_role.measure, view.Measure), (viewport_tone_role.tint, view.Tint),
             ]),
+            SurfaceTexture texture => from picture in IO.pure(texture.Picture.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated
+                                          ? new Picture.Positional(texture.Picture, new PositionalOperation.Alpha(AlphaConvention.Straight)) : texture.Picture)
+                                      from texels in scope.Texture(picture)
+                                      from laid in scope.Record(nameof(Planners.viewport_texture_plan), _ => Textured(view, texture, (uint)texels.Width, (uint)texels.Height),
+                                          (viewport_texture_role.result, destination), [
+                                              .. Seen<viewport_texture_role>(view), (viewport_texture_role.picture, picture), (viewport_texture_role.under, drawn.Scene),
+                                          ])
+                                      select laid,
             DepthRelight relight => scope.Record(nameof(Planners.imaging_relight_plan), pins => Relit(view, relight, pins), (relighting_role.picture, destination), [
                 (relighting_role.scene, drawn.Scene), (relighting_role.depth, view.Located ? view.Read(new SurfaceReading.Distance()) : view.Points),
                 (relighting_role.normals, view.Normals), (relighting_role.albedo, view.Albedo), (relighting_role.light, view.Light),
@@ -131,6 +139,24 @@ internal static class Surfaces {
                 .IfNone(() => Vector3.TransformNormal(new(-0.4f, 0.6f, 0.7f), view.Camera.ViewToWorld))),
             turn = (float)tones.Turn.Radians, material = tones.Kept, highlight = tones.Highlight, shininess = tones.Shininess, colors = (uint)tones.Materials.Count,
         };
+
+    private static viewport_texturing Textured(ViewSurface view, SurfaceTexture texture, uint columns, uint rows) {
+        viewport_texturing laid = new() {
+            texture = new viewport_texture {
+                camera = view.Camera.Metric(), tile = (float)texture.Tile.Meters, turn = (float)texture.Turn.Radians, sharpness = texture.Sharpness,
+                shifting = texture.Shifting, turning = texture.Turning, blend = texture.Blend, relief = texture.Relief.IfNone(0f),
+                material = texture.Material.IfNone((uint)InternalMetalTypes.viewport_every_surface), seed = unchecked((uint)texture.Seed),
+                map = (texture.Relief.IsSome, texture.Signed) switch {
+                    (true, true) => viewport_texture_map.signed_normal,
+                    (true, false) => viewport_texture_map.normal,
+                    (false, _) => texture.Picture.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque ? viewport_texture_map.opaque : viewport_texture_map.color,
+                },
+            },
+            sheet = Sheet(texture.Plane), columns = columns, rows = rows,
+        };
+        Place(view.Origin).CopyTo(laid.scene);
+        return laid;
+    }
 
     private static viewport_tone_axis Followed(SurfaceTone tone, LevelRange values) => new() { tone = tone.Code(), range = new Vector2(values.Low, values.High) };
 
