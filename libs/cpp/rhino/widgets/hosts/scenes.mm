@@ -446,7 +446,7 @@ private:
         std::ranges::for_each(restyled, [&](CDisplayPipelineAttributes& display) {
             std::array<std::optional<const Attribute&>, std::variant_size_v<decltype(Attribute::value)>> last{};
             std::ranges::for_each(looks_at(drawn, &Object_display_attributes::restyles) | std::views::transform(&Object_display_attributes::attributes) | std::views::join,
-                [&last](const Attribute& stated) { last.at(stated.value.index()).emplace(stated); });
+                [&last](const Attribute& stated) { last[stated.value.index()].emplace(stated); });
             std::ranges::for_each(last | std::views::join, [&display, scale = viewport::pixel_scale_of(pipeline)](const Attribute& stated) { stated.apply(display, scale); });
         });
     }
