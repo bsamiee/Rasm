@@ -159,12 +159,13 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
     }
 
     private static AXChartDescriptor Described(ChartDescription chart, QuantityFormat format) {
-        Seq<(PhysicalAxis Along, AXNumericDataAxisDescriptor Axis)> axes = chart.Axes.Map(held => (held.Along, new AXNumericDataAxisDescriptor(held.Title.IfNone(""),
+        Seq<(PhysicalAxis Along, AXNumericDataAxisDescriptor Axis)> axes = chart.Axes.Map(held => (held.Along, new AXNumericDataAxisDescriptor(
+            (held.Title || held.Axis.Name || held.Axis.Unit).IfNone(() => $"{held.Axis.Spoken(held.Axis.Domain.Low, format)} – {held.Axis.Spoken(held.Axis.Domain.High, format)}"),
             held.Axis.Domain.Low, held.Axis.Domain.High, [.. chart.Gridlines.Find(held.Along).IfNone([]).Map(static at => NSNumber.FromFloat(at))],
             value => new NSString(held.Axis.Spoken((float)value, format))))).Strict();
         Option<AXNumericDataAxisDescriptor> across = axes.Find(static held => held.Along == PhysicalAxis.Horizontal).Map(static held => held.Axis);
         Option<AXNumericDataAxisDescriptor> up = axes.Find(static held => held.Along == PhysicalAxis.Vertical).Map(static held => held.Axis);
-        return new(chart.Title, chart.Summary.ValueUnsafe(), across.IfNone(static () => new AXNumericDataAxisDescriptor("", 0d, 1d, [], static _ => new NSString())), up.ValueUnsafe(),
+        return new(chart.Title, chart.Summary.ValueUnsafe(), across.IfNone(() => new AXNumericDataAxisDescriptor(chart.Title, 0d, 1d, [], static _ => new NSString())), up.ValueUnsafe(),
             [.. chart.Series.Map(series => new AXDataSeriesDescriptor(series.Label, series.Figure.Continuous,
                 [.. series.Figure.Tabular(series.Plane, format).Map(static row => new AXDataPoint(AXDataPointValue.CreateValueWithNumber(row.Datum.Value.X),
                     AXDataPointValue.CreateValueWithNumber(row.Datum.Value.Y), additionalValues: null, row.Formatted))]))]);
