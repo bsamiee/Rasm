@@ -308,7 +308,8 @@ inline auto glowing(const float temperature) -> float3 {
     const uint cells = frame.grids != 0U ? leaving[frame.cells] : 0U;
     const uint offspring = frame.offspring != 0U ? children[store.living] : 0U;
     const uint waited = fold(Steps<simulation_particle_source_limit>(), metal::addsat(cells, offspring), [&](const uint source, const uint sum) { return metal::addsat(sum, store.waiting[source]); });
-    const uint wanted = fold(Steps<simulation_particle_batch_limit>(frame.batches), waited, [&](const uint batch, const uint sum) { return metal::addsat(sum, batches[batch].count); });
+    const Steps<simulation_particle_batch_limit> scheduled(frame.batches);
+    const uint wanted = fold(scheduled, waited, [&](const uint batch, const uint sum) { return metal::addsat(sum, batches[batch].count); });
     const uint lasting = sums[store.living];
     const bool renews = frame.overflow == simulation_particle_overflow_oldest;
     const uint evicted = renews ? metal::subsat(lasting + metal::min(wanted, frame.capacity), frame.capacity) : 0U;
@@ -316,7 +317,7 @@ inline auto glowing(const float temperature) -> float3 {
     const uint free = frame.capacity - survivors;
     const bool waits = frame.overflow == simulation_particle_overflow_wait;
     each(Steps<simulation_particle_source_limit>(), [&](const uint source) { next.waiting[source] = 0U; });
-    const uint entries = simulation_particle_source_limit + frame.batches;
+    const uint entries = simulation_particle_source_limit + scheduled.count;
     const uint admitted = fold(Steps<simulation_particle_source_limit + simulation_particle_batch_limit>(entries), 0U, [&](const uint entry, const uint before) {
         const auto owed = [&] {
             const uint count = store.waiting[entry];
