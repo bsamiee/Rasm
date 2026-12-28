@@ -40,7 +40,7 @@ def scan(tmp_path: Path, listing: Listing) -> tuple[TextureSet, NDArray[numpy.fl
 @pytest.fixture(scope="module")
 def listing(tmp_path_factory: pytest.TempPathFactory) -> Listing:
     """Read the properties the shader library declares."""
-    return settled(Listing.read([material_listing(tmp_path_factory.mktemp("listing") / "materials.json")]))
+    return settled(Listing.read([material_listing(tmp_path_factory.mktemp("listing") / "materials.json", "graphics/materials/texel.h")]))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

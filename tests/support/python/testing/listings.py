@@ -53,11 +53,11 @@ def listed(records: Mapping[str, str], functions: Mapping[str, str], cases: Mapp
     }
 
 
-def material_listing(target: Path, /) -> Path:
-    """Lists every material stage and property from its declarations, with no shader compiled."""
+def material_listing(target: Path, /, *packages: str) -> Path:
+    """Lists packages or headers under `libs/cpp` from their declarations, every material stage and property where none is named, with no shader compiled."""
     include = _ROOT / "libs/cpp"
     enter = ("env", "-u", "LD_LIBRARY_PATH", "flakenv", "exec", "--dev-shell", "default", "--")
-    subprocess.run((*enter, include / "graphics/shading/listing/listing.sh", target, include, "graphics/materials", "graphics/shading"), check=True)
+    subprocess.run((*enter, include / "graphics/shading/listing/listing.sh", target, include, *(packages or ("graphics/materials", "graphics/shading"))), check=True)
     return target
 
 
