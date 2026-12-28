@@ -43,7 +43,7 @@ public static class ComponentIcons {
 
     extension(IconContext drawing) {
         public IconContext Treated(Func<IconContext, IconContext> treatment)
-            => (drawing.Filter, treatment(drawing.WithFilter(null))) switch {
+            => (drawing.Filter, treatment(drawing.WithFilter(filter: null))) switch {
                 ( { } prior, { Filter: { } next } treated) => treated.WithFilter(color => next(prior(color))),
                 (var prior, { Filter: null } treated) => treated.WithFilter(prior),
                 (_, var treated) => treated,

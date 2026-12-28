@@ -39,7 +39,7 @@ public static class HostTypes {
     }
 
     private static Type Bound<THost>(Type type, Seq<object> bound) where THost : class
-        => Parameters<THost>().Zip(bound).Iter(held => type.GetField(held.First.Name!)!.SetValue(null, held.Second)).Return(type);
+        => Parameters<THost>().Zip(bound).Iter(held => type.GetField(held.First.Name!)!.SetValue(obj: null, held.Second)).Return(type);
 
     private static Seq<ParameterInfo> Parameters<THost>() where THost : class => toSeq(Inherited<THost>().GetParameters()).Strict();
 

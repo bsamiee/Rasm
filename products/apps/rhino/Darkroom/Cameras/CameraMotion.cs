@@ -278,7 +278,7 @@ internal static class CameraMotion {
 internal static class CameraCommands {
     private static Seq<Row<AnimationSeries>> Steps => [
         .. CameraMotion.Steps.Map(static step => Stepped(step.Name, step.Change)),
-        .. Seq(false, true).Bind(static target => CameraMotion.PathSteps.Map(step => Stepped(target ? $"Target {step.Name}" : step.Name,
+        .. Seq(a: false, b: true).Bind(static target => CameraMotion.PathSteps.Map(step => Stepped(target ? $"Target {step.Name}" : step.Name,
             kind => kind.Paths().Find(path => path.Target == target).Bind(step.Change)))),
     ];
 

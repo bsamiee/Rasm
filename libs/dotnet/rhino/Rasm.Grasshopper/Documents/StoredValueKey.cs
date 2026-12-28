@@ -51,10 +51,10 @@ public sealed record StoredValueKey<T>(string Name) where T : notnull {
     }
 
     internal Fin<Option<Node>> Parse(string text)
-        => Conversions.Present(text).Traverse(encoded => Try.lift(() => Conversions.Cast<Node>(GrasshopperIO.IO.ReadNodeFromByteArray(Convert.FromBase64String(encoded), null), Name)).Run()
+        => Conversions.Present(text).Traverse(encoded => Try.lift(() => Conversions.Cast<Node>(GrasshopperIO.IO.ReadNodeFromByteArray(Convert.FromBase64String(encoded), pathHint: null), Name)).Run()
             .MapFail(error => Fault.Of(RhinoReason.Unreadable, Name, inner: error))).As();
 
-    internal Fin<string> Print(T value) => Encode(s_value, value).Map(static node => Convert.ToBase64String(GrasshopperIO.IO.WriteNodeToByteArray(node, null)));
+    internal Fin<string> Print(T value) => Encode(s_value, value).Map(static node => Convert.ToBase64String(GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint: null)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -160,7 +160,7 @@ public sealed record FrameLayers {
             Enumerable.Sequence(ids.Window.Top, ids.Window.Bottom - 1, rows).IterM(top =>
                 ids.Read(Rectangle.Intersect(ids.Window, ids.Window with { Y = top, Height = rows })).Bind(part => IO.lift(() => {
                     ReadOnlyMemory2D<Vector4> view = part.View;
-                    ParallelHelper.For2D(..view.Height, ..view.Width, new Marking(view, id => !Volatile.Read(ref present[id]), id => Volatile.Write(ref present[id], true)));
+                    ParallelHelper.For2D(..view.Height, ..view.Width, new Marking(view, id => !Volatile.Read(ref present[id]), id => Volatile.Write(ref present[id], value: true)));
                 }))).Map(_ => present));
     }
 

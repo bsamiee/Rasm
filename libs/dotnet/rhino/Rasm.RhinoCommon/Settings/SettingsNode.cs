@@ -33,7 +33,7 @@ internal sealed record SettingAccess<T>(
 
     internal Fin<Option<T>> ReadFrom(PersistentSettings settings, string name, bool rest = false)
         => Find(settings, name) is { } entry
-            ? Read(entry, rest).Bind(found => rest || found.IsSome ? found : Read(entry, true))
+            ? Read(entry, rest).Bind(found => rest || found.IsSome ? found : Read(entry, arg2: true))
             : Option<T>.None;
 }
 
@@ -133,7 +133,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
                 SettingValue? existing = access.Find(settings, name);
                 return registered.GetValue(existing ?? settings.GetValue(name, access.NativeType), entry => {
                     rule.Iter(accept => access.Guard(settings, name, accept));
-                    access.Write(entry, true, value);
+                    access.Write(entry, arg2: true, value);
                     if (existing is null && typeof(T) == typeof(string))
                         entry.SetValue(isDefault: false, entry.GetValue(isDefault: true), setChangedFlag: false);
                     Conceal(settings, name);
@@ -160,8 +160,8 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
     private IO<Unit> Write<T>(PersistentSettings settings, string name, SettingAccess<T> access, Option<T> value) where T : notnull {
         IO<Unit> stored = value.Match(
             Some: held => from entry in IO.lift(() => settings.GetValue(name, access.NativeType))
-                          from put in IO.lift(() => access.Write(entry, false, held))
-                          from read in IO.lift(() => access.Read(entry, false))
+                          from put in IO.lift(() => access.Write(entry, arg2: false, held))
+                          from read in IO.lift(() => access.Read(entry, arg2: false))
                           from landed in IO.lift(Fault.Unless(read.Exists(actual => Preference.Same(actual, held)), RhinoReason.Invalid, name))
                           from concealed in IO.lift(() => Conceal(settings, name))
                           select unit,
@@ -326,9 +326,9 @@ internal static class SettingAccess {
             (entry, rest) => Found(entry, rest).Map(static found => found.Map(static read => read.State)),
             (entry, rest, value) => s_text.Write(entry, rest, plain
                 ? Enum.Format(typeof(T), value, rest ? "D" : "G")
-                : Preference.Encoded(name, value, rest ? None : s_text.Read(entry, false).IfFail(static _ => None), migrations)),
+                : Preference.Encoded(name, value, rest ? None : s_text.Read(entry, arg2: false).IfFail(static _ => None), migrations)),
             (node, key, check) => s_text.Guard(node, key, text => Read(text).Exists(read => check(read.State)))) {
-            Refused = entry => Found(entry, false).Map(static found => found.Map(static read => read.Refused).IfNone([])),
+            Refused = entry => Found(entry, rest: false).Map(static found => found.Map(static read => read.Refused).IfNone([])),
         };
 
         Fin<Option<(T State, Seq<(Key Setting, Error Reason)> Refused)>> Found(SettingValue entry, bool rest)

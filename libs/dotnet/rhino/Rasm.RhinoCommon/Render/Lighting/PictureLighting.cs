@@ -243,7 +243,7 @@ public sealed record PictureLighting {
 
     public IO<PictureLighting> Rendered(RhinoDoc doc, RenderSettingsSource settings, Renderer renderer)
         => (from drawn in renderer.Id
-            from cycles in CyclesSettings.PlugInId.Map(id => id == drawn) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(false))
+            from cycles in CyclesSettings.PlugInId.Map(id => id == drawn) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(value: false))
             from effects in EffectList.Read(settings)
             from lit in RenderSettingsSource.Read(settings, held => Rendered(doc, held, cycles, effects))
             select lit).OnMainThread;
