@@ -8,13 +8,9 @@
 
 constexpr constant uint word_bits = CHAR_BIT * sizeof(uint);
 constexpr constant uint row_levels = 12U;
-constexpr constant uint digit_bits = 8U;
-constexpr constant uint radix_turns = radix_block / radix_threads;
-constexpr constant uint radix_simdgroups = radix_threads / least_lanes;
-constexpr constant uint radix_most_blocks = 1U << 20U;
 constexpr constant uint row_most_texels = 1U << 15U;
 
-static_assert(1U << row_levels == sort_row_texels && 1U << digit_bits == radix_digits);
+static_assert(1U << row_levels == sort_row_texels);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,17 +27,6 @@ static inline auto row_key(const float4 value, const int channel) -> Row_key {
     const bool member = !spanned || value.y != float(span_place_outside);
     const uint rank = ordered_float(spanned ? value.x : value[metal::abs(channel) - 1]);
     return {channel < 0 ? ~rank : rank, (uint(member) << 1U) | uint(spanned && value.z != 0.0F), !member || (spanned && value.y == float(span_place_start))};
-}
-
-static inline auto active_lanes(const bool participates) -> metal::simd_vote::vote_t { return static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(participates)); }
-
-static inline auto matching_lanes(const uint digit, const bool valid, const uint lanes) -> metal::simd_vote::vote_t {
-    const auto participating = metal::extract_bits(active_lanes(valid), 0U, lanes);
-    return fold(Steps<digit_bits>(), participating, [&](const uint bit, const metal::simd_vote::vote_t alike) {
-        const bool raised = ((digit >> bit) & 1U) != 0U;
-        const auto votes = active_lanes(raised);
-        return alike & (raised ? votes : ~votes);
-    });
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -131,81 +116,4 @@ static inline auto matching_lanes(const uint digit, const bool valid, const uint
 [[kernel]] void imaging_normal_scores(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]]) {
     const uint2 position = grid_position();
     output.write(normal_quantile_from_tail(ranks.read(position)), position);
-}
-
-// --- [RADIX_SORT]
-
-[[kernel, required_threads_per_threadgroup(radix_threads, 1, 1)]] void imaging_radix_count(const device uint2* keys [[buffer(0)]],
-    device uint* offsets [[buffer(1)]],
-    constant Radix_pass& settings [[buffer(2)]],
-    const uint group [[threadgroup_position_in_grid]],
-    const uint lane [[thread_index_in_threadgroup]]) {
-    threadgroup metal::atomic_uint counts[radix_digits];
-    const Radix_pass pass = settings;
-    metal::atomic_store_explicit(&counts[lane], 0U, metal::memory_order_relaxed);
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(Steps<radix_turns>(), [&](const uint turn) {
-        const uint index = group * radix_block + turn * radix_threads + lane;
-        const bool held = index < pass.count;
-        return histogram_vote(&counts[0], held ? radix_digit(pass, keys[index].x) : 0U, uint(held));
-    });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    offsets[lane * radix_blocks(pass) + group] = metal::atomic_load_explicit(&counts[lane], metal::memory_order_relaxed);
-}
-
-[[kernel]] void imaging_radix_offsets(device uint* offsets [[buffer(1)]], constant Radix_pass& settings [[buffer(2)]], const uint digit [[threadgroup_position_in_grid]]) {
-    const uint blocks = radix_blocks(settings);
-    device uint* const row = offsets + digit * blocks;
-    const uint total =
-        simd_scan<radix_most_blocks / least_lanes>(blocks, [&](const uint block) { return row[block]; }, [&](const uint block, const uint through) { row[block] = through - row[block]; });
-    static_cast<void>(metal::simd_is_first() ? (offsets[radix_digits * blocks + digit] = total) : total);
-}
-
-[[kernel, required_threads_per_threadgroup(radix_threads, 1, 1)]] void imaging_radix_scatter(const device uint2* keys [[buffer(0)]],
-    const device uint* offsets [[buffer(1)]],
-    constant Radix_pass& settings [[buffer(2)]],
-    device uint2* sorted [[buffer(3)]],
-    const uint group [[threadgroup_position_in_grid]],
-    const uint index [[thread_index_in_threadgroup]],
-    const uint lane [[thread_index_in_simdgroup]],
-    const uint lanes [[threads_per_simdgroup]],
-    const uint wave [[simdgroup_index_in_threadgroup]],
-    const uint waves [[simdgroups_per_threadgroup]]) {
-    threadgroup uint starts[radix_simdgroups][radix_digits];
-    threadgroup uint bases[radix_digits];
-    threadgroup ushort ranks[radix_block];
-    const Radix_pass pass = settings;
-    const uint blocks = radix_blocks(pass);
-    const auto slot = [&](const uint turn) { return (wave * radix_turns + turn) * lanes + lane; };
-    const auto held = [&](const uint at) { return group * radix_block + at < pass.count; };
-    const auto digit = [&](const uint at) { return radix_digit(pass, keys[group * radix_block + at].x); };
-    each(Steps<radix_simdgroups>(waves), [&](const uint each_wave) { starts[each_wave][index] = 0U; });
-    each(Steps<1U>(uint(wave == 0U)), [&](const uint) {
-        return simd_scan<radix_digits>(
-            radix_digits, [&](const uint at) { return offsets[radix_digits * blocks + at]; }, [&](const uint at, const uint through) { bases[at] = through - offsets[radix_digits * blocks + at]; });
-    });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(Steps<radix_turns>(), [&](const uint turn) {
-        const uint at = slot(turn);
-        const bool present = held(at);
-        const uint value = present ? digit(at) : 0U;
-        const auto alike = matching_lanes(value, present, lanes);
-        const uint rank = uint(metal::popcount(metal::extract_bits(alike, 0U, lane)));
-        const uint before = starts[wave][value];
-        ranks[at] = ushort(before + rank);
-        metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
-        static_cast<void>(present && rank == 0U ? (starts[wave][value] = before + uint(metal::popcount(alike))) : 0U);
-        metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
-    });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    static_cast<void>(fold(Steps<radix_simdgroups>(waves), bases[index] + offsets[index * blocks + group], [&](const uint each_wave, const uint start) {
-        const uint count = starts[each_wave][index];
-        starts[each_wave][index] = start;
-        return start + count;
-    }));
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(Steps<radix_turns>(), [&](const uint turn) {
-        const uint at = slot(turn);
-        return held(at) ? (sorted[starts[wave][digit(at)] + ranks[at]] = keys[group * radix_block + at]).x : 0U;
-    });
 }

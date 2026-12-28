@@ -12,7 +12,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { sort_row_texels = 1U << 12U, radix_digits = 1U << 8U, radix_threads = 1U << 8U, radix_block = 1U << 12U };
+enum { sort_row_texels = 1U << 12U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,13 +28,6 @@ typedef struct imaging_row_sort {
     int32_t channel MEANING("Lane of the keys to sort by, counted from 1 and below 0 for the greatest first. 0 for the spans of a table of lines");
 } imaging_row_sort;
 
-typedef struct Radix_pass {
-    uint32_t count MEANING("Pairs of a key and a value to sort");
-    uint32_t shift MEANING("Lowest bit of the digit this pass sorts by: 0, 8, 16, then 24");
-    uint32_t descending;
-} Radix_pass;
-
-static_assert(sizeof(Radix_pass) == 12U && alignof(Radix_pass) == 4U);
 static_assert(sizeof(imaging_row_sort) == 4U && alignof(imaging_row_sort) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -55,8 +48,4 @@ static inline auto ordered_float(const float value) -> uint {
     const uint bits = as_type<uint>(value);
     return (bits & sign) != 0U ? 0U - bits : bits | sign;
 }
-
-static inline auto radix_digit(const Radix_pass pass, const uint key) -> uint { return (pass.descending != 0U ? ~key : key) >> pass.shift & (radix_digits - 1U); }
-
-static inline auto radix_blocks(const Radix_pass pass) -> uint { return (pass.count + radix_block - 1U) / radix_block; }
 #endif

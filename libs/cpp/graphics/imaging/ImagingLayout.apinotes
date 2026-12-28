@@ -66,9 +66,6 @@ Enumerators:
     - { Name: sort_row_texels, SwiftName: Spans_parameters.rowLimit }
     - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }
     - { Name: sort_walk_taps, SwiftName: Spans_parameters.walkTaps }
-    - { Name: radix_digits, SwiftName: Radix_pass.digits }
-    - { Name: radix_threads, SwiftName: Radix_pass.threads }
-    - { Name: radix_block, SwiftName: Radix_pass.block }
     - { Name: hue_curve_kind_code_hue_hue, SwiftName: hueVsHue }
     - { Name: hue_curve_kind_code_hue_sat, SwiftName: hueVsSaturation }
     - { Name: hue_curve_kind_code_hue_lum, SwiftName: hueVsLuma }
