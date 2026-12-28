@@ -136,7 +136,9 @@ public closed record RenderSettingsSource {
 
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
         => new(Read(source, static settings => IO.lift(() => settings.AttachedDictionary.Clone())),
-            edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary)))));
+            edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary))))) {
+            Changed = source is Live { Document: var doc } ? Some(EffectList.Changed(doc)) : None,
+        };
 
     // --- [RESTORATION]
 

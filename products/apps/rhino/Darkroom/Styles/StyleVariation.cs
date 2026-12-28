@@ -323,7 +323,7 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
             Setting(owner).Write(Some(stored.IfNone([]).Filter(style => style.Id != id).Strict())));
 
     private static Preference<Option<Seq<Stored>>> Setting(Guid owner)
-        => Preference.Stored<Seq<Stored>>(new SettingsNode(new SettingsRoot.PlugInNode(owner)), new Key.Named(nameof(StyleVariation)));
+        => Preference.Stored<Seq<Stored>>(SettingsNode.Of(owner), new Key.Named(nameof(StyleVariation)));
 }
 
 internal sealed record StyleEdits(string Name) {

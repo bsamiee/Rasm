@@ -11,52 +11,37 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Settings;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record PreferenceSource {
-    public sealed record Node(SettingsNode Settings, bool Hidden = false) : PreferenceSource {
-        internal void Conceal(PersistentSettings settings, string name) {
-            if (Hidden)
-                settings.HideSettingFromUserInterface(name);
-        }
+public readonly union PreferenceSource(SettingsNode, DictionaryOwner, Func<string, Preference<Option<string>>>) {
+    public static PreferenceSource Of(RhinoDoc doc, KeyName section)
+        => Text(name => new(
+            Entry(doc, name, Some(section)), text => Write(doc, name, text, Some(section)), DocumentEvents.UserTextChanged.In(doc).Signal()));
 
-        internal Preference<Option<T>> Open<T>(
-            string name, Option<T> fallback, Option<Func<T, bool>> rule, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
-            SettingAccess<T> access = SettingAccess.Of(text => Preference.Decoded(name, fallback, text, migrations));
-            ConditionalWeakTable<SettingValue, SettingValue> registered = [];
-            IO<PersistentSettings> opened = fallback.Match(
-                Some: value => Settings.Created.Map(settings => {
-                    SettingValue? existing = access.Find(settings, name);
-                    return registered.GetValue(existing ?? settings.GetValue(name, access.NativeType), entry => {
-                        rule.Iter(accept => access.Guard(settings, name, accept));
-                        access.Write(entry, true, value);
-                        if (existing is null && typeof(T) == typeof(string))
-                            entry.SetValue(isDefault: false, entry.GetValue(isDefault: true), setChangedFlag: false);
-                        Conceal(settings, name);
-                        return entry;
-                    }).Parent;
-                }),
-                None: () => Settings.Created);
-            IO<Option<PersistentSettings>> read = fallback.IsSome ? opened.Map(static settings => Some(settings)) : Settings.Existing;
+    public static PreferenceSource Of(RhinoDoc doc, ViewportTarget target)
+        => Text(name => Viewports.Member(
+            doc, target, port => Entry(port, name), (port, text) => Write(port, name, text) >> IO.lift(() => ignore(doc.Modified = true))));
+
+    public static PreferenceSource Of(RhinoDoc doc, Guid id)
+        => Text(name => {
+            IO<RhinoObject> found = IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id));
             return new(
-                read.Bind(found => IO.lift(() => found.Traverse(settings => access.ReadFrom(settings, name)).As().Map(static value => value.Bind(identity)))).OnMainThread,
-                value => opened.Bind(settings => Settings.Write(settings, name, access, value, this)).OnMainThread,
-                Settings.Saved);
-        }
-    }
+                found.Bind(item => Entry(item, name)),
+                text => found.Bind(item => Write(item, name, text)),
+                DocumentEvents.AttributesChanged.In(doc).Choose(args => Conversions.Present(args.RhinoObject.Id == id, unit)));
+        });
 
-    public sealed record Document(RhinoDoc Doc, KeyName Section) : PreferenceSource;
+    private static PreferenceSource Text(Func<string, Preference<Option<string>>> open) => open;
 
-    public sealed record Viewport(RhinoDoc Doc, ViewportTarget Target) : PreferenceSource;
+    private static IO<Option<string>> Entry(TextOwner owner, string name, Option<KeyName> section = default)
+        => UserText.Read(owner, section).Map(rows => rows.Find(name));
 
-    public sealed record Object(RhinoDoc Doc, Guid Id) : PreferenceSource;
-
-    public sealed record Attached(DictionaryOwner Owner, Option<HostEvent<Unit>> Changed = default) : PreferenceSource;
-
-    public static implicit operator PreferenceSource(SettingsNode settings) => new Node(settings);
+    private static IO<Unit> Write(TextOwner owner, string name, Option<string> value, Option<KeyName> section = default)
+        => UserText.Write(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((name, value)), section);
 }
 
 public sealed class Preference<T> where T : notnull {
@@ -224,38 +209,22 @@ public static class Preference {
 
     private static Preference<Option<T>> Open<T>(
         PreferenceSource source, string name, Option<T> fallback, Option<Func<T, bool>> rule, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
-        IO<Option<string>> Read(TextOwner owner, Option<KeyName> section = default) => UserText.Read(owner, section).Map(rows => rows.Find(name));
-        IO<Unit> Write(TextOwner owner, Option<string> value, Option<KeyName> section = default)
-            => UserText.Write(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((name, value)), section);
-
-        Preference<Option<T>> Text(Preference<Option<string>> text)
-            => new(
-                text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(name, fallback, stored, migrations)).As())),
-                value => text.Store(value.Filter(held => !fallback.Exists(rest => Same(rest, held))).Map(static held => JsonSerializer.Serialize(held, DictionaryCodec.Options))),
-                text.Signal);
-
         return source switch {
-            PreferenceSource.Node node => node.Open(name, fallback, rule, migrations),
-            PreferenceSource.Attached { Owner: var owner, Changed: var changed } => Of(
+            SettingsNode node => node.Stored(name, fallback, rule, migrations),
+            DictionaryOwner owner => Of(
                 owner.Read.Bind(dictionary => IO.lift(dictionary.Find<T>(name))),
                 value => owner.Edit(dictionary => value.Match(
                     Some: held => dictionary.Put(name, held),
                     None: () => dictionary.Erase(name))),
-                changed),
-            PreferenceSource.Document { Doc: var doc, Section: var section } => Text(new(
-                Read(doc, Some(section)), text => Write(doc, text, Some(section)), DocumentEvents.UserTextChanged.In(doc).Signal())),
-            PreferenceSource.Viewport { Doc: var doc, Target: var target } => Text(Viewports.Member(
-                doc, target, port => Read(port), (port, text) => Write(port, text) >> IO.lift(() => ignore(doc.Modified = true)))),
-            PreferenceSource.Object { Doc: var doc, Id: var id } => Text(ObjectText(doc, id)),
+                owner.Changed),
+            Func<string, Preference<Option<string>>> open => Decoding(open(name)),
         };
 
-        Preference<Option<string>> ObjectText(RhinoDoc doc, Guid id) {
-            IO<Rhino.DocObjects.RhinoObject> found = IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id));
-            return new(
-                found.Bind(item => Read(item)),
-                text => found.Bind(item => Write(item, text)),
-                DocumentEvents.AttributesChanged.In(doc).Choose(args => Conversions.Present(args.RhinoObject.Id == id, unit)));
-        }
+        Preference<Option<T>> Decoding(Preference<Option<string>> text)
+            => new(
+                text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(name, fallback, stored, migrations)).As())),
+                value => text.Store(value.Filter(held => !fallback.Exists(rest => Same(rest, held))).Map(static held => JsonSerializer.Serialize(held, DictionaryCodec.Options))),
+                text.Signal);
     }
 
     private sealed record Member<TState>(Func<TState, IO<TState>> Recall, Func<TState, IO<IO<Unit>>> Keep, HostEvent<Unit> Changed);

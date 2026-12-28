@@ -246,7 +246,7 @@ public readonly union SelectionAnswer(bool, IterableNE<ComponentIndex>);
 
 public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command) {
     public Preference<TState> Stored<TState>(Seq<Property<TState>> properties, TState fallback) where TState : notnull
-        => Preference.Of(new SettingsNode(new SettingsRoot.CommandNode(Command)), properties, fallback);
+        => Preference.Of(SettingsNode.Of(Command), properties, fallback);
 
     public IO<T> Commit<T>(string said, IO<T> edit)
         => (from name in IO.lift(() => LocalText.Of(said).Local)

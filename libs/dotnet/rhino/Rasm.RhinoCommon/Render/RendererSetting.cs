@@ -32,7 +32,7 @@ public record RendererDocumentSetting<TStored, T>(IO<SettingsNode> Owner, Func<T
             .Bind(stored => stored.IsSome ? IO.pure(stored) : Applied);
 
     public Preference<TStored> Stored(RenderSettingsSource source, TStored fallback)
-        => Preference.Of(new PreferenceSource.Attached(RenderSettingsSource.Dictionary(source)), new Key.Named(Name), fallback);
+        => Preference.Of(RenderSettingsSource.Dictionary(source), new Key.Named(Name), fallback);
 
     public Step<RenderSettings> Chosen(Option<TStored> value)
         => Step.Write<RenderSettings>(settings => IO.lift(() => value.Match(
@@ -45,7 +45,7 @@ public record RendererDocumentSetting<TStored, T>(IO<SettingsNode> Owner, Func<T
 public static class CyclesSettings {
     public static IO<Guid> PlugInId => Installed("Rhino Render");
 
-    public static IO<SettingsNode> Node => Installed("RhinoCycles").Map(static id => new SettingsNode(new SettingsRoot.PlugInNode(id)));
+    public static IO<SettingsNode> Node => Installed("RhinoCycles").Map(static id => SettingsNode.Of(id));
 
     private static IO<Guid> Installed(string name) => IO.lift(() => Conversions.Required(Conversions.Present(PlugIn.IdFromName(name)), subject: name));
 

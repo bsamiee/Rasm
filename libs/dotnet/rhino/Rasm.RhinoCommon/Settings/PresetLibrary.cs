@@ -134,7 +134,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         => place switch {
             PresetLocation<T>.Shared { Folder: var folder } => new FolderAddress(folder),
             PresetLocation<T>.User => from owner in Session.PlugIn
-                                      from root in Scheme.Current.Folder(new SettingsLocation.User(owner))
+                                      from root in Scheme.Current.Folder(owner)
                                       from folder in FolderPath.From(Path.Join(root.To(), nameof(PresetLocation<T>.Stock.Presets)))
                                       select new FolderAddress(folder),
             PresetLocation<T>.Stock or PresetLocation<T>.Document => Fault.Of(RhinoReason.Unwritable, place),

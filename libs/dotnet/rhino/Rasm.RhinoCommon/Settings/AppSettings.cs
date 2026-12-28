@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using LanguageExt.Traits.Domain;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,39 +13,17 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Settings;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[ValueObject<string>]
-[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
-[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-[ValidationError<Fault<RhinoReason>>]
-public sealed partial class CommandName {
-    [MethodShape]
-    public static Fin<CommandName> Validated(string value) => TryCreate(value, out CommandName? name, out Fault<RhinoReason>? fault) ? name : fault;
-
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
-        => (validationError, value) = value.TrimOrNullify() is { } name && Command.IsValidCommandName(name) ? (default(Fault<RhinoReason>?), name) : (Fault.Of(RhinoReason.Unqualified, value), value);
-}
-
-[ValueObject<string>]
-[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
-[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-[ValidationError<Fault<RhinoReason>>]
-public sealed partial class PackageSource {
-    public const char Separator = ';';
-
-    [MethodShape]
-    public static Fin<PackageSource> Validated(string value) => TryCreate(value, out PackageSource? source, out Fault<RhinoReason>? fault) ? source : fault;
-
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
-        => (validationError, value) = value.TrimOrNullify() is { } source && !source.Contains(Separator, StringComparison.Ordinal)
-            ? (default(Fault<RhinoReason>?), source)
-            : (Fault.Of(RhinoReason.Unqualified, value), value);
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppSettings {
+    private static readonly SettingsNode s_general = SettingsNode.Options.Child("General");
+    private static readonly SettingsNode s_mouse = SettingsNode.Options.Child("Mouse");
+    private static readonly SettingsNode s_modelAid = SettingsNode.Options.Child("ModelAid");
+    private static readonly SettingsNode s_appearance = SettingsNode.Options.Child("Appearance");
+    private static readonly SettingsNode s_graphics = SettingsNode.Options.Child("OpenGL");
+    private static readonly SettingsNode s_themes = SettingsNode.Options.Child("Themes");
+    private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");
+
     public static HostEvent<Unit> Changed { get; } =
         HostEvent.Of<EventHandler, EventArgs>(
             static handler => RhinoApp.AppSettingsChanged += handler, static handler => RhinoApp.AppSettingsChanged -= handler, static react => (_, args) => react(args))
@@ -70,16 +50,16 @@ public static class AppSettings {
             macro => IO.lift(() => Fault.Unless(macro.IsNone || ShortcutKeySettings.IsAcceptableKeyCombo(key, modifier), RhinoReason.Unsupported, (key, modifier)))
                 .Bind(_ => IO.lift(() => ShortcutKeySettings.SetMacro(key, modifier, Conversions.Unset(macro)))));
 
-    public static Preference<Seq<CommandName>> NeverRepeat { get; } = Commands(NeverRepeatList.CommandNames,
+    public static Preference<Seq<string>> NeverRepeat { get; } = Commands(NeverRepeatList.CommandNames,
         static names => Calls.Accepted(() => NeverRepeatList.SetList(names) == names.Length));
 
-    public static Preference<Seq<CommandName>> AutoSaveBeforeCommands { get; } = Commands(FileSettings.AutoSaveBeforeCommands,
+    public static Preference<Seq<string>> AutoSaveBeforeCommands { get; } = Commands(FileSettings.AutoSaveBeforeCommands,
         static names => IO.lift(() => FileSettings.SetAutoSaveBeforeCommands(names)));
 
-    private static Preference<Seq<CommandName>> Commands(Func<string[]?> read, Func<string[], IO<Unit>> write)
+    private static Preference<Seq<string>> Commands(Func<string[]?> read, Func<string[], IO<Unit>> write)
         => Of(
-            IO.lift(() => Conversions.Rows(read()).Choose(static name => Conversions.Present(name)).Traverse(CommandName.Validated).As()),
-            names => write([.. names]));
+            IO.lift(() => Conversions.Rows(read()).Choose(static name => Conversions.Present(name)).Strict()),
+            names => IO.lift(() => Fault.Unless(names.ForAll(Command.IsValidCommandName), RhinoReason.Unqualified, names)) >> write([.. names]));
 
     // --- [FILES]
 
@@ -89,11 +69,13 @@ public static class AppSettings {
 
     public static Preference<Option<FolderPath>> BackupFileFolder { get; } = Location<FolderPath>(static () => FileSettings.BackupFileFolder, static path => FileSettings.BackupFileFolder = path);
 
-    public static Preference<Seq<PackageSource>> PackageSources { get; } =
+    private const char SourceSeparator = ';';
+
+    public static Preference<Seq<string>> PackageSources { get; } =
         Of(
-            IO.lift(static () => Conversions.Rows(PackageManagerSettings.Sources?.Split(PackageSource.Separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                .Traverse(PackageSource.Validated).As()),
-            static sources => IO.lift(() => ignore(PackageManagerSettings.Sources = string.Join(PackageSource.Separator, sources.Map(static source => (string)source)))));
+            IO.lift(static () => Conversions.Rows(PackageManagerSettings.Sources?.Split(SourceSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))),
+            static sources => IO.lift(() => Fault.Unless(sources.ForAll(static source => !string.IsNullOrWhiteSpace(source) && !source.Contains(SourceSeparator, StringComparison.Ordinal)),
+                RhinoReason.Unqualified, sources)) >> IO.lift(() => ignore(PackageManagerSettings.Sources = string.Join(SourceSeparator, sources))));
 
     public static Preference<bool> SearchPath(FolderPath folder)
         => Of(
@@ -118,6 +100,11 @@ public static class AppSettings {
     public static Preference<bool> ShowLayoutDropShadow { get; } =
         Setting(static () => AppearanceSettings.ShowLayoutDropShadow, static shadow => AppearanceSettings.ShowLayoutDropShadow = shadow);
 
+    public static Preference<Option<bool>> ShowOrthoHashMarks { get; } = Stored<bool>(s_modelAid);
+    public static Preference<Option<bool>> DominantOrtho { get; } = Stored<bool>(s_modelAid);
+
+    public static Preference<Option<bool>> AutoHideGuides { get; } = Stored<bool>(SettingsNode.Options.Child("SmartTrack"));
+
     // --- [NUDGES]
 
     private static readonly Preference<double> s_nudge = Setting(static () => ModelAidSettings.NudgeKeyStep, static value => ModelAidSettings.NudgeKeyStep = value);
@@ -139,9 +126,87 @@ public static class AppSettings {
                 s_shift.Swap(Quantities.As(steps.Shift, unitSystem))).Map(unit)));
     }
 
+    // --- [GENERAL]
+
+    public static Preference<Option<bool>> MouseOverHighlight { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> MouseOverHighlightSubObjects { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> SilhouetteHighlighting { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> ViewportXEdgesShow { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> SelectedObjectCornersShow { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> HiddenLineEnabled { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> HiddenLinesShow { get; } = Stored<bool>(s_general);
+    public static Preference<Option<bool>> DemoteRealtimeViewsToRenderedOnLoad { get; } = Stored<bool>(s_general);
+    public static Preference<Option<int>> ViewportXEdgeThickness { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> ViewportXEdgeStyle { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> SilhouetteThickness { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> SilhouetteMethod { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> SilhouetteHighlightOuterScale { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> SelectedObjectCornerThickness { get; } = Stored<int>(s_general);
+    public static Preference<Option<int>> HiddenLineMode { get; } = Stored<int>(s_general);
+    public static Preference<Option<double>> ViewportXEdgeLength { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> ViewportXEdgeSensitivity { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> SilhouetteHighlightInnerFactor { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> SilhouetteHighlightInnerColorScale { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> SelectedObjectCornerLength { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> HiddenLineColorMixingFactor { get; } = Stored<double>(s_general);
+    public static Preference<Option<double>> HiddenLineThicknessScale { get; } = Stored<double>(s_general);
+    public static Preference<Option<System.Drawing.Color>> SelectedObjectCornerColor { get; } = Stored<System.Drawing.Color>(s_general);
+    public static Preference<Option<System.Drawing.Color>> HiddenLineColor { get; } = Stored<System.Drawing.Color>(s_general);
+    public static Preference<Option<bool>> IncludeDisplayModesInViewMenu { get; } = Stored<bool>(s_general, "ContextMenu." + nameof(IncludeDisplayModesInViewMenu));
+    public static Preference<Option<bool>> IncludeDisplayModesInObjectMenu { get; } = Stored<bool>(s_general, "ContextMenu." + nameof(IncludeDisplayModesInObjectMenu));
+    public static Preference<Option<bool>> IncludeDisplayModesInGripMenu { get; } = Stored<bool>(s_general, "ContextMenu." + nameof(IncludeDisplayModesInGripMenu));
+
+    // --- [MOUSE]
+
+    public static Preference<Option<bool>> TransparentOccluders { get; } = Stored<bool>(s_mouse);
+    public static Preference<Option<bool>> PickOccluded { get; } = Stored<bool>(s_mouse);
+    public static Preference<Option<bool>> PickingIgnoresGrouping { get; } = Stored<bool>(s_mouse);
+
+    // --- [APPEARANCE]
+
+    public static Preference<Option<int>> DirectionArrowThickness { get; } = Stored<int>(s_appearance);
+
+    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorU { get; } = Stored<System.Drawing.Color>(s_appearance);
+    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorV { get; } = Stored<System.Drawing.Color>(s_appearance);
+    public static Preference<Option<System.Drawing.Color>> DirectionArrowColorW { get; } = Stored<System.Drawing.Color>(s_appearance);
+
+    public static Preference<Option<bool>> ShowViewportBorder { get; } = Stored<bool>(s_appearance);
+
+    // --- [GRAPHICS]
+
+    public static Preference<Option<double>> WireThicknessScale { get; } = Stored<double>(s_graphics);
+    public static Preference<Option<double>> SkylightShadowResolutionScale { get; } = Stored<double>(s_graphics);
+
+    public static Preference<Option<bool>> AllowGpuProcedurals { get; } = Stored<bool>(s_graphics);
+    public static Preference<Option<bool>> QuadBuffering { get; } = Stored<bool>(s_graphics);
+
+    // --- [THEMES]
+
+    public static Preference<Option<int>> ApplicationVisualTheme { get; } = Stored<int>(s_themes);
+    public static Preference<Option<int>> CommandOptionsPresentationStyle { get; } = Stored<int>(s_themes);
+    public static Preference<Option<int>> LeftSidebarWidth { get; } = Stored<int>(s_themes);
+    public static Preference<Option<int>> RightSidebarWidth { get; } = Stored<int>(s_themes);
+
+    public static Preference<Option<bool>> UseVibrancy { get; } = Stored<bool>(s_themes);
+    public static Preference<Option<bool>> LeftSidebarIsOpen { get; } = Stored<bool>(s_themes);
+    public static Preference<Option<bool>> RightSidebarIsOpen { get; } = Stored<bool>(s_themes);
+
+    public static Preference<Option<string>> InspectorSidebarSections { get; } = Stored<string>(s_themes);
+
+    // --- [EDIT_DELAYS]
+
+    public static Preference<Option<NodaTime.Duration>> TextChangingDelay { get; } = Delay(Stored<double>(s_runtime, "TextChangingEventsDelay"));
+
+    public static Preference<Option<NodaTime.Duration>> StepDelay { get; } = Delay(Stored<double>(s_runtime, "StepEventsDelay"));
+
+    private static Preference<Option<NodaTime.Duration>> Delay(Preference<Option<double>> seconds)
+        => seconds.Map(static stored => stored.Map(NodaTime.Duration.FromSeconds), static delay => delay.Map(static held => held.TotalSeconds));
+
     // --- [STORES]
 
     public static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
 
     public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));
+
+    private static Preference<Option<T>> Stored<T>(SettingsNode section, [CallerMemberName] string key = "") where T : notnull => Preference.Stored<T>(section, new Key.Named(key));
 }

@@ -233,7 +233,7 @@ public sealed record RhinoTheme(string Name) {
             IO.lift(static () => SettingsNode.Current).Bind(static node => Stored(node).Read),
             static name => IO.lift(static () => SettingsNode.Current).Bind(node => Stored(node).Store(name)));
 
-    private static Preference<Option<string>> Stored(SettingsNode node) => Preference.Stored<string>(new PreferenceSource.Node(node, Hidden: true), new Key.Named(nameof(RhinoTheme)));
+    private static Preference<Option<string>> Stored(SettingsNode node) => Preference.Stored<string>(node with { Hidden = true }, new Key.Named(nameof(RhinoTheme)));
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern System.Drawing.Color? GetPaintColorHook([UnsafeAccessorType("Rhino.UI.ThemeSettings, Rhino.UI")] object? owner, PaintColor paintColor);

@@ -44,7 +44,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
                select Live.IsNone ? Some(Id) : changed;
     }
 
-    private SettingsNode Records => new(new SettingsRoot.PlugInNode(owner), [nameof(DisplayModes)]);
+    private SettingsNode Records => SettingsNode.Of(owner).Child(nameof(DisplayModes)) with { Hidden = true };
 
     internal static IO<ModeRegistry> Current
         => from id in IO.lift(static () => Session.Product)
@@ -87,7 +87,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
     // --- [PLANS]
 
     private Preference<Option<ModeProfile>> Stored(Guid id, bool standalone = false)
-        => Preference.Stored<ModeProfile>(new PreferenceSource.Node(standalone ? Records.Child(nameof(DisplayModes.Ensure)) : Records, Hidden: true), new Key.Named(id.ToString("D")));
+        => Preference.Stored<ModeProfile>(standalone ? Records.Child(nameof(DisplayModes.Ensure)) : Records, new Key.Named(id.ToString("D")));
 
     private IO<Plan> Planned(Guid id, DisplayModeDefinition mode, IO<Option<ModeTable>> existing, bool standalone = false)
         => from valid in IO.lift(Fault.Unless(id != mode.Base, RhinoReason.Invalid, id))
