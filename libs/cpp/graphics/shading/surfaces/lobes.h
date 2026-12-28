@@ -49,6 +49,7 @@ struct Mirror_lobe {
 
     static constexpr constant float narrowest = 0x1p-8F;
     static constexpr constant float steepest_moment = 1.0F - 0x1p-12F;
+    static constexpr constant float width_over_quartile MEANING("The square root of 3, as a lobe holds x / sqrt(x² + width²) of its light within x of the middle") = 1.7320508F;
 
     // --- [CONSTRUCTION]
 
@@ -129,7 +130,6 @@ struct Mirror_lobe {
 
     auto leaving() const -> Mirror_lobe {
         const auto refracted = [&]() -> Mirror_lobe {
-            constexpr float half_quartiles = 0.8660254F;
             constexpr float steepest = 0x1p-12F;
             const metal::float3x3 surface = basis(outward, axis);
             const float3 ahead = metal::cross(surface[1], axis);
@@ -151,7 +151,7 @@ struct Mirror_lobe {
             return {
                 .axis = middle,
                 .normal = outward,
-                .along = metal::max(half_quartiles * (bent(0.75F) - bent(0.25F)) * metal::dot(middle, outward), narrowest),
+                .along = metal::max(0.5F * width_over_quartile * (bent(0.75F) - bent(0.25F)) * metal::dot(middle, outward), narrowest),
                 .across = index * widths.y,
                 .facets = metal::min(index * facets, 1.0F),
                 .cosine = refraction_cosine(cosine, 1.0F / index),
@@ -290,15 +290,12 @@ struct Microfacets {
         return metal::sqrt(metal::fma(cosine, cosine, coat_blur * roughness * away * away));
     }
 
-    auto leaned(const float cosine) const -> float { return leaned(cosine, alpha()); }
-
     auto leaned(const float3 direction) const -> float { return leaned(direction.z, alpha(direction)); }
 
-    auto visible() const -> Visible_facets { return Visible_facets::at(alpha()); }
-
-    auto visible(const float cosine) const -> Visible_facets { return Visible_facets::at(cosine, alpha()); }
-
-    auto visible(const float3 direction) const -> Visible_facets { return Visible_facets::at(direction.z, alpha(direction)); }
+    template <typename... At>
+    auto visible(const At... direction) const -> Visible_facets {
+        return Visible_facets::at(direction.z..., alpha(direction...));
+    }
 
     auto mean_variance() const -> float { return 0.5F * (variance.x + variance.y); }
 

@@ -660,6 +660,10 @@ private:
     }
 };
 
+static inline auto glow_of(const metal_surface_properties& surface) -> fluorescence {
+    return {surface.fluorescence.rgb, surface.fluorescence.a, surface.fluorescence_band.x, surface.fluorescence_band.y * metal::rsqrt(half_height_variance)};
+}
+
 struct Base {
     metal_surface_properties surface;
     metal::float3x3 frame;
@@ -749,7 +753,7 @@ struct Base {
             .spread = spreading * crossing * held.interior.reflected * seen.spared * held.flash.spared(held.flash.tinted()),
             .entered = crossing,
             .metamerism = surface.metamerism,
-            .glow = {surface.fluorescence.rgb, surface.fluorescence.a, surface.fluorescence_band.x, surface.fluorescence_band.y * metal::rsqrt(half_height_variance)},
+            .glow = glow_of(surface),
             .glow_passed = 0.5F * surface.thin_wall,
             .outgoing = held.energy(at, float3(0.0F), glass, seen) + own,
         };
