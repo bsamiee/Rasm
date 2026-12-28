@@ -227,11 +227,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Fin<VaryingNumber> Varied(Picture input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Canvas)));
 
-    public Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, float reach = 1f, uint draw = 0u)
-        => Scattered(input, scatter, time, Seeded(scatter.Seed).Use(1u, draw), reach);
+    public Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, uint draw = 0u)
+        => Scattered(input, scatter, time, Seeded(scatter.Seed).Use(1u, draw));
 
-    private Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, HashSeed seed, float reach)
-        => from valid in Fault.Unless(scatter.IsValid && reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, (scatter, reach))
+    private Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, HashSeed seed)
+        => from valid in Fault.Unless(scatter.IsValid, ImagingReason.Range, scatter)
            from places in scatter.Fitted(Canvas)
            from size in Varied(input, places.Size.Map(static side => (float)side))
            from density in Varied(input, places.Density)
@@ -240,18 +240,16 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from stream in places.Alignment > 0f ? places.Stream.Traverse(Required).As() : Option<Picture>.None
            from sites in places.Relaxation.Traverse(rounds => PixelExtent.Validated(rounds.Tile, rounds.Tile)
                .Map(Picture (tile) => new Picture.Generated(tile, new ProceduralField.ScatterSites((uint)places.Seed, rounds)))).As()
-           let placed = new PointScatter(places, density, size, gain, time.TotalSeconds, seed) {
+           select new PointScatter(places, density, size, gain, time.TotalSeconds, seed) {
                Attractor = attractor, Stream = stream, Sites = sites,
                Travel = places.Anchor.Map(at => DistanceField.Point(Canvas, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
-           }
-           from fit in Fault.Unless(placed.Fits(radius => radius * reach), ImagingReason.Range, (scatter.Size.Value, scatter.Spacing, scatter.Levels, reach))
-           select placed;
+           };
 
-    public Fin<PointPopulation> Populated(Picture input, Scatter scatter, Option<Clustering> clustering, NodaTime.Duration time, float reach = 1f)
-        => from elements in Scattered(input, scatter, time, reach)
+    public Fin<PointPopulation> Populated(Picture input, Scatter scatter, Option<Clustering> clustering, NodaTime.Duration time)
+        => from elements in Scattered(input, scatter, time)
            from clusters in clustering.Traverse(given =>
                from valid in Fault.Unless(given.Members is >= 1f and < float.PositiveInfinity && given.Shape.KnotCount is >= 0 and <= 16, ImagingReason.Range, given)
-               from places in Scattered(input, given.Places, time, Seeded(given.Places.Seed).Use(2u), reach: 1f)
+               from places in Scattered(input, given.Places, time, Seeded(given.Places.Seed).Use(2u))
                select (Places: places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape)).As()
            select new PointPopulation(elements, clusters);
 
