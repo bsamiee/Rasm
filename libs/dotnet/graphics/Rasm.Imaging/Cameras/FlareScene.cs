@@ -97,7 +97,9 @@ public sealed partial record FlareScene : IEffect<FlareScene>, IDomains<FlareSce
                    Depth = lamps.ForAll(static lamp => lamp.Foremost) ? None : context.Guide(PlaneRole.Depth),
                }
                let drawn = (Casts ? lamps.Tail : []).Fold(context.Field(first), (before, lamp) => context.Field(first with {
-                   Settings = this with { Elements = [], Glass = LensPrescription.Empty, Ghosts = Ghosts with { Count = 0 } }, Lamps = [lamp], Before = Some(before),
+                   Settings = this with { Elements = [], Glass = LensPrescription.Empty, Ghosts = Ghosts with { Count = 0 } },
+                   Lamps = [lamp],
+                   Before = Some(before),
                }))
                select lamps.IsEmpty && Ghosts.Count is 0 ? Option<EffectResult>.None
                    : Some<EffectResult>(new EffectResult.Layer(context.Encoded(drawn)) { AddsLight = Shafts.Shade is 0f });

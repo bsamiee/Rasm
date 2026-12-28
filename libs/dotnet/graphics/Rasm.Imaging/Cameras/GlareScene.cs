@@ -58,7 +58,7 @@ public sealed partial record GlareScene : IEffect<GlareScene> {
     [Description("Star a light becomes as it bends around the blades of the opening and what stands in it")] public Option<Diffraction> Star { get; init; }
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
     [Description("Stops by which clipped white was brighter than the picture holds")][Range(0d, 12d), Usual(0d, 4d)] public float Highlights { get; init; }
-    [Description("Where dirt lies on the front of the lens, which lights up by the factor of the glare")] public Coverage Soil { get; init; } = new CoverageSource.Soil(ShortSideLength.Create(0.09f));
+    [Description("Where dirt lies on the front of the lens, which lights up by the factor of the glare")] public Coverage Soil { get; init; } = CoverageSource.Soil.Default;
     [Description("Angle the greater side of the picture spans, by which the air and the eye scatter. That of the camera where none is stated, or 45 degrees")]
     public Option<Angle> Field { get; init; }
 
