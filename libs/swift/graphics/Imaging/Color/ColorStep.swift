@@ -291,7 +291,8 @@ extension ColorStep {
     public static func fill(
         _ color: PerceptualColor, mode: Blending_mode_code = .blending_mode_code_normal, in space: BlendingSpace = .display(), seed: UInt32 = 1, _ members: FieldMember<Color_fill>...
     ) -> Self {
-        let light = SIMD3<Float>(space == .signal ? color.encoded(.sRGB) : color.linear(.sRGB))
+        let stated = color.linear(.sRGB)
+        let light = SIMD3<Float>(space == .signal ? Gamut.sRGB.encode(stated, mirrored: false) : stated)
         let record = Color_fill(color: SIMD4(light * Float(color.alpha), Float(color.alpha)), blending: space.blending(mode), seed: seed)
         return Self(record, in: space == .signal ? .display : .light, members)
     }

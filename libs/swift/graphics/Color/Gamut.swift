@@ -86,18 +86,20 @@ extension Gamut {
 
     // --- [CONVERSIONS]
 
-    public func decode(_ encoded: SIMD3<Double>) -> SIMD3<Double> {
+    public func decode(_ encoded: SIMD3<Double>, mirrored: Bool = true) -> SIMD3<Double> {
         let (gamma, offset, slope, threshold) = transfer
         let magnitude = abs(encoded)
         let curve = pow((magnitude + offset) / (1 + offset), SIMD3(repeating: gamma))
-        return sign(encoded) * curve.replacing(with: magnitude / slope, where: magnitude .<= threshold)
+        let light = sign(encoded) * curve.replacing(with: magnitude / slope, where: magnitude .<= threshold)
+        return mirrored ? light : light.replacing(with: encoded / slope, where: encoded .< 0)
     }
 
-    public func encode(_ linear: SIMD3<Double>) -> SIMD3<Double> {
+    public func encode(_ linear: SIMD3<Double>, mirrored: Bool = true) -> SIMD3<Double> {
         let (gamma, offset, slope, threshold) = transfer
         let magnitude = abs(linear)
         let curve = pow(magnitude, SIMD3(repeating: 1 / gamma)) * (1 + offset) - offset
-        return sign(linear) * curve.replacing(with: magnitude * slope, where: magnitude * slope .<= threshold)
+        let codes = sign(linear) * curve.replacing(with: magnitude * slope, where: magnitude * slope .<= threshold)
+        return mirrored ? codes : codes.replacing(with: linear * slope, where: linear .< 0)
     }
 
     public func conversion(to destination: Self) -> simd_double3x3 { self == destination ? matrix_identity_double3x3 : destination.fromXYZ * toXYZ }

@@ -39,6 +39,11 @@ internal import Testing
             showing: [SIMD3(0.072_905_5, 0.155_251_1, 0.115_066_5), SIMD3(0.413_588_4, 0.554_794_5, 0.269_406_4)])
     }
 
+    @Test func codesOfSRGBGoStraightOnBelowZeroAsOtherHostsReadThem() async throws {
+        let doubled = ColorStep(Range_parameters(gain: 2, offset: 0, low: -.infinity, high: .infinity), in: .display)
+        try await graded([SIMD3(-0.02, 0.001, 0.214_041_1)], by: doubled, showing: [SIMD3(-0.04, 0.002, 1)])
+    }
+
     @Test(.temporaryFolder) func aGradeBakedToAFileShowsColorsBeyondSRGBAsItsStepsDo() async throws {
         let turn = ColorStep.mixer(red: SIMD3(0, 1, 0), green: SIMD3(0, 0, 1), blue: SIMD3(1, 0, 0))
         let file = try TemporaryFolder.current.url.appending(path: "turn.cube")

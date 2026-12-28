@@ -81,17 +81,18 @@ public struct ColorCube: Equatable, Sendable {
         try RenderingError.require(size > 1 && size <= device.maximumTexture2DExtent / size && light > 0 && light.isFinite, .parameters)
         let primaries = gamut.conversion(to: .sRGB) * Double(light)
         let columns = [primaries[0], primaries[1], primaries[2]]
-        let least = Gamut.sRGB.encode(columns.reduce(SIMD3<Double>.zero) { sum, column in sum + simd_min(column, .zero) })
         let most = Gamut.sRGB.encode(columns.reduce(SIMD3<Double>.zero) { sum, column in sum + simd_max(column, .zero) })
+        let beneath = Gamut.sRGB.encode(columns.reduce(SIMD3<Double>.zero) { sum, column in sum + simd_min(column, .zero) }, mirrored: false)
+        let least = simd_max(beneath, -most)
         let nodes = (0..<(size * size * size)).map { index -> SIMD4<Float> in
             let place = SIMD3(Double(index % size), Double(index / size % size), Double(index / size / size)) / Double(size - 1)
-            return SIMD4(SIMD3<Float>(Gamut.sRGB.decode(least + (most - least) * place)), 1)
+            return SIMD4(SIMD3<Float>(Gamut.sRGB.decode(least + (most - least) * place, mirrored: false)), 1)
         }
         let lattice = try ImageGPU.table(nodes, on: device, rowWidth: size * size)
         let shown = try ImageGPU.texture(on: device, width: size * size, height: size, format: .rgba32Float, storage: .shared, usage: [.shaderRead, .shaderWrite])
         let ticket = try await renderer.offscreen.submit { graph throws(RenderingError) in try graded(lattice, shown, &graph) }
         _ = try await ticket.completion()
-        let samples = ImageGPU.texels(of: shown).map { texel in SIMD3<Float>(Gamut.sRGB.encode(SIMD3<Double>(simd_make_float3(texel)))) }
+        let samples = ImageGPU.texels(of: shown).map { texel in SIMD3<Float>(Gamut.sRGB.encode(SIMD3<Double>(simd_make_float3(texel)), mirrored: false)) }
         try self.init(size: size, samples: samples, minimum: SIMD3(least), maximum: SIMD3(most))
     }
 }

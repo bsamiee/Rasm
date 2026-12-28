@@ -68,7 +68,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_working_space :
     imaging_working_space_light MEANING("Light, by the curve and the primaries of the picture"),
     imaging_working_space_logarithm MEANING("Logarithm of that light"),
     imaging_working_space_scene MEANING("Light of a picture that stores it without a curve"),
-    imaging_working_space_display MEANING("Codes of that light on the curve of sRGB, whatever the picture stores. Light below 0 and above 1 has codes too")
+    imaging_working_space_display MEANING("Codes of that light on the curve of sRGB, whatever the picture stores. The curve goes on above 1, and straight on below 0")
 } imaging_working_space;
 
 #define IMAGING_COLOR_STEP_CODE(code, ...) imaging_color_step_code_##code,
@@ -121,9 +121,12 @@ template <auto& Applied, metal_pixel_alpha Alpha, typename Answers = Step_number
         return !maps ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
     };
     const auto worked = [&]() __attribute__((always_inline)) {
-        const float4 entered = mapped(color, [](const float3 light) { return agx_log<false>(light); }, [](const float3 light) { return srgb_encoded(light); });
-        const float4 found =
-            mapped(run<Applied>(entered, site, step, answers, place), [](const float3 logarithm) { return agx_log<true>(logarithm); }, [](const float3 code) { return srgb_decoded(code); });
+        const float4 entered =
+            mapped(color, [](const float3 light) { return agx_log<false>(light); }, [](const float3 light) { return metal::select(srgb_encoded(light), 12.92F * light, light < 0.0F); });
+        const float4 found = mapped(
+            run<Applied>(entered, site, step, answers, place),
+            [](const float3 logarithm) { return agx_log<true>(logarithm); },
+            [](const float3 code) { return metal::select(srgb_decoded(code), code / 12.92F, code < 0.0F); });
         const auto mixed = [&] { return premultiplied ? metal::mix(found, color, held.kept) : unpremultiply(metal::mix(associated(found), associated(color), held.kept)); };
         return held.kept > 0.0F ? mixed() : found;
     };
