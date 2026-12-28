@@ -12,7 +12,70 @@
 
 constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Displacement_lattice {
+    metal::texture2d<float, metal::access::sample> values;
+    uint side;
+
+    Displacement_lattice(const metal::texture2d<float, metal::access::sample> stored)
+        : values(stored), side(stored.get_height()) {}
+
+    static auto node(const uint2 texel, const uint count) -> uint3 { return uint3(texel.x % count, texel.y, texel.x / count); }
+
+    auto at(const int3 cell) const -> float3 { return values.read(uint2(cell.xy) + uint2(uint(cell.z) * side, 0U)).rgb; }
+
+    auto operator()(const float3 rgb) const -> float3 {
+        constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+        const float3 place = metal::powr(metal::saturate(rgb), 1.0F / 3.0F) * float(side - 1U);
+        const float slice = metal::min(metal::floor(place.z), float(side - 2U));
+        const auto sliced = [&](const float layer) { return values.sample(linear, place.xy + 0.5F + float2(layer * float(side), 0.0F)).rgb; };
+        return metal::mix(sliced(slice), sliced(slice + 1.0F), place.z - slice);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto direction(const uint round, const uint seed) -> float3 { return sample_sequence(uint2(0U), round, seed)(0U).sphere(); }
+
+template <typename Cumulative>
+static inline auto correction(const uint bin, const uint bins, const Cumulative cumulative) -> float {
+    const float2 totals = cumulative(bins - 1U);
+    const auto moved = [&](const uint held) {
+        const float place = (float(held) + 0.5F) / float(bins);
+        const float before = held > 0U ? cumulative(held - 1U).x : 0.0F;
+        const float target = metal::min(0.5F * (before + cumulative(held).x) * (totals.y / totals.x), totals.y);
+        const uint found = partition_point(0U, bins - 1U, [&](const uint at) { return cumulative(at).y < target; });
+        const float through = cumulative(found).y;
+        const auto interpolated = [&] {
+            const float below = found > 0U ? cumulative(found - 1U).y : 0.0F;
+            return (float(found) + (target - below) / (through - below)) / float(bins);
+        };
+        const auto gap = [&] {
+            const uint end = partition_point(found + 1U, bins, [&](const uint at) { return cumulative(at).y <= target; });
+            return metal::clamp(place, target > 0.0F ? float(found + 1U) / float(bins) : 0.0F, float(end) / float(bins));
+        };
+        return (through > target ? interpolated() : gap()) - place;
+    };
+    const auto between = [&] {
+        const float through = cumulative(bin).x;
+        const uint below = partition_point(0U, bin, [&](const uint at) { return cumulative(at).x < through; });
+        const uint above = partition_point(bin, bins, [&](const uint at) { return cumulative(at).x <= through; });
+        const uint2 held(through > 0.0F ? below : above, above < bins ? above : below);
+        return metal::mix(moved(held.x), moved(held.y), safe_div(float(bin) - float(held.x), float(held.y - held.x)));
+    };
+    return metal::all(totals > 0.0F) ? between() : 0.0F;
+}
+
+static inline auto limited(const float3 lab, const float3 displacement, const Color_match settings) -> float3 {
+    const float chroma = metal::length(lab.yz) / settings.neutral_reach;
+    const float gray = settings.neutral_protection / (1.0F + chroma * chroma);
+    const float3 offset = (lab - float3(settings.protected_color)) / settings.protected_reach;
+    const float held = settings.protection * metal::exp(-0.5F * metal::length_squared(offset));
+    const float3 change = displacement * (settings.strength * (1.0F - held)) * float2(settings.tone, settings.color * (1.0F - gray)).xyy;
+    const float excess = metal::length(change) / settings.limit;
+    return change / metal::sqrt(1.0F + excess * excess);
+}
 
 [[gnu::always_inline]] static inline auto part_at(const metal::texture2d<float> matte, const float2 uv) -> float { return metal::saturate(matte.sample(picture_uv, uv).r); }
 
@@ -34,7 +97,7 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
     constexpr uint across_part = 256U;
     constexpr float whole = 255.0F;
     const imaging_match_fit fit = round.fit;
-    const float3 along = color_matching::direction(round.round, fit.seed);
+    const float3 along = direction(round.round, fit.seed);
     const auto counted = [&](threadgroup uint(&cumulative)[match_bins], const metal::texture2d<float> picture, const metal::texture2d<float> matte, const bool displaced) {
         const uint side = metal::is_null_texture(matte) ? across : across_part;
         cumulative_histogram(counts, cumulative, worker, wave, [&](const auto vote) {
@@ -42,7 +105,7 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
                 const uint2 cell(tap % side, tap / side);
                 const float2 uv = (float2(cell) + sample_sequence(cell, 0U, fit.seed).triple(0U).xy) / float(side);
                 const float4 color = unpremultiply(picture.sample(picture_uv, uv));
-                const float3 lab = rgb_to_oklab(color.rgb) + (displaced ? color_matching::Displacement_lattice(changes)(color.rgb / fit.peak) : float3(0.0F));
+                const float3 lab = rgb_to_oklab(color.rgb) + (displaced ? Displacement_lattice(changes)(color.rgb / fit.peak) : float3(0.0F));
                 const float place = metal::saturate(0.5F + 0.5F * metal::dot(lab, along) / fit.span);
                 const float share = metal::saturate(color.a) * (metal::is_null_texture(matte) ? 1.0F : part_at(matte, uv));
                 const bool recorded = metal::max3(color.r, color.g, color.b) < fit.clipping;
@@ -53,7 +116,7 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
     counted(before, pictures[0], mattes[0], !metal::is_null_texture(changes));
     counted(after, pictures[1], mattes[1], false);
     each_share<match_bins>(match_bins, worker, [&](const uint bin) {
-        const float change = color_matching::correction(bin, match_bins, [&](const uint at) { return float2(before[at], after[at]); });
+        const float change = correction(bin, match_bins, [&](const uint at) { return float2(before[at], after[at]); });
         curve.write(float4(2.0F * fit.span * fit.adaptation * change), uint2(bin, 0U));
     });
 }
@@ -64,18 +127,18 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
     constant imaging_match_round& round [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint side = output.get_height();
-    const float3 root = float3(color_matching::Displacement_lattice::node(position, side)) / float(side - 1U);
+    const float3 root = float3(Displacement_lattice::node(position, side)) / float(side - 1U);
     const float3 held = metal::is_null_texture(changes) ? float3(0.0F) : changes.read(position).rgb;
-    const float3 along = color_matching::direction(round.round, round.fit.seed);
+    const float3 along = direction(round.round, round.fit.seed);
     const float place = 0.5F + 0.5F * metal::dot(rgb_to_oklab(round.fit.peak * root * root * root) + held, along) / round.fit.span;
     output.write(float4(held + curve.sample(picture_uv, float2(place, 0.5F)).r * along, 1.0F), position);
 }
 
 [[kernel]] void imaging_match_smoothed(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> changes [[texture(1)]]) {
     const uint2 position = grid_position();
-    const color_matching::Displacement_lattice displacement(changes);
+    const Displacement_lattice displacement(changes);
     const int last = int(displacement.side) - 1;
-    const int3 node = int3(color_matching::Displacement_lattice::node(position, displacement.side));
+    const int3 node = int3(Displacement_lattice::node(position, displacement.side));
     const auto pair = [&](const int3 step) { return displacement.at(metal::min(node + step, last)) + displacement.at(metal::max(node - step, 0)); };
     output.write(float4(0.5F * displacement.at(node) + (pair(int3(1, 0, 0)) + pair(int3(0, 1, 0)) + pair(int3(0, 0, 1))) / 12.0F, 1.0F), position);
 }
@@ -90,8 +153,8 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
     const Color_match change = rows[region].change;
     const Imaging_color_move anchor = anchors[at];
     const float3 from(anchor.from);
-    const float3 displacement = color_matching::Displacement_lattice(changes[region])(oklab_to_rgb(from) / pass.peak);
-    moves[at] = {packed_float3(from + color_matching::limited(from, displacement, change)), packed_float3(metal::mix(from, float3(anchor.to), change.strength)), anchor.reach};
+    const float3 displacement = Displacement_lattice(changes[region])(oklab_to_rgb(from) / pass.peak);
+    moves[at] = {packed_float3(from + limited(from, displacement, change)), packed_float3(metal::mix(from, float3(anchor.to), change.strength)), anchor.reach};
 }
 
 [[kernel]] void imaging_match_applied(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -115,7 +178,7 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
             const float3 lab = rgb_to_oklab(rgb);
             const auto changed = [&](const uint at) {
                 const imaging_match_row row = rows[at];
-                const float3 place = lab + color_matching::limited(lab, color_matching::Displacement_lattice(changes[at])(rgb / pass.peak), row.change);
+                const float3 place = lab + limited(lab, Displacement_lattice(changes[at])(rgb / pass.peak), row.change);
                 return color_carried(place, {row.anchors, 1.0F}, moves + row.first_anchor) - lab;
             };
             const float3 change = fold(regions, float3(0.0F), [&](const uint at, const float3 held) {

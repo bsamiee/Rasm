@@ -63,6 +63,7 @@
 #define IMAGING_PICTURE_STEPS(STEP) \
     STEP(photoreceptor, straight, photoreceptor_applied) \
     STEP(halftone, straight, halftone_applied) \
+    STEP(shape_vignette, premultiplied, shape_vignette_applied) \
     STEP(difference_shown, premultiplied, difference_applied) \
     STEP(matte, straight, matte_applied) \
     STEP(world_position, straight, world_position_applied) \

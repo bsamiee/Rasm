@@ -14,13 +14,6 @@ extern "C" {
 #endif
 #endif
 
-#ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/random/sequences.h"
-#include "graphics/shading/textures.h"
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum { match_bins = 256U, imaging_match_regions = 8U, imaging_match_references = 16U };
@@ -110,71 +103,4 @@ typedef struct imaging_match {
 #ifdef __cplusplus
 }
 #endif
-#endif
-
-#ifdef __METAL_VERSION__
-namespace color_matching {
-
-static inline auto direction(const uint round, const uint seed) -> float3 { return sample_sequence(uint2(0U), round, seed)(0U).sphere(); }
-
-template <typename Cumulative>
-static inline auto correction(const uint bin, const uint bins, const Cumulative cumulative) -> float {
-    const float2 totals = cumulative(bins - 1U);
-    const auto moved = [&](const uint held) {
-        const float place = (float(held) + 0.5F) / float(bins);
-        const float before = held > 0U ? cumulative(held - 1U).x : 0.0F;
-        const float target = metal::min(0.5F * (before + cumulative(held).x) * (totals.y / totals.x), totals.y);
-        const uint found = partition_point(0U, bins - 1U, [&](const uint at) { return cumulative(at).y < target; });
-        const float through = cumulative(found).y;
-        const auto interpolated = [&] {
-            const float below = found > 0U ? cumulative(found - 1U).y : 0.0F;
-            return (float(found) + (target - below) / (through - below)) / float(bins);
-        };
-        const auto gap = [&] {
-            const uint end = partition_point(found + 1U, bins, [&](const uint at) { return cumulative(at).y <= target; });
-            return metal::clamp(place, target > 0.0F ? float(found + 1U) / float(bins) : 0.0F, float(end) / float(bins));
-        };
-        return (through > target ? interpolated() : gap()) - place;
-    };
-    const auto between = [&] {
-        const float through = cumulative(bin).x;
-        const uint below = partition_point(0U, bin, [&](const uint at) { return cumulative(at).x < through; });
-        const uint above = partition_point(bin, bins, [&](const uint at) { return cumulative(at).x <= through; });
-        const uint2 held(through > 0.0F ? below : above, above < bins ? above : below);
-        return metal::mix(moved(held.x), moved(held.y), safe_div(float(bin) - float(held.x), float(held.y - held.x)));
-    };
-    return metal::all(totals > 0.0F) ? between() : 0.0F;
-}
-
-struct Displacement_lattice {
-    metal::texture2d<float, metal::access::sample> values;
-    uint side;
-
-    Displacement_lattice(const metal::texture2d<float, metal::access::sample> stored)
-        : values(stored), side(stored.get_height()) {}
-
-    static auto node(const uint2 texel, const uint count) -> uint3 { return uint3(texel.x % count, texel.y, texel.x / count); }
-
-    auto at(const int3 cell) const -> float3 { return values.read(uint2(cell.xy) + uint2(uint(cell.z) * side, 0U)).rgb; }
-
-    auto operator()(const float3 rgb) const -> float3 {
-        constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-        const float3 place = metal::powr(metal::saturate(rgb), 1.0F / 3.0F) * float(side - 1U);
-        const float slice = metal::min(metal::floor(place.z), float(side - 2U));
-        const auto sliced = [&](const float layer) { return values.sample(linear, place.xy + 0.5F + float2(layer * float(side), 0.0F)).rgb; };
-        return metal::mix(sliced(slice), sliced(slice + 1.0F), place.z - slice);
-    }
-};
-
-static inline auto limited(const float3 lab, const float3 displacement, const Color_match settings) -> float3 {
-    const float chroma = metal::length(lab.yz) / settings.neutral_reach;
-    const float gray = settings.neutral_protection / (1.0F + chroma * chroma);
-    const float3 offset = (lab - float3(settings.protected_color)) / settings.protected_reach;
-    const float held = settings.protection * metal::exp(-0.5F * metal::length_squared(offset));
-    const float3 change = displacement * (settings.strength * (1.0F - held)) * float2(settings.tone, settings.color * (1.0F - gray)).xyy;
-    const float excess = metal::length(change) / settings.limit;
-    return change / metal::sqrt(1.0F + excess * excess);
-}
-
-}
 #endif
