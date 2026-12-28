@@ -5,9 +5,9 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
-#include "graphics/materials/structure/impact.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/crack_star.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -61,8 +61,7 @@ typedef struct material_module_frame {
 
 typedef struct material_module_wear {
     float cracked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cells with cracks through the wafer");
-    material_blow load MEANING("Cracks a load on the glass or a stone from the sky sent through a wafer");
-    material_star cracks MEANING("How those cracks run");
+    field_crack_star cracks MEANING("Cracks a load on the glass sent through a wafer, its place counted from where it met the cell");
     float opening PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Width such a crack shows") USUAL(0.00002F, 0.0002F);
     packed_float3 stain COLOR("Share of light silver keeps where a snail trail runs, linear Rec.709");
     float trail PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance from a crack or the edge of a cell over which the silver turned brown, 0 for none") USUAL(0.0025F, 0.0045F);
@@ -195,14 +194,15 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const Dual<2> beside = neighbored ? unit_coverage(bare.gap - max(bare.edge, 0.0F)) : Dual<2>();
     const Dual<2> on_cell = present ? min(unit_coverage(bare.edge) + beside, 1.0F) : Dual<2>();
 
+    const float2 draw = unit_draws(cell, wafer.seed, 3U).xy;
     const auto broken = [&] {
         const uint key = branch(wear.seed, cell);
         const float2 strayed = 0.7F * extent * (unit_draws(key, 1U).xy - 0.5F);
-        return wear.cracks.at(wear.load, key, {at.point - float3(strayed, 0.0F), at.dx, at.dy});
+        return wear.cracks.at(key, at.shifted(float3(-strayed, 0.0F)));
     };
-    const bool cracked = present && wear.load.radials > 0U && wear.cracks.active() && draw.x < wear.cracked;
-    const Crack_star star = cracked ? broken() : Crack_star{};
-    const Dual<2> crack = cracked ? star.radial() : Dual<2>(INFINITY);
+    const bool cracked = present && wear.cracks.radials > 0U && wear.cracks.active() && draw.x < wear.cracked;
+    const Crack_place star = cracked ? broken() : Crack_place{};
+    const Dual<2> crack = cracked ? star.nearest().distance : Dual<2>(INFINITY);
     const float sheltered = metal::min(-bare.edge.value, crack.value);
 
     const auto celled = [&] {
