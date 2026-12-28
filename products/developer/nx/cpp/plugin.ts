@@ -16,6 +16,7 @@ const HEADERS = ['**', '*.{h,hh,hpp,hxx,h++,hp,H,def,inc,inl,ipp,tpp,modulemap}'
 const BUILDSYSTEM_FILES = ['**/{.cmake,CMakeFiles,Testing}/**', '**/{*.ninja,.ninja_*,CMakeCache.txt,compile_commands.json,cmake_install.cmake,CTestTestfile.cmake}'] as const;
 const TRAVERSAL_COMMANDS = new Set(['add_subdirectory', 'foreach', 'include']);
 const TARGET_COMMANDS = new Set(['add_library', 'add_executable']);
+const TARGET_EDITS = /^(?:target_\w+|set_target_properties|add_dependencies)$/v;
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
 const TEST_COMMANDS = /^(?:add_test|\w+_(?:add|discover)_tests)$/v;
@@ -124,7 +125,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                 declarations.filter(({ name }) => TARGET_COMMANDS.has(name)),
                 keyed,
             ),
-            (group, target) => ({ root: group[0].root, executable: group.some(({ name }) => name === 'add_executable'), words: Array.dedupe((callsByTarget[target] ?? []).flatMap(Struct.get('references'))) }),
+            (group, target) => ({ root: group[0].root, executable: group.some(({ name }) => name === 'add_executable'), words: Array.dedupe((callsByTarget[target] ?? []).filter(({ root, name }) => root === group[0].root || TARGET_EDITS.test(name)).flatMap(Struct.get('references'))) }),
         );
         const declared = Record.values(targets);
         const byRoot = Array.groupBy(declared, Struct.get('root'));

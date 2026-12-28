@@ -136,6 +136,12 @@ describe('dependencies', () => {
         { link: 'an alias', files: { 'core/CMakeLists.txt': `${members['core/CMakeLists.txt']}target_link_libraries(core PRIVATE kit::clients)\n` }, source: 'core', edges: [{ target: 'clients', type: 'static' }] },
         { link: 'a target passed to a function a module declares', files: { 'fuzz/CMakeLists.txt': 'project(fuzz LANGUAGES CXX)\nadd_fuzz(fuzz SOURCES fuzz.cpp LIBRARIES core)\n' }, source: 'fuzz', edges: [{ target: 'core', type: 'static' }] },
         { link: 'a target an ancestor list file links, outside the source project', files: { 'CMakeLists.txt': `${members['CMakeLists.txt']}target_link_libraries(core PRIVATE clients)\n` }, source: 'core', edges: [{ target: 'clients', type: 'implicit' }] },
+        {
+            link: 'none of the targets a check of its package names beside it in another project',
+            files: { 'cmake/fuzz.cmake': `${members['cmake/fuzz.cmake']}function(check_package target)\nendfunction()\n`, 'clients/CMakeLists.txt': `${members['clients/CMakeLists.txt']}check_package(core RUNTIME clients)\n` },
+            source: 'core',
+            edges: [],
+        },
         { link: 'an interface library that builds nothing', files: { 'core/CMakeLists.txt': `${members['core/CMakeLists.txt']}target_link_libraries(core PRIVATE headers)\n` }, source: 'core', edges: [{ target: 'headers', type: 'static' }] },
         {
             link: 'each target add_dependencies names, one depending on another',
