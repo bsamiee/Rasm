@@ -243,7 +243,7 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         const float2 slopes(piece.tilt, 2.0F * safe_div(piece.thickness, piece.width * piece.length));
         const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(
             shape, shape.edge + piece.broken(own, figured), fallen.spread > 0.0F ? 0.5F * own.size * piece.thickness + at.unresolved_slopes(metal::length_squared(slopes) / 3.0F) : shape.rise);
-        return fallen.laid(beneath, matrix.colored(metal::saturate(face * tone))(bare), own, heap, lying, metal::max(0.25F * piece.thickness * own.size, thinnest));
+        return fallen.laid(beneath, matrix.colored(tinted(face, float3(tone)))(bare), own, heap, lying, metal::max(0.25F * piece.thickness * own.size, thinnest));
     });
 }
 
