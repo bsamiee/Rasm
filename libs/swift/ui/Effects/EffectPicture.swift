@@ -5,9 +5,9 @@ internal import EffectsLayout
 internal import Foundation
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
-internal import Rendering
+public import Rendering
 internal import ShadingLayout
-internal import SwiftUI
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

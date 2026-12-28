@@ -2,7 +2,7 @@ internal import EffectsLayout
 internal import Encoding
 public import Imaging
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
 
@@ -147,7 +147,7 @@ extension EffectTextures {
             let under = try isAlike ? source : graph.effectTexture(like: destination, label: "Effects.Limited.Source")
             try graph.transferEffect(source, into: under, context: frame.context)
             try EffectDraw(effect_image(encoding: form.displayEncoding, margin: frame.margin), picture: .texture(altered.destination)).encode(
-                EffectTextures(source: under, picture: picture, destination: destination, session: session, limit: limit), in: frame, into: &graph)
+                with { mixed in mixed.source = under }, in: frame, into: &graph)
         }
     }
 }
