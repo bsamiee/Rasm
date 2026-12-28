@@ -40,7 +40,8 @@ mapfile -t extensions <"${work}/extensions"
 filter=(jq "${extensions[@]/#/-L}" "-L${folder}")
 find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec jq -c '{path: input_filename, content: .}' {} + >"${work}/documents.json"
 grep -rHoE --include='*.h' '^\} \w+;' "${packages[@]}" >"${work}/homes" || true
-facts=(--slurpfile documents "${work}/documents.json" --rawfile homes "${work}/homes" --rawfile packages "${work}/packages")
+find "${packages[0]}" -type f -name '*.metal' -exec cat {} + | tr '\n' ' ' | tr -s ' ' | { grep -oE '[A-Z_]+\(\w+(, ?&\w+::\w+)+\)' || true; } >"${work}/calls"
+facts=(--slurpfile documents "${work}/documents.json" --rawfile homes "${work}/homes" --rawfile packages "${work}/packages" --rawfile calls "${work}/calls")
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 

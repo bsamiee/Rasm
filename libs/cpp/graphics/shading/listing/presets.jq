@@ -36,7 +36,9 @@ def formed($book; $record; $place; $node): . as $held | $book.fields[$record] as
       def list($member; $at; $value; $before): $value | to_entries
           | map(.key as $index | (.value | if type == "string" then {base: .} else . end) as $entry
               | first($before[] | select(.name != null and .name == $entry.name?)) // null | formed($book; $member.part; "\($at).\($entry.name? // $index)"; $entry));
-      def entries($member; $at; $value): (. // []) as $before
+      def drawn($member): $book.fields[$member.part] | to_entries | if length == 1 and .[0].value.names != null and .[0].value.names != "word" then .[0].key else null end;
+      def entries($member; $at; $stated): (. // []) as $before
+          | ($stated | if type == "array" and drawn($member) != null and all(.[]; type == "string") then map(explode[] | {(drawn($member)): ([.] | implode)}) else . end) as $value
           | if $member.count != null and ($value | length) > $member.count then refused($at; "has \($value | length) entries, \($member.count) fit")
             elif $value | type == "array" then list($member; $at; $value; $before)
             elif $value | type != "object" then refused($at; "is \($value | tojson), no list of \($member.part)")
@@ -44,16 +46,14 @@ def formed($book; $record; $place; $node): . as $held | $book.fields[$record] as
                 | if $index == null then refused($at; "has no entry \($entry.key)") else .[$index] |= formed($book; $member.part; "\($at).\($entry.key)"; $entry.value) end) end;
       def followed($member; $at; $value): $value | if .field | type == "object" and has("stage") then . else refused($at; "follows \(.field | tojson), and a look holds the field it follows as an object with its stage") end
           | (if .knots then .knots |= answers($member; $at) else . end)
-          | .field |= (def grown($where): . as $field | $field.stage as $stage | {stage: $stage}
-                  + (null | formed($book; $stage; $where; ($field | del(.stage, .on, .with))) | {look: .})
-                  + ($field | {on, with} | with_entries(select(.value != null) | .key as $side | .value |= if type == "array" then map(grown("\($where).\($side)")) else grown("\($where).\($side)") end));
-              grown("\($at).field"));
+          | .field |= (. as $field | {stage, look: (null | formed($book; $field.stage; "\($at).field"; ($field | del(.stage))))});
       def member($member; $at; $value):
           if $member == null then refused($at; "is no field of \($record)")
           elif $member.supplied then refused($at; "is filled by the draw")
           elif $member.kind | IN("rows") then entries($member; $at; $value)
           elif $member.kind == "part" and $member.count != null then entries($member; $at; $value)
           elif $member.kind == "part" then formed($book; $member.part; $at; $value)
+          elif $member.kind == "field" and ($value | type == "object") then {follows: followed($member; $at; {field: $value})}
           elif $value | type == "object" and has("field") then {follows: followed($member; $at; $value)}
           elif $member.kind == "picture" then $value | if type == "string" then {picture: .} else refused($at; "is \(tojson), no path of a picture") end
           elif $member.kind == "response" then {response: ($value | if type == "object" then . elif type == "array" and all(.[]; type == "array") then {knots: .} else {knots: [[0, .]]} end | .knots |= answers($member; $at))}
@@ -74,6 +74,10 @@ def formed($book; $record; $place; $node): . as $held | $book.fields[$record] as
     | reduce ($node | to_entries[] | select(.key | IN(stated[]) | not)) as $value (
         if .constant? != null and ($node | del(.base, .source, .name, .title, .synonyms) != {}) then refused($place; "changes \(.constant), a measured constant") else . end;
         .[$value.key] |= member($members[$value.key]; "\($place).\($value.key)"; $value.value))
+    | (if .constant? then . else (. as $look | [$members | to_entries[] | select(.value.when != null and $look[.key] != null)]) as $bodies
+        | if ($bodies | length) > 1 then refused($place; "states \($bodies | map(.key) | join(" and ")), which share their memory")
+          elif $bodies != [] and .[$bodies[0].value.when.path] != $bodies[0].value.when.case then refused($place; "states \($bodies[0].key), and \($bodies[0].value.when.path) is \(.[$bodies[0].value.when.path] | tojson)")
+          else . end end)
     | (if $node.name != null then .name = $node.name else . end) | .source = ($node.source // .source) | . + {base: ($base // .base)} + ($node | {synonyms, title, family, appearance});
 
 def resolved($book): $book.documents | to_entries[] | .key as $record | .value | to_entries[] | .key as $name | .value as $node
@@ -89,7 +93,7 @@ def pairs: reduce .[] as $pair ({values: {}}; .[$pair.group][$pair.key] = $pair.
 
 def written($book; $record; $path; $around):
     def entry($name): {name: $name, title, family, source, synonyms, appearance} | with_entries(select(.value != null));
-    def fielded($around): {stage} + (.stage as $stage | .look | [written($book; $stage; ""; $around)] | pairs) + ({on, with} | with_entries(select(.value != null) | .value |= if type == "array" then map(fielded($around)) else fielded($around) end));
+    def fielded($around): {stage} + (.stage as $stage | .look | [written($book; $stage; ""; $around)] | pairs);
     . as $look
     | (select(.base != null) | {group: "bases", key: $path, value: .base}),
       if .constant != null then constant_lanes($book; $record; .constant; $path) else

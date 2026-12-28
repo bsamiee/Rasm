@@ -15,5 +15,5 @@ def declared($book; $type; $symbol): . as $look | lists($symbol) as $lists
         | . + [$rows[].before[]] + ["PRESET \($part) \($list.name)[] = {\($rows | map(.text) | join(", "))};"])) as $before
     | {$before, text: "{\(([$look.values | to_entries[] | ".\(.key) = \(.value | literal)"] + [$lists[] | ".\(.path) = {\(.name), \(.value | length)}"]) | join(", "))}"};
 
-(book($documents; $homes; $packages) | .symbolic = true) as $book
+(book($documents; $homes; $packages; $calls) | .symbolic = true) as $book
 | resolved($book) | .record as $record | "\(.record)_\(.name)" as $symbol | preset($book) | declared($book; $record; $symbol) | .before[], "PRESET \($record) \($symbol) = \(.text);"
