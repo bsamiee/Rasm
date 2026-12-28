@@ -335,7 +335,7 @@ local configured: Mapping<String, Step> = new {
       else
         ""
     glob = if (macOS) "**/*.{c,cpp,m,mm}" else "**/*.{c,cpp}"
-    exclude = if (macOS) null else "**/macos/**"
+    exclude = if (macOS) List() else "**/macos/**"
     workspace_indicator = "compile_flags.txt"
     dir = "{{workspace}}"
     check =
