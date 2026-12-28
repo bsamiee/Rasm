@@ -4,6 +4,13 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "constituents.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,13 +27,6 @@ typedef struct ROLE(finish, 1.0F) material_shrinkage {
     material_fracture_filling filling MEANING("What lies at the foot of a crack, and the rim its walls took");
     uint32_t seed MEANING("Draw of the cracks");
 #ifdef __METAL_VERSION__
-
-#include "constituents.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-
     auto active() const -> bool { return depth * spacing * loss > 0.0F; }
 
     auto breadth() const -> float;

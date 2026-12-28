@@ -23,7 +23,6 @@ typedef struct ROLE(substance, 1.0F) material_soil {
 
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"

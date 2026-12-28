@@ -12,7 +12,6 @@ enum { material_fracture_divisions = 24, material_fracture_sheets = 6, material_
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
