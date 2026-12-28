@@ -1,4 +1,3 @@
-using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -11,7 +10,6 @@ using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -169,13 +167,12 @@ internal static class MaterialBar {
         _ => None,
     };
 
-    private static Seq<View> Swatch(StudioState state) {
-        Sizing side = new Sizing.Fixed(new StyleLength { Controls = 0.8f });
-        return (MaterialGallery.Picture(state, state.Shown).Map<View>(static picture => new LivePicture(picture))
-            || state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
-                Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
-                    Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(physical.BaseColor)))),
-                }),
-            })).Map(view => view with { BoxSizing = new BoxSizing(side, side) }).ToSeq();
-    }
+    private static Seq<View> Swatch(StudioState state)
+        => state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
+            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 0.8f }), new Sizing.Fixed(new StyleLength { Controls = 0.8f })),
+            Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
+                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(physical.BaseColor)))),
+            }),
+            Spoken = Accessible.Derived with { Label = "Base color" },
+        }).ToSeq();
 }
