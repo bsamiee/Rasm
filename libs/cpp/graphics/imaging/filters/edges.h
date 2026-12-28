@@ -132,7 +132,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sharpening_role
 
 typedef struct Adaptive_sharpen_parameters {
     Light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
-    float amount PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Contrast added where the neighbors differ little, 0 for none") USUAL(0.0F, 1.0F);
+    float amount PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Contrast added where the neighbors differ little, 0 for none") USUAL(0.0F, 2.0F);
     float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels to the neighbors compared") USUAL(0.5F, 3.0F);
     float onset PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast at which the gain starts to fall") USUAL(0.0F, 1.0F);
     float ceiling PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast that stays as it is") USUAL(0.0F, 1.0F);
