@@ -248,7 +248,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 def blocked() -> bool:
     """Whether Blender renders, locks its interface or draws a stroke, as a brush holds the evaluated object from its first point to its last and a change evaluates it anew."""
     manager = bpy.context.window_manager
-    drawing = any("stroke" in operator.properties.bl_rna.properties for window in open_windows() for operator in window.modal_operators)
+    drawing = any("stroke" in operator.properties.bl_rna.properties for window in open_windows() for operator in filter(None, window.modal_operators))
     return drawing or bool(manager and manager.is_interface_locked) or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW")
 
 

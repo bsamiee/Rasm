@@ -54,7 +54,7 @@ class _Tracking:
         assert self.target.location.z == START + self.travel
 
     def wait_for_end(self) -> None:
-        self.window.until(lambda: not self.window.native.modal_operators, describe=lambda: list(self.window.native.modal_operators))
+        self.window.until(lambda: not any(self.window.native.modal_operators), describe=lambda: list(self.window.native.modal_operators))
 
     def step_history(self, change: Callable[[], object]) -> None:
         area, region = self.window.area()
