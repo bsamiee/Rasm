@@ -60,7 +60,9 @@ internal import simd
     public var contrast: Float = 0.35
 }
 
-// --- [REDUCTION] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [REDUCTION]
 
 extension SeriesLayer.Line {
     fileprivate var rows: ChartRows { ChartRows(across: across, up: up).joined() }
@@ -109,7 +111,7 @@ extension ChartPage {
     }
 }
 
-// --- [LINES] ---------------------------------------------------------------------------
+// --- [LINES]
 
 extension SeriesLayer {
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
@@ -175,7 +177,7 @@ extension SeriesLayer {
             }
             return row == nil ? nil : try await line.hit(at: pointer.values.x, named: index, on: pointer.renderer)
         }
-        return found.last { hit in hit != nil }
+        return found.reversed().firstNonNil(\.self)
     }
 
     public func samples(at across: Double, on renderer: Renderer? = nil) async throws(RenderingError) -> [ChartHit?] {
@@ -206,7 +208,7 @@ extension SeriesLayer.Line {
     }
 }
 
-// --- [WAVEFORMS] -----------------------------------------------------------------------
+// --- [WAVEFORMS]
 
 extension WaveformLayer {
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {

@@ -21,7 +21,7 @@ extension ViewportMesh {
     ) throws(RenderingError) {
         let isWhole = !triangles.isEmpty && triangles.count.isMultiple(of: 3) && triangles.allSatisfy { corner in corner < positions.count }
         let columnCounts: [(count: Int, whole: Int)] = [(normals.count, positions.count), (colors.count, positions.count), (parts.count, triangles.count / 3)]
-        let isMatched = columnCounts.allSatisfy { column in column.isEmpty || column.count == column.whole }
+        let isMatched = columnCounts.allSatisfy { count, whole in count == 0 || count == whole }
         try RenderingError.require(isWhole && isMatched, .parameters)
         func column<Row: BitwiseCopyable>(_ rows: [Row], _ label: String) throws(RenderingError) -> (any MTLBuffer)? { try rows.isEmpty ? nil : device.buffer(copying: rows.span, label: label) }
         let columns = [

@@ -103,13 +103,16 @@ extension ChartCells {
                 }
             }
             let whole = parts.reduce(Tally(), Tally.joined)
-            return !whole.isEmpty ? seen.hit(in: cell, rows: whole.count, value: whole.value(of: told.statistic), on: frame) : nil
+            return switch whole.count {
+            case 0: nil
+            case let count: seen.hit(in: cell, rows: count, value: whole.value(of: told.statistic), on: frame)
+            }
         case nil: return nil
         }
     }
 }
 
-// --- [CELLS] ---------------------------------------------------------------------------
+// --- [CELLS]
 
 extension chart_lattice {
     fileprivate func index(of values: SIMD2<Double>, in frame: ChartFrame) -> UInt32 {

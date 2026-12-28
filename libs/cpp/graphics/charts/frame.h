@@ -298,11 +298,15 @@ static inline auto difference(const Integer number, const float2 origin) -> floa
     const auto nearby = [&] {
         const float2 whole = metal::trunc(origin);
         const float2 fraction = origin - whole;
-        const auto bits = [](const float value) { return metal::abs(value) >= 0x1p64F ? 0UL : value < 0.0F ? 0UL - ulong(-value) : ulong(value); };
-        const long offset = metal::as_type<long>(ulong(number) - bits(whole.x) - bits(whole.y));
+        const auto bits = [](const float value) {
+            const float magnitude = metal::abs(value);
+            const ulong residue = ulong(magnitude < 0x1p64F ? magnitude : metal::fmod(magnitude, 0x1p64F));
+            return value < 0.0F ? 0UL - residue : residue;
+        };
+        const long offset = as_type<long>(ulong(number) - bits(whole.x) - bits(whole.y));
         return (float(offset) - fraction.x) - fraction.y;
     };
-    return metal::any(origin != 0.0F) && metal::abs(coarse) < 0x1p63F ? nearby() : coarse;
+    return metal::any(origin != 0.0F) && metal::abs(coarse) < 0x1p62F ? nearby() : coarse;
 }
 
 static inline auto difference(const float number, const float2 origin) -> float {

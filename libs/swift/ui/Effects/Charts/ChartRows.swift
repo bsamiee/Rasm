@@ -45,11 +45,13 @@ struct ChartTable {
     let knots: Pass.Plan.Resource
     let buffers: [any MTLBuffer]
 
-    var count: UInt32 { rows.map(\.count).max() ?? 0 }
+    var isEmpty: Bool { rows.lazy.map(\.count).allSatisfy { count in count == 0 } }
     var reads: [PassResourceUsage] { buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) } }
 }
 
-// --- [ROWS] ----------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ROWS]
 
 extension ChartRows: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { channels.flatMap(\.scale.refusals) } }
 
@@ -91,7 +93,7 @@ extension ChartPage {
     }
 }
 
-// --- [READING] -------------------------------------------------------------------------
+// --- [READING]
 
 extension ChartChannel {
     func reader(on renderer: Renderer) async throws(RenderingError) -> @Sendable (Int) -> Double {
