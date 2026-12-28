@@ -32,7 +32,7 @@ typedef struct SUBJECT(quality) imaging_foreground {
     float smoothness PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Weight that keeps colors even where the matte is flat") USUAL(0.001F, 0.02F);
     float edge_weight PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Added weight for each unit the matte changes between neighbors") USUAL(0.5F, 2.0F);
     uint32_t sweeps PARAMETER(parameter_unit_one, 1, 64, "Rounds at each size, three times as many at the coarse ones") USUAL(1, 4);
-    uint32_t behind MEANING("1 where the matte marks what lies behind the subject, as that of a sky does");
+    uint32_t behind PARAMETER(parameter_unit_one, 0U, 1U, "Whether the matte marks what lies behind the subject, as that of a sky does");
     float reach PARAMETER(
         parameter_unit_short_side, 0.0F, 0.25F, "Distance from the edge of the matte within which the colors of the picture decide, as far as loose hair stands out. 0 keeps the matte as it is")
         USUAL(0.01F, 0.06F);
@@ -41,7 +41,7 @@ typedef struct SUBJECT(quality) imaging_foreground {
     float backdrop PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the backdrop from which a pixel is nothing else") USUAL(0.7F, 1.0F);
     float half_life PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time in which a clip forgets half of the coverage of earlier frames, which steadies the edge. 0 takes each frame alone")
         USUAL(0.0F, 0.2F);
-    float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the frame before") USUAL(0.008F, 0.05F);
+    float interval SUPPLIED("Seconds since the frame before. 0 takes each frame alone, whatever the half life");
     float spill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light of the backdrop taken off the subject along its edge, which gets as much of the scene's in its place") USUAL(0.0F, 0.6F);
     float spread PARAMETER(parameter_unit_short_side, 0.0F, 0.25F, "Distance over which that light reaches into the subject") USUAL(0.005F, 0.05F);
     motion_field motion SUPPLIED("What the picture of motion holds");
