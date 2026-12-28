@@ -48,7 +48,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
 from rasm.records.fields import Identifier
-from rasm.render.capture.results import INTERMEDIATES
+from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import Enabled
 from rasm.render.previews.cache import PreviewCache
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
@@ -250,7 +250,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     gain: Gain
     title: str = "Meter Exposure"
     attachment: ClassVar[Attachment[Metering]] = Attachment(key="auto_exposure", form=Metering, owner=bpy.types.Scene)
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment, MEASUREMENTS, CHANGED, INTERMEDIATES, OFFSCREENS, LUMINANCE_REDUCERS, PreviewQueue())
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment, MEASUREMENTS, CHANGED, RENDERS, OFFSCREENS, LUMINANCE_REDUCERS, PreviewQueue())
 
     # --- [REGISTRATION]
 
@@ -288,7 +288,9 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
             def on_scene(scene: bpy.types.Scene, *_ignored: object) -> Outcome[None]:
                 return (
-                    Ok(None) if scene.session_uid in INTERMEDIATES[addon] else self.attachment.read(addon, scene).map(lambda metering: schedule(IdReference.of(scene)) if metering.use_follow else None)
+                    Ok(None)
+                    if scene.session_uid in RENDERS[addon].private
+                    else self.attachment.read(addon, scene).map(lambda metering: schedule(IdReference.of(scene)) if metering.use_follow else None)
                 )
 
             def on_settings_change() -> Outcome[None]:
@@ -524,7 +526,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 held.dropped(wanted)
 
         def evaluate(scene: bpy.types.Scene, metering: Metering) -> Outcome[None]:
-            return target(scene).map(partial(sampled, metering)).default_value(Ok(None)) if metering.use_follow and handle.uid not in INTERMEDIATES[addon] else Ok(None)
+            return target(scene).map(partial(sampled, metering)).default_value(Ok(None)) if metering.use_follow and handle.uid not in RENDERS[addon].private else Ok(None)
 
         try:
             return handle.resolve().bind(lambda scene: self.attachment.read(addon, scene).bind(partial(evaluate, scene))).map(lambda _: NOTHING)

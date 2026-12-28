@@ -19,7 +19,7 @@ from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import accumulated, Outcome
-from rasm.render.capture.results import INTERMEDIATES
+from rasm.render.capture.results import RENDERS
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -94,9 +94,9 @@ class PreviewCache[K: Hashable, R, V]:
 
             yield (
                 resource,
-                INTERMEDIATES,
+                RENDERS,
                 *(Handler(handlers, lambda: cleared(lambda _request: True)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
-                Handler(bpy.app.handlers.depsgraph_update_post, when_updated(ids, lambda scene, _updates: Ok(None) if INTERMEDIATES[addon] else cleared(lambda request: stale(request, scene)))),
+                Handler(bpy.app.handlers.depsgraph_update_post, when_updated(ids, lambda scene, _updates: Ok(None) if RENDERS[addon].private else cleared(lambda request: stale(request, scene)))),
             )
 
 

@@ -37,7 +37,7 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.capture.frames import CompletedRender, RenderSource
-from rasm.render.capture.results import RENDER_ORIGINS
+from rasm.render.capture.results import RENDERS
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -239,7 +239,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns export commands and render production tracking."""
-        return self.linear, self.still, *self.layered, RENDER_ORIGINS
+        return self.linear, self.still, *self.layered, RENDERS
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

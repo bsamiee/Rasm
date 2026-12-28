@@ -8,11 +8,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender_host.pixels import read_exr
-from rasm.blender_host.scenes import emission_plane, passthrough_sockets
+from rasm.blender_host.scenes import emission_plane, show_scene
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.writes import write
-from rasm.nodes.trees.editing import new_group, new_node
-from rasm.nodes.trees.links import new_link
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.render.capture.passes import capture_passes
 from rasm.render.execution.render import render
@@ -107,13 +105,7 @@ def test_render_returns_a_scene_its_compositor_reads_to_its_frame_and_camera(cam
     backdrop.frame_set(9, subframe=0.5)
     backdrop.camera = resting
 
-    tree = settled(new_group(bpy.types.CompositorNodeTree, "Backdrop"))
-    passthrough_sockets(tree, "Image", bpy.types.NodeSocketColor)
-    layers, output = settled(new_node(tree, bpy.types.CompositorNodeRLayers)), settled(new_node(tree, bpy.types.NodeGroupOutput))
-    layers.scene = backdrop
-    settled(new_link(tree, layers.outputs["Image"], output.inputs[0]))
-    scene.compositor_effects.new(name=tree.name).node_group = tree
-
+    show_scene(scene, backdrop)
     for rendered in (scene, backdrop):
         settled(write(rendered.render, {"engine": "BLENDER_WORKBENCH"}))
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 12, 8, 100

@@ -157,7 +157,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
             return _staged(folder, made_in)
 
-        found = next((answer.value for path in sorted(folder.glob(f"{stem}-*.exr")) if intact(path) and isinstance(answer := whole(path), Ok)), None)
+        found = next((answer.ok for path in sorted(folder.glob(f"{stem}-*.exr")) if intact(path) and isinstance(answer := whole(path), Ok)), None)
         return (rendered() if found is None else Ok(found)).map(region.stored)
 
 

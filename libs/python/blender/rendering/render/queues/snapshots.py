@@ -19,7 +19,7 @@ from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Faults, Outcome
 from rasm.records.files import move, RecordFile
 from rasm.records.locks import with_lock
-from rasm.render.capture.results import RENDER_ORIGINS
+from rasm.render.capture.results import RENDERS
 from rasm.render.paths.templates import OutputPath
 from rasm.render.queues.jobs import hold_scope, job_name, JobOutput, save_job
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, scene_of
@@ -103,7 +103,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
         def routed(placed: OutputPath, active: bpy.types.ViewLayer) -> Outcome[Job]:
             if scope.raw_source is not None:
                 scope_effect_outputs(dispatcher, scene)
-            prepares = dispatcher.render.prepares(addon, scene).bind(lambda required: Ok(True) if required else RENDER_ORIGINS[addon].finishes_animation(scene, addon))
+            prepares = dispatcher.render.prepares(addon, scene).bind(lambda required: Ok(True) if required else RENDERS[addon].finishes_animation(scene))
             texts = accumulated(placed.text(active.name, output) for output in Output)
             return combined(prepares, texts).bind(
                 lambda required, held: save_job(

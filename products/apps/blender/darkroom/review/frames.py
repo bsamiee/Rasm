@@ -30,8 +30,8 @@ from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.images import ImageFile, read_codes
 from rasm.records.faults import combined, Outcome
 from rasm.render.capture.frames import CompletedRender, Consume
-from rasm.render.capture.results import ResultRead
-from rasm.render.capture.slots import active_slot, held_renders, RENDER_SLOTS, shown_render
+from rasm.render.capture.results import RENDERS, ResultRead
+from rasm.render.capture.slots import active_slot
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue
 from rasm.review.history import HISTORY, RenderHistory
@@ -146,7 +146,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers the held frames, their signal and the render history."""
-        return (FRAMES, READ, RENDER_SLOTS, HISTORY, PreviewQueue())
+        return (FRAMES, READ, RENDERS, HISTORY, PreviewQueue())
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns the read of each finished render and the feed of opened ones."""
@@ -196,7 +196,7 @@ def hold(addon: Addon, scene: bpy.types.Scene, key: tuple[int, int], frame: Fram
     """Keeps a frame while its slot or image lives and refreshes what is drawn from it."""
     frames = FRAMES[addon]
     images = {(image.session_uid, 0) for image in bpy.data.images}
-    renders = {(0, number) for number in held_renders(addon)}
+    renders = {(0, number) for number in RENDERS[addon].held}
     seq.iter(frames.__delitem__)(frames.keys() - images - renders)
     frames[key] = frame
     PreviewQueue.invalidate(addon, scene=scene)
@@ -209,9 +209,9 @@ def picture_key(addon: Addon, scene: bpy.types.Scene, space: bpy.types.Space | N
         case bpy.types.SpaceImageEditor(is_render_viewer=False, image=bpy.types.Image(type="IMAGE") as image):
             return Some((image.session_uid, 0))
         case bpy.types.SpaceImageEditor() as editor:
-            return option.of_optional(shown_render(addon, scene, editor)).map(lambda number: (0, number))
+            return option.of_optional(RENDERS[addon].shown(scene, editor)).map(lambda number: (0, number))
         case _:
-            return active_slot(scene).bind(lambda slot: option.of_optional(RENDER_SLOTS[addon].live().get(slot.as_pointer()))).map(lambda number: (0, number))
+            return active_slot(scene).bind(lambda slot: option.of_optional(RENDERS[addon].number(slot))).map(lambda number: (0, number))
 
 
 def shown_frame(addon: Addon, context: bpy.types.Context, /) -> Option[Frame]:

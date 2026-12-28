@@ -44,7 +44,7 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.capture.color_origins import entering_space
-from rasm.render.capture.results import INTERMEDIATES
+from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
 if TYPE_CHECKING:
@@ -196,7 +196,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Acquires pending deliveries and native prefix isolation resources."""
-        return self._pending, INTERMEDIATES, EXECUTING
+        return self._pending, RENDERS, EXECUTING
 
 
 class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):

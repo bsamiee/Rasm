@@ -7,10 +7,8 @@ import numpy
 import pytest
 
 from rasm.blender_host.pixels import read_exr
-from rasm.blender_host.scenes import add_file_output, emission_plane, passthrough_sockets
+from rasm.blender_host.scenes import add_file_output, emission_plane, show_scene
 from rasm.datablocks.rna.writes import write
-from rasm.nodes.trees.editing import new_group, new_node
-from rasm.nodes.trees.links import new_link
 from rasm.records.faults import Outcome
 from rasm.render.capture.stored_passes import StoredPasses
 from rasm.render.execution.render import render, RenderCall
@@ -37,15 +35,6 @@ def lit_scene(camera_scene: bpy.types.Scene, tmp_path: Path) -> bpy.types.Scene:
     return scene
 
 
-def _reads(scene: bpy.types.Scene, other: bpy.types.Scene, /) -> None:
-    tree = settled(new_group(bpy.types.CompositorNodeTree, "Other"))
-    passthrough_sockets(tree, "Image", bpy.types.NodeSocketColor)
-    layers, output = settled(new_node(tree, bpy.types.CompositorNodeRLayers)), settled(new_node(tree, bpy.types.NodeGroupOutput))
-    layers.scene = other
-    settled(new_link(tree, layers.outputs["Image"], output.inputs[0]))
-    scene.compositor_effects.new(name=tree.name).node_group = tree
-
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
@@ -53,8 +42,9 @@ def _reads(scene: bpy.types.Scene, other: bpy.types.Scene, /) -> None:
 def test_one_layer_holds_the_scene_its_compositor_reads(lit_scene: bpy.types.Scene, *, single: bool) -> None:
     """Show another scene in the picture of one of two layers, chosen by the call or by Render Single Layer."""
     other = lit_scene.copy()
+    assert other is not None
     lit_scene.view_layers.new("Second")
-    _reads(lit_scene, other)
+    show_scene(lit_scene, other)
     lit_scene.render.use_single_layer = single
 
     (file,) = settled(render(lit_scene, RenderCall(write=True, layers=None if single else ("Second",)), namespace="probe"))
@@ -100,8 +90,9 @@ def test_one_camera_leaves_markers_bound(lit_scene: bpy.types.Scene) -> None:
 def test_stored_tiles_go_on_where_they_stopped(lit_scene: bpy.types.Scene, tmp_path: Path) -> None:
     """Join a frame of two scenes, one set to another size, after one tile went missing and another was cut short."""
     other = lit_scene.copy()
+    assert other is not None
     other.render.resolution_x, other.render.resolution_y = 7, 5
-    _reads(lit_scene, other)
+    show_scene(lit_scene, other)
     (whole,) = settled(render(lit_scene, RenderCall(write=True), namespace="probe"))
     expected = read_exr(Path(whole.path))
     passes = StoredPasses(folder=tmp_path / "tiles", tile=9)

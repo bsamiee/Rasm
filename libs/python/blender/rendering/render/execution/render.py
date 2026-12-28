@@ -132,7 +132,7 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
 
     def expected() -> Outcome[tuple[Written, ...]]:
         animation = span is not None
-        native = native_files(scene, animation=animation) if (settings.save_output and not settings.is_movie_format if animation else call.write) else Ok(())
+        native = native_files(scene, animation=animation) if (settings.save_output and not settings.is_movie_format if animation else call.write is True) else Ok(())
         return combined(native, node_files(scene, namespace, animation=animation)).map(lambda own, routed: tuple({file.path: file for file in (*own, *routed)}.values()))
 
     def begun() -> Outcome[None]:
@@ -155,7 +155,7 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
 
     def operated() -> Outcome[tuple[Written, ...]]:
         ranged = {} if span is None else {"animation": True, "frame_start": span[0], "frame_end": span[-1]}
-        done = call_operator(bpy.ops.render.render, {**ranged, "write_still": span is None and bool(call.write)})
+        done = call_operator(bpy.ops.render.render, {**ranged, "write_still": span is None and call.write is True})
         movies = movie_files(scene) if span is not None and settings.save_output and settings.is_movie_format else Ok(())
         return combined(done, movies).bind(lambda _, movie: Error((faults[0], *faults[1:])) if faults else Ok((*files, *movie)))
 

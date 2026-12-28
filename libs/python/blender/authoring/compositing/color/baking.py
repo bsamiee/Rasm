@@ -42,7 +42,7 @@ from rasm.rasters.files.luts import LutFormat, LutOutput
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.capture.files import exr_format
-from rasm.render.capture.results import intermediate, INTERMEDIATES
+from rasm.render.capture.results import RENDERS
 from rasm.render.previews.scene import PreviewScene
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -117,7 +117,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             match built:
                 case Ok(scene):
                     scope.callback(bpy.data.scenes.remove, scene)
-                    scope.enter_context(intermediate(addon, scene))
+                    scope.enter_context(RENDERS[addon].hidden(scene))
                 case Error():
                     pass
             yield built
@@ -174,7 +174,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns lattice ownership, read stamps, and the strip bake command."""
-        return self.lattices, STAMPS, INTERMEDIATES, self.strip_baking
+        return self.lattices, STAMPS, RENDERS, self.strip_baking
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

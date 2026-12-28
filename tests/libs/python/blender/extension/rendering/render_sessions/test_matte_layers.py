@@ -12,7 +12,7 @@ from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import LayerGroup, PixelLayer
 from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.render.capture.results import RENDER_ORIGINS
+from rasm.render.capture.results import RENDERS
 from rasm.render.delivery.mattes import matte_layering
 from rasm.testing.outcomes import settled
 
@@ -42,7 +42,7 @@ def test_document_holds_each_object_in_the_picture_over_its_own_pixels(registere
     spec.attribute("cryptomatte/abc1234/manifest", '{"Hero": "40000001", "Placed": "40000002", "Away": "40000003"}')
     path = settled(emitted(tmp_path / "ranks.exr", lambda _output: (Subimage(spec=spec, pixels=lambda: Ok(plane)),)))
 
-    document = settled(matte_layering.document(registered((RENDER_ORIGINS,)), scene, settled(Multilayer.read(path)), Depth.UINT8))
+    document = settled(matte_layering.document(registered((RENDERS,)), scene, settled(Multilayer.read(path)), Depth.UINT8))
 
     (group,) = document.layers
     assert isinstance(group, LayerGroup)

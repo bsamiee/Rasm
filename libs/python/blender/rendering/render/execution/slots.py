@@ -40,7 +40,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
 from rasm.records.transactions import commit
-from rasm.render.capture.results import read_result, RENDER_ORIGINS
+from rasm.render.capture.results import RENDERS
 from rasm.render.capture.slots import added_slot
 from rasm.render.execution.render import render_scope, RenderCall
 from rasm.render.execution.renderers import NativeRenderer, Renderer
@@ -117,7 +117,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=msgspec.json.Decoder(Snapshot))
     bakes: ClassVar[Preset[Snapshot]] = Preset(key="bake", decoder=msgspec.json.Decoder(Snapshot))
     bake_presets: ClassVar[Menu] = PresetList.settings(bakes, Scenes(), ("render.bake",)).menu()
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDER_ORIGINS, FrameSize.attachment, *RoutingRow.prerequisites)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDERS, FrameSize.attachment, *RoutingRow.prerequisites)
 
     # --- [COMMANDS]
 
@@ -152,7 +152,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def viewport(addon: Addon, scene: bpy.types.Scene, options: RenderCall) -> Outcome[None]:
             with render_scope(scene, options) as ready:
                 return ready.bind(lambda _: call_operator(bpy.ops.render.opengl, {"animation": options.frames is not None, "write_still": options.frames is None and bool(options.write)})).bind(
-                    lambda _: read_result(addon, scene, viewport_effects(call.context, scene))
+                    lambda _: RENDERS[addon].read_active(scene, viewport_effects(call.context, scene))
                 )
 
         return self.launched(bound, call, viewport, None)

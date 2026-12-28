@@ -38,8 +38,8 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.frames import CompletedRender, Consume, picture_hash
-from rasm.render.capture.results import Queued, RENDER_ORIGINS, ResultRead
-from rasm.render.capture.slots import held_renders, holds_picture, RENDER_SLOTS, shown_render, shown_slot
+from rasm.render.capture.results import Queued, RENDERS, ResultRead
+from rasm.render.capture.slots import holds_picture, shown_slot
 from rasm.render.execution.slots import RENDER_HISTORY
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue
@@ -116,7 +116,7 @@ class RenderHistory:
 
         def produced() -> Option[ContentHash]:
             space = context_member(context, bpy.types.SpaceImageEditor).to_option()
-            return space.bind(lambda editor: option.of_optional(shown_render(self.addon, context.scene, editor))).bind(lambda number: option.of_optional(self._keys.get(number)))
+            return space.bind(lambda editor: option.of_optional(RENDERS[self.addon].shown(context.scene, editor))).bind(lambda number: option.of_optional(self._keys.get(number)))
 
         return shown_image(context.space_data).bind(self._tagged).or_else_with(produced).bind(self.stored.get)
 
@@ -200,7 +200,7 @@ class RenderHistory:
             render = StoredRender(key=key, picture=picture, space=space, raw=raw, sample=completed.sample, size=(spec.full_width, spec.full_height), origin=origin)
 
             def linked(held: StoredRender) -> StoredRender:
-                numbers = held_renders(self.addon)
+                numbers = RENDERS[self.addon].held
                 self._keys = {number: known for number, known in self._keys.items() if number in numbers} | ({} if completed.number is None else {completed.number: held.key})
                 self.addon.log.faults(self.stored.trim(capacity, origin))
                 return held
@@ -283,7 +283,7 @@ def _history(addon: Addon, /) -> Generator[RenderHistory]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-HISTORY: Final = Resource[RenderHistory](made=_history, renewed=RenderHistory.renewed, prerequisites=(RENDER_HISTORY, RENDER_ORIGINS, RENDER_SLOTS, PREVIEWS, PreviewQueue(), RenderHistory.images))
+HISTORY: Final = Resource[RenderHistory](made=_history, renewed=RenderHistory.renewed, prerequisites=(RENDER_HISTORY, RENDERS, PREVIEWS, PreviewQueue(), RenderHistory.images))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

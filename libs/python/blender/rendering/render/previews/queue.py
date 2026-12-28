@@ -17,7 +17,7 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.preferences import Preference
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.records.faults import Outcome
-from rasm.render.capture.results import INTERMEDIATES
+from rasm.render.capture.results import RENDERS
 from rasm.render.previews.pending import Feed, PENDING, PendingPreviews, PreviewJob
 from rasm.render.previews.revisions import REVISIONS
 
@@ -113,7 +113,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
         """Subscribes to changes in the native render and file lifecycle."""
 
         def on_scene(scene: bpy.types.Scene, *_updates: object) -> Outcome[None]:
-            if scene.session_uid not in INTERMEDIATES[addon]:
+            if scene.session_uid not in RENDERS[addon].private:
                 self.invalidate(addon, scene=scene)
             return Ok(None)
 
@@ -130,7 +130,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
         return (
             PENDING,
             REVISIONS,
-            INTERMEDIATES,
+            RENDERS,
             self.preference,
             Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), on_scene)),
             *(

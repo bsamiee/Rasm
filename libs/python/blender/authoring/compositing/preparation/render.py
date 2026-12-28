@@ -49,7 +49,7 @@ from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
-from rasm.render.capture.results import frame_delivery, RENDER_ORIGINS
+from rasm.render.capture.results import RENDERS
 from rasm.render.capture.stored_passes import StoredPasses
 from rasm.render.compositor_effects import COLOR_RESULT
 from rasm.render.execution.render import FrameFinished, render_scope, RenderCall, rendered_as
@@ -169,7 +169,7 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers effect entries, frame sizing, and the native result callbacks."""
-        return (self.rows, EXECUTING, RENDER_ORIGINS)
+        return (self.rows, EXECUTING, RENDERS)
 
     @staticmethod
     def declarations(_addon: Addon, /) -> Declarations:
@@ -201,7 +201,7 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
 
     def rendered(self, addon: Addon, scene: bpy.types.Scene, call: RenderCall, /, *, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
         """Renders a scene through its staged entries, else natively, and returns the files it wrote."""
-        delivered = frame_delivery(addon, scene, layers=call.layers) if finished is None else finished
+        delivered = RENDERS[addon].delivery(scene, layers=call.layers) if finished is None else finished
         held = msgspec.structs.replace(call, layers=None, camera=None, region=None, values=())
 
         def prepared(staged: tuple[Preparation, ...], rasters: tuple[Raster, Raster] | None) -> Outcome[tuple[Written, ...]]:
@@ -210,7 +210,7 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
             return ready.bind(lambda entries: job.rendered(held, entries, delivered) if entries else NativeRenderer().rendered(addon, scene, held, finished=delivered))
 
         with render_scope(scene, call) as ready:
-            return ready.bind(lambda _: combined(self.targets(addon, scene), stated_rasters(scene, addon.manifest.id))).bind(prepared)
+            return combined(ready, self.targets(addon, scene), stated_rasters(scene, addon.manifest.id)).bind(lambda _, staged, rasters: prepared(staged, rasters))
 
 
 class PreparedStages:

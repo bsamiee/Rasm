@@ -39,7 +39,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.capture.files import exr_format, file_output
-from rasm.render.capture.results import intermediate, listed
+from rasm.render.capture.results import listed, RENDERS
 from rasm.render.capture.slots import private_slot
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.render import rendered_scenes
@@ -91,7 +91,7 @@ class StagedScene:
 
         def private(scene: bpy.types.Scene) -> None:
             scope.enter_context(listed(EXECUTING[self.addon], scene))
-            scope.enter_context(intermediate(self.addon, scene))
+            scope.enter_context(RENDERS[self.addon].hidden(scene))
             SceneFrame.preserve(scope, scene)
             unwrap(write(scene.render, {"use_render_cache": False, "use_lock_interface": True}, scope=scope))
 

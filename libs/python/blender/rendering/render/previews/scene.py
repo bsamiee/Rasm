@@ -33,7 +33,7 @@ from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.cameras.framing import framed
-from rasm.render.capture.results import intermediate
+from rasm.render.capture.results import RENDERS
 from rasm.render.execution.engines import ENGINE_SAMPLES
 from rasm.render.execution.render import RenderCall
 from rasm.render.execution.renderers import NativeRenderer, Renderer
@@ -173,7 +173,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         def prepared(scene: bpy.types.Scene) -> Outcome[bpy.types.Scene]:
-            release.enter_context(intermediate(addon, scene))
+            release.enter_context(RENDERS[addon].hidden(scene))
             source = staging.source
             width, height = staging.size
             aspect = staging.rasters.map(lambda pair: float(pair[0].step[0] / pair[0].step[1])).default_value(1.0)
@@ -213,7 +213,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             return self.render.rendered(addon, scene, RenderCall())
 
         value = Some(addon.identifier(self.value)) if staging.value else NOTHING
-        with intermediate(addon, staging.source), self.staged(addon, staging) as staged:
+        with RENDERS[addon].hidden(staging.source), self.staged(addon, staging) as staged:
             return staged.bind(lambda scene: capture(addon, render, scene, size=staging.size, value=value))
 
     def sampled(

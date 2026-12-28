@@ -46,7 +46,7 @@ from rasm.records.fields import Identifier
 from rasm.records.files import remove_file
 from rasm.records.history import Retention
 from rasm.records.iterables import grouped
-from rasm.render.capture.results import INTERMEDIATES
+from rasm.render.capture.results import RENDERS
 from rasm.render.node_previews.jobs import Cell, schedule_thumbnails, THUMBNAIL_SUFFIX, THUMBNAILS
 from rasm.render.node_previews.rendering import CLAY, lighting_for, rendered, SWATCH
 from rasm.render.node_previews.targets import Editor, NODE_EDITOR, NODE_EDITORS, NODE_PREVIEWS, NodePreviews, PreviewTarget, SETTING, targets
@@ -218,14 +218,14 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return reread(lambda settings: settings.automatic)
 
         def changed(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
-            return Ok(None) if scene.session_uid in INTERMEDIATES[addon] else edited()
+            return Ok(None) if scene.session_uid in RENDERS[addon].private else edited()
 
         thumbnails = NodeThumbnails(addon=addon)
         overlay = Overlay(area=NODE_EDITORS, read=thumbnails.read, draw=thumbnails.drawn, draw_type="POST_VIEW", triggers=(self.signal,))
         keymap = Keymap("Node Editor", ((Chord(type="P", ctrl=1, alt=1), self.toggle), (Chord(type="Z", ctrl=1, alt=1), self.enlarge), (Chord(type="R", ctrl=1, alt=1), self.refresh)))
         return (
             self.preview,
-            INTERMEDIATES,
+            RENDERS,
             SETTING,
             THUMBNAILS,
             NODE_PREVIEWS,

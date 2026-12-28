@@ -14,7 +14,7 @@ from expression.collections import seq
 
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.render.capture.results import frame_delivery, Queued
+from rasm.render.capture.results import Queued, RENDERS
 from rasm.render.capture.slots import slots_of
 from rasm.render.capture.stored_passes import StoredPasses
 from rasm.render.execution.render import FrameFinished, render, RenderCall, rendered_scenes
@@ -86,7 +86,7 @@ def worked(dispatcher: Dispatcher, trailing: tuple[str, ...]) -> Outcome[int]:
 
 
 def _dispatched(dispatcher: Dispatcher, scene: bpy.types.Scene, call: RenderCall, /, *, alone: bool, publish: Publish | None) -> Outcome[tuple[Written, ...]]:
-    delivery = frame_delivery(dispatcher.addon, scene, layers=call.layers, queued=Queued.STILLS if alone else Queued.FRAMES, publish=publish)
+    delivery = RENDERS[dispatcher.addon].delivery(scene, layers=call.layers, queued=Queued.STILLS if alone else Queued.FRAMES, publish=publish)
     return dispatcher.render.rendered(dispatcher.addon, scene, call, finished=delivery)
 
 
@@ -171,13 +171,12 @@ def _stored(job: Job, /) -> StoredPasses:
 
 def _pass_source(batch: Batch, temporal: Blend | None, /) -> Outcome[PassSource | None]:
     """Returns where a job's frames read their passes, `None` for a job that renders them."""
-    match batch.producer, temporal:
-        case None, _:
-            return Ok(_stored(batch.job).read if batch.job.stores_frames else None)
-        case producer, None:
-            return Error(Fault.of(Reason.ABSENT, producer.file, member="temporal reconstruction"))
-        case producer, blend:
-            return Ok(reconstructed(_stored(producer).read, blend, scene=producer.scene, frames=producer.frames, camera=producer.camera))
+    producer = batch.producer
+    if producer is None:
+        return Ok(_stored(batch.job).read if batch.job.stores_frames else None)
+    if temporal is None:
+        return Error(Fault.of(Reason.ABSENT, producer.file, member="temporal reconstruction"))
+    return Ok(reconstructed(_stored(producer).read, temporal, scene=producer.scene, frames=producer.frames, camera=producer.camera))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
