@@ -63,7 +63,7 @@ internal static class Films {
 
     private static Fin<Film_spectrum> Spectrum(Option<FilmSpectrum> measured)
         => measured.Match(None: static () => default(Film_spectrum), Some: static held =>
-            Fault.Unless(held.Values.Count is > 1 and <= (int)MediaTypes.film_spectrum_limit && held.Values.ForAll(static sample => float.IsFinite(sample) && sample >= 0f)
+            Fault.Unless(held.Values.Count is > 1 and <= MediaTypes.film_spectrum_limit && held.Values.ForAll(static sample => float.IsFinite(sample) && sample >= 0f)
                 && held.Values.Exists(static sample => sample > 0f), ImagingReason.Range, held.Values.Count).Map(_ => {
                     Film_spectrum spectrum = new() { shortest = (float)held.Shortest.Micrometers, interval = (float)held.Interval.Micrometers, count = (uint)held.Values.Count };
                     held.Values.AsSpan().CopyTo(spectrum.values);

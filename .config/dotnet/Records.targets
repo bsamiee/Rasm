@@ -1,0 +1,44 @@
+<Project>
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Records">
+        <_RecordOutputDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'records'))</_RecordOutputDir>
+        <_RecordListing>$(NativeIncludeRoot)graphics/shading/listing/</_RecordListing>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Generated Sources" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''">
+        <_RecordSpace Include="@(RecordHeader->'%(Namespace)'->Distinct())" />
+        <_RecordSource Include="@(_RecordSpace->'$(_RecordOutputDir)%(Identity).g.cs')" />
+        <Compile Include="@(_RecordSource)" />
+        <NxOutput Include="@(_RecordSource)" />
+        <FileWrites Include="@(_RecordSource);@(_RecordSpace->'$(_RecordOutputDir)%(Identity).json');$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(_RecordOutputDir)homes" />
+    </ItemGroup>
+
+    <ItemGroup Label="Inputs" Condition="'@(RecordHeader)' != ''">
+        <_RecordInput Include="@(RecordHeader);@(RecordHeader->'%(RootDir)%(Directory)%(Filename).json'->Exists());$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/shading/**/*.json;$(_RecordListing)*;$(MSBuildThisFileDirectory)Records.*" />
+        <UpToDateCheckInput Include="@(_RecordInput)" />
+        <NxRuntimeInput Include="clang -dumpversion;jq --version" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Error Condition="'%(RecordHeader.Namespace)' == ''" Text="$(MSBuildProjectName) states no Namespace for %(RecordHeader.Identity)" />
+        <WriteLinesToFile File="$(_RecordOutputDir)headers" Lines="@(RecordHeader->'%(Namespace) %(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_RecordOutputDir)types" Lines="@(RecordType->'%(Declaration) %(Identity)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    </Target>
+
+    <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
+        Inputs="@(_RecordInput);$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(MSBuildProjectFullPath)" Outputs="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs">
+        <PropertyGroup>
+            <_RecordNamespace>%(_RecordSpace.Identity)</_RecordNamespace>
+            <_RecordOwn>@(RecordHeader->WithMetadataValue('Namespace', '$(_RecordNamespace)')->'%(FullPath)', ':')</_RecordOwn>
+        </PropertyGroup>
+        <Exec Command="grep -HoE '\} \w+;$' @(RecordHeader->'&quot;%(FullPath)&quot;', ' ') &gt; homes" WorkingDirectory="$(_RecordOutputDir)" />
+        <Exec Command="bash &quot;$(_RecordListing)listing.sh&quot; &quot;$(_RecordNamespace).json&quot; &quot;$(NativeIncludeRoot)&quot; &quot;$(_RecordOwn)&quot;" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
+        <Exec Command="jq --raw-output --rawfile homes homes --rawfile headers headers --rawfile types types --arg space &quot;$(_RecordNamespace)&quot; --arg form &quot;$(RecordForm)&quot; --arg namespace &quot;$(RecordNamespace)&quot; --arg usings &quot;$(RecordUsings)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; &quot;$(_RecordNamespace).json&quot; &gt; source &amp;&amp; mv source &quot;$(_RecordNamespace).g.cs&quot;" WorkingDirectory="$(_RecordOutputDir)" />
+    </Target>
+</Project>

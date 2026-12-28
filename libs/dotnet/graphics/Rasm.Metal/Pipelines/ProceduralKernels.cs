@@ -278,7 +278,7 @@ internal static class ProceduralKernels {
         (int columns, int rows) = wall.repeated is 0u ? (int.Max(1, (int)wall.columns), int.Max(1, (int)wall.rows)) : (1, 1);
         return from size in (screen.face with { size = new Vector2(screen.face.size.X * columns, screen.face.size.Y * rows) }).Halo()
                let reduced = (Picture)new Picture.Generated(size, new ProceduralField.DisplayResponse(display.Picture))
-               let halo = Seq(0u, 1u).Fold(reduced, (held, axis) => (Kernel(screen, ShaderFunction.ImagingDisplayHalo) with { Constants = [((int)MediaTypes.display_constant_halo_axis, axis)] }).Drawn(size, held))
+               let halo = Seq(0u, 1u).Fold(reduced, (held, axis) => (Kernel(screen, ShaderFunction.ImagingDisplayHalo) with { Constants = [(MediaTypes.display_constant_halo_axis, axis)] }).Drawn(size, held))
                from shown in display.Machine switch {
                    DisplayMachine.Tube { Set: var tube } =>
                        from beams in PixelExtent.Validated(extent.Width, int.CreateSaturating(2L * tube.lines * rows))

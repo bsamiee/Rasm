@@ -156,7 +156,7 @@ internal static class BondDrawing {
 
     private static IO<int> Written(RhinoDoc doc, Seq<(Guid Owner, Seq<Polyline> Lines, bool Curved)> walls)
         => from layer in Layers.Table.Put(doc, "Joints", [
-               Step.Set<Layer, double>(static held => held.PlotWeight, static (held, weight) => held.PlotWeight = weight, PlotWeight.Of(Pen).ToHost()),
+               Step.Set(static (Layer held) => held.PlotWeight, PlotWeight.Of(Pen).ToHost()),
            ])
            from earlier in walls.Map(static wall => wall.Owner).Distinct().Strict().MapM(owner => new ObjectTarget.UserString(Drawn, Some(owner.ToString())).In(doc)
                .Map(static found => found.Map(static line => line.Id).Strict()))

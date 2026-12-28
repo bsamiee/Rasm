@@ -112,6 +112,7 @@ Each case names the production change that turns it red and the metric that show
 - `DisplayList` `ShapeChanged`: lowering allocates a list in place of `_spare`, or `Written` rewrites unchanged bounds (`alloc_bytes`, `wall_ns`)
 - `ShownWidget` `RedrawToOverlay`: camera redraw rebuilding retained widget definitions (`wall_ns`)
 - `DocumentStatistics`: statistics add per object in place of per `AggregateBy` group (`alloc_bytes`, `wall_ns`)
+- `UnusedRows` `Read`: each row scans the objects for its users in place of one pass over them all (`wall_ns`)
 - `ArchiveDiff` `Since`: `Except` and `Contains` replace the hash sets (`wall_ns`)
 - `ArchiveGraph` `Of`: `Resolve` scans rows in place of the frozen dictionary and set (`wall_ns`)
 - `ObjectEdits`: `ObjectTarget.Ids` scans `GetObjectList` in place of memoized `FindId` (`wall_ns`)

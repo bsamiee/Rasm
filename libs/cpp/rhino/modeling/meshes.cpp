@@ -172,7 +172,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
 
 }
 
-extern "C" rhino_status rhino_mesh_edit_apply(const void* mesh, const rhino_mesh_edit* edit, void* _Nullable* _Nonnull result) noexcept {
+extern "C" rhino_status rhino_mesh_edit_apply(const ON_Geometry* mesh, const rhino_mesh_edit* edit, ON_Geometry* _Nullable* _Nonnull result) noexcept {
     return values::boundary(
         borrowed(result),
         [mesh](const rhino_mesh_edit& request) { return piece_of<ON_Mesh>(mesh).and_then([&request](const ON_Mesh& source) { return perform_edit(source, request); }); },
@@ -182,7 +182,7 @@ extern "C" rhino_status rhino_mesh_edit_apply(const void* mesh, const rhino_mesh
 // --- [JOINS]
 
 extern "C" rhino_status rhino_meshes_join(
-    const void* _Nonnull const* _Nullable meshes, size_t count, const rhino_color* _Nullable missing_colors, size_t color_count, void* _Nullable* _Nonnull result) noexcept {
+    const ON_Geometry* _Nonnull const* _Nullable meshes, size_t count, const rhino_color* _Nullable missing_colors, size_t color_count, ON_Geometry* _Nullable* _Nonnull result) noexcept {
     return values::boundary(borrowed(result), [=] {
         return values::build_from(
             [](const ON_SimpleArray<const ON_Mesh*>& sources, const ON_SimpleArray<ON_Color>& defaults) static {
@@ -371,12 +371,12 @@ auto read_laplacian(const ON_Mesh& mesh, std::span<const double> field, const rh
 
 }
 
-extern "C" rhino_status rhino_mesh_field_read(const void* mesh, rhino_mesh_field field, rhino_rows samples) noexcept {
+extern "C" rhino_status rhino_mesh_field_read(const ON_Geometry* mesh, rhino_mesh_field field, rhino_rows samples) noexcept {
     return values::boundary(
         [=](const rhino_rows& receiver) { return piece_of<ON_Mesh>(mesh).and_then([&](const ON_Mesh& source) { return read_field(source, field, receiver); }); }, values::receiver_of(samples));
 }
 
-extern "C" rhino_status rhino_mesh_laplacian_read(const void* mesh, const double* _Nullable input, size_t count, rhino_rows samples) noexcept {
+extern "C" rhino_status rhino_mesh_laplacian_read(const ON_Geometry* mesh, const double* _Nullable input, size_t count, rhino_rows samples) noexcept {
     return values::boundary(
         [=](const rhino_rows& receiver) { return values::build_from(std::bind_back(read_laplacian, std::cref(receiver)), piece_of<ON_Mesh>(mesh), values::elements_of(input, count)); },
         values::receiver_of(samples));
@@ -432,13 +432,13 @@ auto build_tree(const ON_Geometry& geometry, rhino_cancellation cancellation) ->
 
 }
 
-extern "C" rhino_status rhino_meshes_closest_points_read(const void* first, const void* second, double limit, bool threaded, rhino_mesh_proximity* pair) noexcept {
+extern "C" rhino_status rhino_meshes_closest_points_read(const ON_Geometry* first, const ON_Geometry* second, double limit, bool threaded, rhino_mesh_proximity* pair) noexcept {
     return values::boundary(borrowed(pair), [=] {
         return values::build_from([&](const ON_Mesh& mesh_a, const ON_Mesh& mesh_b) { return closest(mesh_a, mesh_b, limit, threaded); }, piece_of<ON_Mesh>(first), piece_of<ON_Mesh>(second));
     });
 }
 
-extern "C" rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation) noexcept {
+extern "C" rhino_status rhino_search_tree_build(const ON_Geometry* geometry, rhino_cancellation cancellation) noexcept {
     return values::boundary([=] { return piece_of<ON_Geometry>(geometry).and_then([cancellation](const ON_Geometry& lent) { return build_tree(lent, cancellation); }); });
 }
 
@@ -477,7 +477,7 @@ auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> ed
 
 }
 
-extern "C" rhino_status rhino_edge_slider_create(const void* geometry,
+extern "C" rhino_status rhino_edge_slider_create(const ON_Geometry* geometry,
     const int32_t* _Nullable edges,
     size_t edge_count,
     const int32_t* _Nullable vertices,

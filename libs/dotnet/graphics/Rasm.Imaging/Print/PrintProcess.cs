@@ -54,6 +54,10 @@ public sealed record PrintProcess(
     [property: Description("Paper the inks meet")] Paper_stock Stock,
     [property: Description("How the colors of a picture divide among the plates")] Print_separation Separation) {
     private const int MostCharted = 20;
+    private const float StepsToARow = 3f;
+    private static readonly Seq<(int Run, int Rise)> s_turns = [(3, 0), (3, 1), (2, 2), (1, 3), (0, 3), (-1, 3), (-2, 2), (-3, 1)];
+
+    internal static float Inch { get; } = (float)UnitsNet.Length.FromInches(1m).Meters.ToDouble();
 
     // --- [PROCESSES]
 
@@ -104,10 +108,60 @@ public sealed record PrintProcess(
             }).IfNone(plate)).Strict(),
         };
 
-    public PrintProcess On(Unicolour paper) => this with { Stock = Stock with { reflectance = reflectance_white_board, density = Density(paper) } };
+    public PrintProcess On(Unicolour paper) => this with { Stock = Stock with { reflectance = reflectance_white_board, dye = Density(paper) } };
+
+    [Description("Inks laid without a fault of the press on a sheet without tooth, as a clean halftone")]
+    public PrintProcess Faultless
+        => EachPlate(static plate => plate with {
+            press = new Print_press { film = plate.press.film, depth = plate.press.depth, roughness = plate.press.roughness, spread = plate.press.spread },
+            offset = default,
+            turn = 0f,
+            stretch = 0f,
+        }) with { Stock = Stock with { tooth = 0f, formation = 0f, flecks = default } };
 
     private static Vector3 Density(Unicolour color)
         => -Vector3.Log(Vector3.Max(ColorMetadata.LinearSrgb.Encoding.Gamut.Linear(color).AsVector3(), new Vector3(1e-3f))) / float.Log(10f);
+
+    // --- [FORM]
+
+    [Description("Rows of every screen along the form of what is drawn. Plates of one ruling share their rows and so begin and end them together. The leading plate runs along the form, and each other plate keeps its angle to it as nearly as whole steps of those rows allow, so the rosette holds where they bend")]
+    public PrintProcess AlongForm(int lead = 0) {
+        HashMap<float, uint> fields = toHashMap(Plates.Map(static plate => plate.Settings.screen).Filter(Straight).Map(static screen => screen.ruling).Distinct()
+            .Map(static (ruling, index) => (ruling, uint.Min((uint)index, (uint)Screen_tile.fields - 1u))));
+        float angle = Plates.Skip(lead).Map(static plate => plate.Settings.screen).Find(Straight).Map(static screen => screen.angle).IfNone(0f);
+        return EachPlate(plate => plate with { screen = Straight(plate.screen) ? Followed(plate.screen) : plate.screen });
+
+        static bool Straight(Print_screen screen) => screen is { layout: not Screen_layout.form, ruling: > 0f };
+
+        Print_screen Followed(Print_screen screen) {
+            (int run, int rise) = s_turns.MinBy(turn => float.Abs(float.Ieee754Remainder(screen.angle - angle - float.Atan2(turn.Rise, turn.Run), float.Pi)));
+            return screen with {
+                layout = Screen_layout.form,
+                field = fields[screen.ruling],
+                angle = 0f,
+                run = run,
+                rise = rise,
+                ruling = screen.ruling * float.Hypot(run, rise) / StepsToARow,
+            };
+        }
+    }
+
+    [Description("Distance in meters between the closest rows that follow a form, none where every row is straight")]
+    internal Option<float> FormPitch
+        => Plates.Map(static plate => plate.Settings.screen).Filter(static screen => screen is { layout: Screen_layout.form, ruling: > 0f })
+            .Map(static screen => screen.lattice.aspect * float.Max(float.Hypot(screen.run, screen.rise), 1f) * Inch / screen.ruling)
+            .Fold(Option<float>.None, static (closest, pitch) => Some(closest.Map(held => float.Min(held, pitch)).IfNone(pitch)));
+
+    // --- [WINDOWS]
+
+    [Description("Farthest in meters that the ink of one place is decided by another, for a picture whose corners lie this far from the middle of the sheet")]
+    internal float Reach(float farthest) {
+        const float Deviations = 4f;
+        return Separation.trap + Deviations * Stock.spread + Plates.Map(static plate => plate.Settings).Map(plate =>
+            plate.offset.Length() + Deviations * plate.press.misregistration + (float.Abs(plate.turn) + Deviations * plate.press.skew + float.Abs(plate.stretch)) * farthest
+                + plate.press.slur.Length() + float.Max(plate.press.spread, 0f) + float.Abs(plate.growth)
+                + float.Max(plate.press.ghost > 0f ? plate.press.ghost_offset.Length() : 0f, plate.press.feed.lift > 0f ? plate.press.feed.circumference : 0f)).Max(0f);
+    }
 
     // --- [CHARTS]
 

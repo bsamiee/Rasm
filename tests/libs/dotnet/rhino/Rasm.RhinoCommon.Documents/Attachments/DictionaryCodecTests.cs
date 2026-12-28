@@ -154,7 +154,7 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
              from painted in s_bricks.Save<ObjectAttributes>(s_painted).Run(attributes)
              from definition in Definitions.Add(doc, new DefinitionMetadata("Brick"), Point3d.Origin, [new GeometryPair(mark, Some(attributes))])
              from renamed in Definitions.EditMembers(doc, definition, static _ => [
-                 Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, name) => held.Name = name, "Repaired"),
+                 Step.Set(static (ObjectAttributes held) => held.Name, "Repaired"),
              ])
              from placed in Instances.Place(doc, definition, [outer])
              from exploded in Instances.Explode(doc, new ObjectTarget.Ids(placed))

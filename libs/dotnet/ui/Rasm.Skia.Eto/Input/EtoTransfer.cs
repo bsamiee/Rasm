@@ -3,6 +3,7 @@ using AppKit;
 using Eto;
 using Eto.Drawing;
 using Eto.Forms;
+using Rasm.Editing;
 using Rasm.Skia.AppKit.Input;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
@@ -61,27 +62,42 @@ public static class EtoTransfer {
 
     // --- [DRAGGING]
 
-    public static async Task DragAsync(Control source, DataTransfer transfer, DragEffects effects, Image? image = null, PointF? imageOffset = null) {
+    public static async Task DragAsync(Control source, DataTransfer transfer, DragEffects effects, Image? image = null, PointF? imageOffset = null,
+        Option<Func<EditPhase, IO<bool>>> outside = default) {
         using DataObject data = new();
+        using UITimer following = new() { Interval = 1d / 60d };
         Option<string> token = LocalTransfer.Carry(transfer);
         TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try {
             _ = Write(data, transfer, token);
             source.DragEnd += Ended;
             source.UnLoad += Unloaded;
+            following.Elapsed += Moved;
+            if (outside.IsSome) following.Start();
             if (image is null) source.DoDragDrop(data, effects);
             else source.DoDragDrop(data, effects, image, imageOffset ?? PointF.Empty);
 
             await ended.Task.ConfigureAwait(true);
         } finally {
+            following.Elapsed -= Moved;
             token.Iter(LocalTransfer.Released);
             source.DragEnd -= Ended;
             source.UnLoad -= Unloaded;
         }
 
-        void Ended(object? sender, DragEventArgs args) => ended.TrySetResult();
+        void Moved(object? sender, EventArgs args) => Follow(EditPhase.Step);
 
-        void Unloaded(object? sender, EventArgs args) => ended.TrySetResult();
+        void Ended(object? sender, DragEventArgs args)
+            => Settle(args.Effects is DragEffects.None && !Mouse.Buttons.HasFlag(MouseButtons.Primary) ? EditPhase.Commit : EditPhase.Cancel);
+
+        void Unloaded(object? sender, EventArgs args) => Settle(EditPhase.Cancel);
+
+        void Settle(EditPhase phase) {
+            following.Stop();
+            if (ended.TrySetResult()) Follow(phase);
+        }
+
+        void Follow(EditPhase phase) => outside.Iter(follow => ignore(UiThread.Observed(follow(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None)));
     }
 
     private static Unit Write(IDataObject target, DataTransfer transfer, Option<string> token) {

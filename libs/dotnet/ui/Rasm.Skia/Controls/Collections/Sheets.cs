@@ -80,7 +80,7 @@ internal sealed record Sheets<T>(CollectionView<T> Collection, CollectionRows<T>
                 Gap = Gap.Inner,
             }.Stretched(PhysicalAxis.Horizontal)) { Align = UnitPoint.Center, Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
             View header = callout.Map(side => new View.Flex(side.Axis, side.Map(
-                near: Seq(caption, rail, projectedTile), far: Seq(projectedTile, rail, caption),
+                leading: Seq(caption, rail, projectedTile), trailing: Seq(projectedTile, rail, caption),
                 top: Seq(caption, projectedTile), bottom: Seq(projectedTile, caption))) { Align = UnitPoint.Center, Gap = Gap.Inner }
                 .Stretched(PhysicalAxis.Horizontal)).IfNone(projectedTile);
             bool under = callout.Exists(static side => side.Axis == PhysicalAxis.Vertical);

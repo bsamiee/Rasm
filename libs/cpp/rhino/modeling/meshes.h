@@ -7,6 +7,7 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -89,9 +90,9 @@ typedef struct rhino_progress {
 } rhino_progress;
 
 typedef struct rhino_mesh_boolean {
-    const void* _Nonnull const* _Nullable first;
+    const ON_Geometry* _Nonnull const* _Nullable first;
     size_t first_count;
-    const void* _Nonnull const* _Nullable second;
+    const ON_Geometry* _Nonnull const* _Nullable second;
     size_t second_count;
     double tolerance;
     double overlap_tolerance;
@@ -167,27 +168,27 @@ typedef struct rhino_edge_slide {
 typedef struct rhino_edge_slide_result {
     rhino_point point;
     double amount;
-    void* _Nullable geometry;
+    ON_Geometry* _Nullable geometry;
 } rhino_edge_slide_result;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_mesh_edit_apply(const void* mesh, const rhino_mesh_edit* edit, void* _Nullable* _Nonnull result);
+[[gnu::nothrow]] rhino_status rhino_mesh_edit_apply(const ON_Geometry* mesh, const rhino_mesh_edit* edit, ON_Geometry* _Nullable* _Nonnull result);
 
 [[gnu::nothrow]] rhino_status rhino_meshes_join(
-    const void* _Nonnull const* _Nullable meshes, size_t count, const rhino_color* _Nullable missing_colors, size_t color_count, void* _Nullable* _Nonnull result);
+    const ON_Geometry* _Nonnull const* _Nullable meshes, size_t count, const rhino_color* _Nullable missing_colors, size_t color_count, ON_Geometry* _Nullable* _Nonnull result);
 
 [[gnu::nothrow]] rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* boolean, rhino_mesh_boolean_outcome* outcome, rhino_rows meshes, rhino_rows facts, rhino_rows log);
 
-[[gnu::nothrow]] rhino_status rhino_mesh_field_read(const void* mesh, rhino_mesh_field field, rhino_rows samples);
+[[gnu::nothrow]] rhino_status rhino_mesh_field_read(const ON_Geometry* mesh, rhino_mesh_field field, rhino_rows samples);
 
-[[gnu::nothrow]] rhino_status rhino_mesh_laplacian_read(const void* mesh, const double* _Nullable input, size_t count, rhino_rows samples);
+[[gnu::nothrow]] rhino_status rhino_mesh_laplacian_read(const ON_Geometry* mesh, const double* _Nullable input, size_t count, rhino_rows samples);
 
-[[gnu::nothrow]] rhino_status rhino_meshes_closest_points_read(const void* first, const void* second, double limit, bool threaded, rhino_mesh_proximity* pair);
+[[gnu::nothrow]] rhino_status rhino_meshes_closest_points_read(const ON_Geometry* first, const ON_Geometry* second, double limit, bool threaded, rhino_mesh_proximity* pair);
 
-[[gnu::nothrow]] rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation);
+[[gnu::nothrow]] rhino_status rhino_search_tree_build(const ON_Geometry* geometry, rhino_cancellation cancellation);
 
-[[gnu::nothrow]] rhino_status rhino_edge_slider_create(const void* geometry,
+[[gnu::nothrow]] rhino_status rhino_edge_slider_create(const ON_Geometry* geometry,
     const int32_t* _Nullable edges,
     size_t edge_count,
     const int32_t* _Nullable vertices,

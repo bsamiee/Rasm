@@ -62,7 +62,7 @@ public static class Commits {
                 from serial in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)).ToFin(Fault.Of(RhinoReason.Unavailable, name)))
                 from attempt in EditTransaction.Owned(doc, IO.liftVAsync(() => edit.RunAsync(scope)))
                 from committed in IO.lift(() => Finish(docSerial, serial, attempt.Outcome, attempt.Shared)).OnMainThread
-                    | @catch(error => attempt.Reselected.OnMainThread >> IO.fail<Committed<T>>(error))
+                    | @catch(error => attempt.Settled.OnMainThread.MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Committed<T>>(error))
                 select committed).Uninterrupted;
 
         static Fin<Committed<T>> Finish(uint document, uint serial, Fin<T> outcome, bool shared)

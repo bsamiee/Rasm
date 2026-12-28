@@ -116,7 +116,7 @@ public sealed unsafe class MaterialSampler : IDisposable {
         => _session.Watched((address, cancelled, share, error) => {
             using PinnedMemory pins = new();
             material_points stated = points.Parameters(pins);
-            material_plane* first = pins.Of<material_plane>(planes.Map(static plane => plane.Parameters).ToArray());
+            material_plane* first = pins.Of<material_plane>(planes.Map(plane => plane.Parameters(pins)).ToArray());
             material_measure measure;
             material_texel mean;
             material_status status = MaterialLibrary.Table->sampler_write((material_sampler*)address, &stated, first, (nuint)planes.Count,

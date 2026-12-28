@@ -11,13 +11,8 @@
 #include <ranges>
 #include <span>
 
-#include "bursts.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
-#include "fields.hpp"
-#include "fills.hpp"
-#include "layers.hpp"
-#include "panels.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -36,7 +31,6 @@
 #include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 #include "rulers.hpp"
-#include "solids.hpp"
 #include "strokes.hpp"
 
 using data::outcomes::borrowed;

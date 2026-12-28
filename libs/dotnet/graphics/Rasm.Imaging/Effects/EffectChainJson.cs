@@ -1,10 +1,10 @@
 using System.Collections.Generic;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime.Serialization.SystemTextJson;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
@@ -164,7 +164,6 @@ internal static class EffectChainJson {
                 Modifiers = {
                     static info => toSeq(info.Properties).Filter(static property => property.Set is null
                         && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property)),
-                    Cased,
                     static info => (info.Type == typeof(EffectEntry) ? toSeq(info.Properties) : [])
                         .Filter(static property => property.AssociatedParameter is null)
                         .Iter(static property => property.ShouldSerialize = (_, value) => !Equals(value, property.Get?.Invoke(EffectEntry.Plain))),
@@ -179,14 +178,5 @@ internal static class EffectChainJson {
                 new UnicolourConverter(), new RowConverter(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()),
             },
-        }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain));
-
-    private static void Cased(JsonTypeInfo info) {
-        Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type.IsAbstract: true, PolymorphismOptions: null }
-            ? toSeq(info.Type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-                .Map(nested => info.Type.IsGenericType ? nested.MakeGenericType(info.Type.GenericTypeArguments) : nested)
-                .Filter(nested => nested is { IsClass: true, IsSealed: true } && nested.IsAssignableTo(info.Type)).Strict()
-            : [];
-        cases.Iter(nested => (info.PolymorphismOptions ??= new JsonPolymorphismOptions()).DerivedTypes.Add(new JsonDerivedType(nested, nested.Name)));
-    }
+        }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).WithCases().GetTypeInfo(typeof(EffectChain));
 }

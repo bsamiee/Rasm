@@ -46,6 +46,7 @@ public sealed class EditTransaction {
     private readonly Option<DocumentWrites> _writes;
     private readonly bool _undoable;
     private readonly EnvIO _scope;
+    private Seq<IO<Unit>> _unsettled = [];
     private bool _closed;
     private int _covers;
 
@@ -65,10 +66,10 @@ public sealed class EditTransaction {
 
     internal static IO<T> Joined<T>(RhinoDoc doc, IO<T> body) => Opened(doc, undoable: false, body, static (edit, run) => edit.Executed(run));
 
-    internal static IO<(Fin<T> Outcome, bool Shared, IO<Unit> Reselected)> Owned<T>(RhinoDoc doc, IO<T> body)
+    internal static IO<(Fin<T> Outcome, bool Shared, IO<Unit> Settled)> Owned<T>(RhinoDoc doc, IO<T> body)
         => Opened(doc, undoable: true, body, static (edit, run) => edit.Executed(run).Try().runFin.As()
-                .Map(outcome => (outcome, edit._writes.Exists(static writes => writes.Shared), edit.Reselected)))
-            .Catch(static error => IO.pure<(Fin<T> Outcome, bool Shared, IO<Unit> Reselected)>((error, false, unitIO))).As();
+                .Map(outcome => (outcome, edit._writes.Exists(static writes => writes.Shared), edit.Settled)))
+            .Catch(static error => IO.pure<(Fin<T> Outcome, bool Shared, IO<Unit> Settled)>((error, false, unitIO))).As();
 
     private static IO<TResult> Opened<T, TResult>(RhinoDoc doc, bool undoable, IO<T> body, Func<EditTransaction, IO<T>, IO<TResult>> run)
         => IO.env.Bind(caller => IO.env.Bind(scope =>
@@ -98,9 +99,13 @@ public sealed class EditTransaction {
         _ = _outer.Filter(outer => !failed && !outer._closed).Iter(outer => outer.Adopt(held));
         bool undone = _undoable && !_writes.Exists(static writes => writes.Shared);
         return failed
-            ? toSeq(held.Filter(row => !(undone && row.Recorded)).OrderBy(static row => row.Created)).Map(static row => row.Run).Strict() + (_undoable ? [] : Seq(Reselected))
+            ? toSeq(held.Filter(row => !(undone && row.Recorded)).OrderBy(static row => row.Created)).Map(row => undone ? Retried(row.Run) : row.Run).Strict() + (_undoable ? [] : Seq(Reselected))
             : [];
     }
+
+    private IO<Unit> Retried(IO<Unit> run) => run.Catch(_ => IO.lift(() => { _unsettled = _unsettled.Add(run); })).As();
+
+    private IO<Unit> Settled => Reselected >> IO.lift(() => Calls.Each(_unsettled)).Flatten().Map(unit);
 
     private void Adopt(Seq<Restoration> later) {
         foreach (Restoration row in later.Rev())

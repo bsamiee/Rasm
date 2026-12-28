@@ -27,7 +27,7 @@
 #include "rhino/widgets/motion/motions.hpp"
 #include "rhino/widgets/motion/scalars.hpp"
 #include "rhino/widgets/primitives/apertures.hpp"
-#include "rhino/widgets/primitives/builds.hpp"
+#include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/candidates.hpp"

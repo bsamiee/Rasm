@@ -58,6 +58,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Option<IO<Unit>> Added { get; init; }
     public Option<Func<T, Edit<string>, IO<Unit>>> Renamed { get; init; }
     public Option<Func<Seq<Seq<T>>, DataTransfer>> Lifted { get; init; }
+    [Description("Follows lifted items beyond the panes, as Lift does")]
+    public Option<Func<DataTransfer, Func<EditPhase, IO<bool>>>> Outside { get; init; }
     public Option<Drop> Dropped { get; init; }
     public Option<IO<Unit>> Cancelled { get; init; }
     public bool Disabled { get; init; }
@@ -254,7 +256,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Lazy<HashMap<Key, Seq<T>>> chains = new(() => Keyed.Index(rows.Rows.Zip(
                     rows.Rows.Scan(Seq<T>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item.Item)).Tail,
                     static (row, chain) => (row.Key, chain))));
-                return Lift.Of(moving => lift(moving.Choose(key => chains.Value.Find(key))));
+                return Lift.Of(moving => lift(moving.Choose(key => chains.Value.Find(key)))) with { Outside = Outside };
             }),
             Drop = Dropped,
         };

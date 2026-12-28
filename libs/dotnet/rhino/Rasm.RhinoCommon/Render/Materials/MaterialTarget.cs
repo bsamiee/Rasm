@@ -240,15 +240,14 @@ public closed record MaterialTarget {
         return this switch {
             Surfaces surfaces => Assigned(change, surfaces),
             Pieces => Instances.Edit(doc, change.Placed, _ => [AttributeSteps.Material(doc, material.Id)]),
-            ByLayer { Rows: var layers } => layers.IterM(row => Layers.Table.Put(doc, row, [
-                Step.Set<Layer, RenderMaterial>(static layer => layer.RenderMaterial, static (layer, value) => layer.RenderMaterial = value, material)]).Map(unit)),
+            ByLayer { Rows: var layers } => layers.IterM(row => Layers.Table.Put(doc, row, [LayerSteps.Material(doc, Some(material.Id))]).Map(unit)),
             Ground => Grounded(),
             Uses => toSeq(change.Materials).IterM(index => Simulated(doc.Materials[index]).Bind(row => Calls.Accepted(() => doc.Materials.Modify(row, index, quiet: true))).Bracket())
                 >> when(change.Grounded, Grounded()).As(),
         };
 
         IO<Unit> Grounded() => RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane,
-            Step.Set<GroundPlane, Guid>(static ground => ground.MaterialInstanceId, static (ground, id) => ground.MaterialInstanceId = id, material.Id)));
+            Step.Set(static (GroundPlane ground) => ground.MaterialInstanceId, material.Id)));
 
         IO<Unit> Assigned(Change taken, Surfaces surfaces) {
             bool asks = surfaces.Faces is RenderMaterial.AssignToSubFaceChoices.Ask || surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Ask;

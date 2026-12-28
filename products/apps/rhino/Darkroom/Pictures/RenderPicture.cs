@@ -144,10 +144,6 @@ internal static class RenderPicture {
            from picture in Patch(cache, workspace, chain, effect.Kind.Scale, place, size)
            select picture;
 
-    public static IO<Rasm.Skia.Media.ImageSource> GalleryTile(PictureCache cache, Workspace workspace,
-        Fin<(EffectEdit.Insert Edit, EffectChain Stack)> candidate, SKSizeI size)
-        => IO.lift(candidate).Bind(trial => Proof(cache, workspace, trial.Stack, trial.Edit.Effect, size, PixelExtent.Validated(size.Width, size.Height).ToOption()));
-
     public static IO<Rasm.Skia.Media.ImageSource> Frame(PictureCache cache, Workspace workspace, Fin<EffectChain> stack, Option<UnitRect> crop, SKSizeI size)
         => Printed(cache, workspace.Picture, stack, size, EffectScale.Broad, _ => crop);
 
@@ -274,15 +270,9 @@ internal static class RenderPicture {
 
     internal static Factor Aspect(PixelExtent extent) => Factor.Clamped((float)extent.Width / extent.Height);
 
-    internal static UnitRect PatchArea(PixelExtent extent, EffectScale scale, UnitPoint spot, SKSizeI size) {
-        float width = scale == EffectScale.Fine ? 22f : 72f;
-        PixelExtent source = scale == EffectScale.Fine ? extent : extent.Fitted(s_proxy);
-        return source.Area(source.Around(spot, new Vector2(width, width * size.Height / size.Width)));
-    }
-
-    internal static UnitRect StrengthArea(PixelExtent extent, EffectScale scale, UnitPoint spot, SKSizeI size) {
-        PixelExtent source = scale == EffectScale.Fine ? extent : extent.Fitted(s_proxy);
-        float width = source.Width * 0.62f;
+    internal static UnitRect PatchArea(PixelExtent extent, EffectScale scale, UnitPoint spot, SKSizeI size, Option<float> share = default) {
+        (PixelExtent source, float patch) = scale == EffectScale.Fine ? (extent, 22f) : (extent.Fitted(s_proxy), 72f);
+        float width = share.Map(part => source.Width * part).IfNone(patch);
         return source.Area(source.Around(spot, new Vector2(width, width * size.Height / size.Width)));
     }
 }

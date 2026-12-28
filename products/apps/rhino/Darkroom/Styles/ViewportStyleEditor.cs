@@ -177,7 +177,7 @@ internal static class ViewportStyleEditor {
         };
 
     private static Field<StyleVariation, T> Tracked<T>(Field<StyleVariation, T> field) where T : notnull
-        => field.Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound));
+        => field.Drawn(static bound => GradeTrack.Of(bound));
 
     // --- [EDITOR]
 
@@ -205,7 +205,6 @@ internal static class ViewportStyleEditor {
             s_rest.Under(scope),
         ]) {
             Key = new Key.Named(nameof(ViewportStyleEditor)),
-            Pictures = form.Pictures,
             Searchable = Some(value: true),
         }.Styled(new FormStyle { Sections = [static section => section with { Divided = true }] });
         View header = Header(workspace, comparison, active, scope, form);

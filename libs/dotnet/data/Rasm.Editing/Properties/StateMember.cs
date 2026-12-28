@@ -154,6 +154,14 @@ internal abstract record Making<T>(Seq<Argument> Arguments) : Making(Arguments) 
     internal abstract Option<Func<TValue, Fin<T>>> Factory<TValue>();
 }
 
+internal sealed record MakingConstant<T>(T Value) : Making<T>([]) {
+    internal override Fin<T> Made(Seq<Option<object>> values) => Value;
+
+    internal override Option<Func<T, TValue, Fin<T>>> Rebuilder<TValue>(IPropertyShape property) => None;
+
+    internal override Option<Func<TValue, Fin<T>>> Factory<TValue>() => None;
+}
+
 internal sealed record Making<T, TArgs>(Seq<Argument<T, TArgs>> Slots, Lazy<Func<TArgs>> Start,
     Lazy<Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>> Finish)
     : Making<T>(Slots.Map(static Argument (held) => held)) where TArgs : IArgumentState {

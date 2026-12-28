@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
@@ -24,6 +25,14 @@ public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TSt
     public Option<Fraction> WhileHeld { get; init; }
     public bool Captured { get; init; }
 
+    [Description("A pane drawn by hand, such as a caption over the view. It shows while the drawing gives one")]
+    public Pane(string name, Place place, Func<TState, Snapshot<TState>, SessionView, SolvedTheme, Option<View>> draw) : this(name, place) {
+        Groups = [];
+        Composed = Some<Func<Snapshot<TState>, SessionView, SolvedTheme, Seq<Group<TState>>>>((snapshot, session, theme) => [
+            new Group<TState>(new Display<TState, View>((state, _) => draw(state, snapshot, session, theme)) { Key = new Key.Named(name) }),
+        ]);
+    }
+
     public PaneContent Content(View view, Option<Spot> anchor = default)
         => new(Key, Place.Anchored(anchor), Tier.IfNone(Styling.Tier.Card), view) {
             Width = Width, Height = Height, Entrance = Entrance, WhileHeld = WhileHeld, Captured = Captured,
@@ -44,16 +53,4 @@ public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TSt
             WhileHeld = WhileHeld,
             Captured = Captured,
         }, scope);
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Pane {
-    public static Pane<TState> Overlay<TState>(string name, Place place, Func<TState, Snapshot<TState>, SessionView, SolvedTheme, Option<View>> draw) where TState : notnull
-        => new(name, place) {
-            Groups = [],
-            Composed = Some<Func<Snapshot<TState>, SessionView, SolvedTheme, Seq<Group<TState>>>>((snapshot, session, theme) => [
-                new Group<TState>(new Display<TState, View>((state, _) => draw(state, snapshot, session, theme)) { Key = new Key.Named(name) }),
-            ]),
-        };
 }

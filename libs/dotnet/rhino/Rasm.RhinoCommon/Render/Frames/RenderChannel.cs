@@ -264,11 +264,11 @@ public closed record ChannelRequest {
 
     private Seq<Step<RenderChannels>> Steps => this switch {
         Automatic => [Mode(RenderChannels.Modes.Automatic)],
-        Listed { Channels: var ids } => [Step.Set<RenderChannels, Seq<Guid>>(static held => toSeq(held.CustomList), static (held, value) => held.CustomList = [.. value], ids),
+        Listed { Channels: var ids } => [Step.Set(static (RenderChannels held) => held.CustomList, [.. ids]),
             Mode(RenderChannels.Modes.Custom)],
     };
 
-    private static Step<RenderChannels> Mode(RenderChannels.Modes mode) => Step.Set<RenderChannels, RenderChannels.Modes>(static held => held.Mode, static (held, value) => held.Mode = value, mode);
+    private static Step<RenderChannels> Mode(RenderChannels.Modes mode) => Step.Set(static (RenderChannels held) => held.Mode, mode);
 }
 
 public sealed record FrameChannels(Seq<Guid> Requested, HashSet<Guid> Available, Option<Guid> Shown) {

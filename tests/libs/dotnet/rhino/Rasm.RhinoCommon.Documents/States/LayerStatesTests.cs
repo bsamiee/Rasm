@@ -27,8 +27,8 @@ public sealed class LayerStatesTests {
             let address = new ComponentRef<Layer>(doc.Layers[index].Id)
             let state = new LayerState(name) {
                 Edits = [(address, [
-                    Step.Set<Layer, Color>(static row => row.Color, static (row, value) => row.Color = value, Color.Blue),
-                    Step.Set<Layer, bool>(static row => row.IsLocked, static (row, value) => row.IsLocked = value, value: true),
+                    Step.Set(static (Layer row) => row.Color, Color.Blue),
+                    Step.Set(static (Layer row) => row.IsLocked, value: true),
                 ])],
             }
             from saved in NamedStates.Apply(doc, [state])

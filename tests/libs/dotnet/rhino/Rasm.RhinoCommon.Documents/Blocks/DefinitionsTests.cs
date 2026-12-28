@@ -62,7 +62,7 @@ public sealed class DefinitionsTests {
         using Point second = new(new Point3d(2, 3, 5));
         (Guid[] original, Guid[] unchanged, Guid[] present, Guid[] known) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
             IO<Unit> Renamed(Guid id, string name) => Definitions.EditMembers(doc, id, _ => [
-                Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, next) => held.Name = next, name),
+                Step.Set(static (ObjectAttributes held) => held.Name, name),
             ]);
             Guid[] Ids(Guid id) => [.. Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id)).GetObjects().Select(static member => member.Id)];
             return from definition in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(first, None), new GeometryPair(second, None)])

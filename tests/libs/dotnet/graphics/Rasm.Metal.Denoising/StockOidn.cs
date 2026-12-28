@@ -16,7 +16,7 @@ internal static unsafe class StockOidn {
             NativeLibrary.Load(Path.Join(NSBundle.MainBundle.ResourcePath, "stock-oidn", "lib", name)));
 
     internal static Vector3[] Render(IMTLCommandQueue queue, PixelExtent extent,
-        Vector4[] primary, Vector4[] albedo, Vector4[] normal, DenoiseFilter<Picture> mode, DenoiseQuality quality) {
+        Vector4[] primary, Vector4[] albedo, Vector4[] normal, DenoiseFilter<Picture> mode) {
         void* handle = (void*)(nint)queue.Handle;
         OIDNDeviceImpl* device = StockOidnApi.oidnNewMetalDevice(&handle, 1);
         try {
@@ -24,13 +24,13 @@ internal static unsafe class StockOidn {
             Assert.True(device is not null, "Stock OIDN could not create a Metal device");
             StockOidnApi.oidnCommitDevice(device);
             Check(device);
-            ReadOnlySpan<byte> filterType = mode is DenoiseFilter<Picture>.Lightmap ? "RTLightmap\0"u8 : "RT\0"u8;
+            ReadOnlySpan<byte> filterType = mode.Kind is DenoiseKind.Lightmap or DenoiseKind.DirectionalLightmap ? "RTLightmap\0"u8 : "RT\0"u8;
             fixed (byte* filterName = filterType) {
                 OIDNFilterImpl* filter = StockOidnApi.oidnNewFilter(device, (sbyte*)filterName);
                 try {
                     Check(device);
                     Assert.True(filter is not null, $"Stock OIDN could not create {mode} filter");
-                    return Render(device, filter, extent, primary, albedo, normal, mode, quality);
+                    return Render(device, filter, extent, primary, albedo, normal, mode);
                 } finally {
                     StockOidnApi.oidnReleaseFilter(filter);
                 }
@@ -41,11 +41,11 @@ internal static unsafe class StockOidn {
     }
 
     private static Vector3[] Render(OIDNDeviceImpl* device, OIDNFilterImpl* filter, PixelExtent extent,
-        Vector4[] primary, Vector4[] albedo, Vector4[] normal, DenoiseFilter<Picture> mode, DenoiseQuality quality) {
-        ReadOnlySpan<byte> primaryName = mode switch {
-            DenoiseFilter<Picture>.Beauty or DenoiseFilter<Picture>.Lightmap => "color\0"u8,
-            DenoiseFilter<Picture>.Albedo => "albedo\0"u8,
-            DenoiseFilter<Picture>.Normal => "normal\0"u8,
+        Vector4[] primary, Vector4[] albedo, Vector4[] normal, DenoiseFilter<Picture> mode) {
+        ReadOnlySpan<byte> primaryName = mode.Kind switch {
+            DenoiseKind.Beauty or DenoiseKind.Lightmap or DenoiseKind.DirectionalLightmap => "color\0"u8,
+            DenoiseKind.Albedo => "albedo\0"u8,
+            DenoiseKind.Normal => "normal\0"u8,
         };
         Input(device, filter, extent, primaryName, primary);
         Seq((Name: "albedo\0"u8.ToArray(), Pixels: albedo), (Name: "normal\0"u8.ToArray(), Pixels: normal))
@@ -59,7 +59,7 @@ internal static unsafe class StockOidn {
             Check(device);
             Assert.True(output is not null, "Stock OIDN could not allocate an output buffer");
             Bound(filter, extent, "output\0"u8, output);
-            ApplyParameters(filter, mode, quality);
+            ApplyParameters(filter, mode);
             StockOidnApi.oidnCommitFilter(filter);
             Check(device);
             StockOidnApi.oidnExecuteFilter(filter);
@@ -73,17 +73,17 @@ internal static unsafe class StockOidn {
         }
     }
 
-    private static void ApplyParameters(OIDNFilterImpl* filter, DenoiseFilter<Picture> mode, DenoiseQuality quality) {
-        (byte[] Name, bool State)[] flags = mode switch {
-            DenoiseFilter<Picture>.Beauty beauty => [("hdr\0"u8.ToArray(), true), ("cleanAux\0"u8.ToArray(), beauty.Guides.Exists(static guide => guide.Prefilter is GuidePrefilter.None))],
-            DenoiseFilter<Picture>.Lightmap lightmap => [("directional\0"u8.ToArray(), lightmap.Directional)],
-            DenoiseFilter<Picture>.Albedo or DenoiseFilter<Picture>.Normal => [],
+    private static void ApplyParameters(OIDNFilterImpl* filter, DenoiseFilter<Picture> mode) {
+        (byte[] Name, bool State)[] flags = mode.Kind switch {
+            DenoiseKind.Beauty => [("hdr\0"u8.ToArray(), true), ("cleanAux\0"u8.ToArray(), mode.Guides.IsSome && mode.Prefilter is GuidePrefilter.None)],
+            DenoiseKind.Lightmap or DenoiseKind.DirectionalLightmap => [("directional\0"u8.ToArray(), mode.Kind is DenoiseKind.DirectionalLightmap)],
+            DenoiseKind.Albedo or DenoiseKind.Normal => [],
         };
         toSeq(flags).Iter(flag => {
             fixed (byte* text = flag.Name)
                 StockOidnApi.oidnSetFilterBool(filter, (sbyte*)text, flag.State);
         });
-        OIDNQuality native = quality switch {
+        OIDNQuality native = mode.Quality switch {
             DenoiseQuality.Fast => OIDNQuality.OIDN_QUALITY_FAST,
             DenoiseQuality.Balanced => OIDNQuality.OIDN_QUALITY_BALANCED,
             DenoiseQuality.High => OIDNQuality.OIDN_QUALITY_HIGH,

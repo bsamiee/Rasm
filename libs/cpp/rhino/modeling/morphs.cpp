@@ -96,7 +96,7 @@ auto configure(std::invocable<Native&> auto initialize) -> std::expected<std::sh
 }
 
 auto flow(const rhino_morph_flow& args) -> std::expected<std::shared_ptr<const ON_SpaceMorph>, values::Rhino_error> {
-    const auto surface = values::decode_optional(borrowed(static_cast<const ON_Object*>(args.surface)), [](const ON_Object& lent) static { return values::as<ON_Surface>(lent); });
+    const auto surface = values::decode_optional(borrowed(args.surface), [](const ON_Geometry& lent) static { return values::as<ON_Surface>(lent); });
     const std::array directions{std::bit_cast<ON_3dVector>(args.origin_up), std::bit_cast<ON_3dVector>(args.target_up)};
     const auto ups = std::ranges::all_of(directions, &ON_3dVector::IsUnset) ? std::nullopt : std::optional{directions};
     return values::build_from(
@@ -127,7 +127,7 @@ auto step_of(const rhino_morph_definition& definition) -> std::expected<std::sha
     return values::visit_enumerator(definition.kind,
         Overloaded{
             [&](magic_enum::enum_constant<rhino_morph_kind_host>) {
-                return values::present(static_cast<const ON_SpaceMorph*>(source.host), values::Rhino_error::invalid).transform([](const ON_SpaceMorph& lent) static {
+                return values::present(source.host, values::Rhino_error::invalid).transform([](const ON_SpaceMorph& lent) static {
                     return std::shared_ptr<const ON_SpaceMorph>{std::shared_ptr<void>{}, &lent};
                 });
             },
@@ -189,15 +189,13 @@ extern "C" rhino_status rhino_morph_points_apply(const rhino_morph* morph, rhino
         borrowed(morph));
 }
 
-extern "C" rhino_status rhino_morph_geometry_apply(const rhino_morph* morph, rhino_morph_settings settings, void* geometry) noexcept {
+extern "C" rhino_status rhino_morph_geometry_apply(const rhino_morph* morph, rhino_morph_settings settings, ON_Geometry* geometry) noexcept {
     return values::boundary(
-        [settings](const rhino_morph& source, ON_Object& lent) {
-            return values::build_from([&](double, ON_Geometry& held) { return values::require(held.Morph(Configured_morph{source, settings}), values::Rhino_error::declined); },
-                values::valid(settings.tolerance),
-                values::present(ON_Geometry::Cast(&lent), values::Rhino_error::mismatched));
+        [settings](const rhino_morph& source, ON_Geometry& held) {
+            return values::valid(settings.tolerance).and_then([&](double) { return values::require(held.Morph(Configured_morph{source, settings}), values::Rhino_error::declined); });
         },
         borrowed(morph),
-        borrowed(static_cast<ON_Object*>(geometry)));
+        borrowed(geometry));
 }
 
 }

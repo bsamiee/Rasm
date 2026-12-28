@@ -189,9 +189,9 @@ public closed record Morph {
                 kind = rhino_morph_kind.flow,
                 source = new() {
                     flow = new() {
-                        origin = (void*)Interop.NativeGeometryConstPointer(flow.Base),
-                        target = (void*)Interop.NativeGeometryConstPointer(flow.Target),
-                        surface = (void*)flow.Onto.Map(static surface => Interop.NativeGeometryConstPointer(surface)).IfNone(0),
+                        origin = (ON_Geometry*)Interop.NativeGeometryConstPointer(flow.Base),
+                        target = (ON_Geometry*)Interop.NativeGeometryConstPointer(flow.Target),
+                        surface = (ON_Geometry*)flow.Onto.Map(static surface => Interop.NativeGeometryConstPointer(surface)).IfNone(0),
                         radii = Conversions.Unset(flow.Radii),
                         reverse_origin = flow.ReverseBase,
                         reverse_target = flow.ReverseTarget,
@@ -263,8 +263,8 @@ public closed record Morph {
         => part switch {
             rhino_morph_definition definition => IO.pure((definition, Option<PointMap>.None)),
             MorphControl control => IO.pure((
-                new rhino_morph_definition { kind = rhino_morph_kind.control, source = new() { control = (void*)Interop.NativeGeometryConstPointer(control) } }, Option<PointMap>.None)),
-            SpaceMorph morph => IO.pure((new rhino_morph_definition { kind = rhino_morph_kind.host, source = new() { host = (void*)morph.Address } }, Option<PointMap>.None)),
+                new rhino_morph_definition { kind = rhino_morph_kind.control, source = new() { control = (ON_Geometry*)Interop.NativeGeometryConstPointer(control) } }, Option<PointMap>.None)),
+            SpaceMorph morph => IO.pure((new rhino_morph_definition { kind = rhino_morph_kind.host, source = new() { host = (ON_SpaceMorph*)morph.Address } }, Option<PointMap>.None)),
             Func<Point3d, Fin<Point3d>> map => Scopes.Acquired(IO.lift(() => new GCHandle<PointMap>(new PointMap(map)))).Map(static held => (
                 new rhino_morph_definition { kind = rhino_morph_kind.function, source = new() { function = PointMap.Lowered(held) } }, Some(held.Target))),
             null => IO.fail<(rhino_morph_definition, Option<PointMap>)>(Fault.Of(RhinoReason.Missing, this)),
@@ -417,7 +417,7 @@ public sealed class PreparedMorph {
             select Shapes<T>.Corresponding(copies));
 
     private IO<Seq<T>> Together<T>(Seq<T> subjects, PieceFit fit, Seq<Transform> moves) where T : GeometryBase
-        => (from copies in Scopes.Captured(() => subjects.Map(static subject => subject.Duplicate()).Strict(), static made => made.AsEnumerable())
+        => (from copies in Scopes.Acquired(Scopes.Transfer(subjects.Map(static subject => Calls.Copied<GeometryBase>(subject))))
             from placed in IO.lift(() => fit is PieceFit.Stretched
                 ? unit
                 : Calls.Each(copies, (copy, index) => Fault.Unless(copy.Transform(moves[index]), RhinoReason.Declined, copy.ObjectType, index)).Map(static _ => unit))
@@ -474,7 +474,7 @@ public sealed class PreparedMorph {
 
     private unsafe Fin<Unit> Reshape(Morph.NativeMorph morph, GeometryBase geometry) {
         rhino_status status = ModelingNative.rhino_morph_geometry_apply(
-            (rhino_morph*)morph.Address, _settings with { preserve_structure = Preserves(geometry) }, (void*)Interop.NativeGeometryNonConstPointer(geometry));
+            (rhino_morph*)morph.Address, _settings with { preserve_structure = Preserves(geometry) }, (ON_Geometry*)Interop.NativeGeometryNonConstPointer(geometry));
         GC.KeepAlive(geometry);
         return morph.Answered(status.ToFin(geometry.ObjectType, unit));
     }

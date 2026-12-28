@@ -1,4 +1,8 @@
+#if !WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
+#endif
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.SubDs;
 using Xunit;
@@ -9,30 +13,36 @@ namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
 
 public sealed class SubDConversionTests {
     [Fact]
-    public async Task AConversionReportsTheNonMeshBeforeAcquiringMeshOptions() {
+    public async Task AConversionNamesTheCurveAmongItsSourcesBeforeAcquiringMeshOptions() {
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 2), new Interval(0, 1), 2, 1);
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 2, 3));
-        SubDConversion.OfMeshes conversion = new() {
-            Settings = Some<Func<SubDCreationOptions>>(static () => throw new InvalidOperationException(nameof(SubDCreationOptions))),
+        SubDConversion conversion = new() {
+            MeshOptions = Some<Func<SubDCreationOptions>>(static () => throw new InvalidOperationException(nameof(SubDCreationOptions))),
         };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(conversion.Run(ModelGrid.Model, [mesh, line]), RhinoReason.Mismatched);
         Assert.Equal(Some(1), fault.Index);
     }
 
+#if !WINDOWS
     [Fact]
-    public async Task AConversionRequiresAnExplicitSurfaceMethod() {
-        using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 2), new Interval(0, 1));
-        SubDConversion.OfSurfaces conversion = new() { Method = SubDFromSurfaceMethods.Unset };
-        _ = await Expect.FailReasonAsync(conversion.Run(ModelGrid.Model, [surface]), RhinoReason.Invalid);
-    }
-
-    [Fact]
-    public Task AConversionReportsUnrecognizedSurfaceMethodsAsUnsupported()
-        => Gen.Byte.Select(static value => (SubDFromSurfaceMethods)value)
-            .Where(static method => !Enum.IsDefined(method))
-            .SampleAsync(static async method => {
-                using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 2), new Interval(0, 1));
-                SubDConversion.OfSurfaces conversion = new() { Method = method };
-                _ = await Expect.FailReasonAsync(conversion.Run(ModelGrid.Model, [surface]), RhinoReason.Unsupported);
-            }, iter: 12, threads: 1);
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task EachLimitPatchKeepsThePersistentIdOfTheFaceInItsPlane()
+        => Gen.Int[2, 16].SampleAsync(static async height => {
+            using Mesh mesh = new();
+            mesh.Vertices.AddVertices(new BoundingBox(0, 0, 0, 5, 3, height).GetCorners());
+            mesh.Faces.AddFace(3, 2, 1, 0);
+            mesh.Faces.AddFace(4, 5, 6, 7);
+            using SubD caps = SubD.CreateFromMesh(mesh);
+            Assert.NotNull(caps);
+            LimitPatches conversion = new(SubD.NurbsSurfaceType.Large);
+            using LimitShapes patches = await RhinoHost.RunAsync(RhinoHost.Bound(conversion.Run(ModelGrid.Model, caps)));
+            Assert.Equal(caps.Faces.Select(static face => face.Id).Order(), patches.Patches.Select(static patch => patch.Face.Component).Order());
+            Assert.All(patches.Patches, patch => {
+                double elevation = caps.Faces.Find(patch.Face.Component).ControlNetCenterPoint.Z;
+                BoundingBox bounds = patch.Surface.GetBoundingBox(accurate: true);
+                Assert.Equal(elevation, bounds.Min.Z, ModelGrid.Model.Absolute);
+                Assert.Equal(elevation, bounds.Max.Z, ModelGrid.Model.Absolute);
+            });
+        }, iter: 12, threads: 1);
+#endif
 }

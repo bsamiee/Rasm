@@ -39,8 +39,8 @@ internal static class Resampling {
     // --- [REDUCTIONS]
 
     internal static IO<MPSImage> Reduced(CommandScope scope, MPSImage source, PixelExtent extent, int level, Pyramid_reduction reduction) {
-        const int Levels = (int)InternalMetalTypes.pyramid_tile_levels, Threads = (int)InternalMetalTypes.pyramid_tile_threads,
-            Reach = (int)InternalMetalTypes.pyramid_tile_reach, Texel = (int)InternalMetalTypes.pyramid_texel_bytes;
+        const int Levels = InternalMetalTypes.pyramid_tile_levels, Threads = InternalMetalTypes.pyramid_tile_threads,
+            Reach = InternalMetalTypes.pyramid_tile_reach, Texel = InternalMetalTypes.pyramid_texel_bytes;
         MTLSize tiles = Halved(Levels), upper = Halved(2 * Levels);
         Imaging_pyramid settings = new() { reduction = reduction, extent = new metal_grid_origin { x = (uint)extent.Width, y = (uint)extent.Height } };
         return level is 0 ? IO.pure(source)
@@ -52,7 +52,7 @@ internal static class Resampling {
                   Grid = KernelGrid.Groups((int)tiles.Width, (int)tiles.Height),
                   GroupBytes = Texel * (Reach * Reach + Threads * Threads + 1),
                   Buffers = [new BufferRange(scratch)],
-              }, toSeq(Range(0, (int)InternalMetalTypes.pyramid_level_slots + 1)).Map(slot => slot == level ? Some<MPSImage>(coarser) : slot == (int)InternalMetalTypes.pyramid_level_slots ? Some(source) : None))
+              }, toSeq(Range(0, InternalMetalTypes.pyramid_level_slots + 1)).Map(slot => slot == level ? Some<MPSImage>(coarser) : slot == InternalMetalTypes.pyramid_level_slots ? Some(source) : None))
               select (MPSImage)coarser;
 
         MTLSize Halved(int halvings) => new(int.Max(1, extent.Width >> halvings), int.Max(1, extent.Height >> halvings), 1);

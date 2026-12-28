@@ -326,12 +326,13 @@ public sealed class LightTests {
         PixelExtent detail = PixelExtent.Validated(23, 17).ThrowIfFail();
         int At(int x, int y) => (y + origin.Y) * extent.Width + x + origin.X;
         Picture cropped = TextureSamples.Pass(PixelSamples.Create(detail.Width, detail.Height, pixel => source[At(pixel.X, pixel.Y)]), detail);
-        Effect sensor = EffectSamples.Entry(SensorNoise.Default with { Row = 0.01f });
+        Effect sensor = EffectSamples.Entry(SensorCapture.Default);
         EffectChain chain = EffectChain.Validated([grain, sensor]).ThrowIfFail();
         Vector4[] sheet = [.. Render(chain, full, context).View.Span];
-        PixelFrame patch = Render(chain, cropped, context with { Extent = detail, Window = Some((extent, origin)) });
-        Vector4[] expected = PixelSamples.Create(detail.Width, detail.Height, pixel => sheet[At(pixel.X, pixel.Y)]);
-        Expect.Close(expected, [.. patch.View.Span], 1e-6f);
+        Vector4[] patch = [.. Render(chain, cropped, context with { Extent = detail, Window = Some((extent, origin)) }).View.Span];
+        const int reach = 2;
+        Vector4[] Inside(Func<int, int, Vector4> at) => PixelSamples.Create(detail.Width - 2 * reach, detail.Height - 2 * reach, pixel => at(pixel.X + reach, pixel.Y + reach));
+        Expect.Close(Inside((x, y) => sheet[At(x, y)]), Inside((x, y) => patch[y * detail.Width + x]), 1e-6f);
     }
 
     [Theory]

@@ -58,7 +58,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
         Seq<Guid> objects = Candidates(RenderGuide.ObjectId);
         Seq<Guid> materials = Candidates(RenderGuide.MaterialId);
         return new FrameSample(new Unicolour(working.Configuration, ColourSpace.RgbLinear, color.X, color.Y, color.Z, light.W),
-            luminance > 0f ? float.Log2(luminance / Metering.MiddleGray) : float.NegativeInfinity,
+            Metering.Stops(luminance),
             distance, objects.Count is 1 ? objects.Head : None, materials.Count is 1 ? materials.Head : None) {
             ObjectCandidates = objects, MaterialCandidates = materials,
         };

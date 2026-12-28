@@ -156,7 +156,7 @@ public static class Details {
             from committed in when(boundary.IsSome || change.Scale.IsSome || change.ProjectionLocked.IsSome, Calls.Accepted(found.Object.CommitChanges)).As()
             from layered in layers.IfNone([]).Filter(static row => States(row.Style)).MapM(row => Layers.Table.Put(doc, row.Id, [LayerSteps.InViewport(viewport, row.Style)]))
             from named in change.Name.Traverse(name => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([detail]), _ => [
-                Step.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, value) => attributes.Name = value, name)], ObjectModes.Ignored)).As()
+                Step.Set(static (ObjectAttributes attributes) => attributes.Name, name)], ObjectModes.Ignored)).As()
             from activated in change.Active.Traverse(active => IO.lift(page).Bind(parent => Viewports.Activate(parent, Conversions.Present(active, detail)))).As()
             select unit).Bracket().OnMainThread;
 

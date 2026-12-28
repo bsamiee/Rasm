@@ -140,7 +140,7 @@ public closed record DisplayImage {
 
     private unsafe Fin<Unit> Draw(DisplayPipeline pipeline, rhino_handle drawing, System.Drawing.Rectangle destination)
         => Native.Call<Unit>((Type: GetType(), Destination: destination), (session, _) => {
-            rhino_status status = HostNative.rhino_drawing_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), drawing, destination);
+            rhino_status status = HostNative.rhino_drawing_draw(session, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), drawing, destination);
             GC.KeepAlive(pipeline);
             return status;
         }).RunSafe();

@@ -130,12 +130,6 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
 public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<ArchivableDictionary, Fin<Unit>>, IO<Unit>> Edit) {
     public Option<HostEvent<Unit>> Changed { get; init; }
 
-    public static DictionaryOwner Of<TOwner>(IO<TOwner> acquire, Option<Func<TOwner, IO<Unit>>> commit = default) where TOwner : CommonObject
-        => new(
-            acquire.Map(static owner => owner.AttachedDictionary),
-            edit => acquire.Bind(owner => IO.lift(() => Optional(owner.UserDictionary).ToFin(Fault.Of(RhinoReason.Unwritable, owner)).Bind(edit))
-                >> commit.Map(write => write(owner)).IfNone(unitIO)));
-
     public IO<Option<T>> Load<T>(DictionaryCodec<T> codec) => Read.Bind(source => IO.lift(() => codec.Read(source, Transform.Identity)));
 
     public IO<Unit> Save<T>(DictionaryCodec<T> codec, T value) => Edit(target => codec.Write(target, Some(value), Transform.Identity));

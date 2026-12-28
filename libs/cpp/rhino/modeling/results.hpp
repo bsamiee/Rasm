@@ -67,8 +67,8 @@ auto naming(std::int32_t& refused [[clang::lifetimebound]], Step step) {
 
 // --- [PIECES]
 
-template <std::derived_from<ON_Object> Piece>
-auto piece_of(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Piece>, values::Rhino_error> {
+template <std::derived_from<ON_Geometry> Piece>
+auto piece_of(const ON_Geometry* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Piece>, values::Rhino_error> {
     return values::as<Piece>(lent).and_then([](const Piece& piece) static {
         const auto brep = data::outcomes::borrowed(ON_Brep::Cast(&piece));
         const auto mesh = data::outcomes::borrowed(ON_Mesh::Cast(&piece));
@@ -77,9 +77,9 @@ auto piece_of(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expec
 }
 
 template <std::derived_from<ON_Geometry> Geometry>
-auto pieces_of(const void* _Nonnull const* _Nullable first [[clang::lifetimebound]], std::size_t count) -> std::expected<ON_SimpleArray<const Geometry*>, values::Rhino_error> {
+auto pieces_of(const ON_Geometry* _Nonnull const* _Nullable first [[clang::lifetimebound]], std::size_t count) -> std::expected<ON_SimpleArray<const Geometry*>, values::Rhino_error> {
     return values::elements_of(first, count)
-        .and_then([](std::span<const void* const> lent) static { return data::outcomes::traverse(lent, piece_of<Geometry>); })
+        .and_then([](std::span<const ON_Geometry* const> lent) static { return data::outcomes::traverse(lent, piece_of<Geometry>); })
         .and_then([](const std::vector<std::reference_wrapper<const Geometry>>& held) static {
             return values::simple_array_of(held, [](std::reference_wrapper<const Geometry> piece) static { return &piece.get(); });
         });

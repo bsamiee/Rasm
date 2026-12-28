@@ -105,11 +105,15 @@ public static unsafe class ClippingPlanes {
         public Option<double> Depth => Conversions.Present(surface.PlaneDepthEnabled, surface.PlaneDepth);
     }
 
-    public static Step<ClippingPlaneSurface> SetExtents(Interval u, Interval v)
-        => Step.Set<ClippingPlaneSurface, (Interval U, Interval V)>(static surface => (surface.GetExtents(0), surface.GetExtents(1)), static (surface, wanted) => {
-            surface.SetExtents(0, wanted.U, syncDomain: true);
-            surface.SetExtents(1, wanted.V, syncDomain: true);
-        }, Fault.Unless(u is { IsValid: true, Length: > 0d } && v is { IsValid: true, Length: > 0d }, RhinoReason.OutOfRange, (u, v)).Map(_ => (u, v)));
+    public static Step<ClippingPlaneSurface> SetExtents(Interval u, Interval v) {
+        return Step.Write<ClippingPlaneSurface>(surface => IO.lift(() => {
+            surface.SetExtents(0, u, syncDomain: true);
+            surface.SetExtents(1, v, syncDomain: true);
+            return Fault.Unless(Sized(surface), RhinoReason.Declined, (u, v));
+        })) with { Holds = Some<Func<ClippingPlaneSurface, bool>>(Sized) };
+
+        bool Sized(ClippingPlaneSurface surface) => (surface.GetExtents(0), surface.GetExtents(1)) == (u, v);
+    }
 
     public static Step<ClippingPlaneSurface> Participation(ClipParticipation wanted)
         => Step.Set<ClippingPlaneSurface, ClipParticipation>(ClipParticipation.Of, static (surface, participation) => participation.Write(surface), wanted);
@@ -125,7 +129,7 @@ public static unsafe class ClippingPlanes {
             .Bind(found => IO.lift(() => { surface.DimensionStyleId = found.Id; })));
 
     public static Step<ClippingPlaneSurface> DimensionStyle(Option<Guid> id)
-        => Step.Set<ClippingPlaneSurface, Guid>(static surface => surface.DimensionStyleId, static (surface, wanted) => surface.DimensionStyleId = wanted, Conversions.Unset(id));
+        => Step.Set(static (ClippingPlaneSurface surface) => surface.DimensionStyleId, Conversions.Unset(id));
 
     public static Step<ClippingPlaneSurface> Viewports(Seq<Guid> viewports) {
         HashSet<Guid> wanted = toHashSet(viewports);

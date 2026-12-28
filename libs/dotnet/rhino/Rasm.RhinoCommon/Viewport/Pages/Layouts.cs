@@ -147,10 +147,10 @@ public static class Layouts {
     private static IO<RhinoPageView> Written(RhinoPageView page, Option<(double Width, double Height)> extent, Option<string> description, Option<string> printer)
         => EditStage.InPlace<RhinoPageView>().Apply(page,
             extent.ToSeq().Bind(static size => Seq(
-                Step.Set<RhinoPageView, double>(static view => view.PageWidth, static (view, width) => view.PageWidth = width, size.Width),
-                Step.Set<RhinoPageView, double>(static view => view.PageHeight, static (view, height) => view.PageHeight = height, size.Height)))
-            + description.Map(static text => Step.Set<RhinoPageView, string>(static view => view.Description, static (view, value) => view.Description = value, text)).ToSeq()
-            + printer.Map(static name => Step.Set<RhinoPageView, string>(static view => view.PrinterName, static (view, value) => view.PrinterName = value, name)).ToSeq());
+                Step.Set(static (RhinoPageView view) => view.PageWidth, size.Width),
+                Step.Set(static (RhinoPageView view) => view.PageHeight, size.Height)))
+            + description.Map(static text => Step.Set(static (RhinoPageView view) => view.Description, text)).ToSeq()
+            + printer.Map(static name => Step.Set(static (RhinoPageView view) => view.PrinterName, name)).ToSeq());
 
     // --- [GROUPS]
 
@@ -160,8 +160,7 @@ public static class Layouts {
                     layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
                 .Apply(static (_, found) => found).As())
             from row in PageViewGroups.Table.Put(doc, layout.Name,
-                layout.Description.Map(static text => Step.Set<PageViewGroup, string>(static held => held.Description,
-                    static (held, value) => held.Description = value, text)).ToSeq())
+                layout.Description.Map(static text => Step.Set(static (PageViewGroup held) => held.Description, text)).ToSeq())
             from assigned in PageViewGroups.Assign(doc, row.Id, members)
             select row).OnMainThread;
 
@@ -185,9 +184,9 @@ public static class Layouts {
            from placed in unless(retained.IsSome,
                GeometryPair.WithAttributes(doc.CreateDefaultAttributes, None, attributes =>
                    EditStage.InPlace<ObjectAttributes>().Apply(attributes, [
-                           Step.Set<ObjectAttributes, int>(static held => held.LayerIndex, static (held, index) => held.LayerIndex = index, layer.Index),
-                           Step.Set<ObjectAttributes, ActiveSpace>(static held => held.Space, static (held, space) => held.Space = space, ActiveSpace.PageSpace),
-                           Step.Set<ObjectAttributes, Guid>(static held => held.ViewportId, static (held, viewport) => held.ViewportId = viewport, page.MainViewport.Id)])
+                           Step.Set(static (ObjectAttributes held) => held.LayerIndex, layer.Index),
+                           Step.Set(static (ObjectAttributes held) => held.Space, ActiveSpace.PageSpace),
+                           Step.Set(static (ObjectAttributes held) => held.ViewportId, page.MainViewport.Id)])
                        .Bind(staged => Instances.Place(doc, definition, [Transform.Identity], HashMap((style.Key, name)), Some(staged))))
                    .Map(static _ => unit)).As()
            from cleared in when(!stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)),
@@ -209,11 +208,10 @@ public static class Layouts {
 
     private static IO<ObjectAttributes> Attributed(RhinoDoc doc, int layer, Option<double> weight)
         => use(doc.CreateDefaultAttributes).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held,
-            Seq(Step.Set<ObjectAttributes, int>(static value => value.LayerIndex, static (value, index) => value.LayerIndex = index, layer))
+            Seq(Step.Set(static (ObjectAttributes value) => value.LayerIndex, layer))
             + weight.ToSeq().Bind(static stroke => Seq(
-                Step.Set<ObjectAttributes, ObjectPlotWeightSource>(static value => value.PlotWeightSource,
-                    static (value, source) => value.PlotWeightSource = source, ObjectPlotWeightSource.PlotWeightFromObject),
-                Step.Set<ObjectAttributes, double>(static value => value.PlotWeight, static (value, plotted) => value.PlotWeight = plotted, stroke)))));
+                Step.Set(static (ObjectAttributes value) => value.PlotWeightSource, ObjectPlotWeightSource.PlotWeightFromObject),
+                Step.Set(static (ObjectAttributes value) => value.PlotWeight, stroke)))));
 
     private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Stroked(double plotted, Seq<Point3d> points)
         => (stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)),
@@ -224,9 +222,8 @@ public static class Layouts {
         => (stream => stream.Text(nameof(FrameMark.Label)).Id(lettering.Id).Number(height).Text(text).Number(center.X).Number(center.Y),
             use(Calls.Of(() => TextEntity.Create(text, Plane.WorldXY with { Origin = center }, lettering, wrapped: false, rectWidth: 0, rotationRadians: 0)))
                 .Bind(entity => EditStage.InPlace<TextEntity>().Apply(entity, [
-                    Step.Set<TextEntity, TextJustification>(static held => held.Justification,
-                        static (held, justified) => held.Justification = justified, TextJustification.MiddleCenter),
-                    Step.Set<TextEntity, double>(static held => held.TextHeight, static (held, size) => held.TextHeight = size, height)]))
+                    Step.Set(static (TextEntity held) => held.Justification, TextJustification.MiddleCenter),
+                    Step.Set(static (TextEntity held) => held.TextHeight, height)]))
                 .Map<(GeometryBase, Option<double>)>(static entity => (entity, None)));
 
     private static Point3d Placed(LengthUnit units, (UnitsNet.Length X, UnitsNet.Length Y) point) => new(Quantities.As(point.X, units), Quantities.As(point.Y, units), 0d);

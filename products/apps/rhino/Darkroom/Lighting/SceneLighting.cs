@@ -78,7 +78,7 @@ internal static class SceneLighting {
             where light.Editable && CanEdit(state.Value)
             from held in state.Under(PanelInterface.KeyOf(light.Id), workspace => workspace.SceneLights.Find(row => row.Id == light.Id),
                 static (workspace, next) => Edited(workspace, workspace.SceneLights.Map(row => row.Id == next.Id ? next : row).Strict()))
-            select LightHandles.Of(held, facing)).IfNone(Widget.Empty);
+            select held.Grips(facing)).IfNone(Widget.Empty);
 
     // --- [EDITS]
 
@@ -150,7 +150,7 @@ internal static class SceneLighting {
 
     private static IO<LightShape> Pointed(Workspace workspace, LightState light, string key, Property<LightState, Point3d> point, PointRequest request)
         => Prompt.Of(Word(LocalText.Culture, key), (request with { Base = light.Spec.Shape.Center }).Previewed(move =>
-                point.Written(light, move.At).Map(next => LightHandles.Outline(next.Spec.Shape, new Plane(move.At, move.View.Direction))).IfFail(Widget.Empty)),
+                point.Written(light, move.At).Map(next => next.Spec.Shape.Outline(new Plane(move.At, move.View.Direction))).IfFail(Widget.Empty)),
             pick => IO.lift(from _ in Fault.Unless(pick.View.Exists(static view => view.Space == Space.Model), RhinoReason.Invalid, pick.Point)
                             from placed in point.Written(light, pick.Point)
                             select placed.Spec.Shape)).Ask(workspace.Document);

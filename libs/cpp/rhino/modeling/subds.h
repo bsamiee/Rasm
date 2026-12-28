@@ -8,6 +8,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -176,15 +177,15 @@ typedef struct rhino_subd_patch_region {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_subd_edit_apply(void* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, int32_t* refused);
+[[gnu::nothrow]] rhino_status rhino_subd_edit_apply(ON_Geometry* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, int32_t* refused);
 
-[[gnu::nothrow]] rhino_status rhino_subd_symmetry_read(const void* subd, rhino_subd_symmetry_state* state);
+[[gnu::nothrow]] rhino_status rhino_subd_symmetry_read(const ON_Geometry* subd, rhino_subd_symmetry_state* state);
 
-[[gnu::nothrow]] rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets);
+[[gnu::nothrow]] rhino_status rhino_subd_symmetry_sets_read(const ON_Geometry* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets);
 
-[[gnu::nothrow]] rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, rhino_rows patches);
+[[gnu::nothrow]] rhino_status rhino_subd_patches_read(const ON_Geometry* subd, uint8_t size, rhino_rows patches);
 
-[[gnu::nothrow]] rhino_status rhino_subd_dynamic_display_set(rhino_object object, const void* _Nullable subd);
+[[gnu::nothrow]] rhino_status rhino_subd_dynamic_display_set(rhino_object object, const ON_Geometry* _Nullable subd);
 
 #pragma clang assume_nonnull end
 

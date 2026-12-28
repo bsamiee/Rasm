@@ -16,7 +16,7 @@ namespace Rasm.Metal.Passes;
 
 internal static class Painting {
     internal static IO<Unit> Hatch(Target target, ImageFilter.Hatched hatched) {
-        const int Most = (int)MediaTypes.hatch_most_layers;
+        const int Most = MediaTypes.hatch_most_layers;
         return (from valid in IO.lift(Fault.Unless(
                     hatched.Layers.Count <= Most && hatched.Following is >= 0f and <= 1f && hatched.Toning is >= 0f and <= 1f
                         && hatched.Layers.ForAll(static layer => layer.spacing is >= 1f and < float.PositiveInfinity && layer.pitch is > 0f and < float.PositiveInfinity), ImagingReason.Range, hatched))
@@ -54,7 +54,7 @@ internal static class Painting {
                from waves in target.Scope.Dispatch(KernelRecord.Of(solved).Called(ShaderFunction.ImagingStripeWaves), laid, [form, layer.crowding == Vector2.Zero ? None : Some(target.Source)])
                from settled in toSeq(Range(0, levels)).Rev().FoldM(Option<MPSImage>.None, (above, level) =>
                    Staged(Stripes_stage.descent, level, laid, above)
-                       .Bind(first => toSeq(Range(0, (int)InternalMetalTypes.stripes_rounds)).FoldM(first, (held, _) => Staged(Stripes_stage.round, level, laid, Some(held))).As())
+                       .Bind(first => toSeq(Range(0, InternalMetalTypes.stripes_rounds)).FoldM(first, (held, _) => Staged(Stripes_stage.round, level, laid, Some(held))).As())
                        .Map(Some)).As()
                from finished in Staged(Stripes_stage.finish, 0, laid, settled)
                from upright in Staged(Stripes_stage.waves, 0, laid, settled)
@@ -67,7 +67,7 @@ internal static class Painting {
             => from size in IO.lift(PixelExtent.Validated((width + (1 << level) - 1) >> level, (height + (1 << level) - 1) >> level))
                from image in target.Scope.Scratch(size)
                from written in target.Scope.Dispatch(KernelRecord.Of(solved with { level = (uint)level }).Called(ShaderFunction.ImagingStripes) with {
-                   Constants = [((int)InternalMetalTypes.stripes_constant_stage, (uint)stage)],
+                   Constants = [(InternalMetalTypes.stripes_constant_stage, (uint)stage)],
                }, image, [Some(waves), held])
                select (MPSImage)image;
     }
@@ -77,7 +77,7 @@ internal static class Painting {
             water = wash.Water, unevenness = wash.Unevenness, wavelength = wash.Wavelength, staining = wash.Staining, flow = wash.Flow, spreading = wash.Spreading,
             relief = wash.Relief, drying = wash.Drying, rim = wash.Rim, settling = wash.Settling, granulation = wash.Granulation, ending = wash.Ending, bare = wash.Bare,
             paper_repeat = wash.PaperRepeat, paper_angle = (float)wash.PaperTurn.Radians, seed = wash.Seed, paper_white = wash.PaperWhite, scattering = wash.Scattering,
-        }).Called(function) with { Constants = [((int)InternalMetalTypes.region_constant_numbers, wash.Regions.IsSome.Flag)] };
+        }).Called(function) with { Constants = [(InternalMetalTypes.region_constant_numbers, wash.Regions.IsSome.Flag)] };
         return (from valid in IO.lift(Fault.Unless(
                     wash.Steps is >= 0 and <= 512 && wash.Wavelength is >= 1f and < float.PositiveInfinity && wash.PaperRepeat is > 0f and < float.PositiveInfinity
                         && wash.Flow is >= 0f and <= 0.25f && wash.Spreading is >= 0f and <= 0.25f && wash.Ending >= 0.01f, ImagingReason.Range, wash))

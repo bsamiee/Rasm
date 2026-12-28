@@ -4,6 +4,7 @@ using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
@@ -22,8 +23,14 @@ public sealed record MaterialPlane(IMTLTexture Texture, params Seq<TextureLane> 
     public static Seq<TextureLane> Every(material_property property)
         => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Map(lane => new TextureLane(property.Channel, lane)).Strict();
 
-    internal unsafe material_plane Parameters
-        => new() { texture = (void*)(nint)Texture.Handle, lanes = Lanes.Map(Coded).ToArray(), lane_count = (uint)Lanes.Count };
+    [Description("Lamp its colors are seen under, with the share of the lamp's own color that eyes take for white. Daylight where none is stated. Light the surface gives off keeps its color")]
+    public Option<(LampSpectrum Spectrum, float Adaptation)> Lamp { get; init; }
+
+    internal unsafe material_plane Parameters(PinnedMemory pins)
+        => new() {
+            texture = (void*)(nint)Texture.Handle, lanes = Lanes.Map(Coded).ToArray(), lane_count = (uint)Lanes.Count,
+            light = (Viewing_lamp*)Lamp.Map(lamp => (nint)pins.Of<Viewing_lamp>(new[] { new Viewing_lamp { emitter = lamp.Spectrum.Parameters, adaptation = lamp.Adaptation } })).IfNone(0),
+        };
 
     private static material_lane Coded(TextureLane lane) {
         LevelRange range = lane.Range.IfNone(lane.Inverted ? new LevelRange(0f, 1f) : new LevelRange(0f, 0f));
@@ -48,7 +55,7 @@ public sealed record MaterialWindow {
     public uint Reduction { get; init; } = 1u;
 
     internal unsafe material_window Parameters(PinnedMemory pins) => new() {
-        planes = pins.Of<material_plane>(Planes.Map(static plane => plane.Parameters).ToArray()),
+        planes = pins.Of<material_plane>(Planes.Map(plane => plane.Parameters(pins)).ToArray()),
         plane_count = (nuint)Planes.Count,
         rows = MaterialSurroundings.Pointer(Rows.Map(static rows => rows.Texture)),
         row_mask = Rows.Map(static rows => rows.Mask).IfNone(0ul),
