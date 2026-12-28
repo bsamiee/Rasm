@@ -85,7 +85,7 @@ struct Coding {
     bool differences;
     uint2 shift;
 
-    explicit Coding(const imaging_jpeg parameters)
+    [[gnu::always_inline]] explicit Coding(const imaging_jpeg parameters)
         : record(parameters), planes(uint(parameters.color) & 7U), differences((uint(parameters.color) >> 4U & 1U) != 0U), shift(uint2(uint(parameters.color)) >> uint2(8U, 12U) & 3U) {}
 
     auto encoded(const float3 straight) const -> float4 {
@@ -210,7 +210,7 @@ struct Carried_block {
 
 namespace jpeg {
 
-static inline auto recoded(const Coding coding, const float4 codes, threadgroup float4* const texels, threadgroup float* const samples) -> float4 {
+static inline auto recoded(const Coding& coding, const float4 codes, threadgroup float4* const texels, threadgroup float* const samples) -> float4 {
     texels[tile_thread] = codes;
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each_share<tile_samples>(coding.blocks() * block_samples, {tile_thread, tile_texels}, [&](const uint at) {

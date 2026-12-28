@@ -80,7 +80,7 @@ MEANING("The star a lamp in focus becomes behind this lens at its f-number, for 
 #endif
 
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
-MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") static inline float imaging_diffraction_narrowest(const imaging_diffraction star) {
+MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") [[gnu::always_inline]] static inline float imaging_diffraction_narrowest(const imaging_diffraction star) {
     const float cold = star.bands.y < star.bands.z ? star.bands.y : star.bands.z;
     const float shortest = star.bands.x > 0.0F ? (star.bands.x < cold ? star.bands.x : cold) * (1.0F - 0.5F * star.bandwidth) : shading_spectrum_samples_visible.shortest;
     return star.radius * star.scale * (1.0F - star.dispersion * (1.0F - shortest / imaging_airy_wavelength));

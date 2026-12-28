@@ -41,7 +41,7 @@ constant bool gate_drawn = is_function_constant_defined(gate_drawn_stated) && ga
 
 static inline auto rolled(const imaging_film_damage& damage) -> float { return wound(damage.contact); }
 
-static inline auto rolled(const imaging_film_gate) -> float { return 0.0F; }
+static inline auto rolled(const imaging_film_gate&) -> float { return 0.0F; }
 
 template <typename Source, typename Marks>
 [[gnu::always_inline]] static inline auto drawn_film(const imaging_film_damage damage, const float2 at, const Source film, const thread Marks& marks) -> float4 {

@@ -148,7 +148,7 @@ typedef struct imaging_codec_measurement {
     imaging_codec_quantity quantity MEANING("What a field takes from the block under it, so damage follows the motion of the other clip or gathers where the picture changes");
 #ifdef __METAL_VERSION__
     template <typename Read>
-    auto operator()(const Field_site, const Read read) const -> Field_sample {
+    [[gnu::always_inline]] auto operator()(const Field_site, const Read read) const -> Field_sample {
         return read.measured(quantity, float4(0.0F));
     }
 #endif

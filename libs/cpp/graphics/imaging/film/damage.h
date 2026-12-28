@@ -168,16 +168,16 @@ static_assert(sizeof(imaging_film_damage) == 160U && alignof(imaging_film_damage
 
 enum { imaging_film_gate_stream = 0x67617465, imaging_film_gate_lobes = 6 };
 
-MEANING("Um the film stands off the plane in focus") static inline float imaging_film_gate_lifted(const imaging_film_gate gate) {
+MEANING("Um the film stands off the plane in focus") [[gnu::always_inline]] static inline float imaging_film_gate_lifted(const imaging_film_gate gate) {
     return gate.breathing * imaging_film_drift(gate.marking.frame, imaging_film_gate_stream + 2U, gate.pace);
 }
 
-MEANING("Radius in um of the blur of film that stands off the plane in focus") static inline float imaging_film_gate_blur(const imaging_film_gate gate) {
+MEANING("Radius in um of the blur of film that stands off the plane in focus") [[gnu::always_inline]] static inline float imaging_film_gate_blur(const imaging_film_gate gate) {
     const float lifted = imaging_film_gate_lifted(gate);
     return 0.5F * (lifted < 0.0F ? -lifted : lifted) * gate.marking.defocus;
 }
 
-MEANING("Where the gate holds the film of this frame") static inline imaging_film_motion imaging_film_gate_moved(const imaging_film_gate gate) {
+MEANING("Where the gate holds the film of this frame") [[gnu::always_inline]] static inline imaging_film_motion imaging_film_gate_moved(const imaging_film_gate gate) {
     const imaging_film_frame frame = gate.marking.frame;
     const float every_frame = frame.gauge.rate < 0.0F ? -frame.gauge.rate : frame.gauge.rate;
     const float since = STATIC_CAST(float, frame.index - gate.slip.frame);

@@ -39,7 +39,7 @@ struct Raw_place {
     float2 center;
     float2 side;
 
-    static auto of(const uint2 position, const imaging_sensor_capture capture, constant shading_kernel_origin (&pixels)[2]) -> Raw_place {
+    static auto of(const uint2 position, const imaging_sensor_capture& capture, constant shading_kernel_origin (&pixels)[2]) -> Raw_place {
         const float2 side = pixels_of(pixels[1]) / pixels_of(capture.whole);
         return {shading::sample_position(position + uint2(capture.origin.x, capture.origin.y)) * side - pixels_of(pixels[0]), side};
     }
