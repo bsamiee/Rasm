@@ -1181,40 +1181,45 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const auto numbered = same_chart(numbers, at);
     const float share = read_or(mist, at, float4(1.0F)).x;
     const uint octaves = metal::clamp(uint(metal::rint(metal::log2(spray.coarsest / spray.finest))), 1U, uint(Boolean_model::most_levels));
-    const Boolean_model sizes{.share = 1.0F, .size = spray.coarsest, .least = 0.5F, .falloff = 2.0F, .levels = octaves, .kept = metal::max(share, 1.0e-3F)};
+    const Boolean_model sizes{.share = 1.0F, .size = spray.coarsest, .least = 0.5F, .falloff = 2.0F, .levels = octaves};
     const float2 moments = sizes.moments();
     const float height = cap * spray.flatness * spray.coarsest * moments.y / moments.x;
     const float wanted = spray.film / (float(octaves) * height) * float((1U << octaves) - 1U);
     const Surface_location place{float3(point, 0.0F), float3(sheet.pixel, 0.0F, 0.0F), float3(0.0F, sheet.pixel, 0.0F)};
     const Boolean_model law = with<&Boolean_model::share>(sizes, metal::min(wanted, most_drops)).within(boolean_visits, place);
     const float apart = safe_div(law.share, wanted);
+    const auto thrown = [&](const float reached) { return metal::saturate(safe_div(reached, apart)); };
+    const float kept = thrown(share);
 
     const auto drop = [&](const Landed held, const Boolean_element<2> element) {
         const float2 local(element.local[0].value, element.local[1].value);
         const uint2 middle = uint2(metal::clamp(int2(metal::floor((point - local * element.radius) / sheet.pixel)), int2(0), int2(last)));
-        const bool lands = element.draw.y < read_or(mist, middle, float4(1.0F)).x && labeled(middle) && numbered(middle);
+        const bool lands = element.draw.y < thrown(read_or(mist, middle, float4(1.0F)).x) && labeled(middle) && numbered(middle);
         const float rise = 2.0F * element.radius * spray.flatness * metal::max(1.0F - metal::length_squared(local), 0.0F);
         return Landed{held.depth + (lands ? rise : 0.0F), held.number, held.volume};
     };
     const auto joined = [&](const Landed held, const Landed drawn, const Boolean_level level) {
-        const float finer = level.share * share * (1.0F - level.seen);
-        return Landed{held.depth + level.seen * drawn.depth, held.number + finer, held.volume + finer * cap * spray.flatness * level.size * moments.y / moments.x};
+        const float open = 1.0F - level.seen;
+        const float finer = level.share * kept * open;
+        return Landed{held.depth + level.seen * drawn.depth, held.number + kept * level.laid(open), held.volume + finer * cap * spray.flatness * level.size * moments.y / moments.x};
     };
-    const Landed landed = share > 0.0F && spray.film > 0.0F ? boolean_fold<2>(law, place, spray.seed, Landed{0.0F, 0.0F, 0.0F}, drop, joined) : Landed{0.0F, 0.0F, 0.0F};
+    const Landed landed = share > 0.0F && spray.film > 0.0F ? boolean_fold<2>(with<&Boolean_model::kept>(law, metal::max(kept, 1.0e-3F)), place, spray.seed, Landed{0.0F, 0.0F, 0.0F}, drop, joined)
+                                                            : Landed{0.0F, 0.0F, 0.0F};
 
     const Painted before = Painted::of(painting, at);
     const bool dry = before.water < driest;
     const float covered = dry ? -expm1(-landed.number) : 0.0F;
-    const float even = (1.0F - apart) * share * spray.film + (dry ? 0.0F : landed.volume);
+    const float even = metal::max(share - apart, 0.0F) * spray.film + (dry ? 0.0F : landed.volume);
     const float depth = micrometers * (landed.depth + even);
     const Paint_film mix = paint_mix(spray.mix, paints.planes) * spray.pigment;
     const Paint_film fresh = mix * depth;
     const Paint_film loosened = fresh * paints.loose();
+    const Paint_film veil = mix * (micrometers * landed.volume);
     const Band_spectrum bare = paint_ground(ground, at);
     const float index = paints.binder();
     const auto misted = [&] {
         const Band_spectrum held = paints.over(before.film(), bare, index);
-        const Band_spectrum hidden = paints.over(mix * (micrometers * landed.volume / covered), held, index);
+        const Band_spectrum hidden = paints.over(veil * (1.0F / covered), held, index);
         return Band_spectrum{metal::mix(held.shorter, hidden.shorter, covered), metal::mix(held.longer, hidden.longer, covered)};
     };
     const bool buries = covered > 0.0F;
@@ -1222,7 +1227,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const Paint_film floating = dry ? Paint_film{} : before.floating;
     const float water = (dry ? 0.0F : before.water) + depth;
     const bool wet = water >= driest;
-    const float below = buries ? paints.depth(before.film()) + micrometers * landed.volume : 0.0F;
+    const float below = buries ? paints.depth(before.film() + veil) : 0.0F;
     Painted{
         wet ? floating + loosened : Paint_film{},
         settled + (fresh - loosened) + (wet ? Paint_film{} : floating + loosened),
