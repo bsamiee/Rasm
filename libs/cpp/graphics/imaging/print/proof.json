@@ -126,7 +126,8 @@
                 { "name": "yellow", "base": "inkjet", "ink": "inkjet_yellow" }
             ],
             "head": { "marks": "inkjet", "diffusion": "inkjet" }
-        }
+        },
+        "spattered_lithograph": { "process": "spattered_lithograph", "sheet": "flat", "plates": [{ "name": "black", "base": "spattered_lithograph", "ink": "offset_black", "neutral": 1.0 }] }
     },
     "Scanned_picture": {
         "moved_by_hand": {
