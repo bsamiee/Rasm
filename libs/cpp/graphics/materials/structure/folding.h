@@ -17,7 +17,6 @@ typedef struct material_broken_face {
     float tuft PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Distance between the tufts a break frays into") USUAL(0.0003F, 0.0008F);
     float nap PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height broken fibers stand") USUAL(0.0F, 0.0001F);
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto operator()(const metal_surface_properties sheet, const float broken) const -> metal_surface_properties;
 
     auto frayed(const Surface_location at, const Dual<2> share, const uint field) const -> Dual<2>;
@@ -60,6 +59,7 @@ typedef struct ROLE(finish, 0.3F) material_folding {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"

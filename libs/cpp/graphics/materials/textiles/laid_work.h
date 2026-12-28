@@ -38,7 +38,6 @@ typedef struct ROLE(finish, 0.05F) material_laid_work {
     uint32_t seed SEED("Draw of the cords");
     STAGE
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto spacings() const -> metal::array<Pattern_steps, 2>;
 
 private:
@@ -49,6 +48,7 @@ private:
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
