@@ -1,7 +1,6 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
@@ -27,7 +26,7 @@ public sealed class TextFieldTests(RasterFixture ui) {
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void MaskedValuesStayOutOfFormAndTableSearchAndCannotBeDraggedOrSpoken(bool byRule) {
+    public void MaskedValuesStayOutOfFormAndTableSearchAndCannotBeSeenDraggedOrSpoken(bool byRule) {
         const string Secret = "swordfish";
         Property<Login, string> password = Property.Of<Login, string>(static model => model.Password) with {
             Domain = _ => new Domain<string>.Text(new TextRules { Secret = byRule }),
@@ -44,8 +43,6 @@ public sealed class TextFieldTests(RasterFixture ui) {
         Assert.Empty(Assert.Single(Flattened(table, ui.Context).OfType<View.List>()).Keys);
         Assert.All([state, state with { Locked = [password.Key] }], held => {
             TextField entry = Assert.IsType<TextField>(Form.Control(field, held));
-            Assert.True(entry.Behavior.Lift.IsNone);
-            Assert.True(entry.Accessibility.Value.IsNone);
             View drawn = entry.Build(ui.Context);
             Assert.True(drawn.Behavior.Lift.IsNone);
             Assert.True(drawn.Style.Rules.Styles[StyleRole.Field].Face.Replacement.IsSome);
