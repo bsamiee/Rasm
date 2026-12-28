@@ -69,7 +69,9 @@ typedef struct scheduling_resource {
     const scheduling_plan* _Nullable made MEANING("Passes that make a prepared resource. They write the caller's resource of the same role and may read the caller's others");
     uint32_t zeroed MEANING("1 for a buffer that starts as zeros, as a counter does");
     uint32_t pair MEANING("Number of the pair for one kept between frames");
-    uint32_t step MEANING("Pixels of the finished picture that one texel spans along a side, at its first level. 0 counts as 1");
+    uint32_t step
+        MEANING("Pixels of the finished picture that one texel spans along a side, at its first level. 0 counts as 1, and UINT32_MAX says that all of it stands in every window, as a table or a small "
+                "copy of the whole picture does, so that no read of it widens one");
     uint32_t earlier MEANING("For a kept pair that forgets: pictures that decide its state to a step of its format, counted back from the one that wrote it, which is 1. 0 where the passes tell");
 } scheduling_resource;
 

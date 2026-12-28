@@ -15,10 +15,10 @@
     },
     "imaging_glare": { "plain": { "title": "All of the light", "source": "Every lamp spreads its light, however faint", "air": "clear", "tint": [1.0, 1.0, 1.0] } },
     "imaging_glare_scene": {
-        "bloom": { "title": "Bloom", "source": "Estimated", "glare": { "base": "plain", "restraint": 1 }, "causes": ["filter"] },
-        "halation": { "title": "Halation", "source": "Estimated", "glare": { "base": "plain", "threshold": 0.65, "knee": 0.15 }, "causes": ["halation"] },
-        "veil": { "title": "Veil of the eye", "source": "The eye without the share age adds", "glare": "plain", "causes": [{ "base": "young_eye", "eye": { "years": 0.0 } }] },
-        "aged_eye": { "title": "Veil of an old eye", "source": "The eye of 70 years", "glare": "plain", "causes": ["old_eye"] },
-        "mist": { "title": "Lamps in mist", "source": "Estimated", "glare": { "base": "plain", "air": "mist" }, "causes": [] }
+        "bloom": { "title": "Bloom", "source": "Estimated", "glare": { "base": "plain", "restraint": 1 }, "causes": ["filter"], "strength": 1.0, "size": 1.0 },
+        "halation": { "base": "bloom", "title": "Halation", "source": "Estimated", "glare": { "base": "plain", "threshold": 0.65, "knee": 0.15 }, "causes": ["halation"] },
+        "veil": { "base": "bloom", "title": "Veil of the eye", "source": "The eye without the share age adds", "glare": "plain", "causes": [{ "base": "young_eye", "eye": { "years": 0.0 } }] },
+        "aged_eye": { "base": "bloom", "title": "Veil of an old eye", "source": "The eye of 70 years", "glare": "plain", "causes": ["old_eye"] },
+        "mist": { "base": "bloom", "title": "Lamps in mist", "source": "Estimated", "glare": { "base": "plain", "air": "mist" }, "causes": [] }
     }
 }

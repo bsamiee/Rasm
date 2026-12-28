@@ -57,7 +57,6 @@ public import SwiftUI
                 source.measured = lamp.measured
                 return source
             }
-            drawn.shafts.lamp = drawn.lamps[0]
             return drawn
         }
     }
@@ -81,7 +80,7 @@ public import SwiftUI
                 input, output, graph throws(RenderingError) in
                 let steps = try flares.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: input, label: "Effects.Flare") }
                 return zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in
-                    .plan(flare.plan(in: flare.lamps.contains { lamp in lamp.measured > 0 } ? input : nil, casting: input, over: ends.0, into: ends.1))
+                    .plan(flare.plan(in: input, over: ends.0, into: ends.1))
                 }
             } : draw(in: frame).encode(textures, in: frame, into: &graph)
     }
