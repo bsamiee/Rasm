@@ -100,8 +100,9 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
     metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     metal::texture2d<float, metal::access::read> albedo [[texture(4)]],
     metal::texture2d<float, metal::access::read> light [[texture(5)]],
-    metal::texture2d<float, metal::access::read> open [[texture(6)]],
-    metal::texture2d<float, metal::access::read> bounced [[texture(7)]],
+    metal::texture2d<float, metal::access::read> hidden [[texture(6)]],
+    metal::texture2d<float, metal::access::read> open [[texture(7)]],
+    metal::texture2d<float, metal::access::read> bounced [[texture(8)]],
     const constant Relighting& record [[buffer(0)]],
     const constant Relighting_lamp* const lamps [[buffer(1)]]) {
     const uint2 id = grid_position();
@@ -123,7 +124,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
         const float4 opened = read_or(open, id, float4(0.0F));
         const float3 sides = opened.a > 0.0F ? opened.xyz : normal;
         const float3 sky(record.sky);
-        const float surrounded = metal::max(metal::length(sides) * (1.0F - 0.5F * metal::length(sky)) + 0.5F * metal::dot(sky, sides), 0.0F);
+        const float surrounded = (1.0F - read_or(hidden, id, float4(0.0F)).r) * metal::max(1.0F + 0.5F * (metal::dot(sky, sides) - metal::length(sky)), 0.0F);
         const float3 kept = original.rgb * metal::mix(surrounded * float3(record.ambient) / share, 1.0F, record.retained);
         const float3 sent = record.bounce * color * read_or(bounced, id, float4(0.0F)).rgb;
         const float limit = metal::max(record.discontinuity, relative_depth_gap * center);

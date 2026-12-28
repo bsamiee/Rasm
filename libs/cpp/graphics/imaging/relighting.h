@@ -67,7 +67,8 @@ typedef enum __attribute__((enum_extensibility(closed))) relighting_role : uint3
     relighting_role_albedo MEANING("Share of light each surface returns. Left out, the scene over its present light gives it"),
     relighting_role_light
     MEANING("Light already on the scene, as a share of the full light in each channel, 1 where nothing shades it. Left out, it is estimated, and a caller that asks for it gets the estimate"),
-    relighting_role_open MEANING("Direction light still arrives from, as long as the share of every side that is open, with coverage in alpha. Left out, a surface is open to all it faces"),
+    relighting_role_hidden MEANING("Share of the light from every side that other surfaces hide, in red"),
+    relighting_role_open MEANING("Unit direction that light still arrives from on the whole, with coverage in alpha. Left out, the way each surface faces"),
     relighting_role_bounced MEANING("Light that arrives from other surfaces, as a white matte one would show it"),
     relighting_role_picture
 } relighting_role;
@@ -104,7 +105,7 @@ extern "C" {
 #endif
 
 [[gnu::nothrow]]
-MEANING("Passes that light a scene again from its depth. It starts from the scene and its depth, with normals, albedo, present light, open directions and bounced light where the caller holds them")
+MEANING("Passes that light a scene again from its depth. It starts from the scene and its depth, with normals, albedo, present light, occlusion and bounced light where the caller holds them")
 size_t imaging_relight_plan(const Relit_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus

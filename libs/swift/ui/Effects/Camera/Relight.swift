@@ -22,6 +22,7 @@ public import Rendering
     public var normals: (any MTLTexture)? = nil
     public var albedo: (any MTLTexture)? = nil
     public var light: (any MTLTexture)? = nil
+    public var hidden: (any MTLTexture)? = nil
     public var open: (any MTLTexture)? = nil
     public var bounced: (any MTLTexture)? = nil
     public var shadowRays: Int = 1
@@ -36,7 +37,7 @@ public import Rendering
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let given: [relighting_role: (any MTLTexture)?] = [.depth: depth, .normals: normals, .albedo: albedo, .light: light, .open: open, .bounced: bounced]
+        let given: [relighting_role: (any MTLTexture)?] = [.depth: depth, .normals: normals, .albedo: albedo, .light: light, .hidden: hidden, .open: open, .bounced: bounced]
         let measures = given.compactMapValues(\.self)
         try textures.destination.requireExtent(of: Array(measures.values))
         let view = try camera.view(of: depth)
