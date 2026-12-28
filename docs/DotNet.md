@@ -546,7 +546,7 @@ Add a native library:
 3. Give each library a binding set with its own `MethodClassName` and `LibraryPath`. Name the same set on `InterfaceHeader` when its published headers differ from its bindings. Sets sharing an interface use `ImportLibrary` when their functions belong to a library other than `InterfaceLibrary`. Use `BindingRemap` for renamed declarations
 4. Add a `NativeLibrary` row for each further library. Set `NxImplicitDependency` where its C++ project has another name and `MethodClassName` when it implements the same binding set as another library
 5. Give callers a record with typed units and fill the native one from it. State `Access="Public"` on a set callers hand to native code of their own or read in bulk
-6. Run `nx build <project>`, which builds the native project first through `NxImplicitDependency`
+6. Run `nx build <project>` to compile the bindings. A project that copies the library and `nx pack <project>` both request the native build through `NxImplicitDependency`
 
 Add a dependency:
 1. Add the package to its field's `ItemGroup` in `Directory.Packages.props` at its newest release, prereleases included
