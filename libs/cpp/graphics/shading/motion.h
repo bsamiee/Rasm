@@ -33,6 +33,10 @@ static_assert(__builtin_offsetof(shading_motion_field, span) == 16U && __builtin
 }
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET(shading_motion_field, frame) = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 1U, .fit = shading_picture_fit_stretched};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SOURCES]

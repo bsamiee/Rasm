@@ -120,8 +120,6 @@ static_assert(sizeof(reconstruction_froxel_history) == 320U && alignof(reconstru
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET(shading_motion_field, frame) = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 1U, .fit = shading_picture_fit_stretched};
-
 PRESET(reconstruction_frame_history, live) = {
     .accumulation = {.interval = 1.0F / 60.0F, .half_life = 0.5F, .response = 0.05F, .clip = 1.25F, .certainty = 3.0F, .separation = 0.02F, .turn = 0.436332F, .exposure = 1.0F},
     .view = {},
