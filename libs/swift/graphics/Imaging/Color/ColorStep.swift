@@ -91,10 +91,6 @@ public struct ColorStep: Equatable, Sendable {
         return step
     }
 
-    private var isStill: Bool { mix.follows == nil && body.controls.isEmpty && body.members.isEmpty }
-
-    public var followsColorAlone: Bool { isStill && space != .stored && code != .quantized && imaging_color_step_alpha(code) == .straight }
-
     package var authored: AuthoredRecord {
         let stride = MemoryLayout<imaging_color_step>.stride + RecordArena.aligned(body.bytes.count)
         let kept = mix.follows.map { mask in [FieldMember<imaging_color_step>.varying(\.kept, following: mask.scaled(from: 1, to: 1 - mix.value))] } ?? []
