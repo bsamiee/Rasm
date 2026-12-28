@@ -5,9 +5,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/signed_distance.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -579,14 +580,14 @@ static inline auto turned_by(const metal::float2x2 frame, const Surface_location
 static inline auto outline_variation(const material_tolerance tolerance, const float2 period, const Surface_location at, const uint seed) -> Dual_vector<2, 2> {
     const auto drawn = [&] {
         const float reach = metal::max(tolerance.reach, finest_relief);
-        const float2 cells = metal::select(float2(0.0F), metal::clamp(metal::rint(period / reach), 1.0F, 0x1p24F), period > 0.0F);
-        const float2 frequency = metal::select(float2(1.0F / reach), cells / metal::max(period, FLT_MIN), cells > 0.0F);
+        const Lattice_repeat repeat = Lattice_repeat::fitted(period, float2(reach));
+        const float2 frequency = 1.0F / repeat.pitch;
         const float detail = metal::log2(reach / finest_relief);
         const float keep = tolerance.raggedness;
         const float gain = tolerance.wander * summed_octaves(keep, detail + 1.0F) / (noise_deviation * metal::sqrt(summed_octaves(keep * keep, detail + 1.0F)));
         const metal::float2x2 pixel(at.dx.xy * frequency, at.dy.xy * frequency);
         const auto field = [&](const int lane) {
-            const auto wave = fbm(branch(seed, uint(lane)), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}).tiled(int2(cells));
+            const auto wave = fbm(branch(seed, uint(lane)), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}).tiled(int2(repeat.count));
             return wave(at.point.xy * frequency, pixel).pulled_back(pixel) * gain;
         };
         return Dual_vector<2, 2>::made(field);
@@ -805,7 +806,7 @@ struct Unit_layout {
     auto part_at(const uint index, const uint first) const -> Cell_part {
         const material_cell_part part = units.cell.parts[index];
         const float own = grid.stretch.x * metal::dot(float2(part.pitch), grid.pitch);
-        const float closed = grid.period.x > 0.0F && own > 0.0F ? grid.period.x / metal::max(metal::rint(grid.period.x / own), 1.0F) : own;
+        const float closed = Lattice_repeat::fitted(grid.period, float2(own)).pitch.x;
         const float2 up = grid.place(float4(units.cell.up));
         const metal::float2x2 step(own > 0.0F ? float2(closed, 0.0F) : grid.place(float4(units.cell.along)), own > 0.0F ? float2(0.0F, up.y) : up);
         return {index, first, metal::min(part.sides, uint(material_cell_corners) - first), step};
@@ -1298,10 +1299,8 @@ inline auto material_units::module(const float2 period) const -> Unit_module {
     };
     const bool2 requested = period > 0.0F && angle == 0.0F;
     const float2 repeat = celled && metal::any(requested) ? float2(closed(along, up), closed(along.yx, up.yx)) : pitch * (tessellation == material_tessellation_ashlar ? 2.0F : 1.0F);
-    const bool2 tiled = requested && repeat > 0.0F;
-    const float2 safe_repeat = metal::select(float2(1.0F), repeat, tiled);
-    const float2 count = metal::max(metal::rint(period / safe_repeat), 1.0F);
-    return {pitch, loose.spare, metal::select(float2(1.0F), period / (count * safe_repeat), tiled), metal::select(float2(0.0F), period, tiled)};
+    const Lattice_repeat fitted = Lattice_repeat::fitted(metal::select(float2(0.0F), period, requested), repeat);
+    return {pitch, loose.spare, safe_div(fitted.pitch, repeat, float2(1.0F)), metal::select(float2(0.0F), period, fitted.count > 0.0F)};
 }
 
 template <typename Forming>

@@ -194,7 +194,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     };
     const Lattice_repeat grid = Lattice_repeat::fitted(held.period, float2(warp.pitch, weft.pitch), float2(unit(warp_periods, 0U), unit(weft_periods, 1U)));
     const float2 pitch = grid.pitch;
-    const material_weave_figure motif = drawn ? with<&material_weave_figure::extent>(figure, Lattice_repeat::fitted(held.period, figure.extent, float2(1.0F)).pitch) : figure;
+    const material_weave_figure motif = drawn ? with<&material_weave_figure::extent>(figure, Lattice_repeat::fitted(held.period, figure.extent).pitch) : figure;
 
     const float2 squash = 1.0F - float2(warp.compression, weft.compression);
     const float2 thickness(warp.yarn.diameter, weft.yarn.diameter);
@@ -223,12 +223,11 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const auto strained = [&](const float2 point) {
         const auto surface = Dual_vector<2, 2>::variables(point) * facing;
         const auto moved = [&] {
-            const float2 repeats = metal::select(float2(0.0F), metal::clamp(metal::round(held.period / distortion_reach), 1.0F, 0x1p24F), held.period > 0.0F);
-            const float2 frequency = metal::select(float2(1.0F / distortion_reach), repeats / metal::max(held.period, FLT_MIN), repeats > 0.0F);
-            const auto at = placed(float2(0.0F), metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)).moved(surface * frequency);
+            const Lattice_repeat swells = Lattice_repeat::fitted(held.period, float2(distortion_reach));
+            const auto at = placed(float2(0.0F), metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)).moved(surface * (1.0F / swells.pitch));
             return Dual_vector<2, 2>::made([&](const int axis) {
                 const auto field = gradient_noise(branch(seed, uint(axis) + 1U));
-                const auto wave = metal::any(repeats > 0.0F) ? field.tiled(int2(repeats))(at) : field(at);
+                const auto wave = metal::any(swells.count > 0.0F) ? field.tiled(int2(swells.count))(at) : field(at);
                 return surface[axis] + wave.without_unresolved_variance() * (distortion / noise_deviation);
             });
         };

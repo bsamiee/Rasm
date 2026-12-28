@@ -4,6 +4,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif
 
@@ -126,11 +127,10 @@ static inline auto planar_normal(const Surface_location at, const Dual<2> edge) 
 
 inline auto material_population::rank(const float own, const float2 center, const float2 period, const uint seed) const -> float {
     const auto grouped = [&] {
-        const float2 repeats = metal::select(float2(0.0F), metal::max(metal::rint(period / reach), 1.0F), period > 0.0F);
-        const float2 pitch = metal::select(float2(reach), period / metal::max(repeats, 1.0F), period > 0.0F);
-        const Lattice<2> lattice = Lattice<2>::at(center / pitch, int2(repeats));
+        const Lattice_repeat repeat = Lattice_repeat::fitted(period, float2(reach));
+        const Lattice<2> lattice = Lattice<2>::at(center / repeat.pitch, int2(repeat.count));
         const float2 fade(smootherstep(lattice.local.x), smootherstep(lattice.local.y));
-        const float2 share = metal::select(fade, float2(0.0F), repeats == 1.0F);
+        const float2 share = metal::select(fade, float2(0.0F), repeat.count == 1.0F);
         const float4 weights = float4(1.0F - share.y, 1.0F - share.y, share.y, share.y) * float4(1.0F - share.x, share.x, 1.0F - share.x, share.x);
         const float4 samples = lanes_of<4, float>([&](const int bit) { return normal_draws(lattice.neighbor<true>(int2(bit & 1, bit >> 1)), seed).x; });
         const float local = metal::dot(weights, samples) / metal::length(weights);
