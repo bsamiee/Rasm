@@ -13,7 +13,12 @@ import { findPlugInFolder } from '#/find-plug-in-folder';
 
 const installExecutor = executor(Schema.Struct({}).annotate({ description: 'Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager' }), function* ({ __unparsed__ }, { files, project, root }) {
     const fs = yield* FileSystem.FileSystem;
-    const archive = yield* NxError.single(yield* files, 'built Yak archive', project.name);
+    const suffix = platform === 'win32' ? '-win.yak' : '-mac.yak';
+    const archive = yield* NxError.single(
+        (yield* files).filter((file) => file.toLowerCase().endsWith(suffix) || file.toLowerCase().endsWith('-any.yak')),
+        'built Yak archive',
+        project.name,
+    );
     const absolute = resolve(root, archive);
     const stage = yield* fs.makeTempDirectoryScoped();
     const [installed, base] = yield* platform === 'win32'

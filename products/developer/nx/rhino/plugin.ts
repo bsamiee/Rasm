@@ -34,14 +34,14 @@ const plugin = Plugin({
             const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
             const source = options.source === undefined ? {} : { source: context.resolveOutput(options.source, root, name) };
             const hosts = YAK_HOSTS.filter((host) => platforms.length === 0 || platforms.includes(host));
-            const target = { dependsOn: [context.targetName('build')], inputs: [{ dependentTasksOutputFiles: '**/manifest.yml' }], configurations: Record.fromIterableWith(declared, ({ configuration }) => [configuration.toLowerCase(), {}] as const) };
+            const target = { dependsOn: [context.targetName('build')], inputs: [{ dependentTasksOutputFiles: '**/*' }], configurations: Record.fromIterableWith(declared, ({ configuration }) => [configuration.toLowerCase(), {}] as const) };
             const pack = {
                 verb: 'pack',
                 technology: 'yak',
                 release: released,
                 platforms,
                 configurations: configurationPlatforms,
-                target: { ...target, executor: context.executor('pack'), options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] }, metadata: { description: `Packs ${name} into a Rhino Yak archive` } },
+                target: { ...target, executor: context.executor('pack'), options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] }, metadata: { description: `Packs ${name} into Rhino Yak archives` } },
             };
             const rhinoTargets = [
                 {

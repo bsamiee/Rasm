@@ -54,12 +54,13 @@ describe('install executor', () => {
 
     it('installs on win32 into a staging folder and replaces the previous package', async ({ workspace, installing }) => {
         target.platform = 'win32';
+        workspace.write({ 'out/package/arch-tools-0.1.0-rh9_0-any.yak': null, 'out/package/arch-tools-0.1.0-rh9_0-mac.yak': 'macOS', 'out/package/arch-tools-0.1.0-rh9_0-win.yak': 'Windows' });
 
         await installing();
 
         const [archive, stage] = readFileSync(join(workspace.root, 'yak.log'), 'utf-8').split('\n');
 
-        expect([archive, stage === workspace.root]).toStrictEqual([join(workspace.root, 'out/package/arch-tools-0.1.0-rh9_0-any.yak'), false]);
+        expect([archive, stage === workspace.root]).toStrictEqual([join(workspace.root, 'out/package/arch-tools-0.1.0-rh9_0-win.yak'), false]);
         expect([...workspace.files()].filter((file) => file.startsWith(PACKAGES)).toSorted()).toStrictEqual([`${PACKAGES}/arch-tools/0.1.0/manifest.yml`, `${PACKAGES}/arch-tools/manifest.txt`]);
     });
 

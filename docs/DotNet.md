@@ -290,7 +290,7 @@ Facts the files cannot show:
 |  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                         |
 |  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                            |
 |  [06]   | `bench`              | Optimized `Exe` with BenchmarkDotNet       | BenchmarkDotNet compared with the merge base                  |
-|  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | MSBuild `Pack` to a `.nupkg`, or a Yak archive                |
+|  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | MSBuild `Pack` to a `.nupkg`, or Yak archives                 |
 |  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                      |
 |  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                             |
 |  [10]   | `restore`            | Each solution and project                  | Uncached `dotnet restore`, one run per batch, locked in CI    |
@@ -375,7 +375,7 @@ Commands:
 - `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
 - `nx restore <project>` -> restores what one project references
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file
-- `nx pack <project>` / `nx install <plug-in>` -> writes a `.nupkg` or `.yak`, or installs a plug-in into Rhino
+- `nx pack <project>` / `nx install <plug-in>` -> writes a `.nupkg` or one or more `.yak` files, or installs a plug-in into Rhino
 
 ## [06]-[TESTING]
 
@@ -498,9 +498,11 @@ Rhino plug-ins:
 - `LibraryScope="System"` leaves resolution to the runtime
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
-- `Rasm.RhinoCommon.PlugIns.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
-- Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
-- `nx install` replaces the entire Yak package directory and removes case-insensitive duplicates
+- `Rasm.RhinoCommon.PlugIns.targets` writes `manifest.yml` from project properties and lists the files for each system in `yak-files.json` beside it
+- `nx pack` builds one Yak archive per key (`mac`, `win`, or both) from a single publish. Each list gives sorted paths from the publish folder with `/`, including `manifest.yml` and excluding `yak-files.json`
+- Without `yak-files.json`, the Nx plugin packs the publish folder apart from earlier archives, targeting `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
+- `nx install` takes the archive for the running system or a universal archive, replaces the entire Yak package directory and removes case-insensitive duplicates
+- A release packs both systems on the Mac and pushes each archive through `yak push` with `YAK_TOKEN`
 - For first use on macOS the installed fixture starts Rhino with `-batchmode -nosplash` in its own profile. A name in the preparation dialog means Rhino queued the file. Confirm registration from the plug-in record and command execution from the command history
 
 Taraz.CSharp:
