@@ -125,7 +125,7 @@ struct Place {
                 return {at * frequency, pixel, metal::vec<int, lanes>(metal::min(times, most)), stream, phase, int(metal::clamp(float(slant) * frequency[0] * metal::sign(frequency[1]), -most, most))};
             };
             const auto fitted = [&]() __attribute__((always_inline)) -> Place {
-                const auto cells = lanes_of<lanes, float>([&](const int axis) { return pattern_repeat_count(times[axis], metal::floor(times[axis])); });
+                const auto cells = lanes_of<lanes, float>([&](const int axis) { return pattern_repeat_count(times[axis]); });
                 const auto stretch = lanes_of<lanes, float>([&](const int axis) { return axis < 2 ? 1.0F : safe_div(cells[axis], times[axis], 1.0F); });
                 const Place deep{at * (frequency * stretch), pixel, metal::vec<int, lanes>(cells), stream, phase};
                 return deep.closed(metal::float2x2(float2(float(period[0]) * frequency[0], 0.0F), float2(float(slant) * frequency[0], float(period[1]) * frequency[1])));

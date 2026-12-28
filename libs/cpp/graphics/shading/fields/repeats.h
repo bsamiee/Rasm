@@ -50,7 +50,8 @@ static_assert(sizeof(Pattern_reach) == 16U && sizeof(Pattern_fit) == 40U && size
 
 // --- [COUNTS]
 
-MEANING("Whole number whose share of a length lies nearest the length over times") static inline float pattern_repeat_count(const float times, const float whole) {
+MEANING("Whole number whose share of a length lies nearest the length over times") static inline float pattern_repeat_count(const float times) {
+    const float whole = SCALAR(floor)(times);
     const float count = (times - whole) * (2.0F * whole + 1.0F) > whole ? whole + 1.0F : whole;
     return count < 16777216.0F ? count : 16777216.0F;
 }
@@ -164,8 +165,7 @@ struct Lattice_repeat {
     static auto fitted(const Pattern_period period, const float2 pitch, const float2 unit = float2(1.0F)) -> Lattice_repeat {
         const float2 module = pitch * unit;
         const float2 times = metal::select(float2(0.0F), safe_div(period.length, module), period.length > 0.0F && module > 0.0F);
-        const float2 whole = metal::floor(times);
-        const float2 nearest(pattern_repeat_count(times.x, whole.x), pattern_repeat_count(times.y, whole.y));
+        const float2 nearest(pattern_repeat_count(times.x), pattern_repeat_count(times.y));
         const bool2 closes = metal::abs(times / metal::max(nearest, 1.0F) - 1.0F) <= pattern_most_change(period.stretch);
         const float2 count = unit * metal::select(float2(0.0F), nearest, closes);
         return {count, metal::select(pitch, period.length / metal::max(count, 1.0F), count > 0.0F)};
@@ -289,7 +289,7 @@ MEANING("Whole cells that lie nearest the two sides of a tile, each counted in c
             return squared.x > squared.y ? metal::float2x2(held[0] - turns * held[1], held[1]) : metal::float2x2(held[0], held[1] - turns * held[0]);
         };
         const metal::float2x2 tile = fold(Steps<6U>(), sides, rounded);
-        const auto counted = [](const float cells) { return metal::copysign(pattern_repeat_count(metal::abs(cells), metal::floor(metal::abs(cells))), cells); };
+        const auto counted = [](const float cells) { return metal::copysign(pattern_repeat_count(metal::abs(cells)), cells); };
         const auto whole = [&](const float2 side) {
             const float2 near = metal::rint(side);
             const float2 upright = metal::abs(side.x) >= metal::abs(side.y) ? float2(counted(side.x), 0.0F) : float2(0.0F, counted(side.y));
