@@ -9,38 +9,38 @@ namespace Rasm.Grasshopper.Solutions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record BakeMaterial(string Name, MaterialAppearance Appearance) {
-    internal BakeMaterial Under(MaterialPlacement placement)
-        => placement.Shape is TextureMappingType.None ? this : this with { Appearance = Appearance.Mapped(BakePart.Channel(placement), placement.Width || Appearance.Repeat) };
+public sealed record PartMaterial(string Name, MaterialAppearance Appearance) {
+    internal PartMaterial Under(MaterialPlacement placement)
+        => placement.Shape is TextureMappingType.None ? this : this with { Appearance = Appearance.Mapped(ModelPart.Channel(placement), placement.Width || Appearance.Repeat) };
 }
 
-public sealed record BakeBlock(DefinitionMetadata Metadata, Seq<BakePart> Members) {
-    public BakePart At(Transform motion) => new(new BlockPlacement(this, motion));
+public sealed record PartBlock(DefinitionMetadata Metadata, Seq<ModelPart> Members) {
+    public ModelPart At(Transform motion) => new(new BlockPlacement(this, motion));
 
-    internal static Seq<BakeBlock> Within(Seq<BakePart> parts) {
-        Seq<BakeBlock> placed = Unrepeated(parts.Choose(static part => part.Shape switch {
+    internal static Seq<PartBlock> Within(Seq<ModelPart> parts) {
+        Seq<PartBlock> placed = Unrepeated(parts.Choose(static part => part.Shape switch {
             BlockPlacement { Block: var block } => Some(block),
             GeometryBase => None,
         }));
         return Unrepeated(placed.Bind(static block => Within(block.Members)) + placed);
 
-        static Seq<BakeBlock> Unrepeated(Seq<BakeBlock> blocks) => toSeq(blocks.AsEnumerable().Distinct<BakeBlock>(ReferenceEqualityComparer.Instance)).Strict();
+        static Seq<PartBlock> Unrepeated(Seq<PartBlock> blocks) => toSeq(blocks.AsEnumerable().Distinct<PartBlock>(ReferenceEqualityComparer.Instance)).Strict();
     }
 }
 
-public sealed record BlockPlacement(BakeBlock Block, Transform Motion);
+public sealed record BlockPlacement(PartBlock Block, Transform Motion);
 
-public readonly union BakeShape(GeometryBase, BlockPlacement);
+public readonly union PartShape(GeometryBase, BlockPlacement);
 
-public sealed record BakePart(BakeShape Shape) {
+public sealed record ModelPart(PartShape Shape) {
     public Option<Guid> Id { get; init => field = value.Filter(static id => id != Guid.Empty); }
     public Option<string> Layer { get; init; }
-    public Option<BakeMaterial> Material { get; init; }
-    public Seq<(ComponentIndex Face, BakeMaterial Material)> Faces { get; init; }
+    public Option<PartMaterial> Material { get; init; }
+    public Seq<(ComponentIndex Face, PartMaterial Material)> Faces { get; init; }
     public Option<MaterialPlacement> Placement { get; init; }
     public Seq<Step<ObjectAttributes>> Attributes { get; init; }
 
-    internal Seq<BakeMaterial> Materials
+    internal Seq<PartMaterial> Materials
         => (Material.ToSeq() + Faces.Map(static face => face.Material)).Map(material => Placement.Map(material.Under).IfNone(material)).Strict();
 
     internal Seq<(string Material, Option<MaterialPlacement> Placement, SurfaceTarget Surface)> Surfaces(Guid owner) {

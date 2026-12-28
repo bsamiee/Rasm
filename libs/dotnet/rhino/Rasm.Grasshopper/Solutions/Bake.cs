@@ -20,7 +20,7 @@ namespace Rasm.Grasshopper.Solutions;
 public sealed record BakeItem(Site Site, IPear Pear) {
     internal Option<ITypeAssistant> Assistant { get; init; }
 
-    public Seq<BakePart> Shapes() => Assistant.Map(held => Conversions.Rows(held.ToGeometry(Pear)).Map(static shape => new BakePart(shape)).Strict()).IfNone([]);
+    public Seq<ModelPart> Shapes() => Assistant.Map(held => Conversions.Rows(held.ToGeometry(Pear)).Map(static shape => new ModelPart(shape)).Strict()).IfNone([]);
 }
 
 public sealed record BakeResult(Seq<Guid> Objects) {
@@ -44,12 +44,12 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
     public UserPattern Pattern { get; init; }
     public MetaPattern Meta { get; init; }
     public Option<ObjectAttributes> Fallback { get; init; }
-    public Func<BakeItem, Seq<BakePart>> Parts { get; init; } = static item => item.Shapes();
+    public Func<BakeItem, Seq<ModelPart>> Parts { get; init; } = static item => item.Shapes();
 
     public static Bake Named(string process, ITree values) => new(process, GeometryStashObject.NameToGuid(process), values);
 
-    public Bake Of<T>(Func<Site, Pear<T>, Seq<BakePart>> parts) where T : notnull {
-        Func<BakeItem, Seq<BakePart>> rest = Parts;
+    public Bake Of<T>(Func<Site, Pear<T>, Seq<ModelPart>> parts) where T : notnull {
+        Func<BakeItem, Seq<ModelPart>> rest = Parts;
         return this with { Parts = item => item.Pear is Pear<T> pear ? parts(item.Site, pear) : rest(item) };
     }
 
@@ -170,7 +170,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     // --- [VALUES]
 
-    private Seq<(BakeItem Item, int Twig, Seq<BakePart> Parts)> Items() {
+    private Seq<(BakeItem Item, int Twig, Seq<ModelPart> Parts)> Items() {
         Func<Type, Option<ITypeAssistant>> assistants = memoUnsafe(static (Type type) => Optional(TypeAssistantServer.FindByType(type)).Filter(static assistant => assistant.ZupportsBake));
         return toSeq(from twig in Values.AllTwigs.Index()
                      from leaf in twig.Item.Pears.Index()
@@ -209,7 +209,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
                Group = together.Bind(index => Optional(target.Manifest.FindIndex<Group>(index))).Map(static row => row.Id) || record.Group,
            });
 
-    private IO<Seq<BakeEntry>> Entries(BakeItem item, int twig, Seq<BakePart> parts, ObjectAttributes baseline, BakeResources resources)
+    private IO<Seq<BakeEntry>> Entries(BakeItem item, int twig, Seq<ModelPart> parts, ObjectAttributes baseline, BakeResources resources)
         => from attributes in Prepared(item, baseline, resources.Target, resources.Staging)
            from pieces in parts.MapM(part => resources.Staged(part, attributes))
            select pieces.Map((piece, index) => new BakeEntry(new BakeKey(Process, Conversions.Unset(Source), twig, item.Site.Item, index), item.Site, piece)).Strict();

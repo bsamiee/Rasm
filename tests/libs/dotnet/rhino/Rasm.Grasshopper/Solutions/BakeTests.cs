@@ -54,7 +54,7 @@ public sealed class BakeTests(Fixtures fixtures) {
             let process = Guid.NewGuid()
             from originals in new Bake("span", process, Points(3, 7, 11)).Into(target)
             let replacement = new Bake("span", process, Points(13, 17)).Of<Point3d>((_, pear) => pear.Item.X > 13d
-                ? [new BakePart(refusal)] : [new BakePart(new Point(pear.Item))])
+                ? [new ModelPart(refusal)] : [new ModelPart(new Point(pear.Item))])
             from refused in replacement.Into(target).Try().Run().As()
             from reopened in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(target.ToByteArray())))
             from observed in IO.lift(() => {
@@ -227,10 +227,10 @@ public sealed class BakeTests(Fixtures fixtures) {
     private static Tree<Point3d> Points(params double[] xs) => Garden.TreeFromList(xs.Select(static x => new Point3d(x, 0, 0)));
 
     private static Bake Wall(Guid process, float roughness, params double[] xs) {
-        BakeBlock brick = new(new("Stretcher"), [new BakePart(Brep.CreateFromBox(new BoundingBox(0, 0, 0, 0.215, 0.1025, 0.065))) {
-            Faces = [(s_top, new BakeMaterial("Sill", new PhysicalMaterial { BaseColor = new Color4f(0.6f, 0.6f, 0.55f, 1f) }))],
+        PartBlock brick = new(new("Stretcher"), [new ModelPart(Brep.CreateFromBox(new BoundingBox(0, 0, 0, 0.215, 0.1025, 0.065))) {
+            Faces = [(s_top, new PartMaterial("Sill", new PhysicalMaterial { BaseColor = new Color4f(0.6f, 0.6f, 0.55f, 1f) }))],
         }]);
-        BakeMaterial clay = new("Clay", new PhysicalMaterial { BaseColor = new Color4f(0.5f, 0.2f, 0.1f, 1f), Roughness = roughness });
+        PartMaterial clay = new("Clay", new PhysicalMaterial { BaseColor = new Color4f(0.5f, 0.2f, 0.1f, 1f), Roughness = roughness });
         return new Bake("wall", process, Points(xs)).Of<Point3d>((_, pear) => [brick.At(Transform.Translation(new Vector3d(pear.Item))) with {
             Layer = Some(pear.Item.X < 2d ? "Wall::Low" : "Wall::High"),
             Material = Some(clay),

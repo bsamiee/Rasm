@@ -23,7 +23,7 @@ namespace Rasm.Grasshopper.Solutions;
 
 internal enum BakeFate { Kept, Written, LeftAlone, Detached }
 
-internal sealed record BakePiece(BakePart Part, GeometryBase Geometry, ObjectAttributes Attributes, Guid Shape, Guid Dress, ObjectMode Mode);
+internal sealed record BakePiece(ModelPart Part, GeometryBase Geometry, ObjectAttributes Attributes, Guid Shape, Guid Dress, ObjectMode Mode);
 
 internal sealed record BakeRecord {
     internal sealed record Resource(string Name, Guid Id, Guid Wanted, Guid Stored);
@@ -55,9 +55,9 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
 
     // --- [PIECES]
 
-    internal IO<BakeResources> With(Seq<BakePart> parts, int layer) {
-        Seq<BakeBlock> blocks = BakeBlock.Within(parts);
-        Seq<BakeMaterial> materials = (parts + blocks.Bind(static block => block.Members)).Bind(static part => part.Materials).Distinct().Strict();
+    internal IO<BakeResources> With(Seq<ModelPart> parts, int layer) {
+        Seq<PartBlock> blocks = PartBlock.Within(parts);
+        Seq<PartMaterial> materials = (parts + blocks.Bind(static block => block.Members)).Bind(static part => part.Materials).Distinct().Strict();
         return blocks.IsEmpty && materials.IsEmpty ? IO.pure(this) : Target switch {
             RhinoDoc document =>
                 from named in IO.lift(Conversions.Unique(materials, static material => material.Name, StringComparer.OrdinalIgnoreCase))
@@ -79,7 +79,7 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
         };
     }
 
-    internal IO<BakePiece> Staged(BakePart part, ObjectAttributes initial)
+    internal IO<BakePiece> Staged(ModelPart part, ObjectAttributes initial)
         => from copy in Scopes.Acquired(Calls.Of(initial.Duplicate))
            from layered in part.Layer.Bind(Conversions.Present).Traverse(path => Target.LayerNamed(path, Staging)).As().Map(found => found.Iter(index => copy.LayerIndex = index))
            from worn in IO.lift(() => part.Material.Traverse(material => Worn(material.Name)).As().Map(found =>
@@ -97,15 +97,15 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
 
     private Fin<(RenderMaterial Content, int Index)> Worn(string material) => Materials.Find(material).ToFin(Fault.Of(RhinoReason.Missing, material));
 
-    private static Guid Shape(BakePart part, GeometryBase geometry, Seq<(ComponentIndex Face, Guid Material)> faces)
+    private static Guid Shape(ModelPart part, GeometryBase geometry, Seq<(ComponentIndex Face, Guid Material)> faces)
         => ContentKeys.Of(nameof(BakePiece.Shape), hash => hash.Id(BakedContent.Of(geometry))
             .Rows(faces, static (held, face) => held.Integer((int)face.Face.ComponentIndexType).Integer(face.Face.Index).Id(face.Material))
-            .Rows(part.Placement.ToSeq(), static (held, placement) => held.Integer((int)placement.Shape).Integer(BakePart.Channel(placement))
+            .Rows(part.Placement.ToSeq(), static (held, placement) => held.Integer((int)placement.Shape).Integer(ModelPart.Channel(placement))
                 .Rows(Seq(placement.Frame.Origin, new Point3d(placement.Frame.XAxis), new Point3d(placement.Frame.YAxis)),
                     static (row, point) => row.Number(point.X).Number(point.Y).Number(point.Z))
                 .Rows(placement.Width.ToSeq(), static (row, width) => row.Number(width.Meters.ToDouble())))).Id;
 
-    internal IO<Unit> Assign(Seq<(Guid Owner, BakePart Part)> rows)
+    internal IO<Unit> Assign(Seq<(Guid Owner, ModelPart Part)> rows)
         => Target switch {
             RhinoDoc document => rows.Bind(static row => row.Part.Surfaces(row.Owner)).GroupBy(static row => (row.Material, row.Placement)).IterM(worn =>
                 IO.lift(Worn(worn.Key.Material)).Bind(held => new MaterialTarget.Surfaces(toSeq(worn).Map(static row => row.Surface).Strict())
@@ -115,7 +115,7 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
 
     // --- [MATERIALS]
 
-    private IO<BakeResources> Dressed(RhinoDoc doc, BakeMaterial wanted) {
+    private IO<BakeResources> Dressed(RhinoDoc doc, PartMaterial wanted) {
         return wanted.Appearance is StoredMaterial { Content: var stored } && stored.DocumentOwner?.RuntimeSerialNumber == doc.RuntimeSerialNumber
             ? Indexed(stored, None)
             : from held in IO.lift(() => Prior.Materials.Find(row => BakeRecord.Named(row, wanted.Name)).Bind(row => Optional(doc.RenderMaterials.Find(row.Id))
@@ -152,7 +152,7 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
 
     // --- [BLOCKS]
 
-    private IO<BakeResources> Defined(RhinoDoc doc, string name, Seq<BakeBlock> variants, ObjectAttributes inherited) {
+    private IO<BakeResources> Defined(RhinoDoc doc, string name, Seq<PartBlock> variants, ObjectAttributes inherited) {
         return (from staged in variants.MapM(variant => Keyed(variant, inherited))
                 from agreed in IO.lift(Fault.Unless(staged.Map(static variant => variant.Key).Distinct().Count is 1, RhinoReason.Repeated, name))
                 let wanted = staged[0]
@@ -189,10 +189,10 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
         IO<InstanceDefinition> Present(Guid id) => Definitions.Find(doc, id).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, name))));
     }
 
-    private IO<(DefinitionMetadata Metadata, Seq<BakePiece> Pieces, Guid Key)> Keyed(BakeBlock block, ObjectAttributes inherited)
+    private IO<(DefinitionMetadata Metadata, Seq<BakePiece> Pieces, Guid Key)> Keyed(PartBlock block, ObjectAttributes inherited)
         => from pieces in block.Members.MapM(member => Staged(member, inherited))
            let metadata = block.Metadata
-           select (metadata, pieces, ContentKeys.Of(nameof(BakeBlock), hash => hash
+           select (metadata, pieces, ContentKeys.Of(nameof(PartBlock), hash => hash
                .Text(Conversions.Unset(metadata.Description)).Text(Conversions.Unset(metadata.Url)).Text(Conversions.Unset(metadata.UrlDescription))
                .Rows(pieces, static (held, piece) => held.Id(piece.Shape).Id(piece.Dress))).Id);
 
