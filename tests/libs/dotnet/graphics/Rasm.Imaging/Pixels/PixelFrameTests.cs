@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -62,6 +63,37 @@ public sealed class PixelFrameTests {
             new(2f, 0.5f, 0f, 0.25f), emission, Vector4.Zero, Vector4.Zero,
             Vector4.UnitW, new(0f, 1f, 0f, 0.5f), Vector4.Zero, Vector4.Zero,
         ], canvas);
+    }
+
+    [Fact]
+    public void RowsReadInBandsAreTheCanvasCopiedWhole() {
+        PixelExtent size = PixelExtent.Validated(2_040, 1_090).ThrowIfFail();
+        PixelExtent extent = PixelExtent.Validated(2_048, 1_100).ThrowIfFail();
+        Vector4[] tile = PixelSamples.Create(size.Width, size.Height, static sample => new Vector4(sample.X, sample.Y, 1f, 0.5f));
+        PixelFrame frame = new(new Point(5, 7), size, extent, new PixelContent.Colors(AlphaConvention.Associated), PixelSamples.Fill(tile));
+        Vector4[] whole = new Vector4[extent.Width * extent.Height];
+        Vector4[] read = new Vector4[whole.Length];
+        List<int> tops = [];
+
+        frame.CopyTo(whole, AlphaConvention.Straight);
+        frame.Read(AlphaConvention.Straight, (top, rows) => {
+            tops.Add(top);
+            rows.CopyTo(read.AsSpan(top * extent.Width));
+        }).ThrowIfFail();
+
+        Assert.True(tops.Count > 1);
+        Assert.Equal(whole, read);
+    }
+
+    [Fact]
+    public void ADigestTellsFramesApartByPixelsPlaceAndWhatColorsMean() {
+        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
+        PixelContent.Colors colors = new(AlphaConvention.Associated);
+        PixelFrame Framed(float red, int left = 0, PixelContent? content = null) => new(new Point(left, 0), extent, extent, content ?? colors, PixelSamples.Fill([new(red), Vector4.One]));
+        UInt128 digest = Framed(0.25f).Digest;
+
+        Assert.Equal(digest, Framed(0.25f).Digest);
+        Assert.DoesNotContain(digest, new[] { Framed(0.5f), Framed(0.25f, left: 1), Framed(0.25f, content: new PixelContent.Values()) }.Select(static frame => frame.Digest));
     }
 
     [Fact]

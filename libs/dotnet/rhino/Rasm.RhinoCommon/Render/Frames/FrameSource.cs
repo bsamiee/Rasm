@@ -12,7 +12,6 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
-using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
@@ -158,7 +157,7 @@ public sealed class FrameSource : IRenderedFrame {
     internal HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> Owners { get; }
     internal HashMap<Guid, ushort> RenderIds { get; }
     internal HashSet<RenderWindow.StandardChannels> Identifiable { get; }
-    internal UInt128 Digest => TexturePool.Digest(Light);
+    internal UInt128 Digest => Light.Digest;
 
     IO<Size> IRenderedFrame.Size => IO.pure(Light.Window.Size);
     IO<FrameChannels> IRenderedFrame.Channels => IO.pure(Available);

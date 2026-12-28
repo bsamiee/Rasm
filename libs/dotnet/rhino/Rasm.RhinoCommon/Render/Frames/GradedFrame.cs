@@ -61,7 +61,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         internal bool Matches(FrameSource next) => Source.Window == next.Window && Source.Digest == next.Digest && next.Guides.Count == Guides.Count
             && next.Guides.ForAll(row => Holds(row.Role, row.Frame)) && Source.Owners == next.Owners;
 
-        private bool Holds(GuideRole role, PixelFrame frame) => Guides.Find(role).Exists(held => held.Texture.Digest == Some(TexturePool.Digest(frame)));
+        private bool Holds(GuideRole role, PixelFrame frame) => Guides.Find(role).Exists(held => held.Texture.Digest == Some(frame.Digest));
 
         internal static IO<Exposure> Open(MetalRenderer renderer, FrameSource source, double far, Option<Exposure> prior = default) {
             IO<TextureLease> Leased(PixelFrame frame, Option<TextureLease> held)

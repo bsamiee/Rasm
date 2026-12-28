@@ -34,7 +34,7 @@ public sealed class MetalRendererTests(TestHost host) {
         => new Dictionary<GuideRole, FrameTexture> { [GuideRole.Albedo] = albedo }.ToFrozenDictionary();
 
     internal static TextureLease Known(IMTLTexture texture, Vector4 texel)
-        => PixelFrame.Row([texel], new PixelContent.Colors(AlphaConvention.Associated)).Bind(frame => TextureLease.Lent(texture, Some(TexturePool.Digest(frame)))).ThrowIfFail();
+        => PixelFrame.Row([texel], new PixelContent.Colors(AlphaConvention.Associated)).Bind(frame => TextureLease.Lent(texture, Some(frame.Digest))).ThrowIfFail();
 
     // --- [WRITES]
 

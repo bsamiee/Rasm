@@ -125,6 +125,6 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
         => Memoized(table, static held => new XxHash128().Integer(held.Length).Flag(held.HalfDomain)
             .Vector(held.DomainMinimum).Vector(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
 
-    internal static UInt128 Memoized<T>(T value, Func<T, XxHash128> fields) where T : class
+    private static UInt128 Memoized<T>(T value, Func<T, XxHash128> fields) where T : class
         => s_memo.GetOrAdd(value, static (held, fields) => new StrongBox<UInt128>(fields((T)held).GetCurrentHashAsUInt128()), fields).Value;
 }
