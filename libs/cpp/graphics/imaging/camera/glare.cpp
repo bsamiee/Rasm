@@ -70,12 +70,8 @@ auto spread_by(const imaging_glare_scene& scene, float side) -> imaging_glare {
     auto glare = scene.glare;
     const auto extinction = glare.air.extinction;
     glare.air.extinction = {scene.strength * extinction.x, scene.strength * extinction.y, scene.strength * extinction.z};
-    glare.spread = std::ranges::fold_left(causes_of(scene), imaging_glare_spread{}, [&](imaging_glare_spread held, const imaging_glare_cause& cause) {
-        const auto own = caused(scene, cause, side);
-        std::ranges::copy(lobes(own), std::span{held.lobes}.subspan(held.count).begin());
-        held.count += own.count;
-        return held;
-    });
+    glare.spread = std::ranges::fold_left(
+        causes_of(scene), imaging_glare_spread{}, [&](const imaging_glare_spread& held, const imaging_glare_cause& cause) { return imaging_glare_with(held, caused(scene, cause, side)); });
     return glare;
 }
 
