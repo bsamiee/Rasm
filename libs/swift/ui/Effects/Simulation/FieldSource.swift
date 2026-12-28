@@ -89,7 +89,8 @@ extension AuthoredRecord {
             case .content, .texture, .file, .image, .made: []
             }
         }
-        return EffectDriver(asked + (fields + controls.map(\.following.field)).map(\.drivers))
+        let read: [Field] = fields + controls.map(\.following.field)
+        return EffectDriver(asked + read.map(\.drivers))
     }
 }
 

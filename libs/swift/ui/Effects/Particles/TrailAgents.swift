@@ -1,6 +1,7 @@
 public import EffectsLayout
 internal import Encoding
 internal import Foundation
+internal import Imaging
 public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal

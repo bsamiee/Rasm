@@ -155,8 +155,8 @@ extension RecordOverRows {
 
     @safe private func pictures(named read: (UnsafePointer<Record>, UnsafeMutablePointer<field_picture_slot>?, Int) -> Int) -> [FieldPicture] {
         stating { record, nodes in
-            var slots = unsafe [field_picture_slot](repeating: .init(), count: read(record, nil, 0))
-            let count = slots.count
+            let count = unsafe read(record, nil, 0)
+            var slots = unsafe [field_picture_slot](repeating: .init(), count: count)
             _ = slots.withUnsafeMutableBufferPointer { slots in unsafe read(record, slots.baseAddress, count) }
             return unsafe slots.compactMap { slot in unsafe nodes.picture(in: slot) }
         }
