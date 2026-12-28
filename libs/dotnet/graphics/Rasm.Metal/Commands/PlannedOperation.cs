@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Metal;
 using ObjCRuntime;
+using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Commands;
@@ -62,7 +63,7 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
 
 internal sealed unsafe class PlannedCall(Seq<PlannedOperation> operations) : IDisposable {
     private readonly PinnedMemory _pins = new();
-    private readonly List<MetalHandle> _held = [];
+    private readonly List<NativeResource> _held = [];
     private readonly graphics_resource[][] _roles =
         [.. operations.Map(static operation => new graphics_resource[operation.Resources.Map(static resource => (int)resource.Role + 1).Max(0)])];
 
@@ -79,15 +80,15 @@ internal sealed unsafe class PlannedCall(Seq<PlannedOperation> operations) : IDi
         return new graphics_operation {
             planner = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)operation.Planner,
             record = (void*)operation.Record(_pins),
-            shaders = (graphics_shaders*)Held(operation.Shaders),
+            shaders = (graphics_shaders*)Held(operation.Shaders.Map(static shaders => shaders.Native)),
             request = operation.Request,
             resources = _pins.Of<graphics_resource>(roles), resource_count = (nuint)roles.Length,
             reached = (void**)_pins.Of<nint>(operation.Reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)operation.Reached.Count,
-            stream = (graphics_stream*)Held(operation.Stream),
+            stream = (graphics_stream*)Held(operation.Stream.Map(static stream => stream.Native)),
         };
     }
 
-    private nint Held<T>(Option<T> part) where T : MetalHandle
+    private nint Held(Option<NativeResource> part)
         => part.Map(handle => {
             bool added = false;
             handle.DangerousAddRef(ref added);
