@@ -2,19 +2,12 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
-using MathNet.Numerics;
 using Rasm.Imaging.Shading;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-internal closed record LowerSegment {
-    public sealed record Logarithmic(float Joint, LogCurve Curve) : LowerSegment;
-
-    public sealed record Power(float Joint, float Scale, float Shift, float Exponent) : LowerSegment;
-}
 
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<ImagingReason>>]
@@ -104,75 +97,62 @@ public closed partial record Transfer : IConvertible<string> {
         }
     }
 
+    [Description("A curve whose equal steps of code multiply the light, as cameras record it and grades hold it. Each stands under one name")]
     public sealed record Log : Transfer {
-        private Log(string key, LogCurve curve, Option<LowerSegment> segment = default, bool clipped = false) => (Key, Curve, Lower, Clipped) = (key, curve, segment, clipped);
+        private Log(Preset<shading_transfer> named) => (Key, Stated) = (named.Key, named.Value);
 
-        public static Log AcesCc { get; } = new("acescc", new(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero),
-            new LowerSegment.Logarithmic(float.ScaleB(1f, -15), new(2f, new(1f / 17.52f), new(9.72f / 17.52f), new(0.5f), new(float.ScaleB(1f, -16)))), clipped: true);
-        public static Log AcesCct { get; } = new("acescct", LogCurve.Of(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero, new(1f / 128f)));
-        internal static Log Log100 { get; } = new("log100", new(10f, new(0.5f), Vector3.One, Vector3.One, Vector3.Zero));
-        internal static Log Log100Sqrt { get; } = new("log100-sqrt", new(10f, new(0.4f), Vector3.One, Vector3.One, Vector3.Zero));
+        public static Log AcesCc { get; } = new(TransferPresets.Acescc);
+        public static Log AcesCct { get; } = new(TransferPresets.Acescct);
+        internal static Log Log100 { get; } = Decades("log100", "Logarithm over a range of 100 to 1", 0.5f);
+        internal static Log Log100Sqrt { get; } = Decades("log100_sqrt", "Logarithm over a range of 316 to 1", 0.4f);
 
-        internal static Seq<Log> Curves { get; }
-
-        static Log() {
-            double offset = (1d - 0.075d) / (16d * (0.7107d + 1.2359d * double.Log(128d * 16d)));
-            double slope = (1d - 0.075d) / SpecialFunctions.Log1p(128d / offset);
-            Curves = [
-                AcesCc, AcesCct, Log100, Log100Sqrt,
-                new("arri-logc3", LogCurve.Of(10f, new(0.247189638318671f), new(0.385536998692443f), new(5.55555555555556f), new(0.0522722750251688f), new(0.0105909904954696f))),
-                new("arri-logc4", LogCurve.Of(2f, new(0.0647954196341293f), new(-0.295908392682586f), new(2231.82630906769f), new(64f), new(-0.0180569961199113f))),
-                new("sony-slog2", LogCurve.Of(10f, new(0.432699f * 876f / 1023f), new(0.646596f * 876f / 1023f + 64f / 1023f), new(155f / (219f * 0.9f)),
-                    new(0.037584f), Vector3.Zero)),
-                new("sony-slog3", LogCurve.Of(10f, new(261.5f / 1023f), new(420f / 1023f), new(1f / 0.19f), new(0.01f / 0.19f), new(0.01125f),
-                    new Vector3((171.2102946929f - 95f) / 0.01125f / 1023f))),
-                new("canon-log2", new(10f, new(0.24136077f), new(0.092864125f), new(87.099375f / 0.9f), Vector3.One),
-                    new LowerSegment.Logarithmic(0f, new LogCurve(10f, new(-0.24136077f), new(0.092864125f), new(-87.099375f / 0.9f), Vector3.One))),
-                new("canon-log3", LogCurve.Of(10f, new(0.36726845f), new(0.12240537f), new(14.98325f / 0.9f), Vector3.One, new(0.014f * 0.9f), new Vector3(1.9754798f / 0.9f)),
-                    new LowerSegment.Logarithmic(-0.014f * 0.9f, new LogCurve(10f, new(-0.36726845f), new(0.12783901f), new(-14.98325f / 0.9f), Vector3.One))),
-                new("red-log3g10", LogCurve.Of(10f, new(0.224282f), Vector3.Zero, new(155.975327f), new(0.01f * 155.975327f + 1f), new(-0.01f))),
-                new("panasonic-vlog", LogCurve.Of(10f, new(0.241514f), new(0.598206f), Vector3.One, new(0.00873f), new(0.01f))),
-                new("fujifilm-flog", LogCurve.Of(10f, new(0.344676f), new(0.790453f), new(0.555556f), new(0.009468f), new(0.00089f), new Vector3(8.735631f))),
-                new("fujifilm-flog2", LogCurve.Of(10f, new(0.245281f), new(0.384316f), new(5.555556f), new(0.064829f), new(0.000889f), new Vector3(8.799461f))),
-                new("dji-dlog", LogCurve.Of(10f, new(0.256662970719888f), new(0.58455504907396f), new(0.9892f), new(0.0108f), new(0.00758078675f))),
-                new("gopro-protune", new(113f, Vector3.One, Vector3.Zero, new(112f), Vector3.One)),
-                new("nikon-nlog", new(float.E, new(150f / 1023f), new(619f / 1023f), Vector3.One, Vector3.Zero), new LowerSegment.Power(0.328f, 650f / 1023f, 0.0075f, 1f / 3f)),
-                new("apple-log", new(2f, new(0.08550479f), new(0.69336945f), Vector3.One, new(0.00964052f)), new LowerSegment.Power(0.01f, 47.28711236f, 0.05641088f, 2f)),
-                new("blackmagic-film-gen5", LogCurve.Of(float.E, new(0.0869287606549122f), new(0.530013339229194f), Vector3.One, new(0.00549407243225781f), new(0.005f))),
-                new("davinci-intermediate", LogCurve.Of(2f, new(0.07329248f), new(0.07329248f * 7f), Vector3.One, new(0.0075f), new(0.00262409f), new Vector3(10.44426855f))),
-                new("filmlight-tlog", LogCurve.Of(float.E, new((float)slope), new((float)(1d - slope * double.Log(128d + offset))), Vector3.One, new((float)offset), Vector3.Zero)),
-            ];
-        }
+        [Description("Curves of cameras and of grading, with their titles and who publishes them")]
+        public static Seq<Preset<Log>> Presets { get; } = TransferPresets.All.Map(static preset => preset.Map(_ => new Log(preset))).Strict();
 
         internal string Key { get; }
-        public LogCurve Curve { get; }
-        internal Option<LowerSegment> Lower { get; }
-        internal bool Clipped { get; }
+        internal shading_transfer Stated { get; }
+        public LogCurve Curve => LogCurve.Of(Stated.logarithm);
+
+        public bool Equals(Log? other) => other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal);
+
+        public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Key);
 
         internal (Func<float, float> Light, Func<float, float> Signal) Functions {
             get {
-                (Func<float, float> Light, Func<float, float> Signal) curve = Lower.Fold(Logarithmic(Curve), static (high, segment) => segment switch {
-                    LowerSegment.Logarithmic log => Joined(high, Logarithmic(log.Curve), log.Joint),
-                    LowerSegment.Power power => Joined(high, (
-                        signal => float.Pow(float.Max(signal / power.Scale, 0f), 1f / power.Exponent) - power.Shift,
-                        light => power.Scale * float.Pow(float.Max(light + power.Shift, 0f), power.Exponent)), power.Joint),
-                });
-                return Clipped ? (signal => float.Clamp(curve.Light(signal), 0f, (float)Half.MaxValue), light => curve.Signal(float.Max(light, 0f))) : curve;
+                shading_transfer stated = Stated;
+                (Func<float, float> Light, Func<float, float> Signal) high = Logarithmic(stated.logarithm);
+                (Func<float, float> Light, Func<float, float> Signal) curve = stated.segment switch {
+                    shading_transfer_segment.none => high,
+                    shading_transfer_segment.logarithmic => Joined(high, Logarithmic(stated.lower), stated.joint),
+                    shading_transfer_segment.power => Joined(high, (
+                        signal => float.Pow(float.Max(signal / stated.power.X, 0f), 1f / stated.power.Z) - stated.power.Y,
+                        light => stated.power.X * float.Pow(float.Max(light + stated.power.Y, 0f), stated.power.Z)), stated.joint),
+                };
+                (Func<float, float> Light, Func<float, float> Signal) bounded = stated.greatest > 0f ? (signal => float.Min(curve.Light(signal), stated.greatest), curve.Signal) : curve;
+                return stated.below switch {
+                    shading_transfer_below.continued => bounded,
+                    shading_transfer_below.clipped => (signal => float.Max(bounded.Light(signal), 0f), light => bounded.Signal(float.Max(light, 0f))),
+                    shading_transfer_below.mirrored => (signal => float.CopySign(bounded.Light(float.Abs(signal)), signal), light => float.CopySign(bounded.Signal(float.Abs(light)), light)),
+                    shading_transfer_below.kept => (signal => signal < 0f ? signal : bounded.Light(signal), light => light < 0f ? light : bounded.Signal(light)),
+                };
             }
         }
 
-        private static (Func<float, float> Light, Func<float, float> Signal) Logarithmic(LogCurve curve) {
-            float slope = curve.LogSideSlope.X / float.Log2(curve.Base);
-            float Light(float signal) => (float.Exp2((signal - curve.LogSideOffset.X) / slope) - curve.LinSideOffset.X) / curve.LinSideSlope.X;
-            float Signal(float light) => slope * float.Log2(float.Max(curve.LinSideSlope.X * light + curve.LinSideOffset.X, float.ScaleB(1f, -126))) + curve.LogSideOffset.X;
+        private static Log Decades(string key, string title, float slope)
+            => new(new Preset<shading_transfer>(key, title, new() {
+                law = shading_transfer_law.logarithmic, logarithm = new LogCurve(10f, new(slope), Vector3.One, Vector3.One, Vector3.Zero).Parameters(),
+            }));
+
+        private static (Func<float, float> Light, Func<float, float> Signal) Logarithmic(Log_curve_parameters curve) {
+            (float slope, float offset, float scale, float shift) = (curve.log2_slope.X, curve.log_side_offset.X, curve.linear_side_slope.X, curve.linear_side_offset.X);
+            (float joint, float gain) = (curve.linear_side_break.X, curve.linear_slope.X);
+            float Light(float signal) => (float.Exp2((signal - offset) / slope) - shift) / scale;
+            float Signal(float light) => slope * float.Log2(float.Max(scale * light + shift, float.ScaleB(1f, -126))) + offset;
+            float code = Signal(joint);
             (Func<float, float> Light, Func<float, float> Signal) response = (Light, Signal);
-            return curve.Camera.Fold(response, static (high, camera) => {
-                float joint = camera.LinSideBreak.X;
-                float code = high.Signal(joint);
-                float gain = camera.LinearSlope.X;
-                return (signal => signal <= code ? (signal - code) / gain + joint : high.Light(signal),
-                    light => light <= joint ? code + gain * (light - joint) : high.Signal(light));
-            });
+            return curve.has_camera is 0u ? response : (
+                signal => signal <= code ? (signal - code) / gain + joint : Light(signal),
+                light => light <= joint ? code + gain * (light - joint) : Signal(light));
         }
 
         private static (Func<float, float> Light, Func<float, float> Signal) Joined(
@@ -209,7 +189,7 @@ public closed partial record Transfer : IConvertible<string> {
             Linear => ColorTransform.Of([]),
             Gamma gamma => new ColorTransform.Exponent(
                 gamma.Offset > 0f ? ExponentStyle.MonCurve : ExponentStyle.Basic, new(gamma.Exponent), new(gamma.Offset), Inverted: !decode),
-            Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve, Inverted: decode),
+            Log { Stated: { segment: shading_transfer_segment.none, below: shading_transfer_below.continued, greatest: 0f } } log => new ColorTransform.Log(log.Curve, Inverted: decode),
             Hlg => new ColorTransform.Transfer(this, Inverted: decode) { Working = working },
             Log or Pq => new ColorTransform.Transfer(this, Inverted: decode),
         };
@@ -222,13 +202,7 @@ public closed partial record Transfer : IConvertible<string> {
             Gamma gamma => new() { law = shading_transfer_law.power, exponent = new(gamma.Exponent), offset = new(gamma.Offset) },
             Pq => new() { law = shading_transfer_law.pq, range = range },
             Hlg => new() { law = shading_transfer_law.hlg, range = range, black = (float)Luminance.Black, luminance = working.Luminance },
-            Log log => log.Lower.Fold(new shading_transfer {
-                law = shading_transfer_law.logarithmic, logarithm = log.Curve.Parameters(),
-                below = log.Clipped ? shading_transfer_below.clipped : shading_transfer_below.continued, greatest = log.Clipped ? (float)Half.MaxValue : 0f,
-            }, static (curve, segment) => segment switch {
-                LowerSegment.Logarithmic lower => curve with { segment = shading_transfer_segment.logarithmic, joint = lower.Joint, lower = lower.Curve.Parameters() },
-                LowerSegment.Power lower => curve with { segment = shading_transfer_segment.power, joint = lower.Joint, power = new(lower.Scale, lower.Shift, lower.Exponent) },
-            }),
+            Log log => log.Stated,
         };
     }
 
@@ -256,7 +230,7 @@ public closed partial record Transfer : IConvertible<string> {
     private const string PqForm = "pq";
     private const string HlgForm = "hlg";
 
-    public static Seq<Transfer> Known { get; } = [new Linear(), Gamma.Srgb, Gamma.Rec709, Gamma.Rec1886, Pq.High, Hlg.High, Pq.Standard, Hlg.Standard, .. Log.Curves];
+    public static Seq<Transfer> Known { get; } = [new Linear(), Gamma.Srgb, Gamma.Rec709, Gamma.Rec1886, Pq.High, Hlg.High, Pq.Standard, Hlg.Standard, .. Log.Presets.Map(static preset => preset.Value), Log.Log100, Log.Log100Sqrt];
 
     private static readonly FrozenDictionary<string, Transfer> s_named = Known.ToFrozenDictionary(static transfer => transfer.ToValue(), StringComparer.Ordinal);
 
