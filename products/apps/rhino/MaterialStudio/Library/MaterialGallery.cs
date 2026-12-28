@@ -234,7 +234,7 @@ internal static class MaterialGallery {
         },
         new Group<StudioState> {
             Name = "Change in this material",
-            Content = static (_, words) => words.Value.Map(Search.Of).ForAll(static asked => asked.Terms.IsEmpty) ? [] : Seq<Row<StudioState>>(StudioTools.Controls),
+            Content = static (_, words) => words.Value.Map(Search.Of).ForAll(static asked => asked.Terms.IsEmpty) ? [] : Seq<Row<StudioState>>(ControlEditor.Controls),
             Shown = static state => state.Finish.IsSome,
         },
         new Group<StudioState> {
