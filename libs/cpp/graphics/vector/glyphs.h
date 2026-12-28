@@ -298,7 +298,7 @@ extern "C" {
         const uint32_t* _Nullable contour_counts,
         uint32_t outline_count,
         float tolerance,
-        vector_glyph_set* _Nullable set,
+        void* _Nullable storage,
         size_t size);
 
 #ifdef __cplusplus

@@ -121,11 +121,11 @@ auto set_of(std::span<const Letter> letters) -> std::vector<std::uint32_t> {
         curves.append_range(contour.curves);
     });
     const auto counts = letters | std::views::transform([](const Letter& letter) static { return static_cast<std::uint32_t>(letter.contours.size()); }) | std::ranges::to<std::vector>();
-    const auto write = [&](vector_glyph_set* set, std::size_t size) {
-        return vector_glyph_set_write(curves.data(), contours.data(), counts.data(), static_cast<std::uint32_t>(counts.size()), 1e-4F, set, size);
+    const auto write = [&](void* storage, std::size_t size) {
+        return vector_glyph_set_write(curves.data(), contours.data(), counts.data(), static_cast<std::uint32_t>(counts.size()), 1e-4F, storage, size);
     };
     std::vector<std::uint32_t> held(write(nullptr, 0UZ) / sizeof(std::uint32_t));
-    REQUIRE(write(reinterpret_cast<vector_glyph_set*>(held.data()), held.size() * sizeof(std::uint32_t)) == held.size() * sizeof(std::uint32_t));
+    REQUIRE(write(held.data(), held.size() * sizeof(std::uint32_t)) == held.size() * sizeof(std::uint32_t));
     return held;
 }
 

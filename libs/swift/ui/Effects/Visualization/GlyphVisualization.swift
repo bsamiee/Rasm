@@ -448,7 +448,7 @@ public enum GlyphVisualization: Sendable {
         let count = UInt32(outlines.count)
         let size = unsafe vector_glyph_set_write(curves, contours, counts, count, tolerance, nil, 0)
         let set = try device.buffer(of: UInt8.self, count: size, options: .storageModeShared, label: "GlyphSet")
-        unsafe vector_glyph_set_write(curves, contours, counts, count, tolerance, set.contents().assumingMemoryBound(to: vector_glyph_set.self), size)
+        unsafe vector_glyph_set_write(curves, contours, counts, count, tolerance, set.contents(), size)
         return set
     }
 }

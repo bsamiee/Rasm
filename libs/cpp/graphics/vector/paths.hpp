@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +11,8 @@
 #include <functional>
 #include <numbers>
 #include <numeric>
+#include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -17,6 +20,7 @@
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
 #include "paths.h"
@@ -36,6 +40,10 @@ auto integrated(double from, double to, std::invocable<double> auto rate) {
     const auto part = [&](const std::array<double, 2>& node) { return node[1] * std::invoke(rate, middle + half * node[0]); };
     return half * (part(nodes[0]) + part(nodes[1]) + part(nodes[2]) + part(nodes[3]));
 }
+
+inline auto wide(packed_float2 point) -> simd_double2 { return simd_double(simd_float2(point)); }
+
+inline auto met(simd_double2 one, simd_double2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,12 +85,70 @@ struct Path_record {
     }
 };
 
+struct Quadratic {
+    simd_double2 start;
+    simd_double2 control;
+    simd_double2 end;
+
+    auto at(double t) const -> simd_double2 {
+        const auto s = 1 - t;
+        return s * s * start + 2 * s * t * control + t * t * end;
+    }
+
+    auto velocity(double t) const -> simd_double2 { return 2 * ((1 - t) * (control - start) + t * (end - control)); }
+
+    auto part(double from, double to) const -> Quadratic {
+        const auto first = start + from * (control - start);
+        const auto last = control + from * (end - control);
+        return {.start = at(from), .control = first + to * (last - first), .end = at(to)};
+    }
+
+    auto reversed() const -> Quadratic { return {.start = end, .control = control, .end = start}; }
+
+    auto low() const -> simd_double2 { return simd_min(start, end); }
+
+    auto high() const -> simd_double2 { return simd_max(start, end); }
+
+    auto extended() const -> bool { return !met(start, end); }
+
+    auto monotone() const -> std::array<Quadratic, 3> {
+        const auto slope = start - control;
+        const auto bend = slope - (control - end);
+        const auto turn = [](double rise, double curve) static {
+            const auto t = rise / curve;
+            return t > 0 && t < 1 ? t : 0.0;
+        };
+        std::array cuts{0.0, turn(slope.x, bend.x), turn(slope.y, bend.y), 1.0};
+        std::ranges::sort(cuts);
+        const auto piece = [&](std::size_t cut) {
+            auto made = part(cuts[cut], cuts[cut + 1UZ]);
+            made.control = simd_clamp(made.control, made.low(), made.high());
+            return made;
+        };
+        return {piece(0UZ), piece(1UZ), piece(2UZ)};
+    }
+
+    auto leaf(std::uint32_t source) const -> field_tree_leaf {
+        const auto place = [](simd_double2 at) static { return packed_float3{static_cast<float>(at.x), static_cast<float>(at.y), 0.0F}; };
+        return {
+            .start = place(start),
+            .start_along = 0.0F,
+            .control = place(control),
+            .end_along = 0.0F,
+            .end = place(end),
+            .source = source,
+            .widths = {0.0F, 0.0F},
+            .shares = {0.0F, 1.0F},
+            .contour = field_none
+        };
+    }
+};
+
 struct Cubic {
     std::array<simd_double2, 4> controls;
     double weight{1};
 
     static auto of(const vector_curve& curve) -> Cubic {
-        const auto wide = [](packed_float2 point) static { return simd_double(simd_float2(point)); };
         return {.controls = {wide(curve.start), wide(curve.start_control), wide(curve.end_control), wide(curve.end)}, .weight = double{curve.weight}};
     }
 
@@ -102,6 +168,21 @@ struct Cubic {
 
     auto length(double from, double to) const -> double {
         return integrated(from, to, [this](double t) { return simd_length(velocity(t)); });
+    }
+
+    auto flattened(double flatness, double from = 0, double to = 1) const -> std::vector<Quadratic> {
+        constexpr std::array farthest{0.2113248654051871, 0.7886751345948129};
+        const auto middle = std::midpoint(from, to);
+        const auto start = at(from);
+        const auto end = at(to);
+        const Quadratic whole{.start = start, .control = 2 * at(middle) - 0.5 * (start + end), .end = end};
+        const bool near = std::ranges::all_of(farthest, [&](double t) { return simd_distance(at(std::lerp(from, to, t)), whole.at(t)) <= flatness; });
+        const auto halves = [&] {
+            auto made = flattened(flatness, from, middle);
+            made.append_range(flattened(flatness, middle, to));
+            return made;
+        };
+        return near || to - from <= 0x1p-12 ? std::vector{whole} : halves();
     }
 };
 
@@ -141,6 +222,18 @@ inline auto packed(simd_double2 at) -> packed_float2 { return {static_cast<float
 
 inline auto limited(std::span<const Limit> limits, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     return data::outcomes::each(limits, [row](const Limit& limit) { return scheduling::within(limit.control, limit.value, limit.least, limit.most, row); });
+}
+
+inline auto closed_pieces(std::span<const vector_curve> contour, double flatness) -> std::vector<Quadratic> {
+    auto closed = contour | std::ranges::to<std::vector>();
+    closed.append_range(contour.empty() ? std::nullopt : std::optional{vector_line(contour.back().end, contour.front().start)});
+    return closed
+           | std::views::transform([flatness](const vector_curve& curve) { return Cubic::of(curve).flattened(flatness); })
+           | std::views::join
+           | std::views::transform(&Quadratic::monotone)
+           | std::views::join
+           | std::views::filter(&Quadratic::extended)
+           | std::ranges::to<std::vector>();
 }
 
 inline auto unit(simd_double2 way) -> simd_double2 {
