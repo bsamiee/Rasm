@@ -31,6 +31,13 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { warp?.refusals(in: frame) ?? refusals(of: draws(in: frame)) }
 
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        switch warp {
+        case let warp?: try warp.reach(in: frame)
+        case nil: try reach(of: draws(in: frame), in: frame)
+        }
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         switch warp {
         case let warp?: try warp.encode(textures, in: frame, into: &graph)

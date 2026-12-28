@@ -130,6 +130,8 @@ public struct Warp: DrawnEffect {
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) + ((step as? UnreadEffect)?.refusals(in: frame) ?? []) } }
 
+    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { .whole }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         var laid = self
@@ -193,6 +195,8 @@ extension WarpStep {
     public func draw(in frame: EffectFrame) -> EffectDraw { Warp { self }.draw(in: frame) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { Warp { self }.refusals(in: frame) }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try Warp { self }.reach(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try Warp { self }.encode(textures, in: frame, into: &graph) }
 }

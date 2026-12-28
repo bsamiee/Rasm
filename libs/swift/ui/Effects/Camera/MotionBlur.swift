@@ -105,19 +105,33 @@ public import SwiftUI
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { record(over: frame.bounds.size, in: frame).refusals }
 
+    private func traveled(over size: SIMD2<Int>) throws(RenderingError) -> (traveled: Frame_motion, poses: [metal_packed_float4x4]) {
+        try RenderingError.require(interval.isFinite && interval > 0, .parameters)
+        return try Frame_motion(camera, after: previous, over: size).parted(over: shutter.held, after: Float(interval))
+    }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        let (view, poses) = try traveled(over: frame.pixels)
+        let reading: [imaging_motion_blur_role: Pass.Plan.Resource?] = [.scene: .expected, .motion: .expected, .depth: .expected, .behind: behind.map { _ in .expected }]
+        return try record(behind: view.current.depth, over: frame.bounds.size, in: frame).held.plan(size: frame.pixels, turning: poses, reading: reading).reach
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        try RenderingError.require(interval.isFinite && interval > 0, .parameters)
         let identifiers = try graph.texture(laying: moved?.identifiers.holding(.data), sampling: .nearest, over: textures, in: frame)
         let seen: [imaging_motion_blur_role: any MTLTexture] = try graph.textures(of: [.depth: depth.holding(.data), .behind: behind], over: textures, in: frame)
-        let (view, poses) = try Frame_motion(camera, after: previous, covering: source).parted(over: shutter.held, after: Float(interval))
+        let (part, size) = (frame.part, SIMD2(source.width, source.height))
+        let (view, poses) = try traveled(over: part == nil ? size : frame.pixels)
+        let shown = part.map { part in view.part(from: part.origin, size: size) } ?? view
         let motion = try graph.effectTexture(like: source, format: .rgba16Float, label: "Camera.Motion")
-        let record = record(behind: view.current.depth, over: frame.context.size(of: source), in: frame).held
+        let record = record(behind: view.current.depth, over: frame.size(of: source), in: frame).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in
-            [
-                .plan(Frame_history.live.plan(seeing: view, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])),
-                .plan(record.plan(of: input, turning: poses, reading: seen.merging([.motion: motion]) { _, motion in motion }, into: output))
+            let read = seen.merging([.motion: motion, .scene: input]) { _, own in own }
+            let exposure = record.plan(
+                turning: poses, reading: read.mapValues { texture in .texture(texture) }, from: part?.origin ?? .init(), in: part?.whole ?? .init(), writing: [.picture: .texture(output)])
+            return [
+                .plan(Frame_history.live.plan(seeing: shown, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])), .plan(exposure)
             ]
         }
     }

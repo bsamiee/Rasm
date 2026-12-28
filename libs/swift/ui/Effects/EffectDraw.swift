@@ -40,6 +40,12 @@ extension DrawnEffect {
         try encode(draws(in: frame), textures, in: frame, into: &graph)
     }
 
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) }
+
+    internal func reach(of draws: [EffectDraw], in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        try draws.map { draw throws(RenderingError) in try draw.reach(in: frame, passes: draws.count) }.reduce(PictureWindows.Reach.none, +)
+    }
+
     internal func encode(_ stated: [EffectDraw], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let draws = stated.isEmpty ? [.unchanged] : stated
@@ -51,7 +57,11 @@ extension DrawnEffect {
     }
 }
 
-extension RenderedEffect { public var appliesLimit: Bool { false } }
+extension RenderedEffect {
+    public var appliesLimit: Bool { false }
+
+    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { .whole }
+}
 
 public struct EffectDraw: Sendable {
     internal struct Function: Hashable, Sendable {
@@ -216,6 +226,16 @@ extension EffectDraw {
     }
 
     // --- [ENCODING]
+
+    internal func reach(in frame: EffectFrame, passes: Int = 1) throws(RenderingError) -> PictureWindows.Reach {
+        var isUnbounded = false
+        let placed = try placed(in: frame, passes: passes, on: true) { field throws(RenderingError) in
+            isUnbounded = isUnbounded || field.readsContent
+            return Field.value(0)
+        }
+        let texels = SIMD2(Double(reach.width + placed.reach), Double(reach.height + placed.reach)) / Double(frame.context.pixelLength)
+        return isUnbounded || !(texels.max() < Double(Int32.max)) ? .whole : PictureWindows.Reach(margin: SIMD2<Int>(texels.rounded(.up)))
+    }
 
     internal static func stored(_ color: SIMD4<Float>, in context: EffectContext, for format: MTLPixelFormat) -> SIMD4<Float> {
         let converted = EffectContext.convertLinearDisplayP3(color, to: context.destination.stored(in: format))

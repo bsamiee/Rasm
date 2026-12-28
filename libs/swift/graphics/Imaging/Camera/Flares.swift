@@ -2,6 +2,7 @@ internal import Encoding
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,14 +43,17 @@ public import Rendering
 
     public func plan(
         in scene: (any MTLTexture)? = nil, from coverage: (any MTLTexture)? = nil, casting source: (any MTLTexture)? = nil, behind depth: (any MTLTexture)? = nil,
-        through opening: (any MTLTexture)? = nil, over before: (any MTLTexture)? = nil, halved halvings: Int = 0, from origin: metal_grid_origin = .init(), in whole: metal_grid_origin = .init(),
-        into light: any MTLTexture
+        through opening: (any MTLTexture)? = nil, over before: (any MTLTexture)? = nil, into light: any MTLTexture
     ) -> Pass.Plan {
-        let reading: [imaging_flare_role: Pass.Plan.Resource?] = [
-            .scene: scene.map { .texture($0) }, .source: source.map { .texture($0) }, .depth: depth.map { .texture($0) }, .aperture: opening.map { .texture($0) }, .before: before.map { .texture($0) },
-            .coverage: coverage.map { .texture($0) }
-        ]
-        return Pass.Plan(reading: reading, writing: [.light: .texture(light)], library: .imaging) { request, storage, size, refusal in
+        let read: [imaging_flare_role: (any MTLTexture)?] = [.scene: scene, .source: source, .depth: depth, .aperture: opening, .before: before, .coverage: coverage]
+        return plan(reading: read.mapValues { held in held.map { texture in .texture(texture) } }, writing: [.light: .texture(light)])
+    }
+
+    public func plan(
+        size: SIMD2<Int>? = nil, reading: [imaging_flare_role: Pass.Plan.Resource?], halved halvings: Int = 0, from origin: metal_grid_origin = .init(), in whole: metal_grid_origin = .init(),
+        writing: [imaging_flare_role: Pass.Plan.Resource] = [:], making: Set<imaging_flare_role> = []
+    ) -> Pass.Plan {
+        Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { request, storage, size, refusal in
             lamps.withUnsafeBufferPointer { lamps in
                 elements.withUnsafeBufferPointer { elements in
                     let scene = unsafe imaging_flare_scene(

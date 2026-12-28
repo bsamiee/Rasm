@@ -227,7 +227,7 @@ extension PassGraph {
         let whole =
             try picture.source == .content
             ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
-        let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: part) } ?? whole
+        let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: MTLRegionMake2D(Int(part.minX), Int(part.minY), Int(part.width), Int(part.height))) } ?? whole
         let given = metal_pixel_encoding(space: picture.source == .content ? frame.context.destination.stored(in: held.pixelFormat) : .extendedLinearSRGB)
         switch encoding {
         case let wanted? where picture.holds == .color && (given.encoding != wanted.encoding || given.alpha != wanted.alpha):
@@ -280,12 +280,10 @@ extension PassGraph {
         return held
     }
 
-    private mutating func cut(_ picture: any MTLTexture, to part: CGRect) throws(RenderingError) -> any MTLTexture {
-        try RenderingError.require(CGRect(x: 0, y: 0, width: picture.width, height: picture.height).contains(part) && part.width >= 1 && part.height >= 1, .region)
-        let region = MTLRegionMake2D(Int(part.minX), Int(part.minY), Int(part.width), Int(part.height))
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: picture.pixelFormat, width: region.size.width, height: region.size.height, mipmapped: false)
-        (descriptor.usage, descriptor.storageMode) = (.shaderRead, .private)
-        let target = try texture(descriptor, label: "Effects.Picture")
+    internal mutating func cut(_ picture: any MTLTexture, to region: MTLRegion) throws(RenderingError) -> any MTLTexture {
+        let (first, size) = (SIMD2(region.origin.x, region.origin.y), SIMD2(region.size.width, region.size.height))
+        try RenderingError.require(first.min() >= 0 && size.min() > 0 && all(first &+ size .<= SIMD2(picture.width, picture.height)), .region)
+        let target = try effectTexture(like: picture, size: size, label: "Effects.Picture", usage: .shaderRead)
         try encode(.copy(from: picture, region: region, to: target))
         return target
     }

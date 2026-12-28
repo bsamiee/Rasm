@@ -25,9 +25,7 @@ extension ComputeEffectSession {
                 case let picture?: try await queue.picture(picture, width: output.width, height: output.height, fit: fit)
                 case nil: nil
                 }
-            return try await queue.ring.submit(label: "Effects.Export", pace: frame.pace) { graph throws(RenderingError) in
-                try graph.encode(effect, EffectTextures(source: picture?.texture, destination: output, session: session), in: step)
-            }
+            return try await session.submit(effect, over: picture, into: frame, in: step)
         }
     }
 }

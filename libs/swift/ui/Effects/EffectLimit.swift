@@ -90,6 +90,17 @@ extension EffectPass {
 extension Limited: ComputeEffect where Base: ComputeEffect {
     public var appliesLimit: Bool { base.appliesLimit }
 
+    private func isTaken(_ limit: EffectLimit) -> Bool { base.appliesLimit && !(limit.keepsReach && base is any RenderedEffect) }
+
+    private func maskReach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try EffectDraw.unchanged.limited(by: limit).reach(in: frame) }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        switch limit.mix.value {
+        case 0: .none
+        case _: try base.reach(in: frame) + maskReach(in: frame)
+        }
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let limit = limit.within(textures.limit)
@@ -100,13 +111,24 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
             var limited = textures
             limited.limit = limit
             limited.destination = try overlaps ? graph.effectTexture(like: textures.destination, label: "Effects.Limited.Destination") : textures.destination
-            let isLimiting = base.appliesLimit && !(limit.keepsReach && base is any RenderedEffect)
-            try isLimiting
+            try isTaken(limit)
                 ? graph.looped(base, limited, in: frame) : limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try graph.looped(base, textures, in: frame) }
             return limited.destination
         }
         let result = try limit.mix.value == 0 ? source : rendered()
         try graph.transferEffect(result, into: textures.destination, context: frame.context)
+    }
+}
+
+extension Limited: SweptEffect where Base: ComputeEffect {
+    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
+        let (own, mask) = try (limit.mix.value == 0 ? [] : base.swept(in: frame), maskReach(in: frame))
+        return own.map { sweep in
+            EffectSweep(reach: mask + sweep.reach) { textures, frame, window, graph throws(RenderingError) in
+                let limit = limit.within(textures.limit)
+                try sweep.encode(textures.with { held in held.limit = isTaken(limit) ? limit : nil }, frame, window, &graph)
+            }
+        }
     }
 }
 

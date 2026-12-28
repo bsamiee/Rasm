@@ -2,7 +2,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ReconstructionLayout
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 internal import Synchronization
 public import simd
 
@@ -343,13 +343,22 @@ extension Object_motion {
 
 extension Frame_motion {
     public init(_ camera: Camera, after previous: Camera? = nil, covering target: any MTLTexture, jitter: SIMD2<Float> = .zero) throws(RenderingError) {
-        let (width, height) = (target.width, target.height)
+        try self.init(camera, after: previous, over: SIMD2(target.width, target.height), jitter: jitter)
+    }
+
+    public init(_ camera: Camera, after previous: Camera? = nil, over size: SIMD2<Int>, jitter: SIMD2<Float> = .zero) throws(RenderingError) {
         let earlier =
             previous.map { held -> Camera in
                 let isShared = held.origin == camera.origin
                 return isShared ? held : held.measured(from: camera.origin)
             } ?? camera
-        self.init(current: try camera.view(width: width, height: height, jitter: jitter), previous: try earlier.view(width: width, height: height).camera, objects: 0)
+        self.init(current: try camera.view(width: size.x, height: size.y, jitter: jitter), previous: try earlier.view(width: size.x, height: size.y).camera, objects: 0)
+    }
+
+    public func part(from origin: metal_grid_origin, size: SIMD2<Int>) -> Self {
+        let (area, width, height) = (packed_float4(x: Float(origin.x), y: Float(origin.y), z: Float(size.x), w: Float(size.y)), UInt32(clamping: size.x), UInt32(clamping: size.y))
+        let earlier = shading_camera_view(camera: previous, depth: current.depth, jitter: .zero)
+        return Self(current: shading_camera_part(current, area, width, height), previous: shading_camera_part(earlier, area, width, height).camera, objects: objects)
     }
 }
 

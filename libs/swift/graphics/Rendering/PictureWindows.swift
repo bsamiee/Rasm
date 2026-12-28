@@ -4,8 +4,11 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PictureWindows: Equatable, Sendable {
+    public static let atOnce = 1 << 26
+
     public struct Reach: Equatable, Sendable {
         public static let none = Self(margin: .zero)
+        public static let whole = Self(margin: nil)
 
         public let margin: SIMD2<Int>?
         public let step: Int
@@ -43,17 +46,31 @@ public struct PictureWindows: Equatable, Sendable {
 
     public var whole: metal_grid_origin { metal_grid_origin(size) }
 
+    private init(over size: SIMD2<Int>, beside margin: SIMD2<Int>, step: Int, side: Int) {
+        (self.size, self.margin, self.step) = (size, margin, SIMD2(repeating: step))
+        cell = (SIMD2(repeating: side) &- 2 &* (margin &+ step &- 1)) / self.step &* self.step
+    }
+
     public init(over size: SIMD2<Int>, reading reach: Reach, side: Int = 4096) throws(RenderingError) {
         switch reach.margin {
         case nil: throw .refused(.init(.unsupported, stating: "A pass reads the whole picture, so no part of it can be drawn alone"))
         case let margin?:
-            (self.size, self.margin, step) = (size, margin, SIMD2(repeating: reach.step))
-            let beside = 2 &* (margin &+ step &- 1)
-            cell = (SIMD2(repeating: side) &- beside) / step &* step
+            self.init(over: size, beside: margin, step: reach.step, side: side)
             try RenderingError.require(size.min() > 0, .region)
-            try RenderingError.require(cell.min() > 0, .capacity(beside.max() + reach.step, limit: side))
+            try RenderingError.require(cell.min() > 0, .capacity(2 * (margin.max() + reach.step - 1) + reach.step, limit: side))
         }
     }
+
+    public init(dividing size: SIMD2<Int>, reading reach: Reach, above pixels: Int = Self.atOnce) {
+        let beside = reach.margin.map { margin in 2 * (margin.max() + reach.step - 1) } ?? 0
+        let side = max(4096, beside + beside / 2 + reach.step)
+        switch reach.margin {
+        case let margin? where size.x * size.y > pixels && size.max() > side: self.init(over: size, beside: margin, step: reach.step, side: side)
+        case .some, nil: self.init(over: size, beside: .zero, step: 1, side: size.max())
+        }
+    }
+
+    public var isWhole: Bool { all(cell .>= size) }
 
     // --- [PLACES]
 
@@ -80,4 +97,4 @@ public struct PictureWindows: Equatable, Sendable {
 
 extension MTLRegion { fileprivate init(_ start: SIMD2<Int>, _ end: SIMD2<Int>) { self = MTLRegionMake2D(start.x, start.y, end.x - start.x, end.y - start.y) } }
 
-extension metal_grid_origin { fileprivate init(_ place: SIMD2<Int>) { self.init(x: UInt32(clamping: place.x), y: UInt32(clamping: place.y)) } }
+extension metal_grid_origin { package init(_ place: SIMD2<Int>) { self.init(x: UInt32(clamping: place.x), y: UInt32(clamping: place.y)) } }
