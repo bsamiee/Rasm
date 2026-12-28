@@ -83,9 +83,8 @@ struct Heaviness {
     auto surplus(const int3 cell) const -> float { return loads.read(uint3(cell)).r; }
 
     auto surplus(const int3 cell, const uint axis) const -> float {
-        const int3 before = grid.around(cell - axis_unit(axis));
         const float own = surplus(cell);
-        return grid.holds(before) ? 0.5F * (own + surplus(before)) : own;
+        return 0.5F * (own + grid.beside(cell, -axis_unit(axis), own, [&](const int3 before) { return surplus(before); }));
     }
 
     auto yielding(const float surplus) const -> float { return even ? 1.0F : 1.0F / (1.0F + surplus); }
