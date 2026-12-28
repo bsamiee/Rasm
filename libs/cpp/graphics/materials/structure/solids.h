@@ -372,8 +372,8 @@ inline auto material_clefts::over(const Surface_state held, const material_const
     const Surface_state body = older(held.with<&Surface_state::stock, &Surface_state::pieces>(split.face.stock, pieces));
     const auto exposed = [&] {
         const auto& filling = cracks.filling;
-        const bool treated = filling.body.stated() || filling.core.stated() || filling.margin.stated() || filling.alteration_strength * filling.alteration_reach > 0.0F
-                             || filling.open > 0.0F || cracks.chips.active() || cracks.motion.curl * cracks.motion.curl_reach != 0.0F;
+        const bool treated = filling.body.stated() || filling.core.stated() || filling.margin.stated() || filling.alteration_strength * filling.alteration_reach > 0.0F || filling.open > 0.0F
+                             || cracks.chips.active() || cracks.motion.curl * cracks.motion.curl_reach != 0.0F;
         const auto sealed = [&] { return mineralized(body, filled(cracks, split.face), uint2(material_solid_constituent_crack)); };
         return grown_over(apply_inclusion_optics(treated ? sealed() : body, split.seen, material_solid_constituent_crack), split.cut * -groove);
     };
