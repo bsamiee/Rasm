@@ -2,7 +2,7 @@
 #error "Denoising benchmarks compile with -fobjc-arc"
 #endif
 
-#include "graphics/reconstruction/denoising/denoiser.h"
+#include "graphics/denoising/denoiser.h"
 
 #import <Foundation/NSArray.h>
 #import <Foundation/NSObject.h>
@@ -38,7 +38,7 @@
 #include "bench/metric.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "graphics/reconstruction/denoising/interface_digest.h"
+#include "graphics/denoising/interface_digest.h"
 #include "metal/buffer.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"

@@ -30,8 +30,8 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/reconstruction/denoising/denoiser.h"
-#include "graphics/reconstruction/denoising/interface_digest.h"
+#include "graphics/denoising/denoiser.h"
+#include "graphics/denoising/interface_digest.h"
 #include "metal/compute_harness.hpp"
 #include "testing/string_makers.hpp"
 #include "testing/tolerance.hpp"

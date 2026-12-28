@@ -367,7 +367,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 ]
 
 let layouts: [Target] = [
-    .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/reconstruction/denoising"),
+    .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
     .target(
         name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging",
