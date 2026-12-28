@@ -320,7 +320,8 @@ Suites, fixtures, and runs:
 - Default cases pass Rendering a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` via `xcodebuild` switches, allowing 600 seconds per test
-- Nx stages each result in `$CACHE_DIR/xcode/Results` and moves it to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`
+- Nx stages results in `$CACHE_DIR/xcode/Results` and publishes each run in `.artifacts/swift/<project>/results/<scheme>-<plan>[-<suite>][-<configuration>]/`
+- Open `1.xcresult` for the original run. After a process crash, numbered bundles keep later attempts alongside it. The original failure still fails the run
 - Use `docs/benchmarks/swift.md` for Swift benchmarks
 
 ## [07]-[PUBLISHING]

@@ -42,8 +42,7 @@ const mockVision = Effect.fnUntraced(function* (reply: unknown, status: number =
     const [{ ffi, functions, createValue }, stack] = yield* Effect.all([Ffi, Ffi.scopedStack]);
     const { functions: libc } = yield* Effect.acquireDisposable(Effect.sync(() => ffi.dlopen(null, { pipe: { arguments: ['pointer'], return: 'i32' } })));
     const job = yield* Effect.fromResult(createValue(yield* encodeReply(reply), stack));
-    const start = (...args: Parameters<typeof functions.darwin_vision_text_start>) => {
-        const completion = args[3];
+    const start: (...args: Parameters<typeof functions.darwin_vision_text_start>) => bigint = (_image, _input, _length, completion) => {
         assertInstanceOf(completion, Int32Array);
         const descriptors = Int32Array.of(-1, -1);
         assert.strictEqual(libc.pipe(descriptors), 0);

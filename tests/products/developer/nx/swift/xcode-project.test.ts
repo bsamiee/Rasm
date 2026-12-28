@@ -30,7 +30,8 @@ describe(XcodeProject.read, () => {
             'Debug.entitlements': '',
             'Signing/Release.entitlements': '',
             'Viewer.xctestplan': '{"testTargets":[{"target":{"containerPath":"container:Viewer.xcodeproj","identifier":"ViewerTests"}}]}',
-            'Performance.xctestplan': '{}',
+            'Performance.xctestplan':
+                '{"defaultOptions":{"codeCoverage":true},"testTargets":[{"enabled":false,"target":{"containerPath":"container:Viewer.xcodeproj","identifier":"DisabledTests"}},{"selectedTests":["Rendering/timing()"],"target":{"containerPath":"container:Viewer.xcodeproj","identifier":"ViewerTests","name":"Viewer Speed"}}]}',
             'Apps.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?><Workspace version="1.0"><FileRef location="group:Viewer.xcodeproj"/></Workspace>',
         });
 
@@ -48,7 +49,7 @@ describe(XcodeProject.read, () => {
             archive: { configuration: 'Release', feed: 'https://updates.example.com/Viewer/appcast.xml' },
             plans: [
                 { file: 'Viewer.xctestplan', name: 'Viewer', default: true, entries: [{ container: 'Viewer.xcodeproj', target: 'ViewerTests' }] },
-                { file: 'Performance.xctestplan', name: 'Performance', default: false, entries: [] },
+                { file: 'Performance.xctestplan', name: 'Performance', default: false, entries: [{ container: 'Viewer.xcodeproj', target: 'ViewerTests', partial: true }], codeCoverage: true },
             ],
             members: ['Viewer.xcodeproj'],
         });

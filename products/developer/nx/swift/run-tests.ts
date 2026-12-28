@@ -1,89 +1,126 @@
 import { join, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Clock, Console, Duration, Effect, FileSystem, Function, type Path, Ref, Schema, String, UndefinedOr } from 'effect';
+import { ProcessError } from '@rasm/process/errors';
+import { Array, Clock, Console, Duration, Effect, FileSystem, Filter, Function, type Path, Ref, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { runDeveloperTool } from '#/run-developer-tool';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const EVENT = /(?:^\W*| {2})(?<kind>Suite|Test) (?![Cc]ase )(?<name>\S.*?)(?: with \d+ test.*?)? (?<verb>started\.$|(?:failed|passed|was cancelled) after )/v;
-const RESTART = 'Restarting after ';
-const REPEATS = 3;
+const RESULT_PATH = '-resultBundlePath';
+const PARALLEL = '-parallel-testing-enabled';
+const ONLY = '-only-testing';
+const SKIP = '-skip-testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Launches = { readonly open: readonly string[]; readonly ends: readonly string[]; readonly restarts: number };
-type Run = Effect.fn.Return<void, Error | readonly Error[], ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path>;
-
-const TestList = Schema.fromJsonString(Schema.Struct({ values: Schema.Array(Schema.Struct({ enabledTests: Schema.Array(Schema.Struct({ identifier: Schema.String })) })) }));
+type Run = Effect.fn.Return<void, Error | readonly Error[], ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Scope.Scope>;
+const TestList = Schema.fromJsonString(Schema.Struct({ errors: Schema.optionalKey(Schema.Array(Schema.String)), values: Schema.Array(Schema.Struct({ enabledTests: Schema.Array(Schema.Struct({ identifier: Schema.NonEmptyString })) })) }));
+const Summary = Schema.fromJsonString(Schema.Struct({ testFailures: Schema.optionalKey(Schema.Array(Schema.Struct({ failureText: Schema.String, targetName: Schema.String, testIdentifierString: Schema.String, testIdentifierURL: Schema.optionalKey(Schema.String) }))) }));
+const Details = Schema.fromJsonString(Schema.Struct({ testIdentifier: Schema.String, testIdentifierURL: Schema.optionalKey(Schema.String), testResult: Schema.String, arguments: Schema.optionalKey(Schema.Array(Schema.Unknown)) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const endsOf = ({ open, ends, restarts }: Launches): readonly string[] => (open.length > 0 || restarts > ends.length ? [...ends, open.slice(1).join('')] : ends);
-
-const follow = (launches: Launches, line: string): Launches =>
-    UndefinedOr.match(EVENT.exec(line)?.groups, {
-        onUndefined: () => (line.startsWith(RESTART) ? { ...launches, restarts: launches.restarts + 1 } : launches),
-        onDefined: ({ kind, name = '', verb }) => {
-            const unit = kind === 'Suite' ? `${name}/` : name;
-            const started = verb === 'started.' ? [unit] : [];
-            return unit === 'run' ? { ...launches, open: started, ends: started.length === 0 || launches.open.length === 0 ? launches.ends : endsOf(launches) } : { ...launches, open: [...launches.open.filter((other) => other !== unit), ...started] };
-        },
-    });
-
-const namesOf = (ends: readonly string[]) => Array.dedupe(ends.filter(String.isNonEmpty));
-
-const isLoop = ({ ends, restarts }: Launches) => restarts - ends.length >= REPEATS || ends.some((name) => ends.filter((other) => other === name).length >= REPEATS);
-
-const refuse = (detail: string, findings: readonly string[] = []) => Effect.fail(NxError.of({ _tag: 'Refused', detail, ...(Array.isReadonlyArrayNonEmpty(findings) && { findings }) }, 'xcodebuild test'));
-
-const omit = (words: readonly string[], flag: string) => words.filter((word, index) => word !== flag && words[index - 1] !== flag);
-
+const uses = (word: string, flag: string) => word === flag || word.startsWith(`${flag}:`);
+const omit = (words: readonly string[], flags: readonly string[]) => words.filter((word, index) => !flags.some((flag) => uses(word, flag) || words[index - 1] === flag));
+const selectors = (words: readonly string[], flag: string) => words.filter((word, index) => words[index - 1] === flag || word.startsWith(`${flag}:`)).map((value) => value.replace(`${flag}:`, ''));
+const includes = (parent: string, identifier: string) => parent === identifier || identifier.startsWith(`${parent}/`);
 const collect = <R>(...steps: readonly Effect.Effect<unknown, Error | readonly Error[], R>[]) => Effect.validate(steps, Function.identity, { discard: true }).pipe(Effect.mapError((errors) => errors.flat()));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const runTests = Effect.fnUntraced(function* ([program, ...words]: Array.NonEmptyReadonlyArray<string>, { timeout = Duration.infinity, ...options }: Omit<NonNullable<Parameters<typeof runDeveloperTool<never, never>>[1]>, 'onLine'> = {}): Run {
+const runTests = Effect.fnUntraced(function* (
+    [program, ...configured]: Array.NonEmptyReadonlyArray<string>,
+    { directory, extra = [], timeout = Duration.infinity, ...options }: Omit<NonNullable<Parameters<typeof runDeveloperTool<never, never>>[1]>, 'onLine'> & { readonly directory?: string | undefined; readonly extra?: readonly string[] } = {},
+): Run {
+    const start = yield* Clock.monotonicTimeNanos;
     const fs = yield* FileSystem.FileSystem;
-    const start = yield* Clock.currentTimeMillis;
-    const run = Effect.fnUntraced(function* (args: readonly string[], judge?: (line: string) => Effect.Effect<void, NxError>) {
-        const spent = Duration.millis((yield* Clock.currentTimeMillis) - start);
-        const reading = judge && ({ stdout: 'pipe', stderr: 'pipe', onLine: (line: string, from: 'stdout' | 'stderr') => Effect.andThen(from === 'stdout' ? Console.log(line) : Console.error(line), judge(line)) } as const);
-        yield* runDeveloperTool([program, ...args], { ...options, ...reading, timeout: Duration.subtract(Duration.fromInputUnsafe(timeout), spent) });
-    });
-    const runWithout = Effect.fnUntraced(function* (args: readonly string[], names: readonly string[]) {
-        const list = join(yield* fs.makeTempDirectoryScoped(), 'tests.json');
-        yield* run([...omit(args, '-resultBundlePath'), '-enumerate-tests', '-test-enumeration-style', 'flat', '-test-enumeration-format', 'json', '-test-enumeration-output-path', list]);
-        const { values } = yield* NxWorkspace.decodeFile(TestList, list);
-        const targets = Array.dedupe(values.flatMap(({ enabledTests }) => enabledTests).map(({ identifier }) => identifier.replace(/\/.*/v, '')));
-        const skips = Array.difference(
-            targets.flatMap((target) => names.filter((name) => !name.includes('"')).map((name) => `-skip-testing:${target}/${name.replace(/\/$/v, '')}`)),
-            args,
+    const limit = Duration.fromInputUnsafe(timeout);
+    const words = [...(extra.some((word) => uses(word, ONLY)) ? omit(configured, [ONLY]) : configured), ...extra];
+    const explicit = directory === undefined ? words.findLast((_, index) => words[index - 1] === RESULT_PATH) : undefined;
+    const base = directory ?? (explicit === undefined ? yield* fs.makeTempDirectoryScoped() : (options.cwd ?? '.'));
+    const args = omit(words, [RESULT_PATH]);
+    const single = omit(args, [PARALLEL, '-test-iterations', '-test-repetition-relaunch-enabled']).filter((word) => word !== '-retry-tests-on-failure' && word !== '-run-tests-until-failure');
+    const serial = [...single, PARALLEL, 'NO'];
+    const only = selectors(args, ONLY);
+    const selection = only.length > 0 ? only : selectors(args, SKIP);
+    const within = <A, E, R>(effect: Effect.Effect<A, E, R>, subject: string) =>
+        Effect.flatMap(Clock.monotonicTimeNanos, (now) => {
+            const remaining = Duration.subtract(limit, Duration.nanos(now - start));
+            const expired = () => Effect.fail(ProcessError.of({ _tag: 'TimedOut', after: limit }, subject, undefined, { stdout: '', stderr: '' }));
+            return Duration.isPositive(remaining) ? Effect.timeoutOrElse(effect, { duration: remaining, orElse: expired }) : expired();
+        });
+    const list = yield* Effect.gen(function* () {
+        const output = join(yield* fs.makeTempDirectoryScoped(), 'tests.json');
+        const fromFile = selection.some((test) => test.startsWith('@'));
+        const discover = fromFile ? single : omit(single, [ONLY, SKIP]);
+        yield* within(runDeveloperTool([program, ...discover, '-enumerate-tests', '-test-enumeration-style', 'flat', '-test-enumeration-format', 'json', '-test-enumeration-output-path', output], options), 'xcodebuild test enumeration');
+        const { values, errors = [] } = yield* within(NxWorkspace.decodeFile(TestList, output), 'reading Xcode test enumeration');
+        const enabled = values.flatMap(({ enabledTests }) => enabledTests.map(Struct.get('identifier')));
+        const [selected, excluded] = Array.partition(
+            enabled,
+            Filter.fromPredicate((id: string) => selection.length === 0 || fromFile || selection.some((test) => includes(test, id)) === only.length > 0),
         );
-        yield* skips.length === 0 ? Effect.void : runAlone([...args, ...skips]);
-    }, Effect.scoped);
-    const runAlone = Effect.fnUntraced(function* (args: readonly string[]): Run {
-        const launches = yield* Ref.make<Launches>({ open: [], ends: [], restarts: 0 });
-        const explain = (ends: readonly string[]) => (ends.length === 0 ? Effect.void : refuse('a process ended in each of these, run alone', Array.match(namesOf(ends), { onEmpty: () => ['no test it had started'], onNonEmpty: Function.identity })));
-        const bundles = args.filter((_, index) => args[index - 1] === '-resultBundlePath');
-        yield* Effect.forEach(bundles, (bundle) => fs.remove(resolve(options.cwd ?? '.', bundle), { recursive: true, force: true }), { discard: true });
+        return yield* Array.isReadonlyArrayNonEmpty(errors) ? NxError.of({ _tag: 'Refused', findings: errors }, 'xcodebuild test enumeration') : Effect.succeed({ selected, excluded, fromFile });
+    }).pipe(Effect.scoped, Effect.cached);
+    const read = <A>(bundle: string, schema: Schema.Decoder<A>, ...query: readonly string[]) =>
+        within(runDeveloperTool(['xcrun', 'xcresulttool', 'get', 'test-results', ...query, '--path', bundle, '--compact'], { cwd: options.cwd, env: options.env }), 'reading Xcode test results').pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(schema, bundle)(stdout)));
+    const identify = Effect.fnUntraced(function* (bundle: string, skipped: readonly string[], restarted: boolean) {
+        const { testFailures = [] } = yield* read(bundle, Summary, 'summary');
+        const crashes = testFailures.filter(({ failureText }) => failureText.startsWith('Crash:'));
+        const crash = crashes.length === 1 ? crashes[0] : undefined;
+        const candidate = crash !== undefined && crash.targetName !== '' && crash.testIdentifierString !== '' ? `${crash.targetName}/${crash.testIdentifierString}` : undefined;
+        const { selected, excluded, fromFile } = candidate === undefined ? { selected: [], excluded: [], fromFile: false } : yield* list;
+        const enabled = selected.filter((id) => !skipped.includes(id));
+        const matches = candidate === undefined || skipped.includes(candidate) ? [] : enabled.filter((id) => includes(candidate, id) || includes(id, candidate));
+        const candidates = crashes.length > 1 ? crashes.map((failure) => failure.testIdentifierURL ?? `${failure.targetName}/${failure.testIdentifierString}`) : matches;
+        const exact = candidate !== undefined && matches.length === 1 && matches[0] === candidate;
+        const target = !fromFile && matches.length === 1 && matches[0] === crash?.targetName;
+        const url = crash?.testIdentifierURL;
+        const details = (exact || target) && url !== undefined && url !== '' ? yield* read(bundle, Details, 'test-details', '--test-id', url) : undefined;
+        const resolved = details === undefined ? exact && restarted : details.testResult === 'Failed' && details.testIdentifierURL === url && details.testIdentifier === crash?.testIdentifierString && (details.arguments?.length ?? 0) === 0;
+        const survivors = enabled.filter((id) => id !== candidate);
+        const retry = only.length > 0 && !target ? survivors.map((id) => `${ONLY}:${id}`) : [...(only.length > 0 ? excluded : []), ...skipped, ...Array.fromNullishOr(candidate)].map((id) => `${SKIP}:${id}`);
+        return yield* Array.isReadonlyArrayNonEmpty(candidates) && candidates.length > 1 ? NxError.of({ _tag: 'Ambiguous', candidates }, 'Xcode interrupted test') : Effect.succeed(resolved && candidate !== undefined ? { identifier: candidate, retry: survivors.length > 0 ? retry : [] } : undefined);
+    });
+    const attempt = Effect.fnUntraced(function* (number: number, argv: readonly string[], skipped: readonly string[] = []): Run {
+        const bundle = explicit === undefined ? join(base, `${number}.xcresult`) : resolve(base, number === 1 ? explicit : `${explicit}.${number}.xcresult`);
+        const existing = explicit !== undefined && (yield* fs.exists(bundle));
+        const restarted = yield* Ref.make(false);
         const outcome = yield* Effect.result(
-            run(args, (line) =>
-                Effect.flatMap(
-                    Ref.updateAndGet(launches, (held) => follow(held, line)),
-                    (held) => (isLoop(held) ? explain(endsOf(held)) : Effect.void),
-                ),
+            within(
+                runDeveloperTool([program, ...argv, RESULT_PATH, bundle], {
+                    ...options,
+                    stdout: 'pipe',
+                    stderr: 'pipe',
+                    onLine: (line, from) => Effect.andThen(from === 'stdout' ? Console.log(line) : Console.error(line), line.startsWith('Restarting after unexpected exit, crash, or test timeout') ? Ref.set(restarted, true) : Effect.void),
+                }),
+                `xcodebuild test attempt ${number}`,
             ),
         );
-        const held = yield* Ref.get(launches);
-        const ends = endsOf(held);
-        yield* collect(Effect.fromResult(outcome).pipe(Effect.catchReason('NxError', 'Refused', () => Effect.void)), explain(ends), isLoop({ ...held, ends }) ? runWithout(args, namesOf(ends)) : Effect.void);
+        const restart = yield* Ref.get(restarted);
+        const report = yield* Effect.result(
+            Effect.gen(function* () {
+                const present = !existing && (yield* fs.exists(bundle));
+                yield* !present && (restart || Result.isSuccess(outcome)) ? NxError.of({ _tag: 'Missing', expected: 'an Xcode result bundle' }, bundle) : Effect.void;
+                return yield* present && (restart || Result.isFailure(outcome)) ? identify(bundle, skipped, restart) : Effect.undefined;
+            }),
+        );
+        const evidence = Result.getOrUndefined(report);
+        const recover = Effect.gen(function* () {
+            const finding = NxError.of({ _tag: 'Refused', detail: `a test process ended during attempt ${number}`, findings: [evidence?.identifier ?? 'Xcode did not identify the interrupted test'] }, 'xcodebuild test');
+            yield* Console.error(finding.message);
+            const resume = UndefinedOr.match(evidence, {
+                onUndefined: () => (number === 1 ? attempt(number + 1, serial) : Effect.void),
+                onDefined: ({ identifier, retry }) => (number < 3 && retry.length > 0 ? attempt(number + 1, [...(only.length > 0 ? omit(serial, [ONLY, SKIP]) : serial), ...retry], [...skipped, identifier]) : Effect.void),
+            });
+            yield* collect(Effect.fail(finding), Effect.fromResult(report), resume);
+        });
+        yield* collect(Effect.fromResult(outcome), restart || evidence !== undefined ? recover : Effect.fromResult(report));
     });
-    yield* run(words, (line) => (line.startsWith(RESTART) ? refuse('a process ended while its tests ran side by side, so each test runs again alone') : Effect.void)).pipe(
-        Effect.catchReason('NxError', 'Refused', (_, refusal) => collect(Effect.fail(refusal), runAlone([...omit(words, '-parallel-testing-enabled'), '-parallel-testing-enabled', 'NO']))),
-    );
-});
+    yield* attempt(1, args);
+}, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
