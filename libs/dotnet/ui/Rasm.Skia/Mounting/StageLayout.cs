@@ -139,7 +139,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             || Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now).Bounds().IntersectsWith(stageBounds));
     }
 
-    private Option<(SKRect At, Option<Key> Region)> Located(Key key)
+    internal Option<(SKRect At, Option<Key> Region)> Located(Key key)
         => Stage.Targets.Find(key).Map(static point => (At: SKRect.Create(point, SKSize.Empty), Region: Option<Key>.None)) | Resolved(key).Bind(Staged);
 
     private Option<(SKRect At, Option<Key> Region)> Staged(Seq<Key> path) => Map.Staged(path).Map(at => (At: at, Region: Map.Region(path)));
@@ -160,8 +160,11 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     }
 
     private Seq<PaneContent> Wanted(Pointers pointers)
-        => (Contents.Filter(content => content.Place is not Place.Pointer pointer
-                || (!Stage.Moving && pointers.Capture.IsNone && (pointer.Anchor.IsSome || pointers.Pointer.IsSome)))
+        => (Contents.Filter(content => content.Place switch {
+                Place.Pointer pointer => !Stage.Moving && pointers.Capture.IsNone && (pointer.Anchor.IsSome || pointers.Pointer.IsSome),
+                Place.Beside { Source: var source } => source.ForAll(key => Located(key).IsSome),
+                Place.Panel or Place.Floating or Place.Modal => true,
+            })
             + pointers.Help.Map(help => new PaneContent(Key.Slot.Help, new Place.Beside(Some(Key.Slot.Help)), Tier.Tag,
                 new View.Layers(help.Content) { Style = StyleRole.Tooltip })).ToSeq()
             + pointers.Rejected(Map).Map(refusal => new PaneContent(Key.Slot.Refusal, new Place.Beside(Some(Key.Slot.Refusal)), Tier.Tag,
@@ -203,13 +206,34 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             Height = content.Height,
             Source = source.Map(static held => held.At),
             Region = source.Bind(static held => held.Region),
+            Kept = Panes.Filter(held => held.Pane == content.Pane || held.Frame.Region.Exists(region => region.Under(content.Pane) == held.Pane))
+                .Choose(static held => held.Frame.At.Map(at => (held.Frame.Region, At: at))),
         };
         PaneAsk opened = opening.Match(
             Some: view => ask with { Side = view.Opening.Side, Flips = view.Opening.Flips, Gap = view.Opening.Gap },
-            None: () => ask);
+            None: () => content.Place is Place.Beside beside ? Standing(ask, beside) : ask);
         return pointers.Grip.Filter(grip => grip.Owner.Head == Some(content.Pane)).Match(
             Some: grip => opened with { Moved = grip.At, Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new Metric.Points(width))).IfNone(opened.Width) },
             None: () => opened);
+    }
+
+    private PaneAsk Standing(PaneAsk ask, Place.Beside place) {
+        PaneAsk stated = ask with { Side = place.Side.IfNone(UnitPoint.Bottom), Flips = place.Flips, Gap = place.Gap };
+        return place.Side.IsSome ? stated : (
+            from source in ask.Source
+            from pane in place.Source.Bind(Resolved).Bind(static path => path.Head).Filter(held => held != ask.Pane)
+            from host in Map.PresentedFrame(pane).Map(static held => held.Frame)
+            let bounds = Stage.Detached(ask.Region).IfNone(Stage.Bounds)
+            let across = host.Width > host.Height
+            select stated with {
+                Side = (across, host.MidX <= bounds.MidX, host.MidY <= bounds.MidY) switch {
+                    (true, _, true) => UnitPoint.Bottom,
+                    (true, _, false) => UnitPoint.Top,
+                    (false, true, _) => UnitPoint.Trailing,
+                    (false, false, _) => UnitPoint.Leading,
+                },
+                Source = across ? new SKRect(source.Left, host.Top, source.Right, host.Bottom) : new SKRect(host.Left, source.Top, host.Right, source.Bottom),
+            }).IfNone(stated);
     }
 
     private Option<(SKRect At, Option<Key> Region)> Source(Option<OpenedView> opening, PaneContent content, Pointers pointers)

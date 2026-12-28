@@ -183,7 +183,7 @@ internal closed record PointerCapture {
                      from content in laid.Content(key)
                      from floating in Optional(content.Place as Place.Floating)
                      let kept = content with {
-                         Place = floating with { At = moved.At },
+                         Place = floating with { At = [moved.At] },
                          Width = moved.Width.Map(static width => (Sizing)new Sizing.Fixed(new Metric.Points(width))).IfNone(content.Width),
                      }
                      let next = mount with { Laid = laid.Resized(kept) }

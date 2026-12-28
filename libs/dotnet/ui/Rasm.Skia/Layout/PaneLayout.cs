@@ -109,6 +109,7 @@ public closed record ToneField {
 
 public sealed record StageRegion(Key Key, SKRect Frame) {
     public Seq<SKRect> Occupied { get; init; }
+    public Seq<SKRect> Subjects { get; init; }
     public Option<ToneField> Beneath { get; init; }
     public Option<SKRect> Window { get; init; }
 }
@@ -148,10 +149,12 @@ internal sealed record PaneAsk(Key Pane, Place Place, Tier Tier, Sizing Width, F
     internal bool Flips { get; init; } = true;
     internal Gap Gap { get; init; } = Gap.Row;
     internal Option<UnitPoint> Moved { get; init; }
+    internal Seq<(Option<Key> Region, UnitPoint At)> Kept { get; init; }
 }
 
 internal sealed record PaneFrame(Key Pane, SKRect Frame, PanePlane Plane, Side Nearest) {
     internal Option<Key> Region { get; init; }
+    internal Option<UnitPoint> At { get; init; }
     internal SKRect Room { get; init; }
 }
 
@@ -173,13 +176,14 @@ internal static class PaneLayout {
                     .Map(frame => (Strip: held.Strip + frame.Width + margin, Laid: held.Laid.Add(ask.Pane, new PaneFrame(ask.Pane, frame, PanePlane.Above, Side.Near))))
                     .IfNone(held)));
         SKRect room = SKRect.Create(inner.Left + strip * (1f - near), inner.Top, float.Max(0f, inner.Width - strip), inner.Height);
-        Seq<(Option<Key> Region, SKRect Room, Seq<SKRect> Occupied)> whole = [(None, room, stage.Regions
-            .Filter(static region => region.Window.IsNone).Bind(static region => region.Occupied))];
-        Seq<(Option<Key> Region, SKRect Room, Seq<SKRect> Occupied)> each = stage.Regions
+        Seq<StageRegion> attached = stage.Regions.Filter(static region => region.Window.IsNone).Strict();
+        Seq<(Option<Key> Region, SKRect Room, Seq<SKRect> Occupied, Seq<SKRect> Subjects)> whole = [
+            (None, room, attached.Bind(static region => region.Occupied).Strict(), attached.Bind(static region => region.Subjects).Strict())];
+        Seq<(Option<Key> Region, SKRect Room, Seq<SKRect> Occupied, Seq<SKRect> Subjects)> each = stage.Regions
             .Map(region => (Region: Some(region.Key), Room: SKRect.Intersect(Inset(region.Frame, margin),
                 region.Window.Map(window => Inset(window, margin)).IfNone(room)),
-                region.Occupied)).Strict();
-        Option<(Option<Key> Region, SKRect Room, Seq<SKRect> Occupied)> active =
+                region.Occupied, region.Subjects)).Strict();
+        Option<(Option<Key> Region, SKRect Room, Seq<SKRect> Occupied, Seq<SKRect> Subjects)> active =
             stage.Active.Bind(found => each.Find(target => target.Region == Some(found.Key)));
         HashMap<Key, Seq<PaneFrame>> floated = asks
             .Bind(ask => ask.Place switch {
@@ -191,12 +195,16 @@ internal static class PaneLayout {
                 (Taken: HashMap<Option<Key>, Seq<SKRect>>(), Laid: HashMap<Key, Seq<PaneFrame>>()),
                 (state, row) => (
                     from size in Sized(row.Ask, theme, row.Target.Room.Size)
-                    let at = row.Ask.Moved.Filter(_ => row.Floating.Movable).IfNone(row.Floating.At)
                     let window = row.Target.Region.Filter(region => stage.Detached(Some(region)).IsSome)
                     let taken = state.Taken.Find(window).IfNone([])
-                    from frame in Cleared(row.Target.Room, row.Floating.Overlaps ? [] : row.Target.Occupied + taken, size, at, margin)
+                    let occupied = row.Floating.Overlaps ? Seq<SKRect>() : row.Target.Occupied + taken
+                    from at in row.Ask.Moved.Filter(_ => row.Floating.Movable)
+                        || row.Ask.Kept.Find(held => held.Region == row.Target.Region && row.Floating.At.Exists(held.At.Equals)).Map(static held => held.At)
+                        || Chosen(row.Floating.At, row.Target.Room, size, occupied, row.Target.Subjects)
+                    from frame in Cleared(row.Target.Room, occupied, size, at, margin)
                     let pane = new PaneFrame(row.Ask.Pane, frame, PanePlane.Above, Nearest(frame, stage.Detached(row.Target.Region).IfNone(stage.Bounds), stage, culture)) {
                         Region = row.Target.Region,
+                        At = at,
                         Room = row.Target.Room,
                     }
                     select (Taken: row.Floating.Overlaps ? state.Taken : state.Taken.AddOrUpdate(window, taken.Add(frame)),
@@ -221,10 +229,28 @@ internal static class PaneLayout {
         return SKRect.Inflate(standard, -float.Min(pad, standard.Width / 2f), -float.Min(pad, standard.Height / 2f));
     }
 
+    private static SKRect Travel(SKRect room, SKSize size)
+        => new(room.Left, room.Top, float.Max(room.Left, Before(room.Right, size.Width)), float.Max(room.Top, Before(room.Bottom, size.Height)));
+
+    private static SKRect Rested(SKRect travel, SKSize size, UnitPoint at)
+        => SKRect.Create(new SKPoint(float.Lerp(travel.Left, travel.Right, (float)at.X), float.Lerp(travel.Top, travel.Bottom, (float)at.Y)), size);
+
+    private static float Before(float edge, float extent) {
+        float start = edge - extent;
+        return start + extent > edge ? float.BitDecrement(start) : start;
+    }
+
+    private static Option<UnitPoint> Chosen(Seq<UnitPoint> places, SKRect room, SKSize size, Seq<SKRect> occupied, Seq<SKRect> subjects) {
+        SKRect travel = Travel(room, size);
+        return places.Find(at => Clear(at, occupied + subjects)) || places.Find(at => Clear(at, occupied)) || places.Head;
+
+        bool Clear(UnitPoint at, Seq<SKRect> boxes) => Rested(travel, size, at) is var frame && !boxes.Exists(box => frame.IntersectsWith(box.Standardized));
+    }
+
     private static Option<SKRect> Cleared(SKRect room, Seq<SKRect> occupied, SKSize size, UnitPoint at, float margin) {
-        SKRect travel = new(room.Left, room.Top, float.Max(room.Left, Before(room.Right, size.Width)), float.Max(room.Top, Before(room.Bottom, size.Height)));
-        SKPoint anchor = new(float.Lerp(travel.Left, travel.Right, (float)at.X), float.Lerp(travel.Top, travel.Bottom, (float)at.Y));
-        SKRect preferred = SKRect.Create(anchor, size);
+        SKRect travel = Travel(room, size);
+        SKRect preferred = Rested(travel, size, at);
+        SKPoint anchor = preferred.Location;
         SKRect reach = SKRect.Inflate(room, margin, margin);
         Seq<SKRect> nearby = occupied.Map(static box => box.Standardized)
             .Filter(box => SpatialIndex.Finite(box) && box is { Width: > 0f, Height: > 0f } && box.IntersectsWithInclusive(reach)).Strict();
@@ -243,11 +269,6 @@ internal static class PaneLayout {
                 return toSeq((Seq(axis.Of(anchor), low, high) + obstacles.Bind(box => Seq(Before(axis.Of(box.Location), axis.Of(size)), axis.End(box))))
                     .Map(start => float.Clamp(start, low, high)).Distinct()).Strict();
             }
-        }
-
-        static float Before(float edge, float extent) {
-            float start = edge - extent;
-            return start + extent > edge ? float.BitDecrement(start) : start;
         }
     }
 

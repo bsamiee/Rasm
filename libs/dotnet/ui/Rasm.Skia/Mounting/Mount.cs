@@ -178,6 +178,8 @@ public sealed record Mount {
                 || Pointers.Help.Map(static help => help.Node) != prior.Pointers.Help.Map(static help => help.Node)
                 || Pointers.Rejected(map) != prior.Pointers.Rejected(was)
                 || opened.Laid.Openings.Layers(map).Exists(held => map.Staged(held.Anchor) != was.Staged(held.Anchor))
+                || Laid.Contents.Exists(content => content.Place is Place.Beside { Source: var source }
+                    && source.Exists(key => Laid.Located(key) != prior.Laid.Located(key)))
                 || (Laid.Contents.Exists(static content => content.Place is Place.Pointer)
                     && (Pointers.Pointer != prior.Pointers.Pointer || Laid.Stage.Moving != prior.Laid.Stage.Moving
                         || Pointers.Capture.IsSome != prior.Pointers.Capture.IsSome))) switch {

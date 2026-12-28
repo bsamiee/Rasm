@@ -156,7 +156,7 @@ internal sealed class SessionPanes<TState>(
     private PaneContent Kept(PaneContent content, SessionLayout layout)
         => content.Place switch {
             Place.Floating { Movable: true } floating => content with {
-                Place = layout.Moved.Find(content.Pane).Map(at => (Place)(floating with { At = at })).IfNone(floating),
+                Place = layout.Moved.Find(content.Pane).Map(at => (Place)(floating with { At = [at] })).IfNone(floating),
                 Width = layout.Sized.Find(content.Pane).Bind(static width => Metric.Points.Validated(width).ToOption())
                     .Map(static width => (Sizing)new Sizing.Fixed(width)).IfNone(content.Width),
                 Relaid = relaid,

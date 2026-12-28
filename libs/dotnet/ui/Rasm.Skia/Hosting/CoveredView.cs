@@ -10,6 +10,7 @@ namespace Rasm.Skia.Hosting;
 public sealed record CoveredView(Key Key, nint View) {
     public Option<SKRect> Part { get; init; }
     public Seq<SKRect> Occupied { get; init; }
+    public Seq<SKRect> Subjects { get; init; }
 }
 
 public sealed record Underlay {

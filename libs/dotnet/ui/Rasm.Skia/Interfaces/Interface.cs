@@ -177,9 +177,13 @@ public sealed record Toast(string Text) {
 public closed record Place {
     public sealed record Panel : Place;
 
-    public sealed record Beside(Option<Key> Source = default) : Place;
+    public sealed record Beside(Option<Key> Source = default) : Place {
+        public Option<UnitPoint> Side { get; init; }
+        public Gap Gap { get; init; } = Gap.Row;
+        public bool Flips { get; init; } = true;
+    }
 
-    public sealed record Floating(UnitPoint At) : Place {
+    public sealed record Floating(params Seq<UnitPoint> At) : Place {
         public Region Region { get; init; } = Region.Stage;
         public bool Overlaps { get; init; }
         public bool Movable { get; init; }
