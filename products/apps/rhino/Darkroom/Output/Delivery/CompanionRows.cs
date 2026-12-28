@@ -55,7 +55,7 @@ internal static class CompanionRows {
             }, static option => option.Key) {
             Arrangement = PanelLayout.Thumbnails(54f, 36f),
             Chosen = Some(new Bound<Selection>(key, title, Some(selection), static _ => unitIO)),
-            Ordered = false, Removable = false, Pictures = form.Pictures,
+            Ordered = false, Removable = false,
             Activated = Conversions.Present<Func<Bound<bool>, IO<Unit>>>(editable, static option => option.Write(EditPhase.Commit, !option.Value.Exists(static on => on))),
         }]);
     }

@@ -26,7 +26,7 @@ internal static class PrintRows {
 
         return new CollectionView<Seq<PlannedFile.Print>>(Bound.ReadOnly(key, label, rows),
             series => Face(workspace, plan, series, Representative(series, selected)), Identity) {
-            Arrangement = PanelLayout.Thumbnails(54f, 36f), Hover = form.State.Hovered, Pictures = form.Pictures, Ordered = false, Removable = false,
+            Arrangement = PanelLayout.Thumbnails(54f, 36f), Hover = form.State.Hovered, Ordered = false, Removable = false,
             Activated = Some(Activate),
         }.WithSelection(chosen, Activate);
     }

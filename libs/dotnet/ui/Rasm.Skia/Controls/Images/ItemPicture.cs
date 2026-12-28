@@ -15,7 +15,11 @@ public closed record ItemPicture {
     }
 
     public sealed record Live(object Identity, Func<SKSizeI, IO<ImageSource>> Render) : ItemPicture {
-        public static Live Of(object identity, Func<SKSizeI, IO<SKImage>> render) => new(identity, size => render(size).Map(static image => (ImageSource)new ImageSource.Still(image)));
+        public Option<object> Family { get; init; }
+        public Option<Fin<ImageSource>> Arrived { get; init; }
+
+        public Live(object identity, Func<SKSizeI, IO<SKImage>> render)
+            : this(identity, size => render(size).Map(static image => (ImageSource)new ImageSource.Still(image))) { }
     }
 
     public Option<SKSizeI> Size

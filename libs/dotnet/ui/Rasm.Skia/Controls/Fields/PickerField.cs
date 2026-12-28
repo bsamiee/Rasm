@@ -4,9 +4,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -21,7 +19,6 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
     public bool Clears { get; init; } = true;
     public Seq<View> Actions { get; init; }
     public Option<Func<Option<T>, IO<Unit>>> Submitted { get; init; }
-    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     public override View Drawn(Context context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
@@ -30,7 +27,7 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
         Option<AccessValue> spoken = (face.Map(static item => item.Name) || Placeholder).Map<AccessValue>(static text => new AccessValue.Text(text));
         Option<IO<Unit>> clear = Clears && Value.Settable && held.IsSome ? Some(Apply(None)) : None;
         View trigger = new Flex(PhysicalAxis.Horizontal,
-            face.Map(item => Choices<T>.Drawn(item, Pictures)).IfNone(() => Value.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder }).Stretched(PhysicalAxis.Horizontal),
+            face.Map(Choices<T>.Drawn).IfNone(() => Value.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder }).Stretched(PhysicalAxis.Horizontal),
             new Layers { Style = StyleRole.Overflow }) {
             Key = new Key.Named(nameof(Pick)).Under(Value.Key),
             Align = UnitPoint.Center,

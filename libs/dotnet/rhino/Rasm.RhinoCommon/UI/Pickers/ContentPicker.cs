@@ -19,7 +19,7 @@ namespace Rasm.RhinoCommon.UI.Pickers;
 public static class ContentPicker {
     public static Field<TState, Picked<Guid>> Of<TState>(Expression<Func<TState, Picked<Guid>>> member, ContentBrowser browser) where TState : notnull
         => Picker.Of(member, (value, doc) => Chosen(browser with { Instance = value.Value.Map(static picked => picked.Value) | browser.Instance }, doc), static picked => picked.Name) with {
-            Face = static (_, picked) => new Item<Picked<Guid>>(picked.Name).Styled(picture: Some<ItemPicture>(ItemPicture.Live.Of(picked.Value, size => Icon(picked.Value, size)))),
+            Face = static (_, picked) => new Item<Picked<Guid>>(picked.Name).Styled(picture: Some<ItemPicture>(new ItemPicture.Live(picked.Value, size => Icon(picked.Value, size)))),
         };
 
     private static IO<Picked<Guid>> Chosen(ContentBrowser browser, RhinoDoc doc)

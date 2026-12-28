@@ -26,8 +26,6 @@ internal sealed record KnownLine(UnitLine Line) {
 }
 
 internal sealed record PhotoRegion(FilePath File) {
-    private static readonly PlotPlane.Cartesian s_plane = PlotPlane.Cartesian.Unit with { Y = new Axis.Linear(new AxisRange(1f, 0f)) };
-
     private static readonly Seq<Lens<PhotoRegion, Vector2>> s_corners = toSeq(Range(0, 4)).Map(static index => Lens<PhotoRegion, Vector2>.New(
         region => region.Corners[index].Vector,
         to => region => region with {
@@ -62,18 +60,18 @@ internal sealed record PhotoRegion(FilePath File) {
     // --- [DRAWING]
 
     internal static View Drawn(Photo photo, Bound<PhotoRegion> bound, Func<UnitsNet.Length, string> written)
-        => new ImageView(new Rasm.Editing.Fields.Content<Rasm.Skia.Media.ImageSource>.Ready(photo.Picture)) {
+        => new ImageView(photo.Picture) {
             Caption = Path.GetFileName(photo.File.To()),
-            Overlays = bound.Value.Map(region => new Part.Drag<PhotoRegion>(bound, region.Known.IsSome ? s_measured : s_marked)
-                .Drawn(s_plane, [Outlined(region), .. region.Known.Map(known => Ruled(known, written)).ToSeq()])).ToSeq(),
+            Overlays = bound.Value.Map<ImageOverlay>(region => new Part.Drag<PhotoRegion>(bound, region.Known.IsSome ? s_measured : s_marked)
+                .Drawn(ImageView.Plane, [Outlined(region), .. region.Known.Map(known => Ruled(known, written)).ToSeq()])).ToSeq(),
         };
 
     private static View Outlined(PhotoRegion region)
         => new View.Mark(new Figure.Path(region.Corners.Map(static corner => corner.Vector).Add(region.Corners[0].Vector))) { Style = StyleRole.Ring };
 
     private static View Ruled(KnownLine known, Func<UnitsNet.Length, string> written)
-        => new View.Plotted(s_plane,
-            new Pinned(s_plane.Center, new View.Mark(new Figure.Path([known.Line.From.Vector, known.Line.To.Vector])) { Style = StyleRole.Needle }),
+        => new View.Plotted(ImageView.Plane,
+            new Pinned(ImageView.Plane.Center, new View.Mark(new Figure.Path([known.Line.From.Vector, known.Line.To.Vector])) { Style = StyleRole.Needle }),
             new Pinned(known.Line.At(Fraction.Half).Vector, new View.Text(known.Length.Map(written).IfNone("Type its length")) {
                 Role = TypeRole.Label, Style = StyleRole.Chip,
             }) { Align = UnitPoint.Center }).Grown();

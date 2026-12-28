@@ -8,7 +8,6 @@ using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
@@ -27,7 +26,6 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
             StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
         };
 
-    internal Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
     internal Option<Key> Hover { get; init; }
     internal Option<Func<Option<T>, IO<Unit>>> Hovered { get; init; }
 
@@ -61,7 +59,7 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
 
     internal CollectionView<T> Arranged(Arrangement arrangement, Search find)
         => new(Bound.ReadOnly(Owner.Key, Owner.Name, Rows.Map(static row => row.Item)), Face, item => KeyOf(item).IfNone(Owner.Key)) {
-            Arrangement = arrangement, Find = find, Hover = Hover, Hovered = Hovered, Pictures = Pictures,
+            Arrangement = arrangement, Find = find, Hover = Hover, Hovered = Hovered,
         };
 
     internal CollectionView<T> Picking(Search find, Option<T> chosen, Func<T, IO<Unit>> pick)
@@ -81,8 +79,8 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
 
     // --- [FACES]
 
-    internal static View Drawn(Item<T> item, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures) {
-        View face = item.Picture.Map(picture => LivePicture.Pictured(picture, pictures)).IfNone(() => new View.Flex(PhysicalAxis.Horizontal,
+    internal static View Drawn(Item<T> item) {
+        View face = item.Picture.Map(static picture => LivePicture.Pictured(picture)).IfNone(() => new View.Flex(PhysicalAxis.Horizontal,
             item.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq()
             + Seq<View>(new View.Text(item.Name) { Role = TypeRole.Body, MaxLines = 1 })
             + item.Note.Map<View>(static note => new View.Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {

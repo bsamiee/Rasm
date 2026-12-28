@@ -28,10 +28,9 @@ public sealed record ComparedPicture(ItemPicture Picture) {
 
     public static implicit operator ComparedPicture(Content<ImageSource> content) => new((ItemPicture)content);
 
-    internal View Placed(ImageRegistration registration, ImageRules rules, Option<ImageRendering> rendering,
-        Func<ItemPicture.Live, Option<Fin<ImageSource>>> arrivals, Option<ElementStyle> backing = default) {
+    internal View Placed(ImageRegistration registration, ImageRules rules, Option<ImageRendering> rendering, Option<ElementStyle> backing = default) {
         ImageRules held = Rules.IfNone(rules);
-        return Registration.IfNone(registration).Place(Picture, arrivals, held with { Rendering = rendering.IfNone(held.Rendering) }, backing);
+        return Registration.IfNone(registration).Place(Picture, held with { Rendering = rendering.IfNone(held.Rendering) }, backing);
     }
 }
 
@@ -120,7 +119,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
             picture.Registration.IfNone(ImageRegistration.Whole).DisplayExtent(size, picture.Rules.IfNone(Rules)))).Head
             .Bind(static extent => Factor.Validated(extent.X / extent.Y).ToOption());
         return Staged(context, aspect, context.RightToLeft,
-            (picture, rendering) => picture.Placed(ImageRegistration.Whole, Rules, rendering, Arrivals, Backing),
+            (picture, rendering) => picture.Placed(ImageRegistration.Whole, Rules, rendering, Backing),
             (pictured, dividers, captions) => new Layers(pictured(None).Grown().Cons(dividers + captions)) { BoxSizing = Framed(aspect) }) with {
             Spoken = Accessible.Derived with {
                 Role = Shown is ComparisonMode.Difference ? AccessRole.Image : AccessRole.Group,
@@ -223,12 +222,12 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
             Vector2 at = names.Count is 1 ? UnitPoint.Bottom.Vector : Shown.Along.With(ground, (float)index / (names.Count - 1));
             return new Pinned(at, new Text(text) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.OverlayCaption }) { Align = UnitPoint.Clamped(at) };
         })).Somes().Strict();
-        return Captions && Face.IsNone && !captions.IsEmpty ? [new Plotted(ImageView.Normalized, captions).Grown()] : [];
+        return Captions && Face.IsNone && !captions.IsEmpty ? [new Plotted(ImageView.Plane, captions).Grown()] : [];
     }
 
     private static Seq<View> Divided(ComparisonMode.Wipe wipe, TrackPartition partition) {
         PhysicalAxis along = wipe.Along;
-        PlotPlane.Track plane = new(along, along.Map(horizontal: ImageView.Normalized.X, vertical: ImageView.Normalized.Y));
+        PlotPlane.Track plane = new(along, along.Map(horizontal: ImageView.Plane.X, vertical: ImageView.Plane.Y));
         bool follows = wipe.FollowsPress && wipe.Edges.Count is 1;
         return partition.Edges.Tail.Init.Map((at, index) => {
             View line = new Mark(new Figure.Path([along.With(Vector2.Zero, at), along.With(Vector2.One, at)])) { Style = StyleRole.Needle };

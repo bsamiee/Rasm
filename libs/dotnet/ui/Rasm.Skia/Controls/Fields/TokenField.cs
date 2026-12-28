@@ -6,9 +6,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
@@ -20,7 +18,6 @@ public sealed record TokenField<T>(Bound<Seq<T>> Value) : View.Component where T
     public Option<Seq<T>> Offered { get; init; }
     public Func<T, Item<T>> Face { get; init; } = static value => Item.Named(unit, value);
     public Option<string> Placeholder { get; init; }
-    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     public override View Drawn(Context context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
@@ -38,7 +35,7 @@ public sealed record TokenField<T>(Bound<Seq<T>> Value) : View.Component where T
         Choices<T> choices = Choices<T>.Of(Value,
             (Offered.IfNone(static () => Choices<T>.Stated) + (Value.Domain is Domain<Seq<T>>.Text { Rules.Suggestions: var suggestions }
                 ? suggestions.Choose(static text => text is T held ? Some(held) : None) : [])).Filter(item => !taken.Contains(identify(item))),
-            Face, culture) with { Pictures = Pictures };
+            Face, culture);
         IO<Unit> Added(T item) => Value.Edited(new Edit<Seq<T>>(EditPhase.Commit, current => current.Add(item)));
         IO<Unit> Removed(Key token) => Value.Edited(new Edit<Seq<T>>(EditPhase.Commit,
             current => Tokens(current).Filter(held => held.Key != token).Map(static held => held.Item)));
@@ -50,7 +47,7 @@ public sealed record TokenField<T>(Bound<Seq<T>> Value) : View.Component where T
         };
         View chips = choose.Drawn(member => new Flex(PhysicalAxis.Horizontal, tokens.Map(token => {
             Item<T> face = choices.Face(token.Item);
-            return member(new Flex(PhysicalAxis.Horizontal, Choices<T>.Drawn(face with { Note = None }, Pictures).Cons(Value.Settable
+            return member(new Flex(PhysicalAxis.Horizontal, Choices<T>.Drawn(face with { Note = None }).Cons(Value.Settable
                 ? Seq<View>(Buttons.Dismiss(new Key.Named("Remove").Under(token.Key), Readout.Words.Write(culture, "Item.Remove", ("item", face.Name)), Removed(token.Key)))
                 : [])) {
                 Align = UnitPoint.Center,

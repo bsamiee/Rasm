@@ -132,11 +132,7 @@ internal static class ProofRows {
             LivePicture Picture(Option<(UnitPoint At, double Scale)> detail) => ProofImages.Displayed(
                 ProofImages.Print(doc, print, grade, layer, detail: detail), print.DisplayName, ProofImages.Mapping(print.Output, layer), detail.IsSome);
             LivePicture whole = Picture(None);
-            View placed = whole with {
-                Presentation = Some<Func<Content<Rasm.Skia.Media.ImageSource>, View>>(content => new ImageView(content) {
-                    Rules = whole.Rules, Marks = [new ImageMark.Point(place)],
-                }),
-            };
+            View placed = new ImageView(whole.Picture) { Rules = whole.Rules, Spoken = whole.Spoken, Overlays = [new ImageMark.Point(place)] };
             return proof.Enlarged
                 ? new View.Layers(Picture(Some((proof.At, scale))).Grown(), placed with { BoxSizing = new BoxSizing(PanelInterface.Fixed(120f), PanelInterface.Fixed(90f)) }) { Align = UnitPoint.Start }
                 : placed;

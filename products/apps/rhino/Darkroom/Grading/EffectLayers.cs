@@ -62,7 +62,6 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
             Hover = snapshot.Hovered,
             Ordered = false,
             Removable = false,
-            Pictures = Panel.Pictures,
             Activated = Some<Func<Layer, IO<Unit>>>(layer => layer switch {
                 Layer.Film { Effect.Id: var id } => Edit(id),
                 Layer.Channel channel when !hidden.Contains(layer.Identity) => InspectChannel(channel.Guide.Channel),

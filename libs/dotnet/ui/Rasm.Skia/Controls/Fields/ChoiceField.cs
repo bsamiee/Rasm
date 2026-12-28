@@ -7,10 +7,8 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -29,7 +27,6 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
     public Option<Bound<string>> Query { get; init; }
     public Search Find { get; init; } = Search.Everything;
     public Option<Key> Hover { get; init; }
-    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     public override View Drawn(Context context) {
         Bound held = Value.Bound;
@@ -54,7 +51,6 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         Choices<T> choices = stated with {
             Hover = Hover,
             Hovered = choose.Hovered.Map<Func<Option<T>, IO<Unit>>>(hover => value => hover(value.Bind(stated.KeyOf))),
-            Pictures = Pictures,
         };
         HashSet<Key> selected = toHashSet(Selection.Of(selection).Ordered);
         return Kind == Some(ControlKind.Text) || Kind == Some(ControlKind.Tokens) ? Typed()
@@ -68,7 +64,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                 None: () => Arrangement.Match(Some: Arranged, None: Collapsed)).Showing(held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
 
         View Offer((Key Key, T Item) row, int index) {
-            View face = Choices<T>.Drawn(choices.Face(row.Item), Pictures);
+            View face = Choices<T>.Drawn(choices.Face(row.Item));
             return face with {
                 Spoken = face.Spoken with {
                     Role = multiple ? AccessRole.CheckBox : AccessRole.Radio,
@@ -115,7 +111,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         View Menu() {
             Seq<Item<T>> picked = held.Mixed ? [] : choices.Rows.Filter(row => selected.Contains(row.Key)).Map(row => choices.Face(row.Item)).Strict();
             Option<string> summary = picked.IsEmpty ? None : Some(context.Format.Culture.TextInfo.Listed(picked.Map(static item => item.Name)));
-            View face = picked is [var only] ? Choices<T>.Drawn(only, Pictures)
+            View face = picked is [var only] ? Choices<T>.Drawn(only)
                 : summary.Map<View>(static text => new Text(text) { Role = TypeRole.Body, MaxLines = 1 })
                     .IfNone(() => held.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder });
             View trigger = new Flex(PhysicalAxis.Horizontal, face.Stretched(PhysicalAxis.Horizontal),
@@ -149,7 +145,6 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                     Offered = choices.Rows.Map(static row => row.Item),
                     Face = Face,
                     Placeholder = Placeholder,
-                    Pictures = Pictures,
                 },
             };
     }
