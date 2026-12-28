@@ -2,8 +2,8 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <limits>
-#include <string>
 
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/pixel_format.h"
@@ -21,11 +21,6 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string {
-    const auto type = pixel_type(format);
-    return type == MTLDataTypeUInt ? name + "_counts" : type == MTLDataTypeInt ? name + "_integer" : name;
-}
-
 auto blank(const Plane& plane, id<MTLTexture> texture) -> Plane {
     auto made = plane;
     made.texture = texture;
@@ -35,6 +30,17 @@ auto blank(const Plane& plane, id<MTLTexture> texture) -> Plane {
 }
 
 // --- [OUTPUTS]
+
+auto states_lanes(const Library& library, const material_plane& plane) -> bool {
+    const auto channels = std::span{plane.lanes}.first(std::clamp<std::size_t>(plane.lane_count, 1U, material_plane_lanes));
+    return plane.texture != nullptr && plane.lane_count <= material_plane_lanes
+           && std::ranges::all_of(channels, [&](const material_lane& lane) { return library.catalog->lanes(lane.property) > lane.lane && std::isfinite(lane.least) && std::isfinite(lane.most); });
+}
+
+auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string {
+    const auto type = pixel_type(format);
+    return type == MTLDataTypeUInt ? name + "_counts" : type == MTLDataTypeInt ? name + "_integer" : name;
+}
 
 Plane::Plane(const Library& library, const material_plane& stated)
     : texture{borrowed(stated.texture)} {
@@ -60,6 +66,10 @@ auto Plane::kept() const -> std::uint32_t {
         const auto& [channel, lane] = entry;
         return held | static_cast<std::uint32_t>(lane.property == material_property_coverage) << static_cast<std::uint32_t>(channel);
     });
+}
+
+auto Plane::writable(const Library& library, MTLSize size) const -> bool {
+    return texture.width == size.width && texture.height == size.height && library.accepts(texture, MTLTextureUsageShaderWrite, pixel_type(texture.pixelFormat));
 }
 
 auto Output::over(const Library& library, const material_window& stated) -> Output {

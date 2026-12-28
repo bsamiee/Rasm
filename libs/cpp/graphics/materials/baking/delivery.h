@@ -43,6 +43,19 @@ static inline auto ranked(const uint bits) -> uint {
     return bits == sign ? sign : bits ^ ((bits & sign) != 0U ? ~0U : sign);
 }
 
+static inline auto note_range(device Texel_range& range, const material_texel held, const bool covered) -> void {
+    const bool noting = metal::simd_is_first();
+    each(Steps<material_texel_lanes>(), [&](const uint lane) {
+        const uint rank = ranked(reinterpret_cast<const thread uint*>(&held)[lane]);
+        const uint least = metal::simd_min(covered ? rank : ~0U);
+        const uint most = metal::simd_max(covered ? rank : 0U);
+        const auto lowest = reinterpret_cast<device metal::atomic_uint*>(&range.least[lane]);
+        const auto highest = reinterpret_cast<device metal::atomic_uint*>(&range.most[lane]);
+        noting&& least < metal::atomic_load_explicit(lowest, metal::memory_order_relaxed) ? void(metal::atomic_fetch_min_explicit(lowest, least, metal::memory_order_relaxed)) : void();
+        noting&& most > metal::atomic_load_explicit(highest, metal::memory_order_relaxed) ? void(metal::atomic_fetch_max_explicit(highest, most, metal::memory_order_relaxed)) : void();
+    });
+}
+
 // --- [PLANES]
 
 static inline auto delivered_lane(const float4 value, const Delivery_lane lane, const float) -> float { return value[lane.lane] * lane.scale + lane.bias; }
