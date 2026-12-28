@@ -197,6 +197,11 @@ struct Path_segment {
     Hit hit;
 };
 
+struct Seen_patch {
+    Hit hit;
+    Patch patch;
+};
+
 template <typename Response>
 struct Scattering_response {
     Response response;
@@ -785,54 +790,50 @@ struct Scene {
 
 // --- [PICTURES]
 
-struct Guides {
-    metal::texture2d<float, metal::access::write> normals;
-    metal::texture2d<float, metal::access::write> diffuse;
-    metal::texture2d<float, metal::access::write> specular;
-    metal::texture2d<float, metal::access::write> depths;
-    metal::texture2d<float, metal::access::write> motions;
-    metal::texture2d<float, metal::access::write> roughness;
-    metal::texture2d<float, metal::access::write> reflections;
-    metal::texture2d<float, metal::access::write> changes;
-    metal::texture2d<uint, metal::access::write> identities;
+enum : uint { guide_normals, guide_diffuse, guide_specular, guide_depths, guide_motions, guide_roughness, guide_reflections, guide_changes, guide_planes };
 
-    template <typename Mirrored>
-    auto record(constant material_path_view& view, const device material_tables& tables, const uint2 target, const thread Shown_surface& shown, const float3 toward, const Mirrored mirrored) const
-        -> void {
-        const thread Shading_point& at = shown.at;
-        const Hit hit = shown.hit;
-        const device material_shape_instance& shape = tables.instances[hit.instance];
-        const shading_camera_pose camera = view.view.camera;
-        const bool found = !hit.missed();
-        const auto put = [&](const auto plane, const auto value) { metal::is_null_texture(plane) ? void() : plane.write(value(), target); };
-        const auto seen = [&](const shading_camera_pose from, const float3 point) { return found ? camera_pixel(from, float4(point, 1.0F)) : camera_pixel(from, float4(toward, 0.0F)); };
-        const bool changed = found && shape.changed > view.seen;
-        const auto moved = [&] {
-            const float3 offset = at.patch.point - shape.frame.placed(at.patch.local);
-            const float3 stood = shape.moved > view.seen ? shape.previous.placed(at.patch.local) + offset : at.patch.point;
-            const Projected before = seen(view.previous, stood);
-            const Projected now = seen(camera, at.patch.point);
-            const float4 motion(before.point - now.point, float(!changed), before.depth - now.depth);
-            return metal::select(float4(0.0F, 0.0F, float(!changed), 0.0F), motion, metal::isfinite(motion));
-        };
-        const auto identity = [&] {
-            const device material_shape_instance& touched = tables.instances[shown.touched.instance];
-            const device material_part& part = tables.parts[shown.touched.part];
-            const viewport_identity named{touched.object + (part.objects != nullptr ? part.objects[shown.touched.primitive] : 0U), part.material, touched.cut};
-            return shown.touched.missed() ? uint4(0U) : uint4(viewport_identity_packed(named), 0U, 0U);
-        };
-        const auto reflectance = [&](const int part) { return float4(found ? shown.passed * at.texel.reflectances()[part] : float3(0.0F), 1.0F); };
-        put(normals, [&] { return float4(at.texel.frame[2], 0.0F); });
-        put(diffuse, [&] { return reflectance(0); });
-        put(specular, [&] { return reflectance(1); });
-        put(depths, [&] { return float4(found ? stored_depth(view.view.depth, camera_pixel(camera, float4(at.patch.point, 1.0F)).depth) : view.view.depth.empty); });
-        put(motions, moved);
-        put(roughness, [&] { return float4(metal::sqrt(metal::sqrt(at.texel.variance()))); });
-        put(reflections, [&] { return float4(found ? metal::min(mirrored(), float(HALF_MAX)) : 0.0F); });
-        put(changes, [&] { return float4(float(changed)); });
-        put(identities, identity);
-    }
-};
+template <typename Mirrored>
+auto record_guides(const metal::array<metal::texture2d<float, metal::access::write>, guide_planes> guides,
+    const metal::texture2d<uint, metal::access::write> identities,
+    constant material_path_view& view,
+    const device material_tables& tables,
+    const uint2 target,
+    const thread Shown_surface& shown,
+    const float3 toward,
+    const Mirrored mirrored) -> void {
+    const thread Shading_point& at = shown.at;
+    const Hit hit = shown.hit;
+    const device material_shape_instance& shape = tables.instances[hit.instance];
+    const shading_camera_pose camera = view.view.camera;
+    const bool found = !hit.missed();
+    const auto put = [&](const auto plane, const auto value) { metal::is_null_texture(plane) ? void() : plane.write(value(), target); };
+    const auto seen = [&](const shading_camera_pose from, const float3 point) { return found ? camera_pixel(from, float4(point, 1.0F)) : camera_pixel(from, float4(toward, 0.0F)); };
+    const bool changed = found && shape.changed > view.seen;
+    const auto moved = [&] {
+        const float3 offset = at.patch.point - shape.frame.placed(at.patch.local);
+        const float3 stood = shape.moved > view.seen ? shape.previous.placed(at.patch.local) + offset : at.patch.point;
+        const Projected before = seen(view.previous, stood);
+        const Projected now = seen(camera, at.patch.point);
+        const float4 motion(before.point - now.point, float(!changed), before.depth - now.depth);
+        return metal::select(float4(0.0F, 0.0F, float(!changed), 0.0F), motion, metal::isfinite(motion));
+    };
+    const auto identity = [&] {
+        const device material_shape_instance& touched = tables.instances[shown.touched.instance];
+        const device material_part& part = tables.parts[shown.touched.part];
+        const viewport_identity named{touched.object + (part.objects != nullptr ? part.objects[shown.touched.primitive] : 0U), part.material, touched.cut};
+        return shown.touched.missed() ? uint4(0U) : uint4(viewport_identity_packed(named), 0U, 0U);
+    };
+    const auto reflectance = [&](const int part) { return float4(found ? shown.passed * at.texel.reflectances()[part] : float3(0.0F), 1.0F); };
+    put(guides[guide_normals], [&] { return float4(at.texel.frame[2], 0.0F); });
+    put(guides[guide_diffuse], [&] { return reflectance(0); });
+    put(guides[guide_specular], [&] { return reflectance(1); });
+    put(guides[guide_depths], [&] { return float4(found ? stored_depth(view.view.depth, camera_pixel(camera, float4(at.patch.point, 1.0F)).depth) : view.view.depth.empty); });
+    put(guides[guide_motions], moved);
+    put(guides[guide_roughness], [&] { return float4(metal::sqrt(metal::sqrt(at.texel.variance()))); });
+    put(guides[guide_reflections], [&] { return float4(found ? metal::min(mirrored(), float(HALF_MAX)) : 0.0F); });
+    put(guides[guide_changes], [&] { return float4(float(changed)); });
+    put(identities, identity);
+}
 
 auto first_light(constant material_path_view& view, constant metal_light* lights, const Ray ray, const thread Shading_point& at, const float opacity) -> Seen_light {
     const bool opens = view.round == 0U;
@@ -852,23 +853,6 @@ auto first_light(constant material_path_view& view, constant metal_light* lights
     const Seen_light open{(1.0F - opacity) * behind, float3(0.0F)};
     return opacity > 0.0F ? open + lit() : open;
 }
-
-struct Seen_points {
-    metal::texture2d<float, metal::access::write> places;
-    metal::texture2d<float, metal::access::write> steps;
-    metal::texture2d<uint, metal::access::write> parts;
-    const device packed_float3* corners;
-
-    auto record(const shading_camera_pose camera, const uint2 pixel, const Hit hit, const Patch patch) const -> void {
-        const float3 corner = hit.missed() ? float3(0.0F) : float3(corners[hit.part]);
-        const metal::float2x2 footprint = pixel_footprint(camera, sample_position(pixel), patch);
-        const float4 step(footprint[0], footprint[1]);
-        const bool seen = corner.z > 0.0F && !hit.strand && present(step) && metal::determinant(footprint) != 0.0F;
-        places.write(float4(corner.xy + patch.place, 0.0F, float(seen)), pixel);
-        steps.write(step, pixel);
-        parts.write(seen ? hit.part : ~0U, pixel);
-    }
-};
 
 struct Gathered_light {
     metal::texture2d<float, metal::access::read_write> picture;
@@ -1222,16 +1206,10 @@ OPENING auto material_shadow_pane(const uint instance [[instance_id]],
     has_state(held, material_path_state_alive) ? advanced(held) : void();
 }
 
-[[kernel]] void material_shaded(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
+template <bool Traces>
+[[kernel]] void shaded(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
     metal::texture2d<float, metal::access::read_write> reflected [[texture(1)]],
-    metal::texture2d<float, metal::access::write> normals [[texture(2)]],
-    metal::texture2d<float, metal::access::write> diffuse [[texture(3)]],
-    metal::texture2d<float, metal::access::write> specular [[texture(4)]],
-    metal::texture2d<float, metal::access::write> depths [[texture(5)]],
-    metal::texture2d<float, metal::access::write> motions [[texture(6)]],
-    metal::texture2d<float, metal::access::write> roughness [[texture(7)]],
-    metal::texture2d<float, metal::access::write> reflections [[texture(8)]],
-    metal::texture2d<float, metal::access::write> changes [[texture(9)]],
+    const metal::array<metal::texture2d<float, metal::access::write>, guide_planes> guides [[texture(2)]],
     metal::texture2d<uint, metal::access::write> identities [[texture(10)]],
     metal::texture2d<float, metal::access::write> places [[texture(11)]],
     metal::texture2d<float, metal::access::write> steps [[texture(12)]],
@@ -1243,82 +1221,70 @@ OPENING auto material_shadow_pane(const uint instance [[instance_id]],
     constant material_path_view& view [[buffer(2)]],
     constant metal_light* lights [[buffer(3)]],
     constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]],
-    const device packed_float3* corners [[buffer(5)]]) {
+    const device packed_float3* corners [[buffer(5)]],
+    constant material_relief& relief [[buffer(6)]]) {
     const uint2 pixel = grid_position();
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
-    const Scene scene{&view, &tables, lights, shapes, openings};
     const Ray ray = camera_ray(view, pixel);
     const uint key = pixel_key(view, pixel);
     const Formed_rows formed{formed_rows, formed_parts, view.formed};
-    const auto shown_at = [&](const Hit hit) { return shown_point(formed, tables, hit.part, view.view.camera, pixel, scene.patch(hit, ray.origin, ray.direction), -ray.direction); };
-    const auto pointed = [&] {
-        const Hit hit = scene.met(ray.origin, ray.direction, INFINITY, key);
-        const Seen_points seen{places, steps, parts, corners};
-        seen.record(view.view.camera, pixel, hit, hit.missed() ? Patch{} : scene.patch(hit, ray.origin, ray.direction));
+    const auto met = [&]() -> Seen_patch {
+        if constexpr (Traces) {
+            const Scene scene{&view, &tables, lights, shapes, openings};
+            const Hit hit = scene.met(ray.origin, ray.direction, INFINITY, key);
+            return {hit, hit.missed() ? Patch{} : scene.patch(hit, ray.origin, ray.direction)};
+        } else {
+            const device material_shape_instance& shape = tables.instances[0];
+            const Hit reached = plane_hit(shape, ray);
+            const Patch patch = plane_patch(shape, relief, ray.origin + reached.distance * ray.direction);
+            const float2 shown = patch.place - float2(relief.origin);
+            return {!reached.missed() && metal::all(shown >= 0.0F && shown <= float2(relief.size)) ? reached : Hit{}, patch};
+        }
     };
-    const auto recorded = [&] {
-        const Guides guides{normals, diffuse, specular, depths, motions, roughness, reflections, changes, identities};
-        const Shown_surface mapped = scene.shown(ray, key);
-        const bool direct = mapped.hit.distance == mapped.touched.distance && formed.shows(pixel, mapped.hit.part);
-        const Shown_surface shown = direct ? with<&Shown_surface::at>(mapped, shown_at(mapped.hit)) : mapped;
-        const auto mirrored = [&] {
+    const auto shown_at = [&](const Seen_patch seen) { return seen.hit.missed() ? Shading_point{} : shown_point(formed, tables, seen.hit.part, view.view.camera, pixel, seen.patch, -ray.direction); };
+    const auto pointed = [&] {
+        const auto [hit, patch] = met();
+        const float3 corner = hit.missed() ? float3(0.0F) : float3(corners[hit.part]);
+        const metal::float2x2 footprint = pixel_footprint(view.view.camera, sample_position(pixel), patch);
+        const float4 step(footprint[0], footprint[1]);
+        const bool seen = corner.z > 0.0F && !hit.strand && present(step) && metal::determinant(footprint) != 0.0F;
+        places.write(float4(corner.xy + patch.place, 0.0F, float(seen)), pixel);
+        steps.write(step, pixel);
+        parts.write(seen ? hit.part : ~0U, pixel);
+    };
+    const auto guided = [&]() -> Shown_surface {
+        if constexpr (Traces) {
+            const Scene scene{&view, &tables, lights, shapes, openings};
+            const Shown_surface mapped = scene.shown(ray, key);
+            const bool direct = mapped.hit.distance == mapped.touched.distance && formed.shows(pixel, mapped.hit.part);
+            return direct ? with<&Shown_surface::at>(mapped, shown_at({mapped.hit, scene.patch(mapped.hit, ray.origin, ray.direction)})) : mapped;
+        } else {
+            const Seen_patch seen = met();
+            return {shown_at(seen), seen.hit, seen.hit, float3(1.0F)};
+        }
+    };
+    const auto mirrored = [&](const thread Shown_surface& shown) -> float {
+        if constexpr (Traces) {
+            const Scene scene{&view, &tables, lights, shapes, openings};
             const Hit touched = shown.touched;
             return touched.distance + scene.mirrored(scene.surface(touched, ray.origin, ray.direction, -ray.direction), ray.direction, key) - shown.hit.distance;
-        };
-        guides.record(view, tables, target, shown, ray.direction, mirrored);
+        } else {
+            return INFINITY;
+        }
+    };
+    const auto recorded = [&] {
+        const Shown_surface shown = guided();
+        record_guides(guides, identities, view, tables, target, shown, ray.direction, [&] { return mirrored(shown); });
     };
     const auto lit = [&] {
-        const Hit hit = scene.met(ray.origin, ray.direction, INFINITY, key);
-        const Shading_point at = hit.missed() ? Shading_point{} : shown_at(hit);
-        const float covered = float(!hit.missed());
-        Gathered_light{picture, reflected}.gather(view.frame, view.round == 0U, target, first_light(view, lights, ray, at, covered), covered * float(view.round == 0U));
+        const Seen_patch seen = met();
+        const Shading_point at = shown_at(seen);
+        const float covered = seen.hit.missed() ? 0.0F : Traces ? 1.0F : at.texel.surface.opacity;
+        const bool opens = view.round == 0U;
+        Gathered_light{picture, reflected}.gather(view.frame, opens, target, first_light(view, lights, ray, at, covered), covered * float(opens));
     };
     !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? recorded() : lit();
 }
 
-[[kernel]] void material_shaded_plane(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
-    metal::texture2d<float, metal::access::read_write> reflected [[texture(1)]],
-    metal::texture2d<float, metal::access::write> normals [[texture(2)]],
-    metal::texture2d<float, metal::access::write> diffuse [[texture(3)]],
-    metal::texture2d<float, metal::access::write> specular [[texture(4)]],
-    metal::texture2d<float, metal::access::write> depths [[texture(5)]],
-    metal::texture2d<float, metal::access::write> motions [[texture(6)]],
-    metal::texture2d<float, metal::access::write> roughness [[texture(7)]],
-    metal::texture2d<float, metal::access::write> reflections [[texture(8)]],
-    metal::texture2d<float, metal::access::write> changes [[texture(9)]],
-    metal::texture2d<uint, metal::access::write> identities [[texture(10)]],
-    metal::texture2d<float, metal::access::write> places [[texture(11)]],
-    metal::texture2d<float, metal::access::write> steps [[texture(12)]],
-    metal::texture2d<uint, metal::access::write> parts [[texture(13)]],
-    metal::texture2d_array<float, metal::access::read> formed_rows [[texture(14)]],
-    metal::texture2d<uint, metal::access::read> formed_parts [[texture(15)]],
-    const device material_tables& tables [[buffer(1)]],
-    constant material_path_view& view [[buffer(2)]],
-    constant metal_light* lights [[buffer(3)]],
-    constant material_relief& relief [[buffer(4)]],
-    const device packed_float3* corners [[buffer(5)]]) {
-    const uint2 pixel = grid_position();
-    const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
-    const device material_shape_instance& shape = tables.instances[0];
-    const Ray ray = camera_ray(view, pixel);
-    const Hit reached = plane_hit(shape, ray);
-    const Patch patch = plane_patch(shape, relief, ray.origin + reached.distance * ray.direction);
-    const float2 shown = patch.place - float2(relief.origin);
-    const Hit hit = !reached.missed() && metal::all(shown >= 0.0F && shown <= float2(relief.size)) ? reached : Hit{};
-    const auto found = [&] { return shown_point({formed_rows, formed_parts, view.formed}, tables, hit.part, view.view.camera, pixel, patch, -ray.direction); };
-    const auto pointed = [&] {
-        const Seen_points seen{places, steps, parts, corners};
-        seen.record(view.view.camera, pixel, hit, patch);
-    };
-    const auto recorded = [&] {
-        const Shading_point at = hit.missed() ? Shading_point{} : found();
-        const Guides guides{normals, diffuse, specular, depths, motions, roughness, reflections, changes, identities};
-        guides.record(view, tables, target, Shown_surface{at, hit, hit, float3(1.0F)}, ray.direction, [] { return INFINITY; });
-    };
-    const auto lit = [&] {
-        const Shading_point at = hit.missed() ? Shading_point{} : found();
-        const float covered = hit.missed() ? 0.0F : at.texel.surface.opacity;
-        Gathered_light{picture, reflected}.gather(view.frame, view.round == 0U, target, first_light(view, lights, ray, at, covered), covered * float(view.round == 0U));
-    };
-    !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? recorded() : lit();
-}
+INSTANTIATE("material_shaded", kernel, shaded, true);
+INSTANTIATE("material_shaded_plane", kernel, shaded, false);
