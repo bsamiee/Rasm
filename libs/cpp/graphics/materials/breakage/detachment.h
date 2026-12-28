@@ -86,10 +86,11 @@ inline auto material_sheet_curl::turned(const Surface_state& held, const Surface
             const Dual<2> across = local[1] / breadth;
             const Dual<2> fold_line = (local[0] + squared(across) * (0.12F * (place.draw.w - 0.5F))) * place.radius;
             const auto crease = at.moved(float3(bearing(turn), 0.0F), -fold_line);
-            const Dual<2> torn_edge = rough(crease, reach, brownian, place.words.x) * (reach * raggedness);
-            const Dual<2> tip = min((1.0F - squared(across) * (0.5F + place.draw.x)) * reach + torn_edge, reach);
-            const Dual<2> edge = (abs(local[1]) - breadth) * place.radius - torn_edge;
-            const Dual<2> missing = max(0.26F * reach - torn_edge, 0.0F);
+            const float fringe = metal::min(0.05F * breadth * place.radius, 0.25F * reach);
+            const Dual<2> torn_edge = metal::min(raggedness, 1.0F) * fringe * min(max(rough(crease, reach, brownian, place.words.x), -1.0F), 1.0F);
+            const Dual<2> tip = min((1.0F - squared(across) * (0.65F + 0.35F * place.draw.x)) * reach + torn_edge, reach);
+            const Dual<2> edge = (abs(local[1]) - breadth) * place.radius - torn_edge * saturate(abs(fold_line) / reach);
+            const Dual<2> missing = max(0.19F * reach - torn_edge, 0.0F);
             const Dual<2> side = local[1] * place.radius;
             const Dual<2> opened = sqrt(squared(fold_line + reach) + squared(side)) - missing;
             const Dual<2> torn_at = reach - sqrt(max(squared(missing) - squared(side), 0.0F));
@@ -101,7 +102,7 @@ inline auto material_sheet_curl::turned(const Surface_state& held, const Surface
         const auto merged = [](const Sheet_roll before, const Sheet_roll found, const Boolean_level level) {
             return before.joined({found.lip * level.seen, found.share * level.seen, found.rise, found.outside});
         };
-        return boolean_fold<2, boolean_layer_visits>(sizes.scattered(held, spacing, 0.0F), at, seed, Sheet_roll{}, lifted, merged);
+        return sizes.scattered<boolean_layer_visits>(held, at, spacing, 0.0F, seed, Sheet_roll{}, lifted, merged);
     };
     return active() && thickness > 0.0F && (relaxation == 0.0F || years > 0.0F) ? torn() : Sheet_roll{};
 }
@@ -279,7 +280,7 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
             return before.joined(
                 with<&Layer_loss::share, &Layer_loss::lift>(found, found.share * level.seen + level.covered(burst * mean_mouth * opened.value * opened.value), found.lift * level.seen + domes));
         };
-        return boolean_fold<2, boolean_layer_visits>(sizes.scattered(ground, spacing * metal::rsqrt(share), 0.0F), at, seed, Layer_loss{}, lifted, merged);
+        return sizes.scattered<boolean_layer_visits>(ground, at, spacing * metal::rsqrt(share), 0.0F, seed, Layer_loss{}, lifted, merged);
     };
     return share * radius > 0.0F ? strewed() : Layer_loss{};
 }

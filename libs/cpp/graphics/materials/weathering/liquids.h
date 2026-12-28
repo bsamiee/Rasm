@@ -503,9 +503,11 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
         });
     };
     const Dual<2> stray = raggedness > 0.0F ? rough(at, size, smoothness, branch(seed, 1U)).without_unresolved_variance() * raggedness : Dual<2>();
-    const Dried_matter spilled = boolean_fold<2>(
-        sizes.scattered(held, spacing, raggedness),
+    const Dried_matter spilled = sizes.scattered<boolean_visits>(
+        held,
         at,
+        spacing,
+        raggedness,
         seed,
         Dried_matter{},
         [&](const Dried_matter before, const Boolean_element<2>& spill) { return dried(before, (1.0F + stray - length(spill.local)) * spill.radius, spill.radius); },
