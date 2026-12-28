@@ -40,13 +40,15 @@ class Kept(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     - `pair`, `role`: Its numbers in the native library
     - `identity`: Digest of what the next frame needs of it. That frame starts one anew whose digest differs, as after a change of size
-    - `values`: Rows, columns and lanes of a picture, or the bytes of a buffer in one dimension
+    - `values`: Rows, columns and lanes of a picture, slices first where there are some, or the bytes of a buffer in one dimension
+    - `layered`: Whether the slices are an array of pictures in place of a volume
     """
 
     pair: int
     role: int
     identity: int
     values: NDArray[numpy.generic]
+    layered: bool = False
 
 
 class Operation(msgspec.Struct, frozen=True, kw_only=True, eq=False):

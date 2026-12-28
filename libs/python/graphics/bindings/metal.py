@@ -39,7 +39,8 @@ class _Object(Protocol):
 class Texture(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True):
     """Pixels a library reads or fills, for as long as this lives.
 
-    - `shape`: Rows, columns and lanes, with slices first where the texture is a volume
+    - `shape`: Rows, columns and lanes, with slices first where the texture is a volume or an array of pictures
+    - `layered`: Whether its slices are such pictures, which a shader reads one by one
     - `version`: Tells pixels nothing writes again from those a library may, which it states as 0
     - `read`: Copies the pixels out in that shape and the texture's own number type
     """
@@ -47,6 +48,7 @@ class Texture(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True)
     native: int
     backing: object
     shape: tuple[int, ...]
+    layered: bool = False
     version: int = 0
     read: Callable[[], Pixels]
 
@@ -160,18 +162,19 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     # --- [RESOURCES]
 
-    def upload(self, values: "NDArray[numpy.generic]", /) -> Outcome[Texture]:
+    def upload(self, values: "NDArray[numpy.generic]", /, *, layered: bool = False) -> Outcome[Texture]:
         """Copies pixels into a texture, whose number type and lanes are the array's.
 
         Args:
             values: Rows and columns with or without lanes, or slices, rows, columns and lanes for a volume. A missing fourth lane is 1, as for a picture without transparency.
+            layered: Whether the slices are an array of pictures in place of a volume.
 
         Returns:
             Texture, or an `OUTSIDE` fault for numbers or lanes no texture holds.
         """
         lanes = values[..., None] if values.ndim == 2 else values
         whole = numpy.concatenate((lanes, numpy.ones_like(lanes[..., :1])), axis=-1) if lanes.shape[-1] == 3 else lanes
-        return self._made(whole.shape, whole.dtype, numpy.ascontiguousarray(whole))
+        return self._made(whole.shape, whole.dtype, numpy.ascontiguousarray(whole), layered=layered)
 
     def upload_rows(self, values: "NDArray[numpy.generic]", /) -> Outcome[Buffer]:
         """Copies an array of any kind into a buffer, a fault where memory ran out."""
@@ -214,27 +217,29 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             held.release()
         return held
 
-    def _made(self, shape: tuple[int, ...], scalar: "numpy.dtype[numpy.generic]", pixels: "NDArray[numpy.generic] | None", /) -> Outcome[Texture]:
+    def _made(self, shape: tuple[int, ...], scalar: "numpy.dtype[numpy.generic]", pixels: "NDArray[numpy.generic] | None", /, *, layered: bool = False) -> Outcome[Texture]:
         *slices, rows, columns, lanes = shape
-        depth, row = slices[0] if slices else 1, columns * lanes * scalar.itemsize
+        solid, count, row = bool(slices) and not layered, slices[0] if slices else 1, columns * lanes * scalar.itemsize
+        layers, depth = (1, count) if solid else (count, 1)
         code = next((code for code, (kind, held) in self.formats.items() if held == lanes and numpy.dtype(kind) == scalar), None)
         if code is None:
             return Error(Fault.of(Reason.OUTSIDE, "texture", f"{lanes} lanes of {scalar}", member="1, 2 or 4 lanes of uint8, float16, float32 or uint32"))
         with self.pool():
             descriptor = self.metal.MTLTextureDescriptor.alloc().init()
-            descriptor.setTextureType_(self.metal.MTLTextureType3D if slices else self.metal.MTLTextureType2D)
+            descriptor.setTextureType_(self.metal.MTLTextureType3D if solid else self.metal.MTLTextureType2DArray if layered else self.metal.MTLTextureType2D)
             descriptor.setPixelFormat_(code)
             descriptor.setWidth_(columns)
             descriptor.setHeight_(rows)
             descriptor.setDepth_(depth)
+            descriptor.setArrayLength_(layers)
             descriptor.setStorageMode_(self.metal.MTLStorageModeShared)
-            descriptor.setUsage_(self.metal.MTLTextureUsageShaderRead | self.metal.MTLTextureUsageShaderWrite | (0 if slices else self.metal.MTLTextureUsageRenderTarget))
+            descriptor.setUsage_(self.metal.MTLTextureUsageShaderRead | self.metal.MTLTextureUsageShaderWrite | (0 if solid else self.metal.MTLTextureUsageRenderTarget))
             texture = self.device.newTextureWithDescriptor_(descriptor)
             if texture is None:
                 return Error(Fault.of(NativeReason.OUT_OF_MEMORY, f"texture of {' x '.join(map(str, shape))}"))
-            if pixels is not None:
-                region = self.metal.MTLRegionMake3D(0, 0, 0, columns, rows, depth)
-                texture.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage_(region, 0, 0, pixels, row, row * rows if slices else 0)
+            region = self.metal.MTLRegionMake3D(0, 0, 0, columns, rows, depth)
+            for layer, picture in enumerate(() if pixels is None else pixels if layered else (pixels,)):
+                texture.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage_(region, 0, layer, picture, row, row * rows if solid else 0)
         return self._texture(texture, texture, version=0 if pixels is None else next(_VERSIONS))
 
     def _rows(self, address: int, held: _Object, backing: object, kind: "numpy.dtype[numpy.generic]", /) -> Buffer:
@@ -246,24 +251,26 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return Buffer(native=address, backing=backing, read=lambda: numpy.frombuffer(self._copied(size, copy), kind))
 
     def _texture(self, texture: _Object, backing: object, /, *, version: int = 0) -> Outcome[Texture]:
-        code, depth, rows, columns = (int(held()) for held in (texture.pixelFormat, texture.depth, texture.height, texture.width))
+        kind, code, layers, depth, rows, columns = (int(held()) for held in (texture.textureType, texture.pixelFormat, texture.arrayLength, texture.depth, texture.height, texture.width))
         found = self.formats.get(code)
         if found is None:
             return Error(Fault.of(Reason.OUTSIDE, "texture", code, member="a pixel format of whole lanes"))
         scalar, lanes = found
-        shape = (*((depth,) if int(texture.textureType()) == self.metal.MTLTextureType3D else ()), rows, columns, lanes)
+        layered = kind == self.metal.MTLTextureType2DArray
+        shape = (*((layers * depth,) if layered or kind == self.metal.MTLTextureType3D else ()), rows, columns, lanes)
         row = columns * lanes * numpy.dtype(scalar).itemsize
         origin, extent = self.metal.MTLOriginMake(0, 0, 0), self.metal.MTLSizeMake(columns, rows, depth)
 
-        def copy(encoder: _Object, target: _Object, /) -> object:
-            return encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_(
-                texture, 0, 0, origin, extent, target, 0, row, row * rows
-            )
+        def copy(encoder: _Object, target: _Object, /) -> None:
+            for layer in range(layers):
+                encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_(
+                    texture, layer, 0, origin, extent, target, layer * row * rows, row, row * rows
+                )
 
         def read() -> Pixels:
-            return numpy.frombuffer(self._copied(row * rows * depth, copy), scalar).reshape(shape)
+            return numpy.frombuffer(self._copied(row * rows * layers * depth, copy), scalar).reshape(shape)
 
-        return Ok(Texture(native=self.objc.pyobjc_id(texture), backing=backing, shape=shape, version=version, read=read))
+        return Ok(Texture(native=self.objc.pyobjc_id(texture), backing=backing, shape=shape, layered=layered, version=version, read=read))
 
     def _copied(self, size: int, copy: Callable[[_Object, _Object], object], /) -> bytearray:
         """Copies memory of the GPU a library keeps to itself, on a queue of its own as every library has finished when its call returns."""

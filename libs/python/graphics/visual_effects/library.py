@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Iterator, Mapping
 import ctypes
-from functools import cached_property
+from functools import cached_property, partial
 from itertools import chain, starmap
 from pathlib import Path
 from typing import ClassVar, Self
@@ -98,7 +98,7 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
             return Ok(Stream(native=handle))
 
         def uploaded(part: Kept, /) -> Outcome[tuple[Kept, Texture | Buffer]]:
-            held: Outcome[Texture | Buffer] = self.queue.upload_rows(part.values) if part.values.ndim == 1 else self.queue.upload(part.values)
+            held: Outcome[Texture | Buffer] = self.queue.upload_rows(part.values) if part.values.ndim == 1 else self.queue.upload(part.values, layered=part.layered)
             return held.map(lambda held: (part, held))
 
         return accumulated(map(uploaded, kept)).bind(created)
@@ -111,12 +111,10 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
             read(stream.native, rows, len(rows))
 
         def copied(row: ctypes.Structure, /) -> Outcome[Kept]:
-            stored = (
-                Ok(self.queue.buffer(row.object, numpy.dtype(numpy.uint8), keeper=stream).read()[: row.bytes])
-                if row.bytes
-                else self.queue.texture(row.object, keeper=stream).map(lambda held: held.read())
-            )
-            return stored.map(lambda values: Kept(pair=row.pair, role=row.role, identity=row.identity, values=values))
+            stated = partial(Kept, pair=row.pair, role=row.role, identity=row.identity)
+            if row.bytes:
+                return Ok(stated(values=self.queue.buffer(row.object, numpy.dtype(numpy.uint8), keeper=stream).read()[: row.bytes]))
+            return self.queue.texture(row.object, keeper=stream).map(lambda held: stated(values=held.read(), layered=held.layered))
 
         return accumulated(map(copied, rows))
 
