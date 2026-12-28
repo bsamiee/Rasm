@@ -66,11 +66,7 @@
         "width": 1,
         "formed": [
             { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.067, 0.041, 0.017] }, "pitch": 0.006, "relief": 0.00027, "mottle": 0.25, "patch": 0.13, "speckle": 0.18 }, "swell": { "amplitude": 0.003, "wavelength": 0.086, "finest": 0.014 } },
-            {
-                "stage": "material_litter",
-                "base": "bark_mulch",
-                "debris": { "bark": { "piece": { "length": 0.022, "thickness": 0.00074, "tilt": 0.038 }, "heap": { "share": 0.48, "depth": 0.00057, "draping": 0.89 }, "color": [[0, [0.116, 0.049, 0.029]]] }, "chip": { "heap": { "share": 0.022, "depth": 0.001 } } }
-            },
+            { "stage": "material_litter", "base": "bark_mulch", "debris": { "bark": { "piece": { "length": 0.022, "thickness": 0.00074, "tilt": 0.038 }, "heap": { "share": 0.48, "depth": 0.00057, "draping": 0.89 }, "color": [[0, [0.116, 0.049, 0.029]]] }, "chip": { "heap": { "share": 0.022, "depth": 0.001 } } } },
             {
                 "stage": "material_litter",
                 "base": "reindeer_lichen",
@@ -90,12 +86,7 @@
         "reference": "Moss Forest Ground_Textures",
         "width": 1,
         "formed": [
-            {
-                "stage": "material_bed",
-                "base": "silt",
-                "fines": { "body": { "color": [0.033, 0.028, 0.0041] }, "pitch": 0.006, "relief": 0.000105, "mottle": 0.41, "patch": 0.05, "speckle": 0.18 },
-                "swell": { "amplitude": 0.0039, "wavelength": 0.12, "finest": 0.025, "skew": 0.52 }
-            },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.033, 0.028, 0.0041] }, "pitch": 0.006, "relief": 0.000105, "mottle": 0.41, "patch": 0.05, "speckle": 0.18 }, "swell": { "amplitude": 0.0039, "wavelength": 0.12, "finest": 0.025, "skew": 0.52 } },
             {
                 "stage": "material_litter",
                 "base": "haircap",

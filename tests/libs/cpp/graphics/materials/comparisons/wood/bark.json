@@ -131,14 +131,14 @@
                 "heading": 1.57,
                 "strings": { "density": 0.23, "depth": 0.00037, "width": 0.0014, "length": 0.092 },
                 "variety": 0.35,
-                "faces": [{ "base": "fern", "skin": { "relief": 0.00037, "body": { "color": [0.063, 0.049, 0.041] }, "patch": 0.102, "mottle": 0.46 }, "scales": { "shedding": { "amplitude": 0.00148 } } }]
+                "faces": [{ "base": "fern", "skin": { "relief": 0.00037, "body": { "color": [0.063, 0.049, 0.041] }, "patch": 0.102, "mottle": 0.46 }, "scales": { "shedding": { "amplitude": 0.0022 } } }]
             },
             {
                 "stage": "material_growth",
                 "base": "lichen",
                 "years": { "age": 24 },
                 "cover": {
-                    "fronts": { "sites": { "delay": 24, "speed": 0.00223, "raggedness": 0.54, "sizes": { "least": 0.0014, "most": 0.12, "reach": 0.19, "bare": 0.13, "exponent": 0.97, "contrast": 0.44 } }, "seed": 67 },
+                    "fronts": { "sites": { "delay": 39, "speed": 0.00178, "raggedness": 0.54, "sizes": { "least": 0.0014, "most": 0.12, "reach": 0.19, "bare": 0.13, "exponent": 0.97, "contrast": 0.44 } }, "seed": 67 },
                     "matter": { "fresh": { "color": [0.255, 0.234, 0.219] }, "aged": { "color": [0.23, 0.217, 0.17] } },
                     "thickness": 0.00089
                 }
@@ -149,9 +149,22 @@
                 "name": "moss",
                 "years": { "age": 24 },
                 "cover": {
-                    "thickness": 0.0018,
-                    "fronts": { "sites": { "delay": 13, "speed": 0.0032, "sizes": { "least": 0.00089, "most": 0.126, "exponent": 1.13, "reach": 0.26, "contrast": 0.71, "bare": 0.24 } }, "seed": 71 },
-                    "matter": { "fresh": { "color": [0.166, 0.149, 0.026] }, "aged": { "color": [0.031, 0.024, 0.012] } }
+                    "thickness": 0.0037,
+                    "fronts": { "sites": { "delay": 8, "speed": 0.0042, "sizes": { "least": 0.00089, "most": 0.131, "exponent": 0.986, "reach": 0.17, "contrast": 0.71, "bare": 0.094 } }, "seed": 71, "drift": [0, 0.006] },
+                    "matter": { "fresh": { "color": [0.103, 0.112, 0.012] }, "aged": { "color": [0.028, 0.021, 0.004] } },
+                    "crust": { "sites": { "sizes": { "most": 0.012, "least": 0.00034, "reach": 0.04 } }, "crystal": 0.00089, "variation": 0.73, "aging": { "most": 0.048, "reach": 0.098 }, "crumble": 0.23 },
+                    "hem": 0.00078
+                }
+            },
+            {
+                "stage": "material_growth",
+                "base": "shield_lichen",
+                "years": { "age": 20 },
+                "cover": {
+                    "fronts": { "seed": 89, "sites": { "speed": 0.00048, "delay": 76, "sizes": { "least": 0.00052, "most": 0.047, "reach": 0.12, "contrast": 0.57, "bare": 0.23, "exponent": 1.43 } }, "preference": { "least": 0.13, "moisture": 0.32 } },
+                    "matter": { "fresh": { "color": [0.269, 0.258, 0.206] }, "aged": { "color": [0.195, 0.176, 0.123] } },
+                    "thickness": 0.00042,
+                    "lobes": { "reach": 0.004, "width": 0.0021, "lift": 0.0003 }
                 }
             }
         ]

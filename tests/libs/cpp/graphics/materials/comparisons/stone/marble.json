@@ -148,21 +148,7 @@
                 "veins": {
                     "cement": {
                         "fractures": {
-                            "network": {
-                                "walls": { "amplitude": 0.0057, "wavelength": 0.19, "hurst": 0.71 },
-                                "rounding": 0.006,
-                                "division": 0.75,
-                                "maturity": 0.86,
-                                "aperture": 0.0033,
-                                "taper": 0.8,
-                                "share": 0.89,
-                                "aperture_spread": 1.34,
-                                "zoning": 0.91,
-                                "zone": 0.61,
-                                "finest": 0.014,
-                                "turn": 1.04,
-                                "spread": 0.89
-                            },
+                            "network": { "walls": { "amplitude": 0.0057, "wavelength": 0.19, "hurst": 0.71 }, "rounding": 0.006, "division": 0.75, "maturity": 0.86, "aperture": 0.0033, "taper": 0.8, "share": 0.89, "aperture_spread": 1.34, "zoning": 0.91, "zone": 0.61, "finest": 0.014, "turn": 1.04, "spread": 0.89 },
                             "filling": { "opacity": 0.52, "bead": 0.015, "beading": 0.68, "body": { "color": [0.416, 0.397, 0.36] }, "core": { "color": [0.58, 0.55, 0.49] }, "margin_width": 0.0004 }
                         }
                     },
@@ -311,36 +297,14 @@
                                 "zoning": 0.33,
                                 "share": 0.94
                             },
-                            "filling": {
-                                "body": { "color": [0.295, 0.159, 0.065] },
-                                "core": { "color": [0.75, 0.501, 0.207] },
-                                "margin": { "base": "dense", "color": [0.06, 0.027, 0.014] },
-                                "margin_width": 0.0009,
-                                "alteration": [0.56, 0.32, 0.28],
-                                "alteration_reach": 0.008,
-                                "beading": 0.32,
-                                "opacity": 0.95
-                            }
+                            "filling": { "body": { "color": [0.295, 0.159, 0.065] }, "core": { "color": [0.75, 0.501, 0.207] }, "margin": { "base": "dense", "color": [0.06, 0.027, 0.014] }, "margin_width": 0.0009, "alteration": [0.56, 0.32, 0.28], "alteration_reach": 0.008, "beading": 0.32, "opacity": 0.95 }
                         }
                     },
                     "long_veins": {
                         "width": 0.0068,
                         "spacing": 0.57,
                         "fractures": {
-                            "network": {
-                                "attitude": { "strike": 0.65 },
-                                "walls": { "amplitude": 0.007, "wavelength": 0.29, "hurst": 0.76, "finest": 0.003 },
-                                "bend": 0.127,
-                                "branches": 3,
-                                "branch_angle": 0.36,
-                                "branch_length": 0.3,
-                                "taper": 0.72,
-                                "seed": 94,
-                                "turn": 0.75,
-                                "sheets": 3,
-                                "ratio": 0.46,
-                                "arrest": 0.25
-                            },
+                            "network": { "attitude": { "strike": 0.65 }, "walls": { "amplitude": 0.007, "wavelength": 0.29, "hurst": 0.76, "finest": 0.003 }, "bend": 0.127, "branches": 3, "branch_angle": 0.36, "branch_length": 0.3, "taper": 0.72, "seed": 94, "turn": 0.75, "sheets": 3, "ratio": 0.46, "arrest": 0.25 },
                             "filling": { "body": { "color": [0.324, 0.121, 0.044] }, "core": { "color": [0.719, 0.39, 0.13] }, "margin": { "base": "dense", "color": [0.093, 0.027, 0.009] }, "banding": 0.84, "band": 0.002, "bead": 0.044, "beading": 0.34, "feathering": 0.08 }
                         },
                         "length": 2.86

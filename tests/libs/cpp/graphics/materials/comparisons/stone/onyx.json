@@ -57,12 +57,7 @@
                 },
                 "veils": { "size": 0.021, "stretch": 2.5, "contrast": 0.28, "hurst": 0.39 },
                 "growth": { "relief": 0.014 },
-                "strata": {
-                    "fringe": { "content": [0.395, 0.092, 0.18], "share": 2.5 },
-                    "milky": { "content": [0.11, 0.025, 0.564], "share": 3.1, "thickness": 0.015 },
-                    "banded": { "content": [0.354, 0.081, 0.162], "share": 4.4, "lamination": 0.97 },
-                    "botryoidal": { "content": [0.24, 0.076, 0.27] }
-                },
+                "strata": { "fringe": { "content": [0.395, 0.092, 0.18], "share": 2.5 }, "milky": { "content": [0.11, 0.025, 0.564], "share": 3.1, "thickness": 0.015 }, "banded": { "content": [0.354, 0.081, 0.162], "share": 4.4, "lamination": 0.97 }, "botryoidal": { "content": [0.24, 0.076, 0.27] } },
                 "mottle": { "size": 0.067, "stretch": 3.4, "contrast": 0.46, "hurst": 0.56 },
                 "veins": { "healed": { "width": 0.0025, "spacing": 0.4, "fractures": { "filling": { "opacity": 0.66 }, "motion": { "offset": 0.006 } } } },
                 "partings": { "break in growth": { "seam": { "occupancy": 0.14 } }, "white": { "seam": { "thickness": 0.0056, "occupancy": 0.28, "gradation": 0.007 } } }
@@ -94,12 +89,7 @@
                 "veins": { "healed": { "width": 0, "fractures": { "network": { "aperture": 0 } } } },
                 "veils": { "size": 0.021, "stretch": 2.5, "contrast": 0.28, "hurst": 0.39 },
                 "growth": { "relief": 0.014 },
-                "strata": {
-                    "fringe": { "content": [0.395, 0.092, 0.18], "share": 2.5 },
-                    "milky": { "content": [0.11, 0.025, 0.564], "share": 3.1, "thickness": 0.015 },
-                    "banded": { "content": [0.354, 0.081, 0.162], "share": 4.4, "lamination": 0.97 },
-                    "botryoidal": { "content": [0.24, 0.076, 0.27] }
-                },
+                "strata": { "fringe": { "content": [0.395, 0.092, 0.18], "share": 2.5 }, "milky": { "content": [0.11, 0.025, 0.564], "share": 3.1, "thickness": 0.015 }, "banded": { "content": [0.354, 0.081, 0.162], "share": 4.4, "lamination": 0.97 }, "botryoidal": { "content": [0.24, 0.076, 0.27] } },
                 "partings": { "break in growth": { "seam": { "occupancy": 0.14 } }, "white": { "seam": { "thickness": 0.0056, "occupancy": 0.28, "gradation": 0.007 } } }
             },
             { "stage": "material_abrasion", "base": "polished" }

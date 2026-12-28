@@ -188,7 +188,8 @@ struct Crystal_section {
             const auto cloud = [&](const material_cloud patch, const uint stream) {
                 const Surface_location local = restored.location();
                 const float3 span = patch.size * float3(patch.stretch, 1.0F, patch.stretch);
-                return self_affine<shading_octaves_limit_count>(restored.place(), local.tile(), span, patch.hurst, finest_relief, 0.0F, gradient_steepness, gradient_noise(branch(growth.seed, stream))).height;
+                return self_affine<shading_octaves_limit_count>(restored.place(), local.tile(), span, patch.hurst, finest_relief, 0.0F, gradient_steepness, gradient_noise(branch(growth.seed, stream)))
+                    .height;
             };
             const Dual<3> strength = zones.size * zones.contrast > 0.0F ? uneven(cloud(zones, 1U), zones.contrast) : Dual<3>(1.0F);
             const Dual<3> drift = mottle.size * mottle.contrast > 0.0F ? cloud(mottle, 2U) * mottle.contrast : Dual<3>();
