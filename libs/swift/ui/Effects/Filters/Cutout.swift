@@ -57,14 +57,12 @@ internal import ShadingLayout
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Cutout: SweptEffect {
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         try look.held.reach(size: frame.pixels, halved: frame.held?.halvings ?? 0, gathering: false, beforeScene: scene != nil, keepingCoverage: look.half_life > 0)
     }
 
-    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
+    func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
         try frame.held.map { survey throws(RenderingError) in
             let reach = try look.held.reach(size: survey.size, halved: survey.halvings, gathering: true, beforeScene: scene != nil, keepingCoverage: look.half_life > 0)
             return [EffectSweep(reach: reach) { textures, frame, window, graph throws(RenderingError) in
