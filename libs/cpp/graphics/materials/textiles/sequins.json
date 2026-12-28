@@ -23,7 +23,7 @@
             "lean": 0.09,
             "shade": 0.06,
             "thickness": 0.00015,
-            "thread": [0.4, 0.36, 0.3],
+            "thread_color": [0.4, 0.36, 0.3],
             "thread_diameter": 0.00015,
             "seed": 1
         },

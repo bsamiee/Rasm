@@ -35,7 +35,7 @@ typedef struct material_stitch_lines {
 } material_stitch_lines;
 
 typedef struct ROLE(finish, 0.05F) material_stitching {
-    material_cord thread MEANING("Thread of the stitches, a diameter of 0 for none");
+    material_cord cord MEANING("Thread of the stitches, a diameter of 0 for none");
     material_course stitch MEANING("Course of the thread through one stitch: along in stitch lengths, across in stitch widths, up in thicknesses of the thread over the cloth, below 0 under it");
     material_cord couched MEANING("Cord laid along the lines for the stitches to hold down, a diameter of 0 for none");
     material_stitch_lines lines MEANING("Straight lines sewn all over");
@@ -279,7 +279,7 @@ inline auto material_stitching::visited(const Dual_vector<2, 2> at, const Stitch
 inline auto material_stitching::drawn(const Surface_state held) const -> Drawn_cloth {
     const Surface_location at = held.site;
     const auto place = Dual_vector<2, 2>{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}};
-    const float thickness = thread.strand.diameter > 0.0F ? 2.0F * thread.formed().rise : 0.0F;
+    const float thickness = cord.strand.diameter > 0.0F ? 2.0F * cord.formed().rise : 0.0F;
     const float hole = 0.6F * thickness;
     const float width = at.footprint();
     const float edge = spread();
@@ -338,7 +338,7 @@ inline auto material_drawn_cloth::operator()(const Surface_state held) const -> 
     const auto place = Dual_vector<2, 2>{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}};
     const auto moved = [&] {
         const Shift shift = stitching.visited(place, stitching.lined(held.period), stitching.breadth() + 6.0F * fall, Shift{}, [&](const Shift sum, const Stitch_line line) -> Shift {
-            const float side = metal::max(spread * line.width, 0.5F * stitching.thread.strand.diameter + FLT_EPSILON);
+            const float side = metal::max(spread * line.width, 0.5F * stitching.cord.strand.diameter + FLT_EPSILON);
             const float beyond = metal::abs(line.across.value) - side;
             const bool under = beyond < 0.0F;
             const float held_back = metal::exp(-metal::max(beyond, 0.0F) / fall);
@@ -358,11 +358,11 @@ inline auto material_drawn_cloth::operator()(const Surface_state held) const -> 
 // --- [THREADS]
 
 inline auto material_stitching::threaded(const Surface_state ground) const -> Surface_state {
-    const bool sewing = thread.strand.diameter > 0.0F && points() > 3U;
+    const bool sewing = cord.strand.diameter > 0.0F && points() > 3U;
     const bool holding = couched.strand.diameter > 0.0F;
-    const Cord_form form = thread.formed();
+    const Cord_form form = cord.formed();
     const Cord_form laid = couched.formed();
-    const material_yarn whole = thread.whole(form);
+    const material_yarn whole = cord.whole(form);
     const float thickness = 2.0F * form.rise;
     const float edge = spread();
     const float stride = stitch.stride(float3(size, thickness));
@@ -393,7 +393,7 @@ inline auto material_stitching::threaded(const Surface_state ground) const -> Su
                                 .heading = line.heading,
                                 .scale = float3(line.stitch, line.width, thickness),
                                 .stride = stride,
-                                .flatness = 1.0F - thread.compression,
+                                .flatness = 1.0F - cord.compression,
                                 .ground = 0.0F,
                                 .key = key.z},
                             footprint);
@@ -427,14 +427,14 @@ inline auto material_stitching::threaded(const Surface_state ground) const -> Su
             figure.field == 0U ? 1.0F : metal::saturate(0.5F - figure.mean(ground.site.point.xy, metal::float2x2(ground.site.dx.xy, ground.site.dy.xy)) / metal::max(width, FLT_EPSILON));
         return visited(Dual_vector<2, 2>::variables(ground.site.point.xy), set, reach, Cloth_sample{}, [&](const Cloth_sample sum, const Stitch_line line) {
             const Dual<2> ended = line.within(width);
-            const Cloth_sample threads = sewing ? thread.averaged(form, rotation(line.heading) * bearing(leaning)) * (covered(line, across) * ended * (filled * inside)) : Cloth_sample{};
+            const Cloth_sample threads = sewing ? cord.averaged(form, rotation(line.heading) * bearing(leaning)) * (covered(line, across) * ended * (filled * inside)) : Cloth_sample{};
             const Cloth_sample cords = holding ? couched.averaged(laid, line.heading) * (covered(line, 2.0F * laid.breadth) * ended) : Cloth_sample{};
             const Cloth_sample seen = threads + cords * (1.0F - threads.area());
             return sum + seen * (1.0F - metal::min(sum.cover, 1.0F));
         });
     };
     const auto shown = [&] {
-        const float finest = sewing ? thread.strand.diameter : couched.strand.diameter;
+        const float finest = sewing ? cord.strand.diameter : couched.strand.diameter;
         const Surface_state flat = ground.with<&Surface_state::stock>(ground.site);
         const Cloth_sample sample = sample_filtered_cloth<3U>(ground.site, finest, near, far);
         return sample.bedded(flat).with<&Surface_state::stock>(ground.stock);
@@ -445,7 +445,7 @@ inline auto material_stitching::threaded(const Surface_state ground) const -> Su
 inline auto material_stitching::operator()(const Surface_state held) const -> Surface_state {
     const auto pulled = [&] {
         const Drawn_cloth cloth = drawn(held);
-        const float hole = 0.6F * thread.strand.diameter;
+        const float hole = 0.6F * cord.strand.diameter;
         const Surface_state ground = held.raised(cloth.rise - cloth.holes * hole);
         return threaded(ground.with<&Surface_state::pores, &Surface_state::local_visibility>(max(ground.pores, cloth.holes), ground.local_visibility * (1.0F - 0.5F * cloth.holes.value)));
     };
@@ -457,7 +457,7 @@ inline auto material_stitching::operator()(const Surface_state held) const -> Su
 template <typename Finish>
 inline auto material_quilting::over(const Surface_state held, const Finish finish) const -> Surface_state {
     const Surface_location at = held.site;
-    const float hole = 0.6F * seam.thread.strand.diameter;
+    const float hole = 0.6F * seam.cord.strand.diameter;
     const float2 halfway = metal::select(float2(0.0F), 0.5F * seam.lines.pitch, seam.lines.pitch > 0.0F);
     const float farthest = reach > 0.0F ? reach : metal::max(halfway.x, halfway.y);
     const auto place = Dual_vector<2, 2>{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}};

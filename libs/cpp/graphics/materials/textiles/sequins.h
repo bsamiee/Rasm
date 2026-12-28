@@ -50,7 +50,7 @@ typedef struct ROLE(finish, 0.1F) material_sequins {
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.0F, "Standard deviation of the lean of a piece, which makes each flash alone") USUAL(0.03F, 0.3F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of tone between pieces") USUAL(0.0F, 0.2F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Thickness of a piece") USUAL(0.00005F, 0.0003F);
-    packed_float3 thread COLOR("Color of the thread that runs from hole to hole, linear Rec.709");
+    packed_float3 thread_color COLOR("Color of the thread that runs from hole to hole, linear Rec.709");
     float thread_diameter PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Diameter of that thread") USUAL(0.0001F, 0.0003F);
     uint32_t seed MEANING("Draw of the pieces");
     STAGE
@@ -78,7 +78,7 @@ typedef struct ROLE(finish, 0.1F) material_beadwork {
 struct Sewn_piece {
     Dual<2> rise = -0x1p20F;
     Dual<2> cover = 0.0F;
-    Dual<2> thread = 0.0F;
+    Dual<2> string = 0.0F;
     uint4 key = 0U;
     bool turned = false;
 };
@@ -176,7 +176,7 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
     const auto shown = [&](const Surface_state ground, const Sewn_piece piece) {
         const float tone = shade > 0.0F ? metal::exp(shade * normal_quantile(unit_draws(piece.key).y)) : 1.0F;
         const auto body = piece.turned ? back.surface(tone) : face.surface(tone);
-        const auto strung = piece.thread.value > 0.0F ? phase_mixed(body, dielectric_surface(float3(thread), 0.5F), piece.thread.value) : body;
+        const auto strung = piece.string.value > 0.0F ? phase_mixed(body, dielectric_surface(float3(thread_color), 0.5F), piece.string.value) : body;
         const Surface_state laid = ground.replaced(strung, piece.cover, held.constituent + 1U);
         const bool seen_first = piece.cover.value > 0.5F;
         return laid.with<&Surface_state::element, &Surface_state::conductor>(seen_first ? piece.key.z : ground.element, seen_first ? Band_spectrum{} : ground.conductor);
