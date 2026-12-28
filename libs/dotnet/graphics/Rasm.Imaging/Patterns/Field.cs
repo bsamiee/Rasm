@@ -86,7 +86,11 @@ public class Field {
     private static RecordField<field_picture> Pictured(field_picture laid, WrapMode sides, Option<Picture> picture, Option<Sampling> sampling)
         => Of(laid with {
             sides = new[] { sides, sides, sides },
-            sampling = sampling.Map(static held => held.Map(nearest: field_sampling.nearest, linear: field_sampling.linear, cubic: field_sampling.smooth, lanczos: field_sampling.smooth)).IfNone(field_sampling.linear),
+            sampling = sampling.Map(static held => held switch {
+                Sampling.Nearest => field_sampling.nearest,
+                Sampling.Linear => field_sampling.linear,
+                Sampling.Cubic or Sampling.Lanczos => field_sampling.smooth,
+            }).IfNone(field_sampling.linear),
         }).Showing(static (ref field_picture held) => ref held.picture, picture);
 
     // --- [NUMBERS]

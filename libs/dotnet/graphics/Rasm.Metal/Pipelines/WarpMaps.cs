@@ -66,7 +66,7 @@ internal static class WarpMaps {
                .Map(static steps => s_moment.Followed(steps))).As()
            from record in BoundRecord.Of<Warp_sampling, KernelResource>(bind => new Warp_sampling {
                softened = warp.Softened.Map<metal_table_texture>(picture => bind(picture)).IfNone(default(metal_table_texture)),
-               sampling = warp.Sampler.Sampling.Code, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across, down = warp.Sampler.Down,
+               sampling = warp.Sampler.Sampling, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across, down = warp.Sampler.Down,
                share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
                fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
                shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
@@ -141,7 +141,7 @@ internal static class WarpMaps {
 
         Fin<BoundRecord<KernelResource>> Read(Picture plane, warp_reading reading, Matrix4x4 gain, float carried = 0f)
             => BoundRecord.Of<Warp_picture, KernelResource>(bind => new Warp_picture {
-                map = Of(warp_map_code.picture), reading = reading, plane = bind(plane), gain = gain, sampling = Sampling.Linear.Code, reach = Sampling.Linear.Reach, carried = carried,
+                map = Of(warp_map_code.picture), reading = reading, plane = bind(plane), gain = gain, sampling = Sampling.Linear, reach = Sampling.Linear.Reach, carried = carried,
             });
     }
 
