@@ -316,12 +316,11 @@
             {
                 "base": "weathered_clamp",
                 "stage": "material_fired_clay",
-                "units": { "size": [0.16, 0.082], "joint": [0.014, 0.014], "edge": { "width": 0.021, "depth": 0.009, "corner": 0.02 } },
-                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.143, 0.085, 0.065] } } } } },
-                "kiln": { "temperature": 1263, "lots": { "salmon": { "mixture": 0.13, "stray": 0.06 } } }
+                "units": { "size": [0.215, 0.101], "joint": [0.011, 0.011], "edge": { "width": 0.023, "depth": 0.011, "corner": 0.023, "chips": { "share": 0.6, "size": 0.081, "slope": 0.42 } }, "tolerance": { "thickness": 0.0058, "lippage": [0.003, 0.0026] } },
+                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.145, 0.075, 0.058] } } } } },
+                "kiln": { "temperature": 1302, "lots": { "salmon": { "mixture": 0.13, "stray": 0.06 } }, "drift": 14, "flames": [], "kissed": { "band": 0 } }
             },
-            { "stage": "material_pointing", "base": "receded_lime", "smear": 0.47, "reach": 0.051, "joint": { "recess": 0.004 }, "mortar": { "matrix": { "body": { "color": [0.155, 0.103, 0.068] } } } },
-            { "chain": "exposed_masonry", "fields": { "years": { "stage": "field_value", "unit": "year", "value": 120, "least": 0, "most": 1000 } } }
+            { "stage": "material_pointing", "base": "receded_lime", "smear": 0.55, "reach": 0.034, "joint": { "recess": 0.008 }, "mortar": { "matrix": { "body": { "color": [0.128, 0.081, 0.061] } } }, "crumble": 0.069, "missing": 0.09, "cavity": 0.016 }
         ]
     },
     {
@@ -361,20 +360,31 @@
                 "base": "clinker",
                 "units": {
                     "size": [0.155, 0.066],
-                    "joint": [0.013, 0.013],
+                    "joint": [0.009, 0.009],
                     "bond": "running",
                     "tolerance": "salvaged",
-                    "edge": { "base": "worn", "corner": 0.009, "chips": { "share": 0.48, "size": 0.048 } },
+                    "edge": { "base": "worn", "corner": 0.012, "chips": { "share": 0.58, "size": 0.051, "slope": 0.27 }, "width": 0.008, "depth": 0.005 },
                     "lots": [
                         { "name": "red", "share": 0.86 },
                         { "name": "brown", "share": 0.14 }
                     ]
                 },
-                "clays": { "iron_rich": { "body": { "matrix": { "body": { "color": [0.076, 0.054, 0.042] }, "relief": 0.00017, "mottle": 0.15, "pitch": 0.007 } } } },
-                "kiln": { "temperature": 1393, "drift": 10, "lots": { "red": { "reduction": 0.72, "spread": 14 }, "brown": { "reduction": 0.61, "temperature": 24, "spread": 17 } } }
+                "clays": { "iron_rich": { "body": { "matrix": { "body": { "color": [0.076, 0.054, 0.042] }, "relief": 0.00017, "mottle": 0.27, "pitch": 0.007 } } } },
+                "kiln": { "temperature": 1393, "drift": 10, "lots": { "red": { "reduction": 0.72, "spread": 14 }, "brown": { "reduction": 0.29, "temperature": 24, "spread": 17 } }, "arris": -54, "margin": 0.004 }
             },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.17, 0.155, 0.133] } } }, "joint": { "recess": 0.004, "hollow": 0.0008, "splay": 0 }, "smear": 0.4, "reach": 0.009, "stray": 0.00075, "run": 0.32 },
-            { "chain": "exposed_masonry", "fields": { "years": { "stage": "field_value", "value": 45, "unit": "year", "least": 0, "most": 1000 } } }
+            {
+                "stage": "material_pointing",
+                "base": "cement",
+                "mortar": { "matrix": { "body": { "color": [0.083, 0.071, 0.058] }, "mottle": 0.29, "speckle": 0.29, "pitch": 0.016, "relief": 0.00062 } },
+                "joint": { "recess": 0.004, "hollow": 0.0008, "splay": 0 },
+                "smear": 0.43,
+                "reach": 0.017,
+                "stray": 0.0017,
+                "run": 0.32,
+                "missing": 0.07,
+                "crumble": 0.075,
+                "cavity": 0.012
+            }
         ]
     },
     {

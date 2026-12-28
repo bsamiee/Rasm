@@ -178,8 +178,11 @@
         "reference": "Rectangular Ceramic Glossy Tile_14244_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.081, 0.354] } },
-            { "chain": "matched_glaze", "fields": { "color": { "stage": "field_value", "value": [0.136, 0.049, 0.058, 1] }, "roughness": { "stage": "field_value", "value": 0.4 } } }
+            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.081, 0.354], "joint": [0.004, 0.004], "edge": { "width": 0.003, "depth": 0.0019, "corner": 0.0016 } } },
+            { "stage": "material_matrix", "body": { "color": [0.136, 0.049, 0.058], "roughness": 0.52, "ior": 1.52 } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.044, 0.042, 0.041] } } },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "film": { "roughness": 0.4 } } } }] },
+            { "stage": "material_pointing", "base": "tile_grout", "joint": { "recess": 0.0028, "hollow": 0.0002 }, "mortar": { "matrix": { "body": { "color": [0.232, 0.124, 0.122] } } } }
         ]
     },
     {
