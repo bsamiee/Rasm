@@ -16,7 +16,7 @@
         "handmade_brick": ["brick/polyhaven-castle-brick-02-red"],
         "reclaimed_brick": ["brick/reclaimed-lime-mortar"],
         "sandfaced_brick": ["brick/sandfaced-yellow"],
-        "material_concrete/torn_board_marked": ["concrete/board-form-damaged"],
+        "torn_board_formed_concrete_wall": ["concrete/board-form-damaged"],
         "polished_concrete_floor": ["concrete/honed-polished-8663"],
         "material_concrete/washed_sand": ["concrete/bare-13"],
         "trowelled_concrete_floor": ["concrete/poured-floor"],
