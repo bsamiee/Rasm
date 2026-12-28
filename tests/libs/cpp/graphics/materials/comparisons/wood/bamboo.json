@@ -25,9 +25,9 @@
         "reference": "Bamboo Wood Varnished_Substance",
         "width": 0.36,
         "formed": [
-            { "stage": "material_units", "base": "plank_floor", "size": [1.8, 0.0196] },
+            { "stage": "material_units", "base": "plank_floor", "size": [1.8, 0.0196], "joint": [0.00009, 0.00008], "edge": { "width": 0.00016, "depth": 0.000046 }, "depth": 0.00034 },
             { "stage": "material_sawing", "base": "strip", "pith_scatter": 0.002 },
-            { "stage": "material_culm", "base": "carbonized", "ground": [0.68, 0.38, 0.17], "strand": [0.41, 0.21, 0.091], "nodes": { "color": [0.486, 0.225, 0.104] }, "strands": { "diameter": 0.00036, "spread": 0.61, "disorder": 0.31 }, "fibers": { "bundle": 0.00031, "length": 0.019, "contrast": 0.41 } },
+            { "stage": "material_culm", "base": "carbonized", "ground": [0.648, 0.351, 0.147], "strand": [0.41, 0.21, 0.091], "nodes": { "color": [0.627, 0.322, 0.129] }, "strands": { "diameter": 0.00036, "spread": 0.61, "disorder": 0.31 }, "fibers": { "bundle": 0.00061, "length": 0.007, "contrast": 0.82 } },
             { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }
         ]
     }
