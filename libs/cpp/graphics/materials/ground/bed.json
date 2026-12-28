@@ -120,6 +120,7 @@
         }
     },
     "material_bed": {
+        "rolled_asphalt": { "base": "stone_mastic_asphalt", "source": "Compacted wearing course with exposed binder. Stone volume and texture estimated.", "fines": { "skin": { "thickness": 0 }, "hurst": 0.52 }, "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74 } } } },
         "crushed_stone": {
             "fines": { "body": { "color": [0.17, 0.145, 0.125], "roughness": 0.92, "ior": 1.5, "hardness": 0.06 }, "pitch": 0.002, "relief": 0.0004, "hurst": 0.74, "speckle": 0.2, "porosity": 0.4, "seed": 3 },
             "swell": { "amplitude": 0.003, "wavelength": 1.16, "hurst": 0.6, "ductility": 0.8 },
@@ -503,6 +504,60 @@
             "fines": { "seed": 102 },
             "stones": { "aggregate": { "packing": { "grading": "astm_4", "volume": 0.68, "alignment": 0.6, "seed": 103 }, "parts": { "granite": { "share": 0.2 }, "basalt": { "share": 0.2 }, "limestone": { "share": 0.6 } } }, "exposure": { "cut": 0.01, "recess": 0.006 } },
             "source": "studies/evidence/masonry/ground.md [03]: crushed stone ASTM #4 of 19 to 50 mm, bound from above"
+        }
+    },
+    "chains": {
+        "tracked_asphalt": {
+            "width": 4,
+            "source": "New asphalt with light tire wear. The track spacing, spread and rubber left by the tires are estimates.",
+            "fields": { "tracks": { "stage": "field_stroke", "waypoints": "M0 1H4M0 3H4", "width": 1, "reach": 1.41, "period": [4, 4] } },
+            "stages": [
+                {
+                    "stage": "material_bed",
+                    "base": "new_asphalt",
+                    "fines": { "body": { "color": [0.119, 0.118, 0.114] }, "skin": { "thickness": 0 }, "pitch": 0.038, "mottle": 0.095, "patch": 0.84, "relief": 0.00031, "speckle": 0.086 },
+                    "stones": { "film": 0.000067, "stripping": 0.001, "adhesion": 0.19, "roughness": 0.78 },
+                    "swell": { "amplitude": 0.00091, "wavelength": 0.37, "direction": 0, "stretch": 21, "hurst": 0.74 }
+                },
+                {
+                    "stage": "material_mixture",
+                    "name": "wheel_paths",
+                    "share": {
+                        "field": "tracks",
+                        "knots": [
+                            [0, 0.32],
+                            [0.42, 0.23],
+                            [1.1, 0]
+                        ],
+                        "blend": "smooth"
+                    },
+                    "contrast": 0,
+                    "with": [{ "stage": "material_matrix", "body": { "color": [0.036, 0.035, 0.033], "roughness": 0.61, "ior": 1.52 }, "pitch": 0.014, "relief": 0.00021, "speckle": 0.215 }]
+                }
+            ]
+        },
+        "tire_marks": {
+            "width": 4,
+            "source": "Rubber left by repeated traffic, worn with the underlying binder. Spread of the tracks, load and exposure estimated.",
+            "fields": { "tracks": { "stage": "field_stroke", "waypoints": "M0 1H4M0 3H4", "width": 1, "reach": 1.41, "period": [4, 4] } },
+            "stages": [
+                {
+                    "stage": "material_mixture",
+                    "name": "tire_rubber",
+                    "share": {
+                        "field": "tracks",
+                        "knots": [
+                            [0, 0.39],
+                            [0.54, 0.21],
+                            [1.38, 0]
+                        ],
+                        "blend": "smooth"
+                    },
+                    "contrast": 0,
+                    "with": [{ "stage": "material_matrix", "body": { "color": [0.014, 0.013, 0.013], "roughness": 0.71, "ior": 1.52 }, "speckle": 0.17, "pitch": 0.011, "relief": 0.00022 }]
+                },
+                { "stage": "material_abrasion", "base": "weathered_binder", "years": 5 }
+            ]
         }
     }
 }
