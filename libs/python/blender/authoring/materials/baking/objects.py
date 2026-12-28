@@ -98,8 +98,8 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         stated = next((design for _, held in ranked for design in MaterialDesign.of(held).to_option().to_list()), None)
         sampled = settings or (BakeSettings() if stated is None else stated.settings(unit))
         excluded = frozenset(() if stated is None or stated.excluded is None else stated.excluded.all_objects)
-        named = frozenset(name for tree in bpy.data.node_groups if isinstance(tree, DesignTree) for name in tree.attributes)
-        groups = None if surfaces else named & {group.name for group in item.vertex_groups}
+        weights = frozenset(group.name for group in item.vertex_groups)
+        groups = None if surfaces else weights.intersection(name for tree in (bpy.data.node_groups if weights else ()) if isinstance(tree, DesignTree) for name in tree.attributes)
         asked = (item, sampled.uv_map, sampled.space, sampled.surroundings, excluded, groups, len(own))
 
         def dressed(held: UnwrappedObject, /) -> Outcome[Self]:

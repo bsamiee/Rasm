@@ -112,14 +112,14 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
             """Lays a design over the texels, going on from the raster of the design before an edit where it lies the same way."""
             atlas = domain.atlas(groups, self.pitch)
             chosen: RasterOptions = options if atlas.slots is None else {**options, "slot": groups.index(slots) + 1}
-            lying = plain(chosen)
+            lying = groups, self.pitch, plain(chosen)
             match domain.formed.get(slots):
-                case held, earlier, Raster(edited=edited) if held is atlas and earlier == lying and edited is not None:
+                case earlier, Raster(edited=edited) if earlier == lying and edited is not None:
                     raster = edited(program, atlas.given)
                 case _:
                     raster = program.raster(atlas, **chosen)
             for made in raster.to_option().to_list():
-                domain.formed[slots] = atlas, lying, made
+                domain.formed[slots] = lying, made
             return raster
 
         def joined(parts: tuple[tuple[frozenset[int], Raster], ...], /) -> Outcome[Raster]:

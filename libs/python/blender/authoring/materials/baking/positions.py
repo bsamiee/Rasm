@@ -55,7 +55,7 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `sky`: Way the sky stands open to each texel, right, down and outward, with the open share in the fourth lane, for an object read among others
     - `curvature`: Measures the largest and smallest curvature in 1/m of such an object within some radii in meters, one plane for each
     - `painted`: Plane of what is painted on the mesh under a name, `None` where nothing is. Colors are in linear Rec.709 with their alpha, and it is 0 where nothing lies
-    - `formed`: Newest raster of the design in some slots, with the texels and the options it lies by. An edited design goes on from it, so only the changed stage and those behind it are formed again
+    - `formed`: Newest raster of the design in some slots, with how it lies. An edited design goes on from it, so only the changed stage and those behind it are formed again, and those that read a curvature measured since
     """
 
     receiver: bpy.types.Object
@@ -69,7 +69,7 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     sky: Supply | None = None
     curvature: Callable[[tuple[float, ...]], Generator[float, None, Outcome[tuple[Plane, ...]]]] | None = None
     painted: Callable[[str], Plane | None] = dict[str, Plane]().get
-    formed: dict[frozenset[int], tuple[Atlas, object, Raster]] = msgspec.field(default_factory=dict)
+    formed: dict[frozenset[int], tuple[object, Raster]] = msgspec.field(default_factory=dict)
     _curved: dict[float, Supply] = msgspec.field(default_factory=dict)
     _laid: dict[object, Atlas] = msgspec.field(default_factory=dict)
 
