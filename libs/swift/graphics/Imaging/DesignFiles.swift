@@ -63,14 +63,14 @@ extension URL {
         let (parts, home) = (standardizedFileURL.pathComponents, folder.standardizedFileURL.pathComponents)
         let shared = zip(parts, home).prefix { one, other in one == other }.count
         let steps: [String] = Array(repeating: "..", count: home.count - shared) + parts.dropFirst(shared)
-        switch copies && shared < home.count {
-        case false: return steps.joined(separator: "/")
-        case true:
-            _ = try await deliver(to: folder) { staging throws(RenderingError) in
-                try RenderingError.bridging(as: RenderingError.unwritten) { try FileManager.default.copyItem(at: self, to: staging.appending(component: name)) }
-                return [name]
-            }
-            return name
+        return try await copies && shared < home.count ? copied(into: folder, named: name) : steps.joined(separator: "/")
+    }
+
+    private func copied(into folder: URL, named name: String) async throws(RenderingError) -> String {
+        _ = try await deliver(to: folder) { staging throws(RenderingError) in
+            try RenderingError.bridging(as: RenderingError.unwritten) { try FileManager.default.copyItem(at: self, to: staging.appending(component: name)) }
+            return [name]
         }
+        return name
     }
 }
