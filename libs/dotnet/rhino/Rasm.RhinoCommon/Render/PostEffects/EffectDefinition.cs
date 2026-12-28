@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using CommunityToolkit.HighPerformance;
 using Metal;
+using Rasm.Editing;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -16,7 +17,6 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
@@ -26,6 +26,13 @@ namespace Rasm.RhinoCommon.Render.PostEffects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public record EffectDefinition<TState>(TState Default) where TState : notnull {
+    private readonly Option<TState> _start;
+
+    public TState Start {
+        get => _start.IfNone(Default);
+        init => _start = Some(value);
+    }
+
     [SupportedOSPlatform("macos")]
     [field: MaybeNull]
     public Fin<Func<TState, EffectFrame, EffectChannels<IMTLTexture>, IO<Option<IMTLCommandBuffer>>>> Gpu {
@@ -111,7 +118,7 @@ public sealed record PipelinePosition(PostEffectType Stage) {
 }
 
 public sealed record StackDefinition : EffectDefinition<EffectChain> {
-    public StackDefinition(EffectCatalog catalog) : base(catalog.Initial) {
+    public StackDefinition(EffectCatalog catalog) : base(EffectChain.Empty) {
         Catalog = catalog;
         Needs = static stack => stack.Channels;
         Runs = static stack => stack.Runs;
@@ -119,7 +126,7 @@ public sealed record StackDefinition : EffectDefinition<EffectChain> {
 
     public EffectCatalog Catalog {
         get;
-        init => (field, Default, Codec) = (value, value.Initial, value.Info);
+        init => (field, Start, Codec) = (value, value.Initial, value.Info);
     }
 
     public Func<Option<RhinoDoc>, EffectChain, IO<StackRun>> Run { get; init; } = static (document, stack) => IO.pure(new StackRun(document, stack));
