@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/shading/primitives.h"
 
 namespace {
 
@@ -51,8 +52,11 @@ struct Patch {
             const auto twist = (right == low ? 1.0F : -1.0F) * down.rate * (slope(down.after) - slope(down.before));
             return std::array{node, node + beside, node + below, node + beside + below + twist};
         };
-        const auto [a, b, c, d] = std::array{corner(0UZ, 0UZ), corner(1UZ, 0UZ), corner(0UZ, 1UZ), corner(1UZ, 1UZ)};
-        return {.controls = std::array{a[0], a[1], b[1], b[0], a[2], a[3], b[3], b[2], c[2], c[3], d[3], d[2], c[0], c[1], d[1], d[0]}};
+        const auto [first, second, third, fourth] = std::array{corner(0UZ, 0UZ), corner(1UZ, 0UZ), corner(0UZ, 1UZ), corner(1UZ, 1UZ)};
+        return {
+            .controls =
+                std::array{first[0], first[1], second[1], second[0], first[2], first[3], second[3], second[2], third[2], third[3], fourth[3], fourth[2], third[0], third[1], fourth[1], fourth[0]}
+        };
     }
 
     auto bounds() const -> simd_float4 {
@@ -64,7 +68,8 @@ struct Patch {
 
     auto moved(simd_float2 corner, simd_float2 last) const -> simd_float2 {
         return std::ranges::fold_left(std::views::indices(controls.size()), simd_make_float2(0.0F, 0.0F), [&](simd_float2 held, std::size_t index) {
-            const auto rest = corner + simd_make_float2(static_cast<float>(index % side), static_cast<float>(index / side)) / static_cast<float>(side - 1UZ);
+            const auto row = index / side;
+            const auto rest = corner + simd_make_float2(static_cast<float>(index % side), static_cast<float>(row)) / static_cast<float>(side - 1UZ);
             return simd_max(held, simd_abs(controls[index] - rest / last));
         });
     }
@@ -75,10 +80,10 @@ private:
         constexpr std::array thrice{1.0F, 3.0F, 3.0F, 1.0F};
         constexpr auto pairs = 144UZ;
         const auto areas = std::ranges::fold_left(std::views::indices(pairs), std::array<float, 36>{}, [&](std::array<float, 36> held, std::size_t pair) {
-            const auto [i, j, k, l] = std::array{pair % 3UZ, pair / 3UZ % 4UZ, pair / 12UZ % 4UZ, pair / 48UZ};
-            const auto across = controls[side * j + i + 1UZ] - controls[side * j + i];
-            const auto down = controls[side * l + k + side] - controls[side * l + k];
-            held[6UZ * (j + l) + i + k] += twice[i] * thrice[k] * thrice[j] * twice[l] * (across.x * down.y - across.y * down.x);
+            const auto [column, row, along, line] = std::array{pair % 3UZ, pair / 3UZ % 4UZ, pair / 12UZ % 4UZ, pair / 48UZ};
+            const auto across = controls[side * row + column + 1UZ] - controls[side * row + column];
+            const auto down = controls[side * line + along + side] - controls[side * line + along];
+            held[6UZ * (row + line) + column + along] += twice[column] * thrice[along] * thrice[row] * twice[line] * (across.x * down.y - across.y * down.x);
             return held;
         });
         return !std::ranges::all_of(areas, [](float area) static { return area > 0.0F; }) && !std::ranges::all_of(areas, [](float area) static { return area < 0.0F; });
