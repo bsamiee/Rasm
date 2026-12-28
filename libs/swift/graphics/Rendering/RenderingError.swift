@@ -26,11 +26,7 @@ public import Tagged
     case unmet(Requirement)
     case refused(Refusal)
     case captureFailed(NSError)
-    case colorSpaceUnavailable(String)
-    case unreadableImage(URL?)
     case renderFailed(NSError?)
-    case exportFailed(NSError?)
-    case auxiliaryDataRejected(String)
     case operationFailed(scheduling_status, NSError?)
     case cancelled
 
@@ -63,6 +59,7 @@ public import Tagged
         case texture(width: Int, height: Int)
         case textureCache(CVReturn)
         case bitmapContext(width: Int, height: Int)
+        case colorSpace(String)
     }
 
     public struct Refusal: CustomStringConvertible, Equatable, Sendable {
@@ -163,6 +160,13 @@ extension RenderingError {
         default: throw .operationFailed(status, error)
         }
     }
+
+    package static func unreadable(_ url: URL?, as kind: String = "a picture") -> Self {
+        let reason: Refusal.Reason = url.map { url in (try? url.checkResourceIsReachable()) == true } == false ? .missing : .malformed
+        return .refused(Refusal(reason, stating: "\(url?.lastPathComponent ?? "The data") cannot be read as \(kind)"))
+    }
+
+    package static func unwritten(_ error: NSError?) -> Self { .operationFailed(.failed, error) }
 
     package static func bridging<Value: ~Copyable, Failure: Error>(as reason: (NSError) -> Self, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
         do { return try body() } catch { throw error as? Self ?? reason(error as NSError) }

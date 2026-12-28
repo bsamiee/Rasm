@@ -18,6 +18,7 @@ struct Memory_plan {
     Texels part{};
     double peak{};
     double least{};
+    double kept{};
 };
 
 struct Plan_cost {

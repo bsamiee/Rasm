@@ -56,13 +56,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                 Chosen = Chosen,
                 Fine = Fine,
                 Snaps = Snaps,
-                Face = (key, _) => new Layers {
-                    Accessibility = new AccessibilityProperties {
-                        Role = AccessibilityRole.Handle,
-                        Value = held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)])),
-                    }.Describing(Value),
-                },
-            }.Drawn(Plane, Behind
+            }.Speaking(key => held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))).Drawn(Plane, Behind
                 + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
                 + Distribution.Bind(spread => Spread(spread, along)).ToSeq()
                 + toSeq(PhysicalAxis.Items).Map<View>(static axis => new Mark(new Figure.Grid(axis)) { Style = StyleRole.Grid })
@@ -75,7 +69,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                 Accessibility = new() { Role = AccessibilityRole.Group },
             };
             return Value.Settable
-                ? new Flex(PhysicalAxis.Vertical, canvas, Tooled(held, format, up), Listed(held, format, along, up)) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }
+                ? new Flex(PhysicalAxis.Vertical, canvas, Tooled(held, format, up), Listed(held, format, along, up)) { Gap = Gap.Row, Width = Sizing.Fill }
                 : canvas;
         }
     }
@@ -115,17 +109,12 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
 
     // --- [TOOLS]
 
-    private Flex Tooled(Response<double> held, QuantityFormat format, Scale up) {
-        Bound<ResponseBlend> blend = Value.Focused(static response => Some(response.Blend), static (response, next) => response with { Blend = next }, new Domain<ResponseBlend>.Offered(Blends)) with {
-            Key = new Key.Named(nameof(Response<double>.Blend)).Under(Value.Key),
-            Name = Readout.Words.Write(format.Culture, "Curve.Blend"),
-        };
-        return new Flex(PhysicalAxis.Horizontal, Seq<View>(new ChoiceField<ResponseBlend>(blend)) + Tools
+    private Flex Tooled(Response<double> held, QuantityFormat format, Scale up)
+        => new(PhysicalAxis.Horizontal, Seq<View>(Value.Blending(Blends, format.Culture)) + Tools
             + Fitting(held, format).ToSeq()
             + Distribution.Map(spread => (View)new Text(Readout.Words.Write(format.Culture, "Curve.Acts", ("share", format.Write(Scale.Percent.Notation, Acting(held, spread, up))))) {
                 Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.Caption,
-            }).ToSeq()) { Gap = Gap.Row, Align = UnitPoint.Center, Wraps = true, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
-    }
+            }).ToSeq()) { Gap = Gap.Row, Align = UnitPoint.Center, Wraps = true, Width = Sizing.Fill };
 
     private Option<View> Fitting(Response<double> held, QuantityFormat format)
         => from spread in Distribution
@@ -152,7 +141,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                 + shared.Map(spread => Typed(index, Readout.Words.Write(format.Culture, "Curve.Affects"), Scale.Percent,
                     knot => 1d - spread.ShareBelow(knot.At), (knot, share) => knot with { At = spread.ValueAt(1d - share) })).ToSeq()
                 + Seq(Typed(index, level, up, static knot => knot.Value, static (knot, value) => knot with { Value = value }));
-        })) { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+        })) { Width = Sizing.Fill };
     }
 
     private View Typed(int index, string name, Scale scale, Func<Knot<double>, double> read, Func<Knot<double>, double, Knot<double>> write)

@@ -83,7 +83,7 @@ public closed record ObjectTarget {
         public bool Crossing { get; init; }
     }
 
-    public sealed record Named(NamedEntry Entry) : ObjectTarget;
+    public sealed record Named(NamedState State) : ObjectTarget;
 
     public sealed record Definition(Guid Id) : ObjectTarget;
 
@@ -130,9 +130,7 @@ public closed record ObjectTarget {
                               from found in Selection.Empty.Select(doc, SelectionChange.Replaced)
                                   >> IO.lift(() => window.Region.Find(doc.Objects, viewport, window.Inside, window.Crossing, window.Filter))
                               select found).Bracket(),
-            Named named => IO.lift(() => named.Entry.Table.Members.ToFin(Fault.Of(RhinoReason.Unsupported, named.Entry.Table.GetType())))
-                .Bind(members => members(doc, named.Entry))
-                .Bind(ids => IO.lift(() => Located(ids, doc.Objects.FindId))),
+            Named named => named.State.ObjectIds(doc).Bind(ids => IO.lift(() => Located(ids, doc.Objects.FindId))),
             Definition definition => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(definition.Id, ignoreDeletedInstanceDefinitions: true), subject: definition.Id)
                 .Map(static found => Conversions.Rows(found.GetObjects()))),
             InstancesOf placed => Definitions.Local(doc, placed.Definition).Bind(_ => All.Every(ObjectType.InstanceReference).In(doc))

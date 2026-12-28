@@ -29,6 +29,13 @@ struct EffectBudgetTests {
         #expect([1, 16_384].map { side in EffectFrame(size: CGSize(width: side, height: side)).reads() } == [256, 8])
     }
 
+    @Test func aWindowOntoALargeLayerReadsAsALayerOfItsOwnSizeAndAnExportReadsMost() {
+        let window = CGRect(x: 0, y: 0, width: 800, height: 500)
+        let large = CGRect(x: -2_000, y: -1_000, width: 6_016, height: 4_016)
+        #expect(EffectFrame(bounds: large, canvas: window).reads() == EffectFrame(size: window.size).reads())
+        #expect(EffectFrame(size: large.size, budget: .export).reads() == EffectBudget.readsPerPixel.upperBound)
+    }
+
     @Test func anEffectKeepsItsLengthsOnBattery() {
         func expectKept<Record: BitwiseCopyable>(_ effect: some DrawnEffect, _: Record.Type, _ location: SourceLocation = #Testing::sourceLocation) {
             let records = [1, 0.5].map { share in

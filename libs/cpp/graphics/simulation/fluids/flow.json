@@ -4,46 +4,54 @@
         "water": { "base": "air", "synonyms": ["ink", "dye"], "source": "Water at 20 C, with a dye that hardly spreads by itself", "viscosity": 1e-6, "diffusivity": 1e-9 }
     },
     "simulation_fluid_source": {
+        "plain": {
+            "synonyms": ["vent", "opening", "blank source"],
+            "source": "Gives nothing until a rate, a push or a force is stated. The size is a choice",
+            "shape": { "radius": 0.05, "extent": [0.05, 0.05, 0.05] },
+            "supply": "toward",
+            "matter": { "temperature": 293.0, "color": [1.0, 1.0, 1.0] },
+            "active": [0.0, 1000000000.0]
+        },
         "candle": {
+            "base": "plain",
             "synonyms": ["taper", "wick"],
             "source": "0.105 g of wax a minute for a taper of 21 mm, about 77 W, after https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=101159. The size and the heat of the wick are estimates",
             "shape": { "radius": 0.002, "extent": [0.002, 0.002, 0.002] },
-            "supply": "simulation_supply_added",
-            "matter": { "temperature": 1200.0, "fuel": 1.0, "color": [1.0, 1.0, 1.0] },
-            "rates": { "temperature": 50.0, "fuel": 43.5 },
-            "active": [0.0, 1000000000.0]
+            "supply": "total",
+            "matter": { "temperature": 1200.0, "fuel": 1.0 },
+            "rates": { "temperature": 50.0, "fuel": 1.75e-6 }
         },
         "hearth": {
+            "base": "plain",
             "synonyms": ["fireplace", "log fire", "campfire"],
-            "source": "A fire of 20 kW over a bed of 30 by 30 cm, an estimate",
-            "shape": { "extent": [0.15, 0.05, 0.15] },
-            "supply": "simulation_supply_added",
-            "matter": { "temperature": 900.0, "fuel": 1.0, "color": [1.0, 1.0, 1.0] },
-            "rates": { "temperature": 5.0, "fuel": 0.15 },
-            "active": [0.0, 1000000000.0]
+            "source": "1.61 g of wood gas a second over a bed of 30 by 30 cm, 20 kW at the heat of wood, with a few kW from its embers. An estimate",
+            "shape": { "radius": 0.0, "extent": [0.15, 0.05, 0.15] },
+            "supply": "total",
+            "matter": { "temperature": 900.0, "fuel": 1.0 },
+            "rates": { "temperature": 1.0, "fuel": 0.00161 }
         },
         "cold_fog": {
+            "base": "plain",
             "synonyms": ["dry ice", "low fog", "stage fog"],
             "source": "Air chilled over dry ice with 3 g of drops in a cubic meter, an estimate",
-            "shape": { "extent": [0.2, 0.05, 0.2] },
-            "supply": "simulation_supply_toward",
-            "matter": { "temperature": 235.0, "smoke": 0.003, "color": [1.0, 1.0, 1.0] },
-            "rates": { "temperature": 20.0, "smoke": 20.0 },
-            "active": [0.0, 1000000000.0]
+            "shape": { "radius": 0.0, "extent": [0.2, 0.05, 0.2] },
+            "matter": { "temperature": 235.0, "smoke": 0.003 },
+            "rates": { "temperature": 20.0, "smoke": 20.0 }
         },
         "ink_drop": {
+            "base": "plain",
             "synonyms": ["dye", "drop in water"],
             "source": "Ink 3 percent heavier than the water it falls in, an estimate",
             "shape": { "radius": 0.004, "extent": [0.004, 0.004, 0.004] },
-            "supply": "simulation_supply_toward",
-            "matter": { "temperature": 293.0, "smoke": 30.0, "color": [0.02, 0.03, 0.12] },
+            "matter": { "smoke": 30.0, "color": [0.02, 0.03, 0.12] },
             "rates": { "smoke": 1000.0 },
             "active": [0.0, 0.05]
         },
         "stirred_air": {
+            "base": "plain",
             "synonyms": ["turbulence", "eddies", "draft", "restless air"],
             "source": "Eddies 10 cm wide that last half a second and push air with 1 m/s2, an estimate. Pressure takes out the part of the force that does not turn. The box is wider than any scene",
-            "shape": { "extent": [1000.0, 1000.0, 1000.0] },
+            "shape": { "radius": 0.0, "extent": [1000.0, 1000.0, 1000.0] },
             "force": [
                 {
                     "field": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 2.0, "seed": 1, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
@@ -72,8 +80,7 @@
                     ],
                     "blend": "linear"
                 }
-            ],
-            "active": [0.0, 1000000000.0]
+            ]
         },
         "stirred_water": {
             "base": "stirred_air",

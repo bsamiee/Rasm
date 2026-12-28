@@ -116,8 +116,8 @@ public struct JSONLogHandler: LogHandler {
 
     public var logLevel: Logging.Logger.Level {
         get {
-            let recorded = level ?? filter.level(for: scope)
-            return Logging.Logger.Level.allCases.first { candidate in candidate >= recorded || unified.isEnabled(candidate.logType) } ?? recorded
+            let recorded = filter.level(for: scope)
+            return level ?? Logging.Logger.Level.allCases.first { candidate in candidate >= recorded || unified.isEnabled(candidate.logType) } ?? recorded
         }
         set { level = newValue }
     }

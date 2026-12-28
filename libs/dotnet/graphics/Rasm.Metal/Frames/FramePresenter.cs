@@ -68,7 +68,7 @@ public sealed record PresentedPicture(IMTLTexture Texture, Either<(Vector2 First
     public bool Blends { get; init; } = true;
 
     [Description("Colors of the texture and of the target, where they differ")]
-    public Option<(ColorMetadata Source, ColorMetadata Destination)> Color { get; init; }
+    public Option<(PixelContent Source, PixelContent Destination)> Color { get; init; }
 
     [Description("Frames shown so far, which moves the dither of a target that stores codes")]
     public uint Frame { get; init; }
@@ -170,8 +170,8 @@ public sealed class FramePresenter {
 
     // --- [COLORS]
 
-    private static Option<metal_pixel_encoding> Encoding(ColorMetadata metadata, MTLPixelFormat format) {
-        ColorEncoding color = metadata.Encoding;
+    private static Option<metal_pixel_encoding> Encoding(PixelContent content, MTLPixelFormat format) {
+        ColorEncoding color = content.Encoding.IfNone(ColorEncoding.LinearSrgb);
         bool hardware = format is MTLPixelFormat.BGRA8Unorm_sRGB or MTLPixelFormat.RGBA8Unorm_sRGB or MTLPixelFormat.RG8Unorm_sRGB
             or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.BGR10_XR_sRGB or MTLPixelFormat.BGRA10_XR_sRGB;
         bool linear = color.Transfer is Transfer.Linear || hardware;
@@ -182,24 +182,27 @@ public sealed class FramePresenter {
             (var gamut, _) when gamut == Gamut.Rec2020 => Some(shading_color_primaries.rec2020),
             _ => None,
         };
-        return metadata.Content is PixelContent.Colors
+        return content is PixelContent.Colors
             ? stated.Map(primaries => new metal_pixel_encoding {
                 encoding = new shading_color_encoding { primaries = primaries, transfer = linear ? shading_color_transfer.linear : shading_color_transfer.srgb },
-                alpha = metadata.Content.Code(),
+                alpha = content.Code(),
             }) : None;
     }
 
-    internal static Fin<Option<Present_color>> Converted(Option<(ColorMetadata Source, ColorMetadata Destination)> color, MTLPixelFormat source, MTLPixelFormat destination)
-        => color.Filter(static pair => pair.Source.Content is PixelContent.Colors || pair.Destination.Content is PixelContent.Colors).Match(
+    private static float Headroom(PixelContent content) => content is PixelContent.Colors colors ? colors.Headroom : 1f;
+
+    internal static Fin<Option<Present_color>> Converted(Option<(PixelContent Source, PixelContent Destination)> color, MTLPixelFormat source, MTLPixelFormat destination)
+        => color.Filter(static pair => pair.Source is PixelContent.Colors || pair.Destination is PixelContent.Colors).Match(
             Some: mapping => (from input in Encoding(mapping.Source, source)
                               from output in Encoding(mapping.Destination, destination)
-                              let compress = mapping.Source.EdrHeadroom > mapping.Destination.EdrHeadroom
+                              let peaks = (Source: Headroom(mapping.Source), Destination: Headroom(mapping.Destination))
+                              let compress = peaks.Source > peaks.Destination
                               select !compress && input.encoding.Equals(output.encoding) && input.encoding.transfer is shading_color_transfer.linear
                                   && input.alpha is metal_pixel_alpha.premultiplied && output.alpha is metal_pixel_alpha.premultiplied
                                   ? Option<Present_color>.None
                                   : Some(new Present_color {
                                       source = input, destination = output,
-                                      source_peak = mapping.Source.EdrHeadroom, destination_peak = compress ? mapping.Destination.EdrHeadroom : 0f,
+                                      source_peak = peaks.Source, destination_peak = compress ? peaks.Destination : 0f,
                                       levels = destination switch {
                                           MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.BGRA8Unorm => byte.MaxValue,
                                           MTLPixelFormat.RGB10A2Unorm or MTLPixelFormat.BGR10A2Unorm => (1 << 10) - 1,

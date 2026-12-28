@@ -169,8 +169,7 @@ private struct GltfAsset {
             func accessor(_ view: JSONValue, _ type: String, _ code: Int128, _ count: Int, _ bounds: [String: JSONValue] = [:]) -> JSONValue {
                 .object(["bufferView": view, "componentType": .integer(code), "count": .integer(Int128(count)), "type": .string(type)].merging(bounds) { one, _ in one })
             }
-            let (least, most) = (vertices.positions.reduce(vertices.positions[0], simd_min), vertices.positions.reduce(vertices.positions[0], simd_max))
-            let bounds = ["min": least, "max": most].mapValues { side in JSONValue.array([side.x, side.y, side.z].map(JSONValue.init)) }
+            let bounds = ["min": vertices.bounds.least, "max": vertices.bounds.most].mapValues { side in JSONValue.array([side.x, side.y, side.z].map(JSONValue.init)) }
             let needsTangents = ["normal", "clearcoat_normal", "anisotropy"].contains { suffix in pictures[suffix].map { picture in picture.isMap || suffix == "anisotropy" } ?? false }
             let count = vertices.positions.count
             let rows: [(String, Data, String, [String: JSONValue])] =
@@ -218,7 +217,7 @@ private struct GltfAsset {
         let document = [laid, buffers, textures].reduce(root) { held, next in held.merging(next) { one, _ in one } }
         let encoder = JSONEncoder()
         encoder.outputFormatting = isPacked ? [.sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
-        let text = try RenderingError.bridging(as: { .exportFailed($0) }) { try encoder.encode(JSONValue.object(document)) }
+        let text = try RenderingError.bridging(as: RenderingError.unwritten) { try encoder.encode(JSONValue.object(document)) }
         let beside = order.compactMap { suffix in images[suffix].map { data in (url: folder.appending(component: "\(name)_\(suffix).png"), data: data) } }
         let geometry = buffer.data.isEmpty ? [] : [(url: folder.appending(component: "\(name).bin"), data: buffer.data)]
         return isPacked ? [(url, Self.packed(text, buffer.data))] : [(url, text)] + beside + geometry
@@ -242,7 +241,7 @@ extension metal_wrap_mode_code {
         switch self {
         case .periodic: 10497
         case .mirror: 33648
-        case .clamp, .black: 33071
+        case .clamp, .transparentBlack: 33071
         }
     }
 }
@@ -282,15 +281,12 @@ extension MaterialBake {
     @concurrent public func writeGltf(to url: URL, on shape: MaterialShape = .sheet(), progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
         let found = try await findings()
         let vertices = try ShapeVertices(shape, over: domain)
-        let pictures = try await measured(ExchangePicture.gltf(facing: found.range(.specular_ior, lane: 0).upperBound))
-        let images = try await encoded(pictures.values, progress: progress)
+        let pictures = try await measured(ExchangePicture.gltf(facing: found.range(.specular_ior, lane: 0).upperBound), within: found.measure)
+        let images = try await encoded(pictures.values, within: found.measure, progress: progress)
         let lost = library.deliveries["gltf"]?.outcomes(for: found).filter { outcome in outcome.rule.fidelity == .dropped }.map(\.property) ?? []
         let asset = GltfAsset(
             name: url.deletingPathExtension().lastPathComponent, pictures: pictures, images: images, found: found, domain: domain, vertices: vertices,
             notes: found.fields(over: domain, white: nil, where: Set(lost + [.coat, .coat_ior, .coat_darkening]).contains))
-        return try asset.files(at: url).map { file throws(RenderingError) in
-            try RenderingError.bridging(as: { .exportFailed($0) }) { try file.data.write(to: file.url, options: .atomic) }
-            return file.url
-        }
+        return try asset.files(at: url).map { file throws(RenderingError) in try file.data.written(to: file.url) }
     }
 }

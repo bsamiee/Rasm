@@ -1,6 +1,7 @@
-internal import CoreGraphics
 internal import EffectsLayout
+internal import Foundation
 internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
 internal import SwiftUI
@@ -65,7 +66,7 @@ internal import SwiftUI
     public var attitude: Attitude = .init()
     public var motion: Motion = .init()
     public var separation: Double? = nil
-    public var attractor: Coverage? = nil
+    public var attractor: Following? = nil
     public var attraction: Double = 0
     public var layers: Int = 1
     public var recession: Double = 1
@@ -75,17 +76,9 @@ internal import SwiftUI
         hasher.combine(seed)
     }
 
-    private var coverages: [Coverage] { [density, size, brightness].compactMap(\.follows) + [attractor].compactMap(\.self) }
+    private var followed: [Field] { [density, size, brightness].compactMap { number in number.follows?.field } + [attractor?.field].compactMap(\.self) }
 
-    internal var needsLight: Bool { coverages.contains(where: \.needsLight) }
-    internal var readsPicture: Bool { coverages.contains(where: \.readsPicture) }
-
-    internal func pictures(in size: CGSize, with other: Self? = nil) -> [Image] {
-        let sources = (coverages + (other?.coverages ?? [])).compactMap(\.pictured)
-        return sources.enumerated().filter { index, source in sources.firstIndex(of: source) == index }.compactMap { _, source in source.picture(in: size)?.image }
-    }
-
-    public var drivers: EffectDriver { coverages.reduce(life > 0 || motion.wander > 0 || attitude.rate != .zero ? .clock : []) { drivers, coverage in drivers.union(coverage.drivers) } }
+    public var drivers: EffectDriver { life > 0 || motion.wander > 0 || attitude.rate != .zero || followed.contains(where: \.isMoving) ? .clock : [] }
 
     var effectiveLevels: Int { min(max(levels, 1), Int(metal_scatter_levels)) }
     var effectiveSpacing: Double {
@@ -93,65 +86,50 @@ internal import SwiftUI
         return Double(pitch.isFinite ? max(pitch, .ulpOfOne) : .ulpOfOne)
     }
 
-    private var numbers: (density: Varying, size: Varying, gain: Varying, attractor: Varying) {
-        let growth = growth.isFinite ? max(0, growth) : 0
+    private var numbers: (density: Varying, size: Varying, gain: Varying) {
+        let growth = max(0, growth)
         let largest = 2 * effectiveSpacing * exp2(-growth - max(0, growth - 1) * Double(effectiveLevels - 1))
         return (
-            density: Varying(min(max(density.value, 0), 1), follows: density.follows, least: density.least), size: Varying(min(max(size.value, 0), largest), follows: size.follows, least: size.least),
-            gain: Varying(exp2(brightness.value), follows: brightness.follows, least: brightness.least), attractor: Varying(1, follows: attractor)
+            density: Varying(min(max(density.value, 0), 1), follows: density.follows), size: Varying(min(max(size.value, 0), largest), follows: size.follows),
+            gain: Varying(exp2(brightness.value), follows: brightness.follows)
         )
     }
 
-    internal func members<Record: BitwiseCopyable>(at path: KeyPath<Record, metal_scatter_parameters>, in frame: EffectFrame) -> [FieldMember<Record>] {
-        let numbers = numbers
-        let channels: [(path: KeyPath<metal_scatter_parameters, metal_varying_parameters>, number: Varying)] = [
-            (\.density, numbers.density), (\.size, numbers.size), (\.gain, numbers.gain), (\.attractor, numbers.attractor)
-        ]
-        return channels.compactMap { channel in
-            channel.number.amount(in: frame).control.following.map { following in
-                var following = following
-                following.reach = .element
-                return .varying(path.appending(path: channel.path).appending(path: \.value), following: following)
-            }
-        }
+    internal func members<Record: BitwiseCopyable>(at path: KeyPath<Record, metal_scatter_parameters>) -> [FieldMember<Record>] {
+        let (density, size, gain) = numbers
+        return density.members(at: path.appending(path: \.density), reach: .element) + size.members(at: path.appending(path: \.size), reach: .element)
+            + gain.members(at: path.appending(path: \.gain), reach: .element) + Varying(1, follows: attractor).members(at: path.appending(path: \.attractor), reach: .element)
     }
 
-    internal func record(
-        at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: Any.Type = Scatter.self,
-        masks: (density: Bool, size: Bool, gain: Bool, attractor: Bool) = (false, false, false, false)
-    ) -> shader_scatter {
-        let levels = effectiveLevels
-        let cell = effectiveSpacing
+    internal func covered(at place: field_placement, softness: Float, stream: String) -> Field {
+        Field(AuthoredRecord(field_scatter(elements: record(at: 0, stream: stream), place: place, clock: 0, drift: .zero, softness: softness, reading: .covered), members(at: \.elements)))
+    }
+
+    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: String, use: UInt32 = 1) -> metal_scatter_parameters {
+        let (levels, cell, numbers) = (effectiveLevels, effectiveSpacing, numbers)
         func finite(_ value: Double) -> Float {
             let packed = Float(value)
             return packed.isFinite ? packed : 0
         }
-        let growth = finite(growth)
-        let rise = finite(rise)
         func graded(_ stops: Float) -> metal_distribution_parameters {
             let span = exp2(stops * Float(levels))
             return stops == 0 ? .fixed : metal_distribution_parameters(law: .power, spread: 2 / stops, least: min(1, span), most: max(1, span))
         }
-        let evenness = min(max(finite(evenness), 0), 1)
-        let numbers = numbers
-        let density = numbers.density.record(at: time, textured: masks.density)
-        let radius = numbers.size.record(at: time, textured: masks.size)
-        let gain = numbers.gain.record(at: time, textured: masks.gain)
-        let pull = numbers.attractor.record(at: time, textured: masks.attractor)
-        func number(_ value: shader_varying) -> metal_varying_parameters { metal_varying_parameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least) }
-        var elements = metal_scatter_parameters(density: number(density), size: number(radius), gain: number(gain), spacing: Float(cell), levels: UInt32(levels))
-        elements.attractor = number(pull)
+        let (growth, rise, evenness) = (finite(growth), finite(rise), min(max(finite(evenness), 0), 1))
+        var elements = metal_scatter_parameters()
+        (elements.density, elements.size, elements.gain, elements.attractor) = (Float(numbers.density.value), Float(numbers.size.value), Float(numbers.gain.value), 1)
+        (elements.spacing, elements.levels) = (Float(cell), UInt32(levels))
         elements.size_spread = sizes?.record ?? graded(growth)
         elements.gain_spread = gains?.record ?? graded(rise)
         elements.ranks = SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0)
         elements.variation = variation
         elements.attitude = attitude.record
-        elements.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: stream)
+        elements.seed = metal_seed_parameters(seed: seed, stream: stream).use(use)
         elements.travel = travel
         elements.fall = motion.fall
         elements.evenness = evenness
         elements.separation = separation.map { share in min(max(finite(share), 0), 1) * Float(cell) } ?? evenness * Float(cell)
-        elements.attraction = pull.coverage.kind == .constant ? 0 : finite(attraction)
+        elements.attraction = attractor == nil ? 0 : finite(attraction)
         elements.launch = max(0, finite(motion.launch))
         elements.wander = max(0, finite(motion.wander))
         elements.wander_rate = max(0, finite(motion.wanderRate))
@@ -162,20 +140,22 @@ internal import SwiftUI
         elements.parallax = finite(parallax)
         elements.recession = max(1, finite(recession))
         elements.layers = UInt32(min(max(layers, 1), Int(metal_scatter_layers)))
-        elements.fade = self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0
+        elements.fade = density.isMoving ? 0.1 : 0
         elements.flying = zoom == nil ? 0 : 1
-        return shader_scatter(density: density.coverage, size: radius.coverage, gain: gain.coverage, attractor: pull.coverage, elements: elements)
+        return elements
     }
 }
 
-extension metal_scatter_parameters {
-    fileprivate init(density: metal_varying_parameters, size: metal_varying_parameters, gain: metal_varying_parameters, spacing: Float, levels: UInt32) {
-        self.init()
-        self.density = density
-        self.size = size
-        self.gain = gain
-        self.spacing = spacing
-        self.levels = levels
+extension Scatter? {
+    internal func arguments(at time: Double, over extent: SIMD2<Float>, reading content: (any MTLTexture)? = nil, stream: String, on device: any MTLDevice) throws(RenderingError) -> [Pass.Argument] {
+        let stated = AuthoredRecord(map { starts in starts.record(at: time, stream: stream) } ?? metal_scatter_parameters(), map { starts in starts.members(at: \.self) } ?? [])
+        let conditions = FieldConditions(extent: extent, time: time, content: content.map { content in .texture(content) })
+        let lowered = try Result { () throws(FieldRefusal) in try stated.lowered(under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
+        try RenderingError.require(!lowered.readsContent, .requiredInput)
+        let pictures = try lowered.pictures.map { picture throws(RenderingError) in try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) } }
+        let chain = lowered.chain.isEmpty ? Data(count: RecordArena.alignment) : lowered.chain
+        let usages = pictures.map { picture in PassResourceUsage(resource: picture, access: .read(stages: .dispatch)) }
+        return [.bytes(Array(lowered.bytes)), .bytes(Array(chain + Data(elements: pictures.map(\.gpuResourceID))), accesses: usages), .value(extent)]
     }
 }
 

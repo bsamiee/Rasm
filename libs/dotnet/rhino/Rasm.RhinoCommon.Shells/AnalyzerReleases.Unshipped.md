@@ -12,4 +12,4 @@ SHELL007 | Rasm.RhinoCommon.Shells | Error | Host member match is ambiguous
 SHELL008 | Rasm.RhinoCommon.Shells | Error | Abstract host member is not implemented
 SHELL009 | Rasm.RhinoCommon.Shells | Error | Projected callback name collides
 SHELL010 | Rasm.RhinoCommon.Shells | Error | Host output contract is violated
-SHELL011 | Rasm.RhinoCommon.Shells | Warning | Nothing writes the toolbars a plug-in declares
+SHELL011 | Rasm.RhinoCommon.Shells | Warning | Nothing writes the toolbars and menus a plug-in declares

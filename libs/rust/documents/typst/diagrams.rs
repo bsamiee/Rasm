@@ -10,19 +10,16 @@ use typst::foundations::{Bytes, Output, Str};
 use typst::syntax::FileId;
 use typst_kit::fonts::FontStore;
 
-use crate::files::Storage;
-use crate::{Document, Project, TypstError};
-
 use self::image::SankeyLabels;
 use self::show::Session;
 use self::source::{diagnostic, identify, without_bom};
+use crate::files::Storage;
+use crate::{Document, Project, TypstError};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
 pub mod flows;
-pub(crate) mod geometry;
 mod image;
-pub mod network;
 mod show;
 mod source;
 
@@ -57,9 +54,7 @@ pub struct Compiler {
 // --- [RENDERING] -----------------------------------------------------------------------
 
 impl Clone for Compiler {
-    fn clone(&self) -> Self {
-        Self { renderer: self.renderer.clone(), request: self.request.clone(), cache: RwLock::new(self.cache.read().clone()) }
-    }
+    fn clone(&self) -> Self { Self { renderer: self.renderer.clone(), request: self.request.clone(), cache: RwLock::new(self.cache.read().clone()) } }
 }
 
 impl Default for Compiler {
@@ -73,15 +68,16 @@ impl Default for Compiler {
 impl Compiler {
     #[must_use]
     pub fn new(renderer: Renderer, mut request: SvgRequest) -> Self {
-        let pipeline = request.pipeline.take().unwrap_or_default().into_resvg_safe()
-            .with_family_postprocessor(DiagramFamilyId::SANKEY, SankeyLabels);
+        let pipeline = request.pipeline.take().unwrap_or_default().into_resvg_safe().with_family_postprocessor(DiagramFamilyId::SANKEY, SankeyLabels);
         Self { renderer, request: request.with_pipeline(pipeline), cache: RwLock::default() }
     }
 
     pub fn render(&self, source: &str, control: &OperationControl) -> Result<Diagram, Arc<RenderError>> {
         let source = without_bom(source);
-        let render = || self.renderer.render_svg_with(source, self.request.clone(), control.child())
-            .map(|svg| Diagram::new(svg, source, control)).map_err(Arc::new);
+        let render = || {
+            let svg = self.renderer.render_svg_with(source, self.request.clone(), control.child())?;
+            Diagram::new(svg, source, control).map_err(RenderError::from).map_err(Arc::new)
+        };
         match control.input_resource_policy() {
             Some(_) => render(),
             None => {
@@ -92,7 +88,7 @@ impl Compiler {
                     let diagram = render().map_err(Err)?;
                     let context = diagram.svg.evidence().operation_context();
                     match (context.clock_source(), context.random_source()) {
-                        (RuntimeValueSource::System, _) | (_, RuntimeValueSource::System) => Err(Ok(diagram)),
+                        (RuntimeValueSource::System, _) | (_, RuntimeValueSource::System) => Err(Ok(Box::new(diagram))),
                         _ => Ok(diagram),
                     }
                 }) {
@@ -100,7 +96,7 @@ impl Compiler {
                     Err(uncached) => {
                         let mut cache = self.cache.write();
                         (Arc::strong_count(&slot) == 2).then(|| cache.remove(source));
-                        uncached
+                        uncached.map(|diagram| *diagram)
                     }
                 };
                 control.checkpoint().map_err(RenderError::from)?;
@@ -110,7 +106,8 @@ impl Compiler {
     }
 
     #[must_use]
-    pub fn compile<T: Output>(&mut self, project: &Project<impl Storage>, control: &OperationControl) -> Compilation<T> {
+    pub fn compile<T>(&mut self, project: &Project<impl Storage>, control: &OperationControl) -> Compilation<T>
+    where T: Output {
         let session = Session::new(self.clone(), control.clone());
         let mut current = project.borrowed();
         session.install(&mut current);
@@ -120,9 +117,7 @@ impl Compiler {
             Err(_) => session.attempts(),
         };
         let (evidence, failures): (Vec<_>, Vec<_>) = identify(&observed, placed)
-            .filter_map(|(block, origin)| session.outcome(&origin.text).map(|outcome| {
-                outcome.map(|diagram| (block, diagram.svg)).map_err(|error| (block, origin, error))
-            }))
+            .filter_map(|(block, origin)| session.outcome(&origin.text).map(|outcome| outcome.map(|diagram| (block, diagram.svg)).map_err(|error| (block, origin, error))))
             .partition_result();
         let output = output.map(|mut compiled| {
             compiled.warnings.extend(failures.iter().map(|(_, origin, error)| diagnostic(&observed, origin, error)));
@@ -130,11 +125,17 @@ impl Compiler {
         });
         let errors = failures.into_iter().map(|(block, _, source)| TypstError::Diagram { block, source }).collect();
         self.cache = RwLock::new(session.retain());
-        Compilation { output: Document::new(project.with_storage(observed.files.clone()), output), evidence, errors }
+        Compilation { output: Document::new(project.with_storage(observed.files), output), evidence, errors }
     }
 }
 
-pub fn svg_request<'family>(fonts: &FontStore, families: impl IntoIterator<Item = &'family str>, request: SvgRequest, limits: NativeFontLimits, control: &OperationControl) -> Result<SvgRequest, TypstError> {
+pub fn svg_request<'family>(
+    fonts: &FontStore,
+    families: impl IntoIterator<Item = &'family str>,
+    request: SvgRequest,
+    limits: NativeFontLimits,
+    control: &OperationControl,
+) -> Result<SvgRequest, TypstError> {
     let buffers = families
         .into_iter()
         .flat_map(|family| {
@@ -153,5 +154,12 @@ pub fn svg_request<'family>(fonts: &FontStore, families: impl IntoIterator<Item 
 
 pub fn blocks(source: &typst::syntax::Source) -> impl ExactSizeIterator<Item = (BlockId, Str)> + use<> {
     let file = source.id();
-    source::snippets(source).map(|(_, text)| text).collect::<Vec<_>>().into_iter().enumerate().map(move |(index, text)| (BlockId { file, index }, text))
+    source::raws(source)
+        .enumerate()
+        .map(|(index, raw)| {
+            let text = raw.lines().map(typst::syntax::ast::Text::get).join("\n");
+            (BlockId { file, index }, Str::from(text))
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
 }

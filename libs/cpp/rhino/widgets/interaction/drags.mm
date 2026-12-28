@@ -1,5 +1,6 @@
+#include "drags.hpp"
+
 #import <AppKit/NSEvent.h>
-#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -13,52 +14,31 @@
 #include <flat_map>
 #include <functional>
 #include <iterator>
-#include <limits>
-#include <memory>
+#include <numbers>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
-#include "captures.hpp"
-#include "constraints.hpp"
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "events.hpp"
-#include "getters.hpp"
-#include "holds.hpp"
-#include "pointers.hpp"
 #include "rhino/arguments.hpp"
-#include "rhino/boundary.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/geometry.hpp"
-#include "rhino/identities.h"
-#include "rhino/viewport/captures.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/picks.hpp"
-#include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/states.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
-#include "rhino/widgets/primitives/picking.hpp"
-#include "rhino/widgets/styles/styles.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/lists/scalars.hpp"
+#include "rhino/widgets/primitives/primitives.hpp"
+#include "rhino/widgets/primitives/rulers.hpp"
 #include "rhino/widgets/text/formats.hpp"
-#include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
-#include "steps.hpp"
 
-using data::outcomes::borrowed;
 using data::outcomes::each;
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -66,650 +46,808 @@ namespace rhino::widgets {
 
 namespace {
 
-auto fallback_of(const List& list) -> std::optional<std::uint32_t> {
-    auto holds = indices_of(list.rows->parts) | std::views::filter([&list](std::uint32_t part) { return list.rows->parts[part].input.kind == rhino_input_kind_hold; });
-    return list.interaction.focused.or_else([&holds] -> std::optional<std::uint32_t> {
-        const auto first = std::ranges::begin(holds);
-        return first != std::ranges::end(holds) && std::ranges::next(first) == std::ranges::end(holds) ? std::optional{*first} : std::nullopt;
-    });
-}
-
-auto tooltip_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::optional<const ON_wString&> {
-    const rhino_range tooltip = rows.parts[part].tooltip;
-    return tooltip.count == 0U ? std::nullopt : std::optional<const ON_wString&>{text_of(rows, tooltip)};
-}
-
-auto draw_tracking_line(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& from, const ON_3dPoint& to, const ON_Color& color) -> void {
-    const ON_Color prior = pipeline.SetObjectColor(color);
-    const boost::scope::scope_exit restored{[&] noexcept { pipeline.SetObjectColor(prior); }};
-    pipeline.DrawDottedLine(from, to);
-}
-
-class Drag_subject final : public Subject {
-public:
-    Drag_subject(std::shared_ptr<List> list, std::optional<Scene&> drawing, std::uint32_t document, Clock::time_point now)
-        : list_{std::move(list)}, drawing_{drawing}, last_at_{now}, document_{document} {}
-
-    auto last_at() const noexcept -> Clock::time_point { return last_at_; }
-
-    auto authority() const -> std::shared_ptr<Authority> override { return state_ ? state_->authority : nullptr; }
-
-    // --- [PRESSING]
-
-    auto on_press(Defined_drag& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void override {
-        last_at_ = pointer.at;
-        const auto pick = [&] {
-            const Selection selection{.inputs = hold_inputs};
-            return pick_published(*list_, viewport, pointer.screen, selection, pointer.at).or_else([&] { return widgets::pick(*list_, viewport, pointer.screen, selection, pointer.at); });
-        };
-        const auto configure = [&](Hold active) {
-            boost::scope::scope_exit cleared{[&getter] noexcept { values::contain([&getter] { getter.ClearConstraints(); }); }};
-            return getter.configure(active->drag->guide).transform([&] {
-                cleared.set_active(false);
-                return std::move(active);
-            });
-        };
-        list_->read(pointer.at, [&] {
-            const auto hit = state_ || list_->pending ? std::nullopt : pick();
-            std::ranges::for_each(hit, [&](const Hit& chosen) {
-                Pointer sampled = pointer;
-                sampled.point = chosen.source ? chosen.contact_world.value_or(ON_3dPoint::UnsetPoint) : pointer.point;
-                const auto origin = pointer_contact(viewport, sampled, chosen.source);
-                const auto capture = acquire(list_, chosen.part, document_, pointer.at, origin);
-                state_ = press(list_, chosen.part, pointer, document_, viewport, capture).and_then(configure).value_or(Hold{});
-            });
-        });
-    }
-
-    auto take(Hold held) -> void { state_ = std::move(held); }
-
-    auto travelled() const -> bool { return !state_ || travelled_; }
-
-    auto owns() const -> bool { return !state_ || state_->authority->active(); }
-
-    auto release() -> Hold { return std::move(state_); }
-
-    auto accept_number(std::optional<double> number, unsigned int serial) -> std::expected<void, values::Rhino_error> {
-        const auto apply = [&](double entered) {
-            return normalized(entered).and_then([&](double value) {
-                const auto shown = viewport::viewport_of(serial).and_then([&](const CRhinoViewport& port) { return borrowed(port.DocumentRuntimeSerialNumber() == document_ ? &port : nullptr); });
-                state_->authority->contact.sampled = pointer_contact(shown);
-                state_->viewport = shown.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid);
-                return apply_move(*state_, state_->drag->primary, value, last_at_);
-            });
-        };
-        return state_ && owns() ? number.transform(apply).value_or(std::expected<void, values::Rhino_error>{}) : std::expected<void, values::Rhino_error>{};
-    }
-
-    // --- [MOVING]
-
-    auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::optional<Movement>, values::Rhino_error> override {
-        last_at_ = pointer.at;
-        return borrowed(owns() ? state_.get() : nullptr)
-            .transform([&](Holding& held) -> std::expected<std::optional<Movement>, values::Rhino_error> {
-                Drag& active = *held.drag;
-                travelled_ = travelled_ || pointer.typed.has_value() || past_grip_threshold(active.screen, viewport, pointer);
-                const auto movement = [&](const ON_Xform& xform) { return std::optional{Movement{.xform = xform, .grip_scales = grip_scales(active)}}; };
-                const auto update = [&] {
-                    return pointer.typed.transform([this](double number) { return normalized(number).transform([](double value) { return std::optional{value}; }); })
-                        .value_or(std::expected<std::optional<double>, values::Rhino_error>{})
-                        .and_then([&](std::optional<double> number) {
-                            Pointer typed = pointer;
-                            typed.typed = number;
-                            return apply_move(held, viewport, typed).transform(movement);
-                        });
-                };
-                return travelled_ ? update() : std::expected<std::optional<Movement>, values::Rhino_error>{movement(ON_Xform::IdentityTransformation)};
-            })
-            .value_or(std::optional<Movement>{});
-    }
-
-    auto grip_scales(Drag& active) const -> std::optional<std::array<double, coordinates>> {
-        const auto motions = drag_motions(*active.base.snapshot.rows, active.part);
-        const auto scaled = std::ranges::find_if(
-            motions, [](const rhino_motion& motion) static { return motion.kind == rhino_motion_kind_scale && magic_enum::enum_flags_test(motion.flags, rhino_motion_flags_grip_frame); });
-        const auto solved = [&](const rhino_motion& motion, const Motion_start& start) {
-            const Reader base{active.base.snapshot, active.base.evaluation, active.part};
-            const auto currents = travelled_ ? std::span{active.workspace}.first(active.initials.size()) : std::span{active.initials};
-            const ON_Xform factors = motion_of(base, motion, slice(currents, motion.components)) * start.inverse;
-            const auto& [x_axis, y_axis, z_axis] = start.frame.directions;
-            return std::array{(factors * x_axis) * x_axis, (factors * y_axis) * y_axis, (factors * z_axis) * z_axis};
-        };
-        return scaled == motions.end() ? std::nullopt : std::optional{solved(*scaled, active.motions[static_cast<std::size_t>(scaled - motions.begin())])};
-    }
-
-    // --- [SHOWING]
-
-    auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, Clock::time_point now) -> void override {
-        const bool drawn = owns() && drawing_.transform([&](Scene& drawing) { return draw(*list_, drawing, pipeline, Selection{.preview = true}, now).has_value(); }).value_or(true);
-        const auto shown = viewport::active_viewport_of(pipeline);
-        const bool sampled = drawn && state_ && shown && shown->ViewportId() == state_->viewport;
-        const auto active = sampled ? state_->part() : std::nullopt;
-        std::ranges::for_each(active, [&](std::uint32_t part) {
-            const Drag& held = *state_->drag;
-            Evaluation& evaluation = evaluation_of(*list_, pipeline, now);
-            const Reader reader{*list_, evaluation, part};
-            auto visible = std::ranges::ref_view{held.snap} | std::views::filter([](const Held_snap& snap) { return !snap.magnet || !snap.magnet->landmark; });
-            std::ranges::for_each(visible, [&](const Held_snap& snap) { show(pipeline, reader, held.sampled, snap, now); });
-            const auto fault = held.clamped ? std::optional{resolved_style_of(reader, reader.row().style, rhino_style_state_faulted, now).stroke} : std::nullopt;
-            std::ranges::for_each(fault, [&](const ON_Color& color) { draw_tracking_line(pipeline, reader.placement().frame.origin, held.sampled, color); });
-        });
-    }
-
-    auto pane() const -> std::optional<Pane> override {
-        const auto part = state_ && owns() ? state_->part() : std::nullopt;
-        return part.transform([this](std::uint32_t active) {
-            const auto primary = state_->drag->primary;
-            const rhino_format& format = format_of(*list_, primary);
-            return Pane{.value = list_->values[primary].current * scale_of(format), .distance = format.kind == rhino_format_kind_length, .drawn = list_->rows->parts[active].readout.count != 0U};
-        });
-    }
-
-    auto prompt() const -> ON_wString override {
-        const auto part = state_ && owns() ? state_->part() : std::nullopt;
-        return part.or_else([this] { return fallback_of(*list_); }).and_then([this](std::uint32_t active) { return tooltip_of(*list_->rows, active); }).value_or(ON_wString::EmptyString);
-    }
-
-private:
-    auto show(CRhinoDisplayPipeline& pipeline, const Reader& reader, const ON_3dPoint& sampled, const Held_snap& snap, Clock::time_point now) -> void {
-        draw_tracking_line(pipeline, sampled, snap.at, RhinoApp().AppSettings().TrackingColor());
-        pipeline.DrawActivePoint(snap.at);
-        const auto named = [&] {
-            ON_Xform screen;
-            return !snap.name.IsEmpty() && pipeline.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{screen * snap.at} : std::nullopt;
-        };
-        std::ranges::for_each(named(), [&](const ON_3dPoint& pixel) {
-            const Resolved_style style = resolved_style_of(reader, now);
-            const double dpi = dpi_of(pipeline);
-            const Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
-            label(pipeline, run, anchor_of(run, ON_2dPoint{pixel.x + (style.extent * dpi), pixel.y}, 0.0, style.row, dpi), style, false, *list_->rows);
-        });
-    }
-
-    auto drag() const [[clang::lifetimebound]] -> std::optional<const Drag&> { return state_ ? std::optional<const Drag&>{state_->drag} : std::nullopt; }
-
-    auto normalized(double number) const -> std::expected<double, values::Rhino_error> {
-        const auto active = drag();
-        const auto allowed = [&] { return !is_locked(*list_->rows, active->primary) && std::ranges::none_of(active->frames, [&](rhino_range range) { return contains(range, active->primary); }); };
-        return values::require(active && allowed(), values::Rhino_error::declined).and_then([&] { return values::valid(number / scale_of(format_of(*list_, active->primary))); });
-    }
-
-    std::shared_ptr<List> list_;
-    std::optional<Scene&> drawing_;
-    Hold state_{};
-    bool travelled_{};
-    std::optional<Caption> caption_{};
-    Clock::time_point last_at_;
-    std::uint32_t document_;
+struct Carry {
+    ON_Xform pointer;
+    ON_Xform start;
 };
 
-auto input_at(const List& list [[clang::lifetimebound]], std::uint32_t part, rhino_input_kind kind) -> std::optional<const rhino_input&> {
-    const std::vector<rhino_part>& parts = list.rows->parts;
-    return borrowed(part < parts.size() && parts[part].input.kind == kind ? &parts[part].input : nullptr);
-}
+struct Inversion {
+    Reader reader;
+    std::reference_wrapper<const rhino_motion> motion;
+    std::reference_wrapper<const Motion_start> pressed;
+    std::reference_wrapper<const Sample> sample;
+    std::span<const double> initial;
+    std::span<const double> current;
+    std::optional<ON_3dPoint> base;
+    std::optional<ON_Xform> transform;
+    std::optional<std::array<ON_3dVector, 2>> rolled;
+    ON_Xform into;
+    ON_3dPoint pointer;
+    ON_3dPoint start;
 
-auto picks_of(const CRhinoDoc& document, const CRhinoViewport& viewport, ON_2dPoint screen) -> CRhinoObjRefArray {
-    CRhinoObjRefArray picked;
-    std::ranges::for_each(context_at(viewport, screen), [&](CRhinoPickContext& context) {
-        context.m_pick_mode = viewport.DisplayModeIsShaded() ? CRhinoPickContext::shaded_pick : CRhinoPickContext::wireframe_pick;
-        context.m_bSkipSelected = false;
-        viewport::set_clipping(context, viewport);
-        document.PickObjects(context, picked, true);
-    });
-    return picked;
-}
+    auto frame() const -> const Motion_axes& { return pressed.get().frame; }
 
-auto receiver_of(const CRhinoObjRefArray& picked, rhino_object_type onto) -> std::optional<CRhinoObjRef> {
-    auto suitable = picked | std::views::filter([onto](const CRhinoObjRef& reference) {
-        const CRhinoObject* const object = reference.Object();
-        return object != nullptr && (static_cast<std::uint32_t>(object->ObjectType()) & onto) != 0U;
-    });
-    const auto taken = std::ranges::min_element(suitable, {}, [](const CRhinoObjRef& reference) static { return std::pair{reference.SelectionDistance(), -reference.SelectionDepth()}; });
-    return taken == suitable.end() ? std::nullopt : std::optional{*taken};
-}
-
-class Carry_getter final : public CRhinoGetPoint {
-public:
-    Carry_getter(Scene& state, std::shared_ptr<List> list, const CRhinoDoc& document, std::uint32_t part, unsigned int viewport, Authority& authority)
-        : state_{state}, list_{std::move(list)}, document_{document}, authority_{authority}, origin_{.rows = list_->rows, .part = part}, viewport_{viewport} {}
-
-    auto part() const -> std::optional<std::uint32_t> { return list_->part_from(*origin_.rows, origin_.part); }
-
-    auto viewport() const -> std::optional<const CRhinoViewport&> {
-        return borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(viewport_)).and_then([&](const CRhinoViewport& shown) {
-            return borrowed(shown.ParentView() == View() && shown.DocumentRuntimeSerialNumber() == authority_.document ? &shown : nullptr);
-        });
-    }
-
-    auto OnMouseDown(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override {
-        viewport_ = viewport.RuntimeSerialNumber();
-        CRhinoGetPoint::OnMouseDown(viewport, flags, point, window);
-    }
-
-    auto OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override {
-        const Clock::time_point now = Clock::now();
-        values::contain([&] {
-            viewport_ = viewport.RuntimeSerialNumber();
-            receiver_ = receiver(viewport, point, borrowed(window), now);
-            CRhinoGetPoint::OnMouseMove(viewport, flags, point, window);
-        });
-    }
-
-    auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override {
-        const Clock::time_point now = Clock::now();
-        values::contain([&] {
-            const auto shown = viewport::active_viewport_of(pipeline);
-            const auto drawn = authority_.active() && shown && shown->RuntimeSerialNumber() == viewport_ ? part() : std::nullopt;
-            std::ranges::for_each(drawn, [&](std::uint32_t active) {
-                std::ranges::for_each(input_at(*list_, active, rhino_input_kind_carry), [&](const rhino_input& held) {
-                    Evaluation& evaluation = evaluation_of(*list_, pipeline, now);
-                    std::ranges::for_each(receiver_.and_then([](const CRhinoObjRef& reference) { return borrowed(reference.Object()); }),
-                        [&](const CRhinoObject& object) { pipeline.DrawObject(&object, nullptr, resolved_style_of(*list_, evaluation, held.candidate_style, rhino_style_state_hover).stroke); });
-                    pipeline.PushModelTransform(pipeline.ModelTransform() * ON_Xform::TranslationTransformation(point - evaluation.placements[active].frame.origin));
-                    const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopModelTransform(); }};
-                    return draw(*list_, state_, pipeline, Selection{.parts = rhino_range{.first = active, .count = 1U}}, now);
-                });
-            });
-            CRhinoGetPoint::DynamicDraw(pipeline, point);
-        });
-    }
-
-    auto received(Clock::time_point at) -> std::optional<CRhinoObjRef> {
-        const ON_2iPoint window = Point2d();
-        return viewport().and_then([&](const CRhinoViewport& shown) { return receiver(shown, Point(), borrowed(window != ON_2iPoint::Unset ? &window : nullptr), at); });
-    }
-
-private:
-    auto receiver(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, Clock::time_point now) -> std::optional<CRhinoObjRef> {
-        const bool admitted = authority_.active() && viewport.DocumentRuntimeSerialNumber() == authority_.document && hosted(state_, list_->handle, viewport, &Host::shows);
-        const auto grabbed = admitted ? part() : std::nullopt;
-        return grabbed.and_then([&](std::uint32_t active) {
-            return input_at(*list_, active, rhino_input_kind_carry).and_then([&](const rhino_input& input) {
-                const auto pointer = pointer_at(viewport, point, *this, now, window);
-                const auto valid = authority_.active() ? borrowed(pointer ? &*pointer : nullptr) : std::nullopt;
-                return valid.and_then([&](const Pointer& sampled) {
-                    authority_.at = now;
-                    authority_.retarget(active);
-                    authority_.contact.sampled = pointer_contact(viewport, sampled);
-                    return receiver_of(picks_of(document_, viewport, sampled.screen), input.onto);
-                });
-            });
-        });
-    }
-
-    Scene& state_;
-    std::shared_ptr<List> list_;
-    const CRhinoDoc& document_;
-    Authority& authority_;
-    std::optional<CRhinoObjRef> receiver_;
-    Part_origin origin_;
-    unsigned int viewport_{};
+    auto mapped(std::size_t index, std::span<const double> values) const -> double { return motion_value_of(reader, motion, index, values[index]); }
 };
 
-}
+struct Solution {
+    std::size_t count{};
+    std::array<double, plane_components> values{};
+    std::optional<Rail_position> rail{};
+};
+
+struct Calibration {
+    Reader reader;
+    std::optional<const rhino_motion&> motion;
+    std::size_t offset;
+
+    static auto of(const Reader& reader, const rhino_ruler& ruler, std::uint32_t component) -> Calibration;
+
+    auto station_of(double value) const -> double {
+        return motion.transform([&](const rhino_motion& placed) { return motion_value_of(reader, placed, offset, value); }).value_or(value);
+    }
+
+    auto value_at(double station) const -> std::optional<double>;
+};
+
+struct Measured_ruler {
+    Calibration calibration;
+    std::reference_wrapper<const rhino_ruler> ruler;
+    std::span<const Ruler_station> stations;
+    std::optional<std::size_t> tick_graduation;
+    std::uint32_t owner;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto motion_input_of(const Reader& reader, const rhino_motion& motion, std::size_t index, double placed) -> std::optional<double> {
+    const Rows& rows = reader.rows();
+    const std::span<const rhino_scalar> spans = slice(rows.scalars, motion.spans);
+    const auto ranged = [&] {
+        const rhino_component& component = rows.components[motion.components.first + index];
+        const ON_Interval reach{evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U])};
+        return std::isnormal(reach.Length()) ? scale_of(component).bounded().value_at(reach.NormalizedParameterAt(placed)) : std::nullopt;
+    };
+    const auto valid = [](double value) static { return ON_IsValid(value) ? std::optional{value} : std::nullopt; };
+    return !ON_IsValid(placed) ? std::nullopt : spans.empty() ? std::optional{placed} : ranged().and_then(valid);
+}
+
+auto Calibration::value_at(double station) const -> std::optional<double> {
+    return motion.transform([&](const rhino_motion& placed) { return motion_input_of(reader, placed, offset, station); }).value_or(std::optional{station});
+}
+
+auto value_of(const Inversion& inversion, std::size_t index, double placed) -> double { return motion_input_of(inversion.reader, inversion.motion, index, placed).value_or(inversion.current[index]); }
+
+auto solve_axes(const Inversion& inversion, std::invocable<std::size_t, std::size_t> auto solve) -> Solution {
+    const auto axes = inversion.frame().axes();
+    Solution answer{.count = std::min(inversion.current.size(), axes.size())};
+    std::ranges::transform(std::views::indices(answer.count), axes, answer.values.begin(), solve);
+    return answer;
+}
+
+auto solution_of(const std::optional<ON_Plane>& plane) -> Solution {
+    return plane
+        .transform([](const ON_Plane& at) {
+            return Solution{.count = plane_components, .values = {at.origin.x, at.origin.y, at.origin.z, at.xaxis.x, at.xaxis.y, at.xaxis.z, at.yaxis.x, at.yaxis.y, at.yaxis.z}};
+        })
+        .value_or(Solution{});
+}
+
+auto turned_solution_of(const Inversion& inversion, const std::optional<ON_Plane>& frame) -> Solution {
+    const auto carried = [&](const ON_Plane& at) {
+        ON_Plane pose = plane_at([&](std::size_t index) { return inversion.initial[index]; });
+        return pose.Transform(ON_Xform::RotationTransformation(inversion.frame().plane, at)) ? std::optional{pose} : std::nullopt;
+    };
+    return solution_of(turns_about_origin(inversion.motion) ? frame.and_then(carried) : frame);
+}
+
+// --- [TRANSLATING]
+
+auto solve_translation(const Inversion& inversion) -> Solution {
+    return solve_axes(inversion, [&](std::size_t index, std::size_t axis) {
+        const ON_3dVector& direction = inversion.frame().directions[axis];
+        return value_of(
+            inversion, index, inversion.base ? (inversion.pointer - *inversion.base) * direction : inversion.mapped(index, inversion.initial) + ((inversion.pointer - inversion.start) * direction));
+    });
+}
+
+auto shift_translation(const Inversion& inversion, CRhinoGumballFrame& dragged) -> bool { return dragged.Transform(*inversion.transform); }
+
+auto place_translation(const Motion_axes& frame, const CRhinoGumballFrame& gumball, const CRhinoGumballFrame& after, double step) -> std::optional<ON_Plane> {
+    const ON_3dVector distance = after.Center() - gumball.Center();
+    const auto snapped = frame.axes() | std::views::transform([&](std::size_t axis) { return stepped(distance * frame.directions[axis], step) * frame.directions[axis]; });
+    ON_Plane plane = frame.plane;
+    return plane.Translate(std::ranges::fold_left(snapped, ON_3dVector::ZeroVector, std::plus{})) ? std::optional{plane} : std::nullopt;
+}
+
+// --- [ROTATING]
+
+auto signed_turn(const ON_3dVector& from, const ON_3dVector& to, const ON_3dVector& axis) noexcept -> double {
+    const ON_3dVector start = from.UnitVector();
+    const ON_3dVector end = to.UnitVector();
+    return std::atan2(ON_CrossProduct(start, end) * axis, start * end);
+}
+
+auto turn_between(const Motion_axes& frame, const ON_3dVector& from, const ON_3dVector& to) -> std::optional<double> {
+    const ON_3dVector& axis = frame.directions[frame.slots.front()];
+    const auto rejected = [&axis](const ON_3dVector& offset) { return offset - ((offset * axis) * axis); };
+    const ON_3dVector start = rejected(from);
+    const ON_3dVector end = rejected(to);
+    return start.IsValid() && end.IsValid() && !start.IsTiny() && !end.IsTiny() ? std::optional{signed_turn(start, end, axis)} : std::nullopt;
+}
+
+auto rotation_of(const ON_Xform& transform) -> std::optional<ON_Xform> {
+    ON_3dVector translation;
+    double dilation{};
+    ON_Xform rotation;
+    return transform.DecomposeSimilarity(translation, dilation, rotation, ON_ZERO_TOLERANCE) > 0 ? std::optional{rotation} : std::nullopt;
+}
+
+auto twist_of(const Inversion& inversion) -> std::optional<double> {
+    const Motion_axes& frame = inversion.frame();
+    return inversion.transform.and_then(rotation_of).and_then([&](const ON_Xform& rotation) {
+        ON_Quaternion turn;
+        return rotation.GetQuaternion(turn) ? std::optional{2.0 * std::atan2(turn.Vector() * frame.directions[frame.slots.front()], turn.a)} : std::nullopt;
+    });
+}
+
+auto free_turn_of(const Inversion& inversion) -> std::optional<ON_Xform> {
+    const ON_3dPoint& origin = inversion.frame().plane.origin;
+    const auto arc = [&](const ON_3dVector& from, const ON_3dVector& to) {
+        const auto turned = [&] {
+            ON_Xform rotation;
+            rotation.Rotation(from, to, origin);
+            return rotation;
+        };
+        return from.IsValid() && to.IsValid() && !from.IsTiny() && !to.IsTiny() ? std::optional{turned()} : std::nullopt;
+    };
+    return inversion.transform
+               ? inversion.transform.and_then(rotation_of)
+               : inversion.rolled.and_then([&](const auto& vectors) { return arc(vectors[0], vectors[1]); }).or_else([&] { return arc(inversion.start - origin, inversion.pointer - origin); });
+}
+
+auto angles_near(const ON_Plane& frame, const ON_Xform& target, const std::array<double, coordinates>& reference) -> std::optional<std::array<double, coordinates>> {
+    const ON_Xform basis = ON_Xform::RotationTransformation(ON_Plane::World_xy, frame);
+    ON_3dVector translation;
+    ON_Xform rotation;
+    double yaw{};
+    double pitch{};
+    double roll{};
+    const bool solved = (basis.Inverse() * target * basis).Inverse().DecomposeRigid(translation, rotation) > 0 && rotation.GetYawPitchRoll(yaw, pitch, roll);
+    const auto nearest = [&] {
+        const auto toward = [&](std::array<double, coordinates> angles) {
+            std::ranges::transform(angles, reference, angles.begin(), [](double angle, double held) static { return held + std::remainder(angle - held, 2.0 * std::numbers::pi); });
+            return angles;
+        };
+        const auto distance = [&](const std::array<double, coordinates>& angles) {
+            return std::transform_reduce(angles.begin(), angles.end(), reference.begin(), 0.0, std::plus{}, [](double angle, double held) static { return (angle - held) * (angle - held); });
+        };
+        return std::ranges::min(toward({-roll, -pitch, -yaw}), toward({std::numbers::pi - roll, std::numbers::pi + pitch, std::numbers::pi - yaw}), {}, distance);
+    };
+    return solved ? std::optional{nearest()} : std::nullopt;
+}
+
+auto solve_rotation(const Inversion& inversion) -> Solution {
+    const Motion_axes& frame = inversion.frame();
+    const auto one_axis = [&] {
+        const ON_3dPoint& origin = frame.plane.origin;
+        const double held = inversion.mapped(0U, inversion.current);
+        const auto dragged = [&] {
+            const ON_3dPoint grabbed = motion_of(inversion.reader, inversion.motion, inversion.current) * (inversion.pressed.get().inverse * inversion.start);
+            return turn_between(frame, grabbed - origin, inversion.pointer - origin);
+        };
+        const auto turn = inversion.transform
+                              ? twist_of(inversion).transform([&](double twist) { return std::remainder(inversion.mapped(0U, inversion.initial) + twist - held, 2.0 * std::numbers::pi); })
+                              : dragged();
+        return Solution{.count = 1U, .values = {turn.transform([&](double angle) { return value_of(inversion, 0U, held + angle); }).value_or(inversion.current[0])}};
+    };
+    const auto many_axes = [&] {
+        const auto axes = frame.axes();
+        const auto held = [&](std::size_t axis) {
+            const auto found = std::ranges::find(axes, axis);
+            return found == axes.end() ? 0.0 : inversion.mapped(static_cast<std::size_t>(found - axes.begin()), inversion.current);
+        };
+        return free_turn_of(inversion)
+            .and_then([&](const ON_Xform& turn) { return angles_near(frame.plane, turn * motion_of(inversion.reader, inversion.motion, inversion.initial), std::array{held(0U), held(1U), held(2U)}); })
+            .transform([&](const auto& angles) { return solve_axes(inversion, [&](std::size_t index, std::size_t axis) { return value_of(inversion, index, angles[axis]); }); })
+            .value_or(Solution{});
+    };
+    return frame.count == 1U ? one_axis() : many_axes();
+}
+
+auto turn_plane(const Inversion& inversion, double step) -> std::optional<ON_Plane> {
+    const Motion_axes& frame = inversion.frame();
+    return free_turn_of(inversion).and_then([&](const ON_Xform& turn) { return angles_near(frame.plane, turn, {}); }).and_then([&](const auto& angles) {
+        ON_Plane plane = frame.plane;
+        const bool turned =
+            std::ranges::all_of(frame.axes() | std::views::reverse, [&](std::size_t axis) { return plane.Rotate(stepped(angles[axis], step), frame.directions[axis], frame.plane.origin); });
+        return turned ? std::optional{plane} : std::nullopt;
+    });
+}
+
+auto shift_rotation(const Inversion& inversion, CRhinoGumballFrame& dragged) -> bool {
+    const Motion_axes& frame = inversion.frame();
+    const ON_3dPoint& origin = frame.plane.origin;
+    const auto turn = twist_of(inversion);
+    return turn && dragged.m_plane.Rotate(*turn, frame.directions[frame.slots.front()], origin);
+}
+
+auto place_rotation(const Motion_axes& frame, const CRhinoGumballFrame&, const CRhinoGumballFrame& after, double step) -> std::optional<ON_Plane> {
+    const std::size_t index = frame.slots[0];
+    const std::size_t perpendicular = (index + 1U) % frame.directions.size();
+    const ON_3dVector& axis = frame.directions[index];
+    const double turn = signed_turn(frame.directions[perpendicular], after.Axis(static_cast<int>(perpendicular)), axis);
+    ON_Plane plane = frame.plane;
+    return plane.Rotate(stepped(turn, step), axis, frame.plane.origin) ? std::optional{plane} : std::nullopt;
+}
+
+// --- [SCALING]
+
+auto solve_scale(const Inversion& inversion, double step) -> Solution {
+    const Motion_axes& frame = inversion.frame();
+    const ON_3dPoint& origin = frame.plane.origin;
+    const bool uniform = inversion.current.size() == 1U && frame.count > 1U;
+    const ON_3dVector start = inversion.start - origin;
+    const auto projections = frame.axes() | std::views::transform([&](std::size_t axis) { return (start * frame.directions[axis]) * frame.directions[axis]; });
+    ON_3dVector radial = uniform && frame.count < frame.directions.size() ? std::ranges::fold_left(projections, ON_3dVector::ZeroVector, std::plus{}) : start;
+    const double radius = uniform ? radial.LengthAndUnitize() : 0.0;
+    const auto transformed_ratio = [&](std::size_t axis) {
+        const auto factor_of = [&](std::size_t index) {
+            const ON_3dVector& direction = frame.directions[index];
+            return (*inversion.transform * direction) * direction;
+        };
+        return uniform ? std::ranges::fold_left(frame.axes() | std::views::transform(factor_of), 0.0, std::plus{}) / static_cast<double>(frame.count) : factor_of(axis);
+    };
+    const auto ratio = [&](std::size_t axis) {
+        const ON_3dVector& direction = uniform ? radial : frame.directions[axis];
+        const double travel = uniform ? radius : start * direction;
+        const auto projected = [&] { return std::fabs(travel) > ON_ZERO_TOLERANCE ? std::optional{((inversion.pointer - origin) * direction) / travel} : std::nullopt; };
+        return inversion.transform ? std::optional{transformed_ratio(axis)} : projected();
+    };
+    const auto scaled_plane = [&] {
+        std::array factors{1.0, 1.0, 1.0};
+        std::ranges::for_each(frame.axes(), [&](std::size_t axis) { factors[axis] = stepped(ratio(axis).value_or(1.0), step); });
+        ON_Plane plane = plane_at([&](std::size_t index) { return inversion.initial[index]; });
+        return plane.Transform(ON_Xform::ScaleTransformation(frame.plane, factors[0], factors[1], factors[2])) ? std::optional{plane} : std::nullopt;
+    };
+    const auto scaled_values = [&] {
+        return solve_axes(inversion, [&](std::size_t index, std::size_t axis) {
+            return ratio(axis).transform([&](double factor) { return value_of(inversion, index, inversion.mapped(index, inversion.initial) * factor); }).value_or(inversion.current[index]);
+        });
+    };
+    return moves_plane(inversion.motion) ? solution_of(scaled_plane()) : scaled_values();
+}
+
+// --- [SLIDING]
+
+auto continue_on(const ON_Curve& curve, const ON_3dPoint& target, double seed, bool closed) -> std::optional<double> {
+    const ON_Interval domain = curve.Domain();
+    const double half = domain.Length() / 2.0;
+    const ON_Interval window{seed - half, seed + half};
+    const ON_Interval bounded{std::max(window.Min(), domain.Min()), std::min(window.Max(), domain.Max())};
+    const auto local = [&](double from, const ON_Interval& limit) {
+        double parameter{};
+        return limit.IsIncreasing() && curve.GetLocalClosestPoint(target, from, &parameter, &limit) && limit.Includes(parameter) ? std::optional{parameter} : std::nullopt;
+    };
+    return local(seed, bounded).transform([&](double found) {
+        const auto across = [&](double edge, double over, const ON_Interval& span) {
+            double lower{};
+            double upper{};
+            const bool seam = !std::islessgreater(found, edge) || (curve.GetParameterTolerance(edge, &lower, &upper) && ON_Interval{lower, upper}.Includes(found));
+            const auto nearer = [&](double next) -> std::optional<double> {
+                return target.DistanceToSquared(curve.PointAt(next)) < target.DistanceToSquared(curve.PointAt(found)) ? std::optional{next} : std::nullopt;
+            };
+            return seam ? local(over, span).and_then(nearer) : std::nullopt;
+        };
+        return !closed                       ? found
+               : window.Min() < domain.Min() ? across(domain.Min(), domain.Max(), {window.Min() + domain.Length(), domain.Max()}).value_or(found)
+               : window.Max() > domain.Max() ? across(domain.Max(), domain.Min(), {domain.Min(), window.Max() - domain.Length()}).value_or(found)
+                                             : found;
+    });
+}
+
+auto measure_on(const Motion_start& pressed, double parameter, double previous) -> std::optional<Rail_position> {
+    const Track& track = *pressed.track;
+    const ON_Curve& curve = *track.curve;
+    const ON_Interval domain = curve.Domain();
+    const auto measure = [&](double length) {
+        const ON_Interval traveled{domain.Min(), parameter};
+        double reached{};
+        return !traveled.IsIncreasing() || curve.GetLength(&reached, 1.0e-8, &traveled) ? std::optional{reached / length} : std::nullopt;
+    };
+    const auto fraction = track.by_length ? pressed.length.and_then(measure) : std::optional{domain.NormalizedParameterAt(parameter)};
+    return fraction.and_then([&](double turn) {
+        const double unwrapped = track.closed ? turn + std::round(previous - turn) : turn;
+        return ON_IsValid(unwrapped) ? std::optional{Rail_position{.parameter = parameter, .fraction = unwrapped}} : std::nullopt;
+    });
+}
+
+auto solve_along(const Inversion& inversion) -> Solution {
+    const Motion_start& pressed = inversion.pressed;
+    const auto place = [&](const Track& track) {
+        const bool reacquire = inversion.sample.get().reacquire;
+        const ON_3dPoint pointer = reacquire ? inversion.pointer : pressed.station + (inversion.pointer - inversion.start);
+        const auto nearest = [&] {
+            double parameter{};
+            const ON_Interval domain = track.curve->Domain();
+            return track.curve->GetClosestPoint(pointer, &parameter, 0.0, &domain) && domain.Includes(parameter) ? std::optional{parameter} : std::nullopt;
+        };
+        const auto continuation = [&](const Rail_position& prior) { return continue_on(*track.curve, pointer, prior.parameter, track.closed); };
+        const auto parameter = reacquire ? nearest() : pressed.rail_position.and_then(continuation);
+        return parameter
+            .and_then([&](double at) { return measure_on(pressed, at, pressed.rail_position.transform(&Rail_position::fraction).value_or(track.curve->Domain().NormalizedParameterAt(at))); })
+            .and_then([&](const Rail_position& at) {
+                return track.station_at(at.fraction).and_then([&](double station) { return motion_input_of(inversion.reader, inversion.motion, 0U, station); }).transform([&](double value) {
+                    return Solution{.count = 1U, .values = {value}, .rail = at};
+                });
+            });
+    };
+    return pressed.track.and_then(place).value_or(Solution{});
+}
+
+// --- [INVERSES]
+
+auto solve_plane(const Inversion& inversion,
+    double step,
+    GUMBALL_MODE mode,
+    std::invocable<const Inversion&, CRhinoGumballFrame&> auto shift,
+    std::invocable<const Motion_axes&, const CRhinoGumballFrame&, const CRhinoGumballFrame&, double> auto place) -> Solution {
+    const Sample& sample = inversion.sample;
+    CRhinoGumballFrame gumball;
+    const auto moved = [&] -> std::optional<ON_Plane> {
+        CRhinoGumballFrame after = inversion.transform ? gumball : CRhinoGumballFrame{};
+        const auto dragged = [&] {
+            ON_Line ray = sample.ray;
+            ON_3dPoint target = inversion.pointer;
+            ON_Line direction;
+            const bool ready = sample.constrained || (ray.IsValid() && ray.Transform(inversion.into) && gumball.GetDragToPoint(mode, inversion.pointer, ray, target));
+            return ready && gumball.DragTo(mode, CRhinoGumballDragSettings{}, inversion.start, target, after, direction);
+        };
+        const bool placed = inversion.transform ? shift(inversion, after) : dragged();
+        return placed ? place(inversion.frame(), gumball, after, step) : std::nullopt;
+    };
+    return turned_solution_of(inversion, mode != gb_mode_nothing && gumball.SetFromPlane(inversion.frame().plane) ? moved() : std::nullopt);
+}
+
+auto solve(const Inversion& inversion, const std::flat_map<std::uint32_t, double>& increments) -> Solution {
+    const rhino_motion& motion = inversion.motion;
+    const bool plane = moves_plane(motion);
+    const double step = plane && !inversion.sample.get().snapped ? increment_of(increments, motion.components.first) : 0.0;
+    switch (motion.kind) {
+    case rhino_motion_kind_translate: {
+        constexpr std::array modes{gb_mode_nothing, gb_mode_translatex, gb_mode_translatey, gb_mode_translatexy, gb_mode_translatez, gb_mode_translatezx, gb_mode_translateyz, gb_mode_translatefree};
+        return plane ? solve_plane(inversion, step, modes[motion.axes], shift_translation, place_translation) : solve_translation(inversion);
+    }
+    case rhino_motion_kind_rotate: {
+        constexpr std::array modes{gb_mode_rotatex, gb_mode_rotatey, gb_mode_rotatez};
+        const Motion_axes& frame = inversion.frame();
+        return !plane              ? solve_rotation(inversion)
+               : frame.count == 1U ? solve_plane(inversion, step, modes[frame.slots.front()], shift_rotation, place_rotation)
+                                   : turned_solution_of(inversion, turn_plane(inversion, step));
+    }
+    case rhino_motion_kind_scale:
+        return solve_scale(inversion, step);
+    case rhino_motion_kind_along:
+        return solve_along(inversion);
+    case rhino_motion_kind_outward:
+        return solve_translation(inversion);
+    }
+    __builtin_verbose_trap("interaction", "motion kind outside rhino_motion_kind");
+}
+
+}
+
+auto invert(const Reader& reader,
+    const Drag& drag,
+    const Sample& sample,
+    std::span<const double> currents,
+    std::span<double> requested,
+    const std::flat_map<std::uint32_t, double>& increments,
+    std::span<std::optional<Rail_position>> rail_candidates) -> std::expected<void, values::Rhino_error> {
+    const std::span<const rhino_motion> motions = drag_motions(reader.rows(), reader.part());
+    const ON_Xform into = motion_xform_of(reader, drag.outer, currents).Inverse();
+    Carry carry{.pointer = into, .start = into};
+    return each(std::views::zip(motions, drag.motions, rail_candidates), [&](auto entry) {
+        auto&& [motion, pressed, candidate] = entry;
+        const Inversion inversion{
+            .reader = reader,
+            .motion = motion,
+            .pressed = pressed,
+            .sample = sample,
+            .initial = slice(drag.initials, motion.components),
+            .current = slice(currents, motion.components),
+            .base = drag.guide.base.transform([&carry](const ON_3dPoint& point) { return carry.start * point; }),
+            .transform = sample.transform.transform([&carry](const ON_Xform& transform) { return carry.pointer * transform * carry.start.Inverse(); }),
+            .rolled = sample.snapped ? std::nullopt : sample.trackball.transform([&carry](const auto& vectors) { return std::array{carry.start * vectors[0], carry.pointer * vectors[1]}; }),
+            .into = carry.pointer,
+            .pointer = carry.pointer * drag.geared,
+            .start = carry.start * drag.start
+        };
+        const auto next = slice(requested, motion.components);
+        const Solution solved = solve(inversion, increments);
+        return values::require(motion.kind != rhino_motion_kind_along || solved.rail, values::Rhino_error::declined).transform([&] {
+            candidate = solved.rail;
+            std::ranges::copy(std::span{solved.values}.first(solved.count), next.begin());
+            carry = Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};
+        });
+    });
+}
+
+// --- [PLACEMENTS]
+
+auto motion_xform_of(const Reader& reader, std::span<const rhino_motion> motions, std::span<const double> values) -> ON_Xform {
+    return motion_xform_of(motions, [&](const rhino_motion& motion) { return motion_of(reader, motion, slice(values, motion.components)); });
+}
+
+auto outer_of(const Reader& reader) -> std::vector<rhino_motion> {
+    const Rows& rows = reader.rows();
+    return slice(rows.motions, reader.row().motions) | std::views::filter([&](const rhino_motion& motion) {
+        return std::ranges::none_of(drag_motions(rows, reader.part()), [&](const rhino_motion& held) { return same(rows, motion, held); })
+               && std::ranges::none_of(indices_of(motion.components), [&](std::uint32_t component) { return std::ranges::binary_search(rows.facts[reader.part()].writes, component); });
+    }) | std::ranges::to<std::vector>();
+}
+
+auto carriers_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rhino_motion> {
+    const std::span<const rhino_motion> own = slice(rows.motions, rows.parts[part].motions);
+    const std::span<const rhino_motion> dragged = drag_motions(rows, part);
+    const auto carries = [dragged](const rhino_motion& motion) { return std::ranges::contains(dragged, motion.components.first, [](const rhino_motion& held) { return held.components.first; }); };
+    return dragged.empty() || std::ranges::any_of(own, carries) ? own : dragged;
+}
+
+// --- [STARTS]
+
+auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::span<const double> initials) -> Motion_start {
+    const auto components = slice(initials, motion.components);
+    const auto held = [&] {
+        const ON_Plane pose = plane_at([components](std::size_t index) { return components[index]; });
+        return turns_about_origin(motion) ? ON_Plane{place_of(reader, motion.origin), pose.xaxis, pose.yaxis} : pose;
+    };
+    const bool local = moves_plane(motion) && motion.kind != rhino_motion_kind_scale;
+    const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion.plane, motion.origin);
+    Motion_axes frame{.plane = plane, .directions = axes_of(plane), .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
+    std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
+    auto track = motion.kind == rhino_motion_kind_along ? track_of(reader, motion.rail).transform([](const Track& rail) static { return rail; }) : std::nullopt;
+    const auto length = track.and_then([](const Track& rail) {
+        double measured{};
+        return rail.by_length && rail.curve->GetLength(&measured) && std::isnormal(measured) ? std::optional{measured} : std::nullopt;
+    });
+    const auto position = track.and_then([&](const Track& rail) {
+        return rail.fraction_of(motion_value_of(reader, motion, 0U, components.front())).and_then([&](double fraction) {
+            const double within = rail.closed ? fraction - std::floor(fraction) : std::clamp(fraction, 0.0, 1.0);
+            const ON_Interval domain = rail.curve->Domain();
+            double parameter = domain.ParameterAt(within);
+            const bool found = !rail.by_length || rail.curve->GetNormalizedArcLengthPoint(within, &parameter);
+            return found && domain.Includes(parameter) ? std::optional{Rail_position{.parameter = parameter, .fraction = rail.closed ? fraction : within}} : std::nullopt;
+        });
+    });
+    return {
+        .frame = frame,
+        .inverse = motion_of(reader, motion, components).Inverse(),
+        .station = position.transform([&](const Rail_position& at) { return track->curve->PointAt(at.parameter); }).value_or(ON_3dPoint::UnsetPoint),
+        .track = std::move(track),
+        .length = length,
+        .rail_position = position
+    };
+}
+
+// --- [SNAPS]
+
 namespace {
 
-auto accepts(CRhinoGet::result result) noexcept -> bool { return std::ranges::contains(std::array{CRhinoGet::point, CRhinoGet::number, CRhinoGet::nothing}, result); }
-
-auto retire(List& list, Authority& authority, Clock::time_point at) -> bool {
-    const bool finished = authority.finish();
-    const auto released = [&] {
-        auto next = list.interaction;
-        next.pressed.reset();
-        return finished && !authority.superseded_press && list.interaction.held(authority.contact.hold) ? std::optional{next} : std::nullopt;
-    };
-    std::ranges::for_each(released(), [&](const Interaction& next) { interact(list, at, [&next](Interaction& current) { current = next; }); });
-    return finished;
+auto carries(const rhino_motion& motion, const rhino_ruler& ruler, std::uint32_t component) -> bool {
+    return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && contains(motion.components, component);
 }
 
-auto cancellation(List& list, Authority& authority, Clock::time_point at) -> std::optional<Event> {
-    const bool retired = authority.list.lock().get() == &list && retire(list, authority, at);
-    return retired && authority.announced ? std::optional{Event{.object = {.document = authority.document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = authority.contact}}
-                                          : std::nullopt;
-}
-
-auto cancel_modal(List& list, Authority& authority, Clock::time_point at) -> void {
-    std::ranges::for_each(cancellation(list, authority, at), [&list](const Event& canceled) { notify(list, canceled); });
-}
-
-auto hold(const std::shared_ptr<List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, Clock::time_point now, const std::shared_ptr<Authority>& authority)
-    -> std::optional<CRhinoCommand::result> {
-    const std::uint32_t serial = document.RuntimeSerialNumber();
-    const Pointer pointer = pointer_of(mouse, mouse.MousePosition3d(), now);
-    const auto run = [&](Hold held) {
-        const Guide& guide = held->drag->guide;
-        Drag_subject subject{list, std::nullopt, serial, now};
-        subject.take(std::move(held));
-        const auto answer = Defined_drag::run(subject, serial, guide).and_then([&subject](const Drag_result& ended) {
-            return subject.accept_number(ended.number, ended.viewport).transform([&ended] { return ended; });
-        });
-        const bool travelled = subject.travelled();
-        const bool owned = subject.owns();
-        Hold moved = subject.release();
-        const auto clicked = [&] -> std::optional<CRhinoCommand::result> {
-            dismiss(std::move(moved), subject.last_at());
-            return std::nullopt;
-        };
-        const auto dragged = [&](const Drag_result& ended) { return std::optional{accepts(ended.result) ? result_of(drop(std::move(moved), subject.last_at())) : ended.command}; };
-        const auto close = [&](const Drag_result& ended) { return !owned ? std::optional{CRhinoCommand::cancel} : ended.result == CRhinoGet::point && !travelled ? clicked() : dragged(ended); };
-        return answer.transform(close).or_else(
-            [](values::Rhino_error refusal) { return std::expected<std::optional<CRhinoCommand::result>, values::Rhino_error>{result_of(std::unexpected{refusal})}; });
-    };
-    const auto outcome =
-        values::present(mouse.Viewport(), values::Rhino_error::missing).and_then([&](const CRhinoViewport& viewport) { return press(list, part, pointer, serial, viewport, authority); }).and_then(run);
-    return *outcome.or_else([&](values::Rhino_error error) -> std::expected<std::optional<CRhinoCommand::result>, values::Rhino_error> {
-        std::ranges::for_each(borrowed(authority.get()), [&](Authority& opened) { cancel_modal(*list, opened, now); });
-        return error == values::Rhino_error::declined ? CRhinoCommand::nothing : CRhinoCommand::failure;
+auto rulers_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t part, std::uint32_t component) {
+    return rows.rulers | std::views::filter([&rows, motions = drag_motions(rows, part), component](std::uint32_t primitive) {
+        const rhino_ruler& ruler = *as<rhino_ruler>(rows.primitives[primitive]);
+        return contains(ruler.component, component) || std::ranges::any_of(motions, [&](const rhino_motion& motion) { return carries(motion, ruler, component); });
     });
 }
 
-auto carry(Scene& state,
-    const std::shared_ptr<List>& list,
-    std::uint32_t part,
-    const CRhinoDoc& document,
-    const CRhinoViewport& viewport,
-    Clock::time_point now,
-    const std::shared_ptr<Authority>& authority,
-    std::invocable auto time) -> std::optional<CRhinoCommand::result> {
-    const auto rows = list->rows;
-    Carry_getter getter{state, list, document, part, viewport.RuntimeSerialNumber(), *authority};
-    getter.SetDocument(document.RuntimeSerialNumber());
-    std::ranges::for_each(tooltip_of(*rows, part), [&getter](const ON_wString& text) { getter.SetCommandPrompt(text); });
-    getter.PermitObjectSnap(FALSE);
-    authority->claim({});
-    interact(*list, now, [part, hold = authority->contact.hold](Interaction& next) { next.pressed = Press{.part = part, .faulted = false, .hold = hold}; });
-    authority->announce();
-    const auto acquire = [&] {
-        const auto binding = bind_getter(authority, getter);
-        return getter.GetPoint(nullptr, true);
-    };
-    const auto result = authority->active() ? acquire() : CRhinoGet::cancel;
-    const auto ended = std::invoke(time);
-    const auto registered = result == CRhinoGet::point && authority->active() ? getter.received(ended) : std::nullopt;
-    const auto event = registered.and_then([&](const CRhinoObjRef& reference) {
-        return getter.part().and_then([&](std::uint32_t active) {
-            return input_at(*list, active, rhino_input_kind_carry).transform([&](const rhino_input& held) {
-                return Event{
-                    .point = getter.Point(),
-                    .object = {.document = authority->document, .id = std::bit_cast<rhino_uuid>(reference.ObjectUuid())},
-                    .component = std::bit_cast<rhino_component_index>(reference.GeometryComponentIndex()),
-                    .edit = held.edit,
-                    .kind = rhino_display_event_kind_ran,
-                    .viewport = std::bit_cast<ON_UUID>(authority->contact.sampled.viewport),
-                    .part = active,
-                    .contact = authority->contact
-                };
-            });
-        });
-    });
-    const auto empty = !authority->active() ? CRhinoCommand::cancel : result == CRhinoGet::point ? CRhinoCommand::nothing : getter.CommandResult();
-    return list->read(ended, [&] {
-        const auto accept = [&](const Event& ran) { return retire(*list, *authority, ended) ? result_of(raise(*list, ran)) : empty; };
-        const auto refuse = [&] {
-            cancel_modal(*list, *authority, ended);
-            return empty;
-        };
-        const auto finished = event ? accept(*event) : refuse();
-        settle(*list, ended);
-        return finished;
-    });
+auto stations_of(const Reader& reader, std::uint32_t primitive) -> std::span<const Ruler_station> {
+    const Primitive_cache& cache = reader.cache(primitive);
+    return cache.marks.key && cache.marks.key->ruler == cache.key ? std::span{cache.marks.stations} : std::span<const Ruler_station>{};
 }
 
-auto window_pick_of(const CRhinoViewport& viewport, const ON_4iRect& rectangle) -> std::optional<CRhinoPickContext> {
-    ON_2iPoint low{rectangle.left, rectangle.top};
-    ON_2iPoint high{rectangle.right, rectangle.bottom};
-    CRhinoPickContext context;
-    viewport.ClientToScreenPort(low);
-    viewport.ClientToScreenPort(high);
-    int left{};
-    int right{};
-    int bottom{};
-    int top{};
-    const bool bounded = viewport.VP().GetScreenPort(&left, &right, &bottom, &top);
-    const ON_4iRect area{std::max(low.x, std::min(left, right)), std::max(low.y, std::min(top, bottom)), std::min(high.x, std::max(left, right)), std::min(high.y, std::max(top, bottom))};
-    const bool positioned = bounded && area.left < area.right && area.top < area.bottom && viewport.SetClippingRegionTransformation(area, context.m_pick_region);
-    return (positioned ? std::optional{context} : std::nullopt).transform([&](CRhinoPickContext held) {
-        held.m_view = viewport.ParentView();
-        held.m_pick_style = CRhinoPickContext::window_pick;
-        viewport::set_clipping(held, viewport);
-        return held;
-    });
+auto Calibration::of(const Reader& reader, const rhino_ruler& ruler, std::uint32_t component) -> Calibration {
+    const auto motions = drag_motions(reader.rows(), reader.part());
+    const auto found = std::ranges::find_if(motions, [&](const rhino_motion& motion) { return carries(motion, ruler, component); });
+    const auto motion = found == motions.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
+    return {.reader = reader, .motion = motion, .offset = motion.transform([component](const rhino_motion& placed) { return component - placed.components.first; }).value_or(0U)};
 }
 
-auto enclose(const std::shared_ptr<List>& list,
-    std::uint32_t part,
-    const CRhinoDoc& document,
-    const CRhinoMouseEventArgs& mouse,
-    const CRhinoViewport& viewport,
-    Clock::time_point now,
-    const std::shared_ptr<Authority>& authority,
-    std::invocable auto time) -> std::optional<CRhinoCommand::result> {
-    const auto origin = list->rows;
-    const auto keys = pointer_of(mouse, mouse.MousePosition3d(), now).modifiers;
-    const auto chooses = [keys](
-                             bool selected, bool inside) { return (keys & NSEventModifierFlagCommand) != 0U ? selected && !inside : inside || (selected && (keys & NSEventModifierFlagShift) != 0U); };
-    const ON_2fPoint client = mouse.MousePositionDP();
-    const POINT corner{.x = static_cast<decltype(POINT::x)>(std::lround(client.x)), .y = static_cast<decltype(POINT::y)>(std::lround(client.y))};
-    CRhinoGetPoint getter;
-    getter.SetDocument(document.RuntimeSerialNumber());
-    const auto captured = viewport.RuntimeSerialNumber();
-    const auto parent = borrowed(viewport.ParentView()).transform([](const CRhinoView& view) { return view.RuntimeSerialNumber(); });
-    authority->claim({});
-    interact(*list, now, [part, hold = authority->contact.hold](Interaction& next) { next.pressed = Press{.part = part, .faulted = false, .hold = hold}; });
-    authority->announce();
-    const auto parent_view = authority->active() ? parent.and_then([](unsigned int serial) { return borrowed(CRhinoView::FromRuntimeSerialNumber(serial)); }) : std::nullopt;
-    const auto result = parent_view
-                            .transform([&](CRhinoView& view) {
-                                const auto binding = bind_getter(authority, getter);
-                                return getter.Get2dRectangle(&view, &corner);
-                            })
-                            .value_or(CRhinoGet::cancel);
-    const auto at = std::invoke(time);
-    const auto released = boost::scope::scope_exit{[&] noexcept {
-        values::contain([&] {
-            cancel_modal(*list, *authority, at);
-            settle(*list, at);
+auto ruler_label(const Reader& reader, const rhino_ruler& ruler, double value, std::optional<const CRhinoDoc&> document, ON::active_space space) -> std::optional<ON_wString> {
+    const Rows& rows = reader.rows();
+    auto labels = slice(rows.graduations, ruler.graduations) | std::views::reverse | std::views::transform([&](const rhino_graduation& graduation) {
+        return rung_of(reader, ruler, graduation)(value).transform([&](double index) { return tick_writer_of(rows, graduation, document, space)({.value = value, .index = index}); });
+    }) | std::views::join;
+    const auto match = labels.begin();
+    return match == labels.end() ? std::nullopt : std::optional{*match};
+}
+
+auto digest_of(std::ranges::input_range auto&& values, std::uint64_t seed) -> std::uint64_t {
+    return std::ranges::fold_left(values, seed, [](std::uint64_t digest, double value) static { return mixed(digest, std::bit_cast<std::uint64_t>(value)); });
+}
+
+}
+
+auto name_of(const Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString {
+    const Rows& rows = reader.rows();
+    const auto space = format_space(reader.evaluation().viewport);
+    const auto labelled = magnet.landmark.transform([&rows](std::uint32_t landmark) { return text_of(rows, rows.landmarks[landmark].name); }).or_else([&] {
+        return magnet.ruler.and_then([&](std::uint32_t primitive) {
+            const rhino_ruler& ruler = *as<rhino_ruler>(rows.primitives[primitive]);
+            const double station = Calibration::of(reader, ruler, magnet.component).station_of(magnet.value);
+            return ruler_label(reader.at(rows.owners[primitive]), ruler, station, document, space);
         });
-    }};
-    const bool drawn = result == CRhinoGet::rect2d && authority->active();
-    const auto picked = [&](std::uint32_t active, const rhino_input& input, const CRhinoPickContext& context, const CRhinoViewport& port, const CRhinoDisplayPipeline& pipeline) {
-        const Reader reader{*list, evaluation_of(*list, pipeline, at), active};
-        const std::span<const rhino_join> members = slice(list->rows->joins, input.joins);
-        const std::vector<ON_COMPONENT_INDEX> components = enclosed(reader, context);
-        const std::uint64_t defined = list->defined;
-        const std::uint32_t edit = input.edit;
-        authority->at = at;
-        authority->retarget(active);
-        authority->contact.sampled = pointer_contact(port);
-        const auto contact = authority->contact;
-        const auto places = places_of(reader, input.places);
-        std::flat_map<std::uint32_t, double> selected;
-        const auto writable = [&](const auto& entry) { return !is_locked(reader.rows(), std::get<1>(entry).component); };
-        std::ranges::for_each(std::views::zip(places, members) | std::views::filter(writable), [&](const auto& entry) {
-            const auto& [place, join] = entry;
-            double depth{};
-            double distance{};
-            const bool inside = context.PickPoint(reader.placement().frame.sized * place, &depth, &distance);
-            const bool before = equal(list->values[join.component].current, 1.0);
-            selected.insert_or_assign(join.component, chooses(before, inside) ? 1.0 : 0.0);
-        });
-        const auto apply = [&] {
-            return press(list, selected.keys(), document.RuntimeSerialNumber(), at, active, authority).and_then([&](Hold held) {
-                auto accepted = std::views::zip_transform(
-                                    [&](std::uint32_t column, double value) {
-                                        const auto limit = scale_of(reader.rows().components[column]).side_of(value);
-                                        return std::clamp(value, limit.Min(), limit.Max());
-                                    },
-                                    selected.keys(),
-                                    selected.values())
-                                | std::ranges::to<std::vector>();
-                return resolve(*held, selected.keys(), selected.values(), accepted).and_then([&] {
-                    std::ranges::for_each(std::views::zip(selected.keys(), selected.values(), accepted), [&](const auto& sample) {
-                        const auto& [column, requested, value] = sample;
-                        track(*list, column, value, requested);
-                    });
-                    return drop(std::move(held), at);
-                });
-            });
-        };
-        const auto finish = [&] { return values::require(retire(*list, *authority, at), values::Rhino_error::declined); };
-        const auto cancel = [&] {
-            return finish().transform([&] { notify(*list, Event{.object = {.document = authority->document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = contact}); });
-        };
-        const auto publish = [&] {
-            auto event = Event::in(rhino_display_event_kind_ran, port, ON_3dPoint::Origin, edit, active);
-            event.contact = contact;
-            return each(components, [&](const ON_COMPONENT_INDEX& component) {
-                event.component = std::bit_cast<rhino_component_index>(component);
-                return list->current(defined) ? raise(*list, event) : std::expected<void, values::Rhino_error>{};
-            });
-        };
-        const bool publishes = edit != std::numeric_limits<std::uint32_t>::max();
-        const auto finished = !selected.empty() ? apply() : publishes ? finish() : cancel();
-        return result_of(finished.and_then([&] { return publishes ? publish() : std::expected<void, values::Rhino_error>{}; }));
+    });
+    return labelled ? *labelled : format(rows, rows.formats[rows.components[magnet.component].format], magnet.value, document, space);
+}
+
+auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet> {
+    const Rows& rows = reader.rows();
+    const rhino_component& row = rows.components[component];
+    const ON_Xform& gauge = reader.evaluation().screen;
+    const double pickbox_radius = style_of(reader, reader.row().style).pickbox_radius;
+    const ON_2dPoint at{gauge * drag.sampled};
+    const auto rest = rest_of(reader.list(), component);
+    const auto reached = [&](std::uint32_t primitive) {
+        const ON_Xform placed = gauge * reader.at(rows.owners[primitive]).placement().frame.sized;
+        return magic_enum::enum_flags_test(as<rhino_ruler>(rows.primitives[primitive])->flags, rhino_ruler_flags_snaps)
+               && std::ranges::any_of(reader.cache(primitive).marks.lines,
+                   [&](const ON_Line& line) { return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius; });
     };
-    const auto selected = [&](std::uint32_t active) {
-        const auto* const port = drawn ? CRhinoViewport::FromRuntimeSerialNumber(captured) : nullptr;
-        return borrowed(port != nullptr && port->ParentView() == getter.View() && port->DocumentRuntimeSerialNumber() == authority->document ? port : nullptr)
-            .and_then([&](const CRhinoViewport& shown) {
-                return input_at(*list, active, rhino_input_kind_enclose).and_then([&](const rhino_input& input) {
-                    return window_pick_of(shown, getter.Rectangle2d()).and_then([&](const CRhinoPickContext& context) {
-                        return borrowed(shown.DisplayPipeline()).transform([&](const CRhinoDisplayPipeline& pipeline) { return picked(active, input, context, shown, pipeline); });
-                    });
-                });
+    drag.candidates.assign_range(rulers_of(rows, reader.part(), component) | std::views::filter(reached));
+    const auto nearest = [&] -> std::optional<Magnet> {
+        const std::span<const rhino_motion> motions = carriers_of(base.rows(), base.part());
+        const auto moves = [component](const rhino_motion& motion) { return contains(motion.components, component); };
+        const auto first = static_cast<std::size_t>(std::ranges::distance(motions.begin(), std::ranges::find_if(motions, moves)));
+        const auto last = static_cast<std::size_t>(std::ranges::distance(std::ranges::find_if(motions | std::views::reverse, moves), motions.rend()));
+        const std::span<const rhino_motion> varied = motions.subspan(first, std::max(first, last) - first);
+        const ON_Xform before = gauge * motion_xform_of(base, motions.first(first), trial);
+        const ON_3dPoint after = motion_xform_of(base, motions.subspan(first + varied.size()), trial) * (drag.inverse * drag.start);
+        const auto projected = [&](const ON_Xform& change) { return ON_2dPoint{before * (change * after)}; };
+        const ON_2dPoint origin = projected(motion_xform_of(base, varied, trial));
+        const Anchor_key key{
+            .rows = reader.list().rows,
+            .before = before,
+            .after = after,
+            .limit = limit,
+            .component = component,
+            .held = digest_of(
+                varied | std::views::transform([](const rhino_motion& motion) { return indices_of(motion.components); }) | std::views::join | std::views::filter([component](std::uint32_t index) {
+                    return index != component;
+                }) | std::views::transform([trial](std::uint32_t index) { return trial[index]; }),
+                0U),
+            .marks = std::ranges::fold_left(drag.candidates, std::uint64_t{}, [&reader](std::uint64_t digest, std::uint32_t primitive) {
+                const auto stations = stations_of(reader, primitive);
+                return digest_of(stations | std::views::transform(&Ruler_station::value), mixed(mixed(digest, primitive), stations.size()));
             })
-            .value_or(authority->active() ? getter.CommandResult() : CRhinoCommand::cancel);
-    };
-    return list->read(at, [&] { return list->part_from(*origin, part).transform(selected).value_or(drawn ? CRhinoCommand::nothing : CRhinoCommand::cancel); });
-}
-
-auto enter_number(const std::shared_ptr<List>& list, double number, std::uint32_t document, unsigned int viewport, Clock::time_point now, std::flat_map<std::uint64_t, double>& adjusted)
-    -> std::expected<void, values::Rhino_error> {
-    return fallback_of(*list)
-        .and_then([&](std::uint32_t part) {
-            return stepped_component(*list, part).transform([&](std::uint32_t selected) {
-                const auto* const shown = CRhinoViewport::FromRuntimeSerialNumber(viewport);
-                const auto view = borrowed(shown != nullptr && shown->DocumentRuntimeSerialNumber() == document ? shown : nullptr);
-                const auto authority = acquire(list, part, document, now, pointer_contact(view));
-                return press(list, std::array{selected}, document, now, part, authority).and_then([&](Hold held) {
-                    const auto id = list->rows->components[selected].id;
-                    authority->announce();
-                    return apply_move(*held, selected, number / scale_of(format_of(*list, selected)), now).and_then([&] {
-                        adjusted.insert_or_assign(id, list->values[selected].current);
-                        return drop(std::move(held), now);
-                    });
-                });
+        };
+        const Anchors& anchors = current(drag.anchors, key, [&](const Anchor_key&) {
+            const auto landmarks = [&rows](rhino_range range, double side) {
+                return indices_of(range) | std::views::transform([&rows, side](std::uint32_t index) { return Snap_candidate{.value = side * rows.landmarks[index].at, .landmark = index}; });
+            };
+            const auto opposite = scale_of(row).mirrored ? row.landmarks : rhino_range{};
+            const auto marks = [&](std::uint32_t primitive) {
+                return stations_of(reader, primitive)
+                       | std::views::transform([calibration = Calibration::of(base, *as<rhino_ruler>(rows.primitives[primitive]), component), primitive](const Ruler_station& station) {
+                             return calibration.value_at(station.value).transform([primitive](double target) { return Snap_candidate{.value = target, .ruler = primitive}; });
+                         })
+                       | std::views::join;
+            };
+            const auto locate = [&](Snap_candidate candidate) {
+                const auto changed = [&](const rhino_motion& motion) {
+                    std::array<double, plane_components> values{};
+                    const auto read = indices_of(motion.components) | std::views::take(values.size());
+                    std::ranges::transform(read, values.begin(), [&](std::uint32_t index) { return index == component ? candidate.value : trial[index]; });
+                    return motion_of(base, motion, std::span{values}.first(read.size()));
+                };
+                return Snap_candidate{.value = candidate.value, .landmark = candidate.landmark, .ruler = candidate.ruler, .point = projected(motion_xform_of(varied, changed))};
+            };
+            return std::views::concat(landmarks(row.landmarks, 1.0),
+                       landmarks(opposite, -1.0),
+                       rest | std::views::transform([](double value) { return Snap_candidate{.value = value}; }),
+                       drag.candidates | std::views::transform(marks) | std::views::join)
+                   | std::views::filter([&limit](const Snap_candidate& candidate) { return limit.Includes(candidate.value); })
+                   | std::views::transform(locate)
+                   | std::ranges::to<std::vector>();
+        });
+        const double aperture = pickbox_radius * pickbox_radius;
+        const auto closest =
+            std::ranges::fold_left(anchors.points, std::optional<std::pair<double, std::reference_wrapper<const Snap_candidate>>>{}, [&](const auto& best, const Snap_candidate& candidate) {
+                const double distance = candidate.point.DistanceToSquared(origin);
+                return distance <= aperture && (!best || distance < best->first) ? std::optional{std::pair{distance, std::cref(candidate)}} : best;
             });
-        })
-        .value_or(std::expected<void, values::Rhino_error>{});
+        return closest.transform([&](const auto& found) {
+            const Snap_candidate& pull = found.second;
+            return Magnet{.rows = key.rows, .landmark = pull.landmark, .ruler = pull.ruler, .component = component, .value = pull.value};
+        });
+    };
+    return row.landmarks.count != 0U || rest.has_value() || !drag.candidates.empty() ? nearest() : std::nullopt;
 }
 
-auto revert(List& list, const List_snapshot& start, const std::flat_map<std::uint64_t, double>& adjusted, std::uint32_t document, ON_UUID viewport) -> void {
-    const auto active = list.editing.lock();
-    auto columns = adjusted | std::views::transform([&](const auto& entry) {
-        const auto& [id, written] = entry;
-        return start.rows->component_index(id).and_then([&](std::uint32_t before) {
-            return list.rows->component_index(id).and_then([&](std::uint32_t live) {
-                const bool retained = (!active || !active->components.contains(live)) && identical(list.values[live].current, written);
-                return retained ? std::optional{std::pair{live, start.values[before].current}} : std::nullopt;
+// --- [STEPS]
+
+namespace {
+
+auto measured_rulers(const Reader& reader, std::uint32_t component) {
+    return rulers_of(reader.rows(), reader.part(), component)
+           | std::views::filter([reader](std::uint32_t primitive) { return !stations_of(reader, primitive).empty(); })
+           | std::views::transform([reader, component](std::uint32_t primitive) {
+                 const rhino_ruler& ruler = *as<rhino_ruler>(reader.rows().primitives[primitive]);
+                 return Measured_ruler{
+                     .calibration = Calibration::of(reader, ruler, component),
+                     .ruler = ruler,
+                     .stations = stations_of(reader, primitive),
+                     .tick_graduation = reader.cache(primitive).marks.tick_graduation,
+                     .owner = reader.rows().owners[primitive]
+                 };
+             });
+}
+
+auto logarithmic(const rhino_component& component) noexcept -> bool { return component.curve.kind == rhino_scale_curve_kind_logarithmic; }
+
+auto tick_of(const Reader& reader, std::uint32_t component) -> std::optional<double> {
+    const double current = reader.list().values[component].current;
+    const bool ratio = logarithmic(reader.rows().components[component]);
+    auto increments = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) {
+        const double target = measured.calibration.station_of(current);
+        const auto distance = [&](const auto& pair) { return std::fabs(target - std::midpoint(std::get<0>(pair), std::get<1>(pair))); };
+        auto pairs = measured.stations | std::views::transform(&Ruler_station::value) | std::views::pairwise;
+        const auto nearest = std::ranges::min_element(pairs, {}, distance);
+        const auto regular = [&] {
+            return measured.tick_graduation.and_then([&](std::size_t grade) -> std::optional<std::pair<double, double>> {
+                const rhino_graduation& graduation = slice(reader.rows().graduations, measured.ruler.get().graduations)[grade];
+                const double first = measured.stations.front().value;
+                return graduation.marks.count == 0U ? std::optional{std::pair{first, first + graduation.step}} : std::nullopt;
+            });
+        };
+        const auto around = nearest == pairs.end() ? regular() : std::optional{std::pair{std::get<0>(*nearest), std::get<1>(*nearest)}};
+        return around.and_then([&](const auto& interval) {
+            return measured.calibration.value_at(interval.first).and_then([&](double first) {
+                return measured.calibration.value_at(interval.second).and_then([&](double second) {
+                    const auto [low, high] = std::ranges::minmax({std::fabs(first), std::fabs(second)});
+                    const double step = ratio && low > 0.0 && std::signbit(first) == std::signbit(second) ? high / low : ratio ? 0.0 : std::fabs(second - first);
+                    return ON_IsValid(step) && step > (ratio ? 1.0 : 0.0) ? std::optional{step} : std::nullopt;
+                });
             });
         });
     }) | std::views::join;
-    std::vector<std::uint32_t> restored;
-    restored.reserve(adjusted.size());
-    std::ranges::for_each(columns, [&](const auto& entry) {
-        const auto& [column, value] = entry;
-        track(list, column, value, value);
-        restored.push_back(column);
-    });
-    freeze(list, restored);
-    notify(list, {.object = {.document = document, .id = {}}, .kind = rhino_display_event_kind_canceled, .viewport = viewport});
-    redraw(list);
+    const auto found = increments.begin();
+    return found == increments.end() ? std::nullopt : std::optional{*found};
 }
 
-auto step_gizmo(
-    Scene& state, const std::shared_ptr<List>& list, const List_snapshot& start, std::uint32_t serial, Clock::time_point& cursor, ON_UUID& viewport, std::flat_map<std::uint64_t, double>& adjusted)
-    -> std::optional<std::expected<void, values::Rhino_error>> {
-    Drag_subject subject{list, state, serial, cursor};
-    const auto answer = Defined_drag::run(subject, serial);
-    cursor = subject.last_at();
-    const auto number = answer ? answer->number : std::nullopt;
-    const auto typed = subject.accept_number(number, answer ? answer->viewport : 0U);
-    Hold held = subject.release();
-    std::ranges::for_each(borrowed(held.get()), [&](const Holding& active) {
-        std::ranges::for_each(active.lowering.components(), [&](std::uint32_t column) {
-            const auto id = list->rows->components[column].id;
-            const auto forget = [&] { adjusted.erase(id); };
-            const auto remember = [&] { adjusted.insert_or_assign(id, list->values[column].current); };
-            active.authority->superseded_columns.contains(column) ? forget() : remember();
+auto steps_of(const rhino_component& component, double increment, double value) -> std::optional<double> {
+    const bool ratio = logarithmic(component);
+    const double origin = component.origin;
+    const auto measured = [&] {
+        const double base = std::fabs(origin);
+        const double at = std::fabs(value);
+        const double delta = at - base;
+        const double distance = std::fabs(delta) <= base * 0.5 ? std::log1p(delta / base) : std::log(at) - std::log(base);
+        return distance / std::log(increment);
+    };
+    const auto steps = [&] {
+        const double delta = value - origin;
+        const double count = ratio ? measured() : (std::isfinite(delta) ? delta / increment : value / increment - origin / increment);
+        return std::isfinite(count) ? std::optional{count} : std::nullopt;
+    };
+    const bool usable = std::isfinite(increment) && (ratio ? increment > 1.0 && std::fabs(origin) > 0.0 && std::fabs(value) > 0.0 && std::signbit(origin) == std::signbit(value) : increment > 0.0);
+    return usable ? steps() : std::nullopt;
+}
+
+}
+
+auto tick_value_of(const Reader& reader, std::uint32_t component, double value, bool major) -> std::optional<double> {
+    struct Tick {
+        double value;
+        double distance;
+    };
+
+    const ON_Interval allowed = scale_of(reader.rows().components[component]).side_of(value);
+    const auto closer = [](std::optional<Tick> nearest, const Tick& tick) static { return !nearest || tick.distance < nearest->distance ? std::optional{tick} : nearest; };
+    auto candidates = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) -> std::optional<Tick> {
+        const auto ruler = reader.at(measured.owner);
+        return track_of(ruler, measured.ruler.get().rail).and_then([&](const Track& track) {
+            return track.fraction_of(measured.calibration.station_of(value)).and_then([&](double sought) {
+                const auto station = [&](const Ruler_station& tick) {
+                    return track.fraction_of(tick.value).and_then([&](double fraction) {
+                        const double winding = track.closed ? std::round(sought - fraction) : 0.0;
+                        const auto authored = winding == 0.0 ? std::optional{tick.value} : track.station_at(fraction + winding);
+                        return authored.and_then([&](double placed) { return measured.calibration.value_at(placed); }).and_then([&](double snapped) -> std::optional<Tick> {
+                            return allowed.Includes(snapped) ? std::optional{Tick{.value = snapped, .distance = std::fabs(sought - fraction - winding)}} : std::nullopt;
+                        });
+                    });
+                };
+                auto eligible = measured.stations | std::views::filter([major](const Ruler_station& tick) { return !major || tick.major; }) | std::views::transform(station) | std::views::join;
+                return std::ranges::fold_left(eligible, std::optional<Tick>{}, closer);
+            });
         });
+    }) | std::views::join;
+    return std::ranges::fold_left(candidates, std::optional<Tick>{}, closer).transform([](const Tick& nearest) { return nearest.value; });
+}
+
+auto increment_of(const Reader& reader, std::uint32_t component) -> double {
+    const rhino_component& row = reader.rows().components[component];
+    return magic_enum::enum_flags_test(row.flags, rhino_component_flags_adaptive) ? tick_of(reader, component).value_or(row.increment) : row.increment;
+}
+
+auto round_to(const rhino_component& component, double increment, double value, double steps) -> double {
+    return steps_of(component, increment, value)
+        .transform([&component, increment, steps, value](double held) {
+            const double count = std::round(held + steps);
+            const auto multiplied = [&] {
+                const double factor = std::pow(increment, count);
+                return std::isnormal(factor) ? component.origin * factor : std::copysign(std::exp(std::fma(count, std::log(increment), std::log(std::fabs(component.origin)))), component.origin);
+            };
+            const double placed = logarithmic(component) ? multiplied() : std::fma(count, increment, component.origin);
+            return std::isnan(placed) ? value : placed;
+        })
+        .value_or(value);
+}
+
+auto crosses_step(const Rows& rows, std::uint32_t component, double from, double to) -> bool {
+    const rhino_component& row = rows.components[component];
+    const auto step = [&row](double value) { return std::round(steps_of(row, row.increment, value).value_or(value)); };
+    return discrete(rows.formats[row.format]) && std::islessgreater(step(from), step(to));
+}
+
+auto step_value(const List& list, std::uint32_t component, double value, double steps) -> double {
+    const rhino_component& row = list.rows->components[component];
+    const Scale scale = scale_of(row);
+    const double period = std::fabs(scale.range.Length()) + row.increment;
+    const bool wraps = list.rows->formats[row.format].kind == rhino_format_kind_item && row.increment > 0.0 && std::isnormal(period);
+    const auto curve = wraps ? rhino_scale_curve{.parameter = period, .kind = rhino_scale_curve_kind_periodic, .reserved = 0U} : scale.curve;
+    return Scale{.range = scale.range, .curve = curve, .mirrored = scale.mirrored}.wrapped(round_to(row, row.increment, value, steps));
+}
+
+auto increments_across(const List& list, std::uint32_t component) -> double {
+    const rhino_component& row = list.rows->components[component];
+    const auto soft = std::bit_cast<ON_Interval>(row.soft);
+    const ON_Interval shown = soft.IsInterval() ? soft : std::bit_cast<ON_Interval>(row.range);
+    return std::max(steps_of(row, row.increment, shown.Max())
+                        .and_then([&row, &shown](double high) { return steps_of(row, row.increment, shown.Min()).transform([high](double low) { return std::fabs(high - low); }); })
+                        .value_or(0.0),
+        0.0);
+}
+
+auto rest_of(const List_snapshot& list, std::uint32_t component) -> std::optional<double> {
+    const std::span<const rhino_scalar> rest = slice(list.rows->scalars, list.rows->components[component].rest);
+    return rest.empty() ? std::nullopt : std::optional{rest.front().constant};
+}
+
+auto gear_of(std::uint32_t modifiers) -> double {
+    const CRhinoAppModelAidSettings& aids = RhinoApp().AppSettings().ModelAidSettings();
+    const auto ratio = [&aids, modifiers](NSEventModifierFlags flag, double step) {
+        return (static_cast<NSEventModifierFlags>(modifiers) & flag) != 0U && std::isnormal(aids.m_nudge_key_step) && std::isnormal(step) ? step / aids.m_nudge_key_step : 1.0;
+    };
+    return ratio(NSEventModifierFlagShift, aids.m_shift_nudge_key_step) * ratio(NSEventModifierFlagCommand, aids.m_ctrl_nudge_key_step);
+}
+
+auto format_of(const List& list, std::uint32_t component) -> const rhino_format& { return list.rows->formats[list.rows->components[component].format]; }
+
+auto stepped_component(const List& list, std::uint32_t part) -> std::optional<std::uint32_t> {
+    const rhino_range step = list.rows->parts[part].step;
+    return step.count == 0U ? std::nullopt : std::optional{step.first};
+}
+
+// --- [GRIDS]
+
+auto Snap_grid::snapped(const ON_3dPoint& point) const -> ON_3dPoint {
+    return visit(Overloaded{
+        [&point](const ON_Line& rail) {
+            double location{};
+            return rail.ClosestPointTo(point, &location) ? point + (std::round(location) - location) * rail.Direction() : point;
+        },
+        [&point](const Planar_grid& grid) {
+            const ON_3dVector from_grid = point - grid.plane.origin;
+            const double x = from_grid * grid.plane.xaxis;
+            const double y = from_grid * grid.plane.yaxis;
+            return point + (stepped(x, grid.spacing) - x) * grid.plane.xaxis + (stepped(y, grid.spacing) - y) * grid.plane.yaxis;
+        }
     });
-    const auto* const shown = answer ? CRhinoViewport::FromRuntimeSerialNumber(answer->viewport) : nullptr;
-    const auto observed = held && !ON_UuidIsNil(held->viewport) ? std::optional{held->viewport}
-                                                                : borrowed(shown != nullptr && shown->DocumentRuntimeSerialNumber() == serial ? shown : nullptr).transform(&CRhinoViewport::ViewportId);
-    std::ranges::for_each(observed, [&](ON_UUID id) { viewport = id; });
-    const auto interrupted = [&](values::Rhino_error refusal) {
-        dismiss(std::move(held), cursor);
-        revert(*list, start, adjusted, serial, viewport);
-        return std::optional{std::expected<void, values::Rhino_error>{std::unexpected{refusal}}};
-    };
-    const auto advanced = [&](const Drag_result& ended) -> std::optional<std::expected<void, values::Rhino_error>> {
-        const std::expected<void, values::Rhino_error> placed =
-            held ? typed.and_then([&] { return drop(std::move(held), cursor); })
-                 : number.transform([&](double value) { return enter_number(list, value, serial, ended.viewport, cursor, adjusted); }).value_or(std::expected<void, values::Rhino_error>{});
-        return ended.result == CRhinoGet::nothing || placed.error_or(values::Rhino_error::declined) != values::Rhino_error::declined ? std::optional{placed} : std::nullopt;
-    };
-    const auto proceed = [&](const Drag_result& ended) { return accepts(ended.result) ? advanced(ended) : interrupted(refusal_of(ended.command)); };
-    return answer ? proceed(*answer) : interrupted(answer.error());
-}
-
-}
-
-auto gizmo(Scene& state, std::shared_ptr<List> list, const CRhinoDoc& document, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
-    const std::uint32_t serial = document.RuntimeSerialNumber();
-    const List_snapshot start{.rows = list->rows, .values = list->values};
-    return values::require(std::ranges::any_of(list->rows->parts, [](const rhino_part& part) { return part.input.kind == rhino_input_kind_hold; }), values::Rhino_error::declined).and_then([&] {
-        Clock::time_point cursor = now;
-        ON_UUID viewport{};
-        std::flat_map<std::uint64_t, double> adjusted;
-        return first_answer([&] { return step_gizmo(state, list, start, serial, cursor, viewport, adjusted); });
-    });
-}
-
-auto drag(Scene& state,
-    const std::shared_ptr<List>& list,
-    std::uint32_t part,
-    const CRhinoDoc& document,
-    const CRhinoMouseEventArgs& mouse,
-    Clock::time_point now,
-    const std::shared_ptr<Authority>& authority) -> std::optional<CRhinoCommand::result> {
-    const auto& parts = list->rows->parts;
-    const auto* const viewport = mouse.Viewport();
-    const auto serial = document.RuntimeSerialNumber();
-    const bool admitted = !list->pending && part < parts.size() && viewport != nullptr && viewport->DocumentRuntimeSerialNumber() == serial
-                          && (!authority || (authority->active() && authority->list.lock() == list && authority->document == serial));
-    const auto capture = [&] {
-        const auto pointer = pointer_of(mouse, mouse.MousePosition3d(), now);
-        return authority ? authority : acquire(list, part, serial, now, pointer_contact(*viewport, pointer));
-    };
-    const auto kind = admitted ? parts[part].input.kind : rhino_input_kind_passive;
-    switch (kind) {
-    case rhino_input_kind_hold:
-        return hold(list, part, document, mouse, now, authority);
-    case rhino_input_kind_enclose:
-        return enclose(list, part, document, mouse, *viewport, now, capture(), Clock::now);
-    case rhino_input_kind_carry:
-        return carry(state, list, part, document, *viewport, now, capture(), Clock::now);
-    case rhino_input_kind_passive:
-    case rhino_input_kind_press:
-    case rhino_input_kind_choose:
-        std::ranges::for_each(borrowed(authority.get()), [&](Authority& opened) { cancel_modal(*list, opened, now); });
-        return CRhinoCommand::nothing;
-    }
-    __builtin_verbose_trap("interaction", "input kind outside rhino_input_kind");
 }
 
 }

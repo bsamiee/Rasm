@@ -75,8 +75,8 @@ internal static class ShellDiagnostics {
         "{0} projects colliding member {1} from {2}", typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Error, isEnabledByDefault: true);
     internal static readonly DiagnosticDescriptor s_outputContract = new("SHELL010", "Host output contract is violated",
         "Host output kind {0} is incompatible with {1}: {2}", typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Error, isEnabledByDefault: true);
-    internal static readonly DiagnosticDescriptor s_unwrittenToolbars = new("SHELL011", "Nothing writes the toolbars a plug-in declares",
-        "{0} is set, but this project has no toolbar writer. Rhino reads toolbars from a .rui file beside the plug-in, so it shows none of these.",
+    internal static readonly DiagnosticDescriptor s_unwrittenToolbars = new("SHELL011", "Nothing writes the toolbars and menus a plug-in declares",
+        "{0} is set, but this project has no toolbar writer. Rhino reads toolbars and menus from a .rui file beside the plug-in, so it shows none of these.",
         typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     internal static Diagnostic At(this DiagnosticDescriptor rule, Location site, params object[] values) => Diagnostic.Create(rule, site, values);

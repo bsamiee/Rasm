@@ -268,6 +268,6 @@ auto turned_crystal(const effect_halo_population kind, const float2 strayed, con
         return held + share * float4(float(bins[cell]), float(bins[cell + 1U]), float(bins[cell + 2U]), 1.0F);
     });
     const uint totals = 3U * extent.x * extent.y;
-    const float3 rays(float(bins[totals]), float(bins[totals + 1U]), float(bins[totals + 2U]));
+    const float3 rays = float3(float(bins[totals]), float(bins[totals + 1U]), float(bins[totals + 2U]));
     output.write(float4(sum.rgb / (sum.a * metal::max(rays, 1.0F) * map.solid_angle()), 1.0F), pixel);
 }

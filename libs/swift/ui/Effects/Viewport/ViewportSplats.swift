@@ -30,10 +30,27 @@ extension ViewportGaussian {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Pass.RenderShader {
+    static func viewport(_ vertex: String, _ fragment: String, constants: FunctionConstants = [:], blends: [PipelineBlendMode] = [.premultipliedAlpha], masks: [MTLColorWriteMask] = []) -> Self {
+        .functions(vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle), constants: constants, blendModes: blends, writeMasks: masks)
+    }
+}
+
+extension MTL4RenderPassDescriptor {
+    static func behind(_ depth: any MTLTexture, into target: any MTLTexture, load: MTLLoadAction) throws(RenderingError) -> sending MTL4RenderPassDescriptor {
+        try RenderingError.require(depth.pixelFormat.isDepth, .pixelFormat(depth.pixelFormat))
+        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
+        descriptor.depthAttachment.texture = depth
+        descriptor.depthAttachment.loadAction = .load
+        descriptor.depthAttachment.storeAction = .store
+        return descriptor
+    }
+}
+
 extension ViewportGeometryBuffer where Element == ViewportGaussian {
     public func splats(
-        colored harmonics: ViewportGaussian.Harmonics, supportSigma: Float = 3, minimumPixelVariance: Float = 0.3, crop: ViewportGaussian.Crop = .init(), behind depth: any MTLTexture,
-        camera: Camera, into target: any MTLTexture, load: MTLLoadAction = .load, in graph: inout PassGraph
+        colored harmonics: ViewportGaussian.Harmonics, supportSigma: Float = 3, minimumPixelVariance: Float = 0.3, crop: ViewportGaussian.Crop = .init(), behind depth: any MTLTexture, camera: Camera,
+        into target: any MTLTexture, load: MTLLoadAction = .load, in graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         try target.requireExtent(of: [depth])
         try RenderingError.require(harmonics.coefficients.count / harmonics.degree.coefficients >= count, .parameters)

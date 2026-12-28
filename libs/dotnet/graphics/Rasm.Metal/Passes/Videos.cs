@@ -47,7 +47,7 @@ internal static class Codecs {
     internal static Work Coded(CodedFrame coded, PixelExtent extent, bool replays)
         => new Work.Render(
             hash => hash.Appended((new XxHash128().Integer(coded.Key), []), (coded.Picture, coded.Motion, coded.Drag, coded.Older, extent)),
-            (scope, node) => scope.Produced(node, extent, shown => Followed(scope, coded, extent, shown)), Stable: replays);
+            (scope, node) => scope.Produced(node, extent, shown => Followed(scope, coded, extent, shown)).Map(static image => new Made(image)), Stable: replays);
 
     private static IO<Unit> Followed(CommandScope scope, CodedFrame coded, PixelExtent extent, MPSImage shown)
         => (from stream in scope.Coding.Match(Some: IO.pure, None: () => scope.Kept(typeof(CodedFrame)))

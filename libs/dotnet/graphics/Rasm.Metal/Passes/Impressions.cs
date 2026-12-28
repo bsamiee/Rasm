@@ -23,15 +23,17 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class Impressions {
-    private sealed record Step(string Planner, PixelExtent Size, Seq<ReadOnlyMemory<byte>> Record, Seq<(uint Role, Seq<Picture> Pictures, bool Stacked)> Read);
+    private sealed record Step(string Planner, PixelExtent Size, Seq<ReadOnlyMemory<byte>> Record, Seq<(uint Role, Seq<Picture> Pictures, bool Stacked)> Read) {
+        internal bool Moving { get; init; }
+    }
 
     private sealed record Job(Step Step, Func<PinnedMemory, nint> Record) {
         internal IO<HashMap<(int Operation, uint Role), IMTLResource>> Recorded(CommandScope scope, Seq<(uint Role, Option<IMTLTexture> Texture)> written)
             => from read in Step.Read.Filter(static slot => !slot.Pictures.IsEmpty).MapM(slot => Bound(scope, slot))
                let targets = written.Map(static target => new PlannedResource(target.Role, target.Texture.Map(static texture => (IMTLResource)texture), Filled: false)).Strict()
-               from made in scope.Record([new PlannedOperation(BundledNativeLibrary.Export(Step.Planner), Record, Step.Size, read + targets) {
-                   Wanted = targets.Fold(0UL, static (wanted, target) => wanted | target.Bit),
-               }], Step.Planner)
+               let wanted = targets.Fold(0UL, static (held, target) => held | target.Bit)
+               from stream in Step.Moving ? scope.Kept((nameof(PrintedSheet), wanted)).Map(static kept => Some(kept)) : IO.pure(Option<GraphicsStream>.None)
+               from made in scope.Record([new PlannedOperation(BundledNativeLibrary.Export(Step.Planner), Record, Step.Size, read + targets) { Wanted = wanted, Stream = stream }], Step.Planner)
                select made;
     }
 
@@ -56,6 +58,7 @@ internal static unsafe class Impressions {
             PrintStage.Impressions => Trimmed(Printed(sheet, Plates(sheet)), extent, print_role.impressions, 2 * groups),
             PrintStage.Relief => Trimmed(Printed(sheet, Plates(sheet)), extent, print_role.relief, 1),
             PrintStage.Stock => Drawn(Printed(sheet, []), extent, None, print_role.bare_sheet, print_role.place, print_role.stain),
+            PrintStage.Passed => Drawn(Printed(sheet, Plates(sheet)), extent, None, print_role.passed),
             PrintStage.Surface => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet)), extent, None,
                 print_role.reflectance, print_role.surface, print_role.specular, print_role.transmission),
             PrintStage.Proof => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet)), extent, None, print_role.sheet),
@@ -63,12 +66,18 @@ internal static unsafe class Impressions {
     }
 
     private static Seq<(print_role Role, Seq<Picture> Pictures, bool Stacked)> Plates(PrintedSheet sheet)
-        => [(print_role.separations, [sheet.At(PrintStage.Separations)], true), (print_role.bends, sheet.Bends.ToSeq(), false), (print_role.form, sheet.Form.ToSeq(), false),
-            (print_role.tooth, sheet.Relief.ToSeq(), false), (print_role.mark, sheet.ScreenPicture.ToSeq(), false)];
+        => [(print_role.separations, [sheet.At(PrintStage.Separations)], true), (print_role.bends, sheet.Bends.ToSeq(), false),
+            (print_role.tooth, sheet.Relief.ToSeq(), false), (print_role.mark, sheet.ScreenPicture.ToSeq(), false), .. sheet.Process.FollowsForm ? Guides(sheet) : []];
+
+    private static Seq<(print_role Role, Seq<Picture> Pictures, bool Stacked)> Guides(PrintedSheet sheet)
+        => [(print_role.strokes, sheet.Strokes.IsEmpty ? [] : [WarpMaps.Brushwork(sheet.Strokes, sheet.Picture)], false), (print_role.positions, sheet.Positions.ToSeq(), false),
+            (print_role.normals, sheet.Normals.ToSeq(), false), (print_role.picture, [sheet.Picture], false), (print_role.outlines, sheet.Outlines.ToSeq(), false),
+            (print_role.motion, sheet.Motion.Map(static motion => motion.Vectors).ToSeq(), false)];
 
     private static Seq<(print_role Role, Seq<Picture> Pictures, bool Stacked)> Ground(PrintedSheet sheet) {
         Option<SheetSurface> beneath = sheet.Ground.Map(ground => ground.Under(sheet.View));
-        return [(print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq(), false), (print_role.beneath_relief, beneath.Map(static surface => surface.Relief).ToSeq(), false)];
+        return [(print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq(), false), (print_role.beneath_relief, beneath.Map(static surface => surface.Relief).ToSeq(), false),
+            (print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq(), false)];
     }
 
     private static Work Exposed(Printing.Bits bits, PixelExtent extent) {
@@ -173,7 +182,7 @@ internal static unsafe class Impressions {
     private static PrintedSheet Toned(PrintedSheet sheet)
         => new(sheet.Picture, sheet.Pixels, sheet.Size, new PrintProcess(sheet.Process.EachPlate(static plate => plate with {
             screen = new Print_screen { ruling = plate.screen.ruling, lattice = plate.screen.lattice },
-            press = new Print_press { film = plate.press.film, depth = plate.press.depth, spread = plate.press.spread, refusal = plate.press.refusal },
+            press = new Print_press { film = plate.press.film, depth = plate.press.depth, land = plate.press.land, spread = plate.press.spread },
             offset = default,
             turn = 0f,
             stretch = 0f,
@@ -185,7 +194,6 @@ internal static unsafe class Impressions {
         PrintProcess process = sheet.Process;
         PaperSheet paper = sheet.Paper;
         Print_plate[] plates = [.. process.Plates.Map(static plate => plate.Settings)];
-        Print_head[] heads = [.. sheet.Raster.Map(static raster => new Print_head { marks = raster.Marks, diffusion = raster.Diffusion })];
         Plate_setter[] setters = [.. setter];
         Sheet_crease[] folds = [.. paper.Folds];
         Paper_curl[] curls = [.. paper.Curls];
@@ -199,15 +207,16 @@ internal static unsafe class Impressions {
                 texel_size = view.TexelSize, center = view.Center, place = sheet.Middle, size = sheet.Size, separation = process.Separation, stock = process.Stock,
                 paper = process.Draws.Paper.Parameters(), registration = process.Draws.Registration.Parameters(), screen = process.Draws.Screen.Parameters(), press = process.Draws.Press.Parameters(),
             },
-            columns = (uint)sheet.Pixels.Width, rows = (uint)sheet.Pixels.Height, rounds = (uint)sheet.Rounds, exposed_rows = (uint)rows, lamp = sheet.Lamp,
-            sheet = new Whole_sheet { paper = paper.Settings },
+            columns = (uint)sheet.Pixels.Width, rows = (uint)sheet.Pixels.Height, exposed_rows = (uint)rows, lamp = sheet.Lamp,
+            head = sheet.Raster.Map(static raster => new Print_head { marks = raster.Marks, diffusion = raster.Diffusion }).IfNone(default(Print_head)),
+            sheet = new Whole_sheet { paper = paper.Settings }, slack = sheet.Motion.IsSome ? sheet.Slack : 0f,
+            interval = sheet.Motion.Map(static motion => motion.Seconds).IfNone(0f), motion = sheet.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)),
         };
         return new Job(new Step(nameof(Planners.imaging_print_plan), view.Extent,
-            [Bytes(proof), Bytes<Print_plate>(plates), Bytes<Print_head>(heads), Bytes<Plate_setter>(setters), Bytes<Sheet_crease>(folds), Bytes<Paper_curl>(curls), Bytes<Paper_rip>(rips),
+            [Bytes(proof), Bytes<Print_plate>(plates), Bytes<Plate_setter>(setters), Bytes<Sheet_crease>(folds), Bytes<Paper_curl>(curls), Bytes<Paper_rip>(rips),
                 Bytes<Rip_point>(points), Bytes<Paper_fastener>(fasteners), Bytes<Paper_waves>(waves), Bytes<Paper_marks>(marks)],
-            read.Map(static slot => ((uint)slot.Role, slot.Pictures, slot.Stacked)).Strict()), pins => Placed(pins, proof with {
+            read.Map(static slot => ((uint)slot.Role, slot.Pictures, slot.Stacked)).Strict()) { Moving = process.FollowsForm && sheet.Motion.IsSome }, pins => Placed(pins, proof with {
                 plates = new Print_plate_rows { first = pins.Of<Print_plate>(plates), count = (uint)plates.Length },
-                head = heads is [] ? null : pins.Of<Print_head>(heads),
                 setter = setters is [] ? null : pins.Of<Plate_setter>(setters),
                 sheet = proof.sheet with {
                     folds = new Sheet_crease_rows { first = pins.Of<Sheet_crease>(folds), count = (uint)folds.Length },

@@ -106,6 +106,15 @@ static inline auto normal_survival(const T standard) -> T {
     return metal::select(tail, 1.0F - tail, standard < 0.0F);
 }
 
+template <typename T>
+static inline auto normal_mean_between(const T low, const T high) -> T {
+    const auto mirrored = low + high < 0.0F;
+    const T near = metal::select(low, -high, mirrored);
+    const T far = metal::select(high, -low, mirrored);
+    const T mean = safe_div(normal_density(near) - normal_density(far), normal_survival(near) - normal_survival(far));
+    return metal::clamp(metal::select(mean, -mean, mirrored), low, high);
+}
+
 struct Normal_excess {
     float share MEANING("Share of a normal value that lies above 0");
     float mean MEANING("Mean of what lies above, 0 counted for the rest");

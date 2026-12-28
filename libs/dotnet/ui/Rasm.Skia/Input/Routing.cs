@@ -202,13 +202,13 @@ internal static class Routing {
             return over.Bind(target => (from prefix in target.Inits.Rev()
                                         where map.Node(prefix).Exists(static layout => !layout.Style.Phase.Has(StyleState.Disabled))
                                         from held in triggered.Filter(view => view.Anchor == prefix)
-                                        let shown = mount.Laid.Openings.Open.ContainsKey(held.Anchor)
+                                        let shown = mount.Laid.Openings.Open.ContainsKey(held.Identity)
                                         let submenu = held.IsSubmenu && (opens || (closes && shown))
                                         where submenu || held.Acts.Exists(act.Equals)
                                         select (View: held, Depth: prefix.Count, Submenu: submenu, Shown: shown)).Head).Match(
                 Some: anchored => chain.TakeWhile(link => link.Owner.Path.Count > anchored.Depth)
                     .Choose(link => ask(link.Owner, link.Hit)).Head
-                    || Some((anchored.Submenu && closes, anchored.Submenu && anchored.Shown && !mount.Laid.Openings.Hovered.Contains(anchored.View.Anchor)) switch {
+                    || Some((anchored.Submenu && closes, anchored.Submenu && anchored.Shown && !mount.Laid.Openings.Hovered.Contains(anchored.View.Identity)) switch {
                         (true, _) => mount.Closed([anchored.View]).Handled,
                         (false, true) => mount.Entered(anchored.View),
                         (false, false) => mount.Toggled(map, anchored.View, at),
@@ -374,7 +374,7 @@ internal static class Routing {
 
         internal Mount Toggled(HitMap map, OpenedView view, Option<SKPoint> at) {
             (Openings next, Seq<IO<Unit>> dismissed) = mount.Laid.Openings.Toggled(map, view, at);
-            Mount focused = next.Open.ContainsKey(view.Anchor) switch {
+            Mount focused = next.Open.ContainsKey(view.Identity) switch {
                 true => mount with {
                     Keys = mount.Keys.Refocused(Element(map, view.Anchor, view.Anchor)
                         | (mount.Keys.Focused.Exists(focus => focus.StartsWith(view.Anchor)) ? Some(new Focus(view.Anchor)) : mount.Keys.Focus))
@@ -390,7 +390,7 @@ internal static class Routing {
         internal Mount Picked(HitMap map, Seq<Key> owner) {
             Seq<OpenedView> picked = mount.Keys.Entering.Exists(session => session.Field == new Key.Path(owner)) ? [] : mount.Laid.Openings.Picked(map, owner);
             Mount closed = mount.Closed(picked, settled: owner);
-            return mount.Laid.Openings.Completing.Exists(completion => picked.Exists(view => view.Anchor == completion.Anchor))
+            return mount.Laid.Openings.Completing.Exists(completion => picked.Exists(view => view.Identity == completion.Anchor))
                 ? closed with { Keys = closed.Keys with { Entering = None } } : closed;
         }
 

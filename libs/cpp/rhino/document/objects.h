@@ -45,7 +45,7 @@ typedef struct rhino_captive {
 
 [[gnu::nothrow]] rhino_status rhino_captives_read(rhino_object object, rhino_uuid* control, rhino_rows captives);
 
-[[gnu::nothrow]] rhino_status rhino_captives_change(rhino_object control, rhino_captive_change change, const rhino_uuid* _Nullable captives, size_t count, rhino_rows changed);
+[[gnu::nothrow]] rhino_status rhino_captives_change(rhino_object control, rhino_captive_change change, const rhino_uuid* _Nullable captives, size_t count, rhino_rows changed, int32_t* refused);
 
 #pragma clang assume_nonnull end
 

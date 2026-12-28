@@ -76,8 +76,8 @@ internal static class Layouts {
         SKSize Provisional() {
             SKSize available = prior.Filter(kept => !changed && ReferenceEquals(kept.View, node)).Map(static kept => kept.Offer)
                 .IfNone(new SKSize(pass.Width, pass.Height));
-            return new SKSize(node.BoxSizing.Width.Definite(cascade.Theme).IfNone(available.Width),
-                node.BoxSizing.Height.Definite(cascade.Theme).IfNone(available.Height));
+            return new SKSize(node.Width.Definite(cascade.Theme).IfNone(available.Width),
+                node.Height.Definite(cascade.Theme).IfNone(available.Height));
         }
 
         Option<LayoutNode> Rebind(LayoutNode kept)

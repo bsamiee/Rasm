@@ -37,7 +37,7 @@ public struct ImageTexture: Sendable {
             case .straight: source.premultiplyingAlpha()
             case .opaque: source.settingAlphaOne(in: source.extent)
             }
-        case nil: throw .unreadableImage(nil)
+        case nil: throw .unreadable(nil)
         }
     }
 }

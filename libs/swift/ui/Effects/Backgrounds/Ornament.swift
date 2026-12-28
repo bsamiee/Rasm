@@ -1,8 +1,11 @@
+internal import Algorithms
 internal import Containers
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Interface
 internal import MemberwiseInit
+internal import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import Synchronization
@@ -59,7 +62,7 @@ internal import Synchronization
         public var strength: Float = 1
     }
 
-    public var design: OrnamentDesign = .girih()
+    public var design: OrnamentDesign = .girih
     public var strap: shading_ornament_strap = .girih
     public var size: EffectLength = 64
     public var origin: UnitPoint = .topLeading
@@ -102,7 +105,7 @@ internal import Synchronization
             strap: look, origin: SIMD2(Float(origin.x * extent.width), Float(origin.y * extent.height)), size: Float(side), turn: Float(turn.radians), lip: lip.unit, lip_light: max(lipLight, 0),
             resting: resting.unit, attack: max(attack, 0), decay: decay.positive, speed: (tilesPerSecond * Float(side)).positive, facets: UInt32(min(max(facets, 0), 64)), waves: UInt32(waves.count))
         return EffectDraw(
-            BackgroundFunction.ornament, record, payload: Data(elements: waves) + design.rows(for: strap), colors: [ground, active, upper, lower].map(frame.context.resolveRGBA))
+            record, payload: Data(elements: waves) + design.rows(for: strap), colors: [ground, active, upper, lower].map(frame.context.resolveRGBA))
     }
 }
 
@@ -111,38 +114,24 @@ internal import Synchronization
 // --- [DESIGNS]
 
 extension OrnamentDesign {
-    public enum Tiling: CaseIterable, Sendable { case square, hexagonal, triangular }
+    public static let presets: [(name: String, title: String, design: Self)] = unsafe shading_ornament_design.presets.map { preset in unsafe (preset.name, preset.title, Self(preset.value)) }
+    public static let girih = unsafe Self(.hexagonStars)
+    public static let hexagons = unsafe Self(.hexagon)
+    public static let triangles = unsafe Self(.triangle)
+    public static let truchet = unsafe Self(.truchet)
 
-    private static let rise = Float(3).squareRoot() / 2
-
-    private static func tiled(_ tiling: Tiling, as form: shading_ornament_form) -> Self {
-        switch tiling {
-        case .square: Self(form: form, tiles: [Tile([SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)])], along: SIMD2(1, 0), up: SIMD2(0, 1))
-        case .hexagonal:
-            Self(
-                form: form, tiles: [Tile([SIMD2(1, 0), SIMD2(0.5, rise), SIMD2(-0.5, rise), SIMD2(-1, 0), SIMD2(-0.5, -rise), SIMD2(0.5, -rise)])], along: SIMD2(1.5, rise), up: SIMD2(0, 2 * rise))
-        case .triangular:
-            Self(
-                form: form, tiles: [Tile([SIMD2(0, 0), SIMD2(1, 0), SIMD2(0.5, rise)]), Tile([SIMD2(1, 0), SIMD2(1.5, rise), SIMD2(0.5, rise)], kind: 1)], along: SIMD2(1, 0), up: SIMD2(0.5, rise))
-        }
+    public init(_ design: shading_ornament_design) {
+        let corners = unsafe UnsafeBufferPointer(start: design.corners.first, count: Int(design.corners.count)).map(\.place)
+        let shapes = unsafe Array(UnsafeBufferPointer(start: design.tiles.first, count: Int(design.tiles.count)))
+        let starts = shapes.reductions(0) { start, shape in start + Int(shape.corners) }
+        let choices = unsafe UnsafeBufferPointer(start: design.choices.first, count: Int(design.choices.count)).map(\.choice)
+        unsafe self.init(
+            form: design.form, tiles: zip(shapes, starts).map { shape, start in Tile(Array(corners[start..<(start + Int(shape.corners))]), kind: shape.kind, skip: shape.skip) },
+            joins: UnsafeBufferPointer(start: design.joins.first, count: Int(design.joins.count)).map { join in Join(join.from, join.to, choice: join.choice, bulge: join.bulge, level: join.level) },
+            arcs: UnsafeBufferPointer(start: design.arcs.first, count: Int(design.arcs.count)).map { arc in Arc(arc.from, arc.to, bulge: arc.bulge, widths: arc.widths) },
+            along: design.along, up: design.up, turns: max(design.symmetry.turns, 1), mirror: design.symmetry.mirrored > 0 ? .radians(Double(design.symmetry.axis)) : nil, glide: design.symmetry.glide,
+            choosing: design.choosing, second: design.second, drawing: choices.chunks(ofCount: max(Int(design.columns), 1)).map(Array.init), isSingle: design.single > 0, split: design.split)
     }
-
-    public static func girih(_ tiling: Tiling = .hexagonal) -> Self { tiled(tiling, as: .contact) }
-
-    public static func cells(_ tiling: Tiling = .hexagonal) -> Self { tiled(tiling, as: .sides) }
-
-    public static let truchet: Self = {
-        let ways: [(across: (UInt32, UInt32), upright: (UInt32, UInt32))] = [((3, 1), (0, 2)), ((1, 3), (0, 2)), ((3, 1), (2, 0)), ((1, 3), (2, 0))]
-        let quarter = Float(tan(Double.pi / 8))
-        let bent = { (from: UInt32, to: UInt32, choice: Int) in Join(from, to, choice: UInt32(choice), bulge: (from + 3) % 4 == to ? quarter : -quarter) }
-        let arcs = ways.enumerated().flatMap { choice, way in [bent(way.across.0, way.upright.1, choice), bent(way.upright.0, way.across.1, choice)] }
-        let crossings = ways.enumerated().flatMap { choice, way in
-            [Join(way.across.0, way.across.1, choice: UInt32(choice + ways.count)), Join(way.upright.0, way.upright.1, choice: UInt32(choice + ways.count))]
-        }
-        var design = tiled(.square, as: .joins)
-        (design.joins, design.choosing, design.second) = (arcs + crossings, .courses, UInt32(ways.count))
-        return design
-    }()
 }
 
 extension shading_ornament_strap {
@@ -163,7 +152,7 @@ extension shading_ornament_strap {
 extension SurfaceEffect where Self == Ornament {
     public static var girih: Self { Self() }
     public static var truchet: Self { Self(design: .truchet, strap: .truchet, size: 44, upper: .orange, lower: .orange, lipLight: 0.15, beadsPerSecond: 0.48) }
-    public static var hexPulse: Self { Self(design: .cells(), strap: .girih.with { strap in (strap.width, strap.gap, strap.weave) = (0.04, 0, 0) }, size: 26, active: .cyan, upper: .black, lower: .black, resting: 0.06, facets: 6) }
+    public static var hexPulse: Self { Self(design: .hexagons, strap: .girih.with { strap in (strap.width, strap.gap, strap.weave) = (0.04, 0, 0) }, size: 26, active: .cyan, upper: .black, lower: .black, resting: 0.06, facets: 6) }
 }
 
 // --- [ROWS]

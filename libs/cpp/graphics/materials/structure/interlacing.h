@@ -90,20 +90,12 @@ static_assert(sizeof(material_crossing) == 24U && sizeof(material_interlaced_way
 
 #ifdef __METAL_VERSION__
 
-// --- [STACKS]
-
-struct Topmost {
-    float4 level = -INFINITY;
-    uint4 place = 0U;
-
-    auto with(const float height, const uint found) const -> Topmost {
-        const bool4 above = level >= height;
-        const bool4 reached(true, above.x, above.y, above.z);
-        return {metal::select(metal::select(level.xxyz, float4(height), reached), level, above), metal::select(metal::select(place.xxyz, uint4(found), reached), place, above)};
-    }
+struct Stacked {
+    Dual<2> height MEANING("Mean height of what the pixel sees");
+    Dual<2> area MEANING("Share of the pixel under any of them") = 0.0F;
+    float largest MEANING("Share the piece in front takes, 0 where none is met") = 0.0F;
+    uint front = 0U;
 };
-
-// --- [CROSSINGS]
 
 struct Strand_way {
     float direction = 0.0F;
@@ -164,36 +156,33 @@ struct Strand_crossings {
     metal::float2x2 cell;
     metal::array<int2, 2> steps;
 
-    static auto shared(const uint first, const uint second) -> uint {
-        return fold(Steps<40U>(), uint2(first, second), [](const uint, const uint2 held) { return uint2(held.y, held.x % held.y); }, [](const uint2 held) { return held.y > 0U; }).x;
-    }
-
     auto moved(const uint way, const float2 travel) const -> float {
         const Strand_way own = way_of(way);
         return metal::rint(metal::dot(own.turn()[1], travel) / own.pitch) * float(own.members);
     }
 
-    auto side(const uint way, const uint other, const float number, const float crossed) const -> float {
-        return fold(Steps<field_rows_limit>(crossings.count), way > other ? 1.0F : -1.0F, [&](const uint index, const float held) {
+    template <typename Asked>
+    auto named(const uint way, const uint other, const float none, const Asked asked) const -> float {
+        return fold(Steps<field_rows_limit>(crossings.count), none, [&](const uint index, const float held) {
             const material_crossing order = crossings.first[index];
-            const bool followed = order.first == way + 1U && order.second == other + 1U;
-            const bool met = order.first == other + 1U && order.second == way + 1U;
-            return followed ? order.side(number, crossed) : met ? -order.side(crossed, number) : held;
+            const bool turned = order.first == other + 1U && order.second == way + 1U;
+            return turned || (order.first == way + 1U && order.second == other + 1U) ? asked(order, turned) : held;
         });
     }
 
+    auto side(const uint way, const uint other, const float number, const float crossed) const -> float {
+        return named(way, other, way > other ? 1.0F : -1.0F, [&](const material_crossing order, const bool turned) { return turned ? -order.side(crossed, number) : order.side(number, crossed); });
+    }
+
     auto over(const uint way, const uint other) const -> float {
-        return fold(Steps<field_rows_limit>(crossings.count), float(way > other), [&](const uint index, const float held) {
-            const material_crossing order = crossings.first[index];
-            const float share = order.over + order.under > 0U ? float(order.over) / float(order.over + order.under) : 0.5F;
-            const bool followed = order.first == way + 1U && order.second == other + 1U;
-            const bool met = order.first == other + 1U && order.second == way + 1U;
-            return followed ? share : met ? 1.0F - share : held;
+        return named(way, other, float(way > other), [](const material_crossing order, const bool turned) {
+            const float share = safe_div(float(order.over), float(order.over + order.under), 0.5F);
+            return turned ? 1.0F - share : share;
         });
     }
 
     auto numbered(const uint way, const float number) const -> uint {
-        const float round = float(shared(uint(metal::abs(moved(way, cell * float2(steps[0])))), uint(metal::abs(moved(way, cell * float2(steps[1]))))));
+        const float round = float(shared_step(uint2(uint(metal::abs(moved(way, cell * float2(steps[0])))), uint(metal::abs(moved(way, cell * float2(steps[1])))))));
         return as_type<uint>(int(round > 0.0F ? number - round * metal::floor(number / round) : number));
     }
 
@@ -245,6 +234,28 @@ struct Interlacing_sample {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [STACKS]
+
+MEANING("Lays the pieces of a ranking over each other from the lowest up. Shown gives the height and the area of one") template <uint Kept, typename Shown>
+static inline auto stacked(const Ranking<Kept> ranked, const Dual<2> ground, const Shown shown) -> Stacked {
+    return fold(Steps<Kept>(), Stacked{ground}, [&](const uint step, const Stacked below) {
+        const uint rank = Kept - 1U - step;
+        const auto laid = [&]() -> Stacked {
+            const uint piece = ranked.visit(rank);
+            const auto own = shown(piece);
+            const float share = own.area.value;
+            const float remaining = below.largest * (1.0F - share);
+            return {
+                share < 1.0F ? mix(below.height, own.height, with<&Dual<2>::variance>(own.area, share * (1.0F - share))) : own.height,
+                below.area + own.area * (1.0F - below.area),
+                metal::max(remaining, share),
+                share >= remaining ? piece : below.front
+            };
+        };
+        return ranked.order(rank) < INFINITY ? laid() : below;
+    });
+}
+
 // --- [CROSSINGS]
 
 inline auto material_crossing::side(const float followed, const float crossed) const -> float {
@@ -280,8 +291,8 @@ inline auto Strand_crossings<Way_of>::repeat() const -> metal::float2x2 {
                     const bool named = order.first > 0U && order.second > 0U && metal::max(order.first, order.second) <= count;
                     const auto repeated = [&] {
                         const float change = moved(order.second - 1U, side) + float(order.step) * moved(order.first - 1U, side);
-                        const uint rounds = cycle / shared(uint(metal::abs(change)) % cycle, cycle);
-                        return held / shared(held, rounds) * rounds;
+                        const uint rounds = cycle / shared_step(uint2(uint(metal::abs(change)) % cycle, cycle));
+                        return held / shared_step(uint2(held, rounds)) * rounds;
                     };
                     return named && cycle > 1U && way_of(order.first - 1U).laid() && way_of(order.second - 1U).laid() ? repeated() : held;
                 }));
@@ -331,7 +342,6 @@ inline auto material_interlacing::step() const -> Pattern_steps {
 
 inline auto material_interlacing::operator()(const Surface_location at, const Pattern_period period) const -> Interlacing_sample {
     constexpr uint beside = 2U;
-    constexpr uint seen_strands = 4U;
     constexpr float parted = 0.35F;
     constexpr float shaded = 0.5F;
     constexpr float cosine_power = 0.125F * M_PI_F * M_PI_F;
@@ -342,8 +352,8 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
         Dual<2> along;
         Dual<2> offset;
         float2 heading;
-        float contact;
-        float visibility;
+        float contact = INFINITY;
+        float visibility = 1.0F;
         uint key;
     };
 
@@ -354,16 +364,8 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
     };
 
     struct Reached {
-        Topmost stack;
+        Ranking<4U> strands;
         Dual<2> edge;
-    };
-
-    struct Woven {
-        Dual<2> height;
-        Dual<2> area;
-        float2 heading;
-        float largest;
-        uint lane;
     };
 
     const uint count = metal::min(ways.count, interlaced_ways_limit);
@@ -470,44 +472,26 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
             return seen < 1.0F && ways.first[way].laid() ? added() : sum;
         });
         const auto resolved = [&]() -> Interlacing_sample {
-            const Reached reached = fold(Steps<beside * interlaced_ways_limit>(beside * count), Reached{Topmost{}, INFINITY}, [&](const uint index, const Reached before) {
+            const Reached reached = fold(Steps<beside * interlaced_ways_limit>(beside * count), Reached{{}, INFINITY}, [&](const uint index, const Reached before) {
                 const auto passed = [&]() -> Reached {
                     const Strand own = strand_at(index);
                     const Dual<2> beyond = abs(own.offset) - 0.5F * ways.first[index / beside].width;
-                    return {own.area.value > 0.0F ? before.stack.with(own.height.value, index) : before.stack, min(before.edge, beyond)};
+                    return {own.area.value > 0.0F ? before.strands.met(-own.height.value, index) : before.strands, min(before.edge, beyond)};
                 };
                 return ways.first[index / beside].laid() ? passed() : before;
             });
-            const Topmost stack = reached.stack;
-            const Woven woven = fold(Steps<seen_strands>(), Woven{}, [&](const uint step, const Woven before) {
-                const uint lane = seen_strands - 1U - step;
-                const auto laid = [&]() -> Woven {
-                    const Strand own = strand_at(stack.place[lane]);
-                    const float share = own.area.value;
-                    const float remaining = before.largest * (1.0F - share);
-                    return {
-                        .height = share < 1.0F ? mix(before.height, own.height, with<&Dual<2>::variance>(own.area, share * (1.0F - share))) : own.height,
-                        .area = before.area + own.area * (1.0F - before.area),
-                        .heading = metal::mix(before.heading, own.heading, share),
-                        .largest = metal::max(remaining, share),
-                        .lane = share >= remaining ? lane : before.lane
-                    };
-                };
-                return stack.level[lane] > -INFINITY ? laid() : before;
-            });
-            const bool met = woven.largest > 0.0F;
-            const uint index = stack.place[woven.lane];
-            const Strand front = met ? strand_at(index) : Strand{};
+            const Stacked woven = stacked(reached.strands, 0.0F, strand_at);
+            const Strand front = woven.largest > 0.0F ? strand_at(woven.front) : Strand{};
             return {
                 .height = woven.height,
                 .area = woven.area,
                 .edge = reached.edge,
-                .heading = safe_div(woven.heading, float2(woven.area.value)),
-                .contact = met ? front.contact : INFINITY,
-                .visibility = met ? front.visibility : 1.0F,
+                .heading = front.heading,
+                .contact = front.contact,
+                .visibility = front.visibility,
                 .run = {front.along, front.offset, false},
                 .key = front.key,
-                .way = index / beside
+                .way = woven.front / beside
             };
         };
         const Interlacing_sample far{.height = canopy.height, .area = canopy.area, .heading = safe_div(canopy.heading, float2(canopy.area.value))};

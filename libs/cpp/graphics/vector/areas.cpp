@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -620,16 +621,16 @@ extern "C" auto vector_paths_hatch(const vector_hatch* _Nullable hatches,
     void* _Nullable storage,
     std::size_t size,
     scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::vector::hatched(graphics::scheduling::listed(hatches, count), *area, rule); }, storage, size, refusal);
+    return graphics::scheduling::stated([&] { return graphics::vector::hatched(data::outcomes::borrowed(hatches, count), *area, rule); }, storage, size, refusal);
 }
 
 extern "C" size_t vector_outline_tree_size(const vector_arc* _Nullable const arcs, const uint32_t arc_count) noexcept {
-    return field_outline_tree_size(graphics::vector::leaf_count(graphics::scheduling::listed(arcs, arc_count)));
+    return field_outline_tree_size(graphics::vector::leaf_count(data::outcomes::borrowed(arcs, arc_count)));
 }
 
 extern "C" void vector_outline_tree_write(const vector_arc* _Nullable const arcs, const uint32_t arc_count, field_tree* _Nonnull const tree) noexcept {
     constexpr auto seam = 0x1p-7F;
-    const auto traced = graphics::scheduling::listed(arcs, arc_count);
+    const auto traced = data::outcomes::borrowed(arcs, arc_count);
     std::vector<field_tree_leaf> leaves;
     leaves.reserve(graphics::vector::leaf_count(traced));
     graphics::vector::each_piece(traced, [&](const graphics::vector::Quadratic& piece, std::uint32_t placed) {

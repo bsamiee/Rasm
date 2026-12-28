@@ -24,10 +24,9 @@
 #include "graphics/effects/layers/drawing.h"
 #include "graphics/effects/layers/forms.h"
 #include "graphics/effects/layers/regions.h"
-#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/status.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -39,7 +38,6 @@ namespace bench {
 namespace {
 
 using graphics::scheduling::Bound;
-using graphics::scheduling::Executor;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Operation;
 using graphics::scheduling::Queue;
@@ -68,13 +66,17 @@ auto page_of(Extent extent, std::uint32_t across) -> Page {
         return {
             .rectangle = {(static_cast<float>(at % across) + 0.05F) * cell.x, (static_cast<float>(at / across) + 0.05F) * cell.y, 0.9F * cell.x, 0.9F * cell.y},
             .radii = {24, 24, 24, 24},
+            .part = {},
             .arc = {},
             .hole = 0,
             .rounding = 0,
             .smoothness = 1,
             .range = 0,
-            .drawn = 0,
-            .reserved = 0
+            .growth = 0,
+            .tracing = effect_layer_tracing_none,
+            .first_side = 0,
+            .sides = 0,
+            .reserved = {}
         };
     };
     const auto lamp = [&](float place, float level) {
@@ -155,7 +157,6 @@ auto panels(benchmark::State& state, const Look& look) -> void {
         const auto drawing = glazed(page, look);
         const auto measured = test::metal::default_device().transform_error(described).and_then([&](id<MTLDevice> device) {
             return opened(device).transform_error(&Failure::message).and_then([&](const std::shared_ptr<Queue>& queue) {
-                const Executor executor{queue};
                 const id<MTLTexture> layer = page_picture(device, page.extent);
                 const id<MTLTexture> drawn = picture(device, page.extent);
                 std::vector<Bound> bound(effect_layer_role_picture + 1U);
@@ -169,7 +170,7 @@ auto panels(benchmark::State& state, const Look& look) -> void {
                 };
                 auto submit = [&] {
                     const double before = queue->usage().seconds;
-                    return executor.run(std::span{&operation, 1U}).transform_error(&Failure::message).transform([&, before] { return queue->usage().seconds - before; });
+                    return queue->run(std::span{&operation, 1U}).transform_error(&Failure::message).transform([&, before] { return queue->usage().seconds - before; });
                 };
                 return settle(submit).and_then([&](double) { return measure_gpu(state, 1, submit); }).transform([&] {
                     state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(queue->usage().peak)};

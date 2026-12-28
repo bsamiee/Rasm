@@ -41,16 +41,12 @@ public import SwiftUI
             colors: field_response(of: knots, blend: colors.blend), scale: colors.scale, lines: colors.lines ?? chart_isolines(), alignment: metal_packed_float3x2(match.alignment), measure: measure,
             lane: lane, reach: reach, reserved: 0)
         return EffectDraw(
-            InlineFunction.scaled, record, payload: Data(elements: knots), images: [picture], reach: .square(Float(reach + 1) * Float(frame.context.pixelLength)), spread: .zero,
-            inlineFailure: colors.scale.transfer == .ranked ? .textureInputs : nil)
+            record, payload: Data(elements: knots), picture: picture.map { picture in FieldPicture.image(picture) }, reach: .square(Float(reach + 1) * Float(frame.context.pixelLength)), spread: .zero,
+            refusal: colors.scale.transfer == .ranked ? .textureInputs : nil)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension field_response {
-    init(of knots: [field_knot], blend: field_blend) { self = unsafe Self(knots: field_knot_rows(first: nil, count: UInt32(knots.count), offset: 0), blend: blend, measure: .value) }
-}
 
 extension metal_packed_float3x2 {
     fileprivate init(_ transform: CGAffineTransform) {

@@ -19,16 +19,11 @@ extension imaging_glare {
 
     public func plan(
         of scene: any MTLTexture, from coverage: (any MTLTexture)? = nil, distance: (any MTLTexture)? = nil, dirt: (any MTLTexture)? = nil, spread: (any MTLTexture)? = nil,
-        into picture: any MTLTexture
+        giving role: imaging_glare_role = .picture, into picture: any MTLTexture
     ) -> Pass.Plan {
         let reading: [imaging_glare_role: Pass.Plan.Resource?] = [
             .scene: .texture(scene), .coverage: coverage.map { .texture($0) }, .distance: distance.map { .texture($0) }, .dirt: dirt.map { .texture($0) }, .spread: spread.map { .texture($0) }
         ]
-        return Pass.Plan(imaging_glare_plan, self, reading: reading, writing: [.picture: .texture(picture)], library: .imaging)
-    }
-
-    public func selection(of scene: any MTLTexture, from coverage: (any MTLTexture)? = nil, distance: (any MTLTexture)? = nil, into source: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_glare_role: Pass.Plan.Resource?] = [.scene: .texture(scene), .coverage: coverage.map { .texture($0) }, .distance: distance.map { .texture($0) }]
-        return Pass.Plan(imaging_glare_plan, self, reading: reading, writing: [.source: .texture(source)], library: .imaging)
+        return Pass.Plan(imaging_glare_plan, self, reading: reading, writing: [role: .texture(picture)], library: .imaging)
     }
 }

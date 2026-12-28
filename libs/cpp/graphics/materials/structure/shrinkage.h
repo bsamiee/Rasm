@@ -45,9 +45,6 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(age) material_shrinkage {
 
     auto split(const thread material_fractures& set, const thread Fracture_ground& ground, const Dual<2>& reached, const float beyond = 0.0F) const -> Fractured;
 
-    template <typename Older>
-    auto parted(const thread Surface_state& held, const Dual<2>& reached, const Older older) const -> Surface_state;
-
     auto broken(const thread Surface_state& held, const Dual<2>& pressed) const -> Surface_state;
 #endif
     BREAK
@@ -100,20 +97,16 @@ inline auto material_shrinkage::breadth(const float layer) const -> float {
     return !set.filling.healed() && found.presence.value > 0.5F ? plates.with<&Surface_state::edge>(max(plates.edge, -found.edge)) : plates;
 }
 
-template <typename Older>
-[[gnu::always_inline]] inline auto material_shrinkage::parted(const thread Surface_state& held, const Dual<2>& reached, const Older older) const -> Surface_state {
-    const auto plated = [&] {
-        const material_fractures set = cracks(depth);
-        const Fractured found = split(set, held, reached);
-        return bordered(set, found, set.sealed(older(set.parted(held, found)), held, filled(set, found, reached)));
-    };
-    return reached.value > 0.0F && active(depth) ? plated() : older(held);
-}
-
 [[gnu::always_inline]] inline auto material_shrinkage::broken(const thread Surface_state& held, const Dual<2>& pressed) const -> Surface_state {
     const Surface_piece plate = held.pieces.finest();
+    const float layer = plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth;
     const Dual<2> brittle = saturate(pressed * (1.0F - drying * held.moisture.field()));
-    return with<&material_shrinkage::depth>(*this, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth).parted(held, brittle, [](const Surface_state left) { return left; });
+    const auto plated = [&] {
+        const material_fractures set = cracks(layer);
+        const Fractured crack = split(set, held, brittle);
+        return bordered(set, crack, set.sealed(set.parted(held, crack), held, filled(set, crack, brittle)));
+    };
+    return brittle.value > 0.0F && active(layer) ? plated() : held;
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::lost(const Surface_state held) const -> Surface_loss {

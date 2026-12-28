@@ -110,7 +110,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
         1.0F,
         speck,
         [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen); });
-    const Strand_contact hairs = lint.contact<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period));
+    const Strand_sample hairs = lint.sampled<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period));
     const float open = metal::exp(-shadow * (1.0F - specks)) * bare * hairs.clear;
     return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent, 1.0F - metal::min(density / mineral, 1.0F))
         .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(

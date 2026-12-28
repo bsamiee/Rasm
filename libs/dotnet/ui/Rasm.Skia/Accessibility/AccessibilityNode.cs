@@ -62,7 +62,10 @@ public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properti
 
     public NavigableText Text(Option<TextSession> entering = default) => new(this, entering);
 
-    public Option<string> Name(Option<TextSession> entering = default) => Properties.Label || Text(entering).Content.Filter(_ => IsWritten);
+    public Option<string> Name(Option<TextSession> entering = default) => Properties.Label || Text(entering).Content.Filter(_ => IsWritten) || StatusAlone;
+
+    internal Option<string> StatusAlone
+        => Properties.StatusText.Filter(text => Role == AccessibilityRole.Status && Properties is { Value.IsNone: true, Range.IsNone: true } && Properties.Label != Some(text));
 
     internal bool IsWritten => Role == AccessibilityRole.Text || Role == AccessibilityRole.Heading || Properties.Grid.Exists(static grid => grid.IsHeader);
 

@@ -31,6 +31,32 @@
                 { "stage": "material_composite", "base": "honeycomb_panel" }
             ]
         },
+        "crazed_hull": {
+            "synonyms": ["cracked gelcoat", "fiberglass boat", "spider cracks"],
+            "source": "Gelcoat cracked through where the hull flexed, over chopped mat. Spacing of the cracks assumed",
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_composite", "base": "boat_hull" },
+                { "stage": "material_fractures", "base": "hairlines", "network": { "walls": { "amplitude": 0.0004, "wavelength": 0.01 }, "spacing": 0.03, "length": 0.05, "depth": 0.0005, "aperture": 5e-5, "segment": 0.02, "seed": 24 }, "filling": { "open": 1.0 } }
+            ]
+        },
+        "sawn_hull": {
+            "synonyms": ["cut fiberglass edge"],
+            "source": "The same hull cut square through",
+            "width": 0.02,
+            "stages": [
+                { "stage": "material_sawing", "base": "panel_edge" },
+                { "stage": "material_composite", "base": "boat_hull" }
+            ]
+        },
+        "routed_hull": {
+            "source": "A bevel of 17 degrees, as ground back for a scarfed repair",
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_sawing", "base": "panel_edge", "angle": 0.3 },
+                { "stage": "material_composite", "base": "boat_hull" }
+            ]
+        },
         "labeled_carton": {
             "synonyms": ["shipping label", "worn label"],
             "source": "Label of 100 by 150 mm on kraft liner, rubbed through its print and its paper to the board. Layout and wear assumed",
@@ -93,6 +119,12 @@
             ]
         },
         "wrapped_carton": { "synonyms": ["wrapped pallet"], "source": "The same carton under hand film, as a pallet ships", "width": 0.8, "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "pallet_wrap" }, { "stage": "material_tension", "base": "wound_film" }] },
+        "shrink_wrapped_carton": {
+            "synonyms": ["shrink wrap", "retail box in film"],
+            "source": "The labeled carton in film of 19 um, sealed at its corners",
+            "width": 0.3,
+            "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "shrink_wrap" }, { "stage": "material_tension", "base": "shrunk_box" }]
+        },
         "glossy_abs": {
             "synonyms": ["glossy plastic", "piano white plastic"],
             "width": 0.1,
@@ -139,7 +171,8 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "abs_silver" },
-                { "stage": "material_molding", "base": "housing" }
+                { "stage": "material_molding", "base": "housing" },
+                { "stage": "material_parting_line", "base": "insert" }
             ]
         },
         "stress_whitened_abs": {
@@ -167,7 +200,8 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "polypropylene" },
-                { "stage": "material_molding", "base": "opposed_gates" }
+                { "stage": "material_molding", "base": "opposed_gates" },
+                { "stage": "material_parting_line", "base": "insert" }
             ]
         },
         "haircell_polypropylene": {
@@ -239,7 +273,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "silicone" },
                 { "stage": "material_marks", "base": "vdi_18" },
-                { "stage": "material_molding", "base": "split" }
+                { "stage": "material_parting_line", "base": "molded_halves" }
             ]
         },
         "polyethylene_crate": {
@@ -311,7 +345,10 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "nylon_powder" },
-                { "stage": "material_printing", "base": "sintered" }
+                { "stage": "material_printing", "base": "sintered" },
+                { "stage": "material_marks", "base": "sintered_grains" },
+                { "stage": "material_adjustment", "name": "sparkle", "property": "glint_density", "operation": "over", "value": [1.1e8, 0.0, 0.0, 0.0], "share": 1.0 },
+                { "stage": "material_adjustment", "name": "facets", "property": "glint_roughness", "operation": "over", "value": [0.25, 0.0, 0.0, 0.0], "share": 1.0 }
             ]
         },
         "molded_rubber": {
@@ -343,6 +380,42 @@
                 { "stage": "material_tread_face", "base": "road" },
                 { "stage": "material_tread_face", "base": "sipes", "name": "sipes" },
                 { "stage": "material_bloom", "base": "wax", "name": "wax" }
+            ]
+        },
+        "worn_sole": {
+            "synonyms": ["worn heel", "shoe sole"],
+            "source": "Outsole of 6 mm rubbed through to its foam at the back of the heel. Thickness and place of the wear assumed",
+            "width": 0.12,
+            "fields": { "heel": { "stage": "field_ramp", "shape": "radial", "start": [0.085, 0.09, 0.0], "end": [0.085, 0.02, 0.0] } },
+            "stages": [
+                { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.72, 0.71, 0.67], "roughness": 0.7 } },
+                { "stage": "material_foaming", "base": "closed_cell_rubber", "name": "midsole" },
+                {
+                    "stage": "material_layer",
+                    "name": "outsole",
+                    "share": 1.0,
+                    "thickness": 0.006,
+                    "leveling": 1.0,
+                    "with": [
+                        { "stage": "material_compound", "base": "styrene_butadiene" },
+                        { "stage": "material_marks", "base": "vdi_30" },
+                        { "stage": "material_tread_face", "tread": "sole_bars" }
+                    ]
+                },
+                {
+                    "stage": "material_abrasion",
+                    "passes": [{ "tool": { "share": 1.0, "removal": 0.0075, "bridging": 0.03 }, "roughness": 0.6 }],
+                    "load": {
+                        "field": "heel",
+                        "knots": [
+                            [0.0, 1.0],
+                            [0.35, 0.8],
+                            [1.0, 0.05]
+                        ],
+                        "blend": "linear"
+                    },
+                    "seed": 25
+                }
             ]
         },
         "worn_tire_tread": {
@@ -396,6 +469,17 @@
                 { "stage": "material_foaming", "base": "flexible_slab" }
             ]
         },
+        "cut_seat_foam": {
+            "synonyms": ["cut foam cushion", "car seat foam"],
+            "source": "Knife 30 mm into a molded cushion, its left part whole. Depth and place of the cut assumed",
+            "width": 0.2,
+            "fields": { "opened": { "stage": "field_ramp", "start": [0.0985, 0.0, 0.0], "end": [0.1015, 0.0003, 0.0] } },
+            "stages": [
+                { "stage": "material_compound", "base": "polyurethane" },
+                { "stage": "material_foaming", "base": "molded_seat" },
+                { "stage": "material_abrasion", "passes": [{ "tool": { "share": 1.0, "removal": 0.03 }, "roughness": 0.8 }], "load": { "field": "opened" }, "seed": 23 }
+            ]
+        },
         "reticulated_foam": {
             "synonyms": ["filter foam"],
             "width": 0.1,
@@ -428,7 +512,8 @@
                 { "stage": "material_compound", "base": "abs_silver" },
                 { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
                 { "stage": "material_marks", "base": "vdi_24" },
-                { "stage": "material_molding", "base": "housing" }
+                { "stage": "material_molding", "base": "housing" },
+                { "stage": "material_parting_line", "base": "insert" }
             ]
         },
         "handled_housing": { "synonyms": ["polished-by-hand plastic", "worn keyboard case"], "width": 0.25, "stages": [{ "chain": "silver_housing" }, { "stage": "material_fading", "base": "window_sill" }, { "stage": "material_abrasion", "base": "handled" }, { "stage": "material_bloom", "base": "rubbed" }] },

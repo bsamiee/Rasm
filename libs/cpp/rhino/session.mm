@@ -32,34 +32,28 @@
 #include "rhino/document/history.h"
 #include "rhino/document/leases.hpp"
 #include "rhino/document/snapshots.h"
-#include "rhino/events/events.h"
+#include "rhino/events/watchers.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/interface_digest.h"
 #include "rhino/render/contents.h"
-#include "rhino/render/holds.hpp"
 #include "rhino/render/realtime.h"
-#include "rhino/render/realtime.hpp"
-#include "rhino/shading/leases.hpp"
+#include "rhino/render/sessions.hpp"
 #include "rhino/shading/shadings.hpp"
 #include "rhino/shading/surfaces.h"
-#include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
+#include "rhino/viewport/frames.h"
+#include "rhino/viewport/modes.h"
 #include "rhino/viewport/picks.h"
-#include "rhino/viewport/picks.hpp"
-#include "rhino/viewport/pipelines.h"
-#include "rhino/viewport/settings.h"
-#include "rhino/views.h"
+#include "rhino/viewport/views.h"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/hosts/hosts.h"
 #include "rhino/widgets/hosts/hosts.hpp"
-#include "rhino/widgets/hosts/interactions.hpp"
-#include "rhino/widgets/interaction/holds.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/hosts/overlay.hpp"
+#include "rhino/widgets/hosts/widgets.hpp"
+#include "rhino/widgets/interaction/gestures.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/primitives/apertures.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 #include "threads.hpp"
 
 using data::outcomes::borrowed;
@@ -338,21 +332,6 @@ extern "C" rhino_status rhino_display_list_cancel(rhino_session* session, rhino_
     });
 }
 
-extern "C" rhino_status rhino_display_list_apertures_set(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline, const rhino_display_apertures* apertures) noexcept {
-    return entry<&Session::widgets, &widgets::State::scene>(
-        session,
-        [handle](widgets::Scene& held, CRhinoDisplayPipeline& target, const rhino_display_apertures& stated) {
-            return values::build_from(
-                [&](std::span<const rhino_display_aperture> rows, std::span<const rhino_display_aperture_vertex> vertices) {
-                    return widgets::set_apertures(held, handle, stated.definition, target, stated.stage, rows, vertices, widgets::Clock::now());
-                },
-                values::elements_of(stated.rows, stated.row_count),
-                values::elements_of(stated.vertices, stated.vertex_count));
-        },
-        borrowed(pipeline),
-        borrowed(apertures));
-}
-
 extern "C" rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline) noexcept {
     return entry<&Session::widgets, &widgets::State::scene>(
         session, [handle](widgets::Scene& held, CRhinoDisplayPipeline& target) { return widgets::draw_list(held, handle, target, widgets::Clock::now()); }, borrowed(pipeline));
@@ -403,20 +382,16 @@ extern "C" rhino_status rhino_host_lists_read(rhino_session* session, rhino_obje
 // --- [SHADING]
 
 extern "C" rhino_status rhino_shading_register(rhino_session* session, uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks, rhino_handle* shading) noexcept {
-    return entry<&Session::shading>(session, borrowed(shading), std::bind_back(shading::add_shading, document, flags, callbacks));
+    return entry<&Session::shading>(session, borrowed(shading), std::bind_back(&shading::Shadings::add, document, flags, callbacks));
 }
 
-extern "C" rhino_status rhino_shading_surfaces_set(rhino_session* session, rhino_handle shading, const rhino_shaded_surface* _Nullable surfaces, size_t count) noexcept {
-    return entry<&Session::shading>(session, std::bind_back(shading::set_surfaces, shading, surfaces, count));
+extern "C" rhino_status rhino_shading_edit_apply(rhino_session* session, rhino_handle shading, const rhino_shading_edit* edit) noexcept {
+    return entry<&Session::shading>(session, std::bind_back(&shading::Shadings::apply, shading), borrowed(edit));
 }
 
-extern "C" rhino_status rhino_shading_environment_set(rhino_session* session, rhino_handle shading, const rhino_shading_environment* _Nullable environment) noexcept {
-    return entry<&Session::shading>(session, std::bind_back(shading::set_environment, shading, environment));
-}
-
-extern "C" rhino_status rhino_shading_lease_open(rhino_session* session, rhino_handle shading, rhino_uuid viewport, rhino_shading_view* view, rhino_shading_lease* _Nullable* _Nonnull lease) noexcept {
-    return entry<&Session::shading>(
-        session, borrowed(lease), [shading, viewport](const shading::Shadings& held, rhino_shading_view& seen) { return shading::open_lease(held, shading, viewport, seen); }, borrowed(view));
+extern "C" rhino_status rhino_shading_snapshot_open(
+    rhino_session* session, rhino_handle shading, rhino_uuid viewport, rhino_shading_view* view, rhino_shading_snapshot* _Nullable* _Nonnull snapshot) noexcept {
+    return entry<&Session::shading>(session, borrowed(snapshot), std::bind_back(&shading::Shadings::open, shading, viewport), borrowed(view));
 }
 
 }

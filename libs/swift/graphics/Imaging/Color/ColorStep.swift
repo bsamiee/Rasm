@@ -1,6 +1,6 @@
 internal import Algorithms
 public import Color
-public import Foundation
+package import Foundation
 public import ImagingLayout
 public import Rendering
 public import ShadingLayout
@@ -30,7 +30,7 @@ public struct ColorTable: Equatable, Sendable {
         }
     }
 
-    fileprivate init(width: Int, texels: [SIMD4<Float>]) { (self.width, self.texels) = (width, texels) }
+    internal init(width: Int, texels: [SIMD4<Float>]) { (self.width, self.texels) = (width, texels) }
 
     private init(width: Int, bytes: Data) {
         let count = bytes.count / MemoryLayout<SIMD4<Float>>.stride
@@ -44,7 +44,7 @@ public struct ColorTable: Equatable, Sendable {
     fileprivate init(knots curves: [[SIMD3<Float>]], periods: [Float?]) {
         self.init(
             zip(curves, periods).map { points, period in
-                let knots = points.lazy.filter { point in (0..<3).allSatisfy { point[$0].isFinite } }.uniqued(on: \.x).sorted { left, right in left.x < right.x }
+                let knots = points.lazy.filter(\.isFinite).uniqued(on: \.x).sorted { left, right in left.x < right.x }
                 return [SIMD4(Float(knots.count), period ?? 0, period == nil ? 0 : 1, 0)] + knots.map { SIMD4($0, 0) }
             })
     }
@@ -52,62 +52,6 @@ public struct ColorTable: Equatable, Sendable {
     package var bytes: Data {
         let stride = MemoryLayout<Step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
         return Data(of: [Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(width == 0 ? 0 : texels.count / width), reserved: 0)]) + Data(of: texels)
-    }
-}
-
-public struct ColorCube: Equatable, Sendable {
-    public let size: Int
-    public let minimum: SIMD3<Float>
-    public let maximum: SIMD3<Float>
-    public let interpolation: Lut_interpolation_code
-    internal let table: ColorTable
-
-    public init(
-        size: Int, samples: [SIMD3<Float>], minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral
-    ) throws(RenderingError) {
-        try RenderingError.require(
-            size > 0 && samples.count / size / size == size && samples.count == size * size * size && samples.allSatisfy { sample in (0..<3).allSatisfy { sample[$0].isFinite } }
-                && (0..<3).allSatisfy { minimum[$0].isFinite && maximum[$0].isFinite && minimum[$0] < maximum[$0] }, .parameters)
-        (self.size, self.minimum, self.maximum, self.interpolation) = (size, minimum, maximum, interpolation)
-        table = ColorTable(width: size * size, texels: samples.map { sample in SIMD4(sample, 1) })
-    }
-
-    public init(contentsOf url: URL, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral) throws(RenderingError) {
-        let failure: (NSError) -> RenderingError = { _ in .unreadableImage(url) }
-        let contents = try RenderingError.bridging(as: failure) { try String(contentsOf: url, encoding: .utf8) }
-        let lines = contents.split(whereSeparator: \.isNewline).lazy.map { line in line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace) }.filter { !$0.isEmpty }
-        let initial: (size: Int?, minimum: SIMD3<Float>, maximum: SIMD3<Float>, samples: [SIMD3<Float>]) = (nil, .zero, .one, [])
-        let table = try RenderingError.bridging(as: failure) {
-            try lines.reduce(into: initial) { state, line in
-                let values = line.dropFirst()
-                switch line.first {
-                case "TITLE": ()
-                case "LUT_3D_SIZE":
-                    let declared = state.size == nil && values.count == 1 ? values.first.flatMap { Int($0) } : nil
-                    state.size = try Self.required(declared, at: url)
-                case "DOMAIN_MIN": state.minimum = try Self.required(Self.triple(values), at: url)
-                case "DOMAIN_MAX": state.maximum = try Self.required(Self.triple(values), at: url)
-                case "LUT_3D_INPUT_RANGE":
-                    let bounds = values.compactMap { Float($0) }
-                    let range = try Self.required(values.count == 2 && bounds.count == 2 ? (SIMD3(repeating: bounds[0]), SIMD3(repeating: bounds[1])) : nil, at: url)
-                    (state.minimum, state.maximum) = range
-                default: state.samples.append(try Self.required(Self.triple(line), at: url))
-                }
-            }
-        }
-        try self.init(size: Self.required(table.size, at: url), samples: table.samples, minimum: table.minimum, maximum: table.maximum, interpolation: interpolation)
-    }
-
-    private static func required<Value>(_ value: Value?, at url: URL) throws(RenderingError) -> Value {
-        switch value {
-        case let held?: held
-        case nil: throw RenderingError.unreadableImage(url)
-        }
-    }
-
-    private static func triple(_ tokens: some Collection<Substring>) -> SIMD3<Float>? {
-        let values = tokens.compactMap { Float($0) }
-        return tokens.count == 3 && values.count == 3 ? SIMD3(values[0], values[1], values[2]) : nil
     }
 }
 
@@ -152,10 +96,15 @@ public struct ColorStep: Equatable, Sendable {
         return step
     }
 
-    public func limited(to field: Field, at knots: [FieldResponse.Knot] = []) -> Self {
+    public func limited(to mask: Following) -> Self {
         var step = self
-        step.mask = Following(field, at: knots)
+        step.mask = mask
         return step
+    }
+
+    public var followsColorAlone: Bool {
+        let isStill = mask == nil && record.controls.isEmpty && record.members.isEmpty
+        return isStill && space != .stored && code != .quantized && imaging_color_step_alpha(code) == .straight
     }
 
     package var authored: AuthoredRecord { laid(tables.reduce(rows) { bytes, held in bytes + held.table.bytes }) }
@@ -174,17 +123,6 @@ public struct ColorStep: Equatable, Sendable {
     }
 }
 
-public enum ToneCurve: Equatable, Sendable {
-    case aces
-    case neutral
-    case reinhard(white: Float = .infinity)
-    case filmic(
-        white: Float = 11.2, shoulder: Float = 0.15, linear: Float = 0.5, angle: Float = 0.1, toe: Float = 0.2, numerator: Float = 0.02, denominator: Float = 0.3)
-    case sigmoid(contrast: Float = 1.5, skew: Float = 0, black: Float = 0.000152)
-    case segmented(toeStrength: Float = 0.5, toeLength: Float = 0.5, shoulderStops: Float = 2, shoulderLength: Float = 0.5, shoulderAngle: Float = 1, gamma: Float = 1)
-    case logarithmic(white: Float = 11.2, bias: Float = 0.85)
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LIGHT]
@@ -199,18 +137,23 @@ extension ColorStep {
         _ members: FieldMember<Primary_parameters>...
     ) -> Self {
         let power = simd_max(gamma, SIMD3(repeating: .leastNormalMagnitude))
-        let record = Primary_parameters.neutral.with { record in
-            (record.lift, record.power, record.saturation, record.vibrance, record.preserve_hue) = (.init(lift), .init(power), saturation, vibrance, preserveHue)
-            record.scale = .init(simd_float3((0..<3).map { index in pow(max(gain[index], 0), 1 / power[index]) }))
-        }
+        let scale = SIMD3<Float>((0..<3).map { index in pow(max(gain[index], 0), 1 / power[index]) })
+        let record = Primary_parameters(
+            offset: .init(.zero), anchor: 0, scale: .init(scale), black: 0, white: 1, power: .init(power), luminance: .luminance, saturation: saturation, vibrance: vibrance,
+            clamp_black: -.infinity, clamp_white: .infinity, lift: .init(lift), preserve_hue: preserveHue)
         return Self(record, members)
     }
 
+    public static func range(gain: Float = 1, offset: Float = 0, within bounds: ClosedRange<Float> = -.infinity...(.infinity), _ members: FieldMember<Range_parameters>...) -> Self {
+        Self(Range_parameters(gain: gain, offset: offset, low: bounds.lowerBound, high: bounds.upperBound), members)
+    }
+
     public static func cdl(
-        slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, in space: imaging_working_space = .logarithm,
+        slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, clamped: Bool = false, in space: imaging_working_space = .logarithm,
         _ members: FieldMember<Cdl_parameters>...
     ) -> Self {
-        let record = Cdl_parameters.neutral.with { record in (record.slope, record.offset, record.power, record.saturation) = (.init(slope), .init(offset), .init(power), saturation) }
+        let record = Cdl_parameters(
+            forward: 1, clamps: clamped ? 1 : 0, slope: .init(slope), offset: .init(offset), power: .init(power), saturation: saturation, luma: .luminance)
         return Self(record, in: space, members)
     }
 
@@ -218,10 +161,9 @@ extension ColorStep {
         shadows: SIMD3<Float> = .one, midtones: SIMD3<Float> = .one, highlights: SIMD3<Float> = .one, global: SIMD3<Float> = .one, saturation: SIMD3<Float> = .one,
         crossing: (shadowsEnd: Float, highlightsStart: Float, highlightsEnd: Float) = (0.3, 0.55, 1), _ members: FieldMember<Wheels_parameters>...
     ) -> Self {
-        let record = Wheels_parameters.neutral.with { record in
-            (record.shadows, record.midtones, record.highlights, record.global, record.saturation) = (.init(shadows), .init(midtones), .init(highlights), .init(global), .init(saturation))
-            (record.shadows_end, record.highlights_start, record.highlights_end) = crossing
-        }
+        let record = Wheels_parameters(
+            global: .init(global), shadows: .init(shadows), midtones: .init(midtones), highlights: .init(highlights), shadows_end: crossing.shadowsEnd, highlights_start: crossing.highlightsStart,
+            highlights_end: crossing.highlightsEnd, luminance: .luminance, saturation: .init(saturation))
         return Self(record, members)
     }
 
@@ -257,20 +199,22 @@ extension ColorStep {
 
     public static func hueCurves(_ curves: [Hue_curve_kind_code: [SIMD3<Float>]], style: Grading_style_parameters = .linear, _ members: FieldMember<Hue_curve_parameters>...) -> Self {
         let kinds: [(kind: Hue_curve_kind_code, period: Float?)] = [
-            (.hue_curve_kind_code_hue_hue, 1), (.hue_curve_kind_code_hue_sat, 0), (.hue_curve_kind_code_hue_lum, 0), (.hue_curve_kind_code_lum_sat, nil), (.hue_curve_kind_code_sat_sat, nil),
-            (.hue_curve_kind_code_lum_lum, nil), (.hue_curve_kind_code_sat_lum, nil), (.hue_curve_kind_code_hue_fx, 0)
+            (.hueVsHue, 1), (.hueVsSaturation, 0), (.hueVsLuma, 0), (.lumaVsSaturation, nil), (.saturationVsSaturation, nil), (.lumaVsLuma, nil), (.saturationVsLuma, nil), (.hueEffects, 0)
         ]
-        return Self(Hue_curve_parameters.standard.with { $0.style = style }, tables: [(\.curves, ColorTable(knots: kinds.map { curves[$0.kind] ?? [] }, periods: kinds.map(\.period)))], members)
+        let table = ColorTable(knots: kinds.map { curves[$0.kind] ?? [] }, periods: kinds.map(\.period))
+        return Self(Hue_curve_parameters(curves: .init(), style: style, luminance: .luminance), tables: [(\.curves, table)], members)
     }
 
     public static func channelCurve(_ samples: [SIMD3<Float>], over domain: ClosedRange<Float> = 0...1, hueAdjusted: Bool = false) -> Self {
         let rows = samples.map { sample in SIMD4(sample, 1) }.chunks(ofCount: 4096).map { row in Array(row) }
-        let record = Channel_curve_parameters(length: samples.count < 2 ? 0 : samples.count, domain: domain).with { $0.hue_adjust = hueAdjusted ? 1 : 0 }
+        let record = Channel_curve_parameters(
+            table: .init(), domain_minimum: .init(SIMD3(repeating: domain.lowerBound)), domain_maximum: .init(SIMD3(repeating: domain.upperBound)), red: .init(), green: .init(), blue: .init(),
+            length: samples.count < 2 ? 0 : UInt32(samples.count), flags: [], hue_adjust: hueAdjusted ? 1 : 0)
         return Self(record, tables: [(\.table, ColorTable(rows))])
     }
 
     public static func cube(
-        _ cube: ColorCube, keepingTone tone: Float = 0, color: Float = 0, extended: Bool = false, in space: imaging_working_space = .stored, _ members: FieldMember<Cube_parameters>...
+        _ cube: ColorCube, keepingTone tone: Float = 0, color: Float = 0, extended: Bool = true, in space: imaging_working_space = .display, _ members: FieldMember<Cube_parameters>...
     ) -> Self {
         let record = Cube_parameters(
             size: cube.size, minimum: cube.minimum, maximum: cube.maximum, interpolation: cube.interpolation, keptTone: tone, keptColor: color, isExtended: extended)
@@ -283,7 +227,8 @@ extension ColorStep {
         let count = min(max(samples, 2), 4096)
         let sampled = (0..<count).compactMap { index in gradient.color(at: Double(index) / Double(count - 1))?.linearRGBA(.sRGB) }
         let colors = sampled.isEmpty ? [.zero] : sampled
-        let record = Ramp_parameters.standard.with { ramp in (ramp.offset, ramp.darkest, ramp.lightest) = (offset, lightness.lowerBound, max(lightness.upperBound, lightness.lowerBound.nextUp)) }
+        let record = Ramp_parameters(
+            luminance: .luminance, offset: offset, darkest: lightness.lowerBound, lightest: max(lightness.upperBound, lightness.lowerBound.nextUp), colors: .init(), opacity: .init())
         return Self(record, tables: [(\.colors, ColorTable([colors])), (\.opacity, ColorTable([colors.map { color in SIMD4(repeating: color.w) }]))], members)
     }
 
@@ -302,12 +247,11 @@ extension ColorStep {
         let weights = Gamut.sRGB.luminanceWeights
         let correction = preserveLuminance ? weights - (red * weights.x + green * weights.y + blue * weights.z) : .zero
         let black = preserveLuminance ? offset - SIMD3(repeating: simd_dot(weights, offset)) : offset
-        return Self(Affine_parameters(simd_float3x3(red + correction, green + correction, blue + correction).transpose, offset: black))
+        return Self(Affine_parameters(simd_double3x3(rows: [red, green, blue].map { row in SIMD3<Double>(row + correction) }), offset: black))
     }
 
     public static func whiteBalance(neutral: PerceptualColor) -> Self {
-        let primaries = [SIMD3<Double>(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)]
-        return Self(Affine_parameters(simd_float3x3(primaries.map { primary in SIMD3<Float>(PerceptualColor(gamut: .sRGB, linear: primary).adapted(from: neutral).linear(.sRGB)) })))
+        Self(Affine_parameters(Gamut.sRGB.fromXYZ * neutral.adaptation() * Gamut.sRGB.toXYZ))
     }
 
     public static func selective(
@@ -316,7 +260,7 @@ extension ColorStep {
     ) -> Self {
         let record = Imaging_selective_grade(
             tint: tint.linearRGBA(.sRGB), turn: turns, chroma: chroma, density: density, stops: stops, space: hue, shown: view, fields: 0, canvas: .pixels,
-            light: Light_weights(Gamut.sRGB.luminanceWeights), style: style, outside: 0)
+            light: .init(rgb: .luminance), style: style, outside: 0)
         return Self(record, members + (field.map { field in [.varying(\.outside, following: Following(field.inverted))] } ?? []))
     }
 
@@ -327,7 +271,7 @@ extension ColorStep {
         let ordered = hues.sorted { left, right in left.key < right.key }
         let families = ColorTable([ordered.map { hue in SIMD4(hue.value.ink.x, hue.value.ink.y, hue.value.ink.z, hue.value.black) }, ordered.map { hue in SIMD4(hue.key, 0, 0, 0) }])
         let record = Selective_color_parameters(
-            families: .init(), count: UInt32(ordered.count), whites: whites, neutrals: neutrals, blacks: blacks, luminance: .init(Gamut.sRGB.luminanceWeights), middle: 0.18, reach: reach,
+            families: .init(), count: UInt32(ordered.count), whites: whites, neutrals: neutrals, blacks: blacks, luminance: .luminance, middle: 0.18, reach: reach,
             response: .init(response), monochrome: monochrome, relative: relative, reserved: 0)
         return Self(record, tables: [(\.families, families)], members)
     }
@@ -347,34 +291,16 @@ extension ColorStep {
     public static func fill(
         _ color: PerceptualColor, mode: Blending_mode_code = .blending_mode_code_normal, in space: BlendingSpace = .display(), seed: UInt32 = 1, _ members: FieldMember<Color_fill>...
     ) -> Self {
-        let light = SIMD3<Float>(space == .signal ? color.encoded(.sRGB) : color.linear(.sRGB))
+        let stated = color.linear(.sRGB)
+        let light = SIMD3<Float>(space == .signal ? Gamut.sRGB.encode(stated, mirrored: false) : stated)
         let record = Color_fill(color: SIMD4(light * Float(color.alpha), Float(color.alpha)), blending: space.blending(mode), seed: seed)
-        return Self(record, in: space == .signal ? .stored : .light, members)
+        return Self(record, in: space == .signal ? .display : .light, members)
     }
 }
 
 // --- [TONE]
 
 extension ColorStep {
-    public static func tone(_ curve: ToneCurve, peak: Float = 1, preserveHue: Float = 0, inverted: Bool = false, in space: imaging_working_space = .light) -> Self {
-        let shared = { (mirrored: Bool) in Tone_curve_parameters(preserveHue: min(max(preserveHue, 0), 1), peak: max(peak, .ulpOfOne), isMirrored: mirrored, isInverted: inverted) }
-        switch curve {
-        case .aces: return Self(tone_curve_aces_fitted(shared(false)), in: space)
-        case .neutral: return Self(shared(false), in: space)
-        case .reinhard(let white): return Self(tone_curve_reinhard(shared(true), white), in: space)
-        case .filmic(let white, let shoulder, let linear, let angle, let toe, let numerator, let denominator):
-            let record = tone_curve_hable(shared(false), shoulder, linear, angle, max(toe, .ulpOfOne), numerator, max(denominator, .ulpOfOne), max(white, .leastNormalMagnitude))
-            return Self(record, in: space)
-        case .sigmoid(let contrast, let skew, let black):
-            return Self(Tone_curve_sigmoid_parameters(contrast: contrast, skew: skew, black: black, white: max(peak, .ulpOfOne)).with { $0.tone_curve = shared(false) }, in: space)
-        case .segmented(let strength, let toe, let stops, let shoulder, let angle, let gamma):
-            let record = Tone_curve_segmented_parameters(toeStrength: strength, toeLength: toe, shoulderStops: stops, shoulderLength: shoulder, shoulderAngle: angle, gamma: gamma)
-            return Self(record.with { $0.tone_curve = shared(false) }, in: space)
-        case .logarithmic(let white, let bias):
-            return Self(Tone_curve_logarithmic_parameters(statistic: .init(), tone_curve: shared(false), white: white, bias: bias), in: space)
-        }
-    }
-
     public static func display(peak: Float, from source: Float = 1_000, white: Float = 203, black: Float = 0, knee: Float = 0.5, _ members: FieldMember<Eetf_parameters>...) -> Self {
         let (mastered, shown, paper) = (max(source, .ulpOfOne), max(peak, .ulpOfOne), max(white, .ulpOfOne))
         return Self(Eetf_parameters(source: mastered, peak: shown, black: min(max(black, 0), 1), knee_offset: knee, signal: .init(white: paper, peak: shown)), members)
@@ -398,7 +324,7 @@ extension ColorStep {
 
     public static func quantized(
         levels: Float = 6, amount: Float = 0.85, by pattern: Dither_parameters = .init(.threshold_code_sequence, period: 1), thresholds: ColorTable = .empty, evenness: Float = 0, keptHue: Float = 0,
-        curve: shading_transfer = .sRGB, in space: imaging_working_space = .stored, _ members: FieldMember<Quantized>...
+        curve: shading_transfer = .sRGB, in space: imaging_working_space = .display, _ members: FieldMember<Quantized>...
     ) -> Self {
         let record = Quantized(
             max_code: min(max(levels, 2), 65_536) - 1, amount: max(amount, 0), evenness: min(max(evenness, 0), 1), kept_hue: min(max(keptHue, 0), 1), curve: curve, mixture: 0, dither: pattern)
@@ -468,25 +394,7 @@ extension Threshold_matte {
     package init(at threshold: Float, softness: Float, foreground: PerceptualColor, background: PerceptualColor) {
         self.init(
             foreground: foreground.linearRGBA(.sRGB, premultiplied: true), background: background.linearRGBA(.sRGB, premultiplied: true), threshold: min(max(threshold, 0), 1),
-            softness: min(max(softness, 0), 1), luminance: .init(Gamut.sRGB.luminanceWeights))
-    }
-}
-
-extension BlendingSpace {
-    package func blending(_ mode: Blending_mode_code) -> Blending_parameters {
-        switch Result(catching: { () throws(RenderingError) in try parameters(mode) }) {
-        case .success(let stated): stated
-        case .failure: Blending_parameters(mode: mode, space: .blending_space_code_display, white: 1, grey: 0, latitude: 0, luminance: .init(Gamut.sRGB.luminanceWeights))
-        }
-    }
-}
-
-extension metal_working_gamut {
-    fileprivate init(_ gamut: Gamut) {
-        let axes = [SIMD3<Double>(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)]
-        let toXYZ = simd_float3x3(axes.map { axis in SIMD3<Float>(PerceptualColor(gamut: gamut, linear: axis).xyz) })
-        let fromXYZ = simd_float3x3(axes.map { axis in SIMD3<Float>(PerceptualColor(xyz: axis).linear(gamut)) })
-        self.init(to_xyz: .init(toXYZ), from_xyz: .init(fromXYZ))
+            softness: min(max(softness, 0), 1), luminance: .luminance)
     }
 }
 

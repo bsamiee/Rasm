@@ -151,11 +151,20 @@
             { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.006 } },
             { "stage": "material_etching", "base": "etched_dots" }
         ],
+        "etched_flashed_glass": {
+            "synonyms": ["acid-etched flashed glass", "etched ruby glass"],
+            "source": "Acid through a resist takes a flash of color down to the clear glass it lies on. Depth is chosen to pass the 0.4 mm flash, and the dots are chosen",
+            "width": 0.15,
+            "stages": [
+                { "stage": "material_glass", "base": "flashed_cobalt" },
+                { "stage": "material_etching", "base": "etched", "screen": { "dots": { "spacing": [0.012, 0.0103923], "margin": [0.006, 0.0051962], "stagger": 0.5 }, "diameter": 0.007 }, "depth": 0.00045 }
+            ]
+        },
         "fritted_glass": {
             "synonyms": ["frit glass", "screen-printed glass"],
             "stages": [
                 { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.008 } },
-                { "stage": "material_glass_coating", "base": "frit" }
+                { "stage": "material_glass_coating", "base": "frit", "screen": "fine_dots" }
             ]
         },
         "dichroic_glass": [
@@ -242,7 +251,7 @@
                 { "stage": "material_solid", "base": "black_ice", "clefts": [{ "depth": 0.0 }, { "depth": 0.0 }], "faces": [{ "swell": { "base": "melt", "amplitude": 0.000248, "wavelength": 0.05 }, "roughness": 0.12 }, {}], "thickness": 0.3 },
                 { "stage": "material_ice_bubbles", "base": "methane", "growth": { "strike": 0.0, "lean": 0.0 } },
                 { "stage": "material_ice_bubbles", "base": "methane_beads", "growth": { "strike": 0.0, "lean": 0.0 } },
-                { "stage": "material_ice_candling", "base": "sawn_edge", "breadth": 0.03, "whitening": 0.25 }
+                { "stage": "material_ice_candling", "base": "sawn_edge", "breadth": 0.03, "roughness": 0.125 }
             ]
         },
         "sawn_lake_ice": {

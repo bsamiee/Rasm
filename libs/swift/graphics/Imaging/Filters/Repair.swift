@@ -1,10 +1,32 @@
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Repair_donor {
+    public init(_ evidence: Repair_evidence, offset: SIMD2<Float> = .zero, motion: motion_field = .init(), seconds: Float = 1) {
+        self.init(motion: motion, seconds: seconds, offset: .init(x: offset.x, y: offset.y), evidence: evidence)
+    }
+}
+
+extension Patch_search {
+    public init(within reach: Float, along course: SIMD2<Float> = SIMD2(1, 0), aside: Float? = nil, radius: UInt32 = 3, faith: Float = 0.2, spread: Float = 0.5, seed: UInt32 = 0) {
+        self.init(along: .init(x: course.x, y: course.y), aside: aside ?? reach, reach: reach, radius: radius, faith: faith, spread: spread, seed: seed)
+    }
+}
+
 extension Picture_repair {
+    public init(
+        donors: [Repair_donor], matching patches: (search: Patch_search, widest: Float)? = nil, rounds: UInt32 = 3, stage: Repair_stage = .repair_stage_density, black: Float = 0.002,
+        sampling: metal_sampling_code = .nearest
+    ) {
+        let repair = Imaging_repair(
+            stage: stage, black: black, sampling: sampling, donors: UInt32(clamping: donors.count), donor: (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
+        self.init(repair: repair, search: patches?.search ?? .init(within: 0), searches: patches == nil ? 0 : 1, widest: patches?.widest ?? 0, rounds: rounds)
+    }
+
     public func plan(
         of picture: any MTLTexture, marked holes: any MTLTexture, from donors: [(picture: any MTLTexture, motion: (any MTLTexture)?)] = [], within allowed: (any MTLTexture)? = nil,
         into repaired: any MTLTexture, evidence: (any MTLTexture)? = nil
@@ -20,6 +42,8 @@ extension Picture_repair {
 }
 
 extension imaging_defects {
+    public init(_ search: Defect_search, spots: Float = 3, growth: Float = 1) { self.init(search: search, spots: spots, growth: growth) }
+
     public func plan(of picture: any MTLTexture, between frames: (before: any MTLTexture, after: any MTLTexture)? = nil, into marks: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_defects_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .before: frames.map { .texture($0.before) }, .after: frames.map { .texture($0.after) }]
         return Pass.Plan(imaging_defects_plan, self, reading: reading, writing: [.marks: .texture(marks)], library: .imaging)

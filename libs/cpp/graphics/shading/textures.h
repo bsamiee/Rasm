@@ -29,14 +29,6 @@ typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_limit : 
 
 typedef enum __attribute__((enum_extensibility(closed))) picture_fit : uint32_t { picture_fit_stretched, picture_fit_contained, picture_fit_covering } picture_fit;
 
-typedef struct metal_varying_parameters {
-    metal_table_texture coverage;
-    float value;
-    float least;
-} metal_varying_parameters;
-
-static_assert(sizeof(metal_varying_parameters) == 16U && alignof(metal_varying_parameters) == 8U);
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
@@ -241,7 +233,7 @@ static inline auto table_entry(const metal_table_texture table, const uint index
 
 static inline auto table_sample(const metal::texture2d<float> table, const float2 uv) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 extent(texture_extent(table));
+    const float2 extent = float2(texture_extent(table));
     return table.sample(linear, (metal::saturate(uv) * (extent - 1.0F) + 0.5F) / extent, metal::level(0.0F));
 }
 
@@ -541,13 +533,4 @@ static inline auto area_average(const metal::texture2d<float, metal::access::rea
 // --- [COVERAGE]
 
 static inline auto coverage_read(const metal_table_texture plane, const float2 uv) -> float { return metal::saturate(bilinear(plane, metal::saturate(uv) * float2(texture_extent(plane))).r); }
-
-static inline auto varied(const float value, const float least, const float coverage) -> float { return value * metal::fma(1.0F - coverage, least, coverage); }
-
-static inline auto varied(const metal_varying_parameters number, const float2 uv) -> float {
-    const bool fixed = number.value == 0.0F || number.least == 1.0F || metal::is_null_texture(number.coverage);
-    return fixed ? number.value : varied(number.value, number.least, coverage_read(number.coverage, uv));
-}
-
-static inline auto varying_maximum(const metal_varying_parameters number) -> float { return metal::max(number.value, number.value * number.least); }
 #endif

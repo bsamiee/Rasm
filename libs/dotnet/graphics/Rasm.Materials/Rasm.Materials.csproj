@@ -55,7 +55,7 @@
     <ItemGroup Label="Listing">
         <_MaterialShader Include="$(NativeSources)materials/**/*.metal" />
         <_MaterialHeader Include="$(NativeSources)materials/**/*.h" />
-        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeSources)scheduling/pace.h;$(NativeSources)shading/**/*.h;$(NativeSources)imaging/relief/*.h;$(NativeSources)shading/listing/*;$(NativeSources)materials/listing.jq;$(NativeSources)materials/**/*.json;presets.jq" />
+        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)geometry/meshes/*.h;$(NativeSources)scheduling/*.h;$(NativeSources)shading/**/*.h;$(NativeSources)shading/**/*.json;$(NativeSources)imaging/print/*.h;$(NativeSources)imaging/print/*.json;$(NativeSources)imaging/relief/*.h;$(NativeSources)shading/listing/*;$(NativeSources)materials/listing.jq;$(NativeSources)materials/**/*.json;presets.jq" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
         <Compile Include="$(IntermediateOutputPath)MaterialPresets.g.cs" />
         <FileWrites Include="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)materials.digest;$(IntermediateOutputPath)MaterialPresets.g.cs" />
@@ -81,7 +81,7 @@
         </ItemGroup>
         <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_MaterialPublished->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(RepositoryRoot).config/cmake/digest.cmake&quot;" WorkingDirectory="$(IntermediateOutputPath)" />
         <Exec EnvironmentVariables="LISTING_DIGEST=$(IntermediateOutputPath)materials.digest" Command="bash &quot;$(NativeSources)shading/listing/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; graphics/materials graphics/shading" />
-        <Exec Command="cat @(MaterialInterface->'&quot;%(FullPath)&quot;', ' ') | jq --raw-output --raw-input --slurp --slurpfile listing &quot;$(IntermediateOutputPath)materials.partial.json&quot; --from-file &quot;$(MSBuildProjectDirectory)/presets.jq&quot; &gt; &quot;$(IntermediateOutputPath)MaterialPresets.g.cs&quot;" />
+        <Exec Command="jq --raw-output --from-file &quot;$(MSBuildProjectDirectory)/presets.jq&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &gt; &quot;$(IntermediateOutputPath)MaterialPresets.g.cs&quot;" />
         <Move SourceFiles="$(IntermediateOutputPath)materials.partial.json" DestinationFiles="$(IntermediateOutputPath)materials.json" />
     </Target>
 </Project>

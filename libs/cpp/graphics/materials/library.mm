@@ -18,14 +18,16 @@
 #include <utility>
 #include <vector>
 
+#include "coatings/paint.h"
+#include "composition.h"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "fields/types.hpp"
 #include "following.hpp"
 #include "graphics/materials/interface_digest.h"
+#include "graphics/scheduling/queue.h"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/fields/control.h"
-#include "graphics/shading/fields/lowering.h"
 #include "interface.h"
 #include "weathering/exposure.h"
 
@@ -41,6 +43,7 @@ using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
+using graphics::scheduling::Opening;
 using graphics::scheduling::viewed;
 
 namespace graphics::materials {
@@ -60,12 +63,31 @@ auto Library::loss_of(std::string_view stage) const -> Material_loss {
     return found != losses.end() ? found->second : material_loss_none;
 }
 
-auto Library::remembers(std::string_view stage) const -> bool {
-    const auto flows = [](this const auto& self, const Definition& held) -> bool {
-        return held.name == film_record || std::ranges::any_of(held.parts, [&](const Definition* _Nullable part) { return part != nullptr && self(*part); });
+auto Library::spanned_by(const Node& node) const -> float {
+    const auto widest = [](this const auto& self, const Definition& of, std::span<const std::byte> record) -> float {
+        const auto film = [&] {
+            const auto stated = got<material_film>(record);
+            return stated.thickness > 0.0F ? std::max(stated.leveling, stated.filling) : 0.0F;
+        };
+        const auto inside = [&] {
+            return std::ranges::fold_left(std::views::zip(of.parameters, of.parts), 0.0F, [&](float held, const auto& row) {
+                const auto& [parameter, part] = row;
+                const auto own = record.subspan(parameter.offset);
+                const bool listed = parameter.kind == material_parameter_kind_rows;
+                const auto list = listed ? got<field_knot_rows>(own) : field_knot_rows{};
+                const void* const first = list.first;
+                const auto count = part == nullptr ? 0UZ : listed ? std::size_t{list.count} : parameter.kind == material_parameter_kind_part ? std::size_t{std::max(1U, parameter.count)} : 0UZ;
+                const auto rows = listed && count > 0U ? viewed(static_cast<const std::byte*>(first), count * part->size) : own;
+                return std::ranges::fold_left(
+                    std::views::indices(count), held, [&](float wide, std::size_t index) { return std::max(wide, self(*part, rows.subspan(index * part->size, part->size))); });
+            });
+        };
+        return of.name == film_record ? film() : of.name == contribution_record ? got<material_contribution>(record).detail : inside();
     };
-    return loss_of(stage) != material_loss_none || catalog->record(stage).transform(flows).value_or(false);
+    return catalog->record(node.stage).transform([&](const Definition& stage) { return widest(stage, node.made.record); }).value_or(0.0F);
 }
+
+auto Library::remembers(const Node& node) const -> bool { return loss_of(node.stage) != material_loss_none || spanned_by(node) > 0.0F; }
 
 auto Library::found_losses() const -> std::map<std::string, Material_loss, std::less<>> {
     return catalog->records | std::views::transform([this](const Definition& stage) { return std::pair{stage.name, measured_loss(stage.name)}; }) | std::views::filter([](const auto& found) static {
@@ -80,16 +102,10 @@ auto library_of(const material_program& program) -> const Library& { return *pro
 auto compile_program(const Library& library, Built made, id<NSObject> _Nullable backing) -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
     const auto measured = [](std::shared_ptr<const Program> program) static {
         const auto& graph = program->surfaces.graph;
-        const auto fields = field_nodes(viewed(graph.fields, graph.field_count), surface_field_types);
-        const auto varies = [&](const field_control& control) {
-            const field_graph asked{
-                .fields = fields.data(), .field_count = fields.size(), .controls = &control, .control_count = 1U, .added = surface_field_types.data(), .added_count = surface_field_types.size()
-            };
-            const field_storage nothing{};
-            return control.offset != offsetof(material_weathering, burnish) && field_graph_lower(&asked, &nothing).bytes != 0U;
-        };
+        const auto fields = field_nodes(viewed(graph.fields, graph.field_count));
+        const auto uneven = [&](const field_control& control) { return control.offset != offsetof(material_weathering, burnish) && varies(fields, control); };
         const auto even = [&](const Node& node) -> std::expected<void, Failure> {
-            return node.stage == weathering_stage && std::ranges::any_of(node.made.controls, varies)
+            return node.stage == weathering_stage && std::ranges::any_of(node.made.controls, uneven)
                        ? failure(Cause::unsupported, node.place + " follows a field that varies over the surface, and one storm meets all of it. Only burnish can. Shelter a part of it by its rain")
                        : std::expected<void, Failure>{};
         };
@@ -104,7 +120,7 @@ auto compile_program(const Library& library, Built made, id<NSObject> _Nullable 
 
 auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, Failure> {
     const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
-    const bool losing = std::ranges::any_of(nodes, [&](const Node& node) { return library.remembers(node.stage); });
+    const bool losing = std::ranges::any_of(nodes, [&](const Node& node) { return library.remembers(node); });
     const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
     const auto kernel = [&](std::string name, const Node& node) { return stage_kernel(std::move(name), varied(node), losing, absent_parts(library, node)); };
     auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();
@@ -209,22 +225,21 @@ auto material_library_open(uint64_t interface_digest,
     void* _Nullable queue,
     const material_shaders* _Nullable shaders,
     size_t count,
-    const char* _Nullable archives,
+    const scheduling_opening* _Nullable opening,
     material_library* _Nullable* _Nonnull library,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
-        const auto* const kept = archives;
+        auto stated = Opening::of(data::outcomes::borrowed(opening), {}, interface_digest);
+        stated.kept = stated.kept.value_or(0U);
         return interface_digest != material_interface_digest()
                    ? failure(Cause::unsupported, "the caller was built against another version of the material headers")
-                   : graphics::materials::opened((__bridge id<MTL4CommandQueue>)queue, viewed(shaders, count), kept != nullptr ? kept : "", interface_digest)
-                         .transform([&](std::unique_ptr<material_library> made) { *library = made.release(); });
+                   : graphics::materials::opened((__bridge id<MTL4CommandQueue>)queue, viewed(shaders, count), std::move(stated)).transform([&](std::unique_ptr<material_library> made) {
+                         *library = made.release();
+                     });
     }));
 }
 
-auto material_library_usage_read(const material_library* library) noexcept -> material_usage {
-    const auto [longest, seconds, peak] = library->state != nullptr ? library->state->queue->usage() : scheduling_usage{};
-    return {.longest = longest, .seconds = seconds, .peak = peak};
-}
+auto material_library_usage_read(const material_library* library) noexcept -> scheduling_usage { return library->state != nullptr ? library->state->queue->usage() : scheduling_usage{}; }
 
 auto material_library_destroy(material_library* _Nullable library) noexcept -> void { std::default_delete<material_library>{}(library); }
 

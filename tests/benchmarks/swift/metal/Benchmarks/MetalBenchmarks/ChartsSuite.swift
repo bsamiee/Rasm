@@ -120,6 +120,28 @@ private func registerSeries() {
         }
     }
 
+    registerMetalWorkload("SeriesLayer.liveChalk", tags: ["samples": "131072", "lines": "40"]) { resolution async throws(RenderingError) in
+        let output = try resolution.output()
+        let (device, count, lines) = (output.device, 131_072, 40)
+        let still = try (1..<lines).map { line throws(RenderingError) in
+            let level = 2 * Float(line) / Float(lines) - 1
+            return SeriesLayer.Line(try ChartColumn((0..<2 * count).map { index in level + 0.02 * sin(Float(index) * 0.003) }, on: device), width: 3, medium: .chalk, color: SIMD4(0.9, 0.9, 0.85, 1))
+        }
+        let signal = try ChartSignal<Float>(keeping: count, on: device)
+        try signal.append((0..<count).map { index in -1 + 0.02 * sin(Float(index) * 0.003) })
+        let session = ComputeEffectSession(device: device)
+        let size = CGSize(width: output.width, height: output.height)
+        let step = 512
+        return Workload(into: output) { frame, graph throws(RenderingError) in
+            let start = Double((frame + 1) * step % count)
+            let live = SeriesLayer.Line(try signal.append([Float](repeating: -1, count: step)), width: 3, medium: .chalk, color: SIMD4(1, 0.8, 0.3, 1))
+            let shown = ChartFrame(across: ChartAxis(from: start, to: start + Double(count)), up: ChartAxis(from: -1.1, to: 1.1))
+            try shown.encode([SeriesLayer([live] + still)], into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
+        } answer: { _, picture in
+            [Claim("light", picture.light, in: 0.001...1), Claim("detail", picture.detail, in: 1e-5...0.5)]
+        }
+    }
+
     registerMetalWorkload("PictureRing.appendAndDraw", tags: ["bins": "\(spectrogramBins)"]) { resolution async throws(RenderingError) in
         let output = try resolution.output()
         let device = output.device
@@ -142,7 +164,7 @@ private func registerSeries() {
         return Workload { step, last, graph throws(RenderingError) -> PictureRing in
             let appended = try (last ?? full).appending(columns[step % period == 0 ? 1 : 0])
             try graph.encode(appended.pass)
-            let layer = PictureLayer(appended.next.texture, across: 0...256, up: -0.5...(bins - 0.5), colors: colors, columns: appended.next.columns)
+            let layer = PictureLayer(ChartPicture(appended.next.texture, across: 0...256, up: -0.5...(bins - 0.5), columns: appended.next.columns), colors: colors)
             try frame.encode([layer], into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
             return appended.next
         } answer: { step, ring, read in
@@ -164,7 +186,7 @@ private func registerMarks() {
             let colors = ColorScale(0...16, colors: try defaultVisualizationRamp().stops)
             return try [UInt32(0x9100), 0x9101].map { salt throws(RenderingError) in
                 let (across, up) = places(count, salt: salt)
-                return BinLayer(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), colors: colors, size: 12)
+                return BinLayer(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), colors: colors)
             }
         } answer: { _, _, picture in
             [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]
@@ -178,12 +200,34 @@ private func registerMarks() {
             return try [UInt32(0x9200), 0x9201].map { salt throws(RenderingError) in
                 let (across, up) = places(count, salt: salt)
                 let categories = try ChartColumn((0..<count).map { index in UInt8(index % 4) }, on: device)
-                let rows = MarkLayer.Rows(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), radius: .number(radius), color: .colors(categories, of: inks))
-                return MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: .zero, thinning: 0.5), size: 16))
+                let rows = MarkLayer.Rows(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), radius: .number(Double(radius)), color: .colors(categories, of: inks))
+                return MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: .zero, thinning: 0.5), cells: ChartCells(size: 16)))
             }
         } answer: { _, size, picture in
             let covered = 1 - exp(-Float(count) * Float.pi * radius * radius / (size.x * size.y))
             return [Claim("coverage against that of disks placed at random", picture.mean().w / covered, in: 0.2...1.1)]
+        }
+    }
+
+    let crowd = 10_000_000
+    [("cells", 1.0), ("between", 0.04), ("marks", 0.002)].forEach { name, span in
+        let frames = [0, 1].map { step in
+            let low = 0.3 + 0.01 * span * Double(step)
+            return ChartFrame(across: ChartAxis(from: low, to: low + span), up: ChartAxis(from: low, to: low + span))
+        }
+        registerMetalWorkload("MarkLayer.zoom", tags: ["points": "\(crowd)", "shows": name]) { resolution async throws(RenderingError) in
+            let output = try resolution.output()
+            let (across, up) = places(crowd, salt: 0x9300)
+            let rows = MarkLayer.Rows(across: try ChartColumn(across, on: output.device), up: try ChartColumn(up, on: output.device), radius: .number(2), color: .color(SIMD4(0.2, 0.78, 1, 1)))
+            let colors = ColorScale(0...4_000, colors: try defaultVisualizationRamp().stops)
+            let layer = MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: SIMD2(8, 64), thinning: 0), colors: colors))
+            let session = ComputeEffectSession(device: output.device)
+            let size = CGSize(width: output.width, height: output.height)
+            return Workload(into: output) { step, graph throws(RenderingError) in
+                try frames[cycling: step].encode([layer], into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
+            } answer: { _, picture in
+                [Claim("light", picture.light, in: 1e-4...1), Claim("detail", picture.detail, in: 1e-5...0.5)]
+            }
         }
     }
 
@@ -209,22 +253,52 @@ private func registerMarks() {
 private func registerRasters() {
     registerEffects(scaledColors)
 
+    let gauges = [0.35, 1.6].map { value in
+        RadialGauge(
+            value, width: 0.12, ramp: [SIMD4(0, 1, 1, 1), SIMD4(0, 0, 1, 1), SIMD4(0.2, 0, 0.2, 1)], track: SIMD4(0.2, 0.2, 0.2, 0.3), ticks: .init(count: 24, length: 0.05, color: .one),
+            glow: .init(radius: 24, strength: 0.5), margin: 0.05)
+    }
+    registerMetalWorkload("RadialGauge.layers", tags: [:]) { resolution async throws(RenderingError) in
+        let output = try resolution.output()
+        let session = ComputeEffectSession(device: output.device)
+        let size = CGSize(width: output.width, height: output.height)
+        return Workload(into: output) { step, graph throws(RenderingError) in
+            let gauge = gauges[cycling: step]
+            try gauge.frame.encode(gauge.layers, into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
+        } answer: { step, picture in
+            let (side, value) = (Double(min(size.width, size.height)) / 2, step.isMultiple(of: 2) ? 0.35 : 1)
+            let ring = value * .pi * (0.9 * 0.9 - 0.78 * 0.78) * side * side / Double(size.width * size.height)
+            return [Claim("share of texels a full color covers against the ring", Float(Double(picture.share { texel in texel.w > 0.99 }) / ring), in: 0.9...1.8)]
+        }
+    }
+
     registerLayers("PictureLayer.passes", tags: ["cells": "128"]) { device throws(RenderingError) in
         var colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
         (colors.scale, colors.smoothing) = (colors.scale.banded(into: 8), 0.3)
         let edge = chart_edge(corners: SIMD4(repeating: 2), gap: SIMD2(1, 1), least: .zero)
-        return try Resolution(width: 128, height: 128).textures(on: device, scalarR16Texture).map { field in PictureLayer(field, across: 0...1, up: 0...1, colors: colors, edge: edge) }
+        return try Resolution(width: 128, height: 128).textures(on: device, scalarR16Texture).map { field in PictureLayer(ChartPicture(field, across: 0...1, up: 0...1), colors: colors, edge: edge) }
     } answer: { _, size, picture in
         let cell = size / 128
         let filled = (cell.x - 1) * (cell.y - 1) / (cell.x * cell.y)
         return [Claim("coverage against cells less their gaps", picture.mean().w / filled, in: 0.8...1.15), Claim("light", picture.light, in: 0.05...1)]
     }
 
+    [8.0, 24].forEach { spacing in
+        registerLayers("TrailLayer.passes", tags: ["spacing": "\(Int(spacing))"]) { device throws(RenderingError) in
+            let colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+            return try Resolution.fullHD.textures(on: device, velocity2DTexture).enumerated().map { index, vectors in
+                TrailLayer(FlowField(ChartPicture(vectors, across: 0...1, up: 0...1), second: .down), time: Double(index) * 0.5, speed: 0.1, spacing: spacing, colors: colors)
+            }
+        } answer: { _, _, picture in
+            [picture.drawn(on: 1e-3...0.98)]
+        }
+    }
+
     [8, 32].forEach { steps in
         registerLayers("StreakLayer.passes", tags: ["steps": "\(steps)"]) { device throws(RenderingError) in
             let colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
             return try Resolution.fullHD.textures(on: device, velocity2DTexture).enumerated().map { index, vectors in
-                StreakLayer(FlowField(vectors, across: 0...1, up: 0...1), colors: colors, length: 18, grain: 4, steps: steps, phase: Float(index) * 0.2)
+                StreakLayer(FlowField(ChartPicture(vectors, across: 0...1, up: 0...1), second: .down), colors: colors, length: 18, grain: 4, steps: steps, phase: Float(index) * 0.2)
             }
         } answer: { _, _, picture in
             [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]

@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import ImagingLayout
 internal import Rendering
 internal import ShadingLayout

@@ -20,36 +20,31 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "captures.hpp"
-#include "constraints.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "drags.hpp"
 #include "events.hpp"
+#include "guides.hpp"
 #include "pointers.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
+#include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/hosts/hosts.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/states.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/rails.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
-#include "steps.hpp"
+#include "rhino/widgets/lists/scalars.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::Overloaded;
@@ -80,21 +75,13 @@ struct Resolution {
     bool clamped{};
 };
 
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace {
 
 auto evaluation_at(List& list, const CRhinoViewport& viewport, Clock::time_point now) -> std::expected<std::reference_wrapper<Evaluation>, values::Rhino_error> {
     return values::present(shown_in(list, viewport, now), values::Rhino_error::declined);
 }
 
-}
-
 // --- [PRESSING]
-
-namespace {
 
 auto grid_of(const Drag& drag, const Reader& reader, const ON_Xform& outer, const CRhinoViewport& viewport) -> std::optional<Snap_grid> {
     const auto motions = drag_motions(reader.rows(), drag.part);
@@ -539,7 +526,7 @@ auto move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer)
                         });
                     },
                     values::present(held.part(), values::Rhino_error::declined),
-                    values::present(CRhinoViewport::FromRuntimeSerialNumber(serial), values::Rhino_error::declined));
+                    values::present(viewport::viewport_of(serial), values::Rhino_error::declined));
             });
         });
 }

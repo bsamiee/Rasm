@@ -85,7 +85,7 @@ static inline auto overlay_glow(const overlay_frame& frame, const float distance
 static inline auto overlay_glass(const device overlay_frame& frame, const Shape_contour contour, const float corner, const float pixel) -> Lit_layer {
     const auto mirrored = [&]() -> Lit_layer {
         const effect_layer_outline rim{.bezel = {frame.bezel > 0.0F ? frame.bezel : corner, 0.0F}, .rise = frame.thickness, .section = effect_layer_section_smooth};
-        const Dual<2> height = beveled(rim, contour, 0.0F, layer_place(float2(0.0F), pixel));
+        const Dual<2> height = beveled(rim, contour, 0.0F, layer_place(float2(0.0F), pixel), nullptr);
         const float3 normal = slope_normal(height.slope);
         const Illumination illumination{frame.room, &frame.key};
         return {float4(float3(0.0F), illumination.mirrored(normal.z, frame.index)), illumination.reflected(normal, frame.index, height.slope_variance())};

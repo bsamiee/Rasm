@@ -14,8 +14,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum : uint32_t {
-    viewport_surface_roles
-    MEANING("Roles every operation on a surface starts with, those of viewport_surface_role. Its kernels bind them in that order after the pictures they write, and their own after them") = 4U
+    viewport_surface_roles MEANING("Roles every operation on a surface starts with, those of viewport_surface_role. Its kernels bind them in that order after the pictures they write, and their own "
+                                   "after them. Their camera has a rectilinear or parallel lens without distortion, and a plan refuses any other. Terrain takes every lens") = 4U
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -82,7 +82,8 @@ struct View {
         const metal::float3x3 axes(placed[0].xyz, placed[1].xyz, placed[2].xyz);
         const shading_camera_lens lens = record.camera.lens;
         const shading_camera_depth coding = record.depth;
-        const bool perspective = coding.reciprocal != 0U;
+        const bool perspective = lens.kind != shading_camera_projection_orthographic;
+        const float2 coded = perspective == (coding.reciprocal != 0U) ? float2(coding.scale, coding.offset) : float2(1.0F, 0.0F);
         const float2 extent = extent_of(lens);
         const float2 step = image_to_view_axis * float2(lens.size) / extent;
         const float2 corner = float2(lens.center) - (0.5F * extent + float2(record.jitter)) * step;
@@ -90,13 +91,14 @@ struct View {
             const float3 seen = (world.xyz - world.w * placed[3].xyz) * axes;
             const float2 weights = metal::select(float2(world.w, -seen.z), float2(-seen.z, world.w), perspective);
             const float2 pixel = (seen.xy - corner * weights.x) / step;
-            return float4(image_to_view_axis * (2.0F * pixel / extent - weights.x), (weights.y - coding.offset * weights.x) / coding.scale, weights.x);
+            return float4(image_to_view_axis * (2.0F * pixel / extent - weights.x), (weights.y - coded.y * weights.x) / coded.x, weights.x);
         };
         const metal::float4x4 projection(
             clipped(float4(1.0F, 0.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 1.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 1.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 0.0F, 1.0F)));
         const metal::float3x3 screen(axes[0] * step.x, axes[1] * step.y, axes[0] * corner.x + axes[1] * corner.y);
-        const float line = metal::fma(coding.scale, 1.0F - coding.empty, coding.offset);
-        return {projection, screen, axes[0], -axes[2], placed[3].xyz, extent, perspective ? 1.0F / line : line, float(perspective)};
+        const float opposite = coding.offset + coding.scale;
+        const float nearest = coding.reciprocal != 0U ? 1.0F / metal::max(coding.offset, opposite) : metal::min(coding.offset, opposite);
+        return {projection, screen, axes[0], -axes[2], placed[3].xyz, extent, nearest, float(perspective)};
     }
 
     auto distance(const float3 point) const thread -> float { return metal::dot(point - origin, forward); }
@@ -157,7 +159,8 @@ struct Surfaces {
 
     auto extent() const thread -> uint2 { return texture_extent(metal::is_null_texture(positions) ? depths : positions); }
 
-    [[gnu::always_inline]] auto placed(const thread View& view) const thread {
+    template <typename Sight>
+    [[gnu::always_inline]] auto placed(const thread Sight& view) const thread {
         return [&view, positions = positions, depths = depths, coding = coding, last = int2(extent()) - 1](const int2 at) __attribute__((always_inline)) {
             const auto rebuilt = [&] {
                 const float meters = coding(depths.read(uint2(at)).r);
@@ -168,20 +171,18 @@ struct Surfaces {
         };
     }
 
-    [[gnu::always_inline]] auto at(const uint2 pixel, const thread View& view) const thread -> Surface {
-        const auto place = placed(view);
-        const auto named = [&](const uint2 at) { return read_or(identities, at, uint4(0U)).xy; };
-        const float2 here = shading::sample_position(pixel);
-        const float4 center = place(int2(pixel));
+    auto named(const uint2 at) const thread -> uint2 { return read_or(identities, at, uint4(0U)).xy; }
+
+    template <typename Place>
+    [[gnu::always_inline]] auto facing(const Place place, const uint2 pixel, const float3 center, const float3 eye) const thread -> float3 {
         const uint2 name = named(pixel);
-        const float3 eye = -view.ray(here).direction;
         const float3 stored = sampled_normal(normals, pixel);
         const auto faced = [&] {
             const auto beside = [&](const int2 at) {
                 const float4 found = place(at);
                 return found.w > 0.0F && metal::all(named(uint2(at)) == name) ? found : float4(0.0F);
             };
-            const auto step = [&](const int2 way) { return safe_normalize(shading::surface_delta(beside, pixel, center.xyz, way)); };
+            const auto step = [&](const int2 way) { return safe_normalize(shading::surface_delta(beside, pixel, center, way)); };
             const float3 across = step(int2(1, 0));
             const float3 down = step(int2(0, 1));
             const float3 crossed = safe_normalize(metal::cross(down, across), 1e-6F);
@@ -190,14 +191,33 @@ struct Surfaces {
             return metal::faceforward(-normal, eye, normal);
         };
         const float3 face = metal::dot(stored, eye) > 0.0F ? stored : faced();
-        const float3 normal = metal::all(stored == 0.0F) ? face : metal::faceforward(-stored, face, stored);
-        return Surface::on(view, here, center, normal, viewport_identity_unpacked(name));
+        return metal::all(stored == 0.0F) ? face : metal::faceforward(-stored, face, stored);
+    }
+
+    [[gnu::always_inline]] auto at(const uint2 pixel, const thread View& view) const thread -> Surface {
+        const auto place = placed(view);
+        const float2 here = shading::sample_position(pixel);
+        const float4 center = place(int2(pixel));
+        return Surface::on(view, here, center, facing(place, pixel, center.xyz, -view.ray(here).direction), viewport_identity_unpacked(named(pixel)));
+    }
+
+    [[gnu::always_inline]] auto at(const uint2 pixel, const thread shading_camera_view& view) const thread -> Surface {
+        const auto place = placed(view);
+        const float4 center = place(int2(pixel));
+        const float3 eye = -world_ray(view, shading::sample_position(pixel)).direction;
+        const float coverage = shading::covered(center) ? metal::saturate(center.w) : 0.0F;
+        return {center.xyz, facing(place, pixel, center.xyz, eye), float3(0.0F), float3(0.0F), eye, coverage, viewport_identity_unpacked(named(pixel))};
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+struct Surface_textures {
+    metal::texture2d<float, metal::access::read> positions [[texture(1)]];
+    metal::texture2d<float, metal::access::read> normals [[texture(2)]];
+    metal::texture2d<uint, metal::access::read> identities [[texture(3)]];
+    metal::texture2d<float, metal::access::read> depths [[texture(4)]];
 
-static inline auto depth_delta(const shading_camera_depth coding, const float delta) -> float { return coding.empty == 0.0F ? -delta : delta; }
+    auto surfaces(const shading_camera_view camera) const -> Surfaces { return {positions, normals, identities, depths, camera.depth}; }
+};
 
 }
 #endif

@@ -31,13 +31,13 @@ typedef enum effect_fire_row : uint32_t {
     effect_fire_rows
 } effect_fire_row;
 
-typedef struct effect_fire_band {
+typedef struct SUBJECT(form) effect_fire_band {
     float center PARAMETER(parameter_unit_micrometer, 0.36F, 0.83F, "Wavelength an excited molecule or atom shines at");
     float spread PARAMETER(parameter_unit_micrometer, 0.0F, 0.1F, "Standard deviation of the band") USUAL(0.001F, 0.03F);
     float energy PARAMETER(parameter_unit_joule_per_kilogram, 0.0F, INFINITY, "Light the band gives for a kilogram of fuel burned") USUAL(0.0F, 1.0e5F);
 } effect_fire_band;
 
-typedef struct effect_fire {
+typedef struct SUBJECT(form) effect_fire {
     effect_fire_band bands MEANING("Light of the burning gas itself, as CH at 0.431 um, C2 at 0.516, sodium at 0.589 and copper chloride at 0.44 give it")[effect_fire_most_bands];
     float hottest PARAMETER(parameter_unit_kelvin, 1.0F, 6000.0F, "Top of the temperatures its glow is prepared for") USUAL(1500.0F, 3500.0F);
     float brightness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light it gives over that of a real fire") USUAL(0.0F, 4.0F);
@@ -48,7 +48,7 @@ static_assert(sizeof(effect_fire) == 56U && alignof(effect_fire) == 4U && __buil
 
 // --- [FLAME]
 
-typedef struct effect_flame {
+typedef struct SUBJECT(form) effect_flame {
     metal_seed_parameters seed;
     float width PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width of the fuel at the root") USUAL(0.004F, 2.0F) SUBJECT(form);
     float height PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height at which still air has burned it") USUAL(0.02F, 6.0F) SUBJECT(form);
@@ -69,7 +69,7 @@ typedef struct effect_flame {
     float cooling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that heat the gas loses on its way to the tip") USUAL(0.0F, 0.5F) SUBJECT(light);
 } effect_flame;
 
-typedef struct effect_flame_picture {
+typedef struct SUBJECT(form) effect_flame_picture {
     metal_table_texture glow MEANING("Color of the sheet from its coolest to its hottest, which stands for the light of soot");
     metal_packed_float3x2 frame MEANING("Pixels to meters from the root, up along the second axis");
     float extinction PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, INFINITY, "Light one kilogram of its soot takes away") USUAL(1000.0F, 10000.0F);

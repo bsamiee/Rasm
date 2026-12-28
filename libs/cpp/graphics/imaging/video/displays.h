@@ -6,7 +6,15 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { display_aperture_capacity = 16, display_opening_limit = 6 * display_aperture_capacity, display_subfield_limit = 12, display_supply_lanes = 32, display_constant_halo_axis = 0 };
+enum {
+    display_aperture_capacity = 16,
+    display_opening_limit = 6 * display_aperture_capacity,
+    display_subfield_limit = 12,
+    display_group_lanes = 32,
+    display_reduced_columns = 256,
+    display_reduced_rows = 1024,
+    display_constant_halo_axis = 0
+};
 
 // --- [MASK]
 
@@ -95,8 +103,9 @@ typedef struct SUBJECT(age) Display_magnet {
 } Display_magnet;
 
 typedef struct SUBJECT(form) Display_beam {
-    uint32_t lines MEANING("Lines the beam draws down the picture, 0 for a display of cells");
+    uint32_t lines MEANING("Lines the beam draws down the picture, 0 for a display of cells. A signal that reaches the tube decides them, with their fields and the rate");
     uint32_t fields MEANING("Passes the beam takes over a picture, 2 where it is interlaced");
+    uint32_t first MEANING("Line its first pass starts on, 1 where the lower field of an interlaced picture comes first");
     packed_float2 overscan PARAMETER(parameter_unit_one, -1.0F, 10.0F, "Share of the face the beam sweeps past its edges, -1 collapsed to a line or a dot") LANES("across", "down") USUAL(-0.1F, 0.1F);
     packed_float2 spot PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter of the beam at 5% of its peak, for the faintest and for white light") LANES("faintest", "white") USUAL(0.0001F, 0.003F);
     packed_float2 red PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Landing error of the red beam at the middle of the face") LANES("right", "down") USUAL(-0.002F, 0.002F);
@@ -124,7 +133,6 @@ typedef struct SUBJECT(light) Display_backlight {
 typedef struct SUBJECT(motion) Display_response {
     packed_float3 rise PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time each color takes to brighten by 1 - 1/e") LANES("red", "green", "blue") USUAL(0.0F, 0.15F);
     packed_float3 fall PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time each color takes to darken to 1/e") LANES("red", "green", "blue") USUAL(0.0F, 0.15F);
-    float interval PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time since the state before");
     float overdrive PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share of a change a cell is driven past its target by, which leaves a bright or dark edge behind a moving one") USUAL(0.0F, 1.0F);
     float residue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the last picture that stays however long the new one stands, as in ink") USUAL(0.0F, 0.1F);
 } Display_response;
@@ -195,7 +203,7 @@ typedef struct SUBJECT(form) Display_view {
     float opening PARAMETER(parameter_unit_second, -10.0F, 10.0F, "Time the shutter opens after the top line lights");
     float shutter PARAMETER(parameter_unit_second, 0.0F, 1.0F, "Time the shutter stays open, 0 for an eye that sees no flicker");
     float readout PARAMETER(parameter_unit_second, 0.0F, 1.0F, "Delay of a rolling shutter from the top of the view to its bottom");
-    uint32_t refresh MEANING("Pictures shown since the start, which dither over frames counts");
+    uint32_t refresh SUPPLIED("Pictures shown since the start, which dither over frames counts");
 } Display_view;
 
 static_assert(sizeof(Display_aperture) == 36U && alignof(Display_aperture) == 4U);
@@ -206,438 +214,13 @@ static_assert(sizeof(Display_face) == 56U && alignof(Display_face) == 4U);
 static_assert(sizeof(Display_wall) == 36U && alignof(Display_wall) == 4U);
 static_assert(sizeof(Display_screen) == 728U && alignof(Display_screen) == 4U);
 static_assert(sizeof(Display_view) == 88U && alignof(Display_view) == 4U);
-static_assert(sizeof(Display_response) == 36U && alignof(Display_response) == 4U);
+static_assert(sizeof(Display_response) == 32U && alignof(Display_response) == 4U);
 static_assert(sizeof(Display_phosphor) == 44U && alignof(Display_phosphor) == 4U);
-static_assert(sizeof(Display_beam) == 80U && alignof(Display_beam) == 4U);
+static_assert(sizeof(Display_beam) == 84U && alignof(Display_beam) == 4U);
 static_assert(sizeof(Display_backlight) == 24U && alignof(Display_backlight) == 4U);
-static_assert(sizeof(Display_cells) == 152U && alignof(Display_cells) == 4U);
+static_assert(sizeof(Display_cells) == 148U && alignof(Display_cells) == 4U);
 static_assert(sizeof(Display_projection) == 40U && alignof(Display_projection) == 4U);
 static_assert(sizeof(imaging_display) == 1044U && alignof(imaging_display) == 4U);
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-PRESET Display_view display_view_front = {.distance = 2.0F, .zoom = 1.0F, .photosite = 1.5F, .lamp = {-0.4F, 0.6F, 0.7F}, .lamp_radius = 0.1F, .headroom = 1.0F, .spill = 1.0F};
-
-// --- [LAYOUTS]
-
-PRESET Display_layout display_layout_aperture_grille = {.aspect = 1.0F, .triad = {1.0F / 3.0F, 0.0F}, .count = 1U, .apertures = {{.center = {1.0F / 6.0F, 0.5F}, .half_extent = {0.125F, 0.5F}}}};
-
-PRESET Display_layout display_layout_slot_mask = {
-    .aspect = 0.5F, .triad = {1.0F / 6.0F, 0.0F}, .staggered = 1U, .count = 1U, .apertures = {{.center = {1.0F / 12.0F, 0.25F}, .half_extent = {0.0645F, 0.215F}, .corner = 0.03F}}
-};
-
-PRESET Display_layout display_layout_dot_mask = {
-    .aspect = 1.7320508F, .triad = {-0.5F, -1.7320508F / 6.0F}, .staggered = 1U, .count = 1U, .apertures = {{.center = {0.5F, 1.7320508F / 6.0F}, .half_extent = {0.24F, 0.24F}, .corner = 0.24F}}
-};
-
-PRESET Display_layout display_layout_stripe = {.aspect = 1.0F, .triad = {1.0F / 3.0F, 0.0F}, .count = 1U, .apertures = {{.center = {1.0F / 6.0F, 0.5F}, .half_extent = {0.135F, 0.44F}}}};
-
-PRESET Display_layout display_layout_light_emitting_diodes = {
-    .aspect = 1.0F, .triad = {0.0F, 0.13F}, .count = 1U, .apertures = {{.center = {0.5F, 0.37F}, .half_extent = {0.1F, 0.045F}, .corner = 0.012F}}
-};
-
-PRESET Display_layout display_layout_dots = {.aspect = 1.017F, .count = 1U, .apertures = {{.center = {0.5F, 0.5085F}, .half_extent = {0.455F, 0.455F}}}};
-
-PRESET Display_layout display_layout_ribs = {
-    .aspect = 1.0F, .triad = {1.0F / 3.0F, 0.0F}, .count = 1U, .apertures = {{.center = {1.0F / 6.0F, 0.5F}, .half_extent = {0.125F, 0.46F}, .corner = 0.02F}}
-};
-
-PRESET Display_layout display_layout_mirrors = {.aspect = 1.0F, .count = 1U, .apertures = {{.center = {0.5F, 0.5F}, .half_extent = {0.47F, 0.47F}}}};
-
-PRESET Display_layout display_layout_paper = {.aspect = 1.0F, .count = 1U, .apertures = {{.center = {0.5F, 0.5F}, .half_extent = {0.5F, 0.5F}}}};
-
-PRESET Display_layout display_layout_pentile_diamond = {
-    .aspect = 1.0F,
-    .staggered = 1U,
-    .count = 4U,
-    .apertures = {
-        {.center = {0.15F, 0.15F}, .half_extent = {0.098F, 0.098F}, .light = {1.0F, 0.0F, 0.0F}, .corner = 0.02F, .angle = 0.7853982F},
-        {.center = {0.65F, 0.15F}, .half_extent = {0.105F, 0.105F}, .light = {0.0F, 0.0F, 1.0F}, .corner = 0.02F, .angle = 0.7853982F},
-        {.center = {0.4F, 0.4F}, .half_extent = {0.062F, 0.078F}, .light = {0.0F, 1.0F, 0.0F}, .corner = 0.062F},
-        {.center = {0.9F, 0.4F}, .half_extent = {0.062F, 0.078F}, .light = {0.0F, 1.0F, 0.0F}, .corner = 0.062F}
-    }
-};
-
-PRESET Display_layout display_layout_seven_segments = {
-    .aspect = 1.4F,
-    .slant = 0.17F,
-    .indexed = 1U,
-    .count = 8U,
-    .apertures = {
-        {.center = {0.5F, 0.22F}, .half_extent = {0.19F, 0.042F}, .corner = 0.019F},
-        {.center = {0.735F, 0.46F}, .half_extent = {0.042F, 0.19F}, .corner = 0.019F},
-        {.center = {0.735F, 0.94F}, .half_extent = {0.042F, 0.19F}, .corner = 0.019F},
-        {.center = {0.5F, 1.18F}, .half_extent = {0.19F, 0.042F}, .corner = 0.019F},
-        {.center = {0.265F, 0.94F}, .half_extent = {0.042F, 0.19F}, .corner = 0.019F},
-        {.center = {0.265F, 0.46F}, .half_extent = {0.042F, 0.19F}, .corner = 0.019F},
-        {.center = {0.5F, 0.7F}, .half_extent = {0.19F, 0.042F}, .corner = 0.019F},
-        {.center = {0.9F, 1.19F}, .half_extent = {0.05F, 0.05F}, .corner = 0.05F}
-    }
-};
-
-PRESET Display_layout display_layout_fourteen_segments = {
-    .aspect = 1.4F,
-    .slant = 0.12F,
-    .indexed = 1U,
-    .count = 15U,
-    .apertures = {
-        {.center = {0.5F, 0.2F}, .half_extent = {0.21F, 0.034F}, .corner = 0.01F},
-        {.center = {0.755F, 0.45F}, .half_extent = {0.034F, 0.21F}, .corner = 0.01F},
-        {.center = {0.755F, 0.95F}, .half_extent = {0.034F, 0.21F}, .corner = 0.01F},
-        {.center = {0.5F, 1.2F}, .half_extent = {0.21F, 0.034F}, .corner = 0.01F},
-        {.center = {0.245F, 0.95F}, .half_extent = {0.034F, 0.21F}, .corner = 0.01F},
-        {.center = {0.245F, 0.45F}, .half_extent = {0.034F, 0.21F}, .corner = 0.01F},
-        {.center = {0.385F, 0.7F}, .half_extent = {0.095F, 0.034F}, .corner = 0.01F},
-        {.center = {0.615F, 0.7F}, .half_extent = {0.095F, 0.034F}, .corner = 0.01F},
-        {.center = {0.5F, 0.45F}, .half_extent = {0.034F, 0.19F}, .corner = 0.01F},
-        {.center = {0.5F, 0.95F}, .half_extent = {0.034F, 0.19F}, .corner = 0.01F},
-        {.center = {0.375F, 0.45F}, .half_extent = {0.034F, 0.17F}, .corner = 0.01F, .angle = -0.359F},
-        {.center = {0.625F, 0.45F}, .half_extent = {0.034F, 0.17F}, .corner = 0.01F, .angle = 0.359F},
-        {.center = {0.375F, 0.95F}, .half_extent = {0.034F, 0.17F}, .corner = 0.01F, .angle = 0.359F},
-        {.center = {0.625F, 0.95F}, .half_extent = {0.034F, 0.17F}, .corner = 0.01F, .angle = -0.359F},
-        {.center = {0.92F, 1.2F}, .half_extent = {0.045F, 0.045F}, .corner = 0.045F}
-    }
-};
-
-// --- [COLORS]
-
-PRESET Display_primaries display_primaries_rec709 = {.red = {0.64F, 0.33F}, .green = {0.3F, 0.6F}, .blue = {0.15F, 0.06F}, .white = {0.3127F, 0.329F}};
-
-PRESET Display_primaries display_primaries_p3 = {.red = {0.68F, 0.32F}, .green = {0.265F, 0.69F}, .blue = {0.15F, 0.06F}, .white = {0.3127F, 0.329F}};
-
-PRESET Display_phosphor display_phosphor_smpte_c = {
-    .decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.63F, 0.34F}, .green = {0.31F, 0.595F}, .blue = {0.155F, 0.07F}, .white = {0.3127F, 0.329F}}
-};
-PRESET Display_phosphor display_phosphor_ebu = {.decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.64F, 0.33F}, .green = {0.29F, 0.6F}, .blue = {0.15F, 0.06F}, .white = {0.3127F, 0.329F}}};
-PRESET Display_phosphor display_phosphor_p22 = {.decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.625F, 0.34F}, .green = {0.28F, 0.605F}, .blue = {0.155F, 0.07F}, .white = {0.3127F, 0.329F}}};
-PRESET Display_phosphor display_phosphor_p1 = {.decay = {0.0104F, 0.0104F, 0.0104F}, .primaries = {.white = {0.218F, 0.712F}}};
-PRESET Display_phosphor display_phosphor_p3 = {.decay = {5.6e-3F, 5.6e-3F, 5.6e-3F}, .primaries = {.white = {0.523F, 0.469F}}};
-PRESET Display_phosphor display_phosphor_p4 = {.decay = {8e-5F, 8e-5F, 8e-5F}, .primaries = {.white = {0.265F, 0.285F}}};
-PRESET Display_phosphor display_phosphor_p39 = {.decay = {0.065F, 0.065F, 0.065F}, .primaries = {.white = {0.223F, 0.698F}}};
-
-// --- [GLASS]
-
-PRESET Display_glass display_glass_tinted = {.thickness = 0.012F, .index = 1.54F, .reflectance = 0.03F};
-PRESET Display_glass display_glass_clear = {.thickness = 0.012F, .index = 1.54F, .reflectance = 0.07F};
-PRESET Display_glass display_glass_etched = {.thickness = 0.009F, .index = 1.54F, .coating = 0.035F, .reflectance = 0.05F};
-PRESET Display_glass display_glass_cover = {.index = 1.52F, .reflectance = 0.008F};
-PRESET Display_glass display_glass_matte = {.index = 1.52F, .coating = 0.12F, .reflectance = 0.01F};
-
-// --- [TUBES]
-
-PRESET imaging_display display_tube_pvm_20m4u = {
-    .screen =
-        {.face = {.size = {0.386F, 0.2895F}, .curvature = {1.11F, 0.0F}, .corner = 0.004F, .bezel = 0.02F, .frame = {0.03F, 0.03F, 0.032F}, .gloss = 0.06F, .glass = display_glass_tinted},
-            .rate = 29.97F,
-            .pitch = 3.1e-4F,
-            .layout = display_layout_aperture_grille},
-    .phosphor = display_phosphor_smpte_c,
-    .beam = {
-        .lines = 480U,
-        .fields = 2U,
-        .spot = {4.5e-4F, 9.5e-4F},
-        .red = {2e-5F, 0.0F},
-        .blue = {-2e-5F, 0.0F},
-        .misconvergence = 3.0F,
-        .backscatter = 0.03F,
-        .haze = 0.02F,
-        .swelling = 0.004F,
-        .loosening = 0.05F,
-        .supply_time = 0.004F
-    }
-};
-
-PRESET imaging_display display_tube_gdm_fw900 = {
-    .screen =
-        {.face = {.size = {0.4821F, 0.3082F}, .corner = 0.003F, .bezel = 0.015F, .frame = {0.12F, 0.12F, 0.13F}, .gloss = 0.05F, .glass = display_glass_tinted},
-            .rate = 85.0F,
-            .pitch = 2.5e-4F,
-            .layout = display_layout_aperture_grille},
-    .phosphor = display_phosphor_p22,
-    .beam = {
-        .lines = 1200U,
-        .spot = {2.5e-4F, 3.8e-4F},
-        .red = {1e-5F, 0.0F},
-        .blue = {-1e-5F, 0.0F},
-        .misconvergence = 4.0F,
-        .backscatter = 0.02F,
-        .haze = 0.012F,
-        .swelling = 0.002F,
-        .loosening = 0.03F,
-        .supply_time = 0.004F
-    }
-};
-
-PRESET imaging_display display_tube_1084s = {
-    .screen =
-        {.face = {.size = {0.27F, 0.2F}, .curvature = {1.33F, 1.33F}, .corner = 0.012F, .bezel = 0.02F, .frame = {0.55F, 0.52F, 0.45F}, .gloss = 0.05F, .glass = display_glass_etched},
-            .rate = 59.94F,
-            .pitch = 8.4e-4F,
-            .layout = display_layout_slot_mask},
-    .phosphor = display_phosphor_ebu,
-    .beam = {
-        .lines = 240U,
-        .spot = {5e-4F, 1.1e-3F},
-        .red = {5e-5F, 3e-5F},
-        .blue = {-5e-5F, -2e-5F},
-        .misconvergence = 4.0F,
-        .backscatter = 0.05F,
-        .haze = 0.04F,
-        .swelling = 0.02F,
-        .loosening = 0.25F,
-        .supply_time = 0.006F
-    }
-};
-
-PRESET imaging_display display_tube_ibm_5153 = {
-    .screen =
-        {.face = {.size = {0.245F, 0.18F}, .curvature = {1.67F, 1.67F}, .corner = 0.012F, .bezel = 0.025F, .frame = {0.5F, 0.47F, 0.4F}, .gloss = 0.05F, .glass = display_glass_etched},
-            .rate = 59.92F,
-            .pitch = 4.3e-4F,
-            .layout = display_layout_dot_mask},
-    .phosphor = display_phosphor_p22,
-    .beam = {
-        .lines = 200U,
-        .spot = {4e-4F, 8e-4F},
-        .red = {8e-5F, 5e-5F},
-        .blue = {-7e-5F, -4e-5F},
-        .misconvergence = 4.0F,
-        .backscatter = 0.05F,
-        .haze = 0.04F,
-        .swelling = 0.02F,
-        .loosening = 0.25F,
-        .supply_time = 0.006F
-    }
-};
-
-PRESET imaging_display display_tube_television_27_inch = {
-    .screen =
-        {.face = {.size = {0.549F, 0.411F}, .curvature = {0.91F, 0.91F}, .corner = 0.025F, .bezel = 0.03F, .frame = {0.012F, 0.012F, 0.013F}, .gloss = 0.08F, .glass = display_glass_clear},
-            .rate = 29.97F,
-            .pitch = 1.5e-3F,
-            .layout = display_layout_slot_mask},
-    .phosphor = display_phosphor_p22,
-    .beam = {
-        .lines = 480U,
-        .fields = 2U,
-        .spot = {7e-4F, 1.5e-3F},
-        .red = {1e-4F, 1e-4F},
-        .blue = {-8e-5F, -1e-4F},
-        .misconvergence = 8.0F,
-        .backscatter = 0.06F,
-        .haze = 0.05F,
-        .swelling = 0.035F,
-        .loosening = 0.45F,
-        .supply_time = 0.005F
-    }
-};
-
-PRESET imaging_display display_tube_delta_gun = {
-    .screen =
-        {.face = {.size = {0.404F, 0.303F}, .curvature = {1.54F, 1.54F}, .corner = 0.045F, .bezel = 0.03F, .frame = {0.08F, 0.045F, 0.025F}, .gloss = 0.06F, .glass = display_glass_clear},
-            .rate = 29.97F,
-            .pitch = 6e-4F,
-            .layout = display_layout_dot_mask},
-    .phosphor = display_phosphor_p22,
-    .beam = {
-        .lines = 480U,
-        .fields = 2U,
-        .spot = {7e-4F, 1.8e-3F},
-        .red = {2.5e-4F, 1.5e-4F},
-        .blue = {-2e-4F, -1.2e-4F},
-        .misconvergence = 4.0F,
-        .backscatter = 0.09F,
-        .haze = 0.06F,
-        .swelling = 0.05F,
-        .loosening = 0.6F,
-        .supply_time = 0.008F
-    }
-};
-
-PRESET imaging_display display_tube_macintosh = {
-    .screen =
-        {.face = {.size = {0.178F, 0.119F}, .curvature = {2.0F, 2.0F}, .corner = 0.006F, .bezel = 0.02F, .frame = {0.52F, 0.49F, 0.42F}, .gloss = 0.05F, .glass = display_glass_clear}, .rate = 60.15F},
-    .phosphor = display_phosphor_p4,
-    .beam = {.lines = 342U, .spot = {3e-4F, 4.5e-4F}, .backscatter = 0.05F, .haze = 0.03F, .swelling = 0.015F, .loosening = 0.2F, .supply_time = 0.004F}
-};
-
-PRESET imaging_display display_tube_ibm_5151 = {
-    .screen =
-        {.face = {.size = {0.224F, 0.15F}, .curvature = {1.67F, 1.67F}, .corner = 0.01F, .bezel = 0.025F, .frame = {0.5F, 0.47F, 0.4F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 50.0F},
-    .phosphor = display_phosphor_p39,
-    .beam = {.lines = 350U, .spot = {3e-4F, 5e-4F}, .backscatter = 0.05F, .haze = 0.04F, .swelling = 0.02F, .loosening = 0.25F, .supply_time = 0.005F}
-};
-
-PRESET imaging_display display_tube_amber_terminal = {
-    .screen =
-        {.face = {.size = {0.224F, 0.15F}, .curvature = {1.67F, 1.67F}, .corner = 0.01F, .bezel = 0.025F, .frame = {0.3F, 0.28F, 0.24F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 60.0F},
-    .phosphor = display_phosphor_p3,
-    .beam = {.lines = 240U, .spot = {3.5e-4F, 6e-4F}, .backscatter = 0.05F, .haze = 0.04F, .swelling = 0.025F, .loosening = 0.3F, .supply_time = 0.005F}
-};
-
-// --- [EMISSIVE]
-
-PRESET imaging_display display_panel_desktop_lcd = {
-    .screen =
-        {.face = {.size = {0.5314F, 0.2989F}, .bezel = 0.012F, .frame = {0.02F, 0.02F, 0.02F}, .gloss = 0.04F, .glass = display_glass_matte},
-            .rate = 60.0F,
-            .leak = 0.001F,
-            .pitch = 2.768e-4F,
-            .layout = display_layout_stripe},
-    .phosphor = {.primaries = display_primaries_rec709},
-    .cells = {
-        .emission = 1.0F,
-        .levels = 256.0F,
-        .gamma = 2.2F,
-        .falloff = 1.5F,
-        .wash = 0.25F,
-        .backlight = {.unevenness = 0.04F, .patch = 0.12F, .edge_glow = 0.006F, .edge_width = 0.02F},
-        .response = {.rise = {0.004F, 0.004F, 0.004F}, .fall = {0.006F, 0.006F, 0.006F}, .overdrive = 0.2F}
-    }
-};
-
-PRESET imaging_display display_panel_iphone_4 = {
-    .screen =
-        {.face = {.size = {0.0499F, 0.0749F}, .bezel = 0.004F, .frame = {0.01F, 0.01F, 0.01F}, .gloss = 0.04F, .glass = display_glass_cover},
-            .rate = 60.0F,
-            .leak = 0.001F,
-            .pitch = 7.79e-5F,
-            .layout = display_layout_stripe},
-    .phosphor = {.primaries = display_primaries_rec709},
-    .cells = {.emission = 1.0F, .levels = 256.0F, .gamma = 2.2F, .falloff = 1.5F, .wash = 0.03F, .response = {.rise = {0.009F, 0.009F, 0.009F}, .fall = {0.011F, 0.011F, 0.011F}}}
-};
-
-PRESET imaging_display display_panel_pixel_2 = {
-    .screen =
-        {.face = {.size = {0.0622F, 0.1106F}, .bezel = 0.004F, .frame = {0.02F, 0.02F, 0.02F}, .gloss = 0.04F, .glass = display_glass_cover},
-            .rate = 60.0F,
-            .pitch = 1.152e-4F,
-            .layout = display_layout_pentile_diamond},
-    .phosphor = {.primaries = display_primaries_p3},
-    .cells = {.emission = 1.0F, .levels = 256.0F, .gamma = 2.2F, .falloff = 0.6F}
-};
-
-PRESET imaging_display display_panel_light_wall = {
-    .screen = {.face = {.size = {1.28F, 0.72F}, .glass = {.index = 1.52F, .reflectance = 0.015F}}, .rate = 3840.0F, .pitch = 4e-3F, .layout = display_layout_light_emitting_diodes},
-    .phosphor = {.primaries = {.red = {0.7F, 0.299F}, .green = {0.172F, 0.746F}, .blue = {0.13F, 0.075F}, .white = {0.3127F, 0.329F}}},
-    .cells = {.emission = 1.0F, .core = {0.5F, 0.5F}, .levels = 16384.0F, .gamma = 2.8F, .falloff = 1.2F, .scan = 16U, .reflector = {0.012F, 0.012F, 0.012F}, .dye = {4.0F, 4.0F, 4.0F}}
-};
-
-PRESET imaging_display display_panel_television_lcd = {
-    .screen =
-        {.face = {.size = {1.21F, 0.68F}, .bezel = 0.01F, .frame = {0.02F, 0.02F, 0.02F}, .gloss = 0.05F, .glass = display_glass_matte},
-            .rate = 60.0F,
-            .leak = 0.0004F,
-            .pitch = 3.15e-4F,
-            .layout = display_layout_stripe},
-    .phosphor = {.primaries = display_primaries_p3},
-    .cells = {
-        .emission = 1.0F,
-        .levels = 256.0F,
-        .gamma = 2.2F,
-        .falloff = 2.0F,
-        .wash = 0.4F,
-        .dither = 1.0F,
-        .backlight = {.columns = 16U, .rows = 9U, .unevenness = 0.05F, .patch = 0.2F},
-        .response = {.rise = {0.005F, 0.005F, 0.005F}, .fall = {0.008F, 0.008F, 0.008F}, .overdrive = 0.25F}
-    }
-};
-
-PRESET imaging_display display_panel_plasma = {
-    .screen =
-        {.face = {.size = {0.922F, 0.519F}, .bezel = 0.035F, .frame = {0.015F, 0.015F, 0.015F}, .gloss = 0.08F, .glass = {.thickness = 0.003F, .index = 1.52F, .reflectance = 0.03F}},
-            .rate = 60.0F,
-            .leak = 0.0006F,
-            .pitch = 9.0e-4F,
-            .life = {7.0F, 6.0F, 3.5F},
-            .layout = display_layout_ribs},
-    .phosphor = {.primaries = display_primaries_rec709},
-    .cells = {.emission = 1.0F, .levels = 256.0F, .gamma = 1.0F, .falloff = 0.4F, .subfields = 10U, .dither = 1.0F}
-};
-
-PRESET imaging_display display_panel_projector_mirrors = {
-    .screen = {.face = {.size = {2.4F, 1.35F}}, .rate = 60.0F, .leak = 0.0012F, .pitch = 1.875e-3F, .layout = display_layout_mirrors},
-    .phosphor = {.primaries = display_primaries_rec709},
-    .cells = {.emission = 1.0F, .levels = 256.0F, .gamma = 2.2F, .sequence = 4U, .dither = 1.0F},
-    .projection = {.distance = 3.2F, .falloff = 0.2F, .softness = 0.35F, .wall = {0.78F, 0.77F, 0.74F}, .gain = 1.0F}
-};
-
-PRESET imaging_display display_panel_projector_crystals = {
-    .screen =
-        {.face = {.size = {2.0F, 1.5F}},
-            .rate = 60.0F,
-            .leak = 0.003F,
-            .pitch = 1.953e-3F,
-            .layout = {.aspect = 1.0F, .count = 1U, .apertures = {{.center = {0.5F, 0.5F}, .half_extent = {0.42F, 0.42F}}}}},
-    .phosphor = {.primaries = display_primaries_rec709},
-    .cells = {.emission = 1.0F, .levels = 256.0F, .gamma = 2.2F},
-    .projection = {.distance = 3.0F, .falloff = 0.3F, .softness = 0.5F, .fringe = 0.0012F, .wall = {0.78F, 0.77F, 0.74F}, .gain = 1.0F}
-};
-
-PRESET imaging_display display_panel_digits_red = {
-    .screen =
-        {.face = {.size = {0.0762F, 0.01778F}, .bezel = 0.004F, .frame = {0.02F, 0.02F, 0.02F}, .gloss = 0.04F, .glass = display_glass_cover},
-            .rate = 60.0F,
-            .pitch = 0.0127F,
-            .layout = display_layout_seven_segments},
-    .phosphor = {.primaries = {.white = {0.697F, 0.303F}}},
-    .cells = {.emission = 1.0F, .falloff = 0.8F, .reflector = {0.01F, 0.008F, 0.008F}, .dye = {5.0F, 4.0F, 4.0F}}
-};
-
-PRESET imaging_display display_panel_fluorescent = {
-    .screen =
-        {.face = {.size = {0.08F, 0.007F}, .bezel = 0.004F, .frame = {0.02F, 0.02F, 0.02F}, .gloss = 0.04F, .glass = display_glass_cover},
-            .rate = 60.0F,
-            .pitch = 5e-3F,
-            .layout = display_layout_fourteen_segments},
-    .phosphor = {.primaries = {.white = {0.235F, 0.405F}}},
-    .cells = {.emission = 1.0F, .falloff = 0.3F, .reflector = {0.01F, 0.01F, 0.01F}, .dye = {12.0F, 13.0F, 12.0F}}
-};
-
-// --- [REFLECTIVE]
-
-PRESET imaging_display display_panel_game_boy = {
-    .screen =
-        {.face = {.size = {0.047F, 0.043F}, .bezel = 0.006F, .frame = {0.19F, 0.2F, 0.22F}, .gloss = 0.02F, .glass = {.index = 1.52F}},
-            .rate = 59.73F,
-            .leak = 0.1F,
-            .pitch = 2.937e-4F,
-            .layout = display_layout_dots},
-    .cells = {
-        .levels = 4.0F,
-        .gamma = 1.0F,
-        .wash = 0.35F,
-        .reflective = 1U,
-        .reflector = {0.42F, 0.45F, 0.1F},
-        .dye = {0.05F, 0.11F, 0.07F},
-        .gap = 7e-4F,
-        .penumbra = 0.12F,
-        .response = {.rise = {0.05F, 0.05F, 0.05F}, .fall = {0.09F, 0.09F, 0.09F}}
-    }
-};
-
-PRESET imaging_display display_panel_calculator = {
-    .screen =
-        {.face = {.size = {0.0889F, 0.01778F}, .bezel = 0.004F, .frame = {0.02F, 0.02F, 0.02F}, .gloss = 0.04F, .glass = {.index = 1.52F}},
-            .leak = 0.03F,
-            .pitch = 0.0127F,
-            .layout = display_layout_seven_segments},
-    .cells = {.wash = 0.2F, .reflective = 1U, .reflector = {0.42F, 0.46F, 0.37F}, .dye = {0.03F, 0.035F, 0.03F}, .gap = 8e-4F, .penumbra = 0.1F}
-};
-
-PRESET imaging_display display_panel_carta = {
-    .screen = {.face = {.size = {0.0908F, 0.1226F}, .bezel = 0.01F, .frame = {0.03F, 0.03F, 0.03F}, .gloss = 0.01F, .glass = {.index = 1.52F}}, .pitch = 8.47e-5F, .layout = display_layout_paper},
-    .cells = {
-        .levels = 16.0F,
-        .gamma = 2.0F,
-        .reflective = 1U,
-        .reflector = {0.44F, 0.445F, 0.42F},
-        .dye = {0.066F, 0.067F, 0.066F},
-        .capsule = 4e-5F,
-        .speckle = 0.08F,
-        .response = {.rise = {0.12F, 0.12F, 0.12F}, .fall = {0.12F, 0.12F, 0.12F}, .residue = 0.03F}
-    }
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -646,9 +229,14 @@ PRESET imaging_display display_panel_carta = {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wold-style-cast"
 
+static inline uint32_t display_pictures_shown(const double pictures) {
+    const double counted = pictures + 0x1p-8;
+    return counted < 1.0 ? 0U : counted < 4294967295.0 ? (uint32_t)counted : 0xFFFFFFFFU;
+}
+
 static inline Display_view display_view_shown(Display_view view, const float rate, const double seconds) {
     const double pictures = (seconds + (double)view.opening) * (double)rate;
-    const uint32_t whole = pictures < 1.0 ? 0U : pictures < 4294967295.0 ? (uint32_t)pictures : 0xFFFFFFFFU;
+    const uint32_t whole = display_pictures_shown(pictures);
     view.opening = rate > 0.0F ? (float)((pictures - (double)whole) / (double)rate) : view.opening;
     view.refresh += whole;
     return view;
@@ -662,8 +250,16 @@ static inline imaging_display imaging_display_fitted(imaging_display display, co
 static inline Display_view imaging_display_view(const imaging_display display) {
     const packed_float3 reflector = display.cells.reflector;
     const float returned = __builtin_fmaxf(reflector.x, __builtin_fmaxf(reflector.y, reflector.z));
-    Display_view view = display_view_front;
-    view.ambient = display.cells.emission > 0.0F || returned <= 0.0F ? view.ambient : 1.0F / returned;
+    const Display_view view = {
+        .distance = 2.0F,
+        .zoom = 1.0F,
+        .photosite = 1.5F,
+        .ambient = display.cells.emission > 0.0F || returned <= 0.0F ? 0.0F : 1.0F / returned,
+        .lamp = {-0.4F, 0.6F, 0.7F},
+        .lamp_radius = 0.1F,
+        .headroom = 1.0F,
+        .spill = 1.0F
+    };
     return view;
 }
 
@@ -861,17 +457,21 @@ struct Wall_face {
     auto place(const float2 point) const -> float2 { return (first + point) / span; }
 };
 
-[[gnu::always_inline]] static inline auto sighted(const Display_face face, const float tall, const Display_view view, const float2 center, const float2 pixel, const float2 output) -> Sight {
-    const float2 turn = bearing(view.tilt[0]);
-    const float2 nod = bearing(view.tilt[1]);
+static inline auto aimed(const float2 turns) -> metal::float3x3 {
+    const float2 turn = bearing(turns.x);
+    const float2 nod = bearing(turns.y);
     const float3 forward(nod.x * turn.y, -nod.y, nod.x * turn.x);
     const float3 right(turn.x, 0.0F, -turn.y);
-    const float3 below = metal::cross(forward, right);
+    return metal::float3x3(right, metal::cross(forward, right), forward);
+}
+
+[[gnu::always_inline]] static inline auto sighted(const Display_face face, const float tall, const Display_view view, const float2 center, const float2 pixel, const float2 output) -> Sight {
+    const metal::float3x3 frame = aimed(float2(view.tilt));
     const float scale = tall / (view.zoom * output.y * view.distance);
     const float2 image = (pixel - 0.5F * output) * scale;
-    const float3 eye = forward * view.distance + float3(center, 0.0F);
-    const float3 ray = right * image.x + below * image.y - forward;
-    const auto traced = [&](const int axis) { return Dual<2>(ray[axis], scale * float2(right[axis], below[axis])); };
+    const float3 eye = frame[2] * view.distance + float3(center, 0.0F);
+    const float3 ray = frame * float3(image, -1.0F);
+    const auto traced = [&](const int axis) { return Dual<2>(ray[axis], scale * float2(frame[0][axis], frame[1][axis])); };
     const float2 bend = face.curvature;
     const Dual<2> a = 0.5F * bend.x * traced(0) * traced(0) + 0.5F * bend.y * traced(1) * traced(1);
     const Dual<2> b = traced(2) + eye.x * bend.x * traced(0) + eye.y * bend.y * traced(1);
@@ -1020,7 +620,7 @@ struct Raster {
         const float around = metal::max(reach(error), pitch / limit) + height;
         const float3 drawn = fold_reached<64U>((place + float2(-around, around)) / pitch, lines, float3(0.0F), [&](const float3 held, const float line, const float count) {
             const Footprint at{float2(seen.center.x / size.x, line / lines), float2(seen.extent.x / size.x, 0.0F)};
-            const float phase = (metal::fmod(metal::floor(line), fields) + at.center.y) / fields;
+            const float phase = (metal::fmod(metal::floor(line) + fields - float(display->beam.first), fields) + at.center.y) / fields;
             const Beam landed = landed_at(at);
             const float3 decay = screen->rate * float3(display->phosphor.decay);
             const float3 light = emitted(gathered() * landed.energy, gathered() * older(at, landed), decay, 0.0F, float3(phase), shutter(view, screen->rate, sight.down), limit);
@@ -1149,16 +749,13 @@ struct Beamed {
 };
 
 [[gnu::always_inline]] static inline auto projected(const Display_projection projection, const Display_face face, const float pitch, const Sight seen) -> Beamed {
-    const float2 turn = bearing(projection.aim[0]);
-    const float2 nod = bearing(projection.aim[1]);
-    const float3 forward(nod.x * turn.y, -nod.y, nod.x * turn.x);
-    const float3 right(turn.x, 0.0F, -turn.y);
-    const float3 below = metal::cross(forward, right);
-    const float3 ray = float3(seen.point, 0.0F) - projection.distance * forward;
-    const float depth = -metal::dot(ray, forward);
+    const metal::float3x3 frame = aimed(float2(projection.aim));
+    const float3 ray = float3(seen.point, 0.0F) - projection.distance * frame[2];
+    const float3 turned = ray * frame;
+    const float depth = -turned.z;
     const float far = metal::length(ray);
     const float scale = projection.distance / metal::max(depth, FLT_EPSILON);
-    const float2 point = scale * float2(metal::dot(ray, right), metal::dot(ray, below));
+    const float2 point = scale * turned.xy;
     const float2 reach = 2.0F * point / float2(face.size);
     const float outside = metal::max(metal::abs(reach.x), metal::abs(reach.y));
     const float arriving = scale * scale * far * metal::max(-ray.z / far, 0.0F) / metal::max(depth, FLT_EPSILON) * (1.0F - 0.5F * projection.falloff * metal::min(metal::length_squared(reach), 2.0F));

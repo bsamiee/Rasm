@@ -16,6 +16,8 @@ extern "C" {
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/light_leaks.h"
+#include "graphics/imaging/film/presets.h"
+#include "graphics/imaging/film/stocks.h"
 }
 
 namespace imaging {
@@ -40,6 +42,8 @@ constexpr auto frame_of(const Image& image, float pixel, float pitch, std::int32
     return {.gauge = {.picture = {across, down}, .pitch = pitch, .travel = 0.0F, .rate = 24.0F}, .stage = film_stage_code_print, .index = index, .reel = 3U, .pixel = pixel, .origin = {}};
 }
 
+auto damage_of(Film_marking marking) -> Film_damage { return {.marking = marking, .depths = film_dye_depths(film_stock_vision_2383), .pictured = 1U}; }
+
 template <typename Record, std::size_t Count>
 auto drawn(const Image& image, std::string entry, Record record, Film_frame frame, const std::array<Film_marks, Count>& marks) -> std::vector<std::array<float, 4>> {
     record.marking.frame = frame;
@@ -48,7 +52,7 @@ auto drawn(const Image& image, std::string entry, Record record, Film_frame fram
 }
 
 auto worn(const Image& image, Film_frame frame, const Film_marks& marks, float amount = 1.0F) -> std::vector<std::array<float, 4>> {
-    return drawn(image, "imaging_film_damage", Film_damage{.marking = {.amount = amount}, .stock = film_stock_code_vision_2383}, frame, std::array{marks});
+    return drawn(image, "imaging_film_damage", damage_of({.amount = amount}), frame, std::array{marks});
 }
 
 auto shaded(const std::vector<std::array<float, 4>>& pixels, std::size_t width, std::size_t row) -> bool {
@@ -153,7 +157,7 @@ TEST_CASE("Dust on a negative prints white and dust on a print dark", "[gpu][fil
         const auto seen = [&](film_stage_code stage) {
             auto frame = frame_of(image, 100.0F, 800.0F);
             frame.stage = stage;
-            const Film_damage damage{.marking = {.frame = frame, .amount = 1.0F, .marks = 1U}, .stock = film_stock_code_vision_2383};
+            const auto damage = damage_of({.frame = frame, .amount = 1.0F, .marks = 1U});
             return image.pass("imaging_film_damage", {image.solid({0.18F, 0.18F, 0.18F, 1.0F}, 8, 8)}, {image.uniform(Marked<Film_damage, 1>{damage, {speck}})})[36][1];
         };
         CHECK(seen(film_stage_code_camera) > 0.9F);
@@ -164,7 +168,7 @@ TEST_CASE("Dust on a negative prints white and dust on a print dark", "[gpu][fil
 TEST_CASE("A cut through every layer of a black print lets the whole lamp through", "[gpu][film]") {
     with_image(8, 8, [](const Image& image) static {
         const Film_marks cut{.shape = film_mark_code_stroke, .size = 1.0e+5F, .width = 400.0F, .depth = 1.0e+4F};
-        const Film_damage damage{.marking = {.frame = frame_of(image, 100.0F, 800.0F), .amount = 1.0F, .marks = 1U}, .stock = film_stock_code_vision_2383};
+        const auto damage = damage_of({.frame = frame_of(image, 100.0F, 800.0F), .amount = 1.0F, .marks = 1U});
         const auto seen = image.pass("imaging_film_damage", {image.solid({0.0F, 0.0F, 0.0F, 1.0F}, 8, 8)}, {image.uniform(Marked<Film_damage, 1>{damage, {cut}})});
         CHECK_THAT(double(seen[36][1]), Catch::Matchers::WithinAbs(1.0, 1e-2));
         CHECK_THAT(double(seen[32][1]), Catch::Matchers::WithinAbs(0.0, 1e-6));

@@ -8,7 +8,7 @@ internal import ShadingLayout
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let signals = [
-    EffectCase(DisplayFace(display: .pvm20m4u), answer: changes(light: 0.1...1.5, detail: 0.3...8, touched: 0.95...1)),
+    EffectCase(DisplayFace(display: .pvm_20m4u), answer: changes(light: 0.1...1.5, detail: 0.3...8, touched: 0.95...1)),
     EffectCase(PlayedVideo(display: imaging_display()), at: .running, answer: changes(light: 0.7...1.3, detail: 0.02...0.95, touched: 0.95...1))
 ]
 

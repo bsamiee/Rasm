@@ -94,7 +94,7 @@ struct PackedRaster {
             CGImageDestinationAddImage(destination, image, nil)
             try RenderingError.require(CGImageDestinationFinalize(destination), .parameters)
             return (written as Data).stating(fields, pixelsPerMeter: texel > 0 ? UInt32(clamping: Int((1 / texel).rounded())) : 0)
-        case (nil, _), (_, nil): throw .exportFailed(nil)
+        case (nil, _), (_, nil): throw .unwritten(nil)
         }
     }
 }
@@ -118,10 +118,8 @@ extension MaterialBake {
         try await bands(of: profile.properties.map(read), progress: progress) { band in pictures.indices.forEach { index in pictures[index].take(band) } }
         let constants = found.fields(over: domain, white: white)
         return try pictures.map { picture throws(RenderingError) in
-            let url = folder.appending(component: "\(stem)_\(picture.file.suffix).png")
             let data = try picture.encoded(stating: constants + found.fields(of: picture.file, in: picture.ranges), texel: domain.placement.texel)
-            try RenderingError.bridging(as: { .exportFailed($0) }) { try data.write(to: url, options: .atomic) }
-            return url
+            return try data.written(to: folder.appending(component: "\(stem)_\(picture.file.suffix).png"))
         }
     }
 
@@ -133,7 +131,7 @@ extension MaterialBake {
         let layers = channels.map { channel in
             OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes)))
         }
-        let described = try RenderingError.bridging(as: { .exportFailed($0) }) { try JSONEncoder().encode(channels.map(MaterialFindings.Description.init)) }
+        let described = try RenderingError.bridging(as: RenderingError.unwritten) { try JSONEncoder().encode(channels.map(MaterialFindings.Description.init)) }
         let stated = [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil) { property in !properties.contains(property) }
         let file = OpenEXR(width: domain.width, height: domain.height, layers: layers, attributes: OrderedDictionary(uniqueKeysWithValues: stated))
         try await file.write(to: url, linesAtOnce: linesAtOnce) { lines async throws(RenderingError) in
@@ -170,21 +168,29 @@ extension MaterialBake {
     func bands(
         of properties: some Collection<material_property>, progress: (@Sendable (Double) async -> Void)? = nil, _ body: (PropertyBand) throws(RenderingError) -> Void
     ) async throws(RenderingError) {
-        try await stride(from: 0, to: domain.height, by: linesAtOnce).async.forEach { start async throws(RenderingError) in
-            let lines = start..<min(domain.height, start + linesAtOnce)
-            try body(try await band(lines, of: properties))
-            await progress?(Double(lines.upperBound) / Double(domain.height))
+        try await bands(over: 0..<domain.height, progress: progress) { lines async throws(RenderingError) in try body(try await band(lines, of: properties)) }
+    }
+
+    func bands(
+        over height: Range<Int>, progress: (@Sendable (Double) async -> Void)?, _ body: (Range<Int>) async throws(RenderingError) -> Void
+    ) async throws(RenderingError) {
+        try await stride(from: height.lowerBound, to: height.upperBound, by: linesAtOnce).async.forEach { start async throws(RenderingError) in
+            let lines = start..<min(height.upperBound, start + linesAtOnce)
+            try await body(lines)
+            await progress?(Double(lines.upperBound) / Double(height.upperBound))
         }
+    }
+
+    func texture(of lines: Range<Int>, rows: Int? = nil) throws(RenderingError) -> any MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: domain.width, height: lines.count, mipmapped: false)
+        (descriptor.textureType, descriptor.arrayLength, descriptor.usage, descriptor.storageMode) = (rows == nil ? .type2D : .type2DArray, rows ?? 1, [.shaderRead, .shaderWrite], .shared)
+        return try library.device.texture(descriptor)
     }
 
     private var linesAtOnce: Int { max(1, (1 << 20) / domain.width / 16) * 16 }
 
     private func band(_ lines: Range<Int>, of properties: some Collection<material_property>) async throws(RenderingError) -> PropertyBand {
-        let textures = try Set(properties).map { property throws(RenderingError) in
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: domain.width, height: lines.count, mipmapped: false)
-            (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .shared)
-            return (property: property, texture: try library.device.texture(descriptor))
-        }
+        let textures = try Set(properties).map { property throws(RenderingError) in (property: property, texture: try texture(of: lines)) }
         try await write(Window(planes: textures.map { held in Plane(held.property, into: held.texture) }, first: .init(x: 0, y: UInt32(lines.lowerBound))))
         return PropertyBand(lines: lines, width: domain.width, values: Dictionary(uniqueKeysWithValues: textures.map { held in (held.property, held.texture.texels(slice: 0)) }))
     }
@@ -256,7 +262,7 @@ extension metal_wrap_mode_code {
         case .periodic: "periodic"
         case .clamp: "clamp"
         case .mirror: "mirror"
-        case .black: "black"
+        case .transparentBlack: "black"
         }
     }
 }
@@ -264,6 +270,11 @@ extension metal_wrap_mode_code {
 // --- [PNG] -----------------------------------------------------------------------------
 
 extension Data {
+    func written(to url: URL) throws(RenderingError) -> URL {
+        try RenderingError.bridging(as: RenderingError.unwritten) { try write(to: url, options: .atomic) }
+        return url
+    }
+
     fileprivate func stating(_ fields: [(String, String)], pixelsPerMeter density: UInt32) -> Data {
         let header = 33
         let scale = density == 0 ? Data() : Self.chunk("pHYs", density.bytes + density.bytes + [1])

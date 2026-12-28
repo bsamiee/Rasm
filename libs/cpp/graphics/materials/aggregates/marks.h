@@ -14,6 +14,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -28,7 +29,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marks {
     float size PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Length of the largest") USUAL(0.0001F, 0.1F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shortest of one grade over its longest");
     float abundance PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Area under the next grade, half as long, over that of this one");
-    float depth PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Depth over the width, below 0 for a lump, a blister or a raised grain") USUAL(-0.15F, 0.15F);
+    float depth PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Depth over the width, below 0 for a lump, a blister or a raised grain. Deeper than its body is thick, a mark goes through it")
+        USUAL(-0.15F, 0.15F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that depth that differs from one to the next");
     float easing PARAMETER(parameter_unit_one, 0.55F, 4.0F, "Section of one: near 0.55 a ball's with an upright rim, 1 a bowl's, 2 a dish that eases into the face") USUAL(0.6F, 2.0F);
     float stretch PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Halvings of the width against the length, 0 for a round one, as angular grit and a cross peen strike") USUAL(0.0F, 1.5F);
@@ -45,10 +47,10 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marks {
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return share * size > 0.0F; }
 
-    auto landed(const Surface_location at, const float lay = 0.0F) const -> Impression;
+    auto landed(const Surface_location at, const float lay = 0.0F, const float through = 0.0F, const float beyond = 0.0F) const -> Impression;
 
     template <typename Rich>
-    auto landed(const Surface_location at, const float lay, const Rich rich, const float richest) const -> Impression;
+    auto landed(const Surface_location at, const float lay, const Rich rich, const float richest, const float through = 0.0F, const float beyond = 0.0F) const -> Impression;
 #endif
 } material_marks;
 
@@ -81,7 +83,8 @@ struct Mark_section {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Rich>
-[[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const Rich rich, const float richest) const -> Impression {
+[[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const Rich rich, const float richest, const float through, const float beyond) const
+    -> Impression {
     constexpr float4 levels(0.00482078F, 0.10890626F, 0.44888730F, 0.86555609F);
     constexpr float4 weights(0.02415214F, 0.21521376F, 0.43693869F, 0.32369541F);
     constexpr float faintest = 1.0e-6F;
@@ -103,6 +106,7 @@ template <typename Rich>
             .least = least,
             .falloff = abundance,
             .levels = metal::min(halvings, uint(material_mark_halvings)) + 1U,
+            .stray = safe_div(2.0F * beyond, size * least * metal::exp2(-float(halvings))),
             .staggered = evenness > 0.0F,
             .scatter = 1.0F - evenness,
             .overlaid = true
@@ -124,29 +128,33 @@ template <typename Rich>
         const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) -> Impression {
             const Surface_location middle = at.shifted(float3(mark.local.value() * -mark.radius, 0.0F)).widened(0.0F);
             const auto lying = [&] {
-                const float drawn = correlated_draw(mark.draw.w, middle.point.xy, float3(clustering.reach).xy, clustering.likeness, float2(at.sides[0].x, at.sides[1].y), leans);
+                const float drawn = clustering.alike(mark.draw.w, middle, leans);
                 const auto local = rotation(-lay - turn * (2.0F * drawn - 1.0F)) * mark.local;
                 return squared(local[0]) + squared(local[1]) * (narrowing * narrowing);
             };
-            const Dual<2> beyond = narrowing > 1.0F ? lying() : length_squared(mark.local);
-            const float fine = (beyond.curvature[0][0] + beyond.curvature[1][1]) / 24.0F;
+            const Dual<2> apart = narrowing > 1.0F ? lying() : length_squared(mark.local);
+            const float fine = (apart.curvature[0][0] + apart.curvature[1][1]) / 24.0F;
             const float blunted = fine / (fine + narrowest);
             const float kept = 1.0F / (1.0F + blunted * (easing + 2.0F) * fine);
-            const Dual<2> inside = 1.0F - beyond * kept;
+            const Dual<2> inside = 1.0F - apart * kept;
+            const float own = 1.0F - spread * mark.draw.y;
+            const float open = 1.0F - metal::powr(metal::saturate(through / metal::max(steep * mark.radius * own, FLT_MIN)), 1.0F / easing);
             const auto sunk = [&] {
                 const float sharp = 1.0F - blunted;
-                const float own = 1.0F - spread * mark.draw.y;
                 const Place<2, 2, true> pixel{.pixel = metal::float2x2(metal::sqrt(sharp))};
                 const Dual<2> sunken = pixel.averaged(Profile<Mark_section>{{easing}}, inside - sharp * fine * kept) * (steep * mark.radius * own * kept);
                 const Dual<2> covered = shape_coverage(-inside) * kept;
                 return before.joined({sunken + slanted * (own * metal::sqrt((1.0F - kept * kept) * covered.value / (2.0F * easing - 1.0F))), covered}, ridge);
             };
             const auto accepted = [&] { return clustering.accepted(middle, 2.0F * mark.radius, crowds) * rich(middle).value / richest; };
-            return inside.value > -window * metal::length(inside.slope) && mark.draw.z < accepted() ? sunk() : before;
+            const bool touched = inside.value > -window * metal::length(inside.slope);
+            const bool lands = (touched || open > 0.0F) && mark.draw.z < accepted();
+            const Impression met = lands && touched ? sunk() : before;
+            return lands && open > 0.0F ? with<&Impression::wall>(met, min(before.wall, (sqrt(max(apart, faintest)) - metal::sqrt(open)) * (mark.radius / narrowing))) : met;
         };
         const auto settled = [&](const thread Impression& before, const thread Impression& drawn, const Boolean_level level) -> Impression {
             const Dual<2> under = before.rise * nesting;
-            const Impression near{resolved_maximum(before.rise, under + drawn.rise, ridge, under.value), before.pressed + (1.0F - before.pressed) * drawn.pressed};
+            const Impression near{resolved_maximum(before.rise, under + drawn.rise, ridge, under.value), before.pressed + (1.0F - before.pressed) * drawn.pressed, min(before.wall, drawn.wall)};
             const auto faded = [&]() -> Impression {
                 const float2 deep = depths * level.size;
                 const float count = level.share / (narrowing * ceiling);
@@ -175,22 +183,40 @@ template <typename Rich>
                 const float unseen = 1.0F - level.seen;
                 return {
                     near.rise * level.seen + known * unseen + lost * metal::sqrt(level.hidden()),
-                    near.pressed * level.seen + (before.pressed + (1.0F - before.pressed) * followed(1.0F - any.none, any.rate)) * unseen
+                    near.pressed * level.seen + (before.pressed + (1.0F - before.pressed) * followed(1.0F - any.none, any.rate)) * unseen,
+                    near.wall
                 };
             };
             return level.seen < 1.0F ? faded() : near;
         };
         const Impression all = boolean_fold<2, visits>(law, at, seed, Impression{}, one, settled);
-        return Impression{depth > 0.0F ? -all.rise : all.rise, all.pressed};
+        return Impression{depth > 0.0F ? -all.rise : all.rise, all.pressed, all.wall};
     };
     return active() ? pressed() : Impression{};
 }
 
-[[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay) const -> Impression {
-    return landed(at, lay, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F);
+[[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const float through, const float beyond) const -> Impression {
+    return landed(at, lay, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F, through, beyond);
 }
 
-[[gnu::always_inline]] inline auto material_marks::operator()(const Surface_state held) const -> Surface_state { return held.raised(landed(held.site).rise); }
+[[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks) -> Surface_state {
+    const float thickness = held.surface.thickness;
+    const auto opened = [&] {
+        const float share = safe_div(1.0F, marks.pressed.value);
+        const Dual<2> deep = marks.rise * -share;
+        const float scatter = (marks.rise.variance + marks.rise.value * marks.rise.value) * share - deep.value * deep.value + metal::length_squared(deep.slope) / 12.0F;
+        const float gone = marks.pressed.value * normal_survival((thickness - deep.value) * metal::rsqrt(metal::max(scatter, FLT_MIN)));
+        return held.with<&Surface_state::surface, &Surface_state::edge>(with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - gone)), max(held.edge, -marks.wall));
+    };
+    return thickness > 0.0F ? opened() : held;
+}
+
+[[gnu::always_inline]] inline auto material_marks::operator()(const Surface_state held) const -> Surface_state {
+    const float thickness = held.surface.thickness;
+    const bool deep = depth * size > thickness;
+    const Impression marks = landed(held.site, 0.0F, deep ? thickness : INFINITY, 0.5F * size * float(deep && thickness > 0.0F));
+    return pierced(held, marks).raised(thickness > 0.0F ? max(marks.rise, -thickness) : marks.rise);
+}
 
 [[gnu::always_inline]] static inline auto landed(const material_marks_rows causes, const Surface_location at, const float lay = 0.0F) -> Impression {
     return fold(Steps<field_rows_limit>(causes.count), Impression{}, [&](const uint index, const thread Impression& before) {

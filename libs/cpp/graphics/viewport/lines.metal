@@ -333,7 +333,8 @@ template <typename Visit>
     const float3 values = level_values(level, section, triangle, topology.attributes != nullptr ? float3(carried(0U), carried(1U), carried(2U)) : float3(NAN));
     const Level_steps steps = Level_steps::of(level, values);
     const uint pen = pen_of(pens, lines.pens, uint(level.kind));
-    const viewport_identity identity = level.cut > 0U ? viewport_identity{body.object, body.cut_material, level.cut} : viewport::identity_of(body, face);
+    const viewport_identity own = viewport::identity_of(body, face);
+    const viewport_identity identity = level.cut > 0U ? viewport_identity{own.object, body.cut_material != viewport_none ? body.cut_material : own.material, level.cut} : own;
     const auto spanned = [&] {
         const float3 depths = viewport::View::from(section.camera).forward * triangle.points;
         return metal::max3(depths.x, depths.y, depths.z) - metal::min3(depths.x, depths.y, depths.z);

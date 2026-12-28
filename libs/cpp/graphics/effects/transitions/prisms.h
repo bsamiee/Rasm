@@ -4,6 +4,7 @@
 
 #include "exposure.h"
 #include "fronts.h"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"

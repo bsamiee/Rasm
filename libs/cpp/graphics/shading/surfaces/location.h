@@ -13,23 +13,34 @@ struct Surface_location {
     float3 point;
     float3 dx;
     float3 dy;
+    float outward MEANING("1 where right crossed with down points out of the body, as on a flat tile, and -1 where it points in, as on an object in right-handed coordinates") = 1.0F;
+    metal::array<metal::packed_float3, 2> sides MEANING("The two sides of the tile in the coordinates of the point, 0 for a side that does not repeat") = {};
     metal::float3x3 curvature MEANING("Change of dx to the right, of dx down and of dy down, 0 where the place is flat") = metal::float3x3(0.0F);
-    metal::float2x3 sides MEANING("The two sides of the tile in the coordinates of the point, 0 for a side that does not repeat") = metal::float2x3(0.0F);
 
-    static auto of(const Dual_vector<3, 2> at, const metal::float2x3 sides = metal::float2x3(0.0F)) -> Surface_location {
+    static auto of(const Dual_vector<3, 2> at, const float outward = 1.0F, const metal::array<metal::packed_float3, 2> sides = {}) -> Surface_location {
         const auto lanes = [&](const auto lane) { return float3(lane(at[0]), lane(at[1]), lane(at[2])); };
         return {
             at.value(),
             lanes([](const Dual<2> axis) { return axis.slope.x; }),
             lanes([](const Dual<2> axis) { return axis.slope.y; }),
+            outward,
+            sides,
             metal::float3x3(lanes([](const Dual<2> axis) { return axis.curvature[0].x; }), lanes([](const Dual<2> axis) { return axis.curvature[0].y; }), lanes([](const Dual<2> axis) {
                 return axis.curvature[1].y;
-            })),
-            sides
+            }))
         };
     }
 
-    auto operator*(const float3 scale) const -> Surface_location { return {point * scale, dx * scale, dy * scale, metal::float3x3(curvature[0] * scale, curvature[1] * scale, curvature[2] * scale), metal::float2x3(sides[0] * scale, sides[1] * scale)}; }
+    template <typename Map>
+    MEANING("The same place through a linear map, whose volume is below 0 where it mirrors") auto mapped(const Map map, const float volume) const -> Surface_location {
+        return {
+            map(point), map(dx), map(dy), volume < 0.0F ? -outward : outward, {{map(float3(sides[0])), map(float3(sides[1]))}}, metal::float3x3(map(curvature[0]), map(curvature[1]), map(curvature[2]))
+        };
+    }
+
+    auto operator*(const float3 scale) const -> Surface_location {
+        return mapped([=](const float3 step) { return step * scale; }, scale.x * scale.y * scale.z);
+    }
 
     auto bent(const float3 direction) const -> metal::float2x2 {
         const float3 change = direction * curvature;
@@ -42,7 +53,8 @@ struct Surface_location {
 
     auto moved(const float3 direction, const Dual<2> distance) const -> Surface_location {
         const metal::float3x3 change(direction * distance.curvature[0].x, direction * distance.curvature[0].y, direction * distance.curvature[1].y);
-        return {point + direction * distance.value, dx + direction * distance.slope.x, dy + direction * distance.slope.y, curvature + change, sides};
+        return with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(
+            *this, point + direction * distance.value, dx + direction * distance.slope.x, dy + direction * distance.slope.y, curvature + change);
     }
 
     auto shifted(const float3 step) const -> Surface_location { return with<&Surface_location::point>(*this, point + step); }
@@ -53,7 +65,9 @@ struct Surface_location {
 
     auto differential(const float3 direction) const -> float2 { return float2(metal::dot(dx, direction), metal::dot(dy, direction)); }
 
-    auto normal() const -> float3 { return safe_normalize(metal::cross(dx, dy)); }
+    MEANING("Way out of the body") auto normal() const -> float3 { return safe_normalize(metal::cross(dx, dy)) * outward; }
+
+    MEANING("The two sides of the tile in its plane") auto tile() const -> metal::float2x2 { return metal::float2x2(float3(sides[0]).xy, float3(sides[1]).xy); }
 
     auto span() const -> float3 { return metal::abs(dx) + metal::abs(dy); }
 
@@ -100,39 +114,26 @@ static inline auto plane_axis(const Surface_location at, const float2 heading) -
 
 static inline auto in_plane(const Surface_location at) -> Dual_vector<2, 2> { return {{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}; }
 
-static inline auto operator*(const metal::float3x3 frame, const Surface_location at) -> Surface_location { return {frame * at.point, frame * at.dx, frame * at.dy, frame * at.curvature, frame * at.sides}; }
+static inline auto operator*(const metal::float3x3 frame, const Surface_location at) -> Surface_location {
+    return at.mapped([=](const float3 step) { return frame * step; }, metal::determinant(frame));
+}
 
-static inline auto surface_axes(const Surface_location at) -> metal::float3x3 {
+static inline auto rotated(const float4 turn, const Surface_location at) -> Surface_location {
+    return at.mapped([=](const float3 step) { return rotated(turn, step); }, 1.0F);
+}
+
+MEANING("Right and down as they lie on the raster, at right angles, and the way out of the body. A turn between places of different handedness mirrors") static inline auto surface_axes(
+    const Surface_location at) -> metal::float3x3 {
     const float3 along = safe_normalize(at.dx);
     const float3 cross = metal::cross(along, safe_normalize(at.dy));
     const float3 normal = safe_normalize(cross);
-    return metal::length_squared(cross) > FLT_EPSILON ? metal::float3x3(along, metal::cross(normal, along), normal) : metal::float3x3(0.0F);
+    return metal::length_squared(cross) > FLT_EPSILON ? metal::float3x3(along, metal::cross(normal, along), normal * at.outward) : metal::float3x3(0.0F);
 }
 
 static inline auto planar_normal(const Surface_location at, const Dual<2> edge) -> float2 {
     const float2 across(edge.slope.x * at.dy.y - edge.slope.y * at.dx.y, edge.slope.y * at.dx.x - edge.slope.x * at.dy.x);
     const float determinant = at.dx.x * at.dy.y - at.dx.y * at.dy.x;
     return safe_normalize(across * metal::sign(determinant));
-}
-
-template <typename Connected>
-static inline auto surface_steps(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel, const float4 point, const Connected connected) -> Surface_location {
-    const auto sampled = [&]() -> Surface_location {
-        const uint2 extent = texture_extent(positions);
-        const auto step = [&](const uint2 axis) {
-            const auto delta = [&](const uint2 neighbor, const float sign) {
-                const float4 sample = positions.read(neighbor);
-                const float3 offset = sample.xyz - point.xyz;
-                const bool joined = metal::any(offset != 0.0F) && sample.w != 0.0F && present(sample) && connected(neighbor);
-                return joined ? float4(sign * offset, sign) : float4(0.0F);
-            };
-            const uint2 next = pixel + axis;
-            const float4 forward = metal::all(next < extent) ? delta(next, 1.0F) : float4(0.0F);
-            return forward.w > 0.0F ? forward : metal::all(pixel >= axis) ? delta(pixel - axis, -1.0F) : float4(0.0F);
-        };
-        return {point.xyz, step(uint2(1U, 0U)).xyz, step(uint2(0U, 1U)).xyz};
-    };
-    return point.w != 0.0F && present(point) ? sampled() : Surface_location{};
 }
 
 namespace shading {
@@ -158,6 +159,19 @@ static inline auto surface_delta(const metal::texture2d<float, metal::access::re
     return surface_delta([&](const int2 at) { return placed(positions, at); }, position, center, offset);
 }
 
+}
+
+static inline auto surface_steps(const metal::texture2d<float, metal::access::read> positions, const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) -> Surface_location {
+    constexpr uint mirrored = 1U << 31U;
+    const float4 point = positions.read(pixel);
+    const uint chart = read_or(charts, pixel, uint4(0U)).x;
+    const auto joined = [&](const int2 at) {
+        const float4 next = shading::placed(positions, at);
+        return float4(next.xyz, float(next.w != 0.0F && read_or(charts, uint2(at), uint4(chart)).x == chart));
+    };
+    const auto step = [&](const int2 way) { return shading::surface_delta(joined, pixel, point.xyz, way); };
+    const auto stated = [&]() -> Surface_location { return {point.xyz, step(int2(1, 0)), step(int2(0, 1)), (chart & mirrored) != 0U ? 1.0F : -1.0F}; };
+    return point.w != 0.0F && present(point) ? stated() : Surface_location{};
 }
 
 #endif

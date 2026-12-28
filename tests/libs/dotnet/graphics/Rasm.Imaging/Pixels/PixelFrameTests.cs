@@ -15,17 +15,16 @@ namespace Rasm.Imaging.Tests.Pixels;
 
 public sealed class PixelFrameTests {
     [Fact]
-    public void PixelTableRejectsDefaultAndEmptyStorage() {
-        _ = Expect.FailedReason(PixelTable.Validated(default, 1), ImagingReason.Miscounted);
-        _ = Expect.FailedReason(PixelTable.Validated([], 1), ImagingReason.Miscounted);
-        _ = Expect.FailedReason(PixelTable.Row([]), ImagingReason.Miscounted);
+    public void ATableHoldsATexelAtLeast() {
+        _ = Expect.FailedReason(Picture.Table([]), ImagingReason.Miscounted);
+        _ = Expect.FailedReason(Picture.Table([], 1), ImagingReason.Miscounted);
     }
 
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(3)]
-    public void PixelTableRejectsWidthsThatCannotDescribeItsStorage(int width) => _ = Expect.FailedReason(PixelTable.Validated([Vector4.One, Vector4.UnitW], width), ImagingReason.Miscounted);
+    public void TheTexelsOfATableFillItsRows(int width) => _ = Expect.FailedReason(Picture.Table([Vector4.One, Vector4.UnitW], width), ImagingReason.Miscounted);
 
     [Theory]
     [InlineData(0, 10)]

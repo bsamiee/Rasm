@@ -13,11 +13,13 @@ use ::typst::visualize::{Image, ImageKind, SvgImage};
 use image::ImageDecoder as _;
 use image::codecs::png::PngDecoder;
 use itertools::{Either, Itertools as _, iproduct};
-use merman::{OperationControl, Renderer, SvgRequest};
 use merman::svg::export::NativeFontLimits;
+use merman::{OperationControl, Renderer, SvgRequest};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_typst::compilation::inputs;
-use rasm_typst::export::{Output, Plan, publication::Publication, raster::Raster};
+use rasm_typst::export::publication::Publication;
+use rasm_typst::export::raster::Raster;
+use rasm_typst::export::{Output, Plan};
 use rasm_typst::files::Files;
 use rasm_typst::{Document, Project, TypstError, diagrams, fonts};
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
@@ -78,9 +80,7 @@ struct Chart {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-fn project(files: HashMap<FileId, Bytes>) -> Project {
-    Project::new(file_id(MAIN), Files { overlay: files, ..Files::default() }, must("2026-06-15T12:00:00Z[UTC]".parse()))
-}
+fn project(files: HashMap<FileId, Bytes>) -> Project { Project::new(file_id(MAIN), Files { overlay: files, ..Files::default() }, must("2026-06-15T12:00:00Z[UTC]".parse())) }
 
 fn file_id(path: &str) -> FileId { RootedPath::new(VirtualRoot::Project, must(VirtualPath::new(path))).intern() }
 
@@ -127,9 +127,7 @@ impl Rendition {
         let stem = self.document.world.main.get().vpath();
         match self.format {
             PagedFormat::Pdf => Output::Pdf { path: stem.with_extension("pdf"), document: (&self.document).into(), options: &self.options.pdf },
-            PagedFormat::Png => Output::Png {
-                stem: stem.clone(), document: &self.document.output, ranges: None, options: &self.options.png, raster: self.raster,
-            },
+            PagedFormat::Png => Output::Png { stem: stem.clone(), document: &self.document.output, ranges: None, options: &self.options.png, raster: self.raster },
             PagedFormat::Svg => Output::Svg { stem: stem.clone(), document: &self.document.output, ranges: None, options: &self.options.svg },
         }
     }
@@ -245,12 +243,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         Case::consumed_per_call(
             iproduct!([(PagedFormat::Pdf, "pdf"), (PagedFormat::Png, "png"), (PagedFormat::Svg, "svg")], PAGES),
             |((_, format), count)| Id::new("typst-export", format, Size::new(u64::from(count), "pages")),
-            |((format, _), count)| Rendition {
-                document: must(project(report(count)).compile::<PagedDocument>()),
-                format,
-                options: BundleOptions::default(),
-                raster: Raster::default(),
-            },
+            |((format, _), count)| Rendition { document: must(project(report(count)).compile::<PagedDocument>()), format, options: BundleOptions::default(), raster: Raster::default() },
             |_| Publication::new(Mutex::<VirtualFs>::default()),
             |rendition, mut publication| Plan::new([rendition.request()]).map(|plan| (publication.publish(&plan), publication)),
             |rendition, exported| {
@@ -290,7 +283,10 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 Chart {
                     blocks,
                     files,
-                    compiler: diagrams::Compiler::new(Renderer::new(), must(diagrams::svg_request(&fonts::embedded(), ["Libertinus Serif"], SvgRequest::default(), NativeFontLimits::default(), &control))),
+                    compiler: diagrams::Compiler::new(
+                        Renderer::new(),
+                        must(diagrams::svg_request(&fonts::embedded(), ["Libertinus Serif"], SvgRequest::default(), NativeFontLimits::default(), &control)),
+                    ),
                     control,
                 }
             },
@@ -322,8 +318,7 @@ fn batches() -> impl Iterator<Item = Case> {
 
     fn ledger(count: u32) -> Ledger {
         Ledger {
-        project: project(
-            HashMap::from([(
+            project: project(HashMap::from([(
                 file_id(MAIN),
                 Bytes::from_string(format!(
                     "\
@@ -335,19 +330,22 @@ fn batches() -> impl Iterator<Item = Case> {
 #table(columns: 4, ..record.marks.map(mark => [#mark]))
 ",
                 )),
-            )]),
-        ),
-        records: (1..=count).map(|number| Sheet { number, title: format!("Facade bay {number}"), marks: (1..=12).map(|mark| format!("W-{number:04}-{mark:02}")).collect() }).collect(),
+            )])),
+            records: (1..=count).map(|number| Sheet { number, title: format!("Facade bay {number}"), marks: (1..=12).map(|mark| format!("W-{number:04}-{mark:02}")).collect() }).collect(),
         }
     }
 
     fn render(ledger: &Ledger) -> Box<[(u32, Result<Document<PagedDocument>, TypstError>)]> {
-        ledger.records.par_iter()
+        ledger
+            .records
+            .par_iter()
             .map_init(
-                || ledger.project.records::<PagedDocument, &Sheet>(|project, &record| {
-                    project.set_inputs(inputs(record)?);
-                    Ok(())
-                }),
+                || {
+                    ledger.project.records::<PagedDocument, &Sheet>(|project, &record| {
+                        project.set_inputs(inputs(record)?);
+                        Ok(())
+                    })
+                },
                 |compile, record| compile(record),
             )
             .map(|(record, output)| (record.number, output))
@@ -376,8 +374,12 @@ fn batches() -> impl Iterator<Item = Case> {
 
     Case::new(COUNTS, |count| Id::new("typst-records", "default", Size::new(u64::from(count), "records")), ledger, render, |ledger, results| inspect(ledger, results))
         .chain(Case::per_call(
-            COUNTS, |count| Id::new("typst-records", "cold", Size::new(u64::from(count), "records")),
-            ledger, |_| comemo::evict(0), |ledger, ()| render(ledger), |ledger, results| inspect(ledger, results),
+            COUNTS,
+            |count| Id::new("typst-records", "cold", Size::new(u64::from(count), "records")),
+            ledger,
+            |_| comemo::evict(0),
+            |ledger, ()| render(ledger),
+            |ledger, results| inspect(ledger, results),
         ))
         .map(Case::pooled)
 }

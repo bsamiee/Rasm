@@ -16,12 +16,12 @@ public static class Expect {
 
     public static Fault<TReason> FailedReason<TReason, T>(Fin<T> result, TReason expected) where TReason : IFaultReason
         => (result is Fin<T>.Fail { Error: var failure } ? failure.FindFault(expected) : None)
-            .IfNone(() => throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, the result gave {result}"));
+            .IfNone(() => throw FailException.ForFailure($"expected {typeof(TReason).Name} \"{expected.Message}\", the result gave {result}"));
 
     public static Fault<TReason> FailedReason<TReason>(bool created, Fault<TReason>? fault, TReason expected) where TReason : IFaultReason
         => !created && fault is { } refused && refused.HasReason(expected)
             ? refused
-            : throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, creation gave {created} with {fault}");
+            : throw FailException.ForFailure($"expected {typeof(TReason).Name} \"{expected.Message}\", creation gave {created} with {fault}");
 
     public static async Task<Fault<TReason>> FailReasonAsync<TReason, T>(IO<T> effect, TReason expected) where TReason : IFaultReason
         => FailedReason(await RunSafeAsync(effect).ConfigureAwait(false), expected);

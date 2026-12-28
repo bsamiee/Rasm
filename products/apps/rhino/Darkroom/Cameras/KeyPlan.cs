@@ -202,7 +202,6 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
 internal sealed record KeyPlan(Workspace Room) : View.Component {
     internal Option<Key> Hover { get; init; }
     internal Option<Bound<Seq<Point3d>>> Stations { get; init; }
-    internal static Sizing Width { get; } = new Sizing.Fixed(new StyleLength { Controls = 2.5f });
 
     public override View Build(BuildContext context) {
         KeyPlanSnapshot.Request key = KeyPlanSnapshot.KeyOf(Room);
@@ -214,7 +213,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
                  from projection in snapshot.Projection
                  select Drawn(image, snapshot, projection)).IfNone(() => new Image(image).Grown()))),
             BoxSizing = BoxSizing == BoxSizing.Content
-                ? new BoxSizing(Width, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) }
+                ? new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 2.5f }), Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) }
                 : BoxSizing,
         };
     }

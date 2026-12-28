@@ -74,7 +74,6 @@ internal sealed class Paintings {
     internal IO<(Widget Widget, Seq<CameraPicture> Pictures)> Mounted(Widget widget, Option<SolvedTheme> theme, Option<SessionView> session,
         HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability> readiness) {
         float scale = session.Map(static view => view.Stage.Scale).IfNone(1f);
-        bool animate = theme.ForAll(static solved => solved.Motion == MotionLevel.Full);
         return !widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Painting or CameraPicture))
             ? IO.pure((widget, Seq<CameraPicture>()))
             : from placed in widget.Parts.MapM(Place)
@@ -84,16 +83,14 @@ internal sealed class Paintings {
 
         IO<(Seq<WidgetPart> Parts, Seq<CameraPicture> Pictures)> Place(WidgetPart part) {
             bool output = widget.Output || part.Output;
-            Seq<(Primitive Value, int Index)> slots = part.Primitives.Map(static (value, index) => (value, index));
-            Seq<CameraPicture> pictures = slots.Choose(slot => Optional(slot.Value as CameraPicture).Map(picture => picture.Mounted(part, slot.Index) with {
-                Output = output,
-                Transition = animate ? picture.Transition : None,
-            })).Strict();
-            Seq<WidgetPart> labels = pictures.IsEmpty ? [] : CameraPicture.Placeholders(part, readiness).Map(label => label with { Output = output });
+            WidgetPart mounted = part with { Primitives = part.Primitives.Map((value, index) => value is CameraPicture picture ? picture.Mounted(part, index) : value).Strict() };
+            Seq<(Primitive Value, int Index)> slots = mounted.Primitives.Map(static (value, index) => (value, index));
+            Seq<CameraPicture> pictures = toSeq(mounted.Primitives.OfType<CameraPicture>()).Strict();
+            Seq<WidgetPart> labels = CameraPicture.Placeholders(mounted, readiness).Map(label => label with { Output = output });
             Seq<(Primitive.Painting View, int Index)> views = slots.Choose(static slot => Optional(slot.Value as Primitive.Painting).Map(view => (view, slot.Index)));
-            Seq<Primitive> kept = part.Primitives.Filter(static primitive => primitive is not Primitive.Painting).Strict();
+            Seq<Primitive> kept = mounted.Primitives.Filter(static primitive => primitive is not Primitive.Painting).Strict();
             Seq<WidgetPart> original = kept.IsEmpty ? [] : [part with { Primitives = kept }];
-            return views.IsEmpty ? IO.pure((Seq(part) + labels, pictures))
+            return views.IsEmpty ? IO.pure((Seq(mounted) + labels, pictures))
                 : from painted in theme.Traverse(solved => views.MapM(row => Painted(part, row.Index, row.View, solved, scale)
                       .Map(raster => Image(row.View, row.Index, raster)))).As()
                   select (original + labels + painted.IfNone([]), pictures);
@@ -118,15 +115,6 @@ internal sealed class Paintings {
             }
         }
     }
-
-    internal static bool SamePictures(Seq<CameraPicture> prior, Seq<CameraPicture> next)
-        => prior.Count == next.Count && prior.Zip(next).ForAll(static pair =>
-            (pair.First with { Published = null, Serves = null }).SamePlacement(pair.Second with { Published = null, Serves = null })
-            && pair.First.Occurrence.Map(static item => DisplayIdentity.Site.Of(item.Part)) == pair.Second.Occurrence.Map(static item => DisplayIdentity.Site.Of(item.Part)));
-
-    internal static bool CanEdit(CameraAperture aperture)
-        => aperture.Part.Primitives.At(aperture.Primitive).Exists(primitive => primitive is CameraPicture picture
-            && picture.In(aperture.Part.Viewport).Frame == aperture.Source);
 
     private IO<Raster> Painted(WidgetPart part, int index, Primitive.Painting painting, SolvedTheme theme, float scale) {
         float width = (float)painting.Width.Value(ScalarScope.Still);

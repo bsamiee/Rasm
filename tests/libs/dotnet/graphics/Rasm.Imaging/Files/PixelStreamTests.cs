@@ -68,6 +68,21 @@ public sealed class PixelStreamTests {
         => Expect.FailedReason(Stream(Frame(PixelExtent.Validated(4, 4).ThrowIfFail(), s_light)).Reduced(PixelExtent.Validated(5, 4).ThrowIfFail()), ImagingReason.Range);
 
     [Fact]
+    public void APartHandsOverItsRowsAsTheWholePictureDoes()
+        => s_reductions.Sample(static cut => {
+            PixelFrame full = Frame(cut.Full, s_light);
+            Rectangle band = new(0, cut.Region.Y, cut.Full.Width, cut.Region.Height);
+            foreach (AlphaConvention alpha in new[] { AlphaConvention.Associated, AlphaConvention.Straight }) {
+                Vector4[] whole = new Vector4[cut.Full.Width * cut.Full.Height];
+                Vector4[] read = new Vector4[band.Width * band.Height];
+                full.CopyTo(whole, alpha);
+                full.Cut(band).Bind(part => part.Read(band.Top, band.Bottom, alpha, (top, rows) => rows.CopyTo(read.AsSpan((top - band.Top) * band.Width)), None)).ThrowIfFail();
+
+                Assert.Equal(whole.Skip(band.Top * band.Width).Take(read.Length), read);
+            }
+        });
+
+    [Fact]
     public void AWindowReadsAsAPictureOfItsOwn()
         => s_reductions.Sample(static cut => {
             PixelFrame full = Frame(cut.Full, s_light);

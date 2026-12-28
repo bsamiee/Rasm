@@ -17,8 +17,10 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "morphology.hpp"
 
@@ -26,17 +28,19 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
 using scheduling::unlimited;
 using scheduling::within;
 
@@ -149,8 +153,8 @@ auto group_of(const imaging_correlation_filter& filter) -> std::array<std::uint3
 auto carried(const imaging_correlation& correlation) -> std::expected<void, scheduling_refusal> {
     constexpr double most_taps = convolution_tap_limit;
     constexpr double farthest = std::numeric_limits<std::int16_t>::max();
-    const auto filters = listed(correlation.filters, correlation.filter_count);
-    const auto weights = listed(correlation.weights, correlation.weight_count);
+    const auto filters = borrowed(correlation.filters, correlation.filter_count);
+    const auto weights = borrowed(correlation.weights, correlation.weight_count);
     const auto stated = std::transform_reduce(filters.begin(), filters.end(), 0UZ, std::plus{}, taps_of);
     return every(within("filter_count", correlation.filter_count, 1.0, most_taps), within("gain", correlation.gain, -greatest_finite, greatest_finite))
         .and_then([&] {
@@ -172,11 +176,11 @@ auto carried(const imaging_correlation& correlation) -> std::expected<void, sche
 auto planned(const imaging_correlation& correlation, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return carried(correlation).transform([&] {
         Plan plan{request, imaging_correlation_role_answer};
-        const auto whole = laid(listed(correlation.filters, correlation.filter_count), listed(correlation.weights, correlation.weight_count));
+        const auto whole = laid(borrowed(correlation.filters, correlation.filter_count), borrowed(correlation.weights, correlation.weight_count));
         const auto count = static_cast<std::uint32_t>(correlation.filter_count);
         const auto sweeps = correlation.joining == imaging_correlation_joining_sum && count == 1U ? swept(whole) : std::vector{whole};
         const bool wraps = correlation.across == metal_wrap_mode_code_periodic || correlation.down == metal_wrap_mode_code_periodic;
-        const scheduling_constant joining{.index = convolution_constant_joining, .value = correlation.joining, .type = scheduling_constant_type_uint};
+        const auto joining = constant(convolution_constant_joining, correlation.joining);
         const auto weighed = [&](Resource read, const Sweep& sweep) {
             const auto& filter = sweep.filter;
             const bool last = &sweep == &sweeps.back();
@@ -185,15 +189,12 @@ auto planned(const imaging_correlation& correlation, const scheduling_request& r
             };
             const auto [columns, rows] = group_of(filter);
             const imaging_correlation_window window{.filter = filter, .count = count, .gain = last ? correlation.gain : 1.0F, .across = correlation.across, .down = correlation.down};
-            return plan.run({.function = "imaging_correlation_taps",
-                                .constants = &joining,
-                                .constant_count = 1U,
-                                .group = {columns, rows, columns == 0U ? 0U : 1U},
-                                .cut = scheduling_axis_flags_all,
-                                .weight = static_cast<float>(sweep.weights.size())},
+            return plan.run(
+                {.function = "imaging_correlation_taps", .group = {columns, rows, columns == 0U ? 0U : 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(sweep.weights.size())},
                 last ? as_role(imaging_correlation_role_answer, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba32_float),
                 {.resources = {read},
                     .records = {Record{window}, Record{sweep.weights}},
+                    .constants = {joining},
                     .reach = wraps ? std::vector<Reach>{} : std::vector{Reach{.across = farthest(filter.left, filter.width), .down = farthest(filter.top, filter.height)}}});
         };
         static_cast<void>(std::ranges::fold_left(sweeps, plan.supplied(imaging_correlation_role_picture), weighed));
@@ -243,11 +244,9 @@ auto tiled(const imaging_convolution& convolution, const scheduling_request& req
 
 // --- [PASSES]
 
-auto over_lines(const Tiling& tiling, const char* function, std::uint32_t across, std::uint32_t down, const scheduling_constant& side) -> scheduling_pass {
+auto over_lines(const Tiling& tiling, const char* function, std::uint32_t across, std::uint32_t down) -> scheduling_pass {
     return {
         .function = function,
-        .constants = &side,
-        .constant_count = 1U,
         .grid = {across, down, 1U},
         .unit = scheduling_unit_groups,
         .group = {tiling.side / std::uint32_t{convolution_lane_samples}, tiling.lines(), 1U},
@@ -255,22 +254,23 @@ auto over_lines(const Tiling& tiling, const char* function, std::uint32_t across
     };
 }
 
-auto side_constant(const Tiling& tiling) -> scheduling_constant { return {.index = convolution_constant_side, .value = tiling.side, .type = scheduling_constant_type_uint}; }
+auto side_constant(const Tiling& tiling) -> scheduling_constant { return constant(convolution_constant_side, tiling.side); }
 
 auto transformed_lines(Plan& plan, const Tiling& tiling, Resource lines, std::uint32_t first, std::uint32_t count, float sense) -> void {
-    const auto side = side_constant(tiling);
-    plan.update(over_lines(tiling, "imaging_fourier_lines", count / tiling.lines(), 1U, side), lines, {.records = {Record{imaging_fourier_lines{.first = first, .sense = sense}}}});
+    plan.update(over_lines(tiling, "imaging_fourier_lines", count / tiling.lines(), 1U),
+        lines,
+        {.records = {Record{imaging_fourier_lines{.first = first, .sense = sense}}}, .constants = {side_constant(tiling)}});
 }
 
 auto transform_spread(Plan& plan, const Tiling& tiling, Resource spread, Resource spectrum) -> void {
     const auto side = side_constant(tiling);
     const Record record{tiling.record};
-    plan.update(over_lines(tiling, "imaging_convolution_spread", 2U * tiling.across.blocks * tiling.down.blocks, tiling.side / tiling.lines(), side),
+    plan.update(over_lines(tiling, "imaging_convolution_spread", 2U * tiling.across.blocks * tiling.down.blocks, tiling.side / tiling.lines()),
         spectrum,
-        {.resources = {spread}, .records = {record}},
+        {.resources = {spread}, .records = {record}, .constants = {side}},
         scheduling_access_written);
     transformed_lines(plan, tiling, spectrum, 0U, tiling.spread_lines(), 1.0F);
-    plan.update({.function = "imaging_convolution_total", .constants = &side, .constant_count = 1U, .grid = {1U, 1U, 1U}}, spectrum, {.records = {record}});
+    plan.update({.function = "imaging_convolution_total", .grid = {1U, 1U, 1U}}, spectrum, {.records = {record}, .constants = {side}});
 }
 
 auto kept_spectrum(Plan& plan, std::uint32_t role, const Tiling& tiling, std::invocable<Plan&> auto spread) -> Resource {
@@ -291,27 +291,26 @@ auto spread_in_tiles(Plan& plan, const Tiling& tiling, const scheduling_request&
     std::ranges::for_each(std::views::indices((tiling.rows() + band - 1U) / band), [&](std::uint32_t turn) {
         const auto first = turn * band;
         const auto rows = std::min(band, tiling.rows() - first);
-        plan.update(over_lines(tiling, "imaging_convolution_rows", 2U * tiling.record.pairs, rows * tiling.side / tiling.lines(), side),
+        plan.update(over_lines(tiling, "imaging_convolution_rows", 2U * tiling.record.pairs, rows * tiling.side / tiling.lines()),
             light,
-            {.resources = {scene}, .records = {Record{tiling.stated}, Record{tiling.at(first)}}},
+            {.resources = {scene}, .records = {Record{tiling.stated}, Record{tiling.at(first)}}, .constants = {side}},
             turn == 0U ? scheduling_access_written : scheduling_access_updated);
         transformed_lines(plan, tiling, light, first % tiling.record.rows_held * tiling.row_lines(), rows * tiling.row_lines(), 1.0F);
         std::ranges::for_each(tiling.finished(first, rows), [&](const Finished& made) {
             const Record placed{tiling.at(made.top)};
             const auto lines = 2U * partner * made.rows;
-            auto product = over_lines(tiling, "imaging_convolution_product", tiling.side / tiling.lines(), lines, side);
+            auto product = over_lines(tiling, "imaging_convolution_product", tiling.side / tiling.lines(), lines);
             product.weight = static_cast<float>(tiling.across.blocks * tiling.down.blocks);
-            plan.update(product, landed, {.resources = {light, spectrum}, .records = {placed}}, scheduling_access_written);
+            plan.update(product, landed, {.resources = {light, spectrum}, .records = {placed}, .constants = {side}}, scheduling_access_written);
             transformed_lines(plan, tiling, landed, 0U, lines * tiling.down.hop, -1.0F);
             const scheduling_pass join{
                 .function = "imaging_convolution_join",
-                .constants = &side,
-                .constant_count = 1U,
                 .grid = {request.width, std::min(made.rows * tiling.down.hop, request.height - made.top * tiling.down.hop), 1U},
                 .origin = {0U, made.top * tiling.down.hop, 0U},
                 .cut = scheduling_axis_flags_all
             };
-            plan.update(join, picture, {.resources = {scene, landed}, .records = {Record{tiling.stated}, placed}}, made.top == 0U ? scheduling_access_written : scheduling_access_updated);
+            plan.update(
+                join, picture, {.resources = {scene, landed}, .records = {Record{tiling.stated}, placed}, .constants = {side}}, made.top == 0U ? scheduling_access_written : scheduling_access_updated);
         });
     });
 }
@@ -319,8 +318,7 @@ auto spread_in_tiles(Plan& plan, const Tiling& tiling, const scheduling_request&
 // --- [SPREADING]
 
 auto planned(const imaging_convolution& convolution, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto widest = 16384.0;
-    return every(within("width", convolution.width, 1.0, widest), within("height", convolution.height, 1.0, widest)).transform([&] {
+    return every(within("width", convolution.width, 1.0, grid_longest_side), within("height", convolution.height, 1.0, grid_longest_side)).transform([&] {
         Plan plan{request, imaging_convolution_role_picture};
         const auto any = plan.picture(scheduling_format_any);
         const auto scene = plan.supplied(imaging_convolution_role_scene, any);
@@ -347,10 +345,8 @@ auto planned(const imaging_convolution& convolution, const scheduling_request& r
 // --- [RESTORING]
 
 auto carried(const imaging_deconvolution& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr auto longest_side = 16384.0;
     const auto& filter = settings.filter;
-    return every(within("width", request.width, 1.0, longest_side),
-        within("height", request.height, 1.0, longest_side),
+    return every(sized(request),
         within("filter.width", filter.width, 1.0, imaging_deconvolution_most_taps),
         within("filter.height", filter.height, 1.0, imaging_deconvolution_most_taps),
         within("filter.noise", filter.noise, 1e-6, 1.0),
@@ -371,23 +367,20 @@ auto stated_spread(Plan& plan, const imaging_restoring_filter& filter) -> Resour
 auto restoring_filter(Plan& plan, const imaging_deconvolution& settings, const Tiling& restoring, const scheduling_request& request) -> Resource {
     return kept_spectrum(plan, imaging_deconvolution_role_filter, restoring, [&](Plan& made) {
         constexpr std::uint32_t samples{convolution_line_samples};
-        const scheduling_constant side{.index = convolution_constant_side, .value = samples, .type = scheduling_constant_type_uint};
+        const auto side = constant(convolution_constant_side, samples);
         const auto widest = tiled(laid(settings, samples / 2U + 1U, samples / 2U + 1U), request);
         const Record record{settings.filter};
         const auto waves = made.scratch(widest.spectrum());
         transform_spread(made, widest, stated_spread(made, settings.filter), waves);
-        made.update(
-            {.function = "imaging_deconvolution_gain", .constants = &side, .constant_count = 1U, .grid = {samples, 2U * samples, 1U}, .cut = scheduling_axis_flags_all}, waves, {.records = {record}});
+        made.update({.function = "imaging_deconvolution_gain", .grid = {samples, 2U * samples, 1U}, .cut = scheduling_axis_flags_all}, waves, {.records = {record}, .constants = {side}});
         transformed_lines(made, widest, waves, 0U, widest.spread_lines(), -1.0F);
         return made.run({.function = "imaging_deconvolution_taps",
-                            .constants = &side,
-                            .constant_count = 1U,
                             .grid = {1U, restoring.stated.height, 1U},
                             .unit = scheduling_unit_groups,
                             .group = {samples / std::uint32_t{convolution_lane_samples}, 1U, 1U},
                             .cut = scheduling_axis_flags_all},
             plane(scheduling_format_rgba32_float, restoring.stated.width, restoring.stated.height),
-            {.resources = {waves}, .records = {record}});
+            {.resources = {waves}, .records = {record}, .constants = {side}});
     });
 }
 

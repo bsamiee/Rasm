@@ -23,6 +23,7 @@ public class MaterialMapsBenchmarks {
     private Seq<Rectangle> _windows;
     private ImmutableDictionary<(Rectangle Window, material_property Property), float[]> _samples = ImmutableDictionary<(Rectangle Window, material_property Property), float[]>.Empty;
     private MaterialMaps? _wall;
+    private MaterialMaps? _brick;
 
     [Params(512, 1_024, 2_048, 4_096)]
     public int Texels { get; init; }
@@ -36,32 +37,45 @@ public class MaterialMapsBenchmarks {
     public void Prepare() {
         _extent = PixelExtent.Validated(Texels, Texels).ThrowIfFail();
         int half = Texels / 2;
+        Rectangle brick = new(half - 32, half - 16, 64, 32);
         _windows = [new(0, 0, half, half), new(half, 0, half, half), new(0, half, half, half), new(half, half, half, half)];
-        _samples = _windows.Bind(window => s_varying.Map(row => (Key: (window, row.Property), Samples: (float[])[
-            .. Enumerable.Range(0, half * half * row.Lanes).Select(index => Sample(row.Property, window.X + (index / row.Lanes % half), window.Y + (index / row.Lanes / half), index % row.Lanes)),
+        _samples = _windows.Map(static window => (Window: window, Shift: 0)).Add((brick, 1)).Bind(row => s_varying.Map(varying => (Key: (row.Window, varying.Property), Samples: (float[])[
+            .. Enumerable.Range(0, row.Window.Width * row.Window.Height * varying.Lanes).Select(index => Sample(varying.Property,
+                row.Window.X + (index / varying.Lanes % row.Window.Width) + row.Shift, row.Window.Y + (index / varying.Lanes / row.Window.Width), index % varying.Lanes)),
         ]))).ToImmutableDictionary(static row => row.Key, static row => row.Samples);
-        _wall = Joined();
+        (_wall, _brick) = (Laid(), Formed(brick).ThrowIfFail());
         Verify();
     }
 
+    private static MaterialValues Constants => MaterialValues.Empty.With(material_property.moisture, [Moisture]);
+
+    private Fin<MaterialMaps> Formed(Rectangle window)
+        => s_varying.Traverse(row => PropertyPlane.Of(row.Property, _extent, window, () => new ReadOnlySpan2D<float>(_samples[(window, row.Property)], window.Height, window.Width * row.Lanes))).As()
+            .Bind(static planes => MaterialMaps.Of(Constants, planes));
+
     [Benchmark]
-    public MaterialMaps Joined()
-        => MaterialMaps.Joined(_extent, _windows, window => IO.lift(() => s_varying.Traverse(row => PropertyPlane.Of(row.Property, _extent, window,
-                () => new ReadOnlySpan2D<float>(_samples[(window, row.Property)], window.Height, window.Width * row.Lanes))).As()
-            .Bind(planes => MaterialMaps.Of(MaterialValues.Empty.With(material_property.moisture, [Moisture]), planes)))).Run();
+    public MaterialMaps Laid()
+        => _windows.Fold(MaterialMaps.Of(_extent, new(0, 0, Texels, Texels), new MapPlacement.Tile(), Constants, s_varying.Map(static row => row.Property)),
+            (wall, window) => from held in wall from part in Formed(window) from laid in held.With(part) select laid).ThrowIfFail();
+
+    [Benchmark]
+    public MaterialMaps Swapped() => DigestValidator.Required(_wall).With(DigestValidator.Required(_brick)).ThrowIfFail();
 
     [Benchmark]
     public LaneRange Normals() => DigestValidator.Required(_wall).Range(material_property.geometry_normal, [], static (_, normal) => normal);
 
     [GlobalCleanup]
     public void Verify() {
-        MaterialMaps wall = Joined();
-        DigestValidator.Require(nameof(Joined), wall.Values.Texel.moisture == Moisture && wall.Planes.Length == s_varying.Count
+        MaterialMaps wall = Laid();
+        DigestValidator.Require(nameof(Laid), wall.Values.Texel.moisture == Moisture && wall.Planes.Length == s_varying.Count
             && ParallelEnumerable.Range(0, Texels * Texels).All(index => s_varying.ForAll(row => wall.Plane(row.Property).Exists(plane => {
                 (int y, int x) = int.DivRem(index, Texels);
                 Vector4 value = plane[index];
                 return Enumerable.Range(0, row.Lanes).All(lane => value[lane] == Sample(row.Property, x, y, lane));
             }))));
+        MaterialMaps swapped = Swapped();
+        DigestValidator.Require(nameof(Swapped), swapped.Sample(new(Texels / 2, Texels / 2), material_property.height) == Some(new Vector4(Sample(material_property.height, (Texels / 2) + 1, Texels / 2, 0), 0f, 0f, 0f))
+            && swapped.Sample(new(0, 0)) == wall.Sample(new(0, 0)) && swapped.Range(material_property.height) == wall.Range(material_property.height));
         LaneRange normals = Normals();
         DigestValidator.RequireFiniteInRange($"{nameof(Normals)}.Z", normals.Least.Z - (1f / float.Sqrt(1f + (2f * Steepest * Steepest))), -1e-6d, 1e-6d);
         DigestValidator.RequireFiniteInRange($"{nameof(Normals)}.X", normals.Most.X - (Steepest / float.Sqrt(1f + (Steepest * Steepest))), -1e-6d, 1e-6d);

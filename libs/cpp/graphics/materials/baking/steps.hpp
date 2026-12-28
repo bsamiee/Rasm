@@ -21,7 +21,6 @@
 
 #include "domain.hpp"
 #include "graphics/materials/library.hpp"
-#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hpp"

@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #include "graphics/scheduling/pace.h"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/parameter.h"
 #include "library.h"
 
@@ -28,10 +28,11 @@ typedef struct simulation_frame simulation_frame;
 
 [[gnu::nothrow]] scheduling_status simulation_world_create(simulation_library* library, const simulation_clock* clock, simulation_world* _Nullable* _Nonnull world, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING(
-    "Brings every solver to the frame nearest to a time, earlier or later, and gives the same result on every way there. An edit made before it holds from the first new frame, or "
-    "from the present one where the time stays. Refuses a time it can no longer solve, with the earliest one it can as the least value of the error. A cancelled or failed call "
-    "leaves the world where it stood and keeps the frames it solved") scheduling_status simulation_world_advance(simulation_world* world,
+[[gnu::nothrow]]
+MEANING("Brings every solver to the frame nearest to a time, earlier or later, and gives the same result on every way there. An edit made before it holds from the first new frame, or "
+        "from the present one where the time stays. Refuses a time it can no longer solve, with the earliest one it can as the least value of the error. A cancelled or failed call "
+        "leaves the world where it stood and keeps the frames it solved") scheduling_status
+simulation_world_advance(simulation_world* world,
     double time,
     scheduling_pace pace,
     const uint32_t* _Nullable cancelled MEANING("Set to anything but 0 by any thread to stop"),
@@ -40,9 +41,9 @@ typedef struct simulation_frame simulation_frame;
 
 [[gnu::nothrow]] MEANING("Earliest time from which every later one can be solved again") double simulation_world_earliest_read(const simulation_world* world);
 
-[[gnu::nothrow]] MEANING(
-    "Every solver at the time last reached, null before the first advance. Nothing it holds is written while the caller keeps it, so it is destroyed once the GPU has read it. Any "
-    "thread may ask while the world advances") simulation_frame* _Nullable simulation_world_frame_read(const simulation_world* world);
+[[gnu::nothrow]]
+MEANING("Every solver at the time last reached, null before the first advance. Nothing it holds is written while the caller keeps it, so it is destroyed once the GPU has read it. Any "
+        "thread may ask while the world advances") simulation_frame* _Nullable simulation_world_frame_read(const simulation_world* world);
 
 [[gnu::nothrow]] MEANING("Solvers made in it stay valid and are destroyed in any order. One that others follow goes on until none does") void simulation_world_destroy(
     simulation_world* _Nullable world);

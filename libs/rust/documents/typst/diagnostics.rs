@@ -116,8 +116,8 @@ where
 
     pub fn changes<'revision>(&'revision self, next: &'revision Self) -> impl Iterator<Item = (Option<&'revision K>, &'revision [Diagnostic<(K, V)>])>
     where V: PartialEq {
-        let removed = self.files.keys().filter(|key| !next.files.contains_key(*key)).map(|key| (key.as_ref(), [].as_slice()));
-        let changed = next.files.iter().filter(|(key, entries)| self.files.get(*key) != Some(*entries)).map(|(key, entries)| (key.as_ref(), entries.as_slice()));
+        let removed = self.files.keys().filter(|&key| !next.files.contains_key(key)).map(|key| (key.as_ref(), [].as_slice()));
+        let changed = next.files.iter().filter(|&(key, entries)| self.files.get(key) != Some(entries)).map(|(key, entries)| (key.as_ref(), entries.as_slice()));
         removed.chain(changed)
     }
 }
@@ -135,12 +135,7 @@ pub fn report<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterat
     report
 }
 
-pub fn emit<'source>(
-    writer: &mut (impl WriteStyle + ?Sized),
-    config: &Config,
-    world: &dyn DiagnosticWorld,
-    diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>,
-) -> Result<(), Error> {
+pub fn emit<'source>(writer: &mut (impl WriteStyle + ?Sized), config: &Config, world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>) -> Result<(), Error> {
     let mut locations = Locations::default();
     diagnostics.into_iter().try_for_each(|source| locations.describe(Some(world), source).emit(writer, config, &locations))
 }
@@ -154,15 +149,16 @@ pub(crate) fn typst_error<'source>(world: Option<&dyn DiagnosticWorld>, diagnost
 
 impl Locations {
     fn lines(&self, (id, coordinates): (FileId, Coordinates)) -> Result<&Lines<String>, Error> {
-        self.files.get(&id).and_then(|file| match coordinates {
-            Coordinates::Source => file.source.get()?.as_ref().map(Source::lines),
-            Coordinates::File => file.raw.get()?.as_ref(),
-        }).ok_or(Error::FileMissing)
+        self.files
+            .get(&id)
+            .and_then(|file| match coordinates {
+                Coordinates::Source => file.source.get()?.as_ref().map(Source::lines),
+                Coordinates::File => file.raw.get()?.as_ref(),
+            })
+            .ok_or(Error::FileMissing)
     }
 
-    fn position(&self, (id, coordinates): (FileId, Coordinates), byte: usize) -> Option<Position> {
-        *self.files.get(&id)?.positions.get(&(coordinates, byte))?
-    }
+    fn position(&self, (id, coordinates): (FileId, Coordinates), byte: usize) -> Option<Position> { *self.files.get(&id)?.positions.get(&(coordinates, byte))? }
 
     fn describe(&mut self, world: Option<&dyn DiagnosticWorld>, diagnostic: &SourceDiagnostic) -> Diagnostic {
         let mut resolve = |span| self.resolve(world?, span);
@@ -191,13 +187,15 @@ impl Locations {
                 Some((Coordinates::Source, source.lines(), range))
             }
             DiagSpanKind::Range { range, .. } => {
-                let lines = file.raw.get_or_init(|| world.file(id).and_then(|file| file.lines().map_err(FileError::from)).inspect_err(unreadable).ok()).as_ref()?;
+                let lines = file.raw.get_or_init(|| world.file(id).and_then(|bytes| bytes.lines().map_err(FileError::from)).inspect_err(unreadable).ok()).as_ref()?;
                 Some((Coordinates::File, lines, range))
             }
         }?;
         (range.start <= range.end).then_some(())?;
         let mut position = |byte| *file.positions.entry((coordinates, byte)).or_insert_with(|| Position::new(lines, byte));
-        Some(Location { id, start: position(range.start)?, end: position(range.end)?, range, coordinates, file: file.name.clone() })
+        let start = position(range.start)?;
+        let end = position(range.end)?;
+        Some(Location { id, range, coordinates, file: file.name.clone(), start, end })
     }
 }
 

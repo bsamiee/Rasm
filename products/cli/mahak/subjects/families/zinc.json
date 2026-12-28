@@ -3,12 +3,7 @@
         "name": "galvanized-corrugated",
         "reference": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
         "width": 2.5,
-        "formed": [
-            { "stage": "material_profile", "base": "corrugated" },
-            { "stage": "material_alloy", "base": "zinc" },
-            { "stage": "material_metal_finish", "base": "grit_blast", "waves": ["sheet"], "seed": 240, "name": "grit" },
-            { "stage": "material_corrosion", "base": "white_rust" }
-        ]
+        "formed": [{ "chain": "corrugated_sheets" }, { "stage": "material_alloy", "base": "zinc" }, { "stage": "material_metal_finish", "base": "grit_blast", "waves": ["sheet"], "seed": 240, "name": "grit" }, { "stage": "material_corrosion", "base": "white_rust" }]
     },
     {
         "name": "crosshatched",

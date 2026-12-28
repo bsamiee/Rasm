@@ -42,14 +42,15 @@ struct Placed_layer {
 // --- [EFFECTS]
 
 INSTANTIATE_EFFECT(effect_layer_body);
-INSTANTIATE_NAMED_EFFECT("effect_layer_styles", Styled_layer);
+INSTANTIATE_EFFECT(effect_layer_styles);
 INSTANTIATE_EFFECT(effect_layer_finish);
 INSTANTIATE_EFFECT(effect_layer_sweep);
 INSTANTIATE_EFFECT(effect_layer_tube);
 INSTANTIATE_EFFECT(effect_layer_bleed);
 INSTANTIATE_EFFECT(effect_background_points);
 INSTANTIATE_EFFECT(effect_background_ornament);
-INSTANTIATE_NAMED_EFFECT("effect_background_density", imaging_density_picture);
+INSTANTIATE_EFFECT(imaging_density_picture);
+INSTANTIATE_EFFECT(imaging_ornament_picture);
 INSTANTIATE_EFFECT(effect_background_studio);
 INSTANTIATE_EFFECT(effect_background_curtains);
 INSTANTIATE_EFFECT(effect_background_silk);

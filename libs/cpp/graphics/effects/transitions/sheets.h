@@ -391,7 +391,7 @@ template <typename Pictures>
         const float3 front(-point.tangent.y * heading, point.tangent.x);
         const float groove = 0.5F * pleat.size.y;
         const float sky = groove / metal::length(float2(groove, metal::max(pleat.curve.crest() * pleat.size.x - point.place.y, 0.0F)));
-        const Sheet_view seen{
+        const Sheet_view view{
             .normal = front.z < 0.0F ? -front : front,
             .ways = sheet_ways(heading, float3(heading * point.tangent.x, point.tangent.y), float3(-heading.y, heading.x, 0.0F)),
             .toward = sight.toward(),
@@ -399,7 +399,7 @@ template <typename Pictures>
             .opacity = 1.0F - left(scene.camera.dissolve, at.progress),
             .sky = metal::mix(1.0F, sky, light.shadow)
         };
-        return sheet_layer(scene, at, at.frame_uv(source) - steps * at.jitter, steps, seen, pictures);
+        return sheet_layer(scene, at, at.frame_uv(source) - steps * at.jitter, steps, view, pictures);
     };
     const Sheet_layer sheet = found.x >= 0.0F ? hung() : Sheet_layer{};
     return sheet.before([&] {

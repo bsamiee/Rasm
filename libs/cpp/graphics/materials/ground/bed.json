@@ -122,7 +122,7 @@
     "material_abrasion": { "weathered_binder": { "passes": [{ "name": "weather", "base": "water_jet", "tool": { "removal": 8e-7, "selectivity": 0.0 }, "roughness": 0.88 }], "load": 1.0, "years": 14.0, "source": "Assumed: sun, air and rain take 0.8 um of binder a year, so a film of 8 um is open after ten" } },
     "material_aggregate": {
         "roadstone": {
-            "packing": { "grading": "dense_asphalt", "shape": "crushed", "volume": 0.7, "film": 0.00012, "alignment": 0.45, "patch": 0.25, "segregation": 0.25, "seed": 2 },
+            "packing": { "grading": "dense_asphalt", "shape": "crushed", "volume": 0.7, "placing": "rolled", "effort": 12.0, "film": 0.00012, "alignment": 0.45, "clustering": { "reach": [0.25, 0.25, 0.25], "contrast": 0.08 }, "seed": 2 },
             "parts": [
                 { "name": "granite", "kind": "granite", "share": 0.5 },
                 { "name": "basalt", "kind": "basalt", "share": 0.42, "fining": -0.1 },
@@ -173,10 +173,9 @@
                     },
                     "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }]
                 },
-                "exposure": { "recess": 0.025, "proud": 1.0 },
+                "exposure": { "recess": 0.025, "proud": 1.0, "residue": 0.15 },
                 "face": { "amplitude": 0.00016, "wavelength": 0.006, "hurst": 0.8, "ductility": 0.15 },
-                "roughness": 0.78,
-                "dusting": 0.15
+                "roughness": 0.78
             },
             "source": "studies/evidence/masonry/ground.md [03]: ASTM #67, stones of 22 mm 0.41 as thick as broad, 44 percent air between loose ones. [01]: flat stones no stream sorted dip 47 degrees, and the median cosine of the dip is (1 + alignment) / 2. One rock, as a quarry sells it"
         },
@@ -198,8 +197,7 @@
                         },
                         "shape": { "base": "crushed", "roundness": 0.2 },
                         "film": 0.0002,
-                        "patch": 0.6,
-                        "segregation": 0.8,
+                        "clustering": { "reach": [0.6, 0.6, 0.6], "contrast": 0.28 },
                         "seed": 6
                     },
                     "parts": [
@@ -207,10 +205,9 @@
                         { "name": "limestone", "kind": "limestone", "share": 0.2 }
                     ]
                 },
-                "exposure": { "recess": 0.09 },
+                "exposure": { "recess": 0.09, "residue": 0.12 },
                 "face": { "amplitude": 0.00085, "wavelength": 0.03, "hurst": 0.75, "ductility": 0.35 },
-                "roughness": 0.88,
-                "dusting": 0.12
+                "roughness": 0.88
             },
             "source": "Assumed: sizes and corners of stones that frost broke off a limestone cliff. Their thickness is that of broken stone in studies/evidence/masonry/ground.md [03]"
         },
@@ -231,8 +228,7 @@
                             ]
                         },
                         "shape": { "base": "crushed", "flatness": 0.45 },
-                        "patch": 0.4,
-                        "segregation": 0.3,
+                        "clustering": { "reach": [0.4, 0.4, 0.4], "contrast": 0.1 },
                         "seed": 44
                     },
                     "parts": [
@@ -270,10 +266,9 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.45 }
                     ]
                 },
-                "exposure": { "recess": 0.063 },
+                "exposure": { "recess": 0.063, "residue": 0.18 },
                 "face": { "amplitude": 0.00048, "wavelength": 0.02 },
-                "roughness": 0.82,
-                "dusting": 0.18
+                "roughness": 0.82
             },
             "source": "studies/evidence/masonry/ground.md [03]: ballast 31.5/50 class A, half as thick as broad, with 44 percent air between the stones"
         },
@@ -302,10 +297,9 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.1 }
                     ]
                 },
-                "exposure": { "recess": 0.01 },
+                "exposure": { "recess": 0.01, "residue": 0.05 },
                 "face": { "amplitude": 0.00012, "wavelength": 0.004 },
-                "roughness": 0.8,
-                "dusting": 0.05
+                "roughness": 0.8
             },
             "loose": 0.04,
             "source": "studies/evidence/masonry/ground.md [01]: Shirakawa gravel of 5 to 10 mm, 40 mm deep. Its color is a choice"
@@ -327,9 +321,10 @@
                             ]
                         },
                         "volume": 0.63,
+                        "placing": "rolled",
+                        "effort": 8.0,
                         "alignment": 0.64,
-                        "patch": 0.4,
-                        "segregation": 0.2,
+                        "clustering": { "reach": [0.4, 0.4, 0.4], "contrast": 0.07 },
                         "seed": 42
                     },
                     "parts": [
@@ -339,10 +334,9 @@
                         { "name": "limestone", "kind": "limestone", "share": 0.15, "fining": 0.1 }
                     ]
                 },
-                "exposure": { "cut": 0.004, "recess": 0.0018, "fillet": 0.0004, "proud": 0.0 },
+                "exposure": { "cut": 0.004, "recess": 0.0018, "fillet": 0.0004, "proud": 0.0, "residue": 0.12 },
                 "face": { "amplitude": 0.00013, "wavelength": 0.005, "hurst": 0.75, "ductility": 0.4 },
-                "roughness": 0.75,
-                "dusting": 0.12
+                "roughness": 0.75
             },
             "source": "studies/evidence/masonry/ground.md [03]: MOT Type 1, whose 24 percent under 2 mm are the fines and whose stones then fill 0.76 of a body rolled to 0.83. A roller lays them as flat as a stream does, 35 degrees in the middle. How deep the fines were washed out is a choice"
         },
@@ -373,10 +367,9 @@
                         { "name": "ironstone", "kind": "ironstone", "share": 0.2 }
                     ]
                 },
-                "exposure": { "cut": 0.003, "recess": 0.001 },
+                "exposure": { "cut": 0.003, "recess": 0.001, "residue": 0.4 },
                 "face": { "amplitude": 9.2e-5, "hurst": 0.7, "ductility": 0.6 },
-                "roughness": 0.72,
-                "dusting": 0.4
+                "roughness": 0.72
             },
             "source": "studies/evidence/masonry/ground.md [03]: stones to 20 mm in 5 to 20 percent of clay"
         },
@@ -398,8 +391,9 @@
                         },
                         "shape": "weathered",
                         "volume": 0.86,
+                        "placing": "mixed",
                         "alignment": 0.92,
-                        "segregation": 0.1,
+                        "clustering": { "contrast": 0.03 },
                         "seed": 70
                     },
                     "parts": [
@@ -442,10 +436,9 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.1 }
                     ]
                 },
-                "exposure": { "cut": 0.0, "recess": 0.0016, "fillet": 0.0 },
+                "exposure": { "cut": 0.0, "recess": 0.0016, "fillet": 0.0, "residue": 0.0 },
                 "face": { "amplitude": 2.4e-5, "wavelength": 0.002, "ductility": 0.8 },
                 "roughness": 0.4,
-                "dusting": 0.0,
                 "film": 8e-5,
                 "adhesion": 0.25
             },
@@ -472,8 +465,7 @@
                         "volume": 0.74,
                         "film": 0.0002,
                         "alignment": 0.64,
-                        "patch": 0.5,
-                        "segregation": 0.3,
+                        "clustering": { "reach": [0.5, 0.5, 0.5], "contrast": 0.1 },
                         "seed": 2
                     },
                     "parts": [
@@ -484,10 +476,9 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.18 }
                     ]
                 },
-                "exposure": { "recess": 0.035 },
+                "exposure": { "recess": 0.035, "residue": 0.08 },
                 "face": { "amplitude": 0.00028, "wavelength": 0.02, "hurst": 0.7, "ductility": 0.7 },
-                "roughness": 0.62,
-                "dusting": 0.08
+                "roughness": 0.62
             },
             "source": "Fitted to Ganges River Pebbles of Poly Haven, CC0, 2.16 m wide: stones of 100 to 150 mm among many of 60 to 80, all gaps packed with pieces from 25 down to 3 mm, 0.2 percent of the face darker than a fifth of its middle tone. How high the fill reaches, a third up the stones, was read by eye. studies/evidence/masonry/ground.md [01]: flat stones laid by a stream dip 35 degrees in the middle"
         },
@@ -589,7 +580,7 @@
             "base": "sand",
             "fines": { "body": { "color": [0.215, 0.195, 0.17] }, "pitch": 0.0016, "relief": 0.00018, "hurst": 0.86, "speckle": 0.14, "mottle": 0.1, "patch": 0.25, "porosity": 0.45, "seed": 48 },
             "swell": { "amplitude": 0.002, "wavelength": 0.2, "hurst": 0.75 },
-            "stones": { "base": "sand", "aggregate": { "base": "sand", "packing": { "volume": 0.12, "seed": 49 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] }, "exposure": { "cut": 0.0008, "recess": 0.0003 }, "roughness": 0.9, "dusting": 0.3 },
+            "stones": { "base": "sand", "aggregate": { "base": "sand", "packing": { "volume": 0.12, "seed": 49 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] }, "exposure": { "cut": 0.0008, "recess": 0.0003, "residue": 0.3 }, "roughness": 0.9 },
             "loose": 0.0,
             "source": "Assumed: dust under a tenth of a millimeter with a few chips of basalt, as pictures of the lunar surface show it"
         },
@@ -612,8 +603,7 @@
                         "volume": 0.36,
                         "film": 0.0002,
                         "alignment": 0.3,
-                        "patch": 0.5,
-                        "segregation": 0.7,
+                        "clustering": { "reach": [0.5, 0.5, 0.5], "contrast": 0.24 },
                         "seed": 13
                     },
                     "parts": [
@@ -622,10 +612,9 @@
                         { "name": "quartz", "kind": "quartz", "share": 0.06, "fining": 0.25 }
                     ]
                 },
-                "exposure": { "recess": 0.009, "fillet": 0.0015 },
+                "exposure": { "recess": 0.009, "fillet": 0.0015, "residue": 0.35 },
                 "face": { "amplitude": 0.00055, "wavelength": 0.015, "hurst": 0.7, "ductility": 0.6 },
-                "roughness": 0.92,
-                "dusting": 0.35
+                "roughness": 0.92
             },
             "source": "studies/evidence/masonry/ground.md [02]: laterite at 2.5YR 4/6 is 0.262 0.082 0.037"
         },
@@ -647,8 +636,7 @@
                         },
                         "volume": 0.5,
                         "film": 0.0001,
-                        "patch": 0.2,
-                        "segregation": 0.4,
+                        "clustering": { "reach": [0.2, 0.2, 0.2], "contrast": 0.13 },
                         "seed": 15,
                         "alignment": 0.0
                     },
@@ -659,10 +647,9 @@
                         { "name": "sandstone", "kind": "sandstone", "share": 0.06 }
                     ]
                 },
-                "exposure": { "recess": 0.005, "fillet": 0.0006 },
+                "exposure": { "recess": 0.005, "fillet": 0.0006, "residue": 0.2 },
                 "face": { "amplitude": 0.00033, "wavelength": 0.006, "hurst": 0.6, "ductility": 0.5 },
-                "roughness": 0.94,
-                "dusting": 0.2
+                "roughness": 0.94
             },
             "source": "studies/evidence/masonry/ground.md [02]: crumbs of 1 to 16 mm, fine to coarse blocky structure. The color is a choice"
         },
@@ -691,8 +678,7 @@
                             ]
                         },
                         "volume": 0.16,
-                        "patch": 0.25,
-                        "segregation": 0.9,
+                        "clustering": { "reach": [0.25, 0.25, 0.25], "contrast": 0.31 },
                         "seed": 18
                     },
                     "parts": [
@@ -700,10 +686,9 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.06 }
                     ]
                 },
-                "exposure": { "recess": 0.006, "fillet": 0.001 },
+                "exposure": { "recess": 0.006, "fillet": 0.001, "residue": 0.3 },
                 "face": { "amplitude": 0.00065, "wavelength": 0.012, "ductility": 0.35 },
-                "roughness": 0.94,
-                "dusting": 0.3
+                "roughness": 0.94
             },
             "source": "studies/evidence/masonry/ground.md [02]: clods of 1.5 to 35 mm, as coarse blocky structure. The color is a choice"
         },
@@ -732,8 +717,7 @@
                         "shape": "weathered",
                         "volume": 0.05,
                         "film": 0.0001,
-                        "patch": 0.3,
-                        "segregation": 0.4,
+                        "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.13 },
                         "seed": 5
                     },
                     "parts": [
@@ -742,9 +726,8 @@
                         { "name": "quartz", "kind": "quartz", "share": 0.15 }
                     ]
                 },
-                "exposure": { "cut": 0.002, "recess": 0.0006 },
-                "roughness": 0.8,
-                "dusting": 0.25
+                "exposure": { "cut": 0.002, "recess": 0.0006, "residue": 0.25 },
+                "roughness": 0.8
             },
             "source": "Assumed: silt with a few stones up to 9 mm that floods washed in"
         },
@@ -775,7 +758,7 @@
         "old_asphalt": {
             "base": "new_asphalt",
             "swell": { "amplitude": 0.0016 },
-            "stones": { "exposure": { "cut": 0.003, "recess": 0.0013, "gap": 0.0001, "hold": 0.16, "hold_spread": 0.1, "loosening": 0.1 }, "roughness": 0.5, "dusting": 0.12, "adhesion": 0.8, "stripping": 0.03 },
+            "stones": { "exposure": { "cut": 0.003, "recess": 0.0013, "gap": 0.0001, "hold": 0.16, "hold_spread": 0.1, "loosening": 0.1, "residue": 0.12 }, "roughness": 0.5, "adhesion": 0.8, "stripping": 0.03 },
             "source": "studies/evidence/masonry/ground.md [04]: a dense mix 1.2 mm deep over six years of traffic. How many stones it lost is a choice"
         },
         "surface_dressing": {
@@ -797,8 +780,7 @@
                         "volume": 0.6,
                         "film": 0.0002,
                         "alignment": 0.7,
-                        "patch": 0.14,
-                        "segregation": 0.85,
+                        "clustering": { "reach": [0.14, 0.14, 0.14], "contrast": 0.29 },
                         "seed": 7
                     },
                     "parts": [
@@ -812,9 +794,8 @@
                         { "name": "granite", "kind": "granite", "share": 0.04, "fining": 0.3 }
                     ]
                 },
-                "exposure": { "recess": 0.0011, "fillet": 0.0008, "hold": 0.12, "hold_spread": 0.1 },
+                "exposure": { "recess": 0.0011, "fillet": 0.0008, "hold": 0.12, "hold_spread": 0.1, "residue": 0.08 },
                 "roughness": 0.62,
-                "dusting": 0.08,
                 "adhesion": 0.8,
                 "stripping": 0.03
             },
@@ -858,7 +839,7 @@
                                 { "opening": 0.002, "passing": 0.0 }
                             ]
                         },
-                        "volume": 0.7,
+                        "volume": 0.88,
                         "seed": 95
                     }
                 },

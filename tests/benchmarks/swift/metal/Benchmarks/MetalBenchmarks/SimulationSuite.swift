@@ -85,9 +85,11 @@ internal func registerSimulation() {
             let containers = try resolution.textures(on: surfaces.device, DistancePicture.signed.mask)
             let session = ComputeEffectSession(device: surfaces.device)
             let side = Float(min(surfaces.output.width, surfaces.output.height))
-            let liquid = LiquidParticles(count: row.particles, spawn: SIMD4(400, 200, 800, 400) / side, cellSize: Float(row.cellSize) / side, seed: 7)
-            return Workload(from: surfaces.natural, into: surfaces.output, answer: changes(light: 0.5...1.1, detail: 0.5...1.2, touched: 0.0005...0.6)) { source, _, graph throws(RenderingError) in
-                try liquid.encode(source: source, container: containers[0], destination: surfaces.output, deltaTime: 1 / 60, session: session, into: &graph)
+            let container = Field.picture(.texture(containers[0]), extent: SIMD3(Float(containers[0].width), Float(containers[0].height), 0), lanes: 0..<1)
+            let liquid = LiquidParticles(count: row.particles, spawn: SIMD4(400, 200, 800, 400) / side, container: container, cellSize: Float(row.cellSize) / side, seed: 7)
+            let frame = EffectFrame(covering: surfaces.output)
+            return Workload(from: surfaces.natural, into: surfaces.output, answer: changes(light: 0.5...1.1, detail: 0.5...1.2, touched: 0.0005...0.6)) { source, step, graph throws(RenderingError) in
+                try liquid.encode(EffectTextures(source: source, destination: surfaces.output, session: session), in: frame.at(Double(step) / 60), into: &graph)
             }
         }
     }

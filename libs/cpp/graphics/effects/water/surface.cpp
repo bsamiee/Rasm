@@ -11,6 +11,7 @@
 #include <ranges>
 #include <span>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/effects/scene.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -19,8 +20,8 @@ namespace graphics::effects {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -79,7 +80,7 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
                             layered(effect_water_role_waves, effect_water_band_planes * scene.bands.count),
                             layered(effect_water_role_foam, scene.window.rings),
                             supplied(effect_water_role_sunlight)},
-                    .records = {Record{frame_of(scene, seen)}, Record{listed(scene.lamps, scene.lamp_count)}},
+                    .records = {Record{frame_of(scene, seen)}, Record{borrowed(scene.lamps, scene.lamp_count)}},
                     .handles = {{.record = 0U, .offset = offsetof(effect_water_frame, surroundings) + offsetof(metal_environment, radiance), .texture = supplied(effect_water_role_surroundings)}}});
             return plan;
         });

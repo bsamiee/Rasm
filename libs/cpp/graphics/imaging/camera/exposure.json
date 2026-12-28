@@ -1,1 +1,9 @@
-{ "imaging_exposure": { "daylight": { "title": "1/250 s at ISO 100", "shutter": "imaging_shutter_focal_plane", "sensitivity": 100, "transmission": 1 } } }
+{
+    "imaging_shutter": {
+        "focal_plane": { "title": "Focal plane", "source": "1/250 s behind two curtains that cross 24 mm in 3.5 ms, estimated", "seconds": 0.004, "readout": [0, 0.0035] },
+        "leaf": { "title": "Leaf", "source": "1/250 s, a quarter of it to open and a quarter to close, estimated", "seconds": 0.004, "opening": 0.25, "closing": 0.25 },
+        "electronic": { "title": "Electronic", "source": "1/250 s on a sensor read in 64 ms, estimated", "seconds": 0.004, "readout": [0, 0.064] },
+        "cine": { "title": "Cine at 180 degrees", "source": "Half of 1/24 s, a tenth of it for each edge of the disc, estimated", "seconds": 0.0208333333, "opening": 0.1, "closing": 0.1 }
+    },
+    "imaging_exposure": { "daylight": { "title": "1/250 s at ISO 100", "shutter": "focal_plane", "sensitivity": 100, "transmission": 1 } }
+}

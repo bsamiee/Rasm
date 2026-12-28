@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -22,17 +23,20 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::halved;
+using scheduling::includes;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
+using scheduling::supplies;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -112,12 +116,10 @@ auto cleared(const Haze& haze) -> std::expected<void, scheduling_refusal> {
 }
 
 auto carried(const Tone_by_area& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double longest_side = 16384.0;
     const auto& tone = settings.tone;
-    const auto asks = [](std::uint64_t among, local_tone_role role) static { return (among >> std::uint32_t{role} & 1U) != 0U; };
     const bool reads_scene = request.wanted != std::uint64_t{1} << local_tone_role_veil;
-    return every(within("width", request.width, 1.0, longest_side), within("height", request.height, 1.0, longest_side))
-        .and_then([&] { return within("scene", asks(request.held, local_tone_role_scene) ? 1.0 : 0.0, reads_scene ? 1.0 : 0.0, 1.0); })
+    return sized(request)
+        .and_then([&] { return supplies(request, local_tone_role_scene, "scene", reads_scene); })
         .and_then([&] { return within("tone.edge", tone.edge, least_normal, greatest_finite); })
         .and_then([&] {
             const auto darker = double{std::nextafter(tone.darkest, std::numeric_limits<float>::max())};
@@ -126,8 +128,8 @@ auto carried(const Tone_by_area& settings, const scheduling_request& request) ->
         .and_then([&] { return toned(tone); })
         .and_then([&] { return clears(tone) ? cleared(tone.haze) : std::expected<void, scheduling_refusal>{}; })
         .and_then([&] { return every(within("density", settings.density, 0.0, greatest_finite), within("area", settings.area, 0.0, 1.0), within("veil", settings.veil, 0.0, 1.0)); })
-        .and_then([&] { return widening(listed(settings.gains, settings.gain_count)); })
-        .and_then([&] { return equalizes(tone) || asks(request.wanted, local_tone_role_curves) ? tiled(tone.equalization, request) : std::expected<void, scheduling_refusal>{}; });
+        .and_then([&] { return widening(borrowed(settings.gains, settings.gain_count)); })
+        .and_then([&] { return equalizes(tone) || includes(request.wanted, local_tone_role_curves) ? tiled(tone.equalization, request) : std::expected<void, scheduling_refusal>{}; });
 }
 
 // --- [SIZES]
@@ -238,7 +240,7 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
 
         const auto side = std::min(request.width, request.height);
         const auto last = std::min(static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height) - 1U)), std::uint32_t{local_tone_levels});
-        const auto gains = band_gains(listed(settings.gains, settings.gain_count), side, last);
+        const auto gains = band_gains(borrowed(settings.gains, settings.gain_count), side, last);
         const auto base = shapes(tone) ? std::min(level_across(settings.area, side), last) : 0U;
         const auto shared = std::max(level_across(settings.veil, side), veil == Resource::none ? 1U : 0U);
         const Local_tone_pass pass{

@@ -62,7 +62,8 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         return Reaction(maze, spots: Scatter(spacing: 0.4, size: 0.1, density: 1, seed: 3), space: SimulationSpace(cells: 64))
     }()
     private static let sparks = ParticleSystem(
-        emission: .bursts(count: 200, times: [0.1]), flight: .init(lifetime: 1...2, launchSpeed: 0.2...0.6, gravity: SIMD2(0, 1.5), radius: 0.02...0.04), curl: .init(strength: 0.5), covers: true)
+        sources: [.burst(.init(burst: 200, start: 0.1, length: 0.01), of: .init(life: 1...2, radius: 0.02...0.04, speed: 0.2...0.6))], forces: .flight(gravity: SIMD2(0, 1.5), swirls: 0.5),
+        looks: [.glowing(covers: true)])
 
     // --- [FRAMES]
 

@@ -217,6 +217,8 @@ Benchmarks are tested before they are trusted, as nothing in a green run shows a
 
 ## [08]-[HOST]
 
+For heavy portable probes, run both variants in one sandbox from the checkout. Use `navgan run --scratch <dir> <command>` for temporary inputs or `navgan run --commit HEAD <command>` for committed inputs. Measure inside the command to exclude transfer and preparation.
+
 Conditions are set by how a session runs. Samples agree closely on a machine slowing all of them alike, so spread never shows a bad host:
 - Build: released artifact at product settings and public entry point, with sanitizers, debuggers, validation layers, and coverage off
 - Load: one benchmark process runs at a time with cores left idle, after other work (builds, indexing, sync) is over

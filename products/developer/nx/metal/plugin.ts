@@ -1,14 +1,14 @@
-import { globSync, realpathSync, statSync } from 'node:fs';
+import { globSync, statSync } from 'node:fs';
 import { extname, join, posix, resolve } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { Includes } from '@rasm/nx-cpp/includes';
+import { Includes } from '@rasm/compilation/includes';
+import { MetalCompiler } from '@rasm/compilation/metal/compiler';
 import { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Plugin } from '@rasm/nx/plugin';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Record, Schema, Struct } from 'effect';
-import { MetalCompiler } from '#/compiler';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,6 +21,7 @@ const Options = Schema.Struct({
     manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(['**/Package.swift']))),
     checks: Schema.Array(Schema.NonEmptyString),
     cmakePreset: Schema.optionalKey(Schema.NonEmptyString),
+    textures: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -32,7 +33,7 @@ const plugin = Plugin({
     technology: 'metal',
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options, workspaceRoot, glob, executor, targetName } = context;
-        const { includes } = options;
+        const { includes, textures } = options;
         const [manifestGlobs, shaderGlobs] = yield* Effect.all([glob(options.manifests), glob(options.checks)], { concurrency: 'unbounded' });
         const manifests = manifestGlobs.flat();
         const reader = yield* SwiftPackage.open(context, manifests);
@@ -67,7 +68,8 @@ const plugin = Plugin({
                 const nativeTargets = [entry, ...Traversal.from([...directNative, ...inherited], direct)].filter(isNative);
                 const declaredShaders = entry.sources.filter((file) => extname(file) === '.metal').map((file) => posix.join(entry.path, file));
                 const foundShaders = [entry.metal, ...directNative.map(Struct.get('path'))].flatMap((folder) => globSync('**/*.metal', { cwd: join(workspaceRoot, folder) }).map((unit) => posix.join(folder, unit)));
-                const ownFolders = new Set([entry.metal, ...declaredShaders.map((file) => posix.dirname(file)), ...nativeTargets.flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot)), ...imported.map(Struct.get('metal'))]);
+                const headerRoots = nativeTargets.filter(({ path }) => statSync(join(workspaceRoot, path, 'CMakeLists.txt'), { throwIfNoEntry: false }) === undefined).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot));
+                const ownFolders = new Set([entry.metal, ...declaredShaders.map((file) => posix.dirname(file)), ...headerRoots, ...imported.map(Struct.get('metal'))]);
                 const searchFolders = Array.dedupe([...ownFolders, ...nativeTargets.flatMap(Struct.get('searchPaths')), ...(nativeTargets.length > 0 ? includes : [])]);
                 return {
                     name: entry.name,
@@ -90,8 +92,6 @@ const plugin = Plugin({
         const preset = native.length > 0 ? options.cmakePreset : undefined;
         const loose = { name: undefined, root: undefined, units: unowned, includes, pkgConfig: [], options: [], manifests: [], headers: [...options.headers, ...unowned.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', INPUTS))] };
         const groups = [...libraries.filter(({ units }) => units.length > 0), ...(unowned.length > 0 || preset !== undefined ? [loose] : [])];
-        const checkout = realpathSync(workspaceRoot);
-        const textures = NxWorkspace.relativize(checkout, MetalCompiler.textures);
         return (configFile: string) => {
             const folder = NxWorkspace.normalizeRoot(posix.dirname(configFile));
             const ownerRoot = folder === '.config' ? '.' : folder;
@@ -117,13 +117,13 @@ const plugin = Plugin({
                                     inputs: [
                                         { runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' },
                                         ...MetalCompiler.environment.map((env) => ({ env })),
-                                        ...(NxWorkspace.isWorkspacePath(textures) ? [NxWorkspace.fileset(textures, '*')] : []),
+                                        ...Array.fromNullishOr(textures).map((source) => NxWorkspace.fileset(source, '*')),
                                         ...members.flatMap(({ pkgConfig }) => pkgConfig.map((library) => ({ runtime: ['--modversion', '--cflags'].map((option) => ['pkg-config', option, library].map(quoteShellArg).join(' ')).join(' && ') }))),
                                         ...sources.map((file) => NxWorkspace.fileset(file)),
                                         ...(cmake === undefined ? [] : [NxWorkspace.fileset(ownerRoot, '**/{CMakeLists.txt,*.cmake,CMake*Presets.json,vcpkg*.json}')]),
                                         ...[...members.flatMap((group) => group.manifests.flatMap(SwiftPackage.manifestGlobs)), ...members.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath)].map((pattern) => posix.join('{workspaceRoot}', pattern)),
                                     ],
-                                    options: { config: configFile, groups: members.filter(({ units }) => units.length > 0).map(Struct.pick(['units', 'includes', 'pkgConfig', 'options'])), ...(cmake !== undefined && { cmake }) },
+                                    options: { config: configFile, ...(textures !== undefined && { textures }), groups: members.filter(({ units }) => units.length > 0).map(Struct.pick(['units', 'includes', 'pkgConfig', 'options'])), ...(cmake !== undefined && { cmake }) },
                                     metadata: { description: 'Runs Metal static analysis and checks LLVM AIR for recursion, instruction limits and oversized values passed to or returned from out-of-line calls' },
                                 },
                             },

@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "atlas.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/shading/primitives.h"
 #include "lines.hpp"
@@ -36,6 +37,8 @@
 namespace geometry::meshes {
 
 namespace {
+
+using data::outcomes::borrowed;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -131,7 +134,7 @@ struct Passing {
 };
 
 struct Exits {
-    std::unique_ptr<const mesh_lines> lines;
+    std::unique_ptr<const Lines> lines;
     std::vector<std::uint32_t> corners;
     std::vector<std::uint32_t> regions;
 };
@@ -362,9 +365,9 @@ auto Drainage::exits_of(std::uint32_t body, const std::vector<std::uint8_t>& lev
         return Piece{.segment = {.start = end(corner), .end = end(corner % 3U + 1U), .along = {}, .line = regions.root(corner / 3U)}, .facings = {Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()}};
     }) | std::ranges::to<std::vector>();
     return {
-        .lines = std::make_unique<const mesh_lines>(pieces),
-        .corners = std::move(corners),
-        .regions = std::views::indices(level.empty() ? 0U : count) | std::views::transform([&](std::uint32_t triangle) { return regions.root(triangle); }) | std::ranges::to<std::vector>()
+        .lines = std::make_unique<const Lines>(pieces), .corners = std::move(corners), .regions = std::views::indices(level.empty() ? 0U : count) | std::views::transform([&](std::uint32_t triangle) {
+            return regions.root(triangle);
+        }) | std::ranges::to<std::vector>()
     };
 }
 
@@ -985,7 +988,7 @@ auto on_raster(const Flow& flow, const Shape& shape, std::uint32_t triangle, con
     return {lanes.x(), -lanes.y()};
 }
 
-auto changed(const mesh_atlas& atlas, const Drainage& before, const Drainage& after, std::uint32_t body) -> std::vector<mesh_window> {
+auto changed(const Atlas& atlas, const Drainage& before, const Drainage& after, std::uint32_t body) -> std::vector<mesh_window> {
     const auto& now = after.scene->bodies[body];
     const auto& then = before.scene->bodies[body];
     const bool alike = std::abs(before.spacing - after.spacing) <= 0.0F && now.stands_as(then) && now.shelters == then.shelters;
@@ -1015,9 +1018,7 @@ struct mesh_drainage {
     std::shared_ptr<const geometry::meshes::Drainage> held;
 };
 
-using geometry::meshes::elements;
-using geometry::meshes::put;
-using geometry::meshes::wanted;
+namespace geometry::meshes {
 
 extern "C" mesh_status mesh_drainage_create(const mesh_scene* scene,
     const mesh_rain* rain,
@@ -1025,36 +1026,35 @@ extern "C" mesh_status mesh_drainage_create(const mesh_scene* scene,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
     mesh_drainage* _Nullable* _Nonnull drainage) noexcept {
-    return geometry::meshes::boundary([&] {
+    return boundary([&] {
         const auto make = [&] {
-            return geometry::meshes::drained(scene->held, *rain, before != nullptr ? before->held.get() : nullptr, {.cancelled = cancelled, .share = share})
-                .transform([&](const std::shared_ptr<const geometry::meshes::Drainage>& made) { *drainage = std::make_unique<mesh_drainage>(made).release(); })
+            return drained(scene->held, *rain, before != nullptr ? before->held.get() : nullptr, {.cancelled = cancelled, .share = share})
+                .transform([&](const std::shared_ptr<const Drainage>& made) { *drainage = std::make_unique<mesh_drainage>(made).release(); })
                 .error_or(mesh_status_done);
         };
-        return geometry::meshes::valid(*rain) ? make() : mesh_status_invalid;
+        return valid(*rain) ? make() : mesh_status_invalid;
     });
 }
 
 extern "C" mesh_status mesh_drainage_measure(
     const mesh_drainage* drainage, const mesh_site* _Nullable sites, size_t count, packed_float2* _Nullable runoff, float* _Nullable arriving, float* _Nullable splash) noexcept {
-    return geometry::meshes::boundary([&] {
+    return boundary([&] {
         const auto& water = *drainage->held;
         const auto rows = elements(sites, count);
-        const auto flows = wanted<2>(runoff, count);
-        const auto depths = wanted(arriving, count);
-        const auto thrown = wanted(splash, count);
+        const auto flows = borrowed(lanes(runoff), count);
+        const auto depths = borrowed(arriving, count);
+        const auto thrown = borrowed(splash, count);
         const auto read = [&](std::size_t index) {
             const auto& site = (*rows)[index];
             const auto point = water.scene->at(site);
-            const auto flow = point.transform([&](const geometry::meshes::Surface_point& at) { return water.at(site.body, at.triangle, at.weights); });
+            const auto flow = point.transform([&](const Surface_point& at) { return water.at(site.body, at.triangle, at.weights); });
             put(flows, index, [&] {
-                return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::on_raster(*flow, *at.body.get().shape, at.triangle, at.weights); })
-                    .value_or(std::array<float, 2>{});
+                return point.transform([&](const Surface_point& at) { return on_raster(*flow, *at.body.get().shape, at.triangle, at.weights); }).value_or(std::array<float, 2>{});
             });
-            put(depths, index, [&] { return flow.transform([](const geometry::meshes::Flow& held) static { return held.arriving; }).value_or(1.0F); });
-            put(thrown, index, [&] { return point.transform([&](const geometry::meshes::Surface_point& at) { return water.splashed(at); }).value_or(0.0F); });
+            put(depths, index, [&] { return flow.transform([](const Flow& held) static { return held.arriving; }).value_or(1.0F); });
+            put(thrown, index, [&] { return point.transform([&](const Surface_point& at) { return water.splashed(at); }).value_or(0.0F); });
         };
-        return rows ? geometry::meshes::each(count, geometry::meshes::sites_per_task, geometry::meshes::Progress{}, read) : mesh_status_invalid;
+        return rows ? each(count, sites_per_task, Progress{}, read) : mesh_status_invalid;
     });
 }
 
@@ -1069,48 +1069,49 @@ extern "C" mesh_status mesh_atlas_drainage_measure(const mesh_atlas* atlas,
     packed_float2* _Nullable runoff,
     float* _Nullable arriving,
     float* _Nullable splash) noexcept {
-    return geometry::meshes::boundary([&] {
+    return boundary([&] {
         const auto& water = *drainage->held;
         const auto count = std::size_t{window->width} * window->height;
-        const auto flows = wanted<2>(runoff, count);
-        const auto depths = wanted(arriving, count);
-        const auto thrown = wanted(splash, count);
+        const auto flows = borrowed(lanes(runoff), count);
+        const auto depths = borrowed(arriving, count);
+        const auto thrown = borrowed(splash, count);
         const auto cells = atlas->cells(*window);
         const auto read = [&](std::size_t index) {
             const auto& placed = water.scene->bodies[body];
             const auto patch = atlas->patch(cells[index]);
             const auto splashes = [&] {
-                return geometry::meshes::refined<1>(
+                return refined<1>(
                     *atlas->shape,
                     patch,
-                    {.error = error, .stride = geometry::meshes::stride_of(detail, atlas->pitch)},
+                    {.error = error, .stride = stride_of(detail, atlas->pitch)},
                     [&](std::uint32_t triangle, const Eigen::Vector3f& weights) { return Eigen::Vector<float, 1>{water.splashed({.body = placed, .triangle = triangle, .weights = weights})}; },
-                    [](const geometry::meshes::Ball&) static -> std::optional<Eigen::Vector<float, 1>> { return std::nullopt; });
+                    [](const Ball&) static -> std::optional<Eigen::Vector<float, 1>> { return std::nullopt; });
             };
             const auto splashed = thrown.empty() ? std::vector<Eigen::Vector<float, 1>>{} : splashes();
-            geometry::meshes::over(patch, *window, [&](std::size_t place, std::size_t texel) {
+            over(patch, *window, [&](std::size_t place, std::size_t texel) {
                 const auto& site = patch.sites[texel];
-                const auto weights = geometry::meshes::weights_of(site);
+                const auto weights = weights_of(site);
                 const bool shown = patch.regions[texel] != 0U;
-                const auto flow = shown && (!flows.empty() || !depths.empty()) ? water.at(body, site.triangle, weights) : geometry::meshes::Flow{.arriving = 1.0F};
-                put(flows, place, [&] { return shown ? geometry::meshes::on_raster(flow, *atlas->shape, site.triangle, weights) : std::array<float, 2>{}; });
+                const auto flow = shown && (!flows.empty() || !depths.empty()) ? water.at(body, site.triangle, weights) : Flow{.arriving = 1.0F};
+                put(flows, place, [&] { return shown ? on_raster(flow, *atlas->shape, site.triangle, weights) : std::array<float, 2>{}; });
                 put(depths, place, [&] { return flow.arriving; });
                 put(thrown, place, [&] { return splashed[texel][0]; });
             });
         };
-        return error > 0.0F && detail >= 0.0F && atlas->lies_on(*water.scene, body) && atlas->contains(*window)
-                   ? geometry::meshes::each(cells.size(), 1UZ, geometry::meshes::Progress{.cancelled = cancelled, .share = share}, read)
-                   : mesh_status_invalid;
+        return error > 0.0F && detail >= 0.0F && atlas->lies_on(*water.scene, body) && atlas->contains(*window) ? each(cells.size(), 1UZ, Progress{.cancelled = cancelled, .share = share}, read)
+                                                                                                                : mesh_status_invalid;
     });
 }
 
 extern "C" mesh_status mesh_drainage_changes_find(
     const mesh_atlas* atlas, const mesh_drainage* before, const mesh_drainage* after, uint32_t body, mesh_window* _Nullable windows, size_t capacity, size_t* count) noexcept {
-    return geometry::meshes::boundary([&] {
+    return boundary([&] {
         const auto rows = elements(windows, capacity);
         const bool stated = rows && atlas->lies_on(*before->held->scene, body) && atlas->lies_on(*after->held->scene, body);
-        return stated ? geometry::meshes::listed<mesh_window>(geometry::meshes::changed(*atlas, *before->held, *after->held, body), *rows, *count) : mesh_status_invalid;
+        return stated ? listed<mesh_window>(changed(*atlas, *before->held, *after->held, body), *rows, *count) : mesh_status_invalid;
     });
 }
 
 extern "C" void mesh_drainage_destroy(mesh_drainage* _Nullable drainage) noexcept { const std::unique_ptr<mesh_drainage> owned{drainage}; }
+
+}

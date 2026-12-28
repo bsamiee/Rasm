@@ -231,10 +231,10 @@ public static class Annotations {
             FrozenDictionary<string, int> starts = texts.Zip(texts.Scan(0, static (at, text) => checked(at + text.Length)), static (text, at) => (text, at))
                 .ToFrozenDictionary(static row => row.text, static row => row.at, StringComparer.Ordinal);
             return Native.Sent(string.Concat(texts), joined => {
-                return Native.Pinned(runs.Map(Lowered), pinned => Native.Value<byte>(
+                return Native.Refusing(refused => Native.Pinned(runs.Map(Lowered), pinned => Native.Value<byte>(
                     annotation.AnnotationType,
-                    _ => DocumentNative.rhino_annotation_runs_write((ON_Geometry*)Interop.NativeGeometryNonConstPointer(annotation), pinned, (nuint)runs.Count),
-                    annotation)).Map(static _ => unit);
+                    _ => DocumentNative.rhino_annotation_runs_write((ON_Geometry*)Interop.NativeGeometryNonConstPointer(annotation), pinned, (nuint)runs.Count, refused),
+                    annotation))).Map(static _ => unit);
 
                 rhino_text Held(string text) => new() { units = joined.units + starts[text], count = (nuint)text.Length };
 

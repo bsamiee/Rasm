@@ -144,11 +144,10 @@ public struct MaterialPreview: View {
     }
 
     private func surface(_ picture: MaterialViewport.Picture) -> some View {
-        let program: MetalSurfaceProgram<MaterialViewport.Picture> = .background(
-            .passes { frame, picture, context, _ throws(RenderingError) in
-                let color = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: context.destination))
-                return try ImagePresentation(blend: .disabled).passes(picture.texture, into: frame.target, color: color)
-            })
+        let program: MetalSurfaceProgram<MaterialViewport.Picture> = .passes(on: .sharedRunLoop()) { frame, drawing throws(RenderingError) in
+            let color = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: drawing.frame.context.destination))
+            return try ImagePresentation(blend: .disabled).passes(drawing.state.texture, into: frame.target, color: color)
+        }
         return MetalSurface(MetalSurfaceContent(state: picture, program: program, cadence: .demand, device: picture.texture.device)).fallback { status in
             switch status {
             case .faulted(let error), .unavailable(let error): MaterialFailure(error: error)

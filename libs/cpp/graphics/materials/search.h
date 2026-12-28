@@ -3,7 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "graphics/imaging/analysis/appearance.h"
 #include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "library.h"
 
 #ifdef __cplusplus
@@ -94,7 +96,21 @@ typedef struct material_search_match_list {
         MEANING("Ranks what answers the words of a text. A text without words gives every look and entry in order. The matches outlive the search")) \
     OPERATION(matches_read, material_search_match_list, (const material_matches* matches), MEANING("Reads the list without copying it. It lives as long as the matches")) \
     OPERATION(matches_destroy, void, (material_matches* _Nullable matches)) \
-    OPERATION(search_destroy, void, (material_search* _Nullable search))
+    OPERATION(search_destroy, void, (material_search* _Nullable search)) \
+    OPERATION(appearance_measure, \
+        material_status, \
+        (const packed_float4* pixels MEANING("Rows from the top, a color in linear Rec.709 and then how far the pixel counts, 0 for one to leave out"), \
+            uint32_t columns, \
+            uint32_t rows, \
+            float width MEANING("Real width of the picture in meters, 0 when unknown"), \
+            Appearance_measurement* measured, \
+            const material_error* _Nullable* _Nullable error), \
+        MEANING("Measures how a picture looks, as the looks of a library are measured. It reads patterns from 4 to 128 pixels across, so a photograph is averaged down to a few hundred pixels " \
+                "first")) \
+    OPERATION(appearance_compare, \
+        Appearance_difference, \
+        (const Appearance_measurement* first, const Appearance_measurement* second, Appearance_comparison comparison), \
+        MEANING("Tells how far the colors and the patterns of two pictures are apart, and the light, size and turn between them"))
 
 MATERIAL_SEARCH_OPERATIONS(MATERIAL_DECLARATION)
 

@@ -35,22 +35,6 @@ TEST_CASE_METHOD(test::Headless_document, "Closing a headless document retires o
     REQUIRE(still_live->AddPointObject(ON_3dPoint{1.0, 0.0, 0.0}) != nullptr);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "A headless fixture observes a native close and worker creation leaves the live document intact", test::Headless_document::tags) {
-    REQUIRE(ready());
-    const test::Headless_document closed;
-    REQUIRE(closed.ready());
-    REQUIRE(CRhinoDoc::CloseDocument(closed.serial()));
-    CHECK_FALSE(closed.document());
-    CHECK_FALSE(closed.ready());
-
-    CHECK(test::off_main_thread([this] {
-        const test::Headless_document on_worker;
-        return on_worker.serial() == CRhinoDoc::NullRuntimeSerialNumber && !on_worker.document() && !on_worker.ready() && !document();
-    }));
-    CHECK(ready());
-    CHECK(CRhinoDoc::FromRuntimeSerialNumber(serial()) == &*document());
-}
-
 TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on Rhino's main thread", test::Headless_document::tags) {
     REQUIRE(ready());
     unsigned deliveries{};

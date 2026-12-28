@@ -42,13 +42,13 @@ internal static class ViewTimeline {
             };
             return row.Active
                 ? Seq(bar, new Positioned(new Vector2(float.Lerp(span.Start, span.End, (float)share) / width, 0.5f), new View.Layers {
-                    BoxSizing = new BoxSizing(PanelInterface.Fixed(Needle), PanelInterface.Fixed(Needle)),
+                    Width = PanelInterface.Fixed(Needle), Height = PanelInterface.Fixed(Needle),
                     Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Shape = new Shape.Capsule() })]) },
                 }) { Align = UnitPoint.Center })
                 : Seq(bar);
         }).IfNone([]));
         return new View.Flex(PhysicalAxis.Vertical,
-            new View.Plotted(PlotPlane.Cartesian.Unit, bars) { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(Needle)) },
+            new View.Plotted(PlotPlane.Cartesian.Unit, bars) { Width = Sizing.Fill, Height = PanelInterface.Fixed(Needle) },
             Clock(timeline, DarkroomPlugIn.Zone, culture, Some(Placement(timeline, spans, width)))) { Gap = Gap.Row };
     }
 
@@ -107,7 +107,7 @@ internal static class ViewTimeline {
                         .. actual.Filter(x => timeline.CompletedAt.IsNone && x > spacing && x < 1f - spacing)
                             .Map(x => Label(timeline.Now, x, UnitPoint.Center)).ToSeq(),
                         Label(last, 1f, UnitPoint.Trailing),
-                    ]) { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(Height - Needle)) };
+                    ]) { Width = Sizing.Fill, Height = PanelInterface.Fixed(Height - Needle) };
                 })).IfNone(() => start.Map<View>(at => new View.Text(Wording.FormatClock(at, zone, culture)) { Role = TypeRole.Note })
                     .IfNone(static () => new View.Layers()));
     }
@@ -126,7 +126,7 @@ internal static class ViewTimeline {
             return Track(frames, domain.ToAxis().ThrowIfFail(),
                 samples.Map(value => ((Key)new Key.Ordinal((uint)value),
                     (Cue)taken.PointAt(value, value <= index ? StyleRole.Accent : StyleRole.Well),
-                    (View)new View.Layers { BoxSizing = new BoxSizing(PanelInterface.Fixed(float.Max(1f, width / points - 2f)), PanelInterface.Fixed(2f)) }))) with {
+                    (View)new View.Layers { Width = PanelInterface.Fixed(float.Max(1f, width / points - 2f)), Height = PanelInterface.Fixed(2f) }))) with {
                 Domain = Some<SequenceDomain>(domain),
                 Playhead = taken.Playhead(moment),
                 Ends = Some((time.IfNone(() => Wording.Write(culture, "Strip.Views")),
@@ -155,12 +155,13 @@ internal static class ViewTimeline {
                 : row.Time.Map(time => Wording.FormatSpan(time, culture));
             Sizing width = PanelInterface.Fixed(row.Span.Span);
             View bar = QueueSession.Bar(workspace, row.Item, width, row.Away ? Fraction.MinValue : Fraction.MaxValue, selected) with {
-                BoxSizing = new BoxSizing(width, PanelInterface.Fixed(2f)),
+                Width = width,
+                Height = PanelInterface.Fixed(2f),
             };
             View face = new View.Flex(PhysicalAxis.Vertical, Seq(bar)
                 + label.Filter(_ => !overview || chosen == Some(row.Key)).Map<View>(text => new View.Fitted(
                     new View.Text(text) { Role = chosen == Some(row.Key) ? TypeRole.Value : TypeRole.Note, MaxLines = 1 }, new View.Layers())).ToSeq()) {
-                BoxSizing = new BoxSizing(width, PanelInterface.Fixed(Height)),
+                Width = width, Height = PanelInterface.Fixed(Height),
                 Align = UnitPoint.Top, Gap = Gap.Inner,
             };
             return (row.Key, (Cue)new Cue.Clip(row.Span), face);

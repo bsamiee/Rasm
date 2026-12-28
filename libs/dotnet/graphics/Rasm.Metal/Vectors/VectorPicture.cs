@@ -33,10 +33,16 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             UInt128 digest = rows.Stated(pins, []).Digest;
             return (Work)new Work.Render(
                 hash => hash.Appended((new XxHash128(), []), (nameof(VectorDrawing), digest, drawn.Reading, paints.Map(static row => row.Stored).Strict())),
-                (scope, node) => scope.Produced(node, drawn.View.Extent, destination =>
-                    from textures in paints.MapM(row => scope.Texture(row.Stored).Map(texture => (row.Paint, Texture: texture)))
-                    from written in IO.lift(() => s_drawn.GetOrCreateValue(scope.Renderer).GetValue(drawn, _ => new VectorPicture(scope.Renderer)).Written(scope.Stream, rows, textures, destination.Texture))
-                    select written));
+                (scope, node) => {
+                    return drawn.Reading is VectorReading.Shape
+                        ? scope.Numbered(node, drawn.View.Extent, Drawn).Map(static texture => new Made(texture))
+                        : scope.Produced(node, drawn.View.Extent, destination => Drawn(destination.Texture)).Map(static image => new Made(image));
+
+                    IO<Unit> Drawn(IMTLTexture target)
+                        => from textures in paints.MapM(row => scope.Texture(row.Stored).Map(texture => (row.Paint, Texture: texture)))
+                           from written in IO.lift(() => s_drawn.GetOrCreateValue(scope.Renderer).GetValue(drawn, _ => new VectorPicture(scope.Renderer)).Written(scope.Stream, rows, textures, target))
+                           select written;
+                });
         });
 
     private Fin<Unit> Written(CommandStream stream, VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, IMTLTexture target) {
@@ -46,6 +52,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             VectorReading.Distance => vector_picture_role.distance,
             VectorReading.MultichannelDistance => vector_picture_role.multichannel_distance,
             VectorReading.Stroke => vector_picture_role.stroke,
+            VectorReading.Shape => vector_picture_role.identity,
         };
         vector_results results = default;
         vector_results* written = &results;

@@ -50,7 +50,7 @@ public import ShadingLayout
         }
     }
 
-    public var process: Film_tables = .init(exposing: film_stock_vision3_500t, printedOn: film_stock_vision_2383)
+    public var process: Film_process = .tungsten
     public var gauge: Film_gauge = .super35
     public var exposure: Film_exposure = .init(light: .color, shortest: 0, interval: 0, flicker: 0)
     public var seconds: Double = 0
@@ -110,14 +110,23 @@ public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Film_tables {
-    public init(exposing camera: Film_stock, printedOn print: Film_stock? = nil, by printing: Film_printing = film_printing_timed, shownBy projection: Film_projection = film_projection_xenon) {
-        func stage(_ stock: Film_stock) -> Film_stage {
-            var stage = film_stage_metered
-            stage.stock = stock
-            return stage
-        }
-        self.init(camera: stage(camera), print: print.map(stage) ?? .init(), printing: printing, projection: projection, working: rec709_gamut)
+extension Film_stage {
+    public init(_ stock: Film_stock) {
+        self = .metered
+        self.stock = stock
+    }
+}
+
+extension Film_process {
+    public init(exposing camera: Film_stage, printedOn print: Film_stage? = nil, by printing: Film_printing = .timed, shownBy projection: Film_projection = .xenon) {
+        self.init(camera: camera, print: print ?? .init(), printing: printing, projection: projection, working: rec709_gamut)
+    }
+}
+
+extension Picture_grain {
+    public init(_ film: Film_stage, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: Int32 = 0) {
+        let place = Film_frame(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin)
+        self.init(scan: .init(), grain: .init(frame: place, amount: .init(amount), crystals: film_crystals(film)), chroma: chroma)
     }
 }
 
@@ -142,13 +151,13 @@ extension Film_marking {
 
 extension Film_damage {
     public func passes(
-        from picture: any MTLTexture, wear: FilmWear = .init(), drawings: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, into target: any MTLTexture
+        from picture: any MTLTexture, on stock: Film_stock = .vision_2383, wear: FilmWear = .init(), drawings: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([picture], target)
-        try RenderingError.require(stock != .none, .parameters)
         var record = self
+        (record.depths, record.pictured) = (film_dye_depths(stock), 1)
         try record.marking.carry(wear)
-        return [ImageGPU.kernel("imaging_film_damage", into: target, reading: [picture, drawings, guide, nil], buffers: [wear.following(record)])]
+        return [ImageGPU.kernel("imaging_film_damage", into: target, reading: [picture, drawings, guide], buffers: [wear.following(record)])]
     }
 }
 

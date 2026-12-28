@@ -13,40 +13,37 @@ namespace Rasm.Imaging.Color.Views;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ToneCurveShape {
-    public sealed record Sigmoid(float White, float Offset, float Exponent, float Skew) : ToneCurveShape;
+    public sealed record Sigmoid(float White, float Offset, float Exponent, float Skew) : ToneCurveShape {
+        [Description("Light middle gray is shown at")] public float ShownGray { get; init; } = Metering.MiddleGray;
+    }
 
     public sealed record Segmented(Vector2 Toe, float Shoulder, float End, float Top, float Gamma, float White) : ToneCurveShape;
 
     public sealed record Drago(float Bias, WhiteLevel White, float Scale) : ToneCurveShape;
 
-    public sealed record Reinhard : ToneCurveShape;
-
-    public sealed record ReinhardExtended(WhiteLevel White) : ToneCurveShape;
+    public sealed record Reinhard(WhiteLevel White) : ToneCurveShape {
+        [Description("Never reaches white")] public static Reinhard Unbounded { get; } = new(float.PositiveInfinity);
+    }
 
     public sealed record Hable(float A, float B, float C, float D, float E, float F, WhiteLevel White) : ToneCurveShape;
-
-    [Description("Curve that holds middle gray and its contrast whatever the display's peak")]
-    public sealed record Peak(float Contrast, float ShownGray, float White) : ToneCurveShape;
 
     internal Seq<FrameStatistic> Statistics
         => this switch {
             Drago drago => drago.White.Statistics,
-            ReinhardExtended extended => extended.White.Statistics,
+            Reinhard reinhard => reinhard.White.Statistics,
             Hable hable => hable.White.Statistics,
-            Sigmoid or Segmented or Reinhard or Peak => [],
+            Sigmoid or Segmented => [],
         };
 
     internal Fin<Unit> Validated()
         => Fault.Unless(this switch {
             Sigmoid curve => curve.White is > Metering.MiddleGray and < float.PositiveInfinity
-                && curve.Offset is >= 0f and < float.PositiveInfinity && Positive(curve.Exponent) && Positive(curve.Skew),
+                && curve.Offset is >= 0f and < float.PositiveInfinity && Positive(curve.Exponent) && Positive(curve.Skew) && curve.ShownGray is > 0f && curve.ShownGray < curve.White,
             Segmented curve => curve.Toe.X is >= 0f && curve.Toe.Y is >= 0f && curve.Toe.X < curve.Shoulder
                 && curve.Shoulder < curve.End && Positive(curve.End) && Positive(curve.Gamma) && Positive(curve.White)
                 && Positive(curve.Top) && curve.Top > curve.Toe.Y + curve.Shoulder - curve.Toe.X,
             Drago curve => curve.Bias is > 0f and <= 1f && Positive(curve.Scale) && ValidWhite(curve.White),
-            Peak curve => Positive(curve.Contrast) && curve.ShownGray is > 0f && curve.White > curve.ShownGray && float.IsFinite(curve.White),
-            Reinhard => true,
-            ReinhardExtended curve => ValidWhite(curve.White),
+            Reinhard curve => curve.White is not float white || white > 0f,
             Hable curve => curve.A is >= 0f and < float.PositiveInfinity && curve.B is >= 0f and < float.PositiveInfinity
                 && float.IsFinite(curve.C) && curve.D is >= 0f and < float.PositiveInfinity
                 && float.IsFinite(curve.E / curve.F) && Positive(curve.F) && ValidWhite(curve.White),
@@ -66,6 +63,10 @@ public closed record ToneCurveShape {
         return Fault.Unless(black is >= 0f and < Metering.MiddleGray, ImagingReason.Range, black)
             .Bind(_ => curve.Validated()).Map(ToneCurveShape (_) => curve);
     }
+
+    [Description("Curve that keeps middle gray and the contrast around it whatever the peak of the display, a multiple of paper white")]
+    public static ToneCurveShape Held(float contrast, float peak, float shownGray = Metering.MiddleGray)
+        => new Sigmoid(peak, 0f, contrast * peak / (peak - shownGray), 1f) { ShownGray = shownGray };
 
     public static ToneCurveShape Piecewise(float toeStrength, float toeLength, float shoulderAngle, float gamma, float shoulderStrength, float shoulderLength) {
         double toeX = 0.5d * double.Pow(double.Clamp(toeLength, 0d, 1d), 2.2d);
@@ -96,8 +97,6 @@ public sealed record CurveControls(
     [property: Range(0d, 0.9d)] Vector3 Inset = default,
     [property: Range(-0.785d, 0.785d)] Vector3 Rotation = default) : IDomains<CurveControls> {
     public static Seq<DomainRule<CurveControls>> Domains { get; } = [DomainRule.Of(static (CurveControls state) => state.Basis, static _ => Gamut.Known)];
-
-    public Fin<ViewTransform> Applied(Gamut working, ToneCurveShape shape) => ViewTransform.Curve(Basis.IfNone(working), shape, PreserveHue, Purity, Inset, Rotation);
 }
 
 public closed record ToneMapping {
@@ -192,22 +191,22 @@ public closed record ToneMapping {
 
     public Fin<ViewTransform> Transform(Gamut working, DisplayDevice display)
         => this switch {
-            AgXView { Look: var look } => AgXBase.Of(display).View(look),
-            AgXFalseColor { Look: var look } => AgXBase.FalseColor(look),
+            AgXView { Look: var look } => ViewTransform.AgX(display, look),
+            AgXFalseColor { Look: var look } => ViewTransform.AgXFalseColor(look),
             AcesOutput => ViewTransform.Aces(display),
             AcesFitted => ViewTransform.AcesFitted,
             FilmicView { Look: var look } => look.View(),
             FilmPrint { Process: var process } => process.Developed(),
             TonyMcMapface => ViewTransform.TonyMcMapface(),
-            Sigmoid curve => ToneCurveShape.Fitted(curve.Contrast, curve.Skew, curve.Black, display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
-            DisplayPeak curve => curve.Controls.Applied(working, new ToneCurveShape.Peak(curve.Contrast, Metering.MiddleGray,
-                (float)(display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble()))),
-            HablePiecewise curve => curve.Controls.Applied(
-                working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength)),
-            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White), display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
+            Sigmoid curve => ToneCurveShape.Fitted(curve.Contrast, curve.Skew, curve.Black, display.Peak).Bind(shape => ViewTransform.Curve(working, shape, curve.Controls)),
+            DisplayPeak curve => ViewTransform.Curve(
+                working, ToneCurveShape.Held(curve.Contrast, (float)(display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble())), curve.Controls),
+            HablePiecewise curve => ViewTransform.Curve(
+                working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength), curve.Controls),
+            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White), display.Peak).Bind(shape => ViewTransform.Curve(working, shape, curve.Controls)),
             Photoreceptor eye => ViewTransform.Photoreceptor(working, eye.Intensity, eye.Contrast, eye.LightAdaptation, eye.ChromaticAdaptation),
-            Reinhard => ViewTransform.Curve(working, new ToneCurveShape.Reinhard()),
-            ReinhardExtended curve => ViewTransform.Curve(working, new ToneCurveShape.ReinhardExtended(Whitened(curve.White))),
+            Reinhard => ViewTransform.Curve(working, ToneCurveShape.Reinhard.Unbounded),
+            ReinhardExtended curve => ViewTransform.Curve(working, new ToneCurveShape.Reinhard(Whitened(curve.White))),
             Hable curve => ViewTransform.Curve(working, new ToneCurveShape.Hable(curve.A, curve.B, curve.C, curve.D, curve.E, curve.F, Whitened(curve.White))),
             PbrNeutral => ViewTransform.PbrNeutral,
         };
@@ -241,7 +240,7 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         DisplayDevice device = Shown(context.Display);
         return context.DisplayReferred
-            ? EffectResult.Graded(input, context.Encoding.To(device.Encoding))
+            ? EffectResult.Graded(input, device.From(context.Encoding, context.Display.Peak))
             : View.Transform(context.Working, device).Map(view => EffectResult.Graded(input, view.Formed(context.Encoding, device.Encoding)));
     }
 

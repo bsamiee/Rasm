@@ -60,12 +60,12 @@ package struct FieldMeasurement: Equatable, Sendable {
     package var time: Double = 0
     package var shutter: Double = 0
     package var measurements: [FieldMeasurement] = []
-    package var prepared: [Field: FieldPicture] = [:]
+    package var prepared: [Field: Field] = [:]
     package var content: FieldPicture? = nil
 
     fileprivate func shown(_ record: AuthoredRecord) -> AuthoredRecord { content.map(record.showing) ?? record }
 
-    fileprivate func record(of field: Field) -> AuthoredRecord { shown(prepared[field].map { picture in Field.picture(picture).record } ?? field.record) }
+    fileprivate func record(of field: Field) -> AuthoredRecord { shown((prepared[field] ?? field).record(over: extent)) }
 
     fileprivate func order(of roots: [Field]) -> OrderedSet<Field> {
         func visit(_ field: Field, _ order: inout OrderedSet<Field>) {
@@ -132,7 +132,7 @@ package struct LoweredRecord: Equatable, Sendable {
 extension Field {
     package var readsContent: Bool { FieldConditions().order(of: [self]).contains { field in field.record.pictures.contains { picture in picture.source == .content } } }
 
-    package var isMoving: Bool {
+    internal var isEverMoving: Bool {
         let root = AuthoredRecord(UInt32.zero, [.field(self, at: \.self)])
         return switch Result(catching: { () throws(FieldRefusal) in try root.lowered() }) {
         case .success(let lowered): lowered.isMoving
@@ -186,7 +186,7 @@ extension AuthoredRecord {
         let laid = unsafe packed(record, from: start, pictures: bound)
         return unsafe LoweredRecord(
             heading: laid.prefix(start), bytes: Data(laid.dropFirst(start)), chain: Data(bytes: chain, count: Int(lowered.bytes)), pictures: bound.elements, reach: Double(lowered.reach),
-            isMoving: lowered.moving != 0, readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
+            isMoving: lowered.moving != 0 || bound.contains(where: \.isMoving), readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
     }
 
     fileprivate static func numbered(_ fields: OrderedSet<Field>) -> [Field: UInt32] { Dictionary(uniqueKeysWithValues: zip(fields, UInt32(1)...)) }

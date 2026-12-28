@@ -42,8 +42,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private readonly RhinoDoc _document;
     private readonly IO<(Widget Widget, WidgetState<TState> State)> _defined;
     private readonly Action<Widget, WidgetState<TState>> _adopted;
-    private readonly Atom<Seq<CameraPicture>> _pictures;
-    private readonly Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> _readiness;
+    private readonly CameraPresentation _cameras;
     private readonly Atom<ViewportFrame> _current;
     private readonly EditSamples _edits;
     private readonly Ref<Option<Contact>> _hovered = Ref(Option<Contact>.None);
@@ -60,10 +59,10 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private bool _navigated;
 
     private OverlayHost(WidgetSource<TState>.State source, RhinoDoc document,
-        IO<(Widget Widget, WidgetState<TState> State)> defined, Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> readiness,
+        IO<(Widget Widget, WidgetState<TState> State)> defined, CameraPresentation cameras,
         Widget first, WidgetState<TState> state, HashMap<ThemeKey, Unicolour> palette, Paintings paintings, EditSamples edits,
         Action<Widget, WidgetState<TState>> adopted) {
-        (_source, _document, _defined, _pictures, _readiness, _paintings, _edits) = (source, document, defined, pictures, readiness, paintings, edits);
+        (_source, _document, _defined, _cameras, _paintings, _edits) = (source, document, defined, cameras, paintings, edits);
         _adopted = adopted;
         _focus = new WidgetFocus(source.Focus);
         _control = new(() => new PartControl(this) { BoundToActiveView = ActiveView, DisplayOrder = 1 });
@@ -113,20 +112,20 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     internal static IO<(OverlayHost<TState> Host, ShownWidget Shown, IO<Unit> Refreshed)> Open(WidgetSource<TState>.State source,
         RhinoDoc document, (Widget Widget, WidgetState<TState> State) first, IO<(Widget Widget, WidgetState<TState> State)> defined,
-        Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> readiness, Func<Widget, WidgetNeeds> unserved, IO<Unit> retire,
+        CameraPresentation cameras, Func<Widget, WidgetNeeds> unserved, IO<Unit> retire,
         EditSamples edits, Action<Widget, WidgetState<TState>> adopted)
         => Scopes.Serialized<(OverlayHost<TState> Host, ShownWidget Shown, IO<Unit> Refreshed)>(serialize =>
            from scope in IO.env
            from palette in RhinoTheme.HostPalette
            let paintings = new Paintings()
-           from painted in paintings.Mounted(first.Widget, first.State.Theme, source.Session, readiness.Value)
-           let host = new OverlayHost<TState>(source, document, defined, pictures, readiness, painted.Widget, first.State, palette, paintings, edits, adopted)
+           from painted in paintings.Mounted(first.Widget, first.State.Theme, source.Session, cameras.Ready.Value)
+           let host = new OverlayHost<TState>(source, document, defined, cameras, painted.Widget, first.State, palette, paintings, edits, adopted)
            let refreshWith = fun((Func<object> request) =>
                serialize((host.Refreshed(request) >> unless(host._pressed.ValueIO.Map(static held => held.IsSome), retire).As()).Scoped(Some(scope))))
            from watched in HeldKeys.Changed.Within(host.Modified)
            from keys in HeldKeys.Read
            from modified in host._modifiers.Exchange(_ => keys.Modifiers)
-           from published in host.Pictures(host._current.Value, painted.Pictures)
+           from published in cameras.Unserved(painted.Pictures)
            from bound in source.Host is WidgetHost.Overlay overlay ? host.Bind(overlay) : unitIO
            from accepted in IO.lift(() => adopted(first.Widget, first.State))
            select ((host, new ShownWidget(IO.lift(() => Volatile.Read(ref host._closed) ? BoundingBox.Empty : host._current.Value.Bounds).OnMainThread, unserved(painted.Widget)) {
@@ -149,7 +148,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => (IO.lift(() => Volatile.Write(ref _closed, true)) >> Cancelled(static _ => true).Map(unit)).Ensuring(IO.lift(() => {
             _ = RetireNavigation();
             _ = Hovered(None);
-            _ = _pictures.Swap(static _ => []);
             _bitmaps.Clear();
         }).OnMainThread);
 
@@ -237,12 +235,12 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private IO<Unit> Refreshed(Func<object> request)
         => (from token in IO.lift(request)
             from defined in _defined
-            from painted in _paintings.Mounted(defined.Widget, defined.State.Theme, _source.Session, _readiness.Value)
+            from painted in _paintings.Mounted(defined.Widget, defined.State.Theme, _source.Session, _cameras.Ready.Value)
             from palette in RhinoTheme.HostPalette
             let frame = Frame(painted.Widget, defined.State, palette, token)
             from installed in _current.SwapIO(_ => frame)
             from accepted in IO.lift(() => _adopted(defined.Widget, defined.State))
-            from published in Pictures(frame, painted.Pictures)
+            from published in _cameras.Unserved(painted.Pictures)
             let images = toHashSet(painted.Widget.Parts.Bind(static part => part.Primitives.Choose(static primitive => primitive switch {
                 Primitive.Image { Of: var image } => Some(image),
                 Primitive.Inset.Pixels { Picture: var image } => Some<DisplayImage>(image),
@@ -370,7 +368,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private WidgetPresentation Presentation(object request) => new(
         viewport => _source.Host.Presentation(viewport, () => !Volatile.Read(ref _closed) && ReferenceEquals(_current.Value.Request, request),
             site => (_source.Host is not WidgetHost.Overlay { Restricted: true } || _ports.Value.Contains(site))
-                && !Shown.AwaitingSamples && CameraPicture.ReadyIn(_pictures.Value, viewport, _readiness.Value)),
+                && !Shown.AwaitingSamples && _cameras.ReadyIn(viewport)),
         IO.lift(() => Held(request)).Bind(held => held.Match(Some: active => Finish(active, cancel: true).Map(static _ => true), None: static () => IO.pure(value: false))).OnMainThread,
         () => Held(request).IsSome);
 
@@ -433,15 +431,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private bool Shows(ViewportIdentity site)
         => !Volatile.Read(ref _closed) && _source.Host.Held.ForAll(doc => doc.RuntimeSerialNumber == site.Document)
             && (_source.Host is not WidgetHost.Overlay { Restricted: true } || _ports.Value.Contains(site));
-
-    private IO<Unit> Pictures(ViewportFrame frame, Seq<CameraPicture> pictures) {
-        Func<DisplayPipeline, DrawFrameStages, Seq<CameraAperture>, IO<Unit>> published = (pipeline, stage, apertures) =>
-            ReferenceEquals(_current.Value, frame) ? frame.Published(pipeline, stage, apertures) : unitIO;
-        return _pictures.SwapMaybeIO(prior => prior.IsEmpty && pictures.IsEmpty ? None : Some(pictures.Map(picture => picture with {
-            Published = published,
-            Serves = pipeline => ReferenceEquals(_current.Value, frame) && Shows(pipeline),
-        }).Strict())).Map(unit);
-    }
 
     private IO<Unit> Drawn(RhinoDoc doc) {
         Figure Layer(FigureStage stage, DrawFrameStages layer)

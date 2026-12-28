@@ -67,12 +67,10 @@ fn selection_tracks_a_clipped_chapter_through_a_move_and_reflow() -> Result<(), 
     assert_matches!(failed.source(chapter), Err(FileError::NotFound(_)));
 
     let page = PagedPosition::ORIGIN.page;
-    let tile = IntRect::from_xywh(63, 49, 64, 64).ok_or(Location::caller())?;
+    let viewport = IntRect::from_xywh(63, 49, 64, 64).ok_or(Location::caller())?;
     let options = RenderOptions { pixel_per_pt: 2.0.into(), render_bleed: true };
     let documents = [&before, &after];
-    let [presented, current] = documents.try_map(|document| {
-        document.preview(page, &options, Raster::default(), Some(tile))?.ok_or_else(|| Failure::from(Location::caller()))
-    })?;
+    let [presented, current] = documents.try_map(|document| document.preview(page, &options, Raster::default(), Some(viewport))?.ok_or_else(|| Failure::from(Location::caller())))?;
     assert_matches!(current.changed_rows(Some(&presented)).next(), None);
     let ink = current.pixmap.pixels().iter().position(|pixel| pixel.alpha() == u8::MAX).ok_or(Location::caller())?;
     let width = current.pixmap.width().strict_cast::<usize>();
@@ -81,7 +79,7 @@ fn selection_tracks_a_clipped_chapter_through_a_move_and_reflow() -> Result<(), 
     current.transform.invert().ok_or(Location::caller())?.map_point(&mut click);
     let point = Point::new(Abs::pt(f64::from(click.x)), Abs::pt(f64::from(click.y)));
     let insertion = source.find("row,").ok_or(Location::caller())?;
-    editor.edit(editor.main, |source| source.edit(insertion..insertion, "block(height: 32pt), "))?;
+    editor.edit(editor.main, |document| document.edit(insertion..insertion, "block(height: 32pt), "))?;
     let reflowed = editor.compile::<PagedDocument>()?;
     let [original, revised, paginated] = [&before, &after, &reflowed].map(|document| document.text_index());
     let hit = PagedPosition { page, point };
@@ -89,15 +87,15 @@ fn selection_tracks_a_clipped_chapter_through_a_move_and_reflow() -> Result<(), 
     assert_matches!(paginated.at(hit), None);
     let cluster = revised.at(hit).ok_or(Location::caller())?;
     let destinations = [(original.at(hit), chapter), (Some(cluster), moved), (paginated.at(next), moved)];
-    destinations.into_iter().try_for_each(|(cluster, file)| {
-        let cluster = cluster.ok_or(Location::caller())?;
-        let location = cluster.source.as_ref().ok_or(Location::caller())?;
+    destinations.into_iter().try_for_each(|(glyph, file)| {
+        let glyph = glyph.ok_or(Location::caller())?;
+        let location = glyph.source.as_ref().ok_or(Location::caller())?;
         assert_eq!((location.span.id(), location.bytes.clone(), location.exact), (Some(file), 0..'É'.len_utf8(), true));
-        assert!(cluster.bounds.max.x < cluster.quad[2].x);
+        assert!(glyph.bounds.max.x < glyph.quad[2].x);
         Ok::<_, Failure>(())
     })?;
-    let ink = ink_bounds(&after.output.pages()[0].frame).ok_or(Location::caller())?;
-    assert!(ink.min.y.approx_eq(Abs::pt(20.0)));
+    let bounds = ink_bounds(&after.output.pages()[0].frame).ok_or(Location::caller())?;
+    assert!(bounds.min.y.approx_eq(Abs::pt(20.0)));
     let (transform, _) = cluster.clips().next().ok_or(Location::caller())?;
     let hidden = Point::new(Abs::pt(9.0), Abs::pt(6.0)).transform(transform);
     let radius = Point::splat(Abs::pt(0.25));

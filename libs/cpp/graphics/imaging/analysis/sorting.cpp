@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <utility>
 
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
@@ -19,9 +18,11 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::memory;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::texture;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,15 +40,8 @@ auto sorted_within_groups(Plan& plan, Resource table, Resource keys, const imagi
         .weight = static_cast<float>(std::bit_width(entries) * std::bit_width(entries))
     };
     const auto sorted = content.source == scheduling_source_caller ? plan.result(content.role, content) : plan.scratch(content);
-    const auto bound = [&](std::uint32_t slot, Resource resource, scheduling_access access) {
-        return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(resource), .access = access};
-    };
-    plan.add(pass,
-        {bound(0U, sorted, scheduling_access_written),
-            bound(1U, table, scheduling_access_read),
-            bound(2U, keys, scheduling_access_read),
-            {.kind = scheduling_argument_kind_memory, .slot = 0U, .size = std::uint64_t{entries} * 2U * sizeof(std::uint32_t)}},
-        {.records = {Record{sort}}});
+    plan.add(
+        pass, {texture(0U, sorted, scheduling_access_written), texture(1U, table), texture(2U, keys), memory(0U, std::uint64_t{entries} * 2U * sizeof(std::uint32_t))}, {.records = {Record{sort}}});
     return sorted;
 }
 

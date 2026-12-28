@@ -1,11 +1,11 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Analysis;
@@ -18,65 +18,124 @@ public interface IMeasurement<T> where T : notnull {
 }
 
 public closed record Measurement {
-    [Description("How far a picture lies from a reference, and where it lies furthest")]
-    public sealed record Reach(
-        Picture Reference, float Quantile, Option<ShortSideLength> Window = default,
-        Option<PixelExtent> Analysis = default, Option<UnitRect> Interior = default) : Measurement, IMeasurement<DifferenceReach>;
+    [Description("Four measures of each pixel over all that count: red, green, blue and light, unless others are asked for")]
+    public sealed record Statistics(
+        imaging_measure X = imaging_measure.red, imaging_measure Y = imaging_measure.green, imaging_measure Z = imaging_measure.blue, imaging_measure W = imaging_measure.light)
+        : Measurement, IMeasurement<PixelStatistics> {
+        [Description("Counts light in stops over middle gray")]
+        public bool Stops { get; init; }
 
-    public sealed record ChromaticProfile(Gamut Working, Seq<ChromaticBand> Bands) : Measurement, IMeasurement<ChromaProfile>;
+        [Description("Share of the pixels left out as the darkest")]
+        public Fraction Darkest { get; init; }
+
+        [Description("Share of the pixels left out as the lightest")]
+        public Fraction Lightest { get; init; }
+
+        [Description("Share of its weight a pixel loses outside the middle half of the region")]
+        public Fraction Centered { get; init; }
+
+        [Description("Exponent of light in the weight of a pixel, 0 to leave it out")]
+        public float LightPower { get; init; }
+
+        [Description("Exponent of the spread between the channels in that weight, 0 to leave it out")]
+        public float ChromaPower { get; init; }
+
+        [Description("What the two powers are multiplied by")]
+        public float Gain { get; init; } = 1f;
+
+        [Description("What is added to them. A pixel whose weight falls below 0 does not count")]
+        public float Offset { get; init; }
+    }
+
+    [Description("What a measure reaches at shares of the pixels, from 0 for the least to 1 for the greatest")]
+    public sealed record Percentiles(params Seq<Fraction> Shares) : Measurement, IMeasurement<Seq<float>> {
+        public imaging_measure Of { get; init; } = imaging_measure.light;
+    }
+
+    [Description("One statistic of the light in a single texel, for the color steps that read it")]
+    public sealed record Luminance(FrameStatistic Statistic) : Measurement, IMeasurement<Vector4>;
 
     [Description("Darkest and lightest light in each cell of a grid, between two shares of its pixels, and nothing for a cell without a covered pixel")]
-    public sealed record Tones(PixelExtent Grid, Gamut Working, float Low, float High) : Measurement, IMeasurement<ReadOnlyMemory2D<Option<LevelRange>>>;
+    public sealed record Tones(PixelExtent Grid, Fraction Low, Fraction High) : Measurement, IMeasurement<ReadOnlyMemory2D<Option<LevelRange>>>;
 
-    [Description("One statistic of the light, in every lane or as a color for a statistic of each channel")]
-    public sealed record Luminance(FrameStatistic Statistic, Gamut Working) : Measurement, IMeasurement<Vector4>;
+    [Description("Pixels with a channel below the low level, or at the high one or above it")]
+    public sealed record Clipping(LevelRange Levels) : Measurement, IMeasurement<ClippedPixels>;
 
-    [Description("Light at two shares of the pixels, of the brightest channel without a gamut")]
-    public sealed record Percentiles(float Low, float High, Option<Gamut> Working) : Measurement, IMeasurement<LevelRange>;
+    [Description("How far a picture lies from a reference of its size, and where it lies furthest")]
+    public sealed record Difference(Picture Reference) : Measurement, IMeasurement<PictureDifference> {
+        [Description("Share of the pixels that lie no further than the quantile in the answer")]
+        public Fraction Quantile { get; init; } = Fraction.MaxValue;
 
-    [Description("Stops that bring the metered light to middle gray")]
-    public sealed record Metering(Color.Metering Meter, Gamut Working) : Measurement, IMeasurement<float>;
+        [Description("Side of the square the difference is averaged over before the furthest place is looked for")]
+        public Option<ShortSideLength> Window { get; init; }
 
-    [Description("Pixels in each bin of red, green, blue and luminance")]
+        [Description("Size that place is looked for at, no larger than the picture")]
+        public Option<PixelExtent> Analysis { get; init; }
+
+        [Description("Part of the picture it is looked for in")]
+        public UnitRect Interior { get; init; } = UnitRect.Unit;
+    }
+
+    [Description("Pixels in each bin of red, green, blue and light")]
     public sealed record Histogram(HistogramScale Scale) : Measurement, IMeasurement<Seq<ReadOnlyMemory<uint>>>;
 
     [Description("Pixels in each cell of a scope, one plane for each signal it plots")]
     public sealed record Scope(VideoScope Kind) : Measurement, IMeasurement<Seq<ReadOnlyMemory2D<float>>>;
 
-    [Description("Cell of a scope each pixel falls in")]
+    [Description("Cell of a scope each pixel falls in, whether or not it counts")]
     public sealed record ScopeCells(VideoScope Kind) : Measurement, IMeasurement<Analysis.ScopeCells>;
 
-    public sealed record Clipping(LevelRange Levels) : Measurement, IMeasurement<ClippedPixels>;
+    [Description("Colors the picture holds most of, each with its share and its place. Two that look alike but for their brightness count as one")]
+    public sealed record Palette(int Size) : Measurement, IMeasurement<Color.Palette>;
 
-    public sealed record Palette(int Size, Option<Rectangle> Region, Gamut Working) : Measurement, IMeasurement<Seq<PaletteEntry>>;
+    public sealed record Lighting(PixelExtent Analysis, int PaletteSize) : Measurement, IMeasurement<MeasuredLighting>;
 
-    public sealed record Lighting(Gamut Working, PixelExtent Analysis, int PaletteSize) : Measurement, IMeasurement<MeasuredLighting>;
+    [Description("Mean color of each patch of a chart")]
+    public sealed record Patches(ChartPlacement Placement) : Measurement, IMeasurement<ChartSamples>;
 
-    public sealed record Patches(ChartPlacement Placement, Gamut Working) : Measurement, IMeasurement<ChartSamples>;
+    [Description("Part of the picture that is measured")]
+    public UnitRect Region { get; init; } = UnitRect.Unit;
 
-    public sealed record Comparison(Picture Reference) : Measurement, IMeasurement<PictureComparison>;
+    [Description("How much each pixel counts, from 0 to 1 in the red of a picture that covers the measured one at any size. Coverage and Picture.Masked draw one. None counts every covered pixel alike")]
+    public Option<Picture> Within { get; init; }
 
-    public sealed record Temperature(Gamut Working, Option<Rectangle> Region) : Measurement, IMeasurement<Wacton.Unicolour.Temperature>;
+    [Description("Primaries whose light is measured. None takes those the picture states, or Rec.709 where it states none")]
+    public Option<Gamut> Working { get; init; }
 
     public Picture.Measured Of(Picture picture) => new(picture, this);
 }
 
-[Description("Region whose mean color is taken, each pixel weighed by a power of its light and of its chroma")]
-public sealed record ChromaticBand(UnitRect Region) {
-    public float Gain { get; init; } = 1f;
-    public float LumaPower { get; init; }
-    public float ChromaPower { get; init; }
-    public float Offset { get; init; }
+[Description("Four measures of a picture, each in a lane of its own. Without others asked for, W is light")]
+public sealed record PixelStatistics(Vector4 Mean, Vector4 Deviation, Vector4 Least, Vector4 Greatest) {
+    [Description("Pixels that count")]
+    public required int Count { get; init; }
+
+    [Description("Share they are of the region")]
+    public required Fraction Share { get; init; }
+
+    [Description("Middle of their weight")]
+    public required UnitPoint Place { get; init; }
+
+    [Description("Deviation of their weight from there, across and down, in shares of the picture")]
+    public required Vector2 Spread { get; init; }
+
+    [Description("Where the first measure is greatest")]
+    public required UnitPoint Peak { get; init; }
 }
 
-public sealed record DifferenceReach(UnitPoint Place, float Quantile, float Peak, float Mean);
+[Description("Error of the channel furthest off, for the quantile and the peak, and of all three on average for the mean")]
+public sealed record PictureDifference(UnitPoint Place, float Peak, float Quantile, float Mean) {
+    [Description("Peak signal over the error in decibels, infinite where the pictures are equal")]
+    public required double Psnr { get; init; }
 
-public sealed record ChromaProfile(float MeanChroma, Seq<Vector3> Bands);
+    [Description("Root mean square of the error over that of the reference, none for a black one")]
+    public required Option<double> Nrmse { get; init; }
+}
 
-public sealed record ClippedPixels(ImmutableArray<int> Below, ImmutableArray<int> Above) {
-    public int Eligible { get; init; }
-    public int BelowAny { get; init; }
-    public int AboveAny { get; init; }
+[Description("Shares of the pixels that count, in red, in green, in blue and, as W, in any of the three")]
+public sealed record ClippedPixels(Vector4 Below, Vector4 Above, Vector4 Either) {
+    [Description("Pixels that count")]
+    public required int Count { get; init; }
 }
 
 public sealed record ScopeCells(PixelExtent Plot, ReadOnlyMemory2D<Vector4> Cells) {
@@ -97,20 +156,25 @@ public sealed record ScopeCells(PixelExtent Plot, ReadOnlyMemory2D<Vector4> Cell
     }
 }
 
-public sealed record PictureComparison(double Psnr, Option<double> Nrmse, PixelFrame Difference);
-
-[Description("A value to read from pictures, with every measurement it takes. Readings combine into one, which a renderer takes in one pass")]
+[Description("A value to read from pictures and from the rows of kernels. Readings combine into one, which a renderer takes in one pass")]
 public sealed record Reading<T> : K<Reading, T> {
-    private readonly Func<Func<Picture.Measured, Option<object>>, Fin<T>> _value;
+    private readonly Func<Func<KernelResource, Fin<object>>, Fin<T>> _value;
 
-    internal Reading(Seq<Picture.Measured> measured, Func<Func<Picture.Measured, Option<object>>, Fin<T>> value) => (Measured, _value) = (measured, value);
+    internal Reading(Seq<KernelResource> reads, Func<Func<KernelResource, Fin<object>>, Fin<T>> value) => (Reads, _value) = (reads, value);
 
-    public Seq<Picture.Measured> Measured { get; }
+    [Description("Measured pictures and rows it asks a renderer for")]
+    public Seq<KernelResource> Reads { get; }
 
-    public Reading<TResult> Map<TResult>(Func<T, TResult> map) => new(Measured, found => _value(found).Map(map));
+    public Reading<TResult> Map<TResult>(Func<T, TResult> map) => new(Reads, found => _value(found).Map(map));
 
-    [Description("The value, from what a renderer found for each measurement")]
-    public Fin<T> From(Func<Picture.Measured, Option<object>> found) => _value(found);
+    [Description("The value, or none where no pixel counts, which otherwise fails every reading it is combined with")]
+    public Reading<Option<T>> ToOption()
+        => new(Reads, found => _value(found).Match<Fin<Option<T>>>(
+            Succ: static value => Some(value),
+            Fail: static error => error.HasReason(ImagingReason.NoSamples) ? Option<T>.None : error));
+
+    [Description("The value, from what a renderer found: the answer of each measurement, and the bytes of rows as ReadOnlyMemory<byte>")]
+    public Fin<T> From(Func<KernelResource, Fin<object>> found) => _value(found);
 }
 
 public sealed class Reading : Applicative<Reading> {
@@ -121,7 +185,7 @@ public sealed class Reading : Applicative<Reading> {
     public static K<Reading, TResult> Apply<TSource, TResult>(K<Reading, Func<TSource, TResult>> mf, K<Reading, TSource> ma) {
         Reading<Func<TSource, TResult>> left = mf.As();
         Reading<TSource> right = ma.As();
-        return new Reading<TResult>((left.Measured + right.Measured).Distinct(),
+        return new Reading<TResult>((left.Reads + right.Reads).Distinct(),
             found => (left.From(found), right.From(found)).Apply(static (map, value) => map(value)).As());
     }
 

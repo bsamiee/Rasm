@@ -13,11 +13,13 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "air.h"
 #include "clouds.h"
 #include "clouds.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "ephemeris.h"
 #include "fog.h"
 #include "graphics/effects/particles/sprites.h"
@@ -41,6 +43,7 @@ using scheduling::each_row;
 using scheduling::every;
 using scheduling::Field_chain;
 using scheduling::greatest_finite;
+using scheduling::Handle;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
@@ -62,8 +65,7 @@ constexpr auto light_table = plane(scheduling_format_rgba32_float, 384U, 160U);
 struct Stage {
     const char* function;
     Reads reads;
-    std::optional<std::size_t> before{};
-    std::optional<scheduling_constant> constant{};
+    std::vector<std::size_t> before{};
 };
 
 struct Star_reads {
@@ -95,7 +97,7 @@ auto bodies(const effect_sky_scene& scene) -> std::span<const effect_sky_body> {
 
 auto towns(const effect_sky_scene& scene) -> std::span<const effect_sky_town> { return std::span{scene.towns}.first(scene.town_count); }
 
-auto fogs(const effect_sky_scene& scene) -> std::span<const effect_sky_fog> { return scheduling::listed(scene.fogs, scene.fog_count); }
+auto fogs(const effect_sky_scene& scene) -> std::span<const effect_sky_fog> { return data::outcomes::borrowed(scene.fogs, scene.fog_count); }
 
 auto eye(const effect_sky_scene& scene) -> packed_float4 { return scene.view.camera.view_to_world.rows[3]; }
 
@@ -238,7 +240,9 @@ auto drawable(const effect_sky_town& town, std::uint32_t row) -> std::expected<v
 
 auto drawable(const effect_sky_fog& fog, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
     const auto read = Field_chain::of(fog.fields).pictures;
-    return every(within("fogs.pictures", fog.pictures, std::min(read, 1U), effect_cloud_most_textures, row),
+    return every(within("fogs.colors", fog.colors, 1U, effect_cloud_most_textures, row),
+        within("fogs.glow", fog.glow, 0U, effect_cloud_most_textures, row),
+        within("fogs.pictures", fog.pictures, std::min(read, 1U), effect_cloud_most_textures, row),
         within("fogs.fields", read, 0U, effect_cloud_most_textures + 1U - std::max(fog.pictures, 1U), row),
         within("fogs.extinction", double{fog.extinction}, 0.0, greatest_finite, row),
         within("fogs.thickness", double{fog.thickness}, 0.1, unlimited, row),
@@ -336,15 +340,18 @@ auto starry(Plan& plan, const Cloud_sky& above, const effect_sky_night& night, c
 
 auto fogged(Plan& plan, effect_sky_fog fog, float time) -> Stage {
     const auto chain = Field_chain::of(fog.fields);
-    const auto first = effect_sky_role_cloud_textures + std::max(fog.pictures, 1U) - 1U;
+    const auto named = [&](std::uint32_t number) { return number > 0U ? plan.supplied(effect_sky_role_cloud_textures + number - 1U, plane(scheduling_format_any, 0U, 0U)) : Resource::none; };
+    std::vector handles{
+        Handle{.record = 0U, .offset = offsetof(effect_sky_fog, paint.colors), .texture = named(fog.colors)},
+        Handle{.record = 0U, .offset = offsetof(effect_sky_fog, paint.glow), .texture = named(fog.glow)}
+    };
+    handles.append_range(chain.handles(plan, effect_sky_role_cloud_textures + std::max(fog.pictures, 1U) - 1U, 1U));
     fog.fields = nullptr;
-    fog.pictures = 0U;
     fog.time = time;
     return {
         .function = "effect_fog",
-        .reads = {.resources = {Resource::none, plan.supplied(effect_sky_role_depth)}, .records = {Record{fog}, Record{chain.bytes}}, .handles = chain.handles(plan, first, 1U)},
-        .before = 0U,
-        .constant = chain.form
+        .reads = {.resources = {Resource::none, plan.supplied(effect_sky_role_depth)}, .records = {Record{fog}, Record{chain.bytes}}, .constants = {chain.form}, .handles = std::move(handles)},
+        .before = {0U}
     };
 }
 
@@ -363,12 +370,6 @@ auto planned(const effect_sky_scene& scene, const Cloud_sky& above, const schedu
     const Record seen{sight};
     const auto whole = [&](const char* function, std::uint32_t steps = 1U) {
         return scheduling_pass{.function = function, .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(steps)};
-    };
-    const auto pass_of = [&](const Stage& stage) {
-        auto pass = whole(stage.function);
-        pass.constants = stage.constant ? &*stage.constant : nullptr;
-        pass.constant_count = stage.constant ? 1U : 0U;
-        return pass;
     };
     const auto standing = plan.supplied(effect_sky_role_scene);
     const auto depth = plan.supplied(effect_sky_role_depth);
@@ -418,13 +419,13 @@ auto planned(const effect_sky_scene& scene, const Cloud_sky& above, const schedu
     const auto painted = fogs(scene);
     const bool layered = clouds != Resource::none || (standing != Resource::none && sky != Resource::none);
     const bool joins = layered || (painted.empty() && (standing != Resource::none || starred || given));
-    const Stage joined{.function = "effect_sky_joined", .reads = {.resources = {standing, depth, Resource::none, air[0], air[1], clouds}}, .before = 2U};
+    const Stage joined{.function = "effect_sky_joined", .reads = {.resources = {standing, depth, Resource::none, air[0], air[1], clouds}}, .before = {2U}};
     auto stages = joins ? std::vector{joined} : painted.empty() ? std::vector{open} : std::vector<Stage>{};
     std::ranges::transform(painted, std::back_inserter(stages), [&](const effect_sky_fog& fog) { return fogged(plan, fog, scene.time); });
     const auto before = std::ranges::fold_left(std::span{stages}.first(stages.size() - 1U), joins || sky != Resource::none ? sky : standing, [&](Resource held, const Stage& stage) {
-        return plan.run(pass_of(stage), plan.picture(scheduling_format_rgba16_float), reads_of(stage, held, layer));
+        return plan.run(whole(stage.function), plan.picture(scheduling_format_rgba16_float), reads_of(stage, held, layer));
     });
-    plan.update(pass_of(stages.back()), plan.result(effect_sky_role_picture, plan.picture(scheduling_format_any)), reads_of(stages.back(), before, finished), scheduling_access_written);
+    plan.update(whole(stages.back().function), plan.result(effect_sky_role_picture, plan.picture(scheduling_format_any)), reads_of(stages.back(), before, finished), scheduling_access_written);
     return plan;
 }
 

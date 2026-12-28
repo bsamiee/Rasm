@@ -92,7 +92,7 @@
                         "bond": {
                             "base": "corbel_band",
                             "divisions": {
-                                "6": {
+                                "[6]": {
                                     "name": "plain",
                                     "axis": "up",
                                     "joint": "bed",

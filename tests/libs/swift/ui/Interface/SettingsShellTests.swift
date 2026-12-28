@@ -14,12 +14,12 @@ internal import Testing
 
 @MainActor @Observable private final class Catalog {
     var sections: [[IndexPath]] = []
-    private(set) var detail: (mount: UUID, pane: IndexPath)?
+    var mounted: [UUID: (page: NavigationPage?, pane: IndexPath)] = [:]
     var width: CGFloat?
 
     var lastPane: IndexPath? { sections.last { !$0.isEmpty }?.last }
 
-    func show(_ pane: IndexPath?, from mount: UUID) { detail = pane.map { (mount, $0) } ?? detail.flatMap { $0.mount == mount ? nil : $0 } }
+    var displayed: Set<IndexPath> { Set(mounted.values.lazy.filter { $0.page?.isCurrent != false }.map(\.pane)) }
 }
 
 private struct Pane: View {
@@ -29,12 +29,7 @@ private struct Pane: View {
     @Environment(\.navigationPage) private var navigation
     @State private var mount = UUID()
 
-    var body: some View {
-        let current = navigation?.isCurrent != false ? pane : nil
-        Text(verbatim: "\(pane.section).\(pane.item)").onAppear { catalog.show(current, from: mount) }.onChange(of: current) { _, current in catalog.show(current, from: mount) }.onDisappear {
-            catalog.show(nil, from: mount)
-        }
-    }
+    var body: some View { Text(verbatim: "\(pane.section).\(pane.item)").onAppear { catalog.mounted[mount] = (navigation, pane) }.onDisappear { catalog.mounted[mount] = nil } }
 }
 
 private struct Shell: View {
@@ -67,10 +62,10 @@ private struct Shell: View {
             try await watchdog.run(mutation) {
                 catalog.sections = counts.enumerated().map { section, count in (0..<count).map { IndexPath(item: $0, section: section) } }
                 let panes = catalog.sections.joined()
-                let expected = catalog.lastPane
+                let expected = Set([catalog.lastPane].compactMap(\.self))
                 window.setContentSize(size)
                 window.layoutIfNeeded()
-                try #require(await Observations { catalog.width == size.width && catalog.detail?.pane == expected }.contains(true))
+                try #require(await Observations { catalog.width == size.width && catalog.displayed == expected }.contains(true))
                 window.layoutIfNeeded()
                 let sidebar = table(in: host)
                 let rows = sidebar?.numberOfRows ?? 0

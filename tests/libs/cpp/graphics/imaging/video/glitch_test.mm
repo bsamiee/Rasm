@@ -13,6 +13,7 @@
 #include <span>
 #include <vector>
 
+#include "graphics/imaging/masks/chains.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
@@ -31,9 +32,10 @@ using test::metal::Picture_size;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr metal_scatter_parameters covering{
-    .density = {.value = 1.0F, .least = 1.0F},
-    .size = {.value = 1.0F, .least = 1.0F},
-    .gain = {.value = 1.0F, .least = 1.0F},
+    .density = 1.0F,
+    .size = 1.0F,
+    .gain = 1.0F,
+    .attractor = 1.0F,
     .ranks = {1, 1, 0, 0},
     .seed = {.seed = 43, .draw = 1024, .stream = 7},
     .spacing = 0.25F,
@@ -85,10 +87,11 @@ TEST_CASE("Split channels read their picture at their own lean, streaks at the m
         glitch.split = {across / side, down / side};
         glitch.lean = {.x = 1.0F, .y = 0.0F, .z = -0.5F};
         glitch.smear = smear;
-        const auto torn =
-            stage.picture(imaging_glitch_plan, glitch, imaging_glitch_role_torn, {{.role = imaging_glitch_role_picture, .object = stage.plane([](std::uint32_t x, std::uint32_t y) static {
-                                                                                       return std::array{static_cast<float>(x), static_cast<float>(x), static_cast<float>(y), 1.0F};
-                                                                                   })}});
+        const auto torn = stage.picture(imaging_glitch_plan,
+            imaging_glitch{.glitch = glitch, .fields = nullptr},
+            imaging_glitch_role_torn,
+            {{.role = imaging_glitch_role_picture,
+                .object = stage.plane([](std::uint32_t x, std::uint32_t y) static { return std::array{static_cast<float>(x), static_cast<float>(x), static_cast<float>(y), 1.0F}; })}});
         const auto inner = std::views::iota(margin, side - margin);
         std::ranges::for_each(std::views::cartesian_product(inner, inner), [&](const auto& place) {
             const auto [y, x] = place;
@@ -110,17 +113,28 @@ TEST_CASE("Damage bends color where blocks may stand alone, and leaves luma and 
         const Operation_stage stage{width, height};
         const auto dense = [](std::uint32_t x) static { return x < width / 2U; };
         auto glitch = intact;
-        glitch.blocks.density.least = 0.0F;
-        glitch.blocks.size.value = 0.125F;
+        glitch.blocks.size = 0.125F;
         glitch.blocks.separation = glitch.blocks.spacing;
         glitch.layout = layout;
         glitch.chroma = 1.0F;
         glitch.stops = 4.0F;
+        const id<MTLTexture> half = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{dense(x) ? 1.0F : 0.0F, 0.0F, 0.0F, 1.0F}; });
+        const auto shares = imaging::picture_field(half);
+        const field_node node{.type = field_kind_picture, .control_count = 0U, .record = &shares, .controls = nullptr};
+        const field_control density{
+            .response = {},
+            .field = 1U,
+            .lane = field_lane_x,
+            .reach = field_reach_element,
+            .offset = offsetof(Glitch, blocks) + offsetof(metal_scatter_parameters, density),
+            .lanes = 1U,
+            .scalar = parameter_scalar_float32
+        };
+        const auto chain = imaging::lowered({.fields = &node, .field_count = 1U, .controls = &density, .control_count = 1U, .extent = {float{width}, float{height}}}, &glitch);
         const auto torn = stage.picture(imaging_glitch_plan,
-            glitch,
+            imaging_glitch{.glitch = glitch, .fields = chain.data()},
             imaging_glitch_role_torn,
-            {{.role = imaging_glitch_role_picture, .object = stage.plane([&](std::uint32_t, std::uint32_t) { return signal; })},
-                {.role = imaging_glitch_role_density, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{dense(x) ? 1.0F : 0.0F, 0.0F, 0.0F, 1.0F}; })}});
+            {{.role = imaging_glitch_role_picture, .object = stage.plane([&](std::uint32_t, std::uint32_t) { return signal; })}, {.role = imaging_glitch_role_followed, .object = half}});
         const auto luma = [&](const auto& color) { return (glitch.light.rgb.x * color[0]) + (glitch.light.rgb.y * color[1]) + (glitch.light.rgb.z * color[2]); };
         std::ranges::for_each(std::views::indices(width * height), [&](std::uint32_t at) {
             const auto x = at % width;
@@ -145,11 +159,11 @@ TEST_CASE("A block goes along the motion under its center and a strip along its 
         auto glitch = intact;
         glitch.motion = motion_field_displacement(0.5F);
         glitch.carried = 0.25F;
-        glitch.blocks.gain = {.value = strips ? 0.0F : 1.0F, .least = 1.0F};
+        glitch.blocks.gain = strips ? 0.0F : 1.0F;
         glitch.torn = strips ? 1.0F : 0.0F;
         glitch.strip = 0.125F;
         const auto torn = stage.picture(imaging_glitch_plan,
-            glitch,
+            imaging_glitch{.glitch = glitch, .fields = nullptr},
             imaging_glitch_role_torn,
             {{.role = imaging_glitch_role_picture, .object = stage.plane(places)},
                 {.role = imaging_glitch_role_motion, .object = stage.plane(Picture_size{.width = side / halved, .height = side / halved}, [&](std::uint32_t, std::uint32_t) {
@@ -175,7 +189,7 @@ TEST_CASE("Blocks break where the motion is fast and stay whole where it stands"
         glitch.shift = {0.25F, 0.25F};
         glitch.speeds = {0.05F, 0.1F};
         const auto moves = stage.picture(imaging_glitch_plan,
-            glitch,
+            imaging_glitch{.glitch = glitch, .fields = nullptr},
             imaging_glitch_role_moves,
             {{.role = imaging_glitch_role_picture, .object = stage.plane(places)},
                 {.role = imaging_glitch_role_motion, .object = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{x < side / 2U ? 8.0F : 0.0F, 0.0F, 1.0F, 0.0F}; })}});
@@ -197,7 +211,8 @@ TEST_CASE("Nested blocks divide one grid in four again and again, and none lies 
         glitch.shift = {0.25F, 0.25F};
         glitch.blocks.spacing = 1.0F / 16.0F;
         glitch.blocks.levels = 3U;
-        const auto moves = stage.picture(imaging_glitch_plan, glitch, imaging_glitch_role_moves, {{.role = imaging_glitch_role_picture, .object = stage.plane(places)}});
+        const auto moves =
+            stage.picture(imaging_glitch_plan, imaging_glitch{.glitch = glitch, .fields = nullptr}, imaging_glitch_role_moves, {{.role = imaging_glitch_role_picture, .object = stage.plane(places)}});
         const auto corners = std::views::indices(side / widest);
         const auto sizes = std::views::cartesian_product(corners, corners)
                            | std::views::transform([&](const auto& corner) { return parts(moves, side, {.left = std::get<1>(corner) * widest, .top = std::get<0>(corner) * widest, .side = widest}); })
@@ -218,7 +233,8 @@ TEST_CASE("Even strips are slices of one width that slide as far at every size o
         glitch.ragged = 0.25F;
         glitch.strip = 1.0F / slices;
         glitch.evenness = 1.0F;
-        const auto moves = stage.picture(imaging_glitch_plan, glitch, imaging_glitch_role_moves, {{.role = imaging_glitch_role_picture, .object = stage.plane(places)}});
+        const auto moves =
+            stage.picture(imaging_glitch_plan, imaging_glitch{.glitch = glitch, .fields = nullptr}, imaging_glitch_role_moves, {{.role = imaging_glitch_role_picture, .object = stage.plane(places)}});
         return std::views::indices(slices) | std::views::transform([&](std::uint32_t slice) {
             const auto rows = std::views::iota(slice * side / slices, (slice + 1U) * side / slices);
             const auto first = moves[std::size_t{rows.front()} * side][0];
@@ -246,10 +262,12 @@ TEST_CASE("A picture torn twice in whole steps holds no color it did not have", 
         glitch.band = 0.2F;
         glitch.drift = 0.06F;
         glitch.snap = 0.03F;
-        glitch.blocks.density = {.value = 0.4F, .least = 1.0F};
-        glitch.blocks.size.value = 0.125F;
+        glitch.blocks.density = 0.4F;
+        glitch.blocks.size = 0.125F;
         glitch.wrap = metal_wrap_mode_code_periodic;
-        const auto torn_from = [&](id<MTLTexture> picture) { return stage.picture(imaging_glitch_plan, glitch, imaging_glitch_role_torn, {{.role = imaging_glitch_role_picture, .object = picture}}); };
+        const auto torn_from = [&](id<MTLTexture> picture) {
+            return stage.picture(imaging_glitch_plan, imaging_glitch{.glitch = glitch, .fields = nullptr}, imaging_glitch_role_torn, {{.role = imaging_glitch_role_picture, .object = picture}});
+        };
         const auto once = torn_from(stage.plane(places));
         const auto twice = torn_from(stage.plane([&](std::uint32_t x, std::uint32_t y) { return once[(std::size_t{y} * side) + x]; }));
         CHECK(once != twice);
@@ -269,10 +287,13 @@ TEST_CASE("Tone that wraps runs through its range as often as stated along an ev
         glitch.layout = imaging_glitch_layout_nested;
         glitch.wraps = wraps;
         glitch.fall = fall;
-        const auto torn = stage.picture(imaging_glitch_plan, glitch, imaging_glitch_role_torn, {{.role = imaging_glitch_role_picture, .object = stage.plane([](std::uint32_t x, std::uint32_t) static {
-                                                                                                     const auto light = (static_cast<float>(x) + 0.5F) / static_cast<float>(side);
-                                                                                                     return std::array{light, light, light, 1.0F};
-                                                                                                 })}});
+        const auto torn = stage.picture(imaging_glitch_plan,
+            imaging_glitch{.glitch = glitch, .fields = nullptr},
+            imaging_glitch_role_torn,
+            {{.role = imaging_glitch_role_picture, .object = stage.plane([](std::uint32_t x, std::uint32_t) static {
+                  const auto light = (static_cast<float>(x) + 0.5F) / static_cast<float>(side);
+                  return std::array{light, light, light, 1.0F};
+              })}});
         const auto beside_drop = [](std::uint32_t x) static { return x % 16U == 0U || x % 16U == 15U; };
         std::ranges::for_each(std::views::indices(side) | std::views::filter(std::not_fn(beside_drop)), [&](std::uint32_t x) {
             CAPTURE(x);

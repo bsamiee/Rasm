@@ -184,7 +184,7 @@ auto arc(const rhino_shape_request& request, const CRhinoDoc& document) -> std::
                 const auto mode = reported_mode(args.ArcMode(), rhino_arc_mode_center_start_end, CArgsRhinoGetArc::center_start_end);
                 return answer(result, made, [&](const ON_Arc& geometry) {
                     return answered(
-                        args, {.arc = {.plane = values::plane_record(geometry.plane), .radius = geometry.radius, .angle = std::bit_cast<rhino_interval>(geometry.Domain())}}, {.arc = mode});
+                        args, {.arc = {.plane = values::plane_record(geometry.plane), .radius = geometry.radius, .angle_radians = std::bit_cast<rhino_interval>(geometry.Domain())}}, {.arc = mode});
                 });
             };
             const auto construct = [&] {

@@ -243,7 +243,7 @@
         "width": 0.4,
         "formed": [
             {
-                "base": "waffle",
+                "base": "waffle_towel",
                 "stage": "material_weave",
                 "warp": { "yarn": { "color": [0.42, 0.17, 0.035], "diameter": 0.00125 }, "pitch": 0.00143 },
                 "weft": { "yarn": { "color": [0.42, 0.17, 0.035], "diameter": 0.00125 }, "pitch": 0.00143 },
@@ -276,54 +276,8 @@
             {
                 "base": "waffle",
                 "stage": "material_weave",
-                "warp": { "yarn": { "color": [0.78, 0.35, 0.004], "diameter": 0.00046 }, "pitch": 0.0005 },
-                "weft": { "yarn": { "color": [0.78, 0.35, 0.004], "diameter": 0.00046 }, "pitch": 0.0005 },
-                "ground": {
-                    "base": "squared",
-                    "columns": 10,
-                    "squares": [".........x", "x.........", "xx........", "xxx......x", "xxxx....x.", "xxxxx..x.x", "xxxxx.x.x.", "xxxx.x.x.x", "xxx.x.x.x.", "xx.x.x.x.x"],
-                    "threading": [
-                        { "shaft": 1 },
-                        { "shaft": 2 },
-                        { "shaft": 3 },
-                        { "shaft": 4 },
-                        { "shaft": 5 },
-                        { "shaft": 6 },
-                        { "shaft": 7 },
-                        { "shaft": 8 },
-                        { "shaft": 9 },
-                        { "shaft": 10 },
-                        { "shaft": 9 },
-                        { "shaft": 8 },
-                        { "shaft": 7 },
-                        { "shaft": 6 },
-                        { "shaft": 5 },
-                        { "shaft": 4 },
-                        { "shaft": 3 },
-                        { "shaft": 2 }
-                    ],
-                    "treadling": [
-                        { "treadle": 1 },
-                        { "treadle": 2 },
-                        { "treadle": 3 },
-                        { "treadle": 4 },
-                        { "treadle": 5 },
-                        { "treadle": 6 },
-                        { "treadle": 7 },
-                        { "treadle": 8 },
-                        { "treadle": 9 },
-                        { "treadle": 10 },
-                        { "treadle": 9 },
-                        { "treadle": 8 },
-                        { "treadle": 7 },
-                        { "treadle": 6 },
-                        { "treadle": 5 },
-                        { "treadle": 4 },
-                        { "treadle": 3 },
-                        { "treadle": 2 }
-                    ]
-                },
-                "rise": 0.14
+                "warp": { "yarn": { "color": [0.78, 0.35, 0.004] }, "pitch": 0.000403 },
+                "weft": { "yarn": { "color": [0.78, 0.35, 0.004] }, "pitch": 0.000506 }
             }
         ]
     },
@@ -409,8 +363,8 @@
             {
                 "stage": "material_pile",
                 "base": "corduroy",
-                "yarn": { "color": [0.055, 0.028, 0.034], "melange": [{ "color": [0.1, 0.04, 0.09], "share": 0.25 }], "diameter": 0.0002 },
-                "tufts": { "pitch": [0.0009, 0.0006] },
+                "yarn": { "color": [0.055, 0.028, 0.034], "melange": [{ "color": [0.1, 0.04, 0.09], "share": 0.25 }], "diameter": 0.00096 },
+                "tufts": { "pitch": [0.01, 0.0012], "strands": 600 },
                 "nap": { "length": 0.0026 },
                 "wale": { "pitch": [0.005, 0.0], "depth": 0.0026 },
                 "backing": [0.045, 0.023, 0.028]
@@ -421,7 +375,7 @@
         "name": "polyhaven-ribbed-corduroy",
         "reference": "Ribbed Corduroy_Poly Haven",
         "width": 0.2664041751752189,
-        "formed": [{ "stage": "material_pile", "base": "corduroy", "yarn": { "color": [0.36, 0.4, 0.3], "diameter": 0.00013 }, "tufts": { "pitch": [0.00055, 0.0004] }, "nap": { "length": 0.001 }, "wale": { "pitch": [0.00165, 0.0], "depth": 0.001 }, "backing": [0.29, 0.325, 0.24] }]
+        "formed": [{ "stage": "material_pile", "base": "corduroy" }]
     },
     { "name": "canvas", "reference": "Rough Canvas Fabric, White_13181_Poliigon", "width": 0.4, "formed": [{ "base": "canvas", "stage": "material_weave", "warp": { "yarn": { "color": [0.8, 0.79, 0.77] } }, "weft": { "yarn": { "color": [0.8, 0.79, 0.77] } } }] },
     {
@@ -454,7 +408,7 @@
         "name": "polyhaven-knitted-fleece",
         "reference": "Knitted Fleece_Poly Haven",
         "width": 0.26635669526830075,
-        "formed": [{ "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.13, 0.105, 0.073], "melange": { "blend": { "share": 0.0 } }, "diameter": 0.00075, "looseness": 0.5 }, "loop": { "gauge": [0.0021, 0.0016] }, "hairs": { "strands": { "density": 0.03 }, "fuzz": 0.25 } }]
+        "formed": [{ "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.13, 0.105, 0.073], "melange": { "blend": { "share": 0.0 } }, "diameter": 0.00075, "looseness": 0.5 }, "loop": { "gauge": [0.00195, 0.00176] }, "hairs": { "strands": { "density": 0.03 }, "fuzz": 0.25 } }]
     },
     {
         "name": "polyhaven-polar-fleece",

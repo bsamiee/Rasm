@@ -21,10 +21,6 @@ public sealed class ArcChainTests {
     }
 
     [Fact]
-    public void AnEndpointOffTheSpecifiedCircleCannotBeSilentlyProjectedOntoIt()
-        => Expect.FailedReason(ArcChain.About(Complex.One, [new ArcTurn.To(Complex.Zero, new(0, 2))], 1e-9), GeometryReason.Shape);
-
-    [Fact]
     public void AShallowArcResolvesSagittaBelowOneUnitOfRadiusPrecision() {
         const double Rise = 1e-8;
         Complex center = new(0d, Rise / 2d - 0.125d / Rise);

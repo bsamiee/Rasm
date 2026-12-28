@@ -1,5 +1,6 @@
 #include "objects.h"
 
+#include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
 
@@ -283,14 +284,16 @@ auto controller_of(const CRhinoObject& object) -> std::expected<std::reference_w
     return values::as<CRhinoMorphControl>(object).or_else([&](values::Rhino_error) { return find(); });
 }
 
-auto has_other_controller(const CRhinoMorphControl& original, std::span<const ON_UUID> targets) -> bool {
-    return !targets.empty() && in_controllers(original.DocumentRuntimeSerialNumber(), [&](auto controls) {
-        return std::ranges::any_of(controls, [&](const CRhinoMorphControl& candidate) {
-            return &candidate != &original
-                   && captive_ids_of(candidate)
-                          .transform([&](const ON_UuidList& ids) { return std::ranges::any_of(targets, std::bind_front(&ON_UuidList::FindUuid, std::cref(ids))); })
-                          .value_or(false);
-        });
+auto captured_elsewhere(const CRhinoMorphControl& control) {
+    return in_controllers(control.DocumentRuntimeSerialNumber(), [&control](auto controls) {
+        return std::move(controls)
+               | std::views::filter([&control](const CRhinoMorphControl& candidate) { return &candidate != &control; })
+               | std::views::transform(captive_ids_of)
+               | std::views::join
+               | std::views::transform([](const ON_UuidList& held) static { return std::views::counted(held.Array(), held.Count()); })
+               | std::views::join
+               | std::ranges::to<std::vector>()
+               | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>();
     });
 }
 
@@ -313,7 +316,8 @@ auto replace_object(unsigned int document, unsigned int expected, std::unique_pt
     });
 }
 
-auto install_captives(const CRhinoMorphControl& original, std::unique_ptr<CRhinoMorphControl> control, std::span<Staged_captive> captives) -> std::expected<void, values::Rhino_error> {
+auto install_captives(const CRhinoMorphControl& original, std::unique_ptr<CRhinoMorphControl> control, std::span<Staged_captive> captives, std::int32_t& refused)
+    -> std::expected<void, values::Rhino_error> {
     const auto document = original.DocumentRuntimeSerialNumber();
     const auto serial = original.RuntimeSerialNumber();
     auto undo = boost::scope::make_scope_exit([&] noexcept {
@@ -327,26 +331,26 @@ auto install_captives(const CRhinoMorphControl& original, std::unique_ptr<CRhino
         });
     };
     return values::all(with_grip_status(original, true, [&] {
-        const auto installed = each(captives, install) ? replace_object(document, serial, std::move(control)) : std::nullopt;
+        const auto installed = each(captives, values::naming(refused, install)) ? replace_object(document, serial, std::move(control)) : std::nullopt;
         undo.set_active(!installed);
         return installed;
     }));
 }
 
-auto capture(const CRhinoMorphControl& original, const ON_MorphControl& resting, std::span<const ON_UUID> joining) -> std::expected<void, values::Rhino_error> {
-    const auto document = original.DocumentRuntimeSerialNumber();
+auto capture(const CRhinoMorphControl& original, const ON_MorphControl& resting, std::span<const ON_UUID> joining, std::int32_t& refused) -> std::expected<void, values::Rhino_error> {
+    const auto stage = [&original, elsewhere = captured_elsewhere(original)](const ON_UUID& id) {
+        return values::require(id != original.ModelObjectId(), values::Rhino_error::invalid)
+            .and_then([&] { return values::require(!elsewhere.contains(id), values::Rhino_error::declined); })
+            .and_then([&] { return values::present(live_object(original.DocumentRuntimeSerialNumber(), id), values::Rhino_error::missing); })
+            .and_then(stage_captive);
+    };
     return values::require(is_editable(original) && is_grip_replaceable(original), values::Rhino_error::declined)
-        .and_then([&] { return values::require(!std::ranges::contains(joining, original.ModelObjectId()), values::Rhino_error::invalid); })
-        .and_then([&] { return values::require(!has_other_controller(original, joining), values::Rhino_error::declined); })
-        .and_then([&] {
-            return values::build_from(
-                [&original](std::unique_ptr<CRhinoMorphControl> control, std::vector<Staged_captive> staged) {
-                    return each(staged, [&control](const Staged_captive& entry) {
-                        return values::require(RhinoCaptureObject(control.get(), entry.replacement.get()), values::Rhino_error::declined);
-                    }).and_then([&] { return install_captives(original, std::move(control), staged); });
-                },
-                staged_control(original, resting),
-                traverse(joining, [document](ON_UUID id) { return values::present(live_object(document, id), values::Rhino_error::missing).and_then(stage_captive); }));
+        .and_then([&] { return staged_control(original, resting); })
+        .and_then([&](std::unique_ptr<CRhinoMorphControl> control) {
+            const auto join = [&control](const Staged_captive& entry) { return values::require(RhinoCaptureObject(control.get(), entry.replacement.get()), values::Rhino_error::declined); };
+            return traverse(joining, values::naming(refused, std::cref(stage))).and_then([&](std::vector<Staged_captive> staged) {
+                return each(staged, values::naming(refused, join)).and_then([&] { return install_captives(original, std::move(control), staged, refused); });
+            });
         });
 }
 
@@ -394,22 +398,23 @@ auto release_document(unsigned int document) -> std::expected<std::reference_wra
     });
 }
 
-auto live_captives(const CRhinoMorphControl& control, std::span<const ON_UUID> ids, auto project) {
+auto live_captives(const CRhinoMorphControl& control, std::span<const ON_UUID> ids, std::int32_t& refused, auto project) {
     return values::present(captive_ids_of(control), values::Rhino_error::invalid).and_then([&](const ON_UuidList& held) {
-        return values::require(!has_other_controller(control, ids), values::Rhino_error::mismatched).and_then([&] {
-            return traverse(ids, [&](ON_UUID id) {
-                return values::present(live_object(control.DocumentRuntimeSerialNumber(), id), values::Rhino_error::missing).and_then([&](const CRhinoObject& captive) {
+        const auto find = [&, elsewhere = captured_elsewhere(control)](const ON_UUID& id) {
+            return values::require(!elsewhere.contains(id), values::Rhino_error::mismatched)
+                .and_then([&] { return values::present(live_object(control.DocumentRuntimeSerialNumber(), id), values::Rhino_error::missing); })
+                .and_then([&](const CRhinoObject& captive) {
                     return values::require(&captive != &control && held.FindUuid(id), values::Rhino_error::declined).and_then([&] { return std::invoke(project, captive); });
                 });
-            });
-        });
+        };
+        return traverse(ids, values::naming(refused, std::cref(find)));
     });
 }
 
-auto show_captive_grips(const CRhinoMorphControl& control, std::span<const ON_UUID> ids) -> std::expected<void, values::Rhino_error> {
+auto show_captive_grips(const CRhinoMorphControl& control, std::span<const ON_UUID> ids, std::int32_t& refused) -> std::expected<void, values::Rhino_error> {
     const auto owner = values::identity_of(control);
     const auto serial = control.RuntimeSerialNumber();
-    return live_captives(control, ids, [](const CRhinoObject& captive) static {
+    return live_captives(control, ids, refused, [](const CRhinoObject& captive) static {
         return values::require(captive.GripsOn() == 0, values::Rhino_error::declined).transform([&] { return Captive_grips{.id = captive.ModelObjectId(), .serial = captive.RuntimeSerialNumber()}; });
     }).and_then([&](std::vector<Captive_grips> targets) {
         Captive_grips added_owner_grips{.id = std::bit_cast<ON_UUID>(owner.id), .serial = serial};
@@ -425,7 +430,7 @@ auto show_captive_grips(const CRhinoMorphControl& control, std::span<const ON_UU
             std::ranges::for_each(targets | std::views::reverse, [&](const Captive_grips& target) { values::contain([&] { remove_grips(target); }); });
             values::contain([&] { remove_grips(added_owner_grips); });
         });
-        return each(targets, [&](Captive_grips& target) {
+        const auto show = [&](Captive_grips& target) {
             return values::build_from(
                 [&](const CRhinoMorphControl& live, const CRhinoObject& captive) {
                     return values::require(live.RuntimeSerialNumber() == serial && captive.RuntimeSerialNumber() == target.serial && captive.GripsOn() == 0
@@ -448,11 +453,12 @@ auto show_captive_grips(const CRhinoMorphControl& control, std::span<const ON_UU
                 },
                 control_of(owner),
                 values::present(live_object(owner.document, target.id), values::Rhino_error::missing));
-        }).transform([&] { undo.set_active(false); });
+        };
+        return each(targets, values::naming(refused, show)).transform([&] { undo.set_active(false); });
     });
 }
 
-auto release_selected(CRhinoDoc& doc, const CRhinoMorphControl& control, std::span<const ON_UUID> ids) -> std::expected<void, values::Rhino_error> {
+auto release_selected(CRhinoDoc& doc, const CRhinoMorphControl& control, std::span<const ON_UUID> ids, std::int32_t& refused) -> std::expected<void, values::Rhino_error> {
     const auto owner = values::identity_of(control);
     const auto document = owner.document;
     const auto serial = control.RuntimeSerialNumber();
@@ -481,14 +487,15 @@ auto release_selected(CRhinoDoc& doc, const CRhinoMorphControl& control, std::sp
             .and_then([&owner] { return control_of(owner); })
             .and_then([](const CRhinoMorphControl& remaining) static { return values::present(remaining.Control(), values::Rhino_error::invalid); })
             .and_then([&](const ON_MorphControl& shape) {
-                return each(ids, [&](const ON_UUID& id) {
+                const auto released = [&](const ON_UUID& id) {
                     return values::require(CRhinoObject::FromId(document, id) != nullptr, values::Rhino_error::missing).and_then([&] {
                         return values::require(!shape.m_captive_id.FindUuid(id), values::Rhino_error::declined);
                     });
-                });
+                };
+                return each(ids, values::naming(refused, released));
             });
     };
-    return live_captives(control, ids, [](const CRhinoObject& captive) static {
+    return live_captives(control, ids, refused, [](const CRhinoObject& captive) static {
         return values::require(CRhinoMorphControl::Cast(&captive) == nullptr && is_editable(captive) && captive.IsSelectable(true, true), values::Rhino_error::declined).transform([&] {
             return std::cref(captive);
         });
@@ -503,21 +510,24 @@ auto distinct_ids(std::span<const rhino_uuid> captives) -> std::expected<std::ve
     return values::require(unrepeated, values::Rhino_error::invalid).transform([&ids] { return std::move(ids); });
 }
 
-auto change_captives(const CRhinoMorphControl& control, std::vector<ON_UUID> ids, rhino_captive_change kind) -> std::expected<std::vector<ON_UUID>, values::Rhino_error> {
+auto change_captives(const CRhinoMorphControl& control, std::vector<ON_UUID> ids, rhino_captive_change kind, std::int32_t& refused) -> std::expected<std::vector<ON_UUID>, values::Rhino_error> {
     return values::visit_enumerator(kind,
         Overloaded{
             [&](magic_enum::enum_constant<rhino_captive_change_capture>) {
                 return values::present(control.Control(), values::Rhino_error::invalid).and_then([&](const ON_MorphControl& current) {
+                    const auto asked = ids;
                     std::erase_if(ids, [&current](const ON_UUID& id) { return current.m_captive_id.FindUuid(id); });
-                    return ids.empty() ? std::expected<void, values::Rhino_error>{} : capture(control, current, ids);
+                    const auto captured = ids.empty() ? std::expected<void, values::Rhino_error>{} : capture(control, current, ids, refused);
+                    refused = refused < 0 ? refused : static_cast<std::int32_t>(std::ranges::distance(asked.begin(), std::ranges::find(asked, ids[static_cast<std::size_t>(refused)])));
+                    return captured;
                 });
             },
             [&](magic_enum::enum_constant<rhino_captive_change_release>) {
                 return release_document(control.DocumentRuntimeSerialNumber()).and_then([&](CRhinoDoc& doc) {
-                    return ids.empty() ? std::expected<void, values::Rhino_error>{} : release_selected(doc, control, ids);
+                    return ids.empty() ? std::expected<void, values::Rhino_error>{} : release_selected(doc, control, ids, refused);
                 });
             },
-            [&](magic_enum::enum_constant<rhino_captive_change_show_grips>) { return show_captive_grips(control, ids); }
+            [&](magic_enum::enum_constant<rhino_captive_change_show_grips>) { return show_captive_grips(control, ids, refused); }
         })
         .transform([&ids] { return std::move(ids); });
 }
@@ -541,13 +551,14 @@ extern "C" rhino_status rhino_captives_read(rhino_object object, rhino_uuid* con
         values::receiver_of(captives));
 }
 
-extern "C" rhino_status rhino_captives_change(rhino_object control, rhino_captive_change change, const rhino_uuid* _Nullable captives, size_t count, rhino_rows changed) noexcept {
+extern "C" rhino_status rhino_captives_change(rhino_object control, rhino_captive_change change, const rhino_uuid* _Nullable captives, size_t count, rhino_rows changed, int32_t* refused) noexcept {
     return values::boundary(
-        [=](const rhino_rows& receiver) {
-            return values::build_from(std::bind_back(change_captives, change), control_of(control), values::elements_of(captives, count).and_then(distinct_ids))
+        [=](const rhino_rows& receiver, std::int32_t& named) {
+            return values::build_from(std::bind_back(change_captives, change, std::ref(named)), control_of(control), values::elements_of(captives, count).and_then(distinct_ids))
                 .transform([&receiver](const std::vector<ON_UUID>& acted) { values::deliver(receiver, acted); });
         },
-        values::receiver_of(changed));
+        values::receiver_of(changed),
+        values::cleared(refused, -1));
 }
 
 }

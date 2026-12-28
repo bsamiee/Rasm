@@ -24,10 +24,11 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "entries.hpp"
 #include "grips.hpp"
 #include "hosts.h"
 #include "hosts.hpp"
-#include "interactions.hpp"
+#include "overlay.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -38,23 +39,19 @@
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"
-#include "rhino/widgets/interaction/captures.hpp"
+#include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
-#include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/states.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/motion/motions.hpp"
 #include "rhino/widgets/primitives/picking.hpp"
 #include "rhino/widgets/primitives/primitives.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/formats.hpp"
-#include "rhino/widgets/text/lettering.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -599,12 +596,10 @@ private:
         const auto current = [&] {
             const auto owner = binding && binding->live() ? active_object(*binding) : std::nullopt;
             const auto doc = values::document_of(doc_serial);
-            const auto* const viewport = CRhinoViewport::FromRuntimeSerialNumber(serial);
-            return owner && owner->RuntimeSerialNumber() == pending.mapped().owner && doc && !doc->get().IsClosing()
-                   && (serial == 0U || (viewport != nullptr && viewport->DocumentRuntimeSerialNumber() == doc_serial));
+            return owner && owner->RuntimeSerialNumber() == pending.mapped().owner && doc && !doc->get().IsClosing() && (serial == 0U || viewport::viewport_of(serial, doc_serial));
         };
         const auto access = current() ? hosted_list(*binding) : std::nullopt;
-        const auto* const port = CRhinoViewport::FromRuntimeSerialNumber(serial);
+        const auto port = viewport::viewport_of(serial);
         const auto target = access && !access->list->pending ? pending.mapped().target.index_in(*access->list) : std::nullopt;
         return target.and_then([&](std::uint32_t index) { return Held_part::at(access->list, index); })
             .transform([&](const Held_part& shown) {
@@ -613,7 +608,7 @@ private:
                 const auto& rows = *shown.rows;
                 const auto start = [&] {
                     const Pointer pointer{.point = viewless(list, now).placements[shown.index].frame.origin, .at = now};
-                    return port != nullptr ? press(shown.list, shown.index, pointer, doc_serial, *port) : press(shown.list, shown.index, pointer, doc_serial);
+                    return press(shown.list, shown.index, pointer, doc_serial, port);
                 };
                 const auto press = [&](rhino_input_kind kind) -> std::expected<Hold, values::Rhino_error> {
                     switch (kind) {
@@ -633,7 +628,7 @@ private:
                     .transform([&](Hold held) {
                         const rhino_range named = part.tooltip.count != 0U ? part.tooltip : rows.singular;
                         const ON_wString prompt = named.count != 0U ? text_of(rows, named) : ON_wString{};
-                        held->viewport = port == nullptr ? ON_nil_uuid : port->ViewportId();
+                        held->viewport = port.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid);
                         return run_prompt(*binding, document, prompt, std::move(held), format_space(serial), current, clock);
                     })
                     .value_or(CRhinoCommand::failure);
@@ -701,42 +696,6 @@ auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassI
     return registered == nullptr ? register_class() : *registered;
 }
 
-template <std::invocable<CRhinoDoc&, const std::shared_ptr<Object_binding>&, const Widgets&, std::optional<const ON_3dmObjectAttributes&>> Insert>
-auto attach(Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, const rhino_object_host& object_host, bool deletable, Insert insert)
-    -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::build_from(
-        [&](const std::shared_ptr<List>&, CRhinoDoc& document, std::span<const rhino_uuid> associated) {
-            return add_host(display, [&](rhino_handle host) {
-                const auto binding = std::make_shared<Object_binding>(Object_binding{
-                    .display = display.weak_from_this(),
-                    .widgets = widgets.weak_from_this(),
-                    .registry = grips.weak_from_this(),
-                    .associated = object_ids(associated),
-                    .grips = grips.id(),
-                    .object = ON_nil_uuid,
-                    .list = list,
-                    .host = host,
-                    .document = document.RuntimeSerialNumber(),
-                    .follows = object_host.follows,
-                    .deletable = deletable
-                });
-                auto hosted = std::make_unique<Object_host>(binding);
-                const auto stated = object_host.attributes.count == 0U ? std::nullopt : std::optional<const rhino_archive&>{object_host.attributes};
-                return values::decode_optional(stated, [](const rhino_archive& archive) static { return values::archived<ON_3dmObjectAttributes>(archive); })
-                    .and_then([&](const std::optional<std::unique_ptr<ON_3dmObjectAttributes>>& held) {
-                        return std::invoke(insert, document, binding, widgets, held.and_then([](const auto& attributes) { return borrowed<const ON_3dmObjectAttributes>(attributes.get()); }));
-                    })
-                    .transform([&binding, &hosted](const ON_UUID& object) noexcept -> std::unique_ptr<Host> {
-                        binding->object = object;
-                        return std::move(hosted);
-                    });
-            });
-        },
-        display.lists.find(list),
-        values::document_of(object_host.document),
-        values::elements_of(object_host.associated, object_host.associated_count));
-}
-
 }
 
 Widgets::Widgets(const ON_UUID& product)
@@ -771,18 +730,44 @@ auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, const Held_pa
         .value_or(ON_wString{});
 }
 
-auto add_object(Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, const rhino_object_host& object_host, bool deletable) -> std::expected<rhino_handle, values::Rhino_error> {
-    return attach(display, widgets, grips, list, object_host, deletable, Defined_widget::insert);
-}
-
-auto add_phantom(Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, std::uint32_t document, bool deletable) -> std::expected<rhino_handle, values::Rhino_error> {
-    return attach(display,
-        widgets,
-        grips,
-        list,
-        rhino_object_host{.associated = nullptr, .attributes = {}, .associated_count = 0U, .document = document, .follows = false, .reserved = {}},
-        deletable,
-        Defined_phantom_object::insert);
+auto add_object(const State& state, rhino_handle list, const rhino_host& host) -> std::expected<rhino_handle, values::Rhino_error> {
+    Scene& display = *state.scene;
+    const Widgets& widgets = *state.widgets;
+    const bool phantom = host.kind == rhino_host_kind_phantom;
+    const auto insert = phantom ? &Defined_phantom_object::insert : &Defined_widget::insert;
+    const rhino_object_host object_host =
+        phantom ? rhino_object_host{.associated = nullptr, .attributes = {}, .associated_count = 0U, .document = host.data.phantom, .follows = false, .reserved = {}} : host.data.widget;
+    return values::build_from(
+        [&](const std::shared_ptr<List>&, CRhinoDoc& document, std::span<const rhino_uuid> associated) {
+            return add_host(display, [&](rhino_handle added) {
+                const auto binding = std::make_shared<Object_binding>(Object_binding{
+                    .display = state.scene,
+                    .widgets = state.widgets,
+                    .registry = state.grips,
+                    .associated = object_ids(associated),
+                    .grips = state.grips->id(),
+                    .object = ON_nil_uuid,
+                    .list = list,
+                    .host = added,
+                    .document = document.RuntimeSerialNumber(),
+                    .follows = object_host.follows,
+                    .deletable = host.grips_deletable
+                });
+                auto hosted = std::make_unique<Object_host>(binding);
+                const auto stated = object_host.attributes.count == 0U ? std::nullopt : std::optional<const rhino_archive&>{object_host.attributes};
+                return values::decode_optional(stated, [](const rhino_archive& archive) static { return values::archived<ON_3dmObjectAttributes>(archive); })
+                    .and_then([&](const std::optional<std::unique_ptr<ON_3dmObjectAttributes>>& held) {
+                        return insert(document, binding, widgets, held.and_then([](const auto& attributes) { return borrowed<const ON_3dmObjectAttributes>(attributes.get()); }));
+                    })
+                    .transform([&binding, &hosted](const ON_UUID& object) noexcept -> std::unique_ptr<Host> {
+                        binding->object = object;
+                        return std::move(hosted);
+                    });
+            });
+        },
+        display.lists.find(list),
+        values::document_of(object_host.document),
+        values::elements_of(object_host.associated, object_host.associated_count));
 }
 
 auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rhino_handle> {

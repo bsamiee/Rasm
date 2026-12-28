@@ -170,69 +170,39 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
 
 [[fragment]] auto image_particles_ink(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::length(in.local)); }
 
-[[vertex]] auto celebration_burst(constant float4& layout [[buffer(0)]],
-    constant float4& launch [[buffer(1)]],
-    constant float4& shape [[buffer(2)]],
-    constant float4& motion [[buffer(3)]],
-    const device float4* const colors [[buffer(4)]],
-    constant uint2& palette [[buffer(5)]],
-    const uint vertex_id [[vertex_id]],
-    const uint index [[instance_id]]) -> Layer_particle {
-    const float4 random = unit_draws(int4(as_type<int>(index), 0, 0, 0), palette.y);
-    const float time = motion.x;
-    const float age = motion.y;
-    const float2 origin = layout.xy * layout.zw;
-    const float2 flight = bearing(-M_PI_2_F + (random.x - 0.5F) * launch.y) * (launch.x * (1.0F - shape.w * random.y));
-    const float facing = metal::cospi(random.y + (3.0F + 5.0F * random.z) * time);
-    const float rotation_angle = math_tau * (random.z + random.w * time);
-    const float2 local = 2.0F * quad_corner(vertex_id) - 1.0F;
-    const float2 size = float2(shape.y * metal::max(metal::abs(facing), 0.08F), 1.0F) * (shape.x * (1.0F + shape.z * (random.w - 0.5F)));
-    const float2 travel = flight + float2(metal::sinpi(time * 9.0F + random.x) * launch.w, launch.z);
-    const float2 center = origin + travel;
-    const float2 displacement = rotation(rotation_angle) * (local * size);
-    const float4 ink = colors[index % palette.x];
-    const float brightness = metal::mix(0.6F, 1.0F, metal::abs(facing));
-    const float alpha = motion.z < 1.0F ? 1.0F - metal::smoothstep(motion.z, 1.0F, age) : 1.0F;
-    return Layer_particle{particle_coordinate(center + displacement, layout.zw), local, half4(premultiply(ink * float4(float3(brightness), 1.0F), alpha)), 0.12F};
-}
-
-[[fragment]] auto celebration_paper(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::max(metal::abs(in.local.x), metal::abs(in.local.y))); }
-
 [[kernel]] void curl_ribbons_step(device shader_ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
     constant uint3& settings [[buffer(2)]],
     constant shader_ribbon_domain& bounds [[buffer(3)]],
-    constant shader_scatter& starts [[buffer(4)]],
+    constant metal_scatter_parameters& starts [[buffer(4)]],
+    const device uchar* const fields [[buffer(5)]],
+    constant float2& span [[buffer(6)]],
     const metal::texture2d<float> planar [[texture(0), function_constant(ribbon_planar)]],
     const metal::texture3d<float> volume [[texture(0), function_constant(ribbon_volume)]],
-    const metal::texture2d<half> guide [[texture(1)]],
     const uint index [[thread_position_in_grid]]) {
     const uint length = settings.x;
     const uint start = index * length;
     const uint last = head.x;
     const bool empty = head.y == 0U;
     const auto birth = [&](const uint phase) __attribute__((always_inline)) -> shader_ribbon_sample {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const metal_scatter_parameters elements = starts.elements;
+        const Scatter_population elements(starts);
         const float2 viewport = bounds.viewport;
         const float side = metal::min(viewport.x, viewport.y);
         const float2 half_extent = 0.5F * viewport / side;
         const float rank = unit_draws(index, settings.y, phase).x;
-        const int level = metal::min(int(-0.5F * metal::fast::log2(rank)), int(elements.levels) - 1);
-        const Scatter_lattice lattice = scatter_lattice(elements, level);
+        const int level = metal::min(int(-0.5F * metal::fast::log2(rank)), int(starts.levels) - 1);
+        const Scatter_lattice lattice = scatter_lattice(starts, level);
         const float2 minimum = metal::ceil((-half_extent - lattice.origin) / lattice.cell - 0.5F);
         const float2 maximum = metal::floor((half_extent - lattice.origin) / lattice.cell - 0.5F);
         const uint2 cells = uint2(metal::max(1.0F, maximum - minimum + 1.0F));
         const ulong slots = ulong(cells.x) * ulong(cells.y);
         const ulong slot = ((ulong(index) * slots) / settings.z + branch(settings.y, phase)) % slots;
         const int2 cell = int2(minimum) + int2(uint2(uint(slot % cells.x), uint(slot / cells.x)));
-        const Site frame{float4(0.0F, 0.0F, viewport), float2(0.0F), 1.0F, bounds.encoding, guide};
-        const auto sampled = [&](const float2 point) { return metal::is_null_texture(guide) ? half4(0.0H) : guide.sample(linear, point / viewport); };
-        const Scattered element = scatter_element(elements, lattice, cell, 0.0F, scatter_reader(starts, frame, sampled));
+        const Scattered element = scatter_element(elements, lattice, cell, 0.0F, scatter_followed(fields, span, starts.time));
         const float2 uv = element.site * side / viewport + 0.5F;
         const float gain = metal::all(uv >= 0.0F && uv < 1.0F) ? element.gain * element.share : 0.0F;
         const float3 position = bounds.minimum.xyz + float3(uv, element.draw.w) * bounds.extent.xyz;
-        return {float4(position, -gain), float4(0.0F, 0.0F, 0.0F, safe_div(element.size, elements.size.value))};
+        return {float4(position, -gain), float4(0.0F, 0.0F, 0.0F, safe_div(element.size, starts.size))};
     };
     const auto first = [&] {
         const shader_ribbon_sample sample = birth(0U);

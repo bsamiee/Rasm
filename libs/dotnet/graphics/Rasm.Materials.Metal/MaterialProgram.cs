@@ -1,8 +1,6 @@
 using System.ComponentModel;
-using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
@@ -11,6 +9,7 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Textures;
+using Rasm.Traversals;
 
 namespace Rasm.Materials.Metal;
 
@@ -36,7 +35,7 @@ internal sealed class MaterialPictures(Seq<PictureKey> order, HashMap<PictureKey
 
     private static Fin<TextureLease> Filled(TexturePool textures, PixelFrame frame, bool color) {
         PixelFrame read = color || frame.Content is PixelContent.Values ? frame : frame.As(new PixelContent.Values());
-        return textures.Leased(read, read.Content.Encoding.Map(static _ => ColorMetadata.LinearSrgb.Encoding));
+        return textures.Leased(read, read.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb));
     }
 
     internal bool Shows(MaterialDesign design) => design.Images.Map(PictureKey.Of) == order;
@@ -119,12 +118,12 @@ public sealed unsafe class MaterialProgram : IDisposable {
     [Description("Forms properties of a domain into memory at once, all stored ones where none is named")]
     public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<material_property> properties = default, Option<IProgress<double>> progress = default)
         => (from raster in use(Raster(domain))
-            from maps in raster.Maps(properties, progress)
+            from maps in raster.Maps(properties, progress: progress)
             select maps).Bracket();
 
     // --- [SAMPLING]
 
-    [Description("Reads single points of the material. What needs a domain, as measured relief, is left out")]
+    [Description("Reads single points of the material. Relief, weather and pictures without an extent of their own span the width the program shows itself at, from the origin on")]
     public IO<ImmutableArray<Vector4>> Sample(material_property property, ReadOnlyMemory<Vector3> metersInMaterial, UnitsNet.Length footprint)
         => MaterialLibrary.Apart(_ => {
             Vector4[] values = new Vector4[metersInMaterial.Length];
@@ -139,30 +138,4 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     internal static TextureShape Shape(PixelExtent extent, int lanes)
         => new(extent, lanes switch { 1 => MTLPixelFormat.R32Float, 2 => MTLPixelFormat.RG32Float, _ => MTLPixelFormat.RGBA32Float }, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
-
-    private static int Stored(int lanes) => lanes switch { 3 => 4, _ => lanes };
-
-    internal static Func<ReadOnlySpan2D<float>> Samples(IMTLTexture texture, PixelExtent extent, int lanes) {
-        nint address = texture.Buffer!.Contents + (nint)texture.BufferOffset;
-        int width = extent.Width * Stored(lanes);
-        int pitch = (int)texture.BufferBytesPerRow / sizeof(float) - width;
-        return () => new ReadOnlySpan2D<float>((void*)address, extent.Height, width, pitch);
-    }
-
-    internal static PixelFrame Read(IMTLTexture texture, PixelExtent size, int lanes, PixelContent content, Point origin = default, PixelExtent? extent = null) {
-        int stored = Stored(lanes);
-        Func<ReadOnlySpan2D<float>> samples = Samples(texture, size, lanes);
-        return new(origin, size, extent ?? size, content, stored switch {
-            4 => pixels => samples().CopyTo(pixels),
-            _ => Expanded,
-        });
-
-        void Expanded(Span<float> pixels) {
-            ReadOnlySpan2D<float> rows = samples();
-            Span2D<float> target = pixels.AsSpan2D(size.Width * size.Height, 4);
-            target[.., stored..].Clear();
-            for (int row = 0; row < size.Height; row++)
-                rows.GetRowSpan(row).AsSpan2D(size.Width, stored).CopyTo(target.Slice(row * size.Width, 0, size.Width, stored));
-        }
-    }
 }

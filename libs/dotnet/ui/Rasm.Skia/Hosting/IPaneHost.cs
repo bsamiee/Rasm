@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -21,6 +22,11 @@ public sealed record HostAppearance(ColorScheme ColorScheme, TextFace Face, floa
     public TextFace CodeFace { get; init; } = TextFace.Tabular;
     public ModifierConvention Modifiers { get; init; } = ModifierConvention.Current;
     public Waits Waits { get; init; } = new();
+
+    public Fin<SolvedTheme> Solved() => Theme.Of(this).Solved(this);
+
+    [Description("Theme of the host with the changes of the caller")]
+    public Fin<SolvedTheme> Solved(Func<Theme, Theme> styled) => styled(Theme.Of(this)).Solved(this);
 }
 
 public sealed record Waits {

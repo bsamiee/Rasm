@@ -3,10 +3,10 @@ using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -24,6 +24,7 @@ public enum PrintStage {
     [Description("Share of each pixel under each ink, then the mean film")] Impressions,
     [Description("Height of the ink over the bare sheet in meters")] Relief,
     [Description("Bare sheet without a plate: height and slope, place on the flat sheet, stains")] Stock,
+    [Description("Light the inks pass once, without their sheet")] Passed,
     [Description("Printed sheet without a lamp: reflectance, relief, specular with roughness, transmission")] Surface,
     [Description("Printed sheet in the light it hangs in")] Proof,
 }
@@ -59,13 +60,12 @@ public sealed record Rasterizing(Print_raster Marks, Plate_diffusion Diffusion);
 
 [Description("A picture printed on paper. The picture covers the whole printed size, given in meters")]
 public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 Size, PrintProcess Process, PaperSheet Paper) {
-    private const float TexelsToARow = 8f;
     private static readonly PixelContent s_values = new PixelContent.Values();
 
     internal static PrintedSheet Of(Picture input, EffectContext context, float texel, PrintProcess process, PaperSheet paper) {
         Vector2 size = context.Extent.Point(Vector2.One) * texel;
         Vector2 origin = context.Window.Map(static held => new Vector2(held.Origin.X, held.Origin.Y)).IfNone(Vector2.Zero);
-        return new(input.Converted(context.Encoding, ColorMetadata.LinearSrgb.Encoding), context.Extent, size, process, paper) {
+        return new(input.Converted(context.Encoding, ColorEncoding.LinearSrgb), context.Extent, size, process, paper) {
             Middle = (origin - context.Canvas.Point(Vector2.One) / 2f) * texel + size / 2f,
         };
     }
@@ -80,9 +80,6 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
 
     [Description("Pictures of four channels each for the plates that print artwork, all of one size")]
     public Seq<Picture> Artwork { get; init; }
-
-    [Description("Times the grains of a screen push each other apart")]
-    [Range(1, 32)] public int Rounds { get; init; } = 6;
 
     [Description("Print head that sets fixed marks in place of the plates' screens")]
     public Option<Rasterizing> Raster { get; init; }
@@ -99,6 +96,9 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     [Description("What the sheet lies on, a pile of its own stock where left out")]
     public Option<SheetGround> Ground { get; init; }
 
+    [Description("Print on the other side, as it is seen with the sheet turned over. Its inks hold back the light the sheet lets through")]
+    public Option<PrintedSheet> Back { get; init; }
+
     public Viewing_lamp Lamp { get; init; }
 
     // --- [FORM]
@@ -112,17 +112,14 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     [Description("Normal map that leads where neither strokes nor positions say anything")]
     public Option<Picture> Normals { get; init; }
 
-    [Description("Directions the rows run along, none where every row is straight")]
-    public Option<Picture> Form
-        => Process.FormPitch.Map(Picture (pitch) => {
-            float row = pitch * Pixels.Width / Size.X;
-            float scale = float.Min(1f, TexelsToARow / row);
-            PixelExtent grid = PixelExtent.Validated(int.Max(1, (int)float.Ceiling(Pixels.Width * scale)), int.Max(1, (int)float.Ceiling(Pixels.Height * scale))).ThrowIfFail();
-            return new Picture.Generated(grid, new Printing.Form(Strokes, Positions.Map(held => (Kind: Structure_source.positions, Picture: Fitted(held))).ToSeq()
-                + (Normals.ToSeq() + Seq(Picture)).Map(held => (Kind: Structure_source.picture, Picture: Fitted(held))), 0.5f * row * scale));
+    [Description("Near side of every outline in red and its far side in green, both on a drawn line. No row passes")]
+    public Option<Picture> Outlines { get; init; }
 
-            Picture Fitted(Picture guide) => grid == Pixels ? guide : new Picture.Filtered(guide, new ImageFilter.Scale(grid, Sampling.Lanczos));
-        });
+    [Description("Vectors that carry the rows of the frame before, how they read, and the seconds since that frame. Without them every frame is laid anew")]
+    public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
+
+    [Description("Share of its distance a row can stray as it moves with the picture before it is laid again")]
+    [Range(0f, 1f), Usual(0.3d, 0.6d)] public float Slack { get; init; } = 0.5f;
 
     // --- [PICTURES]
 
@@ -138,13 +135,17 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
 
     public Picture Captured(SheetCapture capture) => capture.Of(Plane(PrintStage.Surface, 0), View.Extent, View.Size, Plane(PrintStage.Surface, 1));
 
+    [Description("Light the inks pass once, over the part of the sheet that lies behind a view of its other side")]
+    public Picture Behind(SheetView view)
+        => (this with { Window = view with { Center = view.Center with { X = -view.Center.X } }, Paper = PaperSheet.Flat.Sized(Paper.Settings.size) }).At(PrintStage.Passed);
+
     private Picture Plane(PrintStage stage, int index) => new Picture.Generated(Drawn(stage), new ProceduralField.Slice(At(stage), index));
 
     private PixelExtent Drawn(PrintStage stage) => stage is PrintStage.Separations ? Pixels : View.Extent;
 
     [Description("How far a picture of one part has to go past it, none where the whole picture or sheet decides")]
     internal Option<EffectReach> Reach
-        => Process.FormPitch.IsSome || Raster.IsSome || !Paper.Level
+        => Process.FollowsForm || Raster.IsSome || !Paper.Level
             ? None
             : new EffectReach(int.CreateSaturating(float.Ceiling(Process.Reach(Middle.Length() + 0.5f * Size.Length()) / View.TexelSize)) + 4);
 

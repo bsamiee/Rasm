@@ -1,7 +1,6 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 
@@ -27,20 +26,6 @@ internal static class Keyed {
 
     internal static Option<IO<Unit>> Toggled(Bound<HashSet<Key>> opened, Key key)
         => opened.Settable ? Some(opened.Edited(new Edit<HashSet<Key>>(EditPhase.Commit, held => held.SymmetricExcept([key])) { Value = opened.Value.IfNone([]) })) : None;
-
-    internal static Snapshot<T> Held<T>(Seq<T> targets, QuantityFormat format, Option<Func<Edit<T>, IO<Unit>>> edited) where T : notnull
-        => new(targets, (property, edit) => edited.Map(run => run(edit)).IfNone(() => IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, property.Key)))) {
-            Format = format,
-            Locked = edited.IsSome ? [] : [new Key.Path([])],
-        };
-
-    internal static Option<Seq<Key>> Placed(Seq<Key> order, Seq<Key> moving, Key target, Placement placement) {
-        HashSet<Key> lifted = toHashSet(moving);
-        Seq<Key> picked = order.Filter(lifted.Contains).Strict();
-        Seq<Key> rest = order.Filter(key => !lifted.Contains(key)).Strict();
-        return placement == Placement.Inside || picked.IsEmpty ? None : rest.Position(target)
-            .Map(index => placement == Placement.After ? index + 1 : index).Map(index => rest.Take(index) + picked + rest.Skip(index));
-    }
 
     internal static Seq<T> Reordered<T>(Seq<T> items, Func<T, Key> identify, HashSet<Key> window, Seq<Key> requested) where T : notnull {
         Seq<(T Item, Key Key)> live = items.Map(item => (Item: item, Key: identify(item))).Strict();

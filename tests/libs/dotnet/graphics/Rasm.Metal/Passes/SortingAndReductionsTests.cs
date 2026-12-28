@@ -1,5 +1,6 @@
 using System.Numerics;
 using CsCheck;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
@@ -108,10 +109,9 @@ public sealed class SortingAndReductionsTests {
         ];
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        LevelRange measured = TestHost.Renderer.Measured(source.Read(new Measurement.Percentiles(low, high, None))).Run();
+        Seq<float> measured = TestHost.Renderer.Measured(source.Read(new Measurement.Percentiles(Fraction.Create(low), Fraction.Create(high)) { Of = imaging_measure.peak })).Run();
 
-        Assert.Equal(expectedLow, measured.Low, 1e-5f);
-        Assert.Equal(expectedHigh, measured.High, 1e-5f);
+        Expect.Close([expectedLow, expectedHigh], [.. measured], 1e-5f);
     }
 
     [Fact]
@@ -119,6 +119,6 @@ public sealed class SortingAndReductionsTests {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([Vector4.Zero, Vector4.Zero], extent);
 
-        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source.Read(new Measurement.Percentiles(0f, 1f, None))), ImagingReason.NoSamples);
+        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source.Read(new Measurement.Percentiles(Fraction.MinValue, Fraction.MaxValue))), ImagingReason.NoSamples);
     }
 }

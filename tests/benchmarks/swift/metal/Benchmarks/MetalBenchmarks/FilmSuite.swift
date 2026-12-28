@@ -18,7 +18,7 @@ private let wear = [
 private let photographs = [
     EffectCase(FilmPhotograph(camera: .init(grain: SIMD3(repeating: 1))), ["part": "development"], answer: changes(light: 0.3...3, detail: 0.3...6)),
     EffectCase(
-        FilmPhotograph(stop: imaging_film_stop(start: 0, length: 0, crawl: 0, settling: 0), burn: imaging_film_burn_stuck_frame), ["part": "burn"], at: .running,
+        FilmPhotograph(stop: imaging_film_stop(start: 0, length: 0, crawl: 0, settling: 0), burn: .stuckFrame), ["part": "burn"], at: .running,
         answer: changes(light: 0.01...3, detail: 0.01...6, balance: nil))
 ]
 

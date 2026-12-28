@@ -9,6 +9,7 @@
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {

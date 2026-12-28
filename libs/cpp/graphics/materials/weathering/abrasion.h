@@ -45,7 +45,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_scratches {
         parameter_unit_one, 0.0F, 1.0F, "Hardness of the matter their depth is stated for, Mohs over 10, softer matter scored deeper and harder less, 0 for strokes alike in everything")
         USUAL(0.0F, 0.7F);
 #ifdef __METAL_VERSION__
-    auto cut(const Surface_state held) const -> struct Strand_contact;
+    [[gnu::always_inline]] auto cut(const Surface_state held) const -> struct Strand_sample;
 #endif
     WEAR
 } material_scratches;
@@ -293,17 +293,17 @@ struct Splintered_border {
 
 // --- [SCRATCHES]
 
-inline auto material_scratches::cut(const Surface_state held) const -> Strand_contact {
+inline auto material_scratches::cut(const Surface_state held) const -> Strand_sample {
     constexpr float sinking = 0.85F;
     const Tool_path path = tool_path(lay, held.site, strokes.seed, held.period);
-    const Strand_contact marks = strokes.contact(path.guide);
-    return with<&Strand_contact::height>(marks, path.gathered(marks.height, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking));
+    const Strand_sample marks = strokes.sampled(path.guide);
+    return with<&Strand_sample::height>(marks, path.gathered(marks.height, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking));
 }
 
 inline auto material_scratches::lost(const Surface_state held) const -> Dual<2> { return max(-cut(held).height, 0.0F); }
 
 inline auto material_scratches::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
-    const Strand_contact marks = cut(held);
+    const Strand_sample marks = cut(held);
     const Dual<2> rise = (taken + marks.height).without_unresolved_variance();
     return held.with<&Surface_state::height, &Surface_state::coat>(held.height + rise * (1.0F - held.surface.coat.a), held.coat + rise)
         .replaced(beneath(held.surface, float3(splinters)), filling * marks.coverage(), held.constituent, held.pores);

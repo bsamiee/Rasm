@@ -17,6 +17,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "errors.hpp"
 
@@ -65,6 +66,27 @@ template <std::move_constructible Out, std::invocable<Out&> Fill>
     requires std::convertible_to<std::invoke_result_t<Fill&, Out&>, bool>
 constexpr auto filled(Out seed, Rhino_error refusal, Fill fill) -> std::expected<Out, Rhino_error> {
     return require(std::invoke(fill, seed), refusal).transform([&seed] { return std::move(seed); });
+}
+
+// --- [REPORTS]
+
+template <typename Report>
+    requires std::is_trivially_copyable_v<Report>
+auto cleared(Report* _Nullable slot [[clang::lifetimebound]], std::type_identity_t<Report> blank = {}) noexcept -> std::optional<Report&> {
+    const auto held = data::outcomes::borrowed(slot);
+    std::ranges::for_each(held, [&blank](Report& report) noexcept { report = blank; });
+    return held;
+}
+
+template <typename Step>
+auto naming(std::int32_t& refused [[clang::lifetimebound]], Step step) {
+    return [&refused, step = std::move(step), next = std::int32_t{}](auto&&... given) mutable {
+        const auto at = next++;
+        return std::invoke(step, std::forward<decltype(given)>(given)...).transform_error([&refused, at](Rhino_error cause) {
+            refused = at;
+            return cause;
+        });
+    };
 }
 
 // --- [ELEMENTS]

@@ -3,6 +3,7 @@ module MaterialsLayout {
     use Meshes
     use SchedulingLayout
     use ShadingLayout
+    use VectorLayout
     umbrella "."
     exclude header "baking/bake.hpp"
     exclude header "baking/delivery.hpp"
@@ -16,7 +17,6 @@ module MaterialsLayout {
     exclude header "baking/surveys.hpp"
     exclude header "catalog.hpp"
     exclude header "design.hpp"
-    exclude header "fields/types.hpp"
     exclude header "following.hpp"
     exclude header "interface_digest.h"
     exclude header "library.hpp"
@@ -24,5 +24,6 @@ module MaterialsLayout {
     exclude header "records.hpp"
     exclude header "sampler.hpp"
     exclude header "sampling/pages.hpp"
+    exclude header "textiles/weave.hpp"
     export *
 }

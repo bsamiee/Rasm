@@ -73,8 +73,10 @@ struct JSONLogHandlerTests {
                     isEnabled: { type in type == .default || type == .error || type == .fault },
                     write: { level, message, publicFields, privateFields in logged.withLock { entries in entries.append((subsystem, category, level, message, publicFields, privateFields)) } })
             })
-        let logger = Logging.Logger(label: label) { _ in handler }
+        var logger = Logging.Logger(label: label) { _ in handler }
         logger.notice("dropped", metadata: ["count": .stringConvertible(3), "path": "/Users/a/b", "tool": "\("view", privacy: .public)"])
+        logger.logLevel = .warning
+        logger.notice("below the explicit threshold")
         let entries = logged.withLock { entries in entries }
         expectNoDifference(entries.map(\.subsystem), [service])
         expectNoDifference(entries.map(\.category), [label])

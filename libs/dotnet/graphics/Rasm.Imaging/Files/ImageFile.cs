@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.IO.Compression;
+using System.IO.Hashing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Microsoft.Win32.SafeHandles;
@@ -21,6 +22,14 @@ public sealed record ImageLocation(string Name, Option<ReadOnlyMemory<byte>> Dat
     public int Page { get; init; }
 
     public ImageLocation(string name, ReadOnlyMemory<byte> data) : this(name, Some(data)) { }
+
+    [Description("Names what this holds now, read this way")]
+    internal UInt128 Digest(ImageReading reading)
+        => new XxHash128().Text(Name).Integer(Page).Flag(reading.Values).Flag(reading.Partial)
+            .Optional(reading.Layer, static (digest, layer) => digest.Text(layer))
+            .Optional(Data, static (digest, data) => digest.Bytes(data.Span))
+            .Optional(Data.IsSome ? None : FileGeneration.At(Name), static (digest, stamp) => digest.Integer(stamp.Length).Integer(stamp.Created.Ticks).Integer(stamp.Written.Ticks))
+            .GetCurrentHashAsUInt128();
 
     public static implicit operator ImageLocation(string path) => new(path);
 }
@@ -187,6 +196,18 @@ public closed record ImageFile {
     [Description("Opens a file on its header alone. Its pixels are read, a region at a time, from the streams it gives until the body ends")]
     public static IO<T> Open<T>(ImageLocation file, Func<OpenedImage, IO<T>> read) => Opened(file, input => Image(input).Bind(read));
 
+    [Description("The file as a picture, opened for each drawing that needs its pixels and read a band at a time. A file written since fails the drawing, and is asked for again")]
+    public static IO<Picture> Deferred(ImageLocation file, ImageReading? reading = null) {
+        ImageReading asked = reading ?? new();
+        return from content in Open(file, image => image.Pixels(asked).Map(static pixels => pixels.Content))
+               from key in IO.lift(() => file.Digest(asked))
+               select (Picture)new Picture.Image(new ImageSource.Deferred(key, content,
+                   IO.lift(() => Fault.Unless(file.Digest(asked) == key, ImagingReason.Mismatch, file.Name)).Bind(_ => Streamed(file, asked))));
+    }
+
+    [Description("Pixels of a file that stays open for as long as the scope they are asked for in")]
+    internal static IO<PixelStream> Streamed(ImageLocation file, ImageReading reading) => Named(file, Entered(file).Bind(Image).Bind(image => image.Pixels(reading)));
+
     public static IO<PixelFrame> Read(ImageLocation file, Option<string> layer = default, bool values = false, Option<Rectangle> region = default, bool partial = false)
         => Open(file, image => image.Pixels(new() { Layer = layer, Values = values, Partial = partial }).Bind(pixels => pixels.Cut(region)));
 
@@ -239,14 +260,17 @@ public closed record ImageFile {
 
     private sealed record Input(ImageLocation File, ImageBytes Bytes, ImageFamily Family);
 
-    private static IO<T> Opened<T>(ImageLocation file, Func<Input, IO<T>> read)
-        => (from bytes in file.Data.Match(Some: static data => IO.pure<ImageBytes>(data), None: () => Reading(file.Name).Map<ImageBytes>(static opened => opened))
-            from family in IO.lift(() => Family(Reader(bytes)))
-            from held in read(new Input(file, bytes, family))
-            select held).Bracket()
-            | @catch(Thrown, error => IO.fail<T>(Fault.Of(
+    private static IO<T> Opened<T>(ImageLocation file, Func<Input, IO<T>> read) => Named(file, Entered(file).Bind(read).Bracket());
+
+    private static IO<T> Named<T>(ImageLocation file, IO<T> work)
+        => work | @catch(Thrown, error => IO.fail<T>(Fault.Of(
                 Unidentified(error) || error.HasException<NotSupportedException>()
                     ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, file.Name, inner: error)));
+
+    private static IO<Input> Entered(ImageLocation file)
+        => from bytes in file.Data.Match(Some: static data => IO.pure<ImageBytes>(data), None: () => Reading(file.Name).Map<ImageBytes>(static opened => opened))
+           from family in IO.lift(() => Family(Reader(bytes)))
+           select new Input(file, bytes, family);
 
     private static ImageFamily Family(Stream stream) {
         Span<byte> header = stackalloc byte[TiffFiles.HeaderSize];

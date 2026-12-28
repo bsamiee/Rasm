@@ -51,7 +51,6 @@
 using data::outcomes::each;
 using data::outcomes::traverse;
 using graphics::materials::answered;
-using graphics::materials::available;
 using graphics::materials::borrowed;
 using graphics::materials::independent;
 using graphics::materials::levels_of;
@@ -91,7 +90,7 @@ namespace {
 constexpr auto wanted_rows =
     (material_stored_rows(material_property_pores) - 1U)
     | material_stored_rows(
-        material_property_glint_density, material_property_coarse_glint_density, material_property_slope_covariance, material_property_sky, material_property_piece_depth, material_property_wall);
+        material_property_glint_density, material_property_coarse_glint_density, material_property_slope_covariance, material_property_sky, material_property_wall, material_property_wall_depth);
 constexpr auto coat_row = material_row(material_property_coat_height);
 constexpr auto usual_texels = 1024U;
 constexpr auto most_usual_cells = 1024U;
@@ -180,8 +179,8 @@ struct Surface_rows {
     auto varies(material_property property) const -> bool { return (row_mask >> material_row(property) & 1U) != 0U; }
 
     auto scatters() const -> bool;
-    auto is_pane() const -> bool;
-    auto is_opaque() const -> bool;
+    auto is_pane(bool sheet) const -> bool;
+    auto is_opaque(bool sheet) const -> bool;
 };
 
 struct Bake_place {
@@ -553,9 +552,9 @@ auto delivered(const graphics::scheduling::Memory& memory, material_bake& bake, 
     });
 }
 
-auto keep_within(std::vector<Held_bake>& bakes, std::span<const material_shape> stated, id<MTLDevice> device) -> void {
+auto keep_within(std::vector<Held_bake>& bakes, std::span<const material_shape> stated, const Library& library) -> void {
     std::erase_if(bakes, [&](const Held_bake& held) { return std::cmp_less_equal(std::ranges::count(stated, held.place.object, &material_shape::object), held.place.ordinal); });
-    const auto room = static_cast<double>(held_share) * static_cast<double>(available(device));
+    const auto room = static_cast<double>(held_share) * static_cast<double>(library.room());
     const auto size = [](const Held_bake& held) static { return static_cast<double>(held.bake->cost().bytes); };
     const auto fits = [&](std::size_t index) { return index == 0U || std::ranges::fold_left(bakes | std::views::take(index + 1U) | std::views::transform(size), 0.0, std::plus{}) <= room; };
     const auto kept = std::ranges::count_if(std::views::indices(bakes.size()), fits);
@@ -608,7 +607,10 @@ auto form_surface(const Library& library,
     return !positive(extent) ? failure(Cause::invalid, "maps state their finite positive extent in meters") : surface.program != nullptr ? baked() : supplied();
 }
 
-auto part_of(const Surface_rows& surface, std::uint32_t material, const metal_fiber& fiber, const Section& section) -> material_part {
+auto is_sheet(const material_relief& relief) -> bool { return relief.form == material_form_positions || (relief.form == material_form_plane && !(relief.thickness > 0.0F)); }
+
+auto part_of(const Placed_shape& shape, const Section& section) -> material_part {
+    const auto& surface = *shape.surfaces[section.surface];
     return {
         .uniform_texel = surface.texel,
         .rows = {handle(surface.rows)},
@@ -618,8 +620,9 @@ auto part_of(const Surface_rows& surface, std::uint32_t material, const metal_fi
         .indices = section.indices,
         .objects = section.objects,
         .extent = surface.extent,
-        .material = material,
-        .fiber = fiber
+        .material = shape.materials[section.surface],
+        .sheet = is_sheet(shape.relief) ? 1U : 0U,
+        .fiber = shape.fiber
     };
 }
 
@@ -695,7 +698,7 @@ auto form_key(const material_shape& shape, std::span<const std::shared_ptr<const
     const auto heights = [&] {
         const auto& surface = *surfaces.front();
         const auto positions = shape.contents == 0U ? shape.positions : nullptr;
-        const auto topology = facts(relief.form, relief.columns, relief.rows, relief.thickness > 0.0F, surface.is_opaque());
+        const auto topology = facts(relief.form, relief.columns, relief.rows, relief.thickness > 0.0F, surface.is_opaque(is_sheet(relief)));
         auto key = facts(relief, positions, shape.contents);
         key.append_range(topology);
         key.append_range(surface.varies(material_property_coat_height) ? surface.key : std::vector<std::byte>{});
@@ -706,7 +709,7 @@ auto form_key(const material_shape& shape, std::span<const std::shared_ptr<const
         const auto scale = simd_float3{simd_length(frame.axes.columns[0]), simd_length(frame.axes.columns[1]), simd_length(frame.axes.columns[2])};
         auto key = facts(shape.form, shape.contents, mesh.vertex_count, mesh.triangle_count, mesh.coordinates == nullptr ? stored(scale) : packed_float3{});
         key.append_range(shape.contents == 0U ? facts(mesh.positions, mesh.triangles, mesh.normals, mesh.coordinates, mesh.slots, mesh.parts) : std::vector<std::byte>{});
-        std::ranges::for_each(surfaces, [&](const auto& surface) { key.append_range(facts(surface->extent, surface->is_opaque())); });
+        std::ranges::for_each(surfaces, [&](const auto& surface) { key.append_range(facts(surface->extent, surface->is_opaque(false))); });
         return Form_key{.shape = std::move(key), .topology = {}};
     };
     const auto fibers = [&] {
@@ -743,7 +746,7 @@ auto pend_relief(const Library& library, const material_shape& shape, const Plac
     const auto cells = (std::size_t{relief.columns} - 1U) * (relief.rows - 1U);
     const auto corners = std::saturating_mul(2U * triangle_corners, cells + 1U);
     const auto meshed = [&](id<MTLBuffer> vertices, id<MTLBuffer> indices) {
-        auto* const geometry = triangles_of(vertices.gpuAddress, sizeof(material_vertex) * nodes, corners / triangle_corners, surface.is_opaque());
+        auto* const geometry = triangles_of(vertices.gpuAddress, sizeof(material_vertex) * nodes, corners / triangle_corners, surface.is_opaque(is_sheet(placed.relief)));
         geometry.indexBuffer = MTL4BufferRange{indices.gpuAddress, sizeof(std::uint32_t) * corners};
         geometry.indexType = MTLIndexTypeUInt32;
         return Pending_form {
@@ -814,7 +817,7 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
                 .reached = pending.supplied
             });
             pending.form.sections.push_back({.surface = slot, .vertices = vertices.gpuAddress + offset, .objects = objects != nil ? objects.gpuAddress + sizeof(std::uint32_t) * first : 0U});
-            [geometry addObject:triangles_of(vertices.gpuAddress + offset, length, held.size(), placed.surfaces[slot]->is_opaque())];
+            [geometry addObject:triangles_of(vertices.gpuAddress + offset, length, held.size(), placed.surfaces[slot]->is_opaque(is_sheet(placed.relief)))];
             first += held.size();
         });
         pending.descriptor = structured(geometry, false);
@@ -869,9 +872,10 @@ auto accessed(const std::ranges::input_range auto& read, std::vector<Access> tou
     return touched;
 }
 
-auto structure_of(id<MTLDevice> device, MTL4AccelerationStructureDescriptor* descriptor) -> std::expected<id<MTLAccelerationStructure>, Failure> {
+auto structure_of(const Library& library, MTL4AccelerationStructureDescriptor* descriptor) -> std::expected<id<MTLAccelerationStructure>, Failure> {
+    const auto device = library.device();
     const auto length = [device accelerationStructureSizesWithDescriptor:descriptor].accelerationStructureSize;
-    const bool fits = length > 0U && length <= available(device);
+    const bool fits = length > 0U && length <= library.room();
     return required(fits ? [device newAccelerationStructureWithSize:length] : nil, nil, "the shapes do not fit on this device", Cause::out_of_memory);
 }
 
@@ -883,7 +887,7 @@ auto build_forms(const Library& library, std::vector<Pending_form>& pending) -> 
     };
     const auto length = std::ranges::fold_left(pending | std::views::transform(scratch_of), 0UZ, std::ranges::max);
     const auto opened = [&](Pending_form& held) {
-        return structure_of(device, held.descriptor).transform([&](id<MTLAccelerationStructure> structure) {
+        return structure_of(library, held.descriptor).transform([&](id<MTLAccelerationStructure> structure) {
             held.form.structure = structure;
             held.form.refits = held.source ? held.source->refits + 1U : 0U;
         });
@@ -925,7 +929,7 @@ auto make_tables(const Library& library, std::span<const Placed_shape> placed, s
         instance.first = static_cast<std::uint32_t>(parts.size());
         instances.push_back(instance);
         const auto sections = forms.empty() ? std::span<const Section>{flat} : std::span<const Section>{forms[static_cast<std::size_t>(index)]->sections};
-        parts.append_range(sections | std::views::transform([&](const Section& section) { return part_of(*shape.surfaces[section.surface], shape.materials[section.surface], shape.fiber, section); }));
+        parts.append_range(sections | std::views::transform([&](const Section& section) { return part_of(shape, section); }));
         reached.append_range(shape.surfaces | std::views::transform([](const auto& surface) static { return filled(surface->rows); }) | std::views::join);
     });
     graphics::scheduling::Storing storing{.memory = library.queue->memory()};
@@ -978,7 +982,7 @@ auto make_rays(const Library& library, std::span<const material_shape> stated, s
                     .intersectionFunctionTableOffset = static_cast<std::uint32_t>(material_ray_kinds * rays.panes.size()),
                     .userID = 0U,
                     .accelerationStructureID = form->structure.gpuResourceID});
-            rays.panes.append_range(form->sections | std::views::transform([&](const Section& section) { return shape.surfaces[section.surface]->is_pane(); }));
+            rays.panes.append_range(form->sections | std::views::transform([&](const Section& section) { return shape.surfaces[section.surface]->is_pane(is_sheet(shape.relief)); }));
             rays.reached.append_range(form->reached);
             rays.reached.push_back(form->structure);
         });
@@ -989,7 +993,7 @@ auto make_rays(const Library& library, std::span<const material_shape> stated, s
             descriptor.instanceDescriptorStride = sizeof(MTLIndirectAccelerationStructureInstanceDescriptor);
             descriptor.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeIndirect;
             const auto length = [device accelerationStructureSizesWithDescriptor:descriptor].buildScratchBufferSize;
-            return structure_of(device, descriptor).and_then([&](id<MTLAccelerationStructure> structure) {
+            return structure_of(library, descriptor).and_then([&](id<MTLAccelerationStructure> structure) {
                 return buffer(library.queue->memory(), length).and_then([&](id<MTLBuffer> scratch) {
                     const auto encode = [=](id<MTL4ComputeCommandEncoder> encoder) {
                         [encoder buildAccelerationStructure:structure descriptor:descriptor scratchBuffer:MTL4BufferRange{scratch.gpuAddress, scratch.length}];
@@ -1080,12 +1084,13 @@ auto Surface_rows::scatters() const -> bool {
     return surface.subsurface.w > 0.0F || simd_reduce_max(surface.scattering.xyz) > 0.0F || varies(material_property_subsurface) || varies(material_property_scattering);
 }
 
-auto Surface_rows::is_pane() const -> bool {
+auto Surface_rows::is_pane(bool sheet) const -> bool {
     const auto& surface = texel.surface;
-    return (surface.thin_wall >= 1.0F || varies(material_property_geometry_thin_walled)) && (surface.transmission.w >= 1.0F || varies(material_property_transmission));
+    const bool walled = surface.thin_wall >= 1.0F || varies(material_property_geometry_thin_walled) || (sheet && (surface.thickness > 0.0F || varies(material_property_thickness)));
+    return walled && (surface.transmission.w >= 1.0F || varies(material_property_transmission));
 }
 
-auto Surface_rows::is_opaque() const -> bool { return texel.surface.opacity >= 1.0F && !varies(material_property_geometry_opacity) && !is_pane(); }
+auto Surface_rows::is_opaque(bool sheet) const -> bool { return texel.surface.opacity >= 1.0F && !varies(material_property_geometry_opacity) && !is_pane(sheet); }
 
 // --- [SHAPES]
 
@@ -1185,7 +1190,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
     };
     const auto formed = [&] {
         auto shapes = traverse(std::views::enumerate(stated), placed);
-        keep_within(bakes, stated, library.device());
+        keep_within(bakes, stated, library);
         return std::move(shapes).and_then(assembled);
     };
     return stated.empty() || stated.size() > UINT32_MAX / material_ray_kinds ? failure(Cause::invalid, "a scene needs one or more shapes") : formed();
@@ -1610,7 +1615,7 @@ auto arguments_of(const Drawing& drawing, const material_path_view& view, id<MTL
         };
         return std::vector<Argument>{{.slot = 0U, .value = shapes.rays->instances}, {.slot = 1U, .value = Range{.buffer = shapes.rays->tables.record}}, {.slot = 4U, .value = bytes(linked)}};
     };
-    const auto flat = [&] { return std::vector<Argument>{{.slot = 1U, .value = Range{.buffer = shapes.plane->record}}, {.slot = 4U, .value = bytes(shapes.placed.front().relief)}}; };
+    const auto flat = [&] { return std::vector<Argument>{{.slot = 1U, .value = Range{.buffer = shapes.plane->record}}, {.slot = 6U, .value = bytes(shapes.placed.front().relief)}}; };
     auto arguments = openings != nil ? traced() : flat();
     arguments.append_range(std::vector<Argument>{{.slot = 2U, .value = bytes(view)}, {.slot = 3U, .value = drawing.lamps}});
     return arguments;
@@ -1677,7 +1682,7 @@ auto sampler_for(material_scene& scene, std::span<const std::shared_ptr<const Su
         });
     };
     const auto opened = [&] {
-        const auto room = static_cast<std::uint64_t>(held_share * static_cast<double>(available(scene.library->device()))) / count;
+        const auto room = static_cast<std::uint64_t>(held_share * static_cast<double>(scene.library->room())) / count;
         return graphics::materials::open_sampler(*surface->source, std::min(room, most), scheduling_pace_shared).transform([&](auto made) {
             return std::ref(*held.emplace_back(Held_sampler{.surface = surface, .sampler = std::move(made)}).sampler);
         });
@@ -1750,7 +1755,7 @@ auto trace(const Drawing& drawing,
     const auto device = drawing.shapes.library->device();
     const auto& lens = first.view.camera.lens;
     const auto pieces = [](std::size_t length, std::size_t piece) static { return (length + piece - 1U) / piece; };
-    const auto capacity = std::min<std::uint64_t>(available(device), device.maxBufferLength) / sizeof(material_path);
+    const auto capacity = std::min<std::uint64_t>(drawing.shapes.library->room(), device.maxBufferLength) / sizeof(material_path);
     const auto full = static_cast<std::size_t>(std::min<std::uint64_t>(capacity, material_stored_paths)) / lens.width;
     const auto surfaces = std::size_t{first.bounces} + 2U;
     const auto steps = drawing.shapes.scatters() ? 2U * surfaces + first.scatterings : surfaces;

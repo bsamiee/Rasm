@@ -18,6 +18,8 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [MODES]
+
 typedef struct rhino_mode_row {
     rhino_text section;
     rhino_text key;
@@ -50,6 +52,58 @@ typedef struct rhino_mode_settings {
     uint8_t reserved[5];
 } rhino_mode_settings;
 
+typedef struct rhino_mode_edit {
+    const DisplayAttrsMgrListDesc* _Nullable appearance;
+    const rhino_mode_settings* _Nullable settings;
+    const ON_Light* _Nonnull const* _Nullable lights;
+    const rhino_mode_row* _Nullable rows;
+    size_t light_count;
+    size_t row_count;
+    bool built_in_appearance;
+    bool replaces_lights;
+    uint8_t reserved[6];
+} rhino_mode_edit;
+
+// --- [PIPELINES]
+
+typedef enum __attribute__((flag_enum)) rhino_pipeline_stage_flags : uint32_t {
+    rhino_pipeline_stage_flags_none = 0U,
+    rhino_pipeline_stage_flags_frame_buffer = 1U << 0U,
+    rhino_pipeline_stage_flags_bounding_box = 1U << 1U,
+    rhino_pipeline_stage_flags_clipping_planes = 1U << 2U,
+    rhino_pipeline_stage_flags_frustum = 1U << 3U,
+    rhino_pipeline_stage_flags_lighting = 1U << 4U,
+    rhino_pipeline_stage_flags_background = 1U << 5U,
+    rhino_pipeline_stage_flags_middleground = 1U << 6U,
+    rhino_pipeline_stage_flags_foreground = 1U << 7U,
+    rhino_pipeline_stage_flags_overlays = 1U << 8U,
+    rhino_pipeline_stage_flags_post_process = 1U << 9U,
+    rhino_pipeline_stage_flags_show = 1U << 10U
+} rhino_pipeline_stage_flags;
+
+typedef struct rhino_pipeline {
+    rhino_uuid id;
+    rhino_text name;
+    rhino_pipeline_stage_flags replaced;
+    rhino_pipeline_stage_flags observed;
+    bool wireframe;
+    bool shaded;
+    uint8_t reserved[6];
+} rhino_pipeline;
+
+typedef struct rhino_pipeline_stage {
+    CRhinoDisplayPipeline* pipeline;
+    rhino_bounding_box* _Nullable bounds;
+    rhino_pipeline_stage_flags stage;
+    uint32_t reserved;
+} rhino_pipeline_stage;
+
+typedef struct rhino_pipeline_callbacks {
+    rhino_status (*on)(void* context, const rhino_pipeline_stage* stage);
+    void (*released)(void* context);
+    void* context;
+} rhino_pipeline_callbacks;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [TABLE]
@@ -64,19 +118,17 @@ typedef struct rhino_mode_settings {
 
 // --- [DESCRIPTIONS]
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_appearance_set(DisplayAttrsMgrListDesc* description, const DisplayAttrsMgrListDesc* _Nullable source);
+[[gnu::nothrow]] rhino_status rhino_display_mode_read(const DisplayAttrsMgrListDesc* description, rhino_mode_settings* _Nullable settings, rhino_rows rows, rhino_rows lights);
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_rows_read(const DisplayAttrsMgrListDesc* description, rhino_rows rows);
+[[gnu::nothrow]] rhino_status rhino_display_mode_edit_apply(DisplayAttrsMgrListDesc* description, const rhino_mode_edit* edit);
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_rows_write(DisplayAttrsMgrListDesc* description, const rhino_mode_row* _Nullable rows, size_t count);
+// --- [PIPELINES]
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_settings_read(const DisplayAttrsMgrListDesc* description, rhino_mode_settings* settings);
+[[gnu::nothrow]] rhino_status rhino_pipeline_register(rhino_session* session, const rhino_pipeline* pipeline, rhino_pipeline_callbacks callbacks, rhino_handle* handle);
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_settings_write(DisplayAttrsMgrListDesc* description, const rhino_mode_settings* settings);
+[[gnu::nothrow]] rhino_status rhino_display_pipeline_find(rhino_uuid pipeline);
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_lights_read(const DisplayAttrsMgrListDesc* description, rhino_rows lights);
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_lights_write(DisplayAttrsMgrListDesc* description, const ON_Light* _Nonnull const* _Nullable lights, size_t count);
+[[gnu::nothrow]] rhino_status rhino_display_pipelines_reset(uint32_t document);
 
 #pragma clang assume_nonnull end
 

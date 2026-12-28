@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -68,7 +69,7 @@ public:
           kept_{asked_.persistence > 0.0F ? std::exp(-asked_.step / asked_.persistence) : 0.0F},
           sources_{ground_, asked_.reach},
           pieces_{ground_, asked_.meeting == simulation_branch_meeting_joined ? std::max(asked_.reach, 2.0F * asked_.step) : 2.0F * asked_.step} {
-        tips_.assign_range(scheduling::listed(scene.tips, scene.tip_count));
+        tips_.assign_range(data::outcomes::borrowed(scene.tips, scene.tip_count));
         std::ranges::stable_sort(tips_, {}, &simulation_growth_tip::time);
     }
 

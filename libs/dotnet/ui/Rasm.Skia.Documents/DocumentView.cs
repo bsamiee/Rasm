@@ -295,7 +295,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
                 : new Flex(PhysicalAxis.Vertical, rows.Zip(cellsByRow).Map((pair, index) => (View)new Grid(tracks, [pair.Second]) {
                     Key = SourceKey(pair.First),
                     Style = new(pair.First.IsHeader ? StyleRole.Header : StyleRole.ListRow),
-                    BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                    Width = Sizing.Fill,
                     Accessibility = new() { Role = AccessibilityRole.Row, Grid = new AccessibilityGrid { RowIndex = index } },
                 })) { Accessibility = spoken };
 

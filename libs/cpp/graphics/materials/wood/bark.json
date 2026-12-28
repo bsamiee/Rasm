@@ -628,7 +628,7 @@
         }
     },
     "material_bark_damp": { "north_side": { "source": "Authored. Height and north side together explain a third of where Trentepohlia grows, Plant Ecology and Evolution 146(3)", "share": 0.6, "pull": 0.6, "height": 3.0 } },
-    "material_growth": { "bark_algae": { "source": "Authored: green algae held to the damp side of a trunk", "base": "algae", "fronts": { "preference": { "moisture": 4.5, "shade": 0.5, "runoff": 0.5, "pit": 0.5 }, "sites": { "speed": 0.0012, "delay": 10.0 }, "drift": [0.0, 0.004] }, "age": 9.0 } },
+    "material_growth": { "bark_algae": { "source": "Authored: green algae held to the damp side of a trunk", "base": "algae", "cover": { "fronts": { "preference": { "moisture": 4.5, "runoff": 0.5, "pit": 0.5 }, "sites": { "speed": 0.0012, "delay": 10.0 }, "drift": [0.0, 0.004] }, "lifetime": 0.0 }, "years": { "age": 10.5 } } },
     "material_bark": {
         "oak": {
             "source": "Relief 26.5 mm and furrows 3 to 7 mm wide: Poly Haven bark_brown_02",

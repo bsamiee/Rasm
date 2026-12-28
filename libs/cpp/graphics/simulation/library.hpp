@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
-#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
@@ -25,13 +24,11 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct simulation_library {
-    graphics::scheduling::Executor executor;
+    std::shared_ptr<graphics::scheduling::Queue> queue;
 
-    auto queue() const -> graphics::scheduling::Queue& { return executor.queue(); }
+    auto device() const -> id<MTLDevice> { return queue->device(); }
 
-    auto device() const -> id<MTLDevice> { return queue().device(); }
-
-    auto storing() const -> graphics::scheduling::Storing { return {.memory = queue().memory()}; }
+    auto storing() const -> graphics::scheduling::Storing { return {.memory = queue->memory()}; }
 };
 
 namespace graphics::simulation {

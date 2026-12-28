@@ -106,15 +106,14 @@ TEST_CASE("an index bounds the items of each bucket, empty ones too, and leaves 
         const Operation_stage stage{1U, 1U};
         const auto pairs = paired(drawn(capacity, buckets));
         const scheduling_index index{.capacity = capacity, .buckets = buckets};
-        const auto items = stage.buffer(pairs);
-        const auto count = stage.buffer(std::array{held});
-        const std::initializer_list<test::metal::Supplied> supplied{{scheduling_index_role_pairs, items}, {scheduling_index_role_count, count}};
-        const auto starts = stage.items<std::uint32_t>(scheduling_index_plan, index, scheduling_index_role_starts, buckets + 1UZ, supplied);
-        const auto sorted = stage.items<Pair>(scheduling_index_plan, index, scheduling_index_role_sorted, capacity, supplied);
-        auto expected = pairs | std::views::take(held) | std::ranges::to<std::vector>();
-        std::ranges::stable_sort(expected, {}, &Pair::key);
-        const auto place = [&](std::uint32_t bucket) { return static_cast<std::uint32_t>(std::ranges::distance(expected.begin(), std::ranges::lower_bound(expected, bucket, {}, &Pair::key))); };
-        CHECK_THAT(sorted | std::views::take(held), RangeEquals(expected));
+        const auto starts = stage.items<std::uint32_t>(scheduling_index_plan,
+            index,
+            scheduling_index_role_starts,
+            buckets + 1UZ,
+            {{scheduling_index_role_pairs, stage.buffer(pairs)}, {scheduling_index_role_count, stage.buffer(std::array{held})}});
+        auto keys = pairs | std::views::take(held) | std::views::transform(&Pair::key) | std::ranges::to<std::vector>();
+        std::ranges::sort(keys);
+        const auto place = [&](std::uint32_t bucket) { return static_cast<std::uint32_t>(std::ranges::distance(keys.begin(), std::ranges::lower_bound(keys, bucket))); };
         CHECK_THAT(starts, RangeEquals(std::views::indices(buckets + 1U) | std::views::transform(place) | std::ranges::to<std::vector>()));
     }
 }

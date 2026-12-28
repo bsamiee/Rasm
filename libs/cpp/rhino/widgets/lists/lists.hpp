@@ -1,35 +1,123 @@
 #pragma once
 
 #include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <flat_map>
+#include <flat_set>
 #include <functional>
 #include <list>
 #include <memory>
 #include <optional>
+#include <ranges>
+#include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "evaluations.hpp"
+#include "lists.h"
 #include "rhino/callbacks.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/registrations.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/text/labels.hpp"
+#include "rhino/widgets/text/lettering.hpp"
 #include "rows.hpp"
-#include "states.hpp"
-#include "values.hpp"
 
 namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Authority;
+struct List;
+struct List_snapshot;
+
+struct Press {
+    std::uint32_t part;
+    bool faulted;
+    std::uint64_t hold{};
+
+    auto operator==(const Press&) const -> bool = default;
+};
+
+struct Interaction {
+    struct Pointer {
+        unsigned int viewport;
+        ON_2dPoint at;
+
+        auto operator==(const Pointer&) const -> bool = default;
+    };
+
+    std::optional<Pointer> pointer{};
+    std::optional<ON_3dPoint> station{};
+    std::uint32_t modifiers{};
+    std::optional<std::uint32_t> hovered{};
+    unsigned int hover_viewport{};
+    std::optional<std::uint32_t> focused{};
+    unsigned int focus_viewport{};
+    std::optional<Press> pressed{};
+
+    auto held(std::uint64_t hold = 0U) const noexcept -> std::optional<std::uint32_t> {
+        return pressed && (hold == 0U || pressed->hold == 0U || pressed->hold == hold) ? std::optional{pressed->part} : std::nullopt;
+    }
+
+    auto operator==(const Interaction&) const -> bool = default;
+};
+
+struct Mark_state {
+    bool selected{};
+    bool locked{};
+    bool hidden{};
+    std::optional<ON_Color> tint{};
+
+    auto operator==(const Mark_state&) const -> bool = default;
+};
+
+struct Change {
+    Clock::time_point at{};
+    rhino_style_state from{};
+    rhino_style_state to{};
+    unsigned int hover_viewport{};
+};
+
 struct Scene;
+
+struct Value {
+    double current{};
+    double initial{};
+    double requested{};
+    double from{};
+    Clock::time_point changed{};
+    rhino_transition transition{};
+    double duration{};
+    bool external{};
+
+    auto rested(double at) const -> Value { return {.current = at, .initial = at, .requested = at, .from = at, .changed = changed}; }
+
+    auto accepted(double at) const -> Value { return {.current = at, .initial = initial, .requested = requested, .from = at, .changed = changed, .external = external}; }
+
+    auto at(std::optional<double> share) const noexcept -> double {
+        return duration > 0.0 ? share.transform([this](double time) { return std::lerp(from, requested, time); }).value_or(requested) : current;
+    }
+
+    auto at(Clock::time_point now) const -> double { return at(progress(transition, duration, changed, now)); }
+};
+
+struct Active_edit {
+    std::flat_multiset<std::uint32_t> parts;
+    std::flat_multiset<std::uint32_t> components;
+};
+
+struct Authority;
 
 struct List_snapshot {
     std::shared_ptr<const Rows> rows{};
@@ -89,6 +177,10 @@ struct List : values::Protected_region::Retire_node, List_snapshot {
 
     auto snapshot() const& noexcept [[clang::lifetimebound]] -> const List_snapshot& { return *this; }
 
+    auto shown(const Evaluation& evaluation) const& [[clang::lifetimebound]] -> std::shared_ptr<const List_snapshot> {
+        return evaluation.published ? evaluation.published : std::shared_ptr<const List_snapshot>{std::shared_ptr<const void>{}, this};
+    }
+
     auto read_depth() const noexcept -> std::size_t { return readers.depth_; }
 
     auto reading(Clock::time_point now) & [[clang::lifetimebound]] {
@@ -110,9 +202,91 @@ private:
     auto finish_read(Clock::time_point now) noexcept -> void;
 };
 
+class Reader {
+public:
+    Reader(const List_snapshot& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t part, Source source = Source::current) noexcept;
+
+    auto at(Source source) const noexcept -> Reader { return {list_, evaluation_, part_, source}; }
+
+    auto at(std::uint32_t part) const noexcept -> Reader { return {list_, evaluation_, part, source_}; }
+
+    auto list() const noexcept -> const List_snapshot& { return list_; }
+
+    auto rows() const noexcept -> const Rows&;
+
+    auto row() const noexcept -> const rhino_part&;
+
+    auto pointer() const noexcept [[clang::nonallocating]] -> std::optional<ON_2dPoint>;
+
+    auto evaluation() const noexcept -> Evaluation& { return evaluation_; }
+
+    auto placement() const noexcept -> const Placement& { return evaluation().placements[part_]; }
+
+    auto cache(std::uint32_t primitive) const noexcept -> Primitive_cache&;
+
+    auto part() const noexcept -> std::uint32_t { return part_; }
+
+    auto source() const noexcept -> Source { return source_; }
+
+    auto value(std::uint32_t component) const noexcept [[clang::nonallocating]] -> double;
+
+    auto accepted(std::uint32_t primitive, Claim claim) const {
+        const bool drawn = source_ == Source::current && evaluation().labels_placed();
+        return std::ranges::equal_range(evaluation().candidates, std::tuple{claim, part_, primitive}, {}, claim_of)
+               | std::views::filter([drawn](const Candidate& held) { return drawn && held.verdict == Verdict::accepted; });
+    }
+
+private:
+    std::reference_wrapper<const List_snapshot> list_;
+    std::reference_wrapper<Evaluation> evaluation_;
+    std::uint32_t part_;
+    Source source_;
+};
+
+enum class Depth : std::uint8_t { every, tested, front };
+
+struct Selection {
+    std::optional<std::uint32_t> inputs{};
+    std::span<const std::uint32_t> culled{};
+    std::optional<rhino_range> parts{};
+    Depth depth{};
+    bool responsive{};
+    bool preview{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [STATES]
+
+auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool;
+
+auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values = {}) -> rhino_style_state;
+
+auto change_state(List& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> void;
+
+auto parts_of(const List_snapshot& list, const Selection& selection) noexcept -> rhino_range;
+
+auto is_selected(const Reader& reader, const Selection& selection) -> bool;
+
 // --- [LISTS]
+
+auto enter(List& list, const Interaction& next, Clock::time_point now) -> void;
+
+auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void;
+
+auto set_samples(List& list, const rhino_value_samples& samples, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void;
+
+auto freeze(List& list) noexcept -> void;
+
+auto freeze(List& list, std::span<const std::uint32_t> components) noexcept -> void;
+
+auto restore(List& list) noexcept -> void;
+
+auto restore(List& list, std::span<const std::uint32_t> components) noexcept -> void;
 
 auto define(List& list, Rows rows, Clock::time_point now) -> void;
 
@@ -122,8 +296,47 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base;
 
 auto presentation(const List& list, const CRhinoViewport& view) -> rhino_display_presentation;
 
+inline auto selected(const List_snapshot& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], const Selection& selection) {
+    return indices_of(parts_of(list, selection))
+           | std::views::transform([&list, &evaluation](std::uint32_t part) { return Reader{list, evaluation, part}; })
+           | std::views::filter([selection](const Reader& reader) { return is_selected(reader, selection) && !is_disabled(reader.list(), reader.part()); });
+}
+
 // --- [REDEFINITION]
 
 auto notify_redefinition(List& list, Clock::time_point now, bool observed = false) -> void;
+
+// --- [READERS]
+
+inline Reader::Reader(const List_snapshot& list, Evaluation& evaluation, std::uint32_t part, Source source) noexcept
+    : list_{evaluation.prepared && !list.left && evaluation.prepared->rows == list.rows ? *evaluation.prepared : list}, evaluation_{evaluation}, part_{part}, source_{source} {}
+
+inline auto Reader::rows() const noexcept -> const Rows& { return *list().rows; }
+
+inline auto Reader::row() const noexcept -> const rhino_part& { return rows().parts[part_]; }
+
+inline auto Reader::pointer() const noexcept [[clang::nonallocating]] -> std::optional<ON_2dPoint> {
+    const auto& held = list().interaction.pointer;
+    return held && held->viewport == evaluation().viewport ? std::optional{held->at} : std::nullopt;
+}
+
+inline auto Reader::cache(std::uint32_t primitive) const noexcept -> Primitive_cache& {
+    return source_ == Source::initial ? evaluation().ghosted[primitive - row().primitives.first] : evaluation().built[primitive];
+}
+
+inline auto Reader::value(std::uint32_t component) const noexcept [[clang::nonallocating]] -> double {
+    const Value& stated = list().values[component];
+    const std::span<const double> sampled = evaluation().components;
+    return source_ == Source::initial ? stated.initial : sampled.empty() || evaluation().sampled_revision != list().revision ? stated.current : sampled[component];
+}
+
+// --- [STYLES]
+
+inline auto style_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t style) noexcept -> const rhino_style& {
+    const Rows& rows = reader.rows();
+    return rows.styles[reader.evaluation().dark == magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_dark) ? style : style + rows.alternate];
+}
+
+inline auto lettering_of(const Reader& reader [[clang::lifetimebound]]) -> const Lettering& { return reader.evaluation().refreshed->lettering; }
 
 }

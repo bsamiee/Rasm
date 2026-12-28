@@ -5,6 +5,7 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "layers.h"
 #include "lobes.h"
@@ -84,12 +85,13 @@ struct Lit_surface {
     float3 base_slope_covariance;
     float3 coat_slope_covariance;
     bool front;
+    bool walks MEANING("Light that enters is followed inside the body, as in a path tracer. Otherwise it crosses the thickness of the surface at this place");
 
     static constexpr constant float grazing_cosine = 0x1p-7F;
     static constexpr constant float clearest_variance = 0x1p-13F;
 
-    [[gnu::always_inline]] static auto facing(const thread metal_surface_properties& surface, const Surface_relief relief, const Tangent_plane held, const float3 toward, const Glints glints = {})
-        -> Lit_surface {
+    [[gnu::always_inline]] static auto facing(
+        const thread metal_surface_properties& surface, const Surface_relief relief, const Tangent_plane held, const float3 toward, const Glints glints = {}, const bool walks = false) -> Lit_surface {
         const Tangent_plane plane = is_opaque(surface.transmission.a, surface.conductor.a, surface.thin_wall) ? held.turned(toward) : held;
         const float pooled = surface.coat_thickness > 0.0F && relief.coat_depth > 0.0F ? relief.coat_depth / surface.coat_thickness : 1.0F;
         const float side = plane.is_behind(toward) ? -1.0F : 1.0F;
@@ -121,22 +123,24 @@ struct Lit_surface {
             const float rate = -metal::dot(inside, heading) / metal::max(metal::dot(inside, upright), Mirror_lobe::narrowest) - side * steep;
             const float depth = safe_div(metal::length(way) + float(side < 0.0F) * surface.thickness * steep, rate, -1.0F);
             const float reached = side > 0.0F ? depth : surface.thickness - depth;
+            const float deepest = walks && surface.thickness <= 0.0F ? INFINITY : surface.thickness;
             const auto mirrored = [&]() -> Inner_wall {
                 const float3 face = metal::cos(relief.wall.z) * heading + metal::sin(relief.wall.z) * geometric_normal;
                 const float3 ray = metal::reflect(-inside, face);
                 const float fall = -metal::dot(ray, upright);
                 const float3 level = surface.ior * (ray + fall * upright);
                 const float rising = 1.0F - metal::length_squared(level);
-                const float roughness = surface.ior * relief.wall.w * relief.wall.w;
+                const float roughness = relief.wall.w * relief.wall.w * (walks ? 2.0F / (1.0F - 1.0F / bending(surface.ior)) : surface.ior);
                 return {
-                    safe_normalize(toward + level - metal::sqrt(metal::max(rising, 0.0F)) * upright),
+                    walks ? face : safe_normalize(toward + level - metal::sqrt(metal::max(rising, 0.0F)) * upright),
                     relief.wall_share * dielectric_fresnel(metal::abs(metal::dot(inside, face)), 1.0F / surface.ior),
-                    float(fall > 0.0F && rising > 0.0F),
+                    float(fall > 0.0F && (walks || rising > 0.0F)),
                     roughness * roughness
                 };
             };
-            return depth > 0.0F && depth < surface.thickness && reached >= 0.0F && reached < relief.wall_depth ? mirrored() : Inner_wall{};
+            return depth > 0.0F && depth < deepest && reached >= 0.0F && reached < relief.wall_depth ? mirrored() : Inner_wall{};
         };
+        const bool holds_wall = metal::min(surface.transmission.a, relief.wall_depth) > 0.0F && metal::any(toward != 0.0F) && (side > 0.0F || !walks);
         const float2 upward(1.0F, side * handedness);
         const auto base = framed(relief.base.mean);
         const auto coat = framed(relief.coat.mean);
@@ -157,18 +161,23 @@ struct Lit_surface {
             .open = safe_normalize(basis(geometric_normal, plane.across) * (float3(1.0F, handedness, 1.0F) * relief.sky)),
             .softened = tilted_by(relief.spread_slope),
             .glints = glints,
-            .inner = surface.transmission.a * surface.thickness * relief.wall_depth > 0.0F && metal::any(toward != 0.0F) ? parted() : Inner_wall{},
+            .inner = holds_wall ? parted() : Inner_wall{},
             .seen = side > 0.0F && metal::any(relief.sky != 0.0F) ? metal::saturate(relief.visibility) : 1.0F,
             .base_slope_covariance = detail(base, relief.base),
             .coat_slope_covariance = detail(coat, relief.coat),
             .front = side > 0.0F,
+            .walks = walks,
         };
     }
 
     auto agrees(const float3 direction) const -> bool { return metal::dot(direction, frame[2]) * metal::dot(direction, outward) > 0.0F; }
 
+    auto walled() const -> float { return surface.thickness > 0.0F && !walks ? 1.0F : surface.thin_wall; }
+
+    auto is_pane() const -> bool { return walled() >= 0.5F; }
+
     auto passage(const float3 toward, const float exterior_ior) const -> Passage {
-        return {.view = toward, .ior = exterior_ior, .within = !front && surface.thin_wall < 0.5F, .walked = front, .glints = glints, .softened = softened, .inner = inner};
+        return {.view = toward, .ior = exterior_ior, .within = !front && !is_pane(), .walked = front && walks, .glints = glints, .softened = softened, .inner = inner};
     }
 
     auto variance() const -> float {
@@ -177,13 +186,14 @@ struct Lit_surface {
     }
 
     auto is_clear_pane() const -> bool {
-        const float covered = metal::max3(surface.coat.a, surface.fuzz.a, surface.film_weight) + surface.haze.a + surface.conductor.a;
-        return covered + inner.share <= 0.0F && metal::min(surface.thin_wall, surface.transmission.a) >= 1.0F && variance() <= clearest_variance;
+        const float covered = metal::max3(surface.coat.a, surface.fuzz.a, surface.film_weight) + surface.haze.a + surface.conductor.a + inner.share;
+        const float clouded = surface.thickness * metal::max3(surface.scattering.x, surface.scattering.y, surface.scattering.z);
+        return covered + clouded <= 0.0F && metal::min(walled(), surface.transmission.a) >= 1.0F && variance() <= clearest_variance;
     }
 
-    [[gnu::always_inline]] auto viewed_from(const float3 toward, const float exterior_ior) const {
-        return viewed(layered(surface, frame, coat_frame, base_slope_covariance, coat_slope_covariance), with<&Passage::walked>(passage(toward, exterior_ior), false));
-    }
+    [[gnu::always_inline]] auto viewed_along(const Passage passage) const { return viewed(layered(surface, frame, coat_frame, base_slope_covariance, coat_slope_covariance), passage); }
+
+    [[gnu::always_inline]] auto viewed_from(const float3 toward, const float exterior_ior) const { return viewed_along(passage(toward, exterior_ior)); }
 
     template <typename Lobes, typename Around>
     [[gnu::always_inline]] auto lit(const thread Response<Lobes>& response, const Around around, const float white_luminance) const -> Seen_light {

@@ -7,6 +7,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/effects/effect.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -34,7 +35,7 @@ typedef struct population_element {
 
 typedef struct SUBJECT(motion) population_emission {
     metal_population_parameters population;
-    metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
+    metal_packed_float3x2 within MEANING("Places of the elements to shares of the whole picture, for fields and directions laid by a share of it");
     packed_float2 origin MEANING("Corner of the first tile");
     float tile PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. About 8 cells of the finest level keep a thread short");
     float clearance PARAMETER(
@@ -43,16 +44,23 @@ typedef struct SUBJECT(motion) population_emission {
     uint32_t tiles MEANING("Tiles across, and as many down. Threads span them, and in depth each stratum with a last one for clusters");
 } population_emission;
 
+#ifndef __METAL_VERSION__
 typedef struct effect_population {
     population_emission emission;
     uint32_t capacity MEANING("Most elements the buffer holds. Those beyond it are counted and left out");
     uint32_t reserved;
+    const void* _Nullable fields MEANING("Chain of the fields its elements and clusters follow, as field_graph_lower writes it for the population alone. They are read at the place of each element, "
+                                         "in the lengths of the population");
 } effect_population;
+
+static_assert(sizeof(effect_population) == 608U && alignof(effect_population) == 8U);
+#endif
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_population_role : uint32_t {
     effect_population_role_starts MEANING("Place of the first element of each thread, and their number after the last one. Hold it to emit again without a new count"),
     effect_population_role_draw MEANING("population_draw of the elements. Its count is known before any is emitted, for a buffer of exact room"),
-    effect_population_role_elements MEANING("population_element for each one found, farther layers first. One that stood too close to a larger one has a share of 0")
+    effect_population_role_elements MEANING("population_element for each one found, farther layers first. One that stood too close to a larger one has a share of 0"),
+    effect_population_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
 } effect_population_role;
 
 typedef struct population_draw {
@@ -87,7 +95,7 @@ typedef struct SUBJECT(motion) population_wind {
 
 typedef struct SUBJECT(form) population_sprite {
     metal_packed_float3x2 frame MEANING("Pixels to places of the field");
-    metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
+    metal_packed_float3x2 within MEANING("Places of the field to shares of the whole picture");
     packed_float2 extent MEANING("Pixels of the target along each axis");
     metal_field_program_parameters program MEANING("Outline of an element, empty for a disc");
     Shape_layer style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
@@ -102,19 +110,18 @@ typedef struct SUBJECT(form) population_sprite {
     uint32_t whole MEANING("Leave out elements the frame would cut");
 } population_sprite;
 
-typedef struct Population_layer {
-    metal_population_parameters population;
-    population_sprite sprite;
-} Population_layer;
+typedef struct SUBJECT(form) effect_population_layer {
+    metal_population_parameters population MEANING("Elements over the picture and the clusters more of them gather in, in short sides of it from its middle");
+    population_sprite sprite MEANING("How each is drawn. The picture gives the frame, the extent and the places over it");
+} effect_population_layer;
 
 static_assert(sizeof(population_element) == 52U && alignof(population_element) == 4U);
-static_assert(sizeof(population_emission) == 688U && alignof(population_emission) == 8U);
-static_assert(sizeof(effect_population) == 696U && alignof(effect_population) == 8U);
+static_assert(sizeof(population_emission) == 592U && alignof(population_emission) == 8U);
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
 static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == 356U && alignof(population_sprite) == 4U);
-static_assert(sizeof(Population_layer) == 1000U && alignof(Population_layer) == 8U);
+static_assert(sizeof(population_sprite) == 392U && alignof(population_sprite) == 4U);
+static_assert(sizeof(effect_population_layer) == 936U && alignof(effect_population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -200,7 +207,7 @@ struct Stamped_shape {
 
     auto smooth() const -> float2 { return shape_coverages(style, seen(), 0.0F) * kept; }
 
-    auto rough() const -> float2 { return shape_coverages(style, field, local, key, pixel) * kept; }
+    auto rough() const -> float2 { return shape_coverages(style, field, local, pixel, key) * kept; }
 };
 
 struct Sprite {
@@ -229,7 +236,7 @@ struct Sprite {
     auto swayed(const float2 site) const -> float2 {
         const auto carried = [&] {
             const float3 place(site / drawn.wind.eddy, drawn.wind.evolution);
-            const uint field = seeded(drawn.style.seed);
+            const uint field = drawn.style.edge.seed;
             return drawn.wind.strength * metal::clamp(float2(perlin_noise(place, branch(field, 0U)), perlin_noise(place, branch(field, 1U))), -M_SQRT1_2_F, M_SQRT1_2_F);
         };
         return drawn.wind.strength > 0.0F && drawn.wind.eddy > 0.0F ? carried() : float2(0.0F);
@@ -258,7 +265,7 @@ struct Sprite {
             with<&Shape_layer::band>(drawn.style, metal::max(drawn.style.band, pixel) * steepness),
             field.scaled(scale),
             Facing(stamped.attitude, drawn.thinness).local(stamped.offset),
-            branch(seeded(drawn.style.seed), stamped.element.key),
+            stamped.element.key,
             pixel,
             kept * kept
         };
@@ -406,9 +413,9 @@ struct Stamps {
     return float2(element.site).xyxy + float4(-reach, -reach, reach, reach);
 }
 
-template <uint Most = metal_population_budget, typename Read, typename Tint>
-[[gnu::always_inline]] static inline auto population_light(const metal_population_parameters population, const Sprite stamp, const float2 at, const Read read, const Tint tint, const float4 ink)
-    -> float4 {
+template <uint Most = metal_population_budget, typename Read, typename Read_cluster, typename Tint>
+[[gnu::always_inline]] static inline auto population_light(
+    const metal_population_parameters population, const Sprite stamp, const float2 at, const Read read, const Read_cluster read_cluster, const Tint tint, const float4 ink) -> float4 {
     const metal_scatter_parameters elements = population.elements;
     const auto reach = [&](const float size, const float, const Scatter_lattice lattice) __attribute__((always_inline)) { return stamp.reach(size, lattice.scale); };
 
@@ -438,7 +445,7 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
             };
             return metal::length(offset) < limit && stamp.framed(element, limit) ? stamped() : held;
         };
-        return population_fold<Most>(population, view, reach, read, read, float4(0.0F), near, mean, averaged);
+        return population_fold<Most>(population, view, reach, read, read_cluster, float4(0.0F), near, mean, averaged);
     };
     const auto simply = [&]() __attribute__((always_inline)) {
         return walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) { return stamp.laid(held, stamp.simply(stamp.carried(placed), tint(placed.element.draw.x), ink)); });
@@ -450,6 +457,29 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
     };
     const float4 found = stamp.simple() ? simply() : outlined();
     return holed ? shape_paint(float2(1.0F - found.x, found.y), tint(0.0F), ink) : found;
+}
+
+template <typename Layer, typename Element>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_population_layer& layer, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
+    const Site site = at;
+    const float side = site.side();
+    const float2 share = side / site.extent();
+    const metal_packed_float3x2 within{{packed_float2(share.x, 0.0F), packed_float2(0.0F, share.y), packed_float2(0.5F, 0.5F)}};
+    const Sprite stamp{with<&population_sprite::within>(layer.sprite, within), site.payload, site.pixel / side};
+    const auto tint = [&](const float draw) {
+        const float place = metal::saturate(draw) * float(metal::max(layer.sprite.colors, 1U) - 1U);
+        const uint low = uint(place);
+        return metal::mix(site.ink(low), site.ink(metal::min(low + 1U, metal::max(layer.sprite.colors, 1U) - 1U)), place - float(low));
+    };
+    const auto read = [&](const uint first) __attribute__((always_inline)) { return elements.scatter(first, site.middle(), float2(side)); };
+    const float4 light = population_light<population_most_painted>(layer.population,
+        stamp,
+        site.centered() / side,
+        read(__builtin_offsetof(effect_population_layer, population.elements)),
+        read(__builtin_offsetof(effect_population_layer, population.clusters)),
+        tint,
+        site.ink(layer.sprite.colors));
+    return site.shown(source_over(site.linear(at.center()), light));
 }
 
 // --- [DRAWS]

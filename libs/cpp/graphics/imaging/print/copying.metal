@@ -101,8 +101,11 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
         const auto drift = [&](const uint axis) { return gradient_noise(row / scan.drag_length, branch(field, 11U + axis)); };
         return keyed(row).xy + (wavers ? float2(scan.sway, scan.drag) * float2(drift(0U), drift(1U)) : float2(0.0F));
     };
-    const auto placed = [&](const float row) { return (straightened * (point + float2(hidden, 0.0F) + slipped(row))) / float2(scan.size) + 0.5F; };
-    const float2 middle = placed(point.y);
+    const auto placed = [&](const float side) {
+        const float row = point.y + side * (wavers || scan.key_count > 0U ? scan.split : 0.0F);
+        return (straightened * (point + float2(hidden, 0.0F) - side * float2(scan.fringe) + slipped(row))) / float2(scan.size) + 0.5F;
+    };
+    const float2 middle = placed(0.0F);
     const float4 form = metal::is_null_texture(relief) ? float4(0.0F) : relief.sample(smooth, middle);
     const float height = lifted + metal::max(-form.x, 0.0F);
     const float2 finest = float2(texture_extent(sheet)) / float2(scan.size);
@@ -110,9 +113,9 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     const auto seen = [&](const float2 at) { return page_picture(sheet, at, blur); };
     const auto parted = [&] {
         const float4 center = seen(middle);
-        return float4(seen(placed(point.y - scan.split)).r, center.g, seen(placed(point.y + scan.split)).b, center.a);
+        return float4(seen(placed(-1.0F)).r, center.g, seen(placed(1.0F)).b, center.a);
     };
-    const float4 paper = scan.split > 0.0F && (wavers || scan.key_count > 0U) ? parted() : seen(middle);
+    const float4 paper = metal::any(placed(1.0F) != middle) ? parted() : seen(middle);
 
     const float2 slope = float2(rise, 0.0F) + metal::transpose(straightened) * form.yz;
     const float level = metal::rsqrt(1.0F + metal::length_squared(slope));
@@ -148,7 +151,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     metal::texture2d<float, metal::access::sample> relief [[texture(2)]],
     constant Imaging_page_photograph& photograph [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 extent(texture_extent(output));
+    const float2 extent = float2(texture_extent(output));
     const Open_page page{photograph.spine * float2(photograph.size).x, photograph.rise, metal::max(photograph.reach, FLT_EPSILON)};
     const Sheet_light light = photograph.light;
     const Page_shadow shade = photograph.shadow;
@@ -230,7 +233,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
 [[kernel]] void imaging_copy_exposure(
     metal::texture2d<float, metal::access::write> charge [[texture(0)]], metal::texture2d<float, metal::access::sample> original [[texture(1)]], constant Photocopier& copier [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 extent(texture_extent(charge));
+    const float2 extent = float2(texture_extent(charge));
     const float texel = copier.texel_size;
     const float2 page = extent * texel;
     const float2 point = pixel_offset(position, extent) * texel;
@@ -247,10 +250,12 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     charge.write(float4(metal::mix(covered, 1.0F - metal::sqrt(luminance(float3(copier.glass.color))), dirt)), position);
 }
 
-[[kernel]] void imaging_copy_toner(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> charge [[texture(1)]], constant Photocopier& copier [[buffer(0)]]) {
+[[kernel]] void imaging_copy_toner(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d_array<float, metal::access::write> laid [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> charge [[texture(2)]],
+    constant Photocopier& copier [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 extent(texture_extent(output));
+    const float2 extent = float2(texture_extent(charge));
     const float texel = copier.texel_size;
     const float2 point = pixel_offset(position, extent) * texel;
     const float2 uv = shading::sample_position(position) / extent;
@@ -275,5 +280,8 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     const float2 drum(point.x, turn - copier.drum_length * metal::floor(turn / copier.drum_length));
     const float scars = scattered(copier.scars, drum, texel, branch(machine_field(copier.seed), 2U)).covered;
     const float light = (1.0F - toner) * (1.0F - metal::max3(stray, gathered, scars));
-    output.write(float4(float3(light * light), 1.0F), position);
+    const float bare = light * light;
+    const auto covered = [&](const uint plane) { laid.write(float4(1.0F - bare, 0.0F, 0.0F, 0.0F), position, plane); };
+    write_bound(output, float4(float3(bare), 1.0F), position);
+    metal::is_null_texture(laid) ? void() : (covered(0U), covered(1U));
 }

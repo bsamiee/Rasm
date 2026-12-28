@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class HostedSection : IDisposable {
+internal sealed class HostedSection : IDisposable {
     private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>> actions) : IHeaderButtonHandler {
         public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {
             Bitmap prior = iconOut;
@@ -90,7 +90,7 @@ public sealed class HostedSection : IDisposable {
     public void Dispose() => _hosted.Dispose();
 }
 
-public sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSection {
+internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSection {
     private readonly HostView.Section _view;
     private readonly HostedSection _hosted;
 

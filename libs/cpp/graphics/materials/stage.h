@@ -157,8 +157,12 @@ struct Surface_wall {
     Differential distance MEANING("Meters to it across the face, infinite where none is near") = Dual<2>(INFINITY);
     float lean MEANING("Radians from square to the face, above 0 where its foot lies farther off than its mouth") = 0.0F;
     float roughness MEANING("Perceptual roughness of it, 0 for a clean break") = 0.0F;
+    float depth MEANING("Meters it reaches below the face, infinite where it goes through the body") = INFINITY;
+    float share MEANING("Part of it that stands open and mirrors, 1 for a free face and less where a crack closed again") = 1.0F;
 
     auto nearer(const Surface_wall other) const -> Surface_wall { return other.distance.value < distance.value ? other : *this; }
+
+    auto lowered(const float loss) const -> Surface_wall { return loss < depth ? with<&Surface_wall::depth>(*this, depth - metal::max(loss, 0.0F)) : Surface_wall{}; }
 };
 
 struct Surface_piece {
@@ -172,7 +176,11 @@ struct Surface_piece {
 
     auto parted(const Surface_piece piece, const float reach) const -> Surface_piece {
         const Surface_piece shape = piece.shaped() ? piece : *this;
-        return {key ^ mixed_word(piece.key), reach, shape.middle, shape.spread, wall.nearer(piece.wall)};
+        return {key ^ mixed_word(piece.key), reach, shape.middle, shape.spread, wall.nearer(with<&Surface_wall::depth>(piece.wall, piece.depth > 0.0F ? piece.depth : INFINITY))};
+    }
+
+    auto lowered(const float loss) const -> Surface_piece {
+        return loss < depth ? with<&Surface_piece::depth, &Surface_piece::wall>(*this, depth - metal::max(loss, 0.0F), wall.lowered(loss)) : Surface_piece{};
     }
 };
 
@@ -180,7 +188,6 @@ struct Surface_pieces {
     Surface_piece through MEANING("Between the cracks and cuts that part the whole body"){};
     Surface_piece within MEANING("Between those that end inside the body"){};
     Surface_wall crack MEANING("Middle of the nearest crack that stands open"){};
-    float crack_depth MEANING("Meters that crack reaches below the face") = 0.0F;
 
     auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
 
@@ -197,17 +204,11 @@ struct Surface_pieces {
 
     auto parted(const uint name, const float depth) const -> Surface_pieces { return parted(Surface_piece{name, depth}); }
 
-    auto cracked(const Surface_wall wall, const float depth) const -> Surface_pieces {
-        return wall.distance.value < crack.distance.value ? with<&Surface_pieces::crack, &Surface_pieces::crack_depth>(*this, wall, depth) : *this;
-    }
+    auto cracked(const Surface_wall wall) const -> Surface_pieces { return with<&Surface_pieces::crack>(*this, crack.nearer(wall)); }
 
     auto wall() const -> Surface_wall { return through.wall.nearer(within.wall).nearer(crack); }
 
-    auto lowered(const float loss) const -> Surface_pieces {
-        const float taken = metal::max(loss, 0.0F);
-        const Surface_pieces left = with<&Surface_pieces::within>(*this, loss < within.depth ? with<&Surface_piece::depth>(within, within.depth - taken) : Surface_piece{});
-        return loss < crack_depth ? with<&Surface_pieces::crack_depth>(left, crack_depth - taken) : with<&Surface_pieces::crack>(left, Surface_wall{});
-    }
+    auto lowered(const float loss) const -> Surface_pieces { return with<&Surface_pieces::within, &Surface_pieces::crack>(*this, within.lowered(loss), crack.lowered(loss)); }
 };
 
 struct Surface_object {
@@ -400,7 +401,8 @@ static inline auto number_of(const float held) -> float { return metal::min(held
     const float reach = surface.subsurface.a > 0.0F ? metal::max3(spread.x, spread.y, spread.z) : 0.0F;
     const Surface_piece piece = held.pieces.finest();
     const Surface_wall wall = held.pieces.wall();
-    const float2 way = metal::isfinite(wall.distance.value) ? metric_relief(held.site, wall.distance.field()).slope * -wall.distance.value : float2(FLT_MAX);
+    const bool walled = metal::isfinite(wall.distance.value);
+    const float2 way = walled ? metric_relief(held.site, wall.distance.field()).slope * -wall.distance.value : float2(FLT_MAX);
     return {.surface = surface, MATERIAL_PROPERTIES(HELD_TEXEL, AROUND_TEXEL, SEEN_TEXEL)};
 }
 

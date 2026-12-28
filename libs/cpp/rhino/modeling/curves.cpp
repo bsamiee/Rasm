@@ -207,7 +207,8 @@ extern "C" rhino_status rhino_curve_offset_normal(const ON_Geometry* curve, cons
             return values::as<ON_NurbsCurve>(curve).and_then([&](const ON_NurbsCurve& source) { return offset_normal(source, stated, out); });
         },
         borrowed(offset),
-        cleared(report, {.sampled_deviation = std::numeric_limits<double>::quiet_NaN(), .spine_control_points = 0, .refinements = 0U, .stop = rhino_curve_offset_stop_unavailable, .reserved = 0U}));
+        values::cleared(
+            report, {.sampled_deviation = std::numeric_limits<double>::quiet_NaN(), .spine_control_points = 0, .refinements = 0U, .stop = rhino_curve_offset_stop_unavailable, .reserved = 0U}));
 }
 
 // --- [SYMMETRY]
@@ -290,7 +291,7 @@ auto overlaps(const ON_SimpleArray<const ON_Geometry*>& pieces, const rhino_over
                 })
                 .and_then([&] { return deliver_fates(fates, receiver); });
         },
-        pieces_of<ON_Geometry>(options.locked, options.locked_count),
+        values::elements_of(options.locked, options.locked_count).and_then(pieces_of<ON_Geometry>),
         values::plane_of(options.plane),
         values::positive(options.tolerance),
         values::enumerator_of(options.mode));
@@ -301,7 +302,9 @@ auto overlaps(const ON_SimpleArray<const ON_Geometry*>& pieces, const rhino_over
 extern "C" rhino_status rhino_overlaps_read(const ON_Geometry* _Nonnull const* _Nullable geometries, size_t count, const rhino_overlap* options, rhino_rows fates) noexcept {
     return values::boundary(
         [geometries, count](const rhino_overlap& stated, const rhino_rows& receiver) {
-            return pieces_of<ON_Geometry>(geometries, count).and_then([&](const ON_SimpleArray<const ON_Geometry*>& pieces) { return overlaps(pieces, stated, receiver); });
+            return values::elements_of(geometries, count).and_then(pieces_of<ON_Geometry>).and_then([&](const ON_SimpleArray<const ON_Geometry*>& pieces) {
+                return overlaps(pieces, stated, receiver);
+            });
         },
         borrowed(options),
         values::receiver_of(fates));
@@ -391,7 +394,7 @@ extern "C" rhino_status rhino_surface_curve_solve(const ON_Geometry* surface,
     const rhino_surface_curve_options* options,
     rhino_rows samples,
     ON_Geometry* _Nullable* _Nullable curve) noexcept {
-    const auto fitted = cleared(curve);
+    const auto fitted = values::cleared(curve);
     return values::boundary(
         [&, receiver = values::receiver_of(samples)](const rhino_surface_curve_options& request) {
             return values::build_from([&](const ON_Surface& base, std::span<const rhino_surface_node> rough) { return solve_curve(base, rough, request, receiver, fitted); },

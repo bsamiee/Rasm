@@ -13,7 +13,7 @@
 #include "bench/runner.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "rhino/events.h"
-#include "rhino/events/events.h"
+#include "rhino/events/watchers.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/session.h"
 #include "rhino_host/runtime.hpp"

@@ -88,7 +88,7 @@ struct Pattern_copy {
     }
 
     template <typename Point>
-    [[gnu::always_inline]] auto within(const Point& at) const -> Point {
+    [[gnu::always_inline]] auto within(const Point at) const -> Point {
         return inverse * (at - origin);
     }
 
@@ -111,7 +111,7 @@ struct Pattern_cell {
     float reach MEANING("From the middle to the wall, infinite where there is none");
 
     template <typename Point>
-    [[gnu::always_inline]] auto distance(const Point& at) const {
+    [[gnu::always_inline]] auto distance(const Point at) const {
         using metal::dot;
         return reach - dot(at - middle, wall);
     }

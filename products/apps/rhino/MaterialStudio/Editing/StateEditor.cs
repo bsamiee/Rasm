@@ -37,10 +37,24 @@ internal static class StateEditor {
         Help = "Protects this state. An edit to it is refused until you turn this off.",
     };
 
+    private static readonly Field<MaterialDesign, string> s_renamed = Row.Of<MaterialDesign, string>("Name of this state", static design => design.State,
+        static (design, name) => name.Trim() switch {
+            "" => design,
+            var wanted when Some(wanted) == design.State => design,
+            var wanted => from state in design.State.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialDesign.State)))
+                          from renamed in design.Whole().Edit(MaterialEdit.Rename(Variant(state), wanted))
+                          from shown in renamed.In(wanted)
+                          select shown,
+        }) with {
+        Shown = static design => design.State.IsSome,
+    };
+
     private static readonly Command<MaterialDesign>.Change s_removed = Row.Change<MaterialDesign>("Remove This State",
-        static design => design.State.Match(Some: state => design.Whole().Edit(MaterialEdit.Remove($"variants.{state}")), None: () => design)) with {
+        static design => design.State.Match(Some: state => design.Whole().Edit(MaterialEdit.Remove(Variant(state))), None: () => design)) with {
         Shown = static design => design.State.Exists(state => !Approved(design, Some(state))),
     };
+
+    private static string Variant(string state) => $"variants.{state}";
 
     private static bool Approved(MaterialDesign design, Option<string> state) => design.States.Exists(held => held.Approved && Some(held.Name) == state);
 
@@ -128,7 +142,7 @@ internal static class StateEditor {
     };
 
     internal static Group<StudioState> States { get; } = new([
-        .. new Group<MaterialDesign>(Shown, s_named, s_approved, s_own, s_removed).Under(StudioState.Designed).Rows, s_against,
+        .. new Group<MaterialDesign>(Shown, s_named, s_renamed, s_approved, s_own, s_removed).Under(StudioState.Designed).Rows, s_against,
     ]) {
         Name = nameof(States),
         Folded = true,

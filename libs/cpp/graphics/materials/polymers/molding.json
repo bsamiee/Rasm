@@ -11,7 +11,7 @@
     "material_stamping": {
         "dimples": { "rows": { "spacing": [0.0025, 0.0022], "stagger": 0.5, "seed": 1 }, "section": "pit", "gauge": 0.00035, "extent": [0.001, 0.001], "corner": 0.0005, "traffic": 1.0, "sides": 4, "bars": 1 },
         "studs": { "rows": { "spacing": [0.097, 0.056], "stray": 0.00052, "stagger": 0.5, "seed": 2 }, "section": "lug", "gauge": 0.0022, "extent": [0.044, 0.044], "corner": 0.022, "worn": 0.0002, "traffic": 1.2, "sides": 4, "bars": 1, "failing": 0.05, "slump": 0.9 },
-        "bubbles": { "rows": { "spacing": [0.0112, 0.0091], "stagger": 0.5, "seed": 3 }, "section": "dome", "gauge": 0.0035, "extent": [0.01, 0.01], "corner": 0.005, "traffic": 1.0, "sides": 4, "bars": 1, "failing": 1.0, "slump": 1.0, "crumple": 0.006 },
+        "bubbles": { "rows": { "spacing": [0.0112, 0.0091], "stagger": 0.5, "seed": 3 }, "section": "dome", "gauge": 0.0035, "extent": [0.01, 0.01], "corner": 0.005, "traffic": 1.0, "sides": 4, "bars": 1, "failing": 1.0, "slump": 0.6, "facets": 8 },
         "steam_vents": { "rows": { "spacing": [0.05, 0.05], "seed": 4 }, "section": "lug", "gauge": 0.0004, "extent": [0.0085, 0.0007], "corner": 0.0002, "gap": 0.0016, "traffic": 1.0, "sides": 4, "bars": 5 },
         "vent_hairs": { "source": "Rubber that ran into the air holes of a tire mold, assumed", "rows": { "spacing": [0.036, 0.036], "seed": 5 }, "section": "hair", "gauge": 0.0022, "extent": [0.001, 0.001], "corner": 0.0005, "sides": 4, "bars": 1 }
     },
@@ -38,7 +38,6 @@
             "straying": 8.0,
             "seed": 1
         },
-        "split": { "split": { "center": [0.0, 0.06], "spacing": 0.12, "flash": 0.00025, "torn": 0.5, "mismatch": 6e-5, "gap": 0.0002 }, "straying": 8.0, "seed": 2 },
         "opposed_gates": {
             "base": "pinpoint_gate",
             "source": "Weld line up to 400 um wide and about 10 um deep in ABS, NDT&E International S0963869521000967. Rib half the wall, as for polypropylene",
@@ -48,7 +47,6 @@
                 { "base": "core_pin", "position": [0.062, 0.05] }
             ],
             "ribs": { "pitch": 0.045, "thickness": 0.00125 },
-            "split": { "center": [0.102, 0.13], "turn": 0.07, "length": 0.18, "gap": 0.00018, "flash": 2.4e-5, "mismatch": 1.8e-5, "torn": 0.6 },
             "shrinkage": 0.016,
             "weld_width": 0.0002,
             "weld_depth": 1e-5,
@@ -86,6 +84,92 @@
             "dulling": 0.12,
             "straying": 12.0,
             "seed": 4
+        }
+    },
+    "material_parting_line": {
+        "molded_halves": { "source": "Flash of a rubber mold, assumed", "waver": { "wavelength": 0.0016 }, "center": [0.0, 0.06], "pitch": 0.12, "width": 0.0004, "height": 0.00025, "torn": 0.5, "mismatch": 6e-5, "seed": 2 },
+        "insert": { "source": "Edge of a slide in a tool, assumed", "waver": { "wavelength": 0.0014 }, "center": [0.102, 0.13], "direction": 0.07, "length": 0.18, "width": 0.00036, "height": 2.4e-5, "torn": 0.6, "mismatch": 1.8e-5, "seed": 1 }
+    },
+    "material_embossing": {
+        "even": { "share": 1.0, "depth": 1.0, "flattening": 1.0 },
+        "shallow": { "share": 1.0, "depth": 0.4, "flattening": 0.5 },
+        "grained": { "share": 1.0, "depth": 1.0, "flattening": 0.6 },
+        "blind_tooled": { "share": 1.0, "impression": 0.0006, "bite": 0.0002, "flattening": 0.9, "darkening": 0.7, "glazing": 0.4 }
+    },
+    "material_register": { "off_press": { "source": "Drift of an emboss roll against its print, assumed", "offset": [0.0021, -0.0009], "stretch": 0.0015, "skew": 0.002 } },
+    "material_particle_shape": {
+        "crumb": { "source": "Rubber ground from sheet, assumed", "flatness": 0.75, "flatness_spread": 0.15, "elongation": 0.75, "elongation_spread": 0.15, "roundness": 0.35, "roundness_spread": 0.15, "facets": 0.2, "facets_spread": 0.1, "breakage": 0.6 },
+        "fused_bead": { "source": "Beads flattened where they press on each other, assumed", "flatness": 0.92, "flatness_spread": 0.05, "elongation": 0.92, "elongation_spread": 0.05, "roundness": 0.7, "roundness_spread": 0.1, "facets": 0.3, "facets_spread": 0.1, "breakage": 0.8 },
+        "shred": { "source": "Flakes a shredder cut from bottle walls, assumed", "flatness": 0.1, "flatness_spread": 0.04, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.3, "roundness_spread": 0.15, "facets": 0.1, "breakage": 0.4 }
+    },
+    "material_mix": {
+        "sports_floor": {
+            "source": "Granules of 1 to 3.5 mm in 20 percent of binder by weight, US 11946206",
+            "aggregate": {
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.0035, "passing": 1.0 },
+                            { "opening": 0.001, "passing": 0.0 }
+                        ]
+                    },
+                    "shape": "crumb",
+                    "volume": 0.74,
+                    "film": 0.0001,
+                    "clustering": { "reach": [0.25, 0.25, 0.25], "contrast": 0.07 },
+                    "seed": 1
+                },
+                "parts": [
+                    { "name": "body", "kind": { "body": "epdm_red", "coloring": "host", "pale": [1.12, 1.12, 1.12], "dark": [0.88, 0.88, 0.88], "variety": 0.15 }, "share": 0.58 },
+                    { "name": "red", "kind": { "body": { "base": "epdm_red", "color": [0.2, 0.06, 0.038] }, "variety": 0.15 }, "share": 0.2 },
+                    { "name": "brown", "kind": { "body": { "base": "epdm_red", "color": [0.085, 0.028, 0.019] }, "variety": 0.15 }, "share": 0.15 },
+                    { "name": "black", "kind": { "body": { "base": "epdm_red", "color": [0.016, 0.015, 0.015] }, "variety": 0.15 }, "share": 0.07 }
+                ]
+            },
+            "exposure": { "recess": 0.0009, "proud": 0.6 }
+        },
+        "expanded_beads": {
+            "source": "Beads of 3.4 mm, their gaps 11.6 percent of the volume once pressed, Materials 12(12) 1944",
+            "aggregate": {
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.0042, "passing": 1.0 },
+                            { "opening": 0.0028, "passing": 0.0 }
+                        ]
+                    },
+                    "shape": "fused_bead",
+                    "volume": 0.884,
+                    "film": 1e-5,
+                    "seed": 2
+                },
+                "parts": [{ "name": "bead", "kind": { "body": "polystyrene", "coloring": "host", "pale": [1.12, 1.12, 1.12], "dark": [0.88, 0.88, 0.88], "variety": 0.02 }, "share": 1.0 }]
+            },
+            "exposure": { "recess": 0.0004, "proud": 0.1 }
+        },
+        "shredded_bottles": {
+            "source": "Assumed",
+            "aggregate": {
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.012, "passing": 1.0 },
+                            { "opening": 0.004, "passing": 0.0 }
+                        ]
+                    },
+                    "shape": "shred",
+                    "volume": 0.88,
+                    "film": 1e-5,
+                    "alignment": 0.95,
+                    "seed": 3
+                },
+                "parts": [
+                    { "name": "body", "kind": { "body": "polyethylene", "coloring": "host", "pale": [1.12, 1.12, 1.12], "dark": [0.88, 0.88, 0.88], "variety": 0.18 }, "share": 0.64 },
+                    { "name": "blue", "kind": { "body": { "base": "polyethylene", "color": [0.02, 0.16, 0.42] }, "variety": 0.18 }, "share": 0.16 },
+                    { "name": "orange", "kind": { "body": { "base": "polyethylene", "color": [0.62, 0.09, 0.035] }, "variety": 0.18 }, "share": 0.08 },
+                    { "name": "black", "kind": { "body": { "base": "polyethylene", "color": [0.018, 0.018, 0.02] }, "variety": 0.18 }, "share": 0.12 }
+                ]
+            }
         }
     }
 }

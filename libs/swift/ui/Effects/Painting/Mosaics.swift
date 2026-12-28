@@ -1,10 +1,10 @@
 internal import Color
 internal import Containers
-public import CoreGraphics
+internal import CoreGraphics
 internal import CoreText
-internal import EffectsLayout
-internal import Imaging
-internal import ImagingLayout
+internal import Foundation
+public import Imaging
+public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency internal import MetalKit
@@ -16,143 +16,225 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct Mosaic: RenderedEffect {
-    public var block: EffectLength = .share(24 / 1080)
-    public var bevel: EffectLength = 0
-    public var joint: EffectLength = 0
-    public var grout: Color = .black
-    public var light: Angle = .degrees(-45)
+    public var work: imaging_mosaic = .regulatum
+    public var block: EffectLength? = nil
+    public var joint: EffectLength? = nil
+    public var bevel: EffectLength? = nil
+    public var grout: Color? = nil
+    public var laid: [imaging_mosaic_role: any MTLTexture] = [:]
 
-    public var authoredColors: Set<Color> { [grout] }
+    private var joints: Color { grout ?? Color(light: work.setting.grout, opacity: work.setting.covering) }
 
-    private func setting(grout: SIMD4<Float>, in frame: EffectFrame) -> imaging_mosaic_setting {
-        imaging_mosaic_setting(grout: grout, joint: frame.share(of: joint), bevel: frame.share(of: bevel), from: light.direction)
+    public var authoredColors: Set<Color> { [joints] }
+
+    public static func == (left: Self, right: Self) -> Bool {
+        identical(left.work, right.work) && (left.block, left.joint, left.bevel, left.grout) == (right.block, right.joint, right.bevel, right.grout)
+            && left.laid.mapValues { picture in ObjectIdentifier(picture) } == right.laid.mapValues { picture in ObjectIdentifier(picture) }
+    }
+
+    private func placed(in grout: SIMD4<Float>, over frame: EffectFrame) -> imaging_mosaic {
+        var placed = work
+        placed.size = max(frame.share(of: block) ?? work.size, frame.pixelShare)
+        (placed.setting.joint, placed.setting.bevel) = (frame.share(of: joint) ?? work.setting.joint, frame.share(of: bevel) ?? work.setting.bevel)
+        (placed.setting.grout, placed.setting.covering) = (.init(x: grout.x, y: grout.y, z: grout.z), grout.w)
+        return placed
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (grout, cell) = (frame.context.resolveRGBA(grout), frame.cell(block))
-        return EffectDraw(PictureFunction.mosaic, effect_mosaic(block: cell, setting: setting(grout: grout, in: frame)), colors: [grout], reach: frame.reach(of: cell))
+        let grout = frame.context.resolveRGBA(joints)
+        let placed = placed(in: grout, over: frame)
+        let isGrid = placed.arrangement == .lattice && laid.isEmpty && placed.cuts.scatter == 0 && placed.cuts.wander == 0
+        return EffectDraw(
+            placed, colors: [grout], reach: frame.reach(of: placed.size, proportion: placed.proportion), refusal: isGrid ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let grout = EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(grout), to: frame.context.working(for: source))
-        let work = imaging_mosaic(size: frame.share(of: .points(Double(frame.cell(block)))), setting: setting(grout: grout, in: frame))
+        let placed = placed(in: frame.context.straight(joints, in: frame.context.working(for: source)), over: frame)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, into: output))]
+            input, output, _ throws(RenderingError) in [.plan(placed.plan(of: input, reading: laid, into: output))]
         }
     }
 }
 
 @MemberwiseInit(.public) public struct GlyphMosaic: RenderedEffect {
-    private static let side = 32
-    private static let sheets = Mutex(BoundedCache<String, CGImage>(capacity: 16))
+    public enum Glyphs: Hashable, Sendable {
+        case text([String], font: String? = nil)
+        case shapes([Path])
 
-    public var cell: EffectLength = .share(1 / 29)
-    public var characters: String = " .:-=+*#%@"
-    public var foregroundTint: Color? = nil
-    public var tintOpacity: Double = 0.35
-    public var background: Color? = .black.opacity(0.65)
-    public var followEdges: Double = 0
+        public func hash(into hasher: inout Hasher) {
+            switch self {
+            case .text(let text, let font):
+                hasher.combine(text)
+                hasher.combine(font)
+            case .shapes(let shapes): hasher.combine(shapes.count)
+            }
+        }
+    }
 
-    public var authoredColors: Set<Color> { .stated(foregroundTint, background) }
+    fileprivate struct Sheet: Hashable, Sendable {
+        struct Drawn: Sendable {
+            let image: CGImage
+            let count: Int
+        }
 
-    private var follow: Float { Float(min(max(followEdges, 0), 1)) }
+        private static let known = Mutex(BoundedCache<Self, Drawn?>(capacity: 16))
 
-    private func colors(in context: EffectContext) -> [SIMD4<Float>] {
-        [foregroundTint.map { tint in context.resolveColor(tint, fallback: \.accent, opacity: min(max(tintOpacity, 0), 1)) } ?? .one, background.map(context.resolveRGBA) ?? .zero]
+        let glyphs: Glyphs
+        let side: Int
+
+        var drawn: Drawn? { Self.known.value(forKey: self) { draw() } }
+    }
+
+    public var page: imaging_glyph_page = .terminal
+    public var glyphs: Glyphs = .characters(" .:-=+*#%@")
+    public var cell: EffectLength? = nil
+    public var text: Color? = nil
+    public var paper: Color? = nil
+
+    private var colors: [Color] { [text ?? Color(light: page.text, opacity: page.inking), paper ?? Color(light: page.paper, opacity: page.covering)] }
+
+    public var authoredColors: Set<Color> { Set(colors) }
+
+    public static func == (left: Self, right: Self) -> Bool {
+        identical(left.page, right.page) && (left.glyphs, left.cell, left.text, left.paper) == (right.glyphs, right.cell, right.text, right.paper)
+    }
+
+    private func size(over frame: EffectFrame) -> Float { max(frame.share(of: cell) ?? page.size, frame.pixelShare) }
+
+    private func sheet(over frame: EffectFrame) -> Sheet {
+        let pixels = size(over: frame) * max(1, page.aspect) / frame.pixelShare
+        return Sheet(glyphs: glyphs, side: 1 << Int(min(max(log2(pixels).rounded(.up), 5), 8)))
+    }
+
+    private func placed(in inks: [SIMD4<Float>], setting sheet: Sheet, over frame: EffectFrame) -> imaging_glyph_page {
+        var placed = page
+        (placed.text, placed.inking) = (.init(x: inks[0].x, y: inks[0].y, z: inks[0].z), inks[0].w)
+        (placed.paper, placed.covering) = (.init(x: inks[1].x, y: inks[1].y, z: inks[1].z), inks[1].w)
+        (placed.size, placed.coloring) = (size(over: frame), text == nil ? page.coloring : .glyph_coloring_code_text)
+        (placed.side, placed.count) = (UInt32(sheet.side), UInt32(sheet.drawn?.count ?? 0))
+        return placed
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let pitch = frame.cell(cell)
+        let (inks, sheet) = (colors.map(frame.context.resolveRGBA), sheet(over: frame))
+        let placed = placed(in: inks, setting: sheet, over: frame)
+        let isRanked = placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .glyph_coloring_code_per_cell
         return EffectDraw(
-            PictureFunction.glyphs, effect_glyph_mosaic(pitch: pitch, follow: follow, tinted: foregroundTint == nil ? 0 : 1), colors: colors(in: frame.context),
-            images: [sheet.map { sheet in Image(decorative: sheet, scale: 1) }], reach: frame.reach(of: pitch, turned: follow > 0))
+            placed, colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) },
+            reach: frame.reach(of: placed.size, proportion: placed.aspect, turned: placed.follow > 0), refusal: isRanked ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let sheet: CGImage
-        switch self.sheet {
-        case let drawn?: sheet = drawn
-        case nil: throw .unmet(.requiredInput)
-        }
-        let glyphs = try textures.session.resources(of: Self.self, for: characters, in: graph) { allocator throws(RenderingError) -> any MTLTexture in
-            let texture = try RenderingError.bridging(as: RenderingError.renderFailed) {
-                try MTKTextureLoader(device: textures.session.device).newTexture(cgImage: sheet, options: [.SRGB: false, .textureUsage: MTLTextureUsage.shaderRead.rawValue])
-            }
-            allocator.track(texture)
-            return texture
-        }
+        let (source, sheet) = try (textures.content(), sheet(over: frame))
         let working = frame.context.working(for: source)
-        let inks = colors(in: frame.context).map { color in EffectContext.convertLinearDisplayP3(color, to: working) }
-        let page = imaging_glyph_page(
-            text: inks[0], paper: inks[1], luminance: .init(working.gamut.luminanceWeights), coloring: foregroundTint == nil ? .glyph_coloring_code_input : .glyph_coloring_code_text,
-            size: frame.share(of: .points(Double(frame.cell(cell)))), areas: 1, shaping: 0, evenness: 1, follow: follow)
+        let glyphs = try textures.session.resources(of: Self.self, for: sheet, in: graph) { allocator throws(RenderingError) -> any MTLTexture in
+            switch sheet.drawn {
+            case let drawn?:
+                let texture = try RenderingError.bridging(as: RenderingError.renderFailed) {
+                    try MTKTextureLoader(device: textures.session.device).newTexture(cgImage: drawn.image, options: [.SRGB: false, .textureUsage: MTLTextureUsage.shaderRead.rawValue])
+                }
+                allocator.track(texture)
+                return texture
+            case nil: throw .unmet(.requiredInput)
+            }
+        }
+        var placed = placed(in: colors.map { color in frame.context.straight(color, in: working) }, setting: sheet, over: frame)
+        placed.luminance = .init(working.gamut.luminanceWeights)
+        let page = placed
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(page.plan(of: input, setting: glyphs.width / glyphs.height, from: glyphs, side: glyphs.height, into: output))]
+            input, output, _ throws(RenderingError) in [.plan(page.plan(of: input, from: glyphs, into: output))]
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension GlyphMosaic {
-    private var sheet: CGImage? {
-        Self.sheets.withLock { sheets in sheets[characters] }
-            ?? Self.drawn(characters).map { drawn in
-                _ = Self.sheets.withLock { sheets in sheets.insert(drawn, forKey: characters) }
-                return drawn
-            }
-    }
+extension SurfaceEffect where Self == Mosaic { public static var mosaic: Self { Self() } }
+extension SurfaceEffect where Self == GlyphMosaic { public static var glyphMosaic: Self { Self() } }
 
-    private static func drawn(_ characters: String) -> CGImage? {
-        let width = CGFloat(side)
-        let space = CGColorSpaceCreateDeviceRGB()
-        let format = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
-        func canvas(_ count: Int) -> CGContext? { unsafe CGContext(data: nil, width: side * count, height: side, bitsPerComponent: UInt8.bitWidth, bytesPerRow: 0, space: space, bitmapInfo: format) }
-        func ink(on canvas: CGContext) -> Int {
-            unsafe canvas.data.map { base in
-                let bytes = unsafe base.assumingMemoryBound(to: UInt8.self)
-                return (0..<side * side).reduce(0) { total, texel in total + Int(unsafe bytes[texel / side * canvas.bytesPerRow + 4 * (texel % side) + 3]) }
-            } ?? 0
-        }
-        let font = CTFont(.userFixedPitch, size: width * 0.9)
-        let tiles = characters.utf16.compactMap { code -> (image: CGImage, ink: Int)? in
-            canvas(1).flatMap { canvas in
-                var (character, glyph) = (code, CGGlyph.zero)
-                let isPresent = unsafe CTFontGetGlyphsForCharacters(font, &character, &glyph, 1)
-                (isPresent ? CTFontCreatePathForGlyph(font, glyph, nil) : nil).map { shape in
-                    let bounds = shape.boundingBoxOfPath
-                    canvas.translateBy(x: width / 2 - bounds.midX, y: width / 2 - bounds.midY)
-                    canvas.setFillColor(CGColor(gray: 1, alpha: 1))
-                    canvas.addPath(shape)
-                    canvas.fillPath()
-                }
-                return canvas.makeImage().map { image in (image, ink(on: canvas)) }
-            }
-        }.sorted { left, right in left.ink < right.ink }
-        return tiles.isEmpty
-            ? nil
-            : canvas(tiles.count).flatMap { sheet in
-                tiles.enumerated().forEach { index, tile in sheet.draw(tile.image, in: CGRect(x: CGFloat(index) * width, y: 0, width: width, height: width)) }
-                return sheet.makeImage()
-            }
-    }
+extension GlyphMosaic.Glyphs {
+    public static func characters(_ characters: String, font: String? = nil) -> Self { .text(characters.map { character in String(character) }, font: font) }
+}
+
+extension Color {
+    internal init(light: packed_float3, opacity: Float) { self.init(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z), opacity: Double(opacity)) }
 }
 
 extension EffectFrame {
-    fileprivate var shortSide: Double { Double(max(context.pixelLength, min(bounds.width, bounds.height))) }
+    private var shortSide: Double { Double(max(context.pixelLength, min(bounds.width, bounds.height))) }
 
-    fileprivate func cell(_ length: EffectLength) -> Float { Float(max(Double(context.pixelLength), points(length))) }
+    fileprivate var pixelShare: Float { Float(Double(context.pixelLength) / shortSide) }
 
-    fileprivate func share(of length: EffectLength) -> Float { Float(max(0, points(length)) / shortSide) }
+    internal func share(of length: EffectLength?) -> Float? { length.map { length in Float(max(0, points(length)) / shortSide) } }
 
-    fileprivate func reach(of cell: Float, turned: Bool = false) -> CGSize {
-        let size = SIMD2(Float(bounds.width), Float(bounds.height))
-        let reach = size / pointwiseMax((size / cell).rounded(.toNearestOrEven), .one) * (turned ? 1.5 : 1)
+    fileprivate func reach(of height: Float, proportion: Float, turned: Bool = false) -> CGSize {
+        let extent = SIMD2(Float(bounds.width), Float(bounds.height))
+        let cells = (extent / (Float(shortSide) * height * SIMD2(proportion, 1))).rounded(.toNearestOrEven)
+        let reach = extent / pointwiseMax(cells, .one) * (turned ? 1.5 : 1)
         return CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y))
     }
 }
 
-extension SurfaceEffect where Self == Mosaic { public static var mosaic: Self { Self() } }
-extension SurfaceEffect where Self == GlyphMosaic { public static var glyphMosaic: Self { Self() } }
+// --- [GLYPHS]
+
+extension GlyphMosaic.Sheet {
+    fileprivate func draw() -> Drawn? {
+        let tiles = tiles.sorted { left, right in left.ink < right.ink }
+        let columns = Int(Double(tiles.count).squareRoot().rounded(.up))
+        let sheet = tiles.isEmpty ? nil : canvas(columns, (tiles.count + columns - 1) / columns)
+        tiles.enumerated().forEach { index, tile in
+            sheet?.draw(tile.image, in: CGRect(x: side * (index % columns), y: (sheet?.height ?? 0) - side * (index / columns + 1), width: side, height: side))
+        }
+        return sheet?.makeImage().map { image in Drawn(image: image, count: tiles.count) }
+    }
+
+    private var tiles: [(image: CGImage, ink: Int)] {
+        let size = CGFloat(side)
+        switch glyphs {
+        case .text(let text, let name):
+            let font = name.map { name in CTFont(name as CFString, size: 0.9 * size) } ?? CTFont(.userFixedPitch, size: 0.9 * size)
+            return text.compactMap { text in
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
+                return tile { canvas in
+                    let bounds = CTLineGetImageBounds(line, canvas)
+                    switch bounds.isEmpty {
+                    case true: ()
+                    case false:
+                        let scale = min(1, size / max(bounds.width, bounds.height))
+                        canvas.translateBy(x: size / 2, y: size / 2)
+                        canvas.scaleBy(x: scale, y: scale)
+                        canvas.translateBy(x: -bounds.midX, y: -bounds.midY)
+                        CTLineDraw(line, canvas)
+                    }
+                }
+            }
+        case .shapes(let shapes):
+            return shapes.compactMap { shape in
+                tile { canvas in
+                    canvas.translateBy(x: 0, y: size)
+                    canvas.scaleBy(x: size, y: -size)
+                    canvas.addPath(shape.cgPath)
+                    canvas.fillPath()
+                }
+            }
+        }
+    }
+
+    private func tile(_ draw: (CGContext) -> Void) -> (image: CGImage, ink: Int)? {
+        canvas(1, 1).flatMap { canvas in
+            draw(canvas)
+            let ink = unsafe canvas.data.map { base in
+                let bytes = unsafe base.assumingMemoryBound(to: UInt8.self)
+                return (0..<side * side).reduce(0) { total, texel in total + Int(unsafe bytes[texel / side * canvas.bytesPerRow + 4 * (texel % side) + 3]) }
+            }
+            return canvas.makeImage().map { image in (image, ink ?? 0) }
+        }
+    }
+
+    private func canvas(_ columns: Int, _ rows: Int) -> CGContext? {
+        unsafe CGContext(
+            data: nil, width: side * columns, height: side * rows, bitsPerComponent: UInt8.bitWidth, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big))
+    }
+}

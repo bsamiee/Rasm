@@ -17,8 +17,14 @@
         "oil": { "pigments": ["lead_white", "chrome_yellow", "yellow_ochre", "vermilion", "burnt_umber", "ultramarine", "viridian", "ivory_black"], "count": 8, "binder": 1.5, "roughness": 0.35, "body": 60.0 },
         "four_earths": { "base": "oil", "source": "Ochre, vermilion, black and white, the restricted palette of Anders Zorn's portraits", "pigments": ["lead_white", "yellow_ochre", "vermilion", "ivory_black"], "count": 4 }
     },
+    "imaging_paint_sheet": {
+        "cold_pressed": { "source": "Color chosen, as watercolor paper of cotton", "color": [0.9, 0.89, 0.85], "tooth": "cold_press", "sizing": 1.0 },
+        "hot_pressed": { "base": "cold_pressed", "tooth": "hot_press" },
+        "rough": { "base": "cold_pressed", "tooth": "rough" },
+        "canvas": { "source": "Chosen, as primed linen of 11 threads a centimeter", "color": [0.88, 0.87, 0.83], "tooth": { "height": 1.5e-5, "size": [0.0004, 0.0004], "crossings": 2, "detail": 2.0, "roughness": 0.5, "laid": 0.0009, "chain": 0.0009, "mark": 0.0001 }, "sizing": 1.0 }
+    },
     "imaging_paint_water": {
-        "watercolor": { "source": "Rim measured on scans of Cézanne and Demuth. The rest chosen", "viscosity": 0.001, "drying": 600.0, "rim": 0.5, "rim_width": 0.0002, "spreading": 0.001, "straying": 0.5 },
+        "watercolor": { "source": "Rim measured on scans of C\u00e9zanne and Demuth. The rest chosen", "viscosity": 0.001, "drying": 600.0, "rim": 0.5, "rim_width": 0.0002, "spreading": 0.001, "straying": 0.5 },
         "wet_in_wet": { "base": "watercolor", "drying": 1800.0, "rim": 0.1, "spreading": 0.006 },
         "oil": { "source": "Chosen", "viscosity": 10000.0, "drying": 10000000.0 }
     },
@@ -73,27 +79,15 @@
         "dry_hog": { "base": "hog_flat", "film": 5e-5, "spending": 0.03, "streaking": 0.8, "lifting": 0.7, "pickup": [0.0, 0.1], "refill": 1 },
         "clean_flat": { "base": "hog_flat", "film": 0.0, "pigment": 0.0, "pickup": [0.4, 0.8], "mingling": [0.8, 1.0] }
     },
-    "imaging_stipple": {
-        "pen": {
-            "source": "Defaults of the C# and Swift stipples. Colors, dots, sizes and carrying chosen",
-            "ink": [0.0, 0.0, 0.0, 1.0],
-            "paper": [1.0, 1.0, 1.0, 1.0],
-            "luminance": [0.2126, 0.7152, 0.0722],
-            "dots": 20000,
-            "rounds": 12,
-            "least_radius": 0.0005,
-            "greatest_radius": 0.003,
-            "carrying": 1.0,
-            "jitter": 0.7,
-            "relaxation": 0.85,
-            "power": 1.0,
-            "faint": 0.12,
-            "stretch": 1.0
-        }
-    },
-    "imaging_kuwahara": {
-        "anisotropic": { "source": "Defaults of the C# Painterly", "radius": 0.013, "sharpness": 8.0, "eccentricity": 1.0, "uniformity": 0.0031, "faintest": 0.015, "strongest": 0.15 },
-        "classic": { "base": "anisotropic", "sharpness": 16.0, "eccentricity": 0.0, "uniformity": 0.0 },
-        "held": { "base": "anisotropic", "hold": 0.25 }
+    "imaging_paint_step": {
+        "washed": { "kind": "wash", "seconds": 1000000.0, "wash": "wash", "brush": "hog_flat" },
+        "left_wet": { "base": "washed", "seconds": 60.0 },
+        "dropped": { "base": "washed", "wash": "drop" },
+        "lifted": { "base": "washed", "wash": "lift" },
+        "glazed": { "base": "washed", "kind": "glaze", "seconds": 0.0 },
+        "worked_up": { "base": "washed", "kind": "brush", "seconds": 0.0 },
+        "blocked_in": { "base": "worked_up", "brush": { "width": 0.02, "tolerance": 0.0 } },
+        "detailed": { "base": "worked_up", "brush": "sable_round" },
+        "scumbled": { "base": "worked_up", "brush": "dry_hog" }
     }
 }

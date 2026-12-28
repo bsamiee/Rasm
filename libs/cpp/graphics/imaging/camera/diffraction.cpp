@@ -6,10 +6,13 @@
 #include <cstdint>
 #include <expected>
 #include <numbers>
+#include <ranges>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "lens.h"
+#include "lens.hpp"
 
 namespace graphics::imaging {
 
@@ -23,11 +26,10 @@ using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::uint32_t widest_texture = 16384U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,7 +47,7 @@ auto sampled(const imaging_diffraction& diffraction, const scheduling_request& r
     constexpr float least = 256.0F;
     constexpr float samples_per_wave = 12.0F;
     constexpr float finest = 8.0F;
-    const auto narrowest = imaging_diffraction_narrowest(diffraction.radius, diffraction.dispersion);
+    const auto narrowest = imaging_diffraction_narrowest(diffraction);
     const auto turns = airy_zero * diffraction.iris.circumradius / (std::numbers::pi_v<float> * narrowest);
     const auto width = static_cast<float>(request.width) / diffraction.iris.squeeze;
     const auto height = static_cast<float>(request.height);
@@ -53,7 +55,7 @@ auto sampled(const imaging_diffraction& diffraction, const scheduling_request& r
     return {
         .pupil = static_cast<std::uint32_t>(std::clamp(std::ceil(margin * std::max(width, height) * turns), least, float{imaging_diffraction_pupil_limit})),
         .finer = static_cast<std::uint32_t>(
-            std::clamp(std::ceil(0.5F * samples_per_wave * turns / std::min(diffraction.iris.squeeze, 1.0F)), 1.0F, std::clamp(std::floor(float{widest_texture} / side), 1.0F, finest)))
+            std::clamp(std::ceil(0.5F * samples_per_wave * turns / std::min(diffraction.iris.squeeze, 1.0F)), 1.0F, std::clamp(std::floor(static_cast<float>(grid_longest_side) / side), 1.0F, finest)))
     };
 }
 
@@ -80,17 +82,20 @@ auto transformed(Plan& plan, const imaging_diffraction& diffraction, Resource wa
 
 // --- [PLANS]
 
-auto planned(const imaging_diffraction& diffraction, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("width", request.width, 1.0, widest_texture),
-        within("height", request.height, 1.0, widest_texture),
+auto planned(imaging_diffraction diffraction, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    diffraction.iris = opened(diffraction.iris);
+    const auto& bands = diffraction.bands;
+    auto beside = diffraction.glass;
+    beside.vanes = 0U;
+    return every(sized(request),
         within("radius", diffraction.radius, least_normal, greatest_finite),
         within("dispersion", diffraction.dispersion, 0.0, 1.0),
-        within("iris.squeeze", diffraction.iris.squeeze, least_normal, greatest_finite),
-        within("iris.circumradius", diffraction.iris.circumradius, least_normal, greatest_finite))
+        within("bands", std::min({bands.x, bands.y, bands.z}), std::max({bands.x, bands.y, bands.z}) > 0.0F ? least_normal : 0.0, greatest_finite),
+        within("iris.squeeze", diffraction.iris.squeeze, least_normal, greatest_finite))
         .transform([&] {
             Plan plan{request, imaging_diffraction_role_picture};
             const auto picture = plan.supplied(imaging_diffraction_role_aperture, plane(scheduling_format_any, 0U, 0U));
-            const bool drawn = picture != Resource::none || plan.holds(imaging_diffraction_role_pupil) || plan.wants(imaging_diffraction_role_pupil) || !lens_glass_clear(diffraction.glass);
+            const bool drawn = picture != Resource::none || plan.holds(imaging_diffraction_role_pupil) || plan.wants(imaging_diffraction_role_pupil) || !lens_glass_clear(beside);
             const auto sampling = sampled(diffraction, request);
             const auto pupil = drawn ? prepared_pupil(plan, diffraction, sampling, picture) : Resource::none;
             const auto waves = [&] {
@@ -100,9 +105,17 @@ auto planned(const imaging_diffraction& diffraction, const scheduling_request& r
                     transformed(plan, diffraction, pupil, sampling.pupil, axis(sampling, request.width, diffraction.iris.squeeze), plane(scheduling_format_rgba32_float, sampling.pupil, columns));
                 return transformed(plan, diffraction, across, sampling.pupil, axis(sampling, request.height, 1.0F), plane(scheduling_format_rgba16_float, columns, rows));
             };
-            plan.output({.function = "imaging_diffraction_star"},
-                as_role(imaging_diffraction_role_picture, plan.picture(scheduling_format_any)),
-                {.resources = {drawn ? waves() : Resource::none}, .records = {Record{diffraction}}});
+            const auto shown = plan.picture(plan.wants(imaging_diffraction_role_picture) ? scheduling_format_any : scheduling_format_rgba32_float);
+            const auto star = plan.run(
+                {.function = "imaging_diffraction_star"}, as_role(imaging_diffraction_role_picture, shown), {.resources = {drawn ? waves() : Resource::none}, .records = {Record{diffraction}}});
+            const auto longest = std::max(request.width, request.height);
+            const auto rings = [longest](scheduling_format format) { return plane(format, (longest / 2U) + 1U, 1U); };
+            std::ranges::for_each(std::views::repeat(star, plan.wants(imaging_diffraction_role_reach) ? 1 : 0), [&](Resource light) {
+                const auto brightest = plan.run({.function = "imaging_diffraction_rings", .weight = static_cast<float>(longest)}, rings(scheduling_format_r32_float), {.resources = {light}});
+                plan.output({.function = "imaging_diffraction_reach", .weight = static_cast<float>(longest)},
+                    as_role(imaging_diffraction_role_reach, rings(scheduling_format_any)),
+                    {.resources = {brightest}});
+            });
             return plan;
         });
 }

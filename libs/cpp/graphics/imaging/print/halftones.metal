@@ -128,20 +128,16 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     const uint3 position = grid_index();
     const float texel = process.texel_size;
     const float2 sheet = Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position.xy, texel);
-    const auto exposed = [&](const uint lane) {
-        const uint index = 4U * position.z + lane;
+    const auto exposed = [&](const uint index, const uint lane) {
+        const device Print_plate& plate = print_plates(process)[index];
+        const float2 point = exposed_place(process, index, sheet);
+        const float2 pictured = point - float2(process.place);
+        const Screen_bend bend = screen_bend(bends, float2(process.size), pictured);
+        const Screen_bend followed{bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, float2(process.size), pictured)};
         const auto toned = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), position.z)[lane]; };
-        const auto printed = [&] {
-            const device Print_plate& plate = print_plates(process)[index];
-            const float2 point = exposed_place(process, index, sheet);
-            const float2 pictured = point - float2(process.place);
-            const Screen_bend bend = screen_bend(bends, float2(process.size), pictured);
-            const Screen_bend followed{bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, float2(process.size), pictured)};
-            return exposed_edge(plate, thresholds, index, toned, point, texel, branch(seeded(process.screen), index), followed, process.separation.gain_compensation);
-        };
-        return index < metal::min(process.count, uint(plate_limit_count)) ? printed() : 0.5F;
+        return exposed_edge(plate, thresholds, index, toned, point, texel, branch(seeded(process.screen), index), followed, process.separation.gain_compensation);
     };
-    output.write(float4(exposed(0U), exposed(1U), exposed(2U), exposed(3U)), position.xy, position.z);
+    output.write(plate_lanes(process, position.z, 0.5F, exposed), position.xy, position.z);
 }
 
 [[kernel, required_threads_per_threadgroup(diffusion_tile_rows, 1, 1)]] void imaging_plate_diffusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -198,13 +194,9 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     const float resolved = screen_resolved(metal::min(span.x, span.y));
     const auto edges = [&](const float2 point) { return marks_edge(settings, point, texture_extent(raster), [&](const uint2 at) { return raster.read(at); }) / texel; };
     const auto mean = [&](const float2 point) { return 0.5F - area_average(raster, point / pitch, metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
-    const auto marked = [&](const uint lane) {
-        const uint index = 4U * group + lane;
-        const auto laid = [&] {
-            const float2 point = exposed_place(process, index, sheet) - float2(process.place) + 0.5F * float2(process.size);
-            return metal::mix(resolved < 1.0F ? mean(point) : float4(0.0F), resolved > 0.0F ? edges(point) : float4(0.0F), resolved)[lane];
-        };
-        return index < metal::min(process.count, uint(plate_limit_count)) ? laid() : 0.5F;
+    const auto marked = [&](const uint index, const uint lane) {
+        const float2 point = exposed_place(process, index, sheet) - float2(process.place) + 0.5F * float2(process.size);
+        return metal::mix(resolved < 1.0F ? mean(point) : float4(0.0F), resolved > 0.0F ? edges(point) : float4(0.0F), resolved)[lane];
     };
-    output.write(float4(marked(0U), marked(1U), marked(2U), marked(3U)), position);
+    output.write(plate_lanes(process, group, 0.5F, marked), position);
 }

@@ -23,7 +23,6 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "results.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -259,7 +258,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
         return complete(change(), [&] { return additions(subd, before, symmetry); });
     };
     const auto each_row = [&](std::predicate<ON_SubDComponentPtr> auto holds, values::Rhino_error refusal) {
-        return each(rows, naming(refused, [&](ON_SubDComponentPtr row) { return values::require(std::invoke(holds, row), refusal); }));
+        return each(rows, values::naming(refused, [&](ON_SubDComponentPtr row) { return values::require(std::invoke(holds, row), refusal); }));
     };
     const auto split = [&](rhino_component_index source, auto outcome, auto targets) {
         return complete(outcome, [&] {
@@ -446,7 +445,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
 }
 
 auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<const rhino_subd_component> rows, bool report, std::int32_t& refused) -> std::expected<Edit_report, values::Rhino_error> {
-    return traverse(rows, naming(refused, std::bind_front(component_of, std::cref(subd)))).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
+    return traverse(rows, values::naming(refused, std::bind_front(component_of, std::cref(subd)))).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
         ON_SimpleArray<ON_SubDComponentPtr> components;
         subd.GetMarkedComponents(true, ON__UINT8{0}, true, true, true, components);
         const auto marked = components | std::views::transform(&ON_SubDComponentPtr::ComponentIndex) | std::ranges::to<std::vector>();
@@ -466,7 +465,7 @@ auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<cons
 }
 
 extern "C" rhino_status rhino_subd_edit_apply(ON_Geometry* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, int32_t* refused) noexcept {
-    const auto summary = cleared(report, {.correspondence = rhino_subd_correspondence_kind_unknown, .affected = 0U, .has_affected_count = false, .reserved = {}});
+    const auto summary = values::cleared(report, {.correspondence = rhino_subd_correspondence_kind_unknown, .affected = 0U, .has_affected_count = false, .reserved = {}});
     return values::boundary(
         [&, receiver = values::receiver_of(changes)](ON_Geometry& lent, const rhino_subd_edit& request, std::int32_t& named) {
             return values::build_from(
@@ -483,7 +482,7 @@ extern "C" rhino_status rhino_subd_edit_apply(ON_Geometry* subd, const rhino_sub
         },
         borrowed(subd),
         borrowed(edit),
-        cleared(refused, -1));
+        values::cleared(refused, -1));
 }
 
 // --- [SYMMETRY]

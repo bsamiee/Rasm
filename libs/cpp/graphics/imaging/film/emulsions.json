@@ -2,5 +2,21 @@
     "Film_development": { "published": { "title": "As published", "image": "published", "agitation": 1.0, "inhibition": 1.0, "tint": [1.0, 1.0, 1.0], "tone": [1.0, 1.0, 1.0] } },
     "Film_stage": { "metered": { "title": "Metered exposure, published development", "crystal_size": 1.0, "halation_size": 1.0, "backing": 1.0, "development": "published" } },
     "Film_printing": { "timed": { "title": "Timed print", "timing": 1.0, "tracking": 0.8, "grade": 1.0, "enlargement": 1.0 } },
-    "Film_projection": { "xenon": { "title": "Xenon lamp", "lamp": { "temperature": 5400.0 }, "adaptation": 1.0, "flare": 0.002, "lens": 3.7 } }
+    "Film_projection": { "xenon": { "title": "Xenon lamp", "lamp": { "temperature": 5400.0 }, "adaptation": 1.0, "flare": 0.002, "lens": 3.7 } },
+    "Film_process": {
+        "daylight": { "title": "Daylight negative, printed", "camera": { "base": "metered", "stock": "vision3_250d" }, "print": { "base": "metered", "stock": "vision_2383" }, "printing": "timed", "projection": "xenon" },
+        "tungsten": { "base": "daylight", "title": "Tungsten negative, printed", "camera": { "stock": "vision3_500t" } },
+        "nostalgia": { "base": "daylight", "camera": { "stock": "portra_400", "stops": 0.7 } },
+        "silver": { "base": "daylight", "title": "Silver negative on print film", "camera": { "stock": "tri_x_400" } },
+        "removed_backing": { "base": "tungsten", "camera": { "backing": 0.0 } },
+        "bleach_bypass": { "base": "tungsten", "print": { "development": { "retained_silver": 1.0 } } },
+        "cross_process": { "base": "daylight", "title": "Slide film in negative chemistry", "camera": { "stock": "ektachrome_100d", "development": { "image": "exposed" } } },
+        "three_strip": { "base": "daylight", "title": "Three strips, dye transfer", "camera": { "stock": "three_strip" }, "print": { "stock": "dye_transfer" } },
+        "paper_print": { "base": "daylight", "camera": { "stock": "portra_400" }, "print": { "stock": "color_paper" }, "printing": { "enlargement": 8.0 } },
+        "silver_print": { "base": "daylight", "camera": { "stock": "tri_x_400" }, "print": { "stock": "silver_paper" }, "printing": { "enlargement": 8.0 } },
+        "scan": { "base": "daylight", "title": "Negative, scanned", "camera": { "stock": "portra_400" }, "print": { "stock": "scanner" } },
+        "slide": { "camera": { "base": "metered", "stock": "ektachrome_100d" }, "printing": "timed", "projection": "xenon" },
+        "kodachrome": { "base": "slide", "camera": { "stock": "kodachrome_64" } },
+        "instant": { "base": "slide", "camera": { "stock": "instant" } }
+    }
 }

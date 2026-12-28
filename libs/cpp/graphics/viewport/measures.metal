@@ -5,6 +5,7 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "measures.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,23 +30,20 @@ struct Moments {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void viewport_measured(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> scene [[texture(5)]],
     const constant viewport_measure& settings [[buffer(0)]],
     constant metal_light* const lamps [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const viewport_measure measure = settings;
     const viewport::View view = viewport::View::from(measure.camera);
-    const viewport::Surfaces surfaces{positions, normals, identities, depths, measure.camera.depth};
+    const viewport::Surfaces surfaces = given.surfaces(measure.camera);
     const viewport::Surface surface = surfaces.at(pixel, view);
     const float3 axis(measure.axis);
     const auto behind = [&] {
         const auto front = [&] {
             const float4 stored = scene.read(pixel);
-            return metal::is_null_texture(positions) ? measure.camera.depth(stored.r) : view.distance(stored);
+            return metal::is_null_texture(given.positions) ? measure.camera.depth(stored.r) : view.distance(stored);
         };
         const float gap = metal::is_null_texture(scene) ? 0.0F : view.distance(surface.position) - front();
         return present(gap, gap > measure.tolerance);
@@ -78,23 +76,18 @@ struct Moments {
     output.write(surface.coverage > 0.0F ? float4(read(), surface.coverage, 0.0F, 1.0F) : float4(0.0F), pixel);
 }
 
-[[kernel]] void viewport_normals_fitted(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
-    const constant viewport_normal_fit& settings [[buffer(0)]]) {
+[[kernel]] void viewport_normals_fitted(
+    const metal::texture2d<float, metal::access::write> output [[texture(0)]], const viewport::Surface_textures given, const constant viewport_normal_fit& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(settings.camera);
-    const viewport::Surfaces surfaces{positions, normals, identities, depths, settings.camera.depth};
+    const viewport::Surfaces surfaces = given.surfaces(settings.camera);
     const auto place = surfaces.placed(view);
     const float4 center = place(int2(pixel));
-    const float3 stored = sampled_normal(normals, pixel);
+    const float3 stored = sampled_normal(given.normals, pixel);
     const auto fitted = [&] {
         constexpr float least = 1.5F;
         const float2 here = shading::sample_position(pixel);
-        const auto named = [&](const uint2 at) { return read_or(identities, at, uint4(0U)).xy; };
-        const uint2 name = named(pixel);
+        const uint2 name = surfaces.named(pixel);
         const metal::float3x3 frame = shading::basis(-view.ray(here).direction, view.right);
         const float texel = view.texel(center.xyz);
         const float radius = metal::max(settings.reach / texel, least);
@@ -106,7 +99,7 @@ struct Moments {
             const float4 found = place(at);
             const float3 way = found.xyz - center.xyz;
             const float near = metal::max(1.0F - metal::length_squared(way) / (reach * reach), 0.0F);
-            const bool same = shading::covered(found) && metal::all(named(uint2(at)) == name);
+            const bool same = shading::covered(found) && metal::all(surfaces.named(uint2(at)) == name);
             return same ? held.with(way * frame, near * metal::saturate(found.w)) : held;
         });
         return frame * safe_normalize(float3(-around.slope(), 1.0F));

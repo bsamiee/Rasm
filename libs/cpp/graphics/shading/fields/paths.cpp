@@ -15,11 +15,14 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
 
 namespace {
+
+using data::outcomes::borrowed;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -97,11 +100,6 @@ struct Joined_node {
 
 #pragma clang unsafe_buffer_usage begin
 
-template <typename Item>
-auto records(Item* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::span<Item> {
-    return {first, first != nullptr ? count : 0UZ};
-}
-
 template <typename Item, typename Held>
 auto beyond(std::span<Held> held, std::size_t count) noexcept -> std::span<Item> {
     return {static_cast<Item*>(__builtin_assume_aligned(held.data() + held.size(), alignof(Item))), count};
@@ -161,17 +159,23 @@ auto node_over(std::span<const Box> children, std::size_t node) -> Joined_node {
     };
 }
 
-auto write_tree(std::span<const field_tree_leaf> leaves, std::span<const field_waypoint> waypoints, std::span<const field_path_extent> extents, float seam, field_tree& tree) -> void {
-    const auto sizes = level_sizes(static_cast<std::uint32_t>(leaves.size()));
-    auto header = field_tree{
-        .leaf_count = static_cast<std::uint32_t>(leaves.size()),
+auto layout_of(std::uint32_t leaves, std::uint32_t waypoints, float seam) -> field_tree {
+    const auto sizes = level_sizes(leaves);
+    field_tree header{
+        .leaf_count = leaves,
         .node_count = std::ranges::fold_left(sizes, std::uint32_t{}, std::plus{}),
         .level_count = static_cast<std::uint32_t>(sizes.size()),
-        .waypoint_count = static_cast<std::uint32_t>(waypoints.size()),
+        .waypoint_count = waypoints,
         .seam = seam,
         .first_node = {},
     };
     std::exclusive_scan(sizes.begin(), sizes.end(), std::begin(header.first_node), std::uint32_t{});
+    return header;
+}
+
+auto write_tree(std::span<const field_tree_leaf> leaves, std::span<const field_waypoint> waypoints, std::span<const field_path_extent> extents, float seam, field_tree& tree) -> void {
+    const auto sizes = level_sizes(static_cast<std::uint32_t>(leaves.size()));
+    auto header = layout_of(static_cast<std::uint32_t>(leaves.size()), static_cast<std::uint32_t>(waypoints.size()), seam);
     tree = header;
     const auto nodes = beyond<field_tree_node>(std::span{&tree, 1UZ}, header.node_count);
     const auto ordered = beyond<field_tree_leaf>(nodes, leaves.size());
@@ -354,13 +358,13 @@ size_t field_branches_bend(const field_branch_station* _Nullable const stations,
     const field_branch_bends* _Nonnull const bends,
     field_branch_station* _Nullable const bent,
     const size_t capacity) noexcept {
-    const auto given = records(stations, count);
+    const auto given = borrowed(stations, count);
     const Bends shape{*bends};
     const auto pieces = [&](const field_branch_station& station) { return station.parent > 0U ? 1UZ << shape.halvings() : 1UZ; };
     std::vector<std::size_t> last(given.size());
     std::transform_inclusive_scan(given.begin(), given.end(), last.begin(), std::plus{}, pieces, 0UZ);
     const auto total = last.empty() ? 0UZ : last.back();
-    const auto rows = records(bent, total <= capacity ? total : 0UZ);
+    const auto rows = borrowed(bent, total <= capacity ? total : 0UZ);
     std::ranges::for_each(std::views::indices(rows.empty() ? 0UZ : given.size()), [&](std::size_t row) {
         const auto& to = given[row];
         const auto parts = pieces(to);
@@ -389,11 +393,11 @@ size_t field_branches_bend(const field_branch_station* _Nullable const stations,
     return total;
 }
 
-size_t field_tree_size(const field_waypoint* _Nullable const waypoints, const uint32_t count) noexcept { return tree_bytes(2UZ * joined_count(records(waypoints, count)), count); }
+size_t field_tree_size(const field_waypoint* _Nullable const waypoints, const uint32_t count) noexcept { return tree_bytes(2UZ * joined_count(borrowed(waypoints, count)), count); }
 
 void field_tree_write(const field_waypoint* _Nullable const waypoints, const uint32_t count, const float corner, field_tree* _Nonnull const tree) noexcept {
     constexpr auto rounding = 0x1p-20F;
-    const Paths paths{records(waypoints, count)};
+    const Paths paths{borrowed(waypoints, count)};
     std::vector<double> along(paths.rows.size());
     std::vector<field_tree_leaf> leaves;
     leaves.reserve(2UZ * joined_count(paths.rows));
@@ -430,6 +434,8 @@ void field_tree_write(const field_waypoint* _Nullable const waypoints, const uin
 
 size_t field_outline_tree_size(const uint32_t leaf_count) noexcept { return tree_bytes(leaf_count, 0UZ); }
 
+field_tree field_outline_tree_layout(const uint32_t leaf_count, const float seam) noexcept { return layout_of(leaf_count, 0U, seam); }
+
 void field_outline_tree_write(const field_tree_leaf* _Nullable const leaves, const uint32_t leaf_count, const float seam, field_tree* _Nonnull const tree) noexcept {
-    write_tree(records(leaves, leaf_count), {}, {}, seam, *tree);
+    write_tree(borrowed(leaves, leaf_count), {}, {}, seam, *tree);
 }

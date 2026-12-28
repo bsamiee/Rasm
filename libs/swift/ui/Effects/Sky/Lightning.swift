@@ -53,7 +53,7 @@ public import SwiftUI
         return block.count < head
             ? .unchanged
             : EffectDraw(
-                ProceduralFunction.lightning, block.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_lightning_drawing.self) }, payload: Data(block.dropFirst(head)), colors: colors)
+                block.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_lightning_drawing.self) }, payload: Data(block.dropFirst(head)), colors: colors)
     }
 
     private func block(in size: CGSize, at time: Double) -> [UInt8] {
@@ -68,7 +68,7 @@ public import SwiftUI
         }
         let bends = field_branch_bends(
             displacement: max(0, jitter), roughness: min(max(roughness, 0), 1), depth: UInt32(min(max(depth, 0), 12)), drift: 0, facing: packed_float3(x: 0, y: 0, z: 1),
-            seed: .init(seed: Int32(bitPattern: seed), draw: Float(event).bitPattern, stream: Self.self))
+            seed: .init(seed: seed, draw: UInt32(truncatingIfNeeded: Int64(exactly: event) ?? .max), stream: "lightning"))
         let white = packed_float3(x: 1, y: 1, z: 1)
         var bolt = effect_lightning()
         bolt.channel = effect_lightning_channel(

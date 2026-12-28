@@ -17,8 +17,13 @@ final class ModelRays: Sendable {
         let origin: SIMD3<Double>
     }
 
+    private struct Mesh: Sendable {
+        let structure: any MTLAccelerationStructure
+        let heap: any MTLHeap
+    }
+
     private struct Held: Sendable {
-        var meshes: [ObjectIdentifier: any MTLAccelerationStructure] = [:]
+        var meshes: [ObjectIdentifier: Mesh] = [:]
         var placed: Placed?
         var rays: SurfaceRays?
     }
@@ -32,39 +37,34 @@ final class ModelRays: Sendable {
     }
 
     private func built(
-        for bodies: ModelBodies, as placed: Placed, reusing known: [ObjectIdentifier: any MTLAccelerationStructure], on device: any MTLDevice, graph: inout PassGraph
+        for bodies: ModelBodies, as placed: Placed, reusing known: [ObjectIdentifier: Mesh], on device: any MTLDevice, graph: inout PassGraph
     ) throws(RenderingError) -> SurfaceRays? {
         let shown = zip(bodies.scene.objects, bodies.numbering.members).filter { object, member in
-            !object.isHidden && !member.rows.isEmpty && placed.layers.allSatisfy { layer in layer.keepsSurfaces || !layer.holds(object.id) }
+            !object.isHidden && !member.rows.isEmpty && placed.layers.allSatisfy { layer in layer.keepsSurfaces || layer.castsShade || !layer.holds(object.id) }
         }
         let stored = shown.map { object, _ in object.mesh }.keyed { mesh in ObjectIdentifier(mesh.storage) }
-        let built = try stored.map { storage, mesh throws(RenderingError) in
-            let structure =
-                switch known[storage] {
-                case let structure?: structure
-                case nil: try graph.build(mesh.rayDescriptor, reading: [mesh.storage], label: "Viewport.MeshRays")
-                }
-            return (storage, structure)
-        }
-        let meshes = Dictionary(uniqueKeysWithValues: built)
+        let fresh = stored.filter { storage, _ in known[storage] == nil }.map { storage, mesh in (storage: storage, descriptor: mesh.rayDescriptor) }
+        let built = try fresh.isEmpty ? nil : graph.build(fresh.map(\.descriptor), label: "Viewport.MeshRays")
+        let added = built.map { built in zip(fresh, built.structures).map { row, structure in (row.storage, Mesh(structure: structure, heap: built.heap)) } } ?? []
+        let meshes = known.filter { storage, _ in stored[storage] != nil }.merging(added) { _, added in added }
         let rows = shown.compactMap { object, member in
-            meshes[ObjectIdentifier(object.mesh.storage)].map { structure in bodies.rows[member.rows.lowerBound].instance(of: structure, named: member.firstPart) }
+            meshes[ObjectIdentifier(object.mesh.storage)].map { mesh in bodies.rows[member.rows.lowerBound].instance(of: mesh.structure, named: member.firstPart) }
         }
-        let rays = try rows.isEmpty ? nil : instanced(rows, of: Array(meshes.values), on: device, graph: &graph)
+        let heaps = meshes.values.map { mesh in mesh.heap as any MTLAllocation }.keyed(by: ObjectIdentifier.init)
+        let rays = try rows.isEmpty ? nil : instanced(rows, in: Array(heaps.values), on: device, graph: &graph)
         graph.onSubmission(of: self) { [self] in held.withLock { held in held = Held(meshes: meshes, placed: placed, rays: rays) } }
         return rays
     }
 
     private func instanced(
-        _ rows: [MTLIndirectAccelerationStructureInstanceDescriptor], of meshes: [any MTLAccelerationStructure], on device: any MTLDevice, graph: inout PassGraph
+        _ rows: [MTLIndirectAccelerationStructureInstanceDescriptor], in heaps: [any MTLAllocation], on device: any MTLDevice, graph: inout PassGraph
     ) throws(RenderingError) -> SurfaceRays {
         let buffer = try device.buffer(copying: rows.span, label: "Viewport.Instances")
         let descriptor = MTL4InstanceAccelerationStructureDescriptor()
         descriptor.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: buffer.gpuAddress, length: UInt64(buffer.length))
         descriptor.instanceDescriptorType = .indirect
         (descriptor.instanceCount, descriptor.instanceDescriptorStride) = (rows.count, MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride)
-        let read = meshes.map { mesh in mesh as any MTLResource } + [buffer]
-        return SurfaceRays(try graph.build(descriptor, reading: read, label: "Viewport.ModelRays"), dependencies: meshes.map { mesh in mesh as any MTLAllocation })
+        return SurfaceRays(try graph.build(descriptor, reading: heaps + [buffer], label: "Viewport.ModelRays"), dependencies: heaps)
     }
 }
 

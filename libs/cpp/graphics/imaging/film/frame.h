@@ -75,20 +75,6 @@ static_assert(sizeof(Film_gauge) == 20U && alignof(Film_gauge) == 4U);
 static_assert(sizeof(Film_frame) == 44U && alignof(Film_frame) == 4U);
 static_assert(sizeof(Film_span) == 12U && alignof(Film_span) == 4U);
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-PRESET Film_gauge film_gauge_super35 = {.picture = {24890.0F, 18660.0F}, .pitch = 19000.0F, .rate = 24.0F};
-PRESET Film_gauge film_gauge_academy35 = {.picture = {21950.0F, 16000.0F}, .pitch = 19000.0F, .rate = 24.0F};
-PRESET Film_gauge film_gauge_vistavision = {.picture = {37720.0F, 24920.0F}, .pitch = 38000.0F, .travel = 1.5707964F, .rate = 24.0F};
-PRESET Film_gauge film_gauge_large65 = {.picture = {52480.0F, 23010.0F}, .pitch = 23750.0F, .rate = 24.0F};
-PRESET Film_gauge film_gauge_imax = {.picture = {70410.0F, 52630.0F}, .pitch = 71250.0F, .travel = 1.5707964F, .rate = 24.0F};
-PRESET Film_gauge film_gauge_super16 = {.picture = {12520.0F, 7410.0F}, .pitch = 7620.0F, .rate = 24.0F};
-PRESET Film_gauge film_gauge_standard16 = {.picture = {10260.0F, 7490.0F}, .pitch = 7620.0F, .rate = 24.0F};
-PRESET Film_gauge film_gauge_super8 = {.picture = {5790.0F, 4010.0F}, .pitch = 4234.0F, .rate = 18.0F};
-PRESET Film_gauge film_gauge_standard8 = {.picture = {4800.0F, 3510.0F}, .pitch = 3810.0F, .rate = 16.0F};
-PRESET Film_gauge film_gauge_still35 = {.picture = {36000.0F, 24000.0F}, .pitch = 38000.0F, .travel = 1.5707964F, .rate = 24.0F};
-PRESET Film_gauge film_gauge_medium645 = {.picture = {56000.0F, 41500.0F}, .pitch = 45000.0F, .rate = 24.0F};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #pragma clang diagnostic push

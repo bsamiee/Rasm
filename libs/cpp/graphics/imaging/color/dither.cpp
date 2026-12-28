@@ -9,6 +9,7 @@
 
 #include "blue_noise.h"
 #include "blue_noise.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -16,15 +17,19 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::Handle;
-using scheduling::listed;
+using scheduling::includes;
+using scheduling::memory;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
+using scheduling::supplies;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -32,26 +37,21 @@ using scheduling::within;
 // --- [REFUSALS]
 
 auto carried(const imaging_dither& dither, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double longest_side = 16384.0;
     const auto& threshold = dither.rounding.dither;
-    const auto holds = [&](std::uint32_t role) { return (request.held >> role & 1U) != 0U; };
     const auto spreads = [&] {
         return within("columns", dither.columns, 1.0, dither_tile_reach)
             .and_then([&] { return within("weight_count", dither.weight_count, dither.columns, std::min<std::uint32_t>(dither.columns * dither_tile_rows, palette_limit_weights)); })
             .and_then([&] { return within("rounding.dither.offset", threshold.offset, 0.0, dither.columns - 1U); });
     };
     const auto screened = [&] {
-        const bool held = holds(imaging_dither_role_thresholds);
         const bool reads = threshold.source == threshold_code_screen || threshold.source == threshold_code_picture;
-        const double least = threshold.source == threshold_code_masks && !held ? 1.0 : 0.0;
-        return every(within("thresholds", held ? 1.0 : 0.0, reads ? 1.0 : 0.0, 1.0), within("mask.frames", dither.mask.frames, least, noise_mask_limit_texels)).and_then([&] {
+        const double least = threshold.source == threshold_code_masks && !includes(request.held, imaging_dither_role_thresholds) ? 1.0 : 0.0;
+        return every(supplies(request, imaging_dither_role_thresholds, "thresholds", reads), within("mask.frames", dither.mask.frames, least, noise_mask_limit_texels)).and_then([&] {
             const auto texels = std::uint64_t{dither.mask_side} * dither.mask_side * dither.mask.frames;
             return within("mask_side", texels, least, noise_mask_limit_texels);
         });
     };
-    return every(within("width", request.width, 1.0, longest_side), within("height", request.height, 1.0, longest_side))
-        .and_then([&] { return within("scene", holds(imaging_dither_role_scene) ? 1.0 : 0.0, 1.0, 1.0); })
-        .and_then([&] { return dither.weight_count > 0U ? spreads() : screened(); });
+    return sized(request).and_then([&] { return supplies(request, imaging_dither_role_scene, "scene"); }).and_then([&] { return dither.weight_count > 0U ? spreads() : screened(); });
 }
 
 // --- [PASSES]
@@ -59,7 +59,7 @@ auto carried(const imaging_dither& dither, const scheduling_request& request) ->
 auto diffused(Plan& plan, const imaging_dither& dither, const std::vector<Resource>& reads, const scheduling_resource& picture) -> void {
     const auto rows = static_cast<std::uint32_t>(dither.weight_count) / dither.columns;
     imaging_diffusion record{.rounding = dither.rounding, .columns = dither.columns, .rows = rows, .weights = {}};
-    std::ranges::copy(listed(dither.weights, dither.weight_count), std::ranges::begin(record.weights));
+    std::ranges::copy(borrowed(dither.weights, dither.weight_count), std::ranges::begin(record.weights));
     const auto written = plan.result(picture.role, picture);
     std::vector<scheduling_argument> arguments{plan.bound({}, written, scheduling_access_written)};
     std::ranges::for_each(reads, [&](Resource read) {
@@ -68,8 +68,7 @@ auto diffused(Plan& plan, const imaging_dither& dither, const std::vector<Resour
         argument.reach[1] = dither_tile_rows + 1U;
         arguments.push_back(argument);
     });
-    const auto carry = (std::uint64_t{rows} * dither_tile_span * sizeof(packed_float3) + 15U) / 16U * 16U;
-    arguments.push_back({.kind = scheduling_argument_kind_memory, .slot = 0U, .size = carry});
+    arguments.push_back(memory(0U, std::uint64_t{rows} * dither_tile_span * sizeof(packed_float3)));
     plan.add({.function = "imaging_diffused",
                  .grid = {(picture.extent[0] + dither_tile_width - 1U) / dither_tile_width, (picture.extent[1] + dither_tile_height - 1U) / dither_tile_height, 1U},
                  .unit = scheduling_unit_groups,

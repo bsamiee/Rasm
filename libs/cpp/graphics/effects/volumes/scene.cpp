@@ -13,15 +13,18 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/reconstruction/history.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "matter.hpp"
 
 namespace graphics::effects {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::buffer;
@@ -29,8 +32,8 @@ using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::Handle;
+using scheduling::includes;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -38,8 +41,6 @@ using scheduling::Resource;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto most_pixels = 16384.0;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -104,7 +105,7 @@ auto farthest(const packed_float4& eye, std::span<const effect_volume> volumes) 
 }
 
 auto stated_volumes(const effect_volume_scene& scene) -> std::vector<effect_volume> {
-    return listed(scene.volumes, std::min<std::size_t>(scene.volume_count, effect_volume_most)) | std::views::transform(boxed) | std::ranges::to<std::vector>();
+    return borrowed(scene.volumes, std::min<std::size_t>(scene.volume_count, effect_volume_most)) | std::views::transform(boxed) | std::ranges::to<std::vector>();
 }
 
 auto froxels_of(const effect_volume_scene& scene, std::span<const effect_volume> volumes) -> effect_froxels {
@@ -138,9 +139,9 @@ struct Lit_scene {
     explicit Lit_scene(const effect_volume_scene& scene)
         : volumes{stated_volumes(scene)},
           filled{0U},
-          lamps{listed(scene.lamps, std::min<std::size_t>(scene.lamp_count, effect_volume_most_lamps))},
-          masks{listed(scene.masks, std::min<std::size_t>(scene.mask_count, light_most_masks))},
-          shades{listed(scene.shades, std::min<std::size_t>(scene.shade_count, effect_volume_most_shades))},
+          lamps{borrowed(scene.lamps, std::min<std::size_t>(scene.lamp_count, effect_volume_most_lamps))},
+          masks{borrowed(scene.masks, std::min<std::size_t>(scene.mask_count, light_most_masks))},
+          shades{borrowed(scene.shades, std::min<std::size_t>(scene.shade_count, effect_volume_most_shades))},
           frame{
               .view = scene.view,
               .volumes = 0U,
@@ -185,7 +186,7 @@ constexpr auto grid(scheduling_format format, const std::array<std::uint32_t, 3>
 auto accepted(const effect_volume_scene& scene, const scheduling_request& request, const Lit_scene& lit) -> std::expected<void, scheduling_refusal> {
     const auto& view = scene.view;
     const auto given = [&](const char* control, std::uint32_t first, std::uint32_t most, std::uint64_t number, std::uint32_t row) {
-        const bool held = number == 0U || (number <= most && (request.held >> (first + number - 1U) & 1U) != 0U);
+        const bool held = number == 0U || (number <= most && includes(request.held, first + number - 1U));
         return within(control, number, 0.0, held ? number : 0U, row);
     };
     const auto shown = [&](const char* control, const metal_filtered_texture& picture, std::uint32_t row) {
@@ -213,8 +214,8 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
         within("lamp_count", scene.lamp_count, 0.0, effect_volume_most_lamps),
         within("mask_count", scene.mask_count, 0.0, light_most_masks),
         within("shade_count", scene.shade_count, 0.0, effect_volume_most_shades),
-        within("view.camera.lens.width", request.width, 1.0, most_pixels),
-        within("view.camera.lens.height", request.height, 1.0, most_pixels),
+        within("view.camera.lens.width", request.width, 1.0, grid_longest_side),
+        within("view.camera.lens.height", request.height, 1.0, grid_longest_side),
         within("view.march.samples", view.march.samples, 1.0, metal_march_most_samples),
         within("view.march.octaves", view.march.octaves, 0.0, metal_march_most_octaves),
         within("view.shadow_samples", view.shadow_samples, 1.0, effect_volume_most_shadow_samples),
@@ -222,7 +223,7 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
         within("view.up", std::hypot(view.up.x, view.up.y, view.up.z), 0.999, 1.001),
         within("view.cells", view.cells, 8.0, effect_volume_most_cells),
         within("view.slices", view.slices, 1.0, effect_volume_most_slices),
-        within("view.pixels", view.pixels, 1.0, most_pixels))
+        within("view.pixels", view.pixels, 1.0, grid_longest_side))
         .and_then([&] { return each_row(stated_volumes(scene), whole); })
         .and_then([&] { return each_row(lit.lamps, shines); })
         .and_then([&] { return each_row(lit.masks, [&](const light_mask& mask, std::uint32_t row) { return shown("masks.picture", mask.picture, row); }); })

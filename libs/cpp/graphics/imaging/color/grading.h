@@ -427,12 +427,6 @@ template <typename Table>
 
 [[gnu::always_inline]] inline auto hue_curve_applied(const float3 color, const Hue_curve_parameters parameters) -> float3 { return hue_curve_from(color, parameters, parameters.curves); }
 
-template <typename T>
-inline auto window_weight(const T offset, const T width, const T softness) -> T {
-    const T outside = metal::abs(offset) - 0.5F * width;
-    return metal::select(T(outside <= 0.0F), 1.0F - smootherstep(metal::saturate(safe_div(outside, softness))), softness > 0.0F);
-}
-
 template <typename Table>
 inline auto selective_color_from(const float3 color, const Selective_color_parameters parameters, const Table families) -> float3 {
     const float3 light = metal::max(color, 0.0F);

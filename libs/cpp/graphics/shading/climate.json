@@ -1,7 +1,7 @@
 {
     "shading_climate": {
         "london": {
-            "source": "Met Office averages 1991 to 2020 for Heathrow. Humidity, and rate, wind and bearing of the rain with their constancy, from its hourly reports of 2011 to 2020 (NOAA global hourly). Dust of a British town center, 1989. Sulfur and chloride assumed. Spread fitted to the days that freeze and thaw",
+            "source": "Met Office averages 1991 to 2020 for Heathrow. Humidity, and rate, wind and bearing of the rain with their constancy, from its hourly reports of 2011 to 2020 (NOAA global hourly). Dust of a British town center, 1989. Sulfur and chloride assumed. Spread fitted to the days that freeze and thaw. Hydrogen sulfide within the 0.11 to 0.33 ppb of open air (ATSDR 2016)",
             "latitude": 0.8985,
             "elevation": 25,
             "temperature": 284.85,
@@ -24,11 +24,12 @@
             "roughness": 0.03,
             "dust": 100.0,
             "sulfur": 15.0,
-            "chloride": 5.0
+            "chloride": 5.0,
+            "sulfide": 2e-10
         },
-        "london_smoke": { "base": "london", "source": "London while it burned coal. Soot of 314 tons a square mile in a year, 1924. Sulfur dioxide of nearly 200 ug/m3 to 1880 (Brimblecombe 1977), settling at 0.8 of that by ISO 9223", "dust": 340.0, "sulfur": 160.0 },
+        "london_smoke": { "base": "london", "source": "London while it burned coal. Soot of 314 tons a square mile in a year, 1924. Sulfur dioxide of nearly 200 ug/m3 to 1880 (Brimblecombe 1977), settling at 0.8 of that by ISO 9223. Hydrogen sulfide assumed at the 1 ppb towns stay below today", "dust": 340.0, "sulfur": 160.0, "sulfide": 1e-9 },
         "rome": {
-            "source": "WMO normals 1991 to 2020 for Ciampino, sunshine of Rome Urbe. Wind, and rate, wind and bearing of the rain with their constancy from the hourly reports of its airport, 2011 to 2020 (NOAA global hourly). Dust, sulfur and chloride assumed. Spread fitted to the days that freeze and thaw",
+            "source": "WMO normals 1991 to 2020 for Ciampino, sunshine of Rome Urbe. Wind, and rate, wind and bearing of the rain with their constancy from the hourly reports of its airport, 2011 to 2020 (NOAA global hourly). Dust, sulfur and chloride assumed. Spread fitted to the days that freeze and thaw. Hydrogen sulfide within the 0.11 to 0.33 ppb of open air (ATSDR 2016)",
             "latitude": 0.7295,
             "elevation": 129,
             "temperature": 288.95,
@@ -51,10 +52,11 @@
             "roughness": 0.03,
             "dust": 100.0,
             "sulfur": 10.0,
-            "chloride": 10.0
+            "chloride": 10.0,
+            "sulfide": 2e-10
         },
         "isfahan": {
-            "source": "WMO normals 1991 to 2020. Rate, wind and bearing of the rain with their constancy from the hourly reports of its airport, 2011 to 2020 (NOAA global hourly). Dust measured around the city, 2017. Sulfur and chloride assumed. Spread fitted to the days that freeze and thaw",
+            "source": "WMO normals 1991 to 2020. Rate, wind and bearing of the rain with their constancy from the hourly reports of its airport, 2011 to 2020 (NOAA global hourly). Dust measured around the city, 2017. Sulfur and chloride assumed. Spread fitted to the days that freeze and thaw. Hydrogen sulfide within the 0.11 to 0.33 ppb of open air (ATSDR 2016)",
             "latitude": 0.5693,
             "elevation": 1550,
             "temperature": 290.15,
@@ -77,10 +79,11 @@
             "roughness": 0.03,
             "dust": 170.0,
             "sulfur": 20.0,
-            "chloride": 1.0
+            "chloride": 1.0,
+            "sulfide": 2e-10
         },
         "yazd": {
-            "source": "WMO normals 1991 to 2020. Rate, wind and bearing of the rain with their constancy from the hourly reports of its airport, 2011 to 2020 (NOAA global hourly). Dust measured in the city, 2005 and 2006. Sulfur and chloride assumed. Spread fitted to the days that freeze and thaw",
+            "source": "WMO normals 1991 to 2020. Rate, wind and bearing of the rain with their constancy from the hourly reports of its airport, 2011 to 2020 (NOAA global hourly). Dust measured in the city, 2005 and 2006. Sulfur and chloride assumed. Spread fitted to the days that freeze and thaw. Hydrogen sulfide within the 0.11 to 0.33 ppb of open air (ATSDR 2016)",
             "latitude": 0.5568,
             "elevation": 1230,
             "temperature": 293.45,
@@ -103,10 +106,11 @@
             "roughness": 0.03,
             "dust": 215.0,
             "sulfur": 5.0,
-            "chloride": 1.0
+            "chloride": 1.0,
+            "sulfide": 2e-10
         },
         "hamburg_harbor": {
-            "source": "WMO normals 1991 to 2020 for Fuhlsbuettel. Wind of 2021. Rate, wind and bearing of the rain with their constancy from the hourly reports of its airport, 2011 to 2020 (NOAA global hourly). Dust of a British industrial area, 1989. Sulfur and chloride assumed. Spread fitted to the days that freeze and thaw",
+            "source": "WMO normals 1991 to 2020 for Fuhlsbuettel. Wind of 2021. Rate, wind and bearing of the rain with their constancy from the hourly reports of its airport, 2011 to 2020 (NOAA global hourly). Dust of a British industrial area, 1989. Sulfur and chloride assumed. Spread fitted to the days that freeze and thaw. Hydrogen sulfide within the 0.11 to 0.33 ppb of open air (ATSDR 2016)",
             "latitude": 0.936,
             "elevation": 11,
             "temperature": 282.85,
@@ -129,7 +133,8 @@
             "roughness": 0.03,
             "dust": 150.0,
             "sulfur": 15.0,
-            "chloride": 30.0
+            "chloride": 30.0,
+            "sulfide": 2e-10
         },
         "museum_room": {
             "source": "Assumed, apart from its light, sulfur, chloride and dust. Hydrogen sulfide within the 86 to 600 parts in 1e12 quoted for museum rooms",
@@ -149,9 +154,9 @@
             "chloride": 0.5,
             "sulfide": 2e-10
         },
-        "cellar": { "source": "Assumed", "latitude": 0.8727, "temperature": 285.15, "temperature_season": 2.0, "temperature_day": 0.2, "temperature_spread": 0.5, "humidity": 0.85, "humidity_season": 0.05, "wind": 0.05, "roughness": 0.001, "rain_rate": 1.0, "dust": 5.0, "sulfur": 1.0, "chloride": 0.5 },
+        "cellar": { "source": "Assumed", "latitude": 0.8727, "temperature": 285.15, "temperature_season": 2.0, "temperature_day": 0.2, "temperature_spread": 0.5, "humidity": 0.85, "humidity_season": 0.05, "wind": 0.05, "roughness": 0.001, "rain_rate": 1.0, "dust": 5.0, "sulfur": 1.0, "chloride": 0.5, "sulfide": 2e-10 },
         "rural": {
-            "source": "Air of a farmed plain as ISO 9223 divides it. All but temperature, humidity, rain, sulfur and chloride assumed, its rain driven as at Heathrow",
+            "source": "Air of a farmed plain as ISO 9223 divides it. All but temperature, humidity, rain, sulfur and chloride assumed, its rain driven as at Heathrow. Hydrogen sulfide within the 0.11 to 0.33 ppb of open air (ATSDR 2016)",
             "latitude": 0.87,
             "temperature": 283.0,
             "temperature_season": 8.0,
@@ -172,7 +177,8 @@
             "roughness": 0.03,
             "dust": 50.0,
             "sulfur": 2.0,
-            "chloride": 3.0
+            "chloride": 3.0,
+            "sulfide": 2e-10
         },
         "indoor": {
             "base": "rural",
@@ -193,8 +199,7 @@
             "roughness": 0.001,
             "dust": 20.0,
             "sulfur": 1.0,
-            "chloride": 0.5,
-            "sulfide": 2e-10
+            "chloride": 0.5
         },
         "sheltered": { "base": "rural", "source": "Air under an open roof in a town as ISO 9223 divides it. All but temperature, humidity, rain, sulfur and chloride assumed", "temperature": 284.0, "humidity": 0.76, "rain": 0.0, "rain_days": 0.0, "dust": 100.0, "sulfur": 10.0, "chloride": 4.0 },
         "urban": { "base": "rural", "source": "Air of a town as ISO 9223 divides it. All but temperature, humidity, rain, sulfur and chloride assumed", "temperature": 284.0, "humidity": 0.76, "rain": 0.65, "dust": 100.0, "sulfur": 15.0, "chloride": 5.0 },

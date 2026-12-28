@@ -15,7 +15,8 @@ public sealed class NavigableText(AccessibilityNode node, Option<TextSession> en
     public Option<string> Content
         => Session.Map(static session => session.Selection.Text)
             || node.Properties.Value.Filter(_ => node.Properties.Range.IsNone)
-            || node.Properties.Label.Filter(_ => !node.Properties.Secret && node.IsWritten);
+            || node.Properties.Label.Filter(_ => !node.Properties.Secret && node.IsWritten)
+            || node.StatusAlone;
 
     public int Length => Content.Map(static content => content.Length).IfNone(0);
     public bool Navigable => node.HasText && !node.Properties.Secret;

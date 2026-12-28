@@ -155,8 +155,12 @@ public sealed record Measurement<T> where T : notnull {
         Seq<(double, Limit)> Settled(Seq<double> values) => values.Map(number => (number, Scale.Nearest(number))).Strict();
     }
 
-    private Option<Error> Refusal(Seq<(double Number, Limit Stop)> limits)
-        => limits.Choose(item => item.Stop.Refusal.Map(reason => Error.New(reason.Code,
-            Messages.Of(typeof(Measurement<T>).Assembly).Write(Format.Culture, item.Number > item.Stop.At ? "Limit.Above" : "Limit.Below",
-                ("limit", Format.Write(Scale.Notation, item.Stop.At))), reason))).Head;
+    private Option<Error> Refusal(Seq<(double Number, Limit Stop)> limits) {
+        return limits.Choose(item => item.Stop.Refusal.Map(reason => Error.New(reason.Code, Said(item.Number, item.Stop), reason))).Head;
+
+        string Said(double number, double stop)
+            => Some(number > stop ? Scale.High : Scale.Low).Filter(end => end.Excluded || number.Equals(stop)).Bind(_ => Scale.Extent(Format))
+                .IfNone(() => Messages.Of(typeof(Measurement<T>).Assembly).Write(Format.Culture, number > stop ? "Limit.Above" : "Limit.Below",
+                    ("limit", Format.Write(Scale.Notation, stop))));
+    }
 }

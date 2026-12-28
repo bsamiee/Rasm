@@ -352,7 +352,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                .FoldM(Seq<(Positioned Pin, OrientedBox Bounds)>(),
                    (held, label) => Color(label.Ink).Map(ink => Lettered(label, ink, ground, held).Fold(held, static (all, placed) => all.Add(placed)))).As()
            select (View)new View.Plotted(new PlotPlane.Cartesian(range, range), pins.Somes() + labels.Map(static label => label.Pin)) {
-               BoxSizing = new BoxSizing(new Sizing.Fixed(side), new Sizing.Fixed(side)),
+               Width = new Sizing.Fixed(side), Height = new Sizing.Fixed(side),
                Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ground))) } : ViewStyle.Unpainted),
            };
 

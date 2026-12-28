@@ -161,7 +161,7 @@ struct Patch_batch {
             const float3 color = seeded_part ? float3(plant.head_color) : float3(plant.colors[section]);
             const float open = metal::mix(1.0F - cover.shade, 1.0F, metal::smoothstep(0.0F, 0.8F, t));
             shape.set_vertex(start + index,
-                Blade_point{clip * float4(point, 1.0F), point, half3(facing), half3(color * bright), half3(seeded_part ? float3(0.0F) : float3(plant.passed)), half2(open, plant.gloss)});
+                Blade_point{clip * float4(point, 1.0F), point, half3(facing), half3(color * bright), half3(seeded_part ? float3(0.0F) : float3(plant.passed)), half2(float2(open, plant.gloss))});
         });
         each(Steps<3U * blade_triangles>(), [&](const uint corner) { shape.set_index(3U * blade_triangles * rank + corner, metal::uchar(start + corner / 3U + corner % 3U)); });
     });

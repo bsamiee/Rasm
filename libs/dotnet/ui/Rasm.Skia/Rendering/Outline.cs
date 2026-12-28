@@ -9,9 +9,9 @@ namespace Rasm.Skia.Rendering;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curve, SKRect Frame, float Offset, float Inset, float Turn, int Weight) {
+internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curve, SKRect Frame, float Offset, float Inset, float Turn, bool Mirrored, int Weight) {
     internal static OutlineKey Of(Shape shape, LayoutNode layout, SKRect frame, float offset)
-        => new(shape, layout.Corners, layout.Style.Curve, frame, offset, layout.Style[LengthProperty.Inset], layout.Style.Cascaded.Turn.IfNone(0f),
+        => new(shape, layout.Corners, layout.Style.Curve, frame, offset, layout.Style[LengthProperty.Inset], layout.Style.Cascaded.Turn.IfNone(0f), layout.Mirrors && shape is Shape.Icon { Mirrors: true },
             shape.Weighted ? layout.Style.Type.Face.Combine(layout.Style.Face).Weight.IfNone((int)SKFontStyleWeight.Normal) : (int)SKFontStyleWeight.Normal);
 
     internal static OutlineKey Glyph(Shape.Icon shape, LayoutNode layout, SKRect box) => Of(shape, layout, box, 0f) with { Inset = 0f, Turn = 0f };
@@ -91,9 +91,10 @@ internal abstract class Outline : IDisposable {
     private static Fin<Outline> Built(OutlineKey key)
         => key switch {
             { Shape: Shape.Rounded or Shape.Capsule, Turn: 0f } when key.Curve == CornerCurve.Circular => new Rounded(key),
-            { Turn: 0f } => Lowered(key).Map(static path => (Outline)new Traced(path)),
+            { Turn: 0f, Mirrored: false } => Lowered(key).Map(static path => (Outline)new Traced(path)),
             _ => Lowered(key).Map(path => (Outline)new Traced(path.Using(owned => Built(builder =>
-                builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))),
+                builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)
+                    .PostConcat(SKMatrix.CreateScale(key.Mirrored ? -1f : 1f, 1f, key.Frame.MidX, key.Frame.MidY))))))),
         };
 
     // --- [DRAWING]

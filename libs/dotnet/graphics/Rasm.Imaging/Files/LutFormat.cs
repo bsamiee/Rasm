@@ -631,7 +631,7 @@ public sealed partial class LutFormat {
 
     internal static Fin<ColorTransform> Lattice(int size, ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain,
         LutInterpolation interpolation = LutInterpolation.Tetrahedral)
-        => Lut3D.From(size, rows, domain.Low, domain.High).Map(lattice => (ColorTransform)new ColorTransform.Cube(lattice, interpolation));
+        => ColorTransform.Cube.From(size, rows, domain.Low, domain.High, interpolation).Map(static ColorTransform (cube) => cube);
 
     internal static Int128 Cubed(int size) => (Int128)size * size * size;
 

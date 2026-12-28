@@ -46,19 +46,14 @@
         "name": "polyhaven-corrugated-iron",
         "reference": "Corrugated Iron_Poly Haven",
         "width": 1.1200000047683716,
-        "formed": [
-            { "stage": "material_profile", "base": "corrugated" },
-            { "stage": "material_alloy", "base": "zinc" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
-            { "stage": "material_corrosion", "base": "white_rust" }
-        ]
+        "formed": [{ "chain": "corrugated_sheets" }, { "stage": "material_alloy", "base": "zinc" }, { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" }, { "stage": "material_corrosion", "base": "white_rust" }]
     },
     {
         "name": "polyhaven-blue-metal-plate",
         "reference": "Blue Metal Plate_Poly Haven",
         "width": 2.5,
         "formed": [
-            { "stage": "material_profile", "base": "lapped_plates" },
+            { "chain": "lapped_plates" },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
             { "stage": "material_paint", "coats": [{ "name": "finish", "base": "plate_blue" }] },

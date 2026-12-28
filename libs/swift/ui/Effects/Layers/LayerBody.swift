@@ -10,40 +10,21 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum LayerFunction: String, EffectFunction {
-    case body = "effect_layer_body"
-    case styles = "effect_layer_styles"
-    case finish = "effect_layer_finish"
-    case sweep = "effect_layer_sweep"
-    case tube = "effect_layer_tube"
-    case bleed = "effect_layer_bleed"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? { rawValue }
-    var usage: Shader.UsageType {
-        switch self {
-        case .body, .styles, .finish: .layerEffect
-        case .sweep, .tube, .bleed: .colorEffect
-        }
-    }
-}
-
 @MemberwiseInit(.public) public struct LayerBody: RenderedEffect {
     @unsafe internal struct Lowered {
         let record: effect_layer_body
-        let regions: [effect_layer_region]
+        let edge: LayerEdge
         let styles: [effect_layer_style]
         let lines: [effect_layer_line]
         let lamps: [metal_light]
         let knots: [field_knot]
         let corners: [field_section_corner]
         let colors: [SIMD4<Float>]
-        let image: Image?
         let reach: Float
         let spread: Float
 
         var rows: Data {
-            unsafe Data(elements: regions) + Data(elements: styles) + Data(elements: lines) + Data(elements: lamps) + Data(elements: knots) + Data(elements: corners)
+            unsafe edge.rows(followedBy: Data(elements: styles) + Data(elements: lines) + Data(elements: lamps) + Data(elements: knots) + Data(elements: corners))
         }
     }
 
@@ -61,20 +42,16 @@ internal enum LayerFunction: String, EffectFunction {
     public var authoredColors: Set<Color> {
         styles.reduce((surface?.colors ?? []).union(flakes?.color.authored ?? []).union(LayerLighting().colors)) { held, style in held.union(style.authoredColors) }
     }
-    public var degradesOnReduceTransparency: Bool {
-        let record = unsafe lowered(in: EffectFrame(size: .zero)).record
-        return unsafe record.backing.opacity > 0 && withUnsafePointer(to: record) { body in unsafe effect_layer_body_passes(body) }
-    }
+    public var degradesOnReduceTransparency: Bool { surface?.passes ?? false }
 
-    public var withoutTransparency: Self {
-        let straight = LayerLamp(placement: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1)), intensity: .pi)
-        return degradesOnReduceTransparency
-            ? with { body in
-                body.surface?.material = .opaque(.theme(\.surface), roughness: 1, index: 1)
-                body.surface?.backing = LayerBacking(thickness: surface?.backing.thickness ?? 0)
-                (body.surface?.front, body.surface?.back, body.surface?.content) = (.plain, .plain, outline.liesOverPart ? .beneath : .color)
-                body.surface?.lighting = LayerLighting(lamps: [straight], room: LayerRoom(intensity: 0))
-            } : self
+    public var withoutTransparency: Self { degradesOnReduceTransparency ? with { body in body.surface = surface?.solid(showing: outline.liesOverPart ? .beneath : .color) } : self }
+
+    @unsafe private func finish(over body: effect_layer_body, in frame: EffectFrame) -> effect_layer_finish? {
+        unsafe foil == nil && flakes == nil
+            ? nil
+            : effect_layer_finish(
+                body: body, flakes: flakes?.scatter.record(at: frame.context.time, stream: "flakes") ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
+                foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -83,36 +60,41 @@ internal enum LayerFunction: String, EffectFunction {
         let pixel = Float(frame.context.pixelLength)
         let reach = unsafe CGSize.square(max(lowered.reach, pixel))
         let spread = unsafe lowered.spread(in: frame.bounds.size, over: pixel)
-        let images = unsafe [lowered.image, heights]
-        switch (foil, flakes) {
-        case (nil, nil):
-            return unsafe EffectDraw(surface == nil ? LayerFunction.styles : .body, record, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
-        case (let foil, let flakes):
-            let finish = unsafe effect_layer_finish(
-                body: record, flakes: flakes?.scatter.record(at: frame.context.time).elements ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
-                foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
-            return unsafe EffectDraw(LayerFunction.finish, finish, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
+        let picture = unsafe (lowered.edge.image ?? heights).map(FieldPicture.image)
+        let refusal: InlinePass.Requirement? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : nil
+        let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? []
+        return switch unsafe (finish(over: record, in: frame), surface) {
+        case (let finish?, _):
+            unsafe EffectDraw(finish, members: driven, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+        case (nil, nil): unsafe EffectDraw(effect_layer_styles(body: record), payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+        case (nil, .some): unsafe EffectDraw(record, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
         }
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let (source, target) = (try textures.content(), textures.destination)
-        switch (foil, flakes) {
-        case (nil, nil):
-            let rows = unsafe SheetRows([RegionGroup(frame: frame.bounds, outline: outline, style: RegionStyle(surface: surface, styles: styles))], in: frame, stored: target.pixelFormat)
-            let reads = UInt32(frame.reads())
-            let plan = Pass.Plan(
-                size: SIMD2(target.width, target.height), reading: [effect_layer_role.layer: .texture(source), .beside: textures.picture.map { picture in .texture(picture) }],
-                writing: [effect_layer_role.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)
-            ) { request, storage, bytes, refusal in
-                unsafe rows.withLayers { layers in
-                    let none = packed_float4(x: 0, y: 0, z: 0, w: 0)
-                    let drawing = unsafe effect_layer_drawing(layer: layers[0], margin: none, pixel: rows.pixel, encoding: rows.encoding, reads: reads)
+        let source = try textures.given()
+        switch flakes?.scatter.members(at: \effect_layer_finish.flakes).first {
+        case .some: try draw(in: frame).encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image)
+        case nil: try graph.encode(plan(from: source, beside: textures.picture, into: textures.destination, in: frame))
+        }
+    }
+
+    private func plan(from source: (any MTLTexture)?, beside picture: (any MTLTexture)?, into target: any MTLTexture, in frame: EffectFrame) -> Pass.Plan {
+        let finish = unsafe finish(over: effect_layer_body(), in: frame).map { finish in unsafe Data(elements: [finish]) }
+        let rows = unsafe SheetRows([RegionGroup(frame: frame.bounds, outline: outline, style: RegionStyle(surface: surface, styles: styles))], in: frame, stored: target.pixelFormat)
+        let (margin, reads) = (frame.margin, UInt32(frame.reads()))
+        return Pass.Plan(
+            size: SIMD2(target.width, target.height), reading: [effect_layer_role.layer: source.map { source in .texture(source) }, .beside: picture.map { picture in .texture(picture) }],
+            writing: [effect_layer_role.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)
+        ) { request, storage, bytes, refusal in
+            unsafe rows.withLayers { layers in
+                let planned = { (finish: UnsafePointer<effect_layer_finish>?) in
+                    let drawing = unsafe effect_layer_drawing(layer: layers[0], finish: finish, margin: margin, pixel: rows.pixel, encoding: rows.encoding, reads: reads)
                     return unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) }
                 }
+                let held = unsafe finish?.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_finish.self) }
+                return unsafe held.map { held in unsafe withUnsafePointer(to: held) { place in unsafe planned(place) } } ?? planned(nil)
             }
-            try graph.encode(plan)
-        default: try draw(in: frame).encode(source: source, destination: target, in: frame, into: &graph, image: textures.image)
         }
     }
 
@@ -128,18 +110,20 @@ internal enum LayerFunction: String, EffectFunction {
             room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(lighting.room.reach, 0))), origin: place.lowHalf,
             white: max(lighting.white, 0), lamps: UInt32(lamps.count))
         let drawn = surface ?? LayerSurface(backing: LayerBacking(opacity: 0))
+        let own = outline.liesOverPart ? edge.widest(in: frame) : frame
         var material = drawn.material.record(in: context)
-        let (backing, frosted) = drawn.backing.record(under: material.ior, in: frame)
+        let (backing, frosted) = drawn.backing.record(under: material.ior, in: own)
         material.roughness = max(material.roughness, frosted)
         let first = Self.bytes(of: edge.regions) + Self.bytes(of: laid.styles) + Self.bytes(of: laid.lines) + Self.bytes(of: lamps) + Self.bytes(of: laid.knots)
+        let faces = drawn.front.ribs.corners + drawn.back.ribs.corners
         let record = unsafe effect_layer_body(
-            material: material, backing: backing, light: light, outline: drawn.profile.record(of: edge, in: frame), front: drawn.front.record(in: context, corners: first),
-            back: drawn.back.record(in: context, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
+            material: material, backing: backing, light: light, outline: drawn.profile.record(of: edge, in: frame, sized: own, corners: first + Self.bytes(of: faces)),
+            front: drawn.front.record(in: context, corners: first), back: drawn.back.record(in: context, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
             regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count), lines: UInt32(laid.lines.count), lean: drawn.tilt.slope(in: frame))
         let through = unsafe surface == nil ? 0 : withUnsafePointer(to: record) { body in unsafe effect_layer_body_reach(body) }
         return unsafe Lowered(
-            record: record, regions: edge.regions, styles: laid.styles, lines: laid.lines, lamps: lamps, knots: laid.knots, corners: drawn.front.ribs.corners + drawn.back.ribs.corners,
-            colors: laid.colors, image: edge.image, reach: max(through, laid.reach), spread: laid.reach)
+            record: record, edge: edge, styles: laid.styles, lines: laid.lines, lamps: lamps, knots: laid.knots, corners: faces + drawn.profile.drawn, colors: laid.colors,
+            reach: max(through, laid.reach), spread: laid.reach)
     }
 
     private static func bytes<Row>(of rows: [Row]) -> Int { rows.count * MemoryLayout<Row>.stride }
@@ -158,6 +142,29 @@ extension LayerBody.Lowered {
 
 // --- [SCENES]
 
+private struct LampHandles: ViewModifier {
+    private struct Grab {
+        let start: CGPoint
+        let lamp: Int?
+    }
+
+    @Binding var lighting: LayerLighting
+    let reach: CGFloat
+
+    @State private var size = CGSize.zero
+    @State private var grab: Grab?
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGSize.self, of: \.size) { next in size = next }.surfaceLighting(lighting).simultaneousGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged { value in
+                let begun = Grab(start: value.startLocation, lamp: lighting.lamp(nearest: value.startLocation, within: reach, in: size))
+                let held = grab.flatMap { grab in grab.start == value.startLocation ? grab : nil } ?? begun
+                grab = held
+                lighting = held.lamp.map { index in lighting.moving(index, to: value.location, in: size) } ?? lighting
+            })
+    }
+}
+
 private struct SurfaceLighting: ViewModifier {
     let lighting: LayerLighting
     let interaction: SurfaceInteraction
@@ -172,5 +179,7 @@ private struct SurfaceLighting: ViewModifier {
 }
 
 extension View {
+    public func surfaceLighting(_ lighting: Binding<LayerLighting>, grabbedWithin reach: CGFloat = 32) -> some View { modifier(LampHandles(lighting: lighting, reach: reach)) }
+
     public func surfaceLighting(_ lighting: LayerLighting) -> some View { followingPointer { interaction in SurfaceLighting(lighting: lighting, interaction: interaction) } }
 }

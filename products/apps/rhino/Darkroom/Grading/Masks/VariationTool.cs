@@ -148,7 +148,7 @@ internal static class VariationTool {
                 Domain = Some<SequenceDomain>(domain),
                 Playhead = frames.Playhead(bound),
                 TrackHeight = Some(new StyleLength(23f)),
-                BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(168f)), Sizing.Content),
+                Width = new Sizing.Fixed(new StyleLength(168f)),
             };
         });
 

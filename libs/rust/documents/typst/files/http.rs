@@ -42,7 +42,7 @@ impl Downloader {
             .and_then(Response::error_for_status)
             .map_err(transport_error)
             .inspect_err(|error| record_failure(&span, error))
-            .map(|response| Download { span, response, transferred: 0 })
+            .map(|response| Download { response, transferred: 0, span })
     }
 
     fn get(&self, url: &str) -> io::Result<(Option<usize>, Download)> {
@@ -60,10 +60,7 @@ impl typst_kit::downloader::Downloader for Downloader {
     fn download(&self, _key: &dyn Any, url: &str) -> io::Result<Vec<u8>> {
         let (length, mut body) = self.get(url)?;
         let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(length.unwrap_or_default())
-            .map_err(io::Error::other)
-            .inspect_err(|error| record_failure(&body.span, error))?;
+        bytes.try_reserve_exact(length.unwrap_or_default()).map_err(io::Error::other).inspect_err(|error| record_failure(&body.span, error))?;
         body.read_to_end(&mut bytes)?;
         Ok(bytes)
     }
@@ -96,11 +93,7 @@ fn transport_error(error: reqwest::Error) -> io::Error {
         Some(StatusCode::NOT_FOUND) => ErrorKind::NotFound,
         Some(_) => ErrorKind::Other,
         None if error.is_timeout() => ErrorKind::TimedOut,
-        None => <dyn Error>::sources(&error)
-            .find_map(|cause| cause.downcast_ref::<io::Error>())
-            .map(io::Error::kind)
-            .filter(|kind| *kind != ErrorKind::NotFound)
-            .unwrap_or(ErrorKind::Other),
+        None => <dyn Error>::sources(&error).find_map(|cause| cause.downcast_ref::<io::Error>()).map(io::Error::kind).filter(|&kind| kind != ErrorKind::NotFound).unwrap_or(ErrorKind::Other),
     };
     io::Error::new(kind, error)
 }

@@ -5,6 +5,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "measurement.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
@@ -48,9 +49,10 @@ typedef struct SUBJECT(light) imaging_lighting {
     float height PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Angle of the light toward the viewer, assumed where only the picture is given, as that does not tell it") USUAL(0.35F, 1.05F);
     float elapsed MEANING("Seconds since the last frame of the clip, 0 to begin again, as after a cut");
     float settling PARAMETER(parameter_unit_second, 0.0F, 60.0F, "Time in which a reading covers 63% of a change, 0 for a picture by itself") USUAL(0.2F, 2.0F);
+    Sample_region region MEANING("Pixels of the scene that are read, all 0 for the whole. Each picture still covers the whole scene");
 } imaging_lighting;
 
-static_assert(sizeof(imaging_lighting) == 224U && alignof(imaging_lighting) == 4U);
+static_assert(sizeof(imaging_lighting) == 240U && alignof(imaging_lighting) == 4U);
 
 #ifndef __METAL_VERSION__
 typedef enum __attribute__((enum_extensibility(closed))) imaging_light_role : uint32_t {

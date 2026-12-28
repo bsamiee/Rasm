@@ -41,17 +41,17 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_choosi
     MEANING("Each row and each column draws one bit, so strands run straight through and keep their direction. Choices count the bit of the row, then twice that of the column")
 } shading_ornament_choosing;
 
-typedef struct shading_ornament_corner {
+typedef struct SUBJECT(pattern) shading_ornament_corner {
     packed_float2 place PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Corner of a tile, in lengths of its side, counterclockwise with y up");
 } shading_ornament_corner;
 
-typedef struct shading_ornament_tile {
+typedef struct SUBJECT(pattern) shading_ornament_tile {
     uint32_t corners MEANING("Corners it takes in turn from the list");
     uint32_t kind MEANING("Entry of the colors, and of a layout's kinds");
     uint32_t skip PARAMETER(parameter_unit_one, 0, 64, "Sides a strap passes before it turns back. 0 and 1 meet the strap of the next side, 2 and up cross others first");
 } shading_ornament_tile;
 
-typedef struct shading_ornament_join {
+typedef struct SUBJECT(pattern) shading_ornament_join {
     uint32_t from MEANING("Side it enters, counted over the list of corners. A side is named for the corner it leaves");
     uint32_t to MEANING("Side it leaves");
     uint32_t choice MEANING("Choice of the tile it belongs to");
@@ -59,7 +59,7 @@ typedef struct shading_ornament_join {
     float level PARAMETER(parameter_unit_one, -1.0F, 1.0F, "1 to pass over every other of its tile, -1 to pass under, 0 for over and under in turn");
 } shading_ornament_join;
 
-typedef struct shading_ornament_arc {
+typedef struct SUBJECT(pattern) shading_ornament_arc {
     packed_float2 from PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Where the band begins, in lengths of a side");
     packed_float2 to PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Where it ends");
     float bulge PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of the band: tangent of a quarter of its arc, above 0 to the right of its way");
@@ -76,7 +76,7 @@ ROWS(shading_ornament_join);
 ROWS(shading_ornament_arc);
 ROWS(shading_ornament_choice);
 
-typedef struct shading_ornament_design {
+typedef struct SUBJECT(pattern) shading_ornament_design {
     shading_ornament_corner_rows corners;
     shading_ornament_tile_rows tiles;
     shading_ornament_join_rows joins;
@@ -99,7 +99,7 @@ typedef struct shading_ornament_design {
 
 // --- [LOOK]
 
-typedef struct shading_ornament_strap {
+typedef struct SUBJECT(pattern) shading_ornament_strap {
     float contact PARAMETER(parameter_unit_radian, 0.08F, 1.5F, "Angle at which a strap meets the side of a tile") USUAL(0.5F, 1.35F) SUBJECT(pattern);
     float width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a strap over the side of a tile") USUAL(0.03F, 0.25F) SUBJECT(form);
     float swell PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width a strap gains farthest from a crossing, over its own. The gap stays") USUAL(0.0F, 1.0F) SUBJECT(form);
@@ -200,7 +200,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_readin
     MEANING("Distance to the edge of the strap around the piece, below 0 on the strap, then the kind of the piece, a draw of its own from 0 to 1, and 1 where the strap passes over")
 } shading_ornament_reading;
 
-typedef struct field_ornament {
+typedef struct SUBJECT(pattern) field_ornament {
     shading_ornament_design design;
     shading_ornament_rows_rows made SUPPLIED("Bands and pieces worked out from the design");
     shading_ornament_strap strap;
@@ -214,6 +214,8 @@ typedef struct field_ornament {
 } field_ornament;
 
 static_assert(sizeof(field_ornament) == 288U && alignof(field_ornament) == 8U && __builtin_offsetof(field_ornament, strap) == 168U);
+
+#ifndef __METAL_VERSION__
 
 // --- [CELL]
 
@@ -252,6 +254,8 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_reason
     shading_ornament_reason_space MEANING("The lists handed in are too short"),
     shading_ornament_reason_memory
 } shading_ornament_reason;
+
+#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -617,9 +621,10 @@ private:
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_ornament::operator()(const Field_site at, const Read read) const -> Field_sample {
+    const field_ornament own = *this;
     const auto offset = place_duals(place(read.placed(at, place.basis)));
     const float scale = safe_div(1.0F, size);
-    return ornament_answer(*this, Dual_vector<2, 2>{{{offset[0] * scale, offset[1] * scale}}}, read.rows(made));
+    return ornament_answer(own, Dual_vector<2, 2>{{{offset[0] * scale, offset[1] * scale}}}, read.rows(made));
 }
 
 #endif

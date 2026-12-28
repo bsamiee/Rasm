@@ -58,7 +58,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
         View proofs = new CollectionView<Layer>(rows, Face, static layer => layer.Identity) {
             Key = key,
             Arrangement = new Arrangement.List { Height = Sizing.Fill },
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
+            Width = Sizing.Fill, Height = Sizing.Fill,
             Hover = snapshot.Hovered,
             Ordered = false,
             Removable = false,
@@ -172,7 +172,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
         Sizing dot = new Sizing.Fixed(Gap.Inset);
         return new Flex(PhysicalAxis.Horizontal,
             new Layers {
-                BoxSizing = new BoxSizing(dot, dot),
+                Width = dot, Height = dot,
                 Style = new(s_dot) {
                     Rules = new([(s_dot, ViewStyle.Unpainted with {
                     Shape = new Shape.Capsule(),

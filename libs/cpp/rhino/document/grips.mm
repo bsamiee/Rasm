@@ -25,7 +25,7 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/threads.hpp"
-#include "rhino/viewport/views.hpp"
+#include "rhino/viewport/displays.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -63,15 +63,16 @@ auto subd_component_of(const CRhinoGripObject& grip) -> unsigned int { return gr
 
 // --- [EDITING]
 
-auto drag_grips(std::uint32_t document, const rhino_uuid& viewport, const rhino_line& pointer, const rhino_vector& delta, std::span<const std::uint32_t> serials) {
+auto drag_grips(std::uint32_t document, const rhino_uuid& viewport, const rhino_line& pointer, const rhino_vector& delta, std::span<const std::uint32_t> serials, std::int32_t& refused) {
     return values::build_from(
         [&](const CRhinoViewport& view, const ON_Line& ray, const ON_3dVector& displacement) {
-            return each(serials, [document](std::uint32_t serial) { return values::all(live_grip(document, serial)); }).and_then([&, viewport_serial = view.RuntimeSerialNumber()] {
-                return each(serials, [&](std::uint32_t serial) {
-                    return values::build_from([&](CRhinoGripObject& grip, CRhinoViewport& live) { grip.DragGrip(live, ray, displacement); },
-                        live_grip(document, serial),
-                        values::present(CRhinoViewport::FromRuntimeSerialNumber(viewport_serial), values::Rhino_error::missing));
-                });
+            const auto drag = [&, viewport_serial = view.RuntimeSerialNumber()](std::uint32_t serial) {
+                return values::build_from([&](CRhinoGripObject& grip, CRhinoViewport& live) { grip.DragGrip(live, ray, displacement); },
+                    live_grip(document, serial),
+                    values::present(CRhinoViewport::FromRuntimeSerialNumber(viewport_serial), values::Rhino_error::missing));
+            };
+            return each(serials, values::naming(refused, [document](std::uint32_t serial) { return values::all(live_grip(document, serial)); })).and_then([&] {
+                return each(serials, values::naming(refused, drag));
             });
         },
         viewport::viewport_at(document, viewport),
@@ -81,8 +82,12 @@ auto drag_grips(std::uint32_t document, const rhino_uuid& viewport, const rhino_
 
 }
 
-extern "C" rhino_status rhino_grips_drag(uint32_t document, rhino_uuid viewport, rhino_line pointer, rhino_vector delta, const uint32_t* _Nullable grips, size_t count) noexcept {
-    return values::boundary([=] { return values::elements_of(grips, count).and_then(std::bind_front(drag_grips, document, viewport, pointer, delta)); });
+extern "C" rhino_status rhino_grips_drag(uint32_t document, rhino_uuid viewport, rhino_line pointer, rhino_vector delta, const uint32_t* _Nullable grips, size_t count, int32_t* refused) noexcept {
+    return values::boundary(
+        [=](std::int32_t& named) {
+            return values::elements_of(grips, count).and_then([&](std::span<const std::uint32_t> serials) { return drag_grips(document, viewport, pointer, delta, serials, named); });
+        },
+        values::cleared(refused, -1));
 }
 
 // --- [CONTROL_POINTS]

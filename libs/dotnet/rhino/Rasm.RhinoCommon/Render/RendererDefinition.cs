@@ -73,7 +73,7 @@ public sealed class RenderBody {
 
     public OptionsDialogPage? RenderOptionsDialogPage(RhinoDoc doc)
         => _definition.RenderPage.Match(
-            Some: page => _owner.Run(ViewCatalog.Page(page, new RowScope(page.Identity, Some(doc), new CommitMode.Immediate())))
+            Some: page => _owner.Run(ViewCatalog.Page(page, new RowScope(page.Identity, Some(doc))))
                 .IfFail(Option<OptionsDialogPage>.None)
                 .ValueUnsafe(),
             None: static () => null);

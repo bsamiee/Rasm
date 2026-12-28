@@ -2,17 +2,20 @@ use core::mem;
 use core::num::NonZero;
 use std::sync::OnceLock;
 
-use ecow::eco_format;
+use ecow::{EcoString, eco_format};
 use indexmap::IndexMap;
+use itertools::Either;
 use jiff::ZonedDateTime;
 use jiff::tz::Offset;
 use png::Compression;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::FxBuildHasher;
-use typst::foundations::{Bytes, Datetime, IntoValue as _, Value};
+use tiny_skia::IntRect;
+use typst::diag::At as _;
+use typst::foundations::{Bytes, Datetime, IntoValue as _};
 use typst::layout::PageRanges;
 use typst::model::PagedFormat;
-use typst::syntax::VirtualPath;
+use typst::syntax::{Span, VirtualPath};
 use typst::utils::hash128;
 use typst_bundle::{Bundle, BundleDocument, BundleFile, BundleOptions, VirtualFs};
 use typst_html::{HtmlDocument, HtmlOptions};
@@ -23,10 +26,12 @@ use typst_render::RenderOptions;
 use typst_svg::SvgOptions;
 use validated::Validated;
 
+use self::imposition::Imposition;
+use self::raster::{Preview, Raster};
 use crate::diagnostics::typst_error;
+#[cfg(feature = "ide")]
+use crate::ide::selection::TextIndex;
 use crate::{Document, TypstError};
-
-use self::raster::Raster;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -35,6 +40,14 @@ pub mod publication;
 pub mod raster;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+pub enum Operation {
+    #[display("write")]
+    Write,
+    #[display("remove")]
+    Remove,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
@@ -49,6 +62,12 @@ pub enum Output<'document> {
         #[debug(skip)]
         document: (Option<&'document dyn DiagnosticWorld>, &'document PagedDocument),
         options: &'document PdfOptions,
+    },
+    Press {
+        path: VirtualPath,
+        #[debug(skip)]
+        document: (Option<&'document dyn DiagnosticWorld>, &'document Imposition<'document>),
+        options: PdfOptions,
     },
     Html {
         path: VirtualPath,
@@ -89,7 +108,7 @@ enum Rendition<'document> {
     Pdf {
         #[debug(skip)]
         document: (Option<&'document dyn DiagnosticWorld>, &'document PagedDocument),
-        options: &'document PdfOptions,
+        options: Either<&'document PdfOptions, Box<PdfOptions>>,
     },
     Html {
         #[debug(skip)]
@@ -97,15 +116,23 @@ enum Rendition<'document> {
         options: &'document HtmlOptions,
         bytes: OnceLock<Bytes>,
     },
-    Svg { page: &'document Page, options: &'document SvgOptions },
-    Png { number: NonZero<usize>, page: &'document Page, options: RenderOptions, compression: Compression },
+    Svg {
+        page: &'document Page,
+        options: &'document SvgOptions,
+    },
+    Png {
+        number: NonZero<usize>,
+        page: &'document Page,
+        options: RenderOptions,
+        compression: Compression,
+    },
     Bytes(&'document Bytes),
 }
 
 // --- [PLANNING] ------------------------------------------------------------------------
 
 impl<'document, T> From<&'document Document<T>> for (Option<&'document dyn DiagnosticWorld>, &'document T) {
-    fn from(document: &'document Document<T>) -> Self { (Some(&document.world), &document.output) }
+    fn from(value: &'document Document<T>) -> Self { (Some(&value.world), &value.output) }
 }
 
 impl<'document> Plan<'document> {
@@ -127,30 +154,37 @@ impl<'document> Plan<'document> {
 }
 
 impl<'document> From<&'document VirtualFs> for Plan<'document> {
-    fn from(files: &'document VirtualFs) -> Self { Self::from_renditions(existing(files)) }
+    fn from(value: &'document VirtualFs) -> Self { Self::from_renditions(existing(value)) }
 }
 
 impl<'document> Output<'document> {
     fn prepare(self) -> Validated<Vec<(VirtualPath, Rendition<'document>)>, TypstError> {
+        let pdf = |path, document: (_, &'document PagedDocument), options: Either<&'document PdfOptions, Box<PdfOptions>>| {
+            let included = selected(document.1, options.page_ranges.as_ref()).next().is_some();
+            Validated::Good(included.then_some((path, Rendition::Pdf { document, options })).into_iter().collect())
+        };
         match self {
-            Self::Pdf { path, document, options } => Validated::Good(selected(document.1, options.page_ranges.as_ref())
-                .next().map(|_| (path, Rendition::Pdf { document, options })).into_iter().collect()),
+            Self::Pdf { path, document, options } => pdf(path, document, Either::Left(options)),
+            Self::Press { path, document: (world, job), options } => pdf(path, (world, job.document()), Either::Right(Box::new(imposition::press_options(options)))),
             Self::Html { path, document, options } => Validated::Good(vec![(path, Rendition::Html { document, options, bytes: OnceLock::new() })]),
-            Self::Svg { stem, document, ranges, options } => Validated::Good(
-                selected(document, ranges).map(numbered(&stem, PagedFormat::Svg))
-                    .map(|(path, _, page)| (path, Rendition::Svg { page, options })).collect(),
-            ),
+            Self::Svg { stem, document, ranges, options } => {
+                let path = numbered(&stem, PagedFormat::Svg);
+                selected(document, ranges).map(|(number, page)| Ok((path(number)?, Rendition::Svg { page, options }))).collect()
+            }
             Self::Png { stem, document, ranges, options, raster } => {
-                let prepared = selected(document, ranges).map(numbered(&stem, PagedFormat::Png))
-                    .map(|(path, number, page)| {
+                let path = numbered(&stem, PagedFormat::Png);
+                let prepared = selected(document, ranges)
+                    .map(|(number, page)| {
                         let (options, pixels) = raster.prepare(&stem, number, page, options)?;
-                        Ok(((path, Rendition::Png { number, page, options, compression: raster.compression }), pixels))
+                        Ok(((path(number)?, Rendition::Png { number, page, options, compression: raster.compression }), pixels))
                     })
                     .collect::<Validated<Vec<_>, _>>();
                 match prepared {
-                    Validated::Good(prepared) => raster::limit(&stem, prepared.iter().map(|(_, pixels)| *pixels).sum(), raster.budget)
-                        .map(|()| prepared.into_iter().map(|(file, _)| file).collect())
-                        .into(),
+                    Validated::Good(prepared) => {
+                        let pixels = prepared.iter().map(|(_, pixels)| *pixels).sum();
+                        let files = prepared.into_iter().map(|(file, _)| file);
+                        raster::limit(&stem, pixels, raster.budget).map(|()| files.collect()).into()
+                    }
                     Validated::Fail(errors) => Validated::Fail(errors),
                 }
             }
@@ -159,48 +193,44 @@ impl<'document> Output<'document> {
     }
 }
 
-fn existing(files: &VirtualFs) -> impl Iterator<Item = (VirtualPath, Rendition<'_>)> {
-    files.iter().map(|(path, bytes)| (path.clone(), Rendition::Bytes(bytes)))
-}
+fn existing(files: &VirtualFs) -> impl Iterator<Item = (VirtualPath, Rendition<'_>)> { files.iter().map(|(path, bytes)| (path.clone(), Rendition::Bytes(bytes))) }
 
 fn selected<'document>(document: &'document PagedDocument, ranges: Option<&PageRanges>) -> impl Iterator<Item = (NonZero<usize>, &'document Page)> {
-    document.pages().iter().enumerate()
-        .filter(move |(index, _)| ranges.is_none_or(|ranges| ranges.includes_page_index(*index)))
-        .map(|(index, page)| (NonZero::<usize>::MIN.strict_add(index), page))
+    document.pages().iter().enumerate().filter(move |(index, _)| ranges.is_none_or(|ranges| ranges.includes_page_index(*index))).map(|(index, page)| (NonZero::<usize>::MIN.strict_add(index), page))
 }
 
-fn numbered<'document>(stem: &VirtualPath, format: PagedFormat) -> impl FnMut((NonZero<usize>, &'document Page)) -> (VirtualPath, NonZero<usize>, &'document Page) {
-    let Value::Str(extension) = format.into_value() else { unreachable!() };
-    move |(number, page)| {
+fn numbered(stem: &VirtualPath, format: PagedFormat) -> impl Fn(NonZero<usize>) -> Result<VirtualPath, TypstError> {
+    let extension = format.into_value().cast::<EcoString>().at(Span::detached());
+    move |number| {
+        let extension = extension.as_ref().map_err(|diagnostics| typst_error(None, diagnostics))?;
         let suffix = eco_format!("{number}.{extension}");
-        let path = match stem.is_root() {
-            true => stem.join(&suffix).expect("a page number and its format form a file name"),
-            false => stem.with_extension(&suffix),
-        };
-        (path, number, page)
+        match stem.file_name() {
+            None => stem.join(&suffix).map_err(|source| TypstError::Publish { operation: Operation::Write, path: stem.clone(), source: std::io::Error::other(source) }),
+            Some(_) => Ok(stem.with_extension(&suffix)),
+        }
     }
 }
 
 // --- [ENCODING] ------------------------------------------------------------------------
 
 impl<'plan> Entry<'plan> {
-    fn new((path, (rendition, fingerprint)): (&'plan VirtualPath, &'plan (Rendition<'_>, OnceLock<u128>))) -> Self {
-        Self { path, rendition, fingerprint }
-    }
+    const fn new((path, (rendition, fingerprint)): (&'plan VirtualPath, &'plan (Rendition<'_>, OnceLock<u128>))) -> Self { Self { path, rendition, fingerprint } }
 
     pub fn render(self) -> Result<File, TypstError> { Ok(File { path: self.path.clone(), bytes: self.bytes()? }) }
 
     pub fn fingerprint(self) -> Result<u128, TypstError> {
-        self.fingerprint.get_or_try_init(|| {
-            let kind = mem::discriminant(self.rendition);
-            Ok(match self.rendition {
-                Rendition::Pdf { document: (_, document), options } => hash128(&(kind, document, options)),
-                Rendition::Html { .. } => hash128(&(kind, self.bytes()?)),
-                Rendition::Svg { page, options } => hash128(&(kind, page, options)),
-                Rendition::Png { page, options, compression, .. } => hash128(&(kind, page, options, mem::discriminant(compression))),
-                Rendition::Bytes(bytes) => hash128(&(kind, bytes)),
+        self.fingerprint
+            .get_or_try_init(|| {
+                let kind = mem::discriminant(self.rendition);
+                Ok(match self.rendition {
+                    Rendition::Pdf { document: (_, document), options } => hash128(&(kind, document, &**options)),
+                    Rendition::Html { .. } => hash128(&(kind, self.bytes()?)),
+                    Rendition::Svg { page, options } => hash128(&(kind, page, options)),
+                    Rendition::Png { page, options, compression, .. } => hash128(&(kind, page, options, mem::discriminant(compression))),
+                    Rendition::Bytes(bytes) => hash128(&(kind, bytes)),
+                })
             })
-        }).copied()
+            .copied()
     }
 
     fn bytes(self) -> Result<Bytes, TypstError> {
@@ -208,15 +238,24 @@ impl<'plan> Entry<'plan> {
             Rendition::Pdf { document: (world, document), options } => pdf(*world, document, options),
             Rendition::Html { document: (world, document), options, bytes } => bytes.get_or_try_init(|| html(*world, document, options)).cloned(),
             Rendition::Svg { page, options } => Ok(Bytes::from_string(typst_svg::svg(page, options))),
-            Rendition::Png { number, page, options, compression } => raster::encode(page, options, *compression)
-                .map_err(|source| TypstError::Encode { path: self.path.clone(), page: *number, source }),
+            Rendition::Png { number, page, options, compression } =>
+                raster::encode(page, options, *compression).map_err(|source| TypstError::Encode { path: self.path.clone(), page: *number, source }),
             Rendition::Bytes(bytes) => Ok((*bytes).clone()),
         }
     }
 }
 
 impl Document<PagedDocument> {
+    #[cfg(feature = "ide")]
+    #[must_use]
+    pub fn text_index(&self) -> TextIndex<'_> { TextIndex::new(&self.output, &self.world.files) }
+
     pub fn pdf(&self, options: &PdfOptions) -> Result<Bytes, TypstError> { pdf(Some(&self.world), &self.output, options) }
+
+    pub fn preview(&self, number: NonZero<usize>, options: &RenderOptions, raster: Raster, viewport: Option<IntRect>) -> Result<Option<Preview>, TypstError> {
+        let path = self.world.main.get().vpath();
+        raster.preview(path, number, page(path, &self.output, number)?, options, viewport)
+    }
 }
 
 impl Document<HtmlDocument> {
@@ -239,7 +278,8 @@ fn html(world: Option<&dyn DiagnosticWorld>, document: &HtmlDocument, options: &
 #[must_use]
 pub fn bundle(world: &dyn DiagnosticWorld, bundle: &Bundle, options: &BundleOptions, budget: Option<NonZero<u64>>) -> Validated<VirtualFs, TypstError> {
     let pixels = bundle
-        .files.iter()
+        .files
+        .iter()
         .filter_map(|(path, file)| match file {
             BundleFile::Document(BundleDocument::Paged(document, extras)) => match extras.format {
                 PagedFormat::Pdf => None,
@@ -251,13 +291,12 @@ pub fn bundle(world: &dyn DiagnosticWorld, bundle: &Bundle, options: &BundleOpti
         .map(|(path, document, rendering)| {
             let first = NonZero::<usize>::MIN;
             let page = page(path, document, first)?;
-            rendering.map_or(Ok(0), |options| raster::pixels(path, first, page, options))
+            rendering.map_or(Ok(0), |png| Raster::default().prepare(path, first, page, png).map(|(_, pixels)| pixels))
         })
         .sum::<Validated<u128, _>>();
     match pixels {
-        Validated::Good(pixels) => raster::limit(world.main().get().vpath(), pixels, budget)
-            .and_then(|()| typst_bundle::export(bundle, options).map_err(|diagnostics| typst_error(Some(world), &diagnostics)))
-            .into(),
+        Validated::Good(pixels) =>
+            raster::limit(world.main().get().vpath(), pixels, budget).and_then(|()| typst_bundle::export(bundle, options).map_err(|diagnostics| typst_error(Some(world), &diagnostics))).into(),
         Validated::Fail(errors) => Validated::Fail(errors),
     }
 }

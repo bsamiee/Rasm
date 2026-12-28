@@ -484,7 +484,7 @@ private:
         const bool fits = kept[index].length / 2U <= length && length <= kept[index].length;
         const auto make = [&] {
             kept[index] = nil;
-            return graphics::scheduling::buffer(texture.device, length, stage_options);
+            return graphics::scheduling::buffer({.device = texture.device}, length, stage_options);
         };
         return (fits ? std::expected<id<MTLBuffer>, Failure>{kept[index]} : make()).transform([&](id<MTLBuffer> made) {
             stages_[index] = made;

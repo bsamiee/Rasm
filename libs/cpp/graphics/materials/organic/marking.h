@@ -1,11 +1,13 @@
 #pragma once
 
 #include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -67,6 +69,8 @@ struct Marking_shares {
 inline auto material_marking_pattern::shares(const Surface_location root, const float footprint, const float own) const -> Marking_shares {
     const float2 pitch(patch);
     const float narrow = metal::min(pitch.x, pitch.y);
+    const metal::float2x2 sides = root.tile();
+    const Surface_location wide = root.widened(safe_div(footprint, root.footprint(), 1.0F));
     const float2 radius = pitch * metal::sqrt(-metal::log(1.0F - share) * M_1_PI_F);
     const auto classed = [&](const float depth, const float softness, const float width) -> Marking_shares {
         const float inside = depth - scatter * normal_quantile(own);
@@ -77,7 +81,7 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
     };
     const auto lined = [&] {
         constexpr float farthest = 4.0F;
-        const Fractured found = fractures(material_fractures{.network = lines}, root.widened(safe_div(footprint, root.footprint(), 1.0F)), 1.0F, band + rim_width + farthest * scatter);
+        const Fractured found = fractures(material_fractures{.network = lines}, wide, 1.0F, band + rim_width + farthest * scatter);
         return classed(0.5F * band * metal::sqrt(found.presence.value) - found.edge.value, 0.0F, border);
     };
     const auto patched = [&]() -> Marking_shares {
@@ -85,15 +89,19 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
         const float seen = frequency_clamp(footprint / narrow);
         const float hollow = border > 0.0F ? metal::max(1.0F - border / smallest, 0.0F) : 0.0F;
         const auto near = [&]() -> Marking_shares {
-            const auto lattice = lattice_at(root.point.xy / pitch);
-            const float4 strayed = wander<4U>(root.point, narrow, brownian, 1.0F, footprint, branch(seed, 1U)).standard();
+            const Lattice_tiling tiling = lattice_tiling(metal::float2x2(sides[0] / pitch, sides[1] / pitch));
+            const auto lattice = Lattice<2>::at(tiling.laid * (root.point.xy / pitch), tiling.period, tiling.slant);
+            const auto strayed = [&](const float amount, const uint lane) {
+                return amount > 0.0F ? 1.0F + amount * rough<4U>(wide, patch_wavelength * narrow, brownian, branch(seed, lane)).value : 1.0F;
+            };
+            const float outline = strayed(0.5F * raggedness, 1U);
             const float depth = neighborhood<2>(-FLT_MAX, [&](const float deepest, const int2 corner) {
-                const float4 draw = unit_draws(lattice.neighbor(corner), branch(seed, 2U));
+                const float4 draw = unit_draws(lattice.neighbor<true>(corner), branch(seed, 2U));
                 const float2 away = (lattice.local - float2(corner) - 0.5F - irregularity * (draw.xy - 0.5F)) * pitch;
                 const float size = 0.75F + 0.5F * draw.z;
-                return metal::max(deepest, (size * (1.0F + 0.5F * raggedness * strayed.x) - metal::length(away / radius)) * smallest);
+                return metal::max(deepest, (size * outline - metal::length(away / radius)) * smallest);
             });
-            return classed(depth, 0.0F, border * metal::max(1.0F + breaking * strayed.y, 0.0F));
+            return classed(depth, 0.0F, border * metal::max(strayed(breaking, 4U), 0.0F));
         };
         const Marking_shares held = seen > 0.0F ? near() : Marking_shares{};
         const float inner = share * hollow * hollow;
@@ -101,11 +109,10 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
     };
     const auto striped = [&]() -> Marking_shares {
         constexpr float repeats = 2.0F;
-        const float scale = 1.0F / (repeats * stripe);
         const Wavelets<Steady_heading, 3U> waves{.frequency = repeats, .spread = breaking, .impulses = 3U, .heading = {turn}};
-        const Dual<2> level = gabor_noise(waves, branch(seed, 3U))(root.point.xy * scale, footprint * scale);
-        const float wave = math_tau * repeats;
-        const float run = repeats * stripe * metal::rsqrt(metal::length_squared(level.slope) + wave * wave * (level.value * level.value + level.variance) + FLT_MIN);
+        const Dual<2> level = gabor_noise(waves, branch(seed, 3U)).repeating(sides, float2(repeats * stripe))(root.point.xy, footprint);
+        const float number = math_tau / stripe;
+        const float run = metal::rsqrt(metal::length_squared(level.slope) + number * number * (level.value * level.value + level.variance) + FLT_MIN);
         return classed((level.value + normal_quantile(share)) * run, metal::sqrt(level.variance) * run, border);
     };
     return (band > 0.0F ? lined() : Marking_shares{}) + (share * narrow > 0.0F ? patched() : Marking_shares{}) + (share * stripe > 0.0F ? striped() : Marking_shares{});

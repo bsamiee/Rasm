@@ -23,7 +23,6 @@ public static class MaterialSampling {
         internal uint Reduced { get; init; }
         internal Seq<material_property> Sources { get; init; } = Input.Sources;
         internal Seq<material_property> Folded { get; init; }
-        internal material_property Stated { get; init; } = Input.Sources[0];
         internal Option<string> Reason { get; init; }
         internal Func<material_texel, Vector4, Vector3> Read { get; init; } = static (_, sample) => new Vector3(sample.X);
     }
@@ -42,10 +41,10 @@ public static class MaterialSampling {
         },
         Tint(TextureType.PBR_SpecularTint, material_property.specular, "speculartint"),
         new(TextureType.PBR_Anisotropic, material_property.joined_direction, "anisotropy", "anisotropic", "specularroughnessanisotropy") {
-            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within], Reason = OneHighlight,
+            Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within], Reason = OneHighlight,
         },
         new(TextureType.PBR_Anisotropic_Rotation, material_property.joined_direction, "anisotropicrotation", "anisotropyrotation") {
-            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within], Reason = OneHighlight,
+            Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within], Reason = OneHighlight,
             Read = static (_, sample) => new Vector3(sample.Y / float.Tau),
         },
         Weight(TextureType.PBR_Sheen, material_property.fuzz, "sheen", "fuzzweight"),
@@ -142,7 +141,7 @@ public static class MaterialSampling {
         => TextureFile.Suffixes(file.To()).Choose(static term => Conversions.Present(s_names.TryGetValue(term, out TextureType role), role)).Head;
 
     private static Seq<TextureType> Supplied(MaterialMaps maps)
-        => s_channels.Filter(channel => (maps.States(channel.Input) || maps.States(channel.Stated))
+        => s_channels.Filter(channel => maps.States(channel.Input)
             && (channel.Role is not TextureType.PBR_OpacityRoughness || maps.States(material_property.transmission))).Map(static channel => channel.Role).Strict();
 
     extension(PhysicalMaterial material) {
@@ -180,7 +179,7 @@ public static class MaterialSampling {
 
         Fin<PixelFrame> Sample(Channel channel) {
             PixelContent content = MaterialTexture.Colored(role) switch {
-                true => new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding),
+                true => new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb),
                 false => new PixelContent.Values(),
             };
             return maps.Evaluate(content, channel.Input, channel.Sources, Read, compact);

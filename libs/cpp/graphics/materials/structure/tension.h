@@ -8,6 +8,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -52,6 +53,8 @@ typedef struct SUBJECT(form) material_slack {
     float broken PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Farthest a fold ends short of the other line, as a share of the distance between them") USUAL(0.0F, 0.7F);
     float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the taut lines stand over the sheet") USUAL(0.0F, 0.0005F);
 #ifdef __METAL_VERSION__
+    auto middle() const -> float2 { return 0.5F * (float2(lines[0].from) + float2(lines[1].from)) + 0.25F * (lines[0].run() + lines[1].run()); }
+
     auto hung(const Surface_location at, const float thickness, const uint field) const -> Dual<2>;
 #endif
 } material_slack;
@@ -241,7 +244,10 @@ inline auto material_tension::pulled(const Surface_location at, const Pattern_pe
     const Taut_sheet held = over_ties(drawn, tied);
     const Dual<2> loose = fold(Steps<field_rows_limit>(slacks.count), held.rise, [&](const uint index, const Dual<2> rise) {
         const material_slack slack = slacks.first[index];
-        return rise + slack.hung(at, thickness, branch(branch(seed, 3U), index));
+        const float2 middle = slack.middle();
+        return over_copies(place - middle, period.length, rise, [&](const Dual_vector<2, 2> offset, const Dual<2> before) {
+            return before + slack.hung(at.shifted(float3(offset.value() + middle - at.point.xy, 0.0F)), thickness, branch(branch(seed, 3U), index));
+        });
     });
     return with<&Taut_sheet::rise>(held, span > 0.0F && sag != 0.0F ? loose + hung() : loose);
 }

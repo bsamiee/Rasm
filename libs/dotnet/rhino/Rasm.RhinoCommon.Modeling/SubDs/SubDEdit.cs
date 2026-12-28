@@ -363,7 +363,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             }
         }
 
-        return IO.lift(() => Operations.Refusing(refused => report
+        return IO.lift(() => Native.Refusing(refused => report
             ? Native.Rows<rhino_subd_edit_report, rhino_subd_change, rhino_subd_change>(this, static row => row, (receipt, changes) => Apply(receipt, changes, refused), staged)
                 .Bind(answer => Conversions.Known(answer.Value.correspondence).Map(quality => new SubDEditResult(staged,
                     answer.Rows.Filter(static row => row.added).Map(static row => row.target).Strict(),

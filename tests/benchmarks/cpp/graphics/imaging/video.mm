@@ -94,25 +94,27 @@ auto codec(const Compute_harness& harness, const benchmark::State& state) -> std
 auto glitch(const benchmark::State&) -> Work {
     return {
         .planner = reinterpret_cast<scheduling_planner>(imaging_glitch_plan),
-        .record = std::make_shared<const Glitch>(Glitch{
-            .blocks = {.density = {.value = 0.4F, .least = 1.0F}, .gain = {.value = 1.0F, .least = 1.0F}, .spacing = 0.02F, .levels = 4U, .layers = 1U},
-            .layout = imaging_glitch_layout_nested,
-            .divided = 0.6F,
-            .shift = {0.1F, 0.02F},
-            .heading = {1.0F, 0.0F},
-            .split = {0.01F, 0.0F},
-            .lean = {.x = 1.0F, .y = 0.0F, .z = -1.0F},
-            .follow = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
-            .light = {.rgb = {.x = 0.299F, .y = 0.587F, .z = 0.114F}},
-            .aspect = 2.0F,
-            .band = 0.1F,
-            .torn = 0.4F,
-            .ragged = 0.05F,
-            .strip = 0.01F,
-            .smear = 0.5F,
-            .chroma = 1.0F,
-            .stops = 3.0F,
-            .wrap = metal_wrap_mode_code_periodic
+        .record = std::make_shared<const imaging_glitch>(imaging_glitch{
+            .glitch =
+                {.blocks = {.density = 0.4F, .gain = 1.0F, .spacing = 0.02F, .levels = 4U, .layers = 1U},
+                    .layout = imaging_glitch_layout_nested,
+                    .divided = 0.6F,
+                    .shift = {0.1F, 0.02F},
+                    .heading = {1.0F, 0.0F},
+                    .split = {0.01F, 0.0F},
+                    .lean = {.x = 1.0F, .y = 0.0F, .z = -1.0F},
+                    .follow = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                    .light = {.rgb = {.x = 0.299F, .y = 0.587F, .z = 0.114F}},
+                    .aspect = 2.0F,
+                    .band = 0.1F,
+                    .torn = 0.4F,
+                    .ragged = 0.05F,
+                    .strip = 0.01F,
+                    .smear = 0.5F,
+                    .chroma = 1.0F,
+                    .stops = 3.0F,
+                    .wrap = metal_wrap_mode_code_periodic},
+            .fields = nullptr
         }),
         .picture = imaging_glitch_role_torn,
         .given =

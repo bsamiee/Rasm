@@ -24,7 +24,7 @@
             "variation": 1.0,
             "sheet": 0.0008,
             "layers": 4,
-            "noise": { "scale_x": 0.12, "scale_y": 0.12, "octaves": { "detail": 1.0, "roughness": 0.45, "lacunarity": 2.0 }, "distortion": 0.6, "stages": 2, "dimensions": 4 },
+            "noise": { "wavelength": [0.12, 0.12, 0.12], "evolution": 1.0, "distortion": 0.168, "stages": 2, "octaves": { "detail": 1.0, "roughness": 0.45, "lacunarity": 2.0 } },
             "along": [0.0, 1.0, 0.0],
             "stretch": 3.0,
             "noise_cells": 128

@@ -5,19 +5,20 @@
 #include <functional>
 #include <memory>
 #include <set>
+#include <vector>
 
 #include "hosts.h"
+#include "hosts.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists/scenes.hpp"
 
 namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Grips;
 struct Object_binding;
 struct Held_part;
+struct State;
 
 struct Widgets : std::enable_shared_from_this<Widgets> {
     explicit Widgets(const ON_UUID& product);
@@ -45,8 +46,8 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto add_object(Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, const rhino_object_host& object_host, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_object(const State& state, rhino_handle list, const rhino_host& host) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto add_phantom(Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, std::uint32_t document, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
+auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rhino_handle>;
 
 }

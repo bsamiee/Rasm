@@ -15,6 +15,7 @@ public import SwiftUI
 
     public var drivers: EffectDriver { groups.reduce([]) { held, group in held.union(group.body.drivers) } }
     public var authoredColors: Set<Color> { groups.reduce([]) { held, group in held.union(group.body.authoredColors) } }
+    public var withoutTransparency: Self { Self(groups: groups.enumerated().map { index, group in group.solid(over: groups.prefix(index).contains { below in below.covers(group) }) }) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let target = textures.destination
@@ -59,6 +60,7 @@ internal struct SheetRows: Sendable {
     private let openings: [Float]
     private let bodies: Data
     private let regions: RowList<effect_layer_region>
+    private let sides: RowList<effect_layer_side>
     private let styles: RowList<effect_layer_style>
     private let lines: RowList<effect_layer_line>
     private let lamps: RowList<metal_light>
@@ -73,9 +75,10 @@ internal struct SheetRows: Sendable {
         pixel = Float(context.pixelLength)
         encoding = context.destination.stored(in: format).displayEncoding
         groups = stated
-        openings = unsafe zip(stated, lowered).map { group, layer in unsafe group.opening(around: layer.regions) }
+        openings = unsafe zip(stated, lowered).map { group, layer in unsafe group.opening(around: layer.edge.regions) }
         bodies = unsafe Data(elements: lowered.map { layer in unsafe layer.record })
-        regions = unsafe RowList(lowered.map { layer in unsafe layer.regions })
+        regions = unsafe RowList(lowered.map { layer in unsafe layer.edge.regions })
+        sides = unsafe RowList(lowered.map { layer in unsafe layer.edge.sides })
         styles = unsafe RowList(lowered.map { layer in unsafe layer.styles })
         lines = unsafe RowList(lowered.map { layer in unsafe layer.lines })
         lamps = unsafe RowList(lowered.map { layer in unsafe layer.lamps })
@@ -109,6 +112,7 @@ internal struct SheetRows: Sendable {
         var body = unsafe bodies.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: index * MemoryLayout<effect_layer_body>.stride, as: effect_layer_body.self) }
         unsafe body.front.pressing.corners.first = corners
         unsafe body.back.pressing.corners.first = unsafe corners.map { first in unsafe first + Int(body.front.pressing.corners.count) }
+        unsafe body.outline.corners.first = unsafe body.back.pressing.corners.first.map { first in unsafe first + Int(body.back.pressing.corners.count) }
         return unsafe body
     }
 
@@ -119,13 +123,16 @@ internal struct SheetRows: Sendable {
                     unsafe lamps.withPlaces { lamps in
                         unsafe knots.withPlaces { knots in
                             unsafe corners.withPlaces { corners in
-                                unsafe colors.withPlaces { colors in
-                                    unsafe body(
-                                        groups.indices.map { index in
-                                            unsafe effect_layer(
-                                                body: self.body(at: index, corners: corners[index]), regions: regions[index], styles: styles[index], lines: lines[index], lamps: lamps[index],
-                                                knots: knots[index], colors: colors[index], knot_count: self.knots.count(at: index), color_count: self.colors.count(at: index))
-                                        })
+                                unsafe sides.withPlaces { sides in
+                                    unsafe colors.withPlaces { colors in
+                                        unsafe body(
+                                            groups.indices.map { index in
+                                                unsafe effect_layer(
+                                                    body: self.body(at: index, corners: corners[index]), regions: regions[index], styles: styles[index], lines: lines[index], lamps: lamps[index],
+                                                    knots: knots[index], sides: sides[index], colors: colors[index], knot_count: self.knots.count(at: index),
+                                                    side_count: self.sides.count(at: index), color_count: self.colors.count(at: index))
+                                            })
+                                    }
                                 }
                             }
                         }

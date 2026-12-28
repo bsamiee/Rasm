@@ -8,23 +8,10 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum FilterFunction: String, EffectFunction {
-    case blur = "imaging_blur"
-    case guided = "Imaging_guided"
-    case tone = "Nearby_tone"
-    case sharpen = "Adaptive_sharpen_parameters"
-    case kuwahara = "imaging_kuwahara"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? { self == .sharpen ? rawValue : nil }
-    var usage: Shader.UsageType { .layerEffect }
-    var dithersColor: Bool { true }
-}
-
 @MemberwiseInit(.public) public struct Blur: RenderedEffect {
     public enum Opening: Equatable, Sendable {
         case even(softness: Float = 0.42)
-        case lens(Aperture, highlights: Float = 0)
+        case lens(Lens_pupil, highlights: Float = 0)
         case picture(Image, highlights: Float = 0)
     }
 
@@ -42,7 +29,7 @@ internal enum FilterFunction: String, EffectFunction {
         let (opening, softness, pupil, highlights): (imaging_blur_opening, Float, Lens_pupil, Float) =
             switch opening {
             case .even(let softness): (.even, softness, Lens_pupil(), 0)
-            case .lens(let aperture, let highlights): (.lens, 0.42, aperture.pupil, highlights)
+            case .lens(let pupil, let highlights): (.lens, 0.42, pupil.closed(), highlights)
             case .picture(_, let highlights): (.picture, 0.42, Lens_pupil(), highlights)
             }
         return imaging_blur(
@@ -69,7 +56,7 @@ internal enum FilterFunction: String, EffectFunction {
             case .lens: (nil, .square(lens_reach(record.pupil) * Float(max(wide, narrow))))
             case .picture(let image, _): (image, CGSize(width: abs(wide * along) + abs(narrow * across), height: abs(wide * across) + abs(narrow * along)))
             }
-        return EffectDraw(FilterFunction.blur, record, images: [image], reach: edge.reach(reach, in: frame), spread: edge.spread(reach))
+        return EffectDraw(record, picture: image.map(FieldPicture.image), reach: edge.reach(reach, in: frame), spread: edge.spread(reach), dithers: true)
     }
 
     // --- [TEXTURES]

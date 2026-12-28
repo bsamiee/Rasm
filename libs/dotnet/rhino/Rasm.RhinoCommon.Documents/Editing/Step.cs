@@ -224,7 +224,7 @@ public static unsafe class Step {
             (SubD subd, ComponentIndexType.SubdVertex or ComponentIndexType.SubdEdge or ComponentIndexType.SubdFace) =>
                 Some<Func<int, bool>>(id => id is not 0 && subd.ComponentFromComponentIndex(new ComponentIndex(kind, id)) is not null),
             (Hatch hatch, ComponentIndexType.HatchLoop) => Below(Native.Available
-                ? Native.Value<int>(hatch.ObjectType, count => DocumentNative.rhino_hatch_loop_count((void*)Interop.NativeGeometryConstPointer(hatch), count), hatch)
+                ? Native.Value<int>(hatch.ObjectType, count => DocumentNative.rhino_hatch_loop_count((ON_Geometry*)Interop.NativeGeometryConstPointer(hatch), count), hatch)
                     .IfFail(_ => CountHatchLoops(hatch))
                 : CountHatchLoops(hatch)),
             (LinearDimension, ComponentIndexType.DimLinearPoint) => s_nonNegative,

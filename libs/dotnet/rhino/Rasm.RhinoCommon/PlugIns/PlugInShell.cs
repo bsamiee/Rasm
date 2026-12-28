@@ -69,9 +69,9 @@ public sealed class PlugInBody {
 
     public void ResetMessageBoxes() => ignore(Owner.Run(ViewCatalog.ResetMessageBoxes));
 
-    public void OptionsDialogPages(ICollection<OptionsDialogPage> pages) => ignore(Owner.Run(ViewCatalog.Pages(PageDialog.Options, None, pages)));
+    public void OptionsDialogPages(ICollection<OptionsDialogPage> pages) => ignore(Owner.Run(ViewCatalog.Pages(OptionsDialogPage.PageType.Options, None, pages)));
 
-    public void DocumentPropertiesDialogPages(RhinoDoc doc, ICollection<OptionsDialogPage> pages) => ignore(Owner.Run(ViewCatalog.Pages(PageDialog.DocumentProperties, Some(doc), pages)));
+    public void DocumentPropertiesDialogPages(RhinoDoc doc, ICollection<OptionsDialogPage> pages) => ignore(Owner.Run(ViewCatalog.Pages(OptionsDialogPage.PageType.DocumentProperties, Some(doc), pages)));
 
     public void ObjectPropertiesPages(ObjectPropertiesPageCollection collection) => ignore(Owner.Run(ViewCatalog.ObjectPages(collection)));
 

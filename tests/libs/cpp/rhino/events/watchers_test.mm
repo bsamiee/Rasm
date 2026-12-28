@@ -18,6 +18,8 @@
 #include <vector>
 
 #include "rhino/arguments.hpp"
+#include "rhino/events.h"
+#include "rhino/events/watchers.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/session.h"
 #include "rhino_host/headless_document.hpp"
@@ -291,7 +293,7 @@ TEST_CASE("A watch with no, unknown, unanswerable, or misplaced kinds, an unknow
     ON::Begin();
     constexpr auto replaced = rhino_event_flags_object_replaced;
     const auto [kinds, audience, delivery] = GENERATE_COPY(table<rhino_event_flags, rhino_headless_flags, rhino_event_delivery>(
-        {{rhino_event_flags{}, headless, rhino_event_delivery_posted},
+        {{static_cast<rhino_event_flags>(0U), headless, rhino_event_delivery_posted},
             {rhino_event_flags_delete_layer_check, headless, rhino_event_delivery_posted},
             {rhino_event_flags_render_window_channel, headless, rhino_event_delivery_posted},
             {static_cast<rhino_event_flags>(replaced | (std::uint64_t{1} << 63U)), headless, rhino_event_delivery_posted},

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "coverage.h"
 #include "fields.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -268,7 +267,11 @@ struct Effect_elements {
         return read.template rows<Most>(at, first, size);
     }
 
-    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const { return read.scatter(first, center, scale); }
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const { return read.scatter(first, center, axes); }
+
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const {
+        return scatter(first, center, metal::float2x2(float2(scale.x, 0.0F), float2(0.0F, scale.y)));
+    }
 };
 
 template <typename Read>
@@ -299,9 +302,9 @@ struct Followed_effect {
         }
     }
 
-    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const {
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const {
         if constexpr (Varied) {
-            return fields.scattered(chain, center, scale, sizeof(effect_placement) + first);
+            return fields.scattered(chain, center, axes, sizeof(effect_placement) + first);
         } else {
             return Scatter_plain{};
         }
@@ -342,8 +345,8 @@ template <typename Layer>
 
 [[gnu::always_inline]] static inline auto softened(const Layer_site<Texture_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
     const auto measured = [&] {
-        const blurs::Overlapping_levels levels{at.layer.levels, at.site.bounds.zw};
-        const float4 color = blurs::softened(levels, at.site.within(place) - at.site.bounds.xy, blurs::spread_of(spread), at.site.reads, imaging_blur_edge_clamp);
+        const blurs::Overlapping_levels levels{at.layer.levels, at.layer.canvas.zw};
+        const float4 color = blurs::softened(levels, at.site.within(place) - at.layer.canvas.xy, blurs::spread_of(spread), at.site.reads, imaging_blur_edge_clamp);
         return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
     };
     return !metal::is_null_texture(at.layer.levels) && at.layer.levels.get_num_mip_levels() > 1U ? measured() : blurs::gathered(at.clamped_linear(), place, spread, at.site.reads, at.site.draw());
@@ -352,137 +355,6 @@ template <typename Layer>
 template <typename Layer>
 inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 spread) const -> float4 {
     return metal::any(spread[0] != 0.0F) || metal::any(spread[1] != 0.0F) ? softened(*this, at, spread) : clamped_linear()(at);
-}
-
-// --- [COVERAGE]
-
-static inline auto coverage_value(const shader_coverage field, const float value) -> float { return field.inverted != 0U ? 1.0F - metal::saturate(value) : metal::saturate(value); }
-
-static inline auto coverage_scale(const shader_coverage_kind fit, const float2 extent, const float2 size) -> float2 {
-    return fitted_scale(picture_fit(uint(fit) - uint(shader_coverage_kind_stretched)), extent, metal::max(size, 1.0F));
-}
-
-template <typename Color>
-[[gnu::always_inline]] static inline auto covered(const shader_coverage field, const Site at, const Color color) -> float {
-    const float2 uv = at.uv();
-    const float2 local = at.position - at.bounds.xy;
-    const float side = metal::max(metal::min(at.bounds.z, at.bounds.w), 1e-4F);
-    const float2 point = (local - 0.5F * at.bounds.zw) / side;
-    const auto ramped = [&] {
-        const float2 axis = field.shape.zw - field.shape.xy;
-        return safe_div(metal::dot(uv - field.shape.xy, axis), metal::length_squared(axis), 0.0F);
-    };
-    const auto rounded = [&] {
-        const float2 offset = local - field.shape.xy * at.bounds.zw;
-        const float distance = Rounded_rectangle{field.shape.zw * at.bounds.zw, float4(field.radius * side), 1.0F}(offset.x, offset.y).distance;
-        return 1.0F - metal::smoothstep(-0.5F, 0.5F, distance / metal::max3(field.feather * side, at.pixel, 1e-4F));
-    };
-    const auto clouded = [&] {
-        constexpr uint most_octaves = 8U;
-        const float2 place = (point - field.shape.zw) / field.shape.x;
-        const float2 level = octave_fold<most_octaves>(float2(0.0F), {.detail = field.shape.y - 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}, [&](const float2 sum, const Octave octave) {
-            return sum + octave.weight * octave.amplitude * float2(perlin_noise(place * octave.frequency, branch(branch(0U, octave.index), field.seed)), 1.0F);
-        });
-        return metal::smoothstep(-0.16F, 0.16F, safe_div(level.x, level.y));
-    };
-    const auto clustered = [&] {
-        constexpr uint across = 4U;
-        constexpr float smallest_share = 0.25F;
-        const uint seed = seeded({as_type<int>(field.seed), 0U, 0U});
-        const float2 place = point / field.shape.x + unit_draws(int4(0), branch(seed, 0U)).xy;
-        const float2 finest_widest = float2(2.0F * at.pixel / side, field.shape.y * metal::rsqrt(smallest_share)) / field.shape.x;
-        const int2 first = int2(metal::floor(place - metal::max(finest_widest.x, finest_widest.y)));
-        const uint4 columns = as_type<uint>(first.x) + uint4(0U, 1U, 2U, 3U);
-        const uint4 seeds = mixed_word(cell_root(branch(seed, 1U)) + columns);
-        return fold(Steps<across>(), 0.0F, [&](const uint index, const float held) {
-            const uint row = as_type<uint>(first.y) + index;
-            const uint4 mixed = mixed_word(mixed_word(mixed_word(seeds + row)));
-            const auto draw = [&](const int axis) { return unit_draws(cell_word(mixed, axis)); };
-            const float4 x = place.x - (float4(as_type<int4>(columns)) + draw(0));
-            const float4 y = place.y - (float(as_type<int>(row)) + draw(1));
-            const float4 radius = finest_widest.y * metal::sqrt(smallest_share / metal::mix(float4(smallest_share), float4(1.0F), draw(3)));
-            const float4 seen = metal::max(radius, finest_widest.x);
-            const float4 cover = (radius * radius) / (seen * seen) * (1.0F - metal::smoothstep(float4(0.0F), seen, metal::sqrt(x * x + y * y)));
-            const float4 shares = metal::select(float4(0.0F), cover, draw(2) < field.shape.z);
-            return unrolled<0, 4>(held, [&](const int lane, const float sum) { return sum + (1.0F - sum) * shares[lane]; });
-        });
-    };
-    const auto imaged = [&] {
-        const float2 scale = coverage_scale(field.kind, at.extent(), at.image.size());
-        const float2 placed = 0.5F + (uv - 0.5F) * scale;
-        const float2 inside = metal::saturate(0.5F + metal::min(placed, 1.0F - placed) * at.extent() / metal::max(scale * at.pixel, 1e-4F));
-        return inside.x * inside.y * at.image.sample(placed).a;
-    };
-    const auto shared = [&]() -> float {
-        switch (field.kind) {
-        case shader_coverage_kind_constant:
-            return field.shape.x;
-        case shader_coverage_kind_linear:
-            return ramped();
-        case shader_coverage_kind_focal: {
-            const float2 offset = (local - field.shape.xy * at.bounds.zw) / side;
-            const float distance =
-                field.shape.z > 0.0F && field.radius > 0.0F ? superellipse(float2(field.radius / field.shape.z, field.radius), 2.0F)(offset.x, offset.y).distance : metal::abs(offset.y) - field.radius;
-            return defocus_fraction(distance, field.feather, field.shape.w);
-        }
-        case shader_coverage_kind_rounded:
-            return rounded();
-        case shader_coverage_kind_clouds:
-            return clouded();
-        case shader_coverage_kind_clusters:
-            return clustered();
-        case shader_coverage_kind_light:
-            return light_coverage(field, display_decoded(float4(color()), at.encoding));
-        case shader_coverage_kind_stretched:
-        case shader_coverage_kind_contained:
-        case shader_coverage_kind_covering:
-            return imaged();
-        }
-    };
-    return coverage_value(field, shared());
-}
-
-template <typename Color>
-[[gnu::always_inline]] static inline auto varied(const shader_varying number, const Site at, const Color color) -> float {
-    return varied(number.value, number.least, covered(number.coverage, at, color));
-}
-
-template <typename Color>
-[[gnu::always_inline]] static inline auto limit_amount(const shader_limit limit, const Site site, const Color color) -> float {
-    return limit.least == 1.0F || limit.mix == 0.0F ? limit.mix : varied(limit.mix, limit.least, covered(limit.coverage, site, color));
-}
-
-// --- [SCATTER]
-
-template <typename Color>
-struct Scatter_reader {
-    Site frame;
-    shader_scatter placement;
-    packed_float2 center;
-    packed_float2 scale;
-    [[no_unique_address]] Color color;
-
-    [[gnu::always_inline]] auto at(const shader_coverage coverage, const metal_varying_parameters number, const float2 site) const -> float {
-        const float2 position = metal::fma(site, float2(scale), float2(center));
-        return number.least == 1.0F ? number.value
-                                    : varied(number.value, number.least, covered(coverage, with<&Site::position>(frame, position), [sample = color, position] { return sample(position); }));
-    }
-
-    [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 site) const -> Scatter_numbers {
-        return {at(placement.density, scatter.density, site), at(placement.size, scatter.size, site), at(placement.gain, scatter.gain, site), at(placement.attractor, scatter.attractor, site)};
-    }
-
-    auto operator()(const metal_table_texture, const float2) const -> float2 { return float2(0.0F); }
-};
-
-template <typename Color>
-[[gnu::always_inline]] static inline auto scatter_reader(const shader_scatter placement, const Site frame, const Color color, const float2 center, const float2 scale) -> Scatter_reader<Color> {
-    return {frame, placement, packed_float2(center), packed_float2(scale), color};
-}
-
-template <typename Color>
-[[gnu::always_inline]] static inline auto scatter_reader(const shader_scatter placement, const Site frame, const Color color) -> Scatter_reader<Color> {
-    return scatter_reader(placement, frame, color, frame.middle(), float2(metal::min(frame.bounds.z, frame.bounds.w)));
 }
 
 // --- [MASKING]

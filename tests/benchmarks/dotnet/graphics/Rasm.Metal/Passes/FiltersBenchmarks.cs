@@ -18,7 +18,7 @@ public enum FilterRegime {
     GaussianPyramid,
     BloomPyramid,
     LocalToneSurrounds,
-    BokehGather,
+    Defocused,
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -30,16 +30,17 @@ public class FiltersBenchmarks : FramePassBenchmarks {
 
     private protected override bool Approximate => Regime is FilterRegime.LocalToneSurrounds;
 
-    private protected override int ExpectedStages => Regime is FilterRegime.BokehGather ? 3 : 2;
+    private protected override int ExpectedStages => Regime is FilterRegime.Defocused ? 3 : 2;
 
     private protected override Picture PassAt(int slot)
         => Regime switch {
             FilterRegime.GaussianPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
-            FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Bloom(6)),
+            FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Glare(new GlareCause.Halo(6f / 7f, 128d))),
             FilterRegime.LocalToneSurrounds => new Picture.Filtered(new Picture.Frame(), new ImageFilter.LocalTone([(Extent.Share(1d), 0.1f), (Extent.Share(2d), 0f)], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
-            FilterRegime.BokehGather => new Picture.Filtered(new Picture.Frame(), new ImageFilter.BokehGather(new BokehShape(new Iris { Blades = 6, Roundness = 0.2f }, 0.05d),
-                new Picture.Generated(Extent, new ProceduralField.Focus(
-                    DistanceField.Shape.Box(new Vector2(0.25f, 0.125f), 0.25f), FieldPlacement.Default.Frame(Extent), Feather: 0.25f, Power: 2, Cap: 16f)), Smoothing: 0d, Cap: 16d)),
+            FilterRegime.Defocused => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Defocused(LensPupil.SevenBlades with { AxialColor = 0.05f }, 16d) {
+                Share = Some<Picture>(new Picture.Generated(Extent, new ProceduralField.Focus(
+                    DistanceField.Shape.Box(new Vector2(0.25f, 0.125f), 0.25f), FieldPlacement.Default.Frame(Extent), Feather: 0.25f, Power: 2, Cap: 1f))),
+            }),
         };
 
     private (int Dark, int Bright) Probes => (Extent.Width / 4, 3 * Extent.Width / 4);
@@ -56,7 +57,7 @@ public class FiltersBenchmarks : FramePassBenchmarks {
                     float level = float.ScaleB(Metering.MiddleGray, probe ? 0 : at.X < Extent.Width / 2 ? -stops : stops);
                     return new Vector4(2f * level, level, level / 2f, at.Y % 2 is 0 ? 1f : 0.5f);
                 })),
-            FilterRegime.BloomPyramid or FilterRegime.BokehGather => base.Source(seed),
+            FilterRegime.BloomPyramid or FilterRegime.Defocused => base.Source(seed),
         };
 
     [Benchmark]
@@ -73,14 +74,13 @@ public class FiltersBenchmarks : FramePassBenchmarks {
                     Vector4 color = pixels[index];
                     return color.W == source[index].W && color.Y > 0f && color.X == 2f * color.Y && color.Y == 2f * color.Z;
                 }),
-            FilterRegime.BloomPyramid or FilterRegime.BokehGather => Roughness(pixels) < Roughness(source),
+            FilterRegime.BloomPyramid or FilterRegime.Defocused => Roughness(pixels) < Roughness(source),
         });
 
         bool Level(int far, int beside) => float.Abs(float.Log2(pixels[beside].Y / pixels[far].Y)) < 0.02f;
 
         bool Step(int sigma) {
-            ImmutableArray<double> kernel = ImageFilter.Gaussian.Weights(sigma).ThrowIfFail();
-            double tail = kernel.Take(kernel.Length / 2 - sigma).Sum();
+            const double tail = 0.16d;
             int center = middle + Extent.Width / 2;
             return Crosses(1, 0) && Crosses(Extent.Width, 1);
 

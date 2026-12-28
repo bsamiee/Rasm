@@ -84,8 +84,7 @@ final class RetainedModel: Sendable {
 
 struct ModelDrawing {
     private let camera: Camera
-    private let cuts: [viewport_plane]
-    private let empty: Float
+    private let record: viewport_section
     private let draws: ModelDraws
     private let isNotched: Bool
     private let section: Pass.Argument
@@ -94,16 +93,10 @@ struct ModelDrawing {
 
     init(_ draws: ModelDraws, of bodies: ModelBodies, in buffer: any MTLBuffer, from camera: Camera, cut section: ModelSection, width: Int, height: Int, graph: inout PassGraph) throws(RenderingError)
     {
-        let limit = Int(viewport_section_most_planes)
-        let cuts = section.planes.map { plane in plane.record(in: camera) }
-        try RenderingError.require(cuts.count <= limit, .capacity(cuts.count, limit: limit))
-        let planes = cuts + repeatElement(viewport_plane(), count: limit - cuts.count)
-        let view = try camera.view(width: width, height: height)
         let shown = try graph.scratch.allocate((draws.shown.isEmpty ? [0] : draws.shown).span)
-        (self.camera, self.cuts, self.draws, empty, isNotched) = (camera, cuts, draws, view.depth.empty, section.removal == .beyondEveryPlane)
-        self.section = .value(
-            viewport_section(
-                camera: view, planes: (planes[0], planes[1], planes[2], planes[3], planes[4], planes[5], planes[6], planes[7]), count: UInt32(cuts.count), tolerance: max(0, section.tolerance)))
+        (self.camera, self.draws, isNotched) = (camera, draws, section.removal == .beyondEveryPlane)
+        record = try section.record(in: camera, width: width, height: height)
+        self.section = .value(record)
         self.bodies = .buffer(buffer, accesses: bodies.numbering.materials.map { materials in [PassResourceUsage(resource: materials, access: .read(stages: [.vertex, .fragment]))] } ?? [])
         self.shown = .buffer(shown.buffer, offset: shown.offset)
     }
@@ -129,7 +122,7 @@ struct ModelDrawing {
 
     private var fragmentInputs: [Pass.Binding: Pass.Argument] { [.buffer(0): section, .buffer(1): bodies] }
 
-    func surfaces(into planes: SurfacePlanes, on device: any MTLDevice) throws(RenderingError) -> Pass { try surfaces(draws.surfaces, isCut: !cuts.isEmpty, into: planes, on: device) }
+    func surfaces(into planes: SurfacePlanes, on device: any MTLDevice) throws(RenderingError) -> Pass { try surfaces(draws.surfaces, isCut: record.count > 0, into: planes, on: device) }
 
     func layer(_ index: Int, into planes: SurfacePlanes, on device: any MTLDevice) throws(RenderingError) -> Pass { try surfaces(draws.layers[index], isCut: false, into: planes, on: device) }
 
@@ -142,7 +135,7 @@ struct ModelDrawing {
             command("viewport_surface_vertex", "viewport_surface_fragment", draw, vertexBindings: vertexInputs, fragmentBindings: fragmentInputs, writing: written, isColored: isColored, state: nearer)
         }
         let commands: [Pass.RenderCommand] = caps + [shown].compactMap(\.self)
-        return .render(descriptor: planes.pass(counting: isCut, empty: empty), label: "Viewport.Surfaces") { commands }
+        return .render(descriptor: planes.pass(counting: isCut, empty: record.camera.depth.empty), label: "Viewport.Surfaces") { commands }
     }
 
     private func caps(writing written: [MTLColorWriteMask], isColored: Bool, on device: any MTLDevice) throws(RenderingError) -> [Pass.RenderCommand] {
@@ -214,13 +207,19 @@ struct ModelPicture {
         let isRefining = try lit(&picture, as: surfaces, face: face, graph: &graph)
         picture = try picture.textured(style.textures, graph: &graph)
         try picture.encode(rays == nil && style.surface.exposure != nil ? .plain : style.surface, relief: style.relief, marks: style.marks, into: held.picture, graph: &graph)
+        let isInking =
+            try style.lines.map { lines throws(RenderingError) in
+                let ink = try session.instance(face).resources(of: ModelInk.self, for: device.registryID, in: graph) { _ in ModelInk() }
+                let drawing = ModelInk.Drawing(surfaces: surfaces, lines: lines, size: SIMD2(width, height), pixel: pixel)
+                return try ink.encode(lines, of: bodies, over: picture, cut: style.section, as: drawing, into: held.picture, graph: &graph)
+            } ?? false
         switch style.layers.isEmpty {
         case true: ()
         case false:
             let planes = try session.resources(of: LayerPlanes.self, for: (width, height), in: graph) { _ throws(RenderingError) in try LayerPlanes(width: width, height: height, on: device) }
             try graph.encode(drawing.layers(style.layers, of: bodies, behind: held.planes.depth, through: planes, over: held.picture), label: "Viewport.Layers")
         }
-        return (held.picture, camera, isRefining)
+        return (held.picture, camera, isRefining || isInking)
     }
 
     private func lit(_ picture: inout SurfacePicture, as surfaces: RetainedModel.Surfaces, face: Int, graph: inout PassGraph) throws(RenderingError) -> Bool {
@@ -266,7 +265,8 @@ struct ModelPicture {
 
 extension Camera {
     init(_ pose: CameraPose, width: Int, height: Int, from bodies: ModelBodies, showing draws: ModelDraws) throws(RenderingError) {
-        let boxes = pose.lens.isParallel ? draws.visible.map { row in bodies.bounds[Int(row)] } : []
+        let drawn = bodies.scene.objects.lazy.filter { object in !object.isHidden && object.mesh.triangleCount == 0 }.map(\.bounds)
+        let boxes = pose.lens.isParallel ? draws.visible.map { row in bodies.bounds[Int(row)] } + drawn : []
         switch Self(pose, aspect: Double(width) / Double(height), from: bodies.origin, holding: boxes) {
         case let camera?: self = camera
         case nil: throw .unmet(.parameters)
@@ -292,6 +292,7 @@ extension ModelScene {
             }
         let mapping = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: frame.context.destination))
         try graph.encode(ImagePresentation(blend: .disabled).passes(drawn.picture, into: target, color: mapping), label: "Viewport.Picture")
+        session.needsFrame = session.needsFrame || drawn.isRefining
         return drawn.isRefining
     }
 }

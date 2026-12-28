@@ -27,7 +27,7 @@ public static class HostedGroups {
 
     public static HostView.Page Page<TState>(Preference<TState> settings, CommandPresentation presentation, TimeProvider clock, params Seq<Group<TState>> groups)
         where TState : notnull
-        => new() { Identity = typeof(TState), Presentation = presentation, Kind = PageDialog.Options, Children = [groups.In(clock, _ => settings.State)] };
+        => new() { Identity = typeof(TState), Presentation = presentation, Children = [groups.In(clock, _ => settings.State)] };
 
     public static IO<Seq<Command<TState>>> History<TState>(HistoryBinding history) where TState : notnull
         => IO.pure(Seq(
@@ -57,7 +57,7 @@ public static class HostedGroups {
     private static IO<Mounted> Mount<TState>(RowScope scope, Seq<Group<TState>> groups, TimeProvider clock, StateSource<TState> state, Seq<IO<Seq<Command<TState>>>> commands)
         where TState : notnull
         => from control in use(() => new InterfaceControl(clock))
-           from source in scope.Mode.Over(state)
+           from source in scope.Over(state)
            from refreshed in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
            from edited in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
            let tracked = source with {

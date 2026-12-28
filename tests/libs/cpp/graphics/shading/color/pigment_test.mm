@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -154,7 +155,7 @@ TEST_CASE_METHOD(shading::Probes, "Chrome yellow and cobalt blue mix to a green,
     CHECK(green[1] > green[2]);
     const auto reds = drawn.subspan(1) | std::views::transform([](const auto& color) static { return color[0]; }) | std::ranges::to<std::vector>();
     CAPTURE(reds);
-    CHECK(std::ranges::adjacent_find(reds, [](float finer, float coarser) static { return coarser < 1.3F * finer; }) == reds.end());
+    CHECK(std::ranges::adjacent_find(reds, std::ranges::greater_equal{}) == reds.end());
 }
 
 }

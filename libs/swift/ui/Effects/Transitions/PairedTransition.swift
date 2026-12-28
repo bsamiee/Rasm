@@ -4,6 +4,7 @@ public import Foundation
 internal import Imaging
 internal import Interface
 internal import MemberwiseInit
+public import Rendering
 public import SwiftUI
 internal import simd
 
@@ -45,10 +46,7 @@ public struct TransitionStage: Sendable {
     internal var changes: Bool { progress > 0 && progress < 1 }
     internal var extent: SIMD2<Double> { SIMD2(Double(max(1, frame.bounds.width)), Double(max(1, frame.bounds.height))) }
 
-    internal var frameNumber: UInt32 {
-        let shown = (frame.context.time / (frame.context.frameTiming?.nominalInterval ?? 1.0 / 60)).rounded(.down)
-        return UInt32(max(0, shown.truncatingRemainder(dividingBy: Double(UInt32.max))))
-    }
+    internal var frameNumber: UInt32 { frame.context.period(1 / (frame.context.frameTiming?.nominalInterval ?? 1.0 / 60)) }
 }
 
 @MemberwiseInit(.public) public struct TransitionFrame<Base: PairedTransition>: InlineSurfaceEffect {

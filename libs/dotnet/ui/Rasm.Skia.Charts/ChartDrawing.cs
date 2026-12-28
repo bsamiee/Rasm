@@ -106,7 +106,7 @@ internal sealed class ChartDrawing {
             || _navigation.Map<Interaction>(static held => held);
         View plot = new View.Plotted(_plane, drags.IsEmpty ? interior
             : [drags.Fold(new View.Plotted(_plane, interior).Grown(), (held, drag) => drag.Drawn(_plane, held).Grown())]) {
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
             Style = _chart.PlotStyle with { Rules = Rules.Combine(_chart.PlotStyle.Rules) },
             Behavior = Behavior.None with { Interaction = pressed.Filter(_ => drags.IsEmpty) },
             Accessibility = new() { Role = AccessibilityRole.Image, Label = _title, Chart = Described(guides, cursor) },

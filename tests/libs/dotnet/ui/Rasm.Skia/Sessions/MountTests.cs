@@ -41,7 +41,7 @@ public sealed class MountTests(RasterFixture raster) {
     private static View.Layers Button(Key key, IO<Unit> run)
         => new() {
             Key = key,
-            BoxSizing = new(Fixed(80f), Fixed(30f)),
+            Width = Fixed(80f), Height = Fixed(30f),
             Style = StyleRole.Button,
             Behavior = Behavior.None with { Interaction = new Interaction.Press(_ => run) },
             Accessibility = new() { Role = AccessibilityRole.Button },
@@ -76,7 +76,7 @@ public sealed class MountTests(RasterFixture raster) {
         StageRegion main = new(docked, SKRect.Create(400f, 300f));
         StageRegion apart = new(torn, window) { Window = Some(window) };
         Stage stage = new(SKRect.Create(400f, 300f), 1f) { Regions = [main, apart] };
-        PaneContent tools = Floating(pane, new View.Layers { BoxSizing = new(Fixed(80f), Fixed(40f)) }) with {
+        PaneContent tools = Floating(pane, new View.Layers { Width = Fixed(80f), Height = Fixed(40f) }) with {
             Place = new Place.Floating(UnitPoint.Center) { Region = Region.Active },
         };
         Mount mounted = raster.Over(stage).Show([tools], NodaTime.Duration.Zero).ThrowIfFail().Next;
@@ -136,7 +136,7 @@ public sealed class MountTests(RasterFixture raster) {
         Key pane = new Key.Named("status");
         Atom<int> expirations = Atom(0);
         View status = new View.Layers {
-            BoxSizing = new(Fixed(80f), Fixed(30f)),
+            Width = Fixed(80f), Height = Fixed(30f),
             Behavior = Behavior.None with {
                 Expires = new Expiry(NodaTime.Duration.FromMilliseconds(200), expirations.SwapIO(static count => count + 1).Map(static _ => unit)),
             },
@@ -166,7 +166,7 @@ public sealed class MountTests(RasterFixture raster) {
         Key owner = new Key.Named("open");
         Key outside = new Key.Named("outside");
         Key inside = new Key.Named("inside");
-        View opening = new View.Opening(new View.Text("Open") { BoxSizing = new(Fixed(80f), Fixed(30f)) }, new Lazy<View>(() => new View.Layers(Button(inside, unitIO)))) {
+        View opening = new View.Opening(new View.Text("Open") { Width = Fixed(80f), Height = Fixed(30f) }, new Lazy<View>(() => new View.Layers(Button(inside, unitIO)))) {
             Key = owner,
             Tier = Tier.Modal,
         };
@@ -195,7 +195,7 @@ public sealed class MountTests(RasterFixture raster) {
         };
         View entry = new View.Text("") {
             Key = s_entry,
-            BoxSizing = new(Fixed(80f), Fixed(30f)),
+            Width = Fixed(80f), Height = Fixed(30f),
             Behavior = Behavior.None with { Interaction = new Interaction.Enter(new Bound<string>(s_entry, "Tree", Some(""), Observe(edits)) { Settable = true }, new TextRules()) },
         };
         Seq<string> trees = ["oak", "olive", "ash"];
@@ -268,7 +268,7 @@ public sealed class MountTests(RasterFixture raster) {
         Shortcut.Pressed prefix = new(ConsoleKey.K) { Then = new Shortcut.Pressed(ConsoleKey.L) };
         View control = Button(key, actions.SwapIO(static count => count + 1).Map(static _ => unit));
         HostAppearance host = raster.Host with { Waits = new Waits { Chord = NodaTime.Duration.FromMilliseconds(100) } };
-        Mount initial = raster.Over(new Stage(SKRect.Create(360f, 240f), 1f), Theme.Of(host).Solved(host).ThrowIfFail());
+        Mount initial = raster.Over(new Stage(SKRect.Create(360f, 240f), 1f), host.Solved().ThrowIfFail());
         Mount mounted = initial.Show([Floating(pane, control with { Accessibility = control.Accessibility with { Shortcut = prefix } })], NodaTime.Duration.Zero).ThrowIfFail().Next;
         InputEvent.Pressed first = new('k') { Modifiers = KeyModifiers.Primary };
         InputEvent.Pressed second = new('L') { Modifiers = KeyModifiers.Primary };
@@ -313,9 +313,9 @@ public sealed class MountTests(RasterFixture raster) {
         };
         View.Plotted plotted = new(new PlotPlane.Cartesian(x, y), new Positioned(Vector2.Zero, series) { Span = Vector2.One }) {
             Key = plot,
-            BoxSizing = new(Fixed(100f), Fixed(100f)),
+            Width = Fixed(100f), Height = Fixed(100f),
             Accessibility = new() { Role = AccessibilityRole.Group },
-            Crosshair = Some<Func<Nearest, View>>(static _ => new View.Layers { BoxSizing = new(Fixed(4f), Fixed(4f)) }),
+            Crosshair = Some<Func<Nearest, View>>(static _ => new View.Layers { Width = Fixed(4f), Height = Fixed(4f) }),
         };
         Mount mounted = Over().Show([Floating(pane, plotted)], NodaTime.Duration.Zero).ThrowIfFail().Next;
         Mount focused = mounted.Focus(Some(plot.Under(pane)), NodaTime.Duration.Zero).Next;
@@ -357,7 +357,7 @@ public sealed class MountTests(RasterFixture raster) {
         Atom<Seq<Edit<PlotPlane>>> zoomed = Atom(Seq<Edit<PlotPlane>>());
         Bound<PlotPlane> bound = new(property, nameof(PlotPlane), Some<PlotPlane>(original), Observe(zoomed)) { Settable = true };
         View plot = new View.Plotted(original, new Positioned(Vector2.Zero, new View.Layers())) {
-            BoxSizing = new(Fixed(240f), Fixed(120f)),
+            Width = Fixed(240f), Height = Fixed(120f),
             Behavior = Behavior.None with { Interaction = new Interaction.Navigate(bound) },
         };
         Mount mounted = Over().Show([Floating(pane, plot)], NodaTime.Duration.Zero).ThrowIfFail().Next;
@@ -389,7 +389,7 @@ public sealed class MountTests(RasterFixture raster) {
             Error unsupported = Fault.Of(SkiaReason.Unfit, payload);
             return new ManyErrors(additionalRefusal ? [unsupported, Fault.Of(SkiaReason.Refused, pane)] : [unsupported]);
         });
-        View row = new View.Layers { Key = new Key.Named("row"), BoxSizing = new(Fixed(80f), Fixed(60f)), Behavior = Behavior.None with { Drop = child } };
+        View row = new View.Layers { Key = new Key.Named("row"), Width = Fixed(80f), Height = Fixed(60f), Behavior = Behavior.None with { Drop = child } };
         View folder = new View.Flex(PhysicalAxis.Vertical, row) { Behavior = Behavior.None with { Drop = parent } };
         Mount mounted = Over().Show([Floating(pane, folder)], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
@@ -406,7 +406,7 @@ public sealed class MountTests(RasterFixture raster) {
         Key pane = new Key.Named("drop");
         Atom<int> transferred = Atom(0);
         Drop files = Drop.Of<Seq<FileSystemInfo>>((_, _, _) => transferred.SwapIO(static count => count + 1).Map(static _ => unit));
-        View target = new View.Layers { BoxSizing = new(Fixed(100f), Fixed(40f)), Behavior = Behavior.None with { Drop = files } };
+        View target = new View.Layers { Width = Fixed(100f), Height = Fixed(40f), Behavior = Behavior.None with { Drop = files } };
         Mount mounted = Over().Show([Floating(pane, target)], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
         InputEvent.Drop input = new(EditPhase.Commit, new SKPoint(50f, 20f), "incompatible payload");
@@ -432,7 +432,7 @@ public sealed class MountTests(RasterFixture raster) {
         Key row = new Key.Named("row");
         Atom<Seq<(Option<Key> Child, Placement At)>> handled = Atom(Seq<(Option<Key> Child, Placement At)>());
         Drop text = Drop.Of<string>((_, child, at) => handled.SwapIO(prior => prior.Add((child, at))).Map(static _ => unit)) with { Nests = true };
-        View dropZone = new View.Flex(PhysicalAxis.Vertical, new View.Layers { Key = row, BoxSizing = new(Fixed(80f), Fixed(60f)) }) {
+        View dropZone = new View.Flex(PhysicalAxis.Vertical, new View.Layers { Key = row, Width = Fixed(80f), Height = Fixed(60f) }) {
             Behavior = Behavior.None with { Drop = text },
         };
         Mount mounted = Over().Show([Floating(pane, dropZone)], NodaTime.Duration.Zero).ThrowIfFail().Next;
@@ -451,7 +451,7 @@ public sealed class MountTests(RasterFixture raster) {
         Key value = new Key.Named("value");
         View initial = new View.Layers {
             Key = value,
-            BoxSizing = new(Fixed(100f), Fixed(24f)),
+            Width = Fixed(100f), Height = Fixed(24f),
             Accessibility = new() { Role = AccessibilityRole.Text, Value = "0%", Live = LiveRegion.Polite },
         };
         Mount mounted = Over().Show([Floating(pane, initial)], NodaTime.Duration.Zero).ThrowIfFail().Next;
@@ -472,14 +472,14 @@ public sealed class MountTests(RasterFixture raster) {
         Key distantKey = new Key.Named("distant");
         View glass = new View.Layers {
             Key = glassKey,
-            BoxSizing = new(Fixed(50f), Fixed(32f)),
+            Width = Fixed(50f), Height = Fixed(32f),
             Style = new ElementStyle(StyleRole.Panel) {
                 Rules = new StyleSheet(HashMap((StyleRole.Panel, new ViewStyle { Backdrop = new Backdrop.Glass(GlassStyle.Regular) { Refraction = 12f } }))),
             },
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
         View change = Button(changedKey, unitIO);
-        View space = new View.Layers { BoxSizing = new(Fixed(70f), Fixed(1f)) };
+        View space = new View.Layers { Width = Fixed(70f), Height = Fixed(1f) };
         View distant = Button(distantKey, unitIO);
         View original = new View.Flex(PhysicalAxis.Horizontal, glass, change, space, distant) { Gap = Gap.Row };
         Mount mounted = Over().Show([Floating(pane, original)], NodaTime.Duration.Zero).ThrowIfFail().Next;
@@ -500,7 +500,7 @@ public sealed class MountTests(RasterFixture raster) {
     [Fact]
     public void ASettledPaneStopsRequestingFramesWhileItRemainsOpen() {
         Key pane = new Key.Named("Inspector");
-        PaneContent left = Floating(pane, new View.Layers { BoxSizing = new(Fixed(60f), Fixed(30f)) }) with { Place = new Place.Floating(UnitPoint.Leading) };
+        PaneContent left = Floating(pane, new View.Layers { Width = Fixed(60f), Height = Fixed(30f) }) with { Place = new Place.Floating(UnitPoint.Leading) };
         Mount mounted = Over().Show([left], NodaTime.Duration.Zero).ThrowIfFail().Next;
         (Mount moving, Dispatch start) = mounted.Show([left with { Place = new Place.Floating(UnitPoint.Trailing) }], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
         Assert.IsType<FrameSchedule.Frame>(start.Schedule);
@@ -514,7 +514,7 @@ public sealed class MountTests(RasterFixture raster) {
     [Fact]
     public void ANewMotionTargetPreservesThePanePositionAndIncomingVelocity() {
         Key pane = new Key.Named("moving");
-        PaneContent atLeft = Floating(pane, new View.Layers { BoxSizing = new(Fixed(60f), Fixed(30f)) }) with {
+        PaneContent atLeft = Floating(pane, new View.Layers { Width = Fixed(60f), Height = Fixed(30f) }) with {
             Place = new Place.Floating(new UnitPoint(Fraction.Clamped(0.15f), Fraction.Half)),
         };
         PaneContent atRight = atLeft with { Place = new Place.Floating(new UnitPoint(Fraction.Clamped(0.85f), Fraction.Half)) };

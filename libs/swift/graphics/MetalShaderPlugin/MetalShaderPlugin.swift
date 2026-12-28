@@ -177,7 +177,8 @@ extension URL {
                 return clang.headerSearchPaths.map { path in URL(filePath: path, directoryHint: .isDirectory, relativeTo: base).absoluteURL }
             }
             let directory = context.package.directoryURL.canonical
-            let includeRoot = directory.appending(path: "libs/cpp", directoryHint: .isDirectory).canonical
+            let tools = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../..", directoryHint: .isDirectory).canonical
+            let includeRoot = tools.appending(path: "libs/cpp", directoryHint: .isDirectory).canonical
             let search = clangSearch + inputs.flatMap(\.search) + [includeRoot].filter(\.isDirectory)
             let inputDirectories = localDirectories + (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
             let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory).filter(\.isDirectory)
@@ -191,10 +192,9 @@ extension URL {
                 directory throws(ShaderPluginError) in try directory.regularFiles()
             }.flatMap(\.self)
 
-            let tools = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../..", directoryHint: .isDirectory).canonical
-            let textures = [tools.appending(path: "products/developer/nx/metal/textures/module.modulemap"), tools.appending(path: "products/developer/nx/metal/textures/textures.h")]
+            let textures = [tools.appending(path: ".config/metal-textures/module.modulemap"), tools.appending(path: ".config/metal-textures/textures.h")]
             let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
-            let metalConfiguration = [directory.appending(path: ".config/metal.cfg")].filter(\.exists)
+            let metalConfiguration = [[directory, tools].map { root in root.appending(path: ".config/metal.cfg") }.first(where: \.exists)].compactMap(\.self)
             let buildConfiguration =
                 [directory.appending(path: ".config/xcode/xcode.xcconfig"), tools.appending(path: "libs/swift/graphics/MetalCompiler/MetalCompiler.swift")] + roots.map(\.cmakeManifest)
             let configuration = (metalConfiguration + buildConfiguration.filter(\.exists)).map(\.canonical).uniqued(on: \.filePath)
@@ -218,12 +218,13 @@ extension URL {
                 "-Dinterface_output:STRING=\(constant.filePath);\(stamp.filePath)", "-Dinterface_content:STRING=let \(interfaceConstant): UInt64 = 0x@digest@;[[visible]] void layout_@digest@() {}",
                 "-P", script.filePath
             ]
-            let arguments = digest.indices.map { "\"$\($0 + 1)\"" }.joined(separator: " ")
-            let compile = ["-c", "cmake \(arguments) && shift \(digest.count) && exec \"$@\"", "sh"] + digest + [compiler.url.filePath, output.filePath, directory.filePath]
             return [
                 .buildCommand(
-                    displayName: "Compile \(target.name) Metal library", executable: URL(filePath: "/bin/sh"), arguments: compile + options + partitions,
-                    inputFiles: configuration + sources + headers + textures + [script, compiler.url], outputFiles: [constant, output])
+                    displayName: "Generate \(target.name) shader interface", executable: URL(filePath: "/usr/bin/env"), arguments: ["cmake"] + digest, inputFiles: interface + [script],
+                    outputFiles: [constant]),
+                .buildCommand(
+                    displayName: "Compile \(target.name) Metal library", executable: compiler.url, arguments: [output.filePath, directory.filePath] + options + partitions,
+                    inputFiles: configuration + sources + headers + textures + [constant, compiler.url], outputFiles: [output])
             ]
         } ?? []
     }

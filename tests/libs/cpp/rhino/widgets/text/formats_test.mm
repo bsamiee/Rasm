@@ -19,7 +19,7 @@
 
 #include "rhino/identities.h"
 #include "rhino/text.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/primitives/rulers.hpp"
 #include "rhino/widgets/text/formats.hpp"

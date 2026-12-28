@@ -13,6 +13,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Capture;
@@ -40,7 +41,7 @@ internal static class RenderPicture {
     private static readonly PixelExtent s_proxy = PixelExtent.Validated(ProxySide, ProxySide).ThrowIfFail();
 
     private const int LoupeSide = 21;
-    private const float ReachQuantile = 0.96f;
+    private static readonly Fraction s_reachQuantile = Fraction.Clamped(0.96f);
 
     private static readonly UnitRect s_whole = new(UnitPoint.Start, UnitPoint.BottomTrailing);
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
@@ -119,7 +120,7 @@ internal static class RenderPicture {
                select uploaded)
            select new CameraFrame(texture.Detached(), texture) { ColorSpace = Some(s_srgb) };
 
-    public static IO<(Rasm.Skia.Media.ImageSource Image, DifferenceReach Reach)> Film(PictureCache cache,
+    public static IO<(Rasm.Skia.Media.ImageSource Image, PictureDifference Reach)> Film(PictureCache cache,
         Workspace workspace, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
         => from frame in IO.lift(workspace.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
@@ -191,26 +192,20 @@ internal static class RenderPicture {
     // --- [RENDERING]
 
     private static IO<T> Differenced<T>(PictureCache cache, PictureReading picture, GradedFrame frame, PictureKind.Film film, PixelExtent extent,
-        Func<TextureLease, DifferenceReach, IO<T>> read, Option<UnitRect> crop = default) {
+        Func<TextureLease, PictureDifference, IO<T>> read, Option<UnitRect> crop = default) {
         PictureKey key = new(picture.SourceId, picture.Revision, film, crop.IfNone(s_whole), extent);
-        return cache.Film(key, () => frame.Proxy(ProxySide, proxy => proxy.Run(graph => Difference(graph, film, proxy.Extent), film.Stack.Supplied(frame.Source.Roles), extent,
+        return cache.Film(key, () => frame.Proxy(ProxySide, proxy => proxy.Run(graph => Difference(graph, film), film.Stack.Supplied(frame.Source.Roles), extent,
             crop: (crop || (extent == proxy.Extent ? None : Some(s_whole))).Map(area => proxy.Extent.Pixels(area, least: 1)))), read);
     }
 
-    private static Fin<(Picture Output, Reading<DifferenceReach> Reading)> Difference(EffectGraph graph, PictureKind.Film film, PixelExtent extent)
+    private static Fin<(Picture Output, Reading<PictureDifference> Reading)> Difference(EffectGraph graph, PictureKind.Film film)
         => graph.Without(film.Effect).Map(bypassed => {
             Picture after = Display(graph);
             Picture before = ReferenceEquals(graph.Root, bypassed.Root) && graph.Context.Encoding == bypassed.Context.Encoding ? after : Display(bypassed);
-            DifferenceGain gain = film.Gain switch {
-                DifferenceGain.Fixed fixedGain => fixedGain,
-                DifferenceGain.Scaled scaled => scaled with { Analysis = Some(extent.Fitted((film.Analysis || scaled.Analysis).IfNone(extent))) },
-            };
-            Measurement.Reach reach = gain switch {
-                DifferenceGain.Fixed => new(before, ReachQuantile, Analysis: Some(extent.Fitted(film.Analysis.IfNone(extent)))),
-                DifferenceGain.Scaled scaled => new(before, scaled.Quantile, scaled.Window, scaled.Analysis, scaled.Interior),
-            };
-            return ((Picture)new Picture.Positional(after, new PositionalOperation.Difference(before, gain,
-                (film.LightTheme ? 150f : 112f) / byte.MaxValue, Some(s_filmAlpha))), after.Read(reach));
+            Measurement.Difference reach = new(before) { Quantile = s_reachQuantile, Analysis = film.Analysis };
+            return ((Picture)new Picture.Positional(after, new PositionalOperation.Difference(reach, film.Gain) {
+                Midpoint = (film.LightTheme ? 150f : 112f) / byte.MaxValue, Alpha = s_filmAlpha,
+            }), after.Read(reach));
 
             static Picture Display(EffectGraph picture) => new Picture.Retained(picture.Root.Converted(picture.Context.Encoding, ColorEncoding.Srgb));
         });
@@ -219,12 +214,11 @@ internal static class RenderPicture {
         EffectContext context = graph.Context.Shown(DisplayDevice.Srgb);
         (Picture light, EffectContext scene) = graph.LightStep;
         Picture basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
-        return (new Picture.Positional(basePicture, new PositionalOperation.Contours(light.Converted(scene.Encoding, new ColorEncoding(context.Working, new Transfer.Linear())),
-            context.Working, context.Encoded(stops.Above), context.Encoded(s_white), stops.Step,
-            Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f) {
-            Burn = Some((stops.BurnStops, new OverlayHatch(context.Encoded(s_burn), 9f, 0.55f) {
-                Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f,
-            })),
+        return (new Picture.Positional(basePicture, new PositionalOperation.Overlay(
+            light.Converted(scene.Encoding, ColorEncoding.Linear(context.Working)), context.Encoded(s_white), context.Working) {
+            Reference = Metering.MiddleGray, Spacing = stops.Step, Above = context.Encoded(stops.Above),
+            OriginWidth = 1.05f, LineWidth = 0.62f, LineOpacity = 0.86f, Saturation = 0.35f, Dim = 0.82f,
+            Hatch = new OverlayHatch(context.Encoded(s_burn), stops.BurnStops, 9f, 0.55f) { Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f },
         }), Reading.Pure(unit).As());
     }
 
@@ -235,9 +229,11 @@ internal static class RenderPicture {
             return graph.Steps.TakeWhile(step => earlier.Contains(step.Effect.Id)).Last;
         });
         return isolated.Mask.Plane(previous.Map(static step => step.Mixed).IfNone(original), previous.Map(static step => step.Context).IfNone(graph.Start))
-            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Isolation(
-                plane, graph.Context.Working, graph.Context.Encoded(isolated.Outline), isolated.DimOutside ? 0.45f : 1f,
-                isolated.DimOutside ? 0.48f : 1f, LineWidth: 1.1f, OutlineOpacity: 0.95f, isolated.Hatch)))
+            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Overlay(
+                plane, graph.Context.Encoded(isolated.Outline), graph.Context.Working) {
+                Of = imaging_measure.red, Origin = PictureKind.Isolated.Boundary, KeptFrom = PictureKind.Isolated.Boundary, OriginWidth = 1.1f, LineOpacity = 0.95f,
+                Saturation = isolated.DimOutside ? 0.45f : 1f, Dim = isolated.DimOutside ? 0.48f : 1f, Hatch = isolated.Hatch,
+            }))
                 .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Reading.Pure(unit).As()));
     }
 

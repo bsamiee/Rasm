@@ -8,7 +8,6 @@ using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
@@ -98,11 +97,12 @@ internal sealed class CommandScope {
         });
 
     internal IO<MPSImage> Wrap(IMTLTexture texture)
-        => IO.lift(() => PixelExtent.Validated((int)texture.Width, (int)texture.Height).Bind(TexturePool.Bounded).Map(_ => Owned(new MPSImage(texture, texture.PixelFormat switch {
-            MTLPixelFormat.R32Float or MTLPixelFormat.R16Float => 1u,
-            MTLPixelFormat.RG32Float or MTLPixelFormat.RG16Float => 2u,
-            _ => 4 * texture.ArrayLength,
-        }))));
+        => IO.lift(() => Fault.Unless(texture.PixelFormat is not MTLPixelFormat.R32Uint, ImagingReason.Unsupported, texture.PixelFormat)
+            .Bind(_ => PixelExtent.Validated((int)texture.Width, (int)texture.Height)).Bind(TexturePool.Bounded).Map(_ => Owned(new MPSImage(texture, texture.PixelFormat switch {
+                MTLPixelFormat.R32Float or MTLPixelFormat.R16Float => 1u,
+                MTLPixelFormat.RG32Float or MTLPixelFormat.RG16Float => 2u,
+                _ => 4 * texture.ArrayLength,
+            }))));
 
     private T Owned<T>(T image) where T : MPSImage {
         _images.Add(image);
@@ -181,10 +181,11 @@ internal sealed class CommandScope {
     [Description("Records one operation over pictures a pass holds, into one of them. The size is that of the picture the operation is about")]
     internal unsafe IO<Unit> Record<T>(
         string planner, Func<PinnedMemory, T> record, PixelExtent size, (uint Role, MPSImage Image) written, Seq<(uint Role, Option<MPSImage> Image)> read,
-        Option<GraphicsStream> stream = default) where T : unmanaged
+        Option<GraphicsStream> stream = default, Seq<(uint Role, Option<IMTLTexture> Texture)> textures = default) where T : unmanaged
         => Record([
             new PlannedOperation(BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), size, [
                 .. read.Choose(static held => held.Image.Map(image => new PlannedResource(held.Role, Some<IMTLResource>(image.Texture), Filled: true))),
+                .. textures.Choose(static row => row.Texture.Map(texture => new PlannedResource(row.Role, Some<IMTLResource>(texture), Filled: true))),
                 new PlannedResource(written.Role, Some<IMTLResource>(written.Image.Texture), Filled: false),
             ]) { Wanted = 1UL << (int)written.Role, Stream = stream },
         ], planner).Map(static _ => unit);
@@ -256,7 +257,7 @@ internal sealed class CommandScope {
                  select new Made(image)).Bracket(),
             Work.Run run => Ran(node, run).Bracket(),
             Work.Output output => IO.lift(() => Claimed(node, output)),
-            Work.Render render => render.Encode(this, node).Map(static image => new Made(image)),
+            Work.Render render => render.Encode(this, node),
         };
 
     private static IO<PixelExtent> Sized(Option<IMTLTexture> texture)
@@ -358,13 +359,12 @@ internal sealed class CommandScope {
     private IO<KernelArgument> Argument(KernelResource read)
         => read switch {
             Picture pass => Texture(pass).Map(static texture => new KernelArgument(Some(texture))),
-            PixelTable table => Table(table).Map(static image => new KernelArgument(Some(image.Texture))),
             KernelVolume volume => Volume(volume).Map(static texture => new KernelArgument(Some(texture))),
             KernelRows rows => Rows(rows).Map(static buffer => new KernelArgument(buffer)),
             _ => IO.pure(new KernelArgument(Option<IMTLTexture>.None)),
         };
 
-    private IO<IMTLTexture> Volume(KernelVolume volume)
+    internal IO<IMTLTexture> Volume(KernelVolume volume)
         => volume switch {
             KernelVolume.Written => Texture(volume),
             KernelVolume.Held held => IO.lift(() => held.Resource.Texture(Stream.Resources)),
@@ -375,6 +375,14 @@ internal sealed class CommandScope {
             KernelRows.Stated stated => IO.lift(KernelRecord.Sources(stated.Record)).Map(static record => new KernelBuffer(record)),
             KernelRows.Held held => IO.lift(() => held.Resource.Buffer(Stream.Resources)).Map(buffer => new KernelBuffer(new BufferRange(buffer, (nuint)held.Offset))),
             KernelRows.Written => Found(rows).Bind(static found => IO.lift(found.Made is BufferRange range ? Fin.Succ(new KernelBuffer(range)) : Fault.Of(MetalReason.Missing, nameof(KernelRows)))),
+        };
+
+    [Description("Copies what a reading asks for out of the commands, for it to be answered once they have ended")]
+    internal IO<Unit> Read(KernelResource asked)
+        => asked switch {
+            Picture.Measured measured => Image(measured).Bind(image => Stream.Reading(measured, image)),
+            KernelRows rows => Rows(rows).Bind(held => held is BufferRange range ? Stream.Reading(rows, range) : IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, nameof(KernelRows.Stated)))),
+            _ => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, asked.GetType())),
         };
 
     [Description("Draws a picture into an image a pass holds, in the middle of the pass's own commands")]
@@ -403,6 +411,12 @@ internal sealed class CommandScope {
                     ? Temporary(extent, node.Readers, channels).Map<MPSImage>(static image => image)
                     : IO.lift(() => Stream.Resources.Texture(extent, channels, node.Work.Target)).Bind(Wrap)))
             .Bind(destination => encode(destination).Map(_ => destination));
+
+    [Description("Texture of whole numbers a node writes, which stands in no image")]
+    internal IO<IMTLTexture> Numbered(Node node, PixelExtent extent, Func<IMTLTexture, IO<Unit>> encode)
+        => IO.lift(() => Renderer.Textures.Leased(new TextureShape(extent, MTLPixelFormat.R32Uint, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite))
+                .Map(lease => node.Key.Match(Some: key => Stream.Resources.Made(key, lease, node.Ancestors, node.Stamps), None: () => Stream.Resources.Hold(lease).Texture)))
+            .Bind(texture => encode(texture).Map(_ => texture));
 
     internal IO<MPSImage> Transform(Node node, Picture input, Func<PixelExtent, Fin<PixelExtent>> sized, Func<MPSImage, MPSImage, IO<Unit>> encode)
         => from source in Image(input)
@@ -456,12 +470,10 @@ internal sealed class CommandScope {
     private IO<IMTLTexture> Uploaded(Node node, ImageSource source)
         => Content(node.Key.IfNone(TextureKey.Pass(node.Digest)), source switch {
             ImageSource.Frame held => IO.lift(() => Renderer.Textures.Leased(held.Data)),
-            ImageSource.Deferred deferred => deferred.Read.Bind(read => IO.lift(() => Renderer.Textures.Leased(read))),
-            ImageSource.File file => ImageFile.Read(file.Path, file.Layer).Bind(decoded => IO.lift(() => Renderer.Textures.Leased(decoded.As(file.Content
-                .IfNone(decoded.Content))))),
+            ImageSource.Deferred deferred => deferred.Opened.Bind(pixels => Renderer.Textures.Leased(pixels, Some(deferred.Key))).Bracket(),
         });
 
-    internal IO<MPSImage> Table(PixelTable table) => Table(table, TextureCache.Digest(table), Renderer.Textures.Leased);
+    internal IO<MPSImage> Table(PixelFrame table) => Table(table, table.Digest, held => Renderer.Textures.Leased(held));
 
     private IO<MPSImage> Table<T>(T table, UInt128 digest, Func<T, Fin<TextureLease>> uploaded) => Content(new TextureKey(typeof(T), digest), IO.lift(() => uploaded(table))).Bind(Wrap);
 
@@ -469,8 +481,8 @@ internal sealed class CommandScope {
         => source switch {
             Picture pass => Found(pass).Bind(found => found.Made is MPSImage image ? IO.pure((image.Texture, Some(image))) : Texture(pass).Map(static texture => (texture, Option<MPSImage>.None))),
             MPSImage image => IO.pure((image.Texture, Some(image))),
-            PixelTable table => Table(table).Map(Shown),
-            Fin<PixelTable> table => IO.lift(table).Bind(Table).Map(Shown),
+            PixelFrame table => Table(table).Map(Shown),
+            Fin<PixelFrame> table => IO.lift(table).Bind(Table).Map(Shown),
             Lut3D lattice => Table(lattice, TextureCache.Digest(lattice), Renderer.Textures.Leased).Map(Shown),
             Lut1D curve => Table(curve, TextureCache.Digest(curve), Renderer.Textures.Leased).Map(Shown),
             KernelVolume volume => Volume(volume).Map(static texture => (texture, Option<MPSImage>.None)),
@@ -486,14 +498,7 @@ internal sealed class CommandScope {
         => Reading([record], slots.Choose(identity).Strict(), handles => record.Encode(Stream, slots.Map(static slot => slot.Map(static image => image.Texture)), handles[0]));
 
     internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination) where T : MPSUnaryImageKernel
-        => Encode(edge, unit, (device, _) => create(device), source, destination);
-
-    internal IO<Unit> Encode<T, TParameters>(
-        MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination)
-        where T : MPSUnaryImageKernel where TParameters : notnull {
-        WorkKey work = new(typeof(T).Name, (UInt128)unchecked((uint)parameters.GetHashCode()));
-        return IO.lift(() => Renderer.MpsKernels.Encode(Stream.Settled(), work, edge, parameters, create, source, destination));
-    }
+        => IO.lift(() => Renderer.MpsKernels.Encode(Stream.Settled(), edge, create, source, destination));
 
     internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, UInt128 settings = default)
         => IO.lift(() => MpsKernelCache.Encoded(kernel, Stream.Settled(), new WorkKey(kernel.GetType().Name, settings), source, destination));

@@ -109,28 +109,32 @@ typedef struct SUBJECT(age) Glitch {
 #endif
 } Glitch;
 
-static_assert(sizeof(Glitch) == 504U && alignof(Glitch) == 8U);
+static_assert(sizeof(Glitch) == 456U && alignof(Glitch) == 8U);
 
 #ifndef __METAL_VERSION__
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_glitch_role : uint32_t {
     imaging_glitch_role_picture MEANING("Picture before the damage, in display code values, premultiplied"),
     imaging_glitch_role_motion MEANING("Picture of motion its blocks and strips are carried along, of any size"),
-    imaging_glitch_role_density MEANING("Share of the density of blocks at each place of the frame, in red. The three after it do the same for the other controls of the blocks"),
-    imaging_glitch_role_size,
-    imaging_glitch_role_gain,
-    imaging_glitch_role_attractor,
     imaging_glitch_role_torn MEANING("The damaged picture"),
     imaging_glitch_role_moves
-    MEANING("Way from each pixel to the one it takes, in pixels right and down with 1 in the third lane. It tears a matte, a depth or the picture of motion the same way before a second pass")
+    MEANING("Way from each pixel to the one it takes, in pixels right and down with 1 in the third lane. It tears a matte, a depth or the picture of motion the same way before a second pass"),
+    imaging_glitch_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
 } imaging_glitch_role;
+
+typedef struct imaging_glitch {
+    Glitch glitch;
+    const void* _Nullable fields MEANING("Chain of the fields its blocks follow, as field_graph_lower writes it for the record above. They are read at the middle of each block, in pixels");
+} imaging_glitch;
+
+static_assert(sizeof(imaging_glitch) == 464U && alignof(imaging_glitch) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #pragma clang assume_nonnull begin
 
 [[gnu::nothrow]] MEANING("Pass that breaks a picture into moved blocks, torn lines, split channels and bent signal") size_t imaging_glitch_plan(
-    const Glitch* glitch, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const imaging_glitch* glitch, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

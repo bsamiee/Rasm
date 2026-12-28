@@ -156,6 +156,17 @@ internal static class ArchParameters {
             Domain = static state => new Domain<ArchType>.Offered(state.Family.Types),
         };
 
+    public static Property<ArchState, string> Name { get; } = Naming<ArchState>(static state => state.Title, static (state, named) =>
+        state.Shaped(state.Arch.Shape.Taking(named.Type, double.CopySign(named.Rise, state.Rise))));
+
+    internal static Property<TState, string> Naming<TState>(Func<TState, string> title, Func<TState, ArchShape, Fin<TState>> taking) where TState : notnull
+        => new(new Key.Named(nameof(Name)), nameof(Name), state => title(state)) {
+            Help = "Any name an arch goes by, in Persian or Latin letters. It sets the profile and the rise",
+            Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
+            Write = Some<Func<TState, string, Fin<TState>>>((state, text) => string.Equals(text, title(state), StringComparison.Ordinal) ? state
+                : (string.IsNullOrWhiteSpace(text) ? None : ArchName.Search(text).Head).ToFin(Fault.Of(ArchReason.NameUnknown, text)).Bind(row => taking(state, row.Shape))),
+        };
+
     public static Property<ArchState, ArchFamily> Family { get; } =
         Property.Of(static (ArchState state) => state.Family, static (state, family) => state with {
             Menu = new ProfileMenu(family, state.Menu.Bind(static menu => menu.Viewport)),

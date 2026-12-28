@@ -64,7 +64,7 @@ struct Library {
     id<MTL4CommandQueue> queue = [gpu.device() newMTL4CommandQueue];
     std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held = made<simulation_library, simulation_library_destroy>([this](auto value, auto error) {
         const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
-        return simulation_library_open(queue, &shaders, 1U, nullptr, {}, value, error);
+        return simulation_library_open(queue, &shaders, 1U, nullptr, value, error);
     });
 
     auto texture(NSUInteger width, NSUInteger height, MTLPixelFormat format, std::span<const std::byte> texels = {}) const -> id<MTLTexture> {

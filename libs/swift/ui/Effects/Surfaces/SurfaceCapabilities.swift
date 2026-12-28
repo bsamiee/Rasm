@@ -1,34 +1,17 @@
 public import AppKit
-public import Foundation
 public import Imaging
 public import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SurfaceDynamicRange: CaseIterable, Equatable, Hashable, Sendable {
-    case automatic
-    case standard
-    case constrainedHigh
-    case high
-
-    public var layerDynamicRange: CALayer.DynamicRange {
-        switch self {
-        case .automatic: .automatic
-        case .standard: .standard
-        case .constrainedHigh: .constrainedHigh
-        case .high: .high
-        }
-    }
-}
-
 public enum SurfaceFallback: Equatable, Hashable, Sendable {
     case metal4Unavailable
     case standardDynamicRange
     case reducedPrecisionIntermediate
-    case perSubmissionResidency
     case clampedFrameRate(maximumHz: Int)
 }
 
@@ -41,91 +24,23 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
     case unavailable(RenderingError)
 }
 
-public struct SurfaceDisplayMetrics: Equatable, Hashable, Sendable {
-    public let maximumFramesPerSecond: Int
-    public let minimumRefreshInterval: TimeInterval
-    public let maximumRefreshInterval: TimeInterval
-    public let updateGranularity: TimeInterval
-    public let potentialEDRHeadroom: Float
-    public let referenceEDRHeadroom: Float
-    public let backingScaleFactor: CGFloat
+@MemberwiseInit(.public) public struct SurfaceCapabilities: Hashable, Sendable {
+    public var supportsMetal4: Bool = true
+    public var maximumFramesPerSecond: Int = 60
+    public var potentialHeadroom: Float = 1
 
-    public static let standard = Self(
-        maximumFramesPerSecond: 60, minimumRefreshInterval: 1.0 / 60.0, maximumRefreshInterval: 1.0 / 60.0, updateGranularity: 1.0 / 60.0, potentialEDRHeadroom: 1.0, referenceEDRHeadroom: 0,
-        backingScaleFactor: 1.0)
-
-    public init(
-        maximumFramesPerSecond: Int, minimumRefreshInterval: TimeInterval, maximumRefreshInterval: TimeInterval, updateGranularity: TimeInterval, potentialEDRHeadroom: Float,
-        referenceEDRHeadroom: Float, backingScaleFactor: CGFloat
-    ) {
-        let hz = max(1, maximumFramesPerSecond)
-        let fallbackInterval = 1.0 / Double(hz)
-        let minInterval = minimumRefreshInterval.isFinite && minimumRefreshInterval > 0 ? minimumRefreshInterval : fallbackInterval
-        let maxInterval = maximumRefreshInterval.isFinite && maximumRefreshInterval >= minInterval ? maximumRefreshInterval : minInterval
-        self.maximumFramesPerSecond = hz
-        self.minimumRefreshInterval = minInterval
-        self.maximumRefreshInterval = maxInterval
-        self.updateGranularity = updateGranularity.isFinite && updateGranularity >= 0 ? updateGranularity : 0
-        self.potentialEDRHeadroom = potentialEDRHeadroom.isFinite ? max(1.0, potentialEDRHeadroom) : 1.0
-        self.referenceEDRHeadroom = referenceEDRHeadroom.isFinite && referenceEDRHeadroom >= 0 ? referenceEDRHeadroom : 0
-        self.backingScaleFactor = backingScaleFactor.isFinite && backingScaleFactor > 0 ? backingScaleFactor : 1.0
-    }
-
-    @MainActor public init(screen: NSScreen) {
+    @MainActor public init(device: any MTLDevice, screen: NSScreen?) {
         self.init(
-            maximumFramesPerSecond: screen.maximumFramesPerSecond, minimumRefreshInterval: screen.minimumRefreshInterval, maximumRefreshInterval: screen.maximumRefreshInterval,
-            updateGranularity: screen.displayUpdateGranularity, potentialEDRHeadroom: Float(screen.maximumPotentialExtendedDynamicRangeColorComponentValue),
-            referenceEDRHeadroom: Float(screen.maximumReferenceExtendedDynamicRangeColorComponentValue), backingScaleFactor: screen.backingScaleFactor)
+            supportsMetal4: device.supportsFamily(.metal4), maximumFramesPerSecond: max(1, screen?.maximumFramesPerSecond ?? 60),
+            potentialHeadroom: Float(max(1, screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1)))
     }
 
-    public var supportsExtendedDynamicRange: Bool { potentialEDRHeadroom > 1.0 }
-
-    public var supportsVariableRefreshRate: Bool { maximumRefreshInterval > minimumRefreshInterval }
-}
-
-public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
-    public let supportsMetal4: Bool
-    public let supportsResidencySets: Bool
-    public let supports32BitFloatFiltering: Bool
-    public let supportsRaytracing: Bool
-    public let hasUnifiedMemory: Bool
-    public let recommendedMaxWorkingSetSize: UInt64
-    public let maximumConcurrentCompilationTaskCount: Int
-    public let maxThreadsPerThreadgroup: SIMD3<Int>
-    public let display: SurfaceDisplayMetrics
-
-    public init(
-        supportsMetal4: Bool, supportsResidencySets: Bool, supports32BitFloatFiltering: Bool, supportsRaytracing: Bool, hasUnifiedMemory: Bool, recommendedMaxWorkingSetSize: UInt64,
-        maximumConcurrentCompilationTaskCount: Int, maxThreadsPerThreadgroup: SIMD3<Int>, display: SurfaceDisplayMetrics = .standard
-    ) {
-        self.supportsMetal4 = supportsMetal4
-        self.supportsResidencySets = supportsResidencySets
-        self.supports32BitFloatFiltering = supports32BitFloatFiltering
-        self.supportsRaytracing = supportsRaytracing
-        self.hasUnifiedMemory = hasUnifiedMemory
-        self.recommendedMaxWorkingSetSize = recommendedMaxWorkingSetSize
-        self.maximumConcurrentCompilationTaskCount = max(1, maximumConcurrentCompilationTaskCount)
-        self.maxThreadsPerThreadgroup = pointwiseMax(maxThreadsPerThreadgroup, .init(repeating: 1))
-        self.display = display
-    }
-
-    public init(device: any MTLDevice, display: SurfaceDisplayMetrics = .standard) {
-        let threads = device.maxThreadsPerThreadgroup
-        let metal4 = device.supportsFamily(.metal4)
-        self.init(
-            supportsMetal4: metal4, supportsResidencySets: metal4 || device.supportsFamily(.apple6) || device.supportsFamily(.metal3), supports32BitFloatFiltering: device.supports32BitFloatFiltering,
-            supportsRaytracing: device.supportsRaytracing, hasUnifiedMemory: device.hasUnifiedMemory, recommendedMaxWorkingSetSize: device.recommendedMaxWorkingSetSize,
-            maximumConcurrentCompilationTaskCount: device.maximumConcurrentCompilationTaskCount, maxThreadsPerThreadgroup: SIMD3(threads.width, threads.height, threads.depth), display: display)
-    }
-
-    @MainActor public init(device: any MTLDevice, screen: NSScreen?) { self.init(device: device, display: screen.map(SurfaceDisplayMetrics.init(screen:)) ?? .standard) }
-
-    public var supportsInteractiveMetalSurface: Bool { supportsMetal4 }
+    public var supportsExtendedDynamicRange: Bool { potentialHeadroom > 1 }
 
     public func resolvedPixels(for requested: PixelContract, isOpaque: Bool = false) -> PixelContract {
         let range: DynamicRangeMode =
-            switch (requested.dynamicRange, display.supportsExtendedDynamicRange) {
-            case (.edr(let headroom), true): .edr(headroom: min(max(1.0, headroom), display.potentialEDRHeadroom))
+            switch (requested.dynamicRange, supportsExtendedDynamicRange) {
+            case (.edr(let headroom), true): .edr(headroom: min(max(1.0, headroom), potentialHeadroom))
             case (.edr, false), (.sdr, _): .sdr
             }
         return switch (requested.drawablePixelFormat, requested.dynamicRange.isExtended && !range.isExtended && isOpaque) {
@@ -135,31 +50,27 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
         }
     }
 
-    public func preferredDynamicRange(for requested: PixelContract, preference: SurfaceDynamicRange?, budget: EffectBudget, isFocused: Bool = true) -> SurfaceDynamicRange {
-        switch (requested.dynamicRange.isExtended && display.supportsExtendedDynamicRange && budget.permitsShaders, preference) {
+    public func preferredDynamicRange(for requested: PixelContract, preference: CALayer.DynamicRange?, budget: EffectBudget, isFocused: Bool = true) -> CALayer.DynamicRange {
+        switch (requested.dynamicRange.isExtended && supportsExtendedDynamicRange && budget.permitsShaders, preference) {
         case (false, _): .standard
         case (true, let explicit?): explicit
         case (true, nil): budget.sampleScale < 1.0 || !isFocused ? .constrainedHigh : .high
         }
     }
 
-    public func resolvedHeadroom(for requested: PixelContract, dynamicRange: SurfaceDynamicRange) -> CGFloat {
-        switch dynamicRange {
-        case .standard: 1.0
-        case .automatic, .constrainedHigh, .high: CGFloat(min(requested.dynamicRange.effectiveHeadroom, display.potentialEDRHeadroom))
-        }
+    public func resolvedHeadroom(for requested: PixelContract, dynamicRange: CALayer.DynamicRange) -> CGFloat {
+        dynamicRange == .standard ? 1 : CGFloat(min(requested.dynamicRange.effectiveHeadroom, potentialHeadroom))
     }
 
     public func resolvedFrameRateRange(for configuration: MetalSurfaceConfiguration, renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
-        configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget).limited(to: Float(display.maximumFramesPerSecond))
+        configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget).limited(to: Float(maximumFramesPerSecond))
     }
 
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {
-        let screenHz = display.maximumFramesPerSecond
-        return [
-            supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable, configuration.pixels.dynamicRange.isExtended && !display.supportsExtendedDynamicRange ? .standardDynamicRange : nil,
-            configuration.pixels.drawablePixelFormat == .rgba32Float ? .reducedPrecisionIntermediate : nil, supportsResidencySets ? nil : .perSubmissionResidency,
-            configuration.preferredFrameRateRange.maximum > Float(screenHz) ? .clampedFrameRate(maximumHz: screenHz) : nil
+        [
+            supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable, configuration.pixels.dynamicRange.isExtended && !supportsExtendedDynamicRange ? .standardDynamicRange : nil,
+            configuration.pixels.drawablePixelFormat == .rgba32Float ? .reducedPrecisionIntermediate : nil,
+            configuration.preferredFrameRateRange.maximum > Float(maximumFramesPerSecond) ? .clampedFrameRate(maximumHz: maximumFramesPerSecond) : nil
         ].compactMap(\.self)
     }
 }

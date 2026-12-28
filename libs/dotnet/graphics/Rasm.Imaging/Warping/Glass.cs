@@ -1,99 +1,91 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Numerics;
-using System.Text.Json.Serialization;
+using System.Drawing;
 using Rasm.Editing.Properties;
-using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Glass(
-    [property: Usual(0d, 2d)] float Strength = 0.06f,
-    [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float RefractiveIndex = 1.5f,
-    [property: Description("Fractional change of refraction between green and either end of the spectrum")][property: Usual(0d, 0.1d)] float Dispersion = 0f, int Seed = 0) : IEffect<Glass> {
-    public GlassSurface Texture { get; init; } = GlassSurface.Raindrops.Default;
-    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Pitch { get; init; } = ShortSideLength.Create(0.085f);
-    public ShortSideLength Smoothness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
-    public Option<Iris> Aperture { get; init; }
-    public Option<ShortSideLength> Blur { get; init; } = Some(ShortSideLength.Create(PixelExtent.Reference.Share(1.2d)));
-    public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
-    public Sampler Sampler { get; init; } = Sampler.Default;
+[Description("The picture seen through a pane of glass that stands before it, pressed into figures on either side")]
+public sealed record Glass : IEffect<Glass> {
+    // --- [PANES]
 
     public static Glass Default { get; } = new();
-    public static EffectLook<Glass> WetGlass { get; } = new(nameof(WetGlass), Default with {
-        Aperture = Some(Defocus.Default.Aperture),
-        Blur = Some(Defocus.Default.Radius.Value),
-    }) { Where = Coverage.Banks };
+    public static Glass Blocks { get; } = new() { Front = FieldPressing.Blocks };
+    public static Glass Woven { get; } = new() { Front = FieldPressing.Basket, Pitch = ShortSideLength.Create(0.0425f) };
+    public static Glass Lenses { get; } = new() { Front = FieldPressing.Cushion };
+    public static Glass Frosted { get; } = new() { Front = None, Grain = GlassGrain.Default, Roughness = 0.3f };
 
-    public EffectNeeds Needs
-        => Texture is GlassSurface.Raindrops { Elements.IsEmpty: false } rain
-            ? rain.Fall is 0f ? rain.Elements.Timed(Clock) : rain.Elements.Needs + Clock.Needs
-            : EffectNeeds.None;
+    // --- [SIDES]
 
-    public bool Idle => Texture is GlassSurface.Raindrops rain ? rain.Elements.IsEmpty : Strength is 0f && Blur.IsNone;
+    [Description("Figure pressed into the side toward the viewer, whose lengths count in widths of a figure")]
+    public Option<FieldPressing> Front { get; init; } = FieldPressing.Reeded;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from drops in Texture is GlassSurface.Raindrops rain
-               ? context.Scattered(input, rain.Elements with { Seed = rain.Elements.Seed ^ Seed }, Clock.At(context).Held, reach: rain.Trails > 0f ? rain.Length : 1f)
-                   .Map(placed => {
-                       (double sine, double cosine) = double.SinCos(rain.Direction.Radians);
-                       return Some(placed with { Travel = new Vector2((float)cosine, (float)-sine) * (rain.Fall * (float)placed.Time) });
-                   })
-               : Option<PointScatter>.None
-           let surface = context.Field(new ProceduralField.Surface(Texture, Pitch, context.Seeded(Seed), drops))
-           let sigma = Smoothness.Pixels(context.Canvas)
-           let relief = sigma > 0d
-               ? new Picture.Positional(surface, new PositionalOperation.Channels(
-                   new Picture.Filtered(surface, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)),
-                   ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha))
-               : surface
-           let refraction = 1f - 1f / RefractiveIndex
-           let bend = -refraction * Strength * drops.Map(static placed => placed.Size.Value).IfNone((float)Pitch)
-           from light in Blur.Map(length => length.Pixels(context.Canvas)).IfNone(0d) switch {
-               0d => input,
-               var radius => Aperture.Match(
-                   Some: iris => Bokeh.Uniform(input, context.Extent, new BokehShape(iris), new VaryingNumber((float)radius), Sampler.Across),
-                   None: () => new Picture.Filtered(input, new ImageFilter.Gaussian(radius, Sampler.Across))),
-           }
-           select new Warp(new WarpMap.Slopes(relief, Matrix3x2.CreateScale(bend), refraction / context.Canvas.ShortSide)) {
-               Softened = Some(light), Dispersion = Dispersion, Sampler = Sampler,
-           }.Result;
+    [Description("Figure of the side toward the picture")]
+    public Option<FieldPressing> Back { get; init; }
+
+    [Description("Waves or grain of the side toward the viewer, beside its figure")]
+    public Option<GlassGrain> Grain { get; init; }
+
+    [Description("Width of a figure"), Range(0d, double.PositiveInfinity, MinimumIsExclusive = true), Usual(0.01d, 0.2d)]
+    public ShortSideLength Pitch { get; init; } = ShortSideLength.Create(0.085f);
+
+    [Description("How far the side toward the viewer scatters light, which blurs the picture the more the farther it stands"), Range(0d, 1d), Usual(0d, 0.6d)]
+    public float Roughness { get; init; }
+
+    [Description("How far the side toward the picture scatters light"), Range(0d, 1d), Usual(0d, 0.6d)]
+    public float BackRoughness { get; init; }
+
+    // --- [PANE]
+
+    [Description("Air between the pane and the picture, over which bent light moves"), Usual(0d, 0.5d)]
+    public ShortSideLength Distance { get; init; } = ShortSideLength.Create(0.15f);
+
+    [Description("Glass between the two sides, over which light takes the tint"), Usual(0d, 0.1d)]
+    public ShortSideLength Thickness { get; init; } = ShortSideLength.Create(0.01f);
+
+    [Description("Color of light that has crossed the thickness once")]
+    public Unicolour Tint { get; init; } = new(ColourSpace.RgbLinear, 1d, 1d, 1d);
+
+    [Range(1d, 4d), Usual(1.3d, 2d)]
+    public float RefractiveIndex { get; init; } = 1.5f;
+
+    [Description("How far glass parts light into its colors, as one over its Abbe number"), Range(0d, 1d), Usual(0d, 0.05d)]
+    public float Dispersion { get; init; }
+
+    [Description("Radius of the corners of the pane"), Usual(0d, 0.2d)]
+    public ShortSideLength Corner { get; init; } = ShortSideLength.Create(0f);
+
+    [Description("Width over which its rim falls to the side toward the picture, 0 for a cut edge"), Usual(0d, 0.1d)]
+    public ShortSideLength Bezel { get; init; } = ShortSideLength.Create(0f);
+
+    [Description("Lamps the glass mirrors. The middle of the pane stands upright at the origin, seen along the second axis of the world, and its short side is a meter long"), MaxLength(32)]
+    public Seq<EffectLamp> Lamps { get; init; }
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        ColorEncoding light = ColorEncoding.Linear(context.Working);
+        return Some<EffectResult>(new Picture.Filtered(input.Converted(context.Encoding, light),
+            new ImageFilter.Glazed(this, context.Canvas, context.Window.Map(static held => held.Origin).IfNone(Point.Empty), context.Working)).Converted(light, context.Encoding));
+    }
 }
 
-[JsonDerivedType(typeof(Raindrops), nameof(Raindrops))]
-[JsonDerivedType(typeof(Blocks), nameof(Blocks))]
-[JsonDerivedType(typeof(Canvas), nameof(Canvas))]
-[JsonDerivedType(typeof(Frosted), nameof(Frosted))]
-[JsonDerivedType(typeof(TinyLens), nameof(TinyLens))]
-public closed record GlassSurface {
-    public sealed record Raindrops(
-        Scatter Elements,
-        [property: Description("Fall in short sides per second")] float Fall = 0.015f,
-        [property: Range(0f, 1f)] float Variation = 0.3f,
-        [property: Range(0f, 1f)] float Softness = 0.15f,
-        float Lens = 2f,
-        [property: Range(0f, 1f)] float Trails = 0.3f,
-        [property: Description("Trail length in drop radii")][property: Range(1f, float.MaxValue)] float Length = 2.5f) : GlassSurface {
-        public Angle Direction { get; init; } = Angle.FromDegrees(-90);
+[Description("Uneven face of poured, hammered or sandblasted glass")]
+public sealed record GlassGrain {
+    public static GlassGrain Default { get; } = new();
 
-        public static Raindrops Default { get; } = new(new Scatter(ShortSideLength.Create(0.027f), ShortSideLength.Create(0.0045f)) {
-            Density = 0.7f, Levels = 3, Sizes = Distribution.PerLevel(1f, 3), Evenness = 0.3f, Life = Some(NodaTime.Duration.FromSeconds(6)),
-        });
-    }
+    [Description("Width of its largest waves"), Range(0d, double.PositiveInfinity, MinimumIsExclusive = true), Usual(0.002d, 0.2d)]
+    public ShortSideLength Width { get; init; } = ShortSideLength.Create(0.03f);
 
-    public sealed record Blocks : GlassSurface;
+    [Description("Height of a wave over its width"), Range(0d, 1d), Usual(0d, 0.2d)]
+    public float Depth { get; init; } = 0.05f;
 
-    public sealed record Canvas : GlassSurface;
-
-    public sealed record Frosted(Octaves Octaves) : GlassSurface;
-
-    public sealed record TinyLens : GlassSurface;
+    public Octaves Octaves { get; init; } = Octaves.Default;
+    public int Seed { get; init; }
 }

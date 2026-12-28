@@ -1,6 +1,5 @@
 #include "grips.hpp"
 
-#include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
@@ -15,11 +14,11 @@
 #include <flat_map>
 #include <flat_set>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -30,7 +29,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "hosts.hpp"
-#include "interactions.hpp"
+#include "overlay.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
@@ -39,32 +38,28 @@
 #include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/threads.hpp"
-#include "rhino/widgets/interaction/captures.hpp"
-#include "rhino/widgets/interaction/constraints.hpp"
+#include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/interaction/drags.hpp"
 #include "rhino/widgets/interaction/events.hpp"
+#include "rhino/widgets/interaction/guides.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
-#include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/states.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/rails.hpp"
 #include "rhino/widgets/primitives/picking.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
 
 namespace rhino::widgets {
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
 
 struct Grip_input {
     unsigned int getter;
@@ -620,10 +615,7 @@ private:
         });
     }
 
-    auto viewport_of(const Grip_input& input) const -> std::optional<const CRhinoViewport&> {
-        const auto* const captured = CRhinoViewport::FromRuntimeSerialNumber(input.viewport);
-        return borrowed<const CRhinoViewport>(captured != nullptr && captured->DocumentRuntimeSerialNumber() == owner_.document ? captured : nullptr);
-    }
+    auto viewport_of(const Grip_input& input) const -> std::optional<const CRhinoViewport&> { return viewport::viewport_of(input.viewport, owner_.document); }
 
     auto press(const std::shared_ptr<List>& list,
         const Defined_grip& grip,
@@ -998,38 +990,32 @@ auto enable(const CRhinoObject& object, const ON_UUID& id, Grip_binding binding,
     return Defined_grips::install(object, id, std::move(binding), now).transform([](Defined_grips&) {});
 }
 
-namespace {
-
-auto attach_grips(Scene& display, Grips& grips, rhino_handle list, const CRhinoObject& found, Clock::time_point now, bool deletable) -> std::expected<rhino_handle, values::Rhino_error> {
-    return add_host(display, [&](rhino_handle host) {
-        const Grip_owner owner{
-            .binding =
-                {.display = display.weak_from_this(),
-                    .list = list,
-                    .registration = grips.weak_from_this(),
-                    .token = grips.allocate_token(),
-                    .attached = std::make_shared<bool>(true),
-                    .host = host,
-                    .deletable = deletable},
-            .document = found.DocumentRuntimeSerialNumber(),
-            .object = found.ModelObjectId()
-        };
-        grips.reserve_owner();
-        auto grips_host = std::make_unique<Grips_host>(owner);
-        return enable(found, grips.id(), owner.binding, now).transform([&] {
-            grips.add(owner);
-            return std::unique_ptr<Host>{std::move(grips_host)};
+auto attach_grips(const State& state, rhino_handle list, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
+    Grips& grips = *state.grips;
+    const auto attach = [&](const std::shared_ptr<List>&, const CRhinoObject& found) {
+        return add_host(*state.scene, [&](rhino_handle added) {
+            const Grip_owner owner{
+                .binding =
+                    {.display = state.scene,
+                        .list = list,
+                        .registration = state.grips,
+                        .token = grips.allocate_token(),
+                        .attached = std::make_shared<bool>(true),
+                        .host = added,
+                        .deletable = host.grips_deletable},
+                .document = found.DocumentRuntimeSerialNumber(),
+                .object = found.ModelObjectId()
+            };
+            grips.reserve_owner();
+            auto grips_host = std::make_unique<Grips_host>(owner);
+            return enable(found, grips.id(), owner.binding, now).transform([&] {
+                grips.add(owner);
+                return std::unique_ptr<Host>{std::move(grips_host)};
+            });
         });
-    });
-}
-
-}
-
-auto attach_grips(Scene& display, Grips& grips, rhino_handle list, rhino_object object, Clock::time_point now, bool deletable) -> std::expected<rhino_handle, values::Rhino_error> {
+    };
     const auto registered = values::require(grips.registered(), values::Rhino_error::declined);
-    const auto mounted = [&] { return display.lists.find(list); };
-    return values::build_from(
-        [&](const std::shared_ptr<List>&, const CRhinoObject& found) { return attach_grips(display, grips, list, found, now, deletable); }, registered.and_then(mounted), values::object_of(object));
+    return values::build_from(attach, registered.and_then([&] { return state.scene->lists.find(list); }), values::object_of(host.data.grips));
 }
 
 }

@@ -75,7 +75,7 @@ internal import simd
             Spans_parameters(
                 measure: measure, encoding: encoding, light: Light_weights(Gamut.sRGB.luminanceWeights), stops: isInStops ? 1 : 0, low: low, high: high, margin: min(margin, .greatestFiniteMagnitude),
                 descending: isDescending ? 1 : 0, jitter: max(0, jitter), length: pixels.map { pixels in UInt32(min(pixels, Double(Int32.max / 4))) } ?? 0, raggedness: min(max(raggedness, 0), 1),
-                angle: Float(angle.radians), share: share * Float(limit), seed: metal_seed_parameters(seed: seed, draw: 0, stream: Spans_parameters.self))
+                angle: Float(angle.radians), share: share * Float(limit), seed: metal_seed_parameters(seed: seed, stream: "pixel-sort"))
         }
     }
 
@@ -107,8 +107,8 @@ internal import simd
             let plane = effect_plane(width: UInt32(headings.columns), height: UInt32(headings.rows.count / max(1, headings.columns)), source: .rows, level: 0)
             let isHeld = margin > 0 || hold > 0
             return EffectDraw(
-                WarpFunction.sorted, effect_sort(spans: record, headings: plane), payload: Data(elements: headings.rows), reach: simd_min(pixels * Float(frame.context.pixelLength), frame.bounds.size.extent),
-                inlineFailure: isHeld ? .textureInputs : headings.refusal ?? (run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil))
+                effect_sort(spans: record, headings: plane), payload: Data(elements: headings.rows), reach: CGSize(simd_min(pixels * Float(frame.context.pixelLength), frame.bounds.size.extent)),
+                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil))
         } ?? .unchanged
     }
 

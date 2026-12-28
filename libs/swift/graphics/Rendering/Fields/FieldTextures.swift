@@ -34,7 +34,7 @@ extension FieldPicture {
             return try held(on: device) { () throws(RenderingError) in
                 switch CGImageSourceCreateWithURL(url as CFURL, nil).flatMap({ source in CGImageSourceCreateImageAtIndex(source, 0, nil) }) {
                 case let image?: image
-                case nil: throw .unreadableImage(url)
+                case nil: throw .unreadable(url)
                 }
             }
         }

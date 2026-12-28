@@ -114,13 +114,7 @@ public static class MaterialTexels {
 
         public material_highlight Coat => Stated(surface.coat_roughness, surface.coat_anisotropy);
 
-        public material_highlight Highlight {
-            get {
-                float haze = (surface.haze[0] + surface.haze[1] + surface.haze[2]) / 3f * surface.haze[3];
-                float within = haze * surface.haze_within;
-                return material_highlight_joined(surface.Core, surface.Haze, within < 1f ? (haze - within) / (1f - within) : 0f);
-            }
-        }
+        public material_highlight Highlight => material_exchange_highlight(surface);
 
         public RoughnessLobe SpecularLobe => RoughnessLobe.Of(surface.Highlight);
 

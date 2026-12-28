@@ -2,16 +2,16 @@ use core::assert_matches;
 use core::panic::Location;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use rasm_typst::{Change, Project, TypstError, fonts, ide};
 use rasm_typst::compilation::{Expression, compile, inputs, query, selector};
 use rasm_typst::files::Storage;
+use rasm_typst::{Change, Project, TypstError, fonts};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
-use typst::{Features, Library, LibraryExt as _, World as _, WorldExt as _};
 use typst::diag::{FileError, FileResult, Severity};
 use typst::foundations::{Bytes, Context, Deprecation, Scope, Value};
 use typst::introspection::DocumentPosition;
 use typst::syntax::{FileId, Side, Source, SyntaxMode, VirtualPath};
+use typst::{Features, Library, LibraryExt as _, World as _, WorldExt as _};
 use typst_bundle::{Bundle, BundleOptions};
 use typst_ide::{CompletionKind, Definition, IdeWorld};
 use typst_layout::PagedDocument;
@@ -92,7 +92,7 @@ fn retained_world_preserves_the_source_and_raw_bytes_read_by_the_compiler() -> R
     let compiled = project.compile::<PagedDocument>()?;
     let heading = compiled.select("heading")?.next().ok_or(Location::caller())?;
     let payload = compiled.query::<String>("<asset>").ok()?;
-    assert_matches!(&payload[..], [item] if item.value == "original asset");
+    assert_matches!(&payload, deref!([item]) if item.value == "original asset");
     assert_eq!(compiled.world.source(main)?.text(), initial);
     assert_eq!(compiled.world.range(heading.span).and_then(|range| initial.get(range)), Some("= Café original"));
     assert_eq!(compiled.world.file(main)?.as_str().ok(), Some(format!("\u{feff}{initial}").as_str()));
@@ -125,7 +125,11 @@ fn source_navigation_resolves_multibyte_definition_after_the_next_revision_fails
     let mut project = base.editor();
     let id = project.main;
     project.edit(id, |source| source.replace("#include \"missing.typ\""))?;
-    let Err(TypstError::Diagnostics { world: Some(failed), .. }) = project.compile::<PagedDocument>() else { return Err(Location::caller().into()) };
+    let failed = match project.compile::<PagedDocument>() {
+        Err(TypstError::Diagnostics { world: Some(world), .. }) => Ok(world),
+        Err(error) => Err(error.into()),
+        Ok(_) => Err(Failure::from(Location::caller())),
+    }?;
     let missing = file_id("missing.typ")?;
     assert!(failed.files.ids().any(|dependency| dependency == missing));
     assert_matches!(failed.source(missing), Err(FileError::NotFound(_)));
@@ -197,8 +201,8 @@ fn selection_uses_all_painted_occurrences_in_the_original_source() -> Result<(),
     let clusters = index.source(project.main, range.clone()).collect::<Vec<_>>();
     itertools::assert_equal(index.search("café").filter_map(|hit| hit.clusters().next().map(|cluster| cluster.page.get())), [1, 2]);
     itertools::assert_equal(clusters.iter().map(|cluster| cluster.page.get()), [1, 2]);
-    assert!(clusters.iter().all(|cluster| cluster.source.as_ref().is_some_and(|source| source.bytes == range && source.exact)));
-    assert_matches!(&clusters[..], [first, second] if first.quad[0].y == first.quad[1].y && second.quad[0].y != second.quad[1].y);
+    assert!(clusters.iter().all(|cluster| cluster.source.as_ref().is_some_and(|location| location.bytes == range && location.exact)));
+    assert_matches!(&clusters, deref!([first, second]) if first.quad[0].y == first.quad[1].y && second.quad[0].y != second.quad[1].y);
     Ok(())
 }
 
@@ -244,22 +248,25 @@ fn first_label_uses_document_order_and_keeps_placement_during_native_projection(
 fn occurrence_context_resolves_counters_on_the_physical_page() -> Result<(), Failure> {
     let source = "#set heading(numbering: \"1.\")\n= First\n#metadata(1) <one>\n#pagebreak()\n= Second\n#metadata(2) <two>";
     let document = project(source)?.compile::<PagedDocument>()?;
-    let positions = document.select("metadata")?.map(|element| {
-        let location = element.location.ok_or(Location::caller())?;
-        let result = document.evaluate_at("here().page() * 10 + counter(heading).get().first()", Context::new(Some(location), None))?;
-        Ok(result.value)
-    }).collect::<Result<Vec<_>, Failure>>()?;
-    assert_matches!(&positions[..], [Value::Int(11), Value::Int(22)]);
+    let positions = document
+        .select("metadata")?
+        .map(|element| {
+            let location = element.location.ok_or(Location::caller())?;
+            let result = document.evaluate(Expression { text: "here().page() * 10 + counter(heading).get().first()", context: Context::new(Some(location), None), .. })?;
+            Ok(result.value)
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    assert_matches!(&positions, deref!([Value::Int(11), Value::Int(22)]));
     Ok(())
 }
 
 #[test]
 fn bundle_queries_return_physical_positions_and_the_actual_linked_html_destination() -> Result<(), Failure> {
-    let source = r##"
+    let source = r#"
 #document("print.pdf")[= Sheet <sheet>]
 #document("guide/index.html")[= Guide <guide>]
 #document("index.html")[#link(<guide>)[Open]]
-"##;
+"#;
     let project = Project::from_source(VirtualPath::new("book.typ")?, source, "2026-05-01T00:00Z[UTC]".parse()?);
     let document = project.compile::<Bundle>()?;
     assert_matches!(document.evaluate("target()")?.value, Value::Str(target) if target.as_str() == "bundle");
@@ -269,7 +276,7 @@ fn bundle_queries_return_physical_positions_and_the_actual_linked_html_destinati
         document.select(&label)?
     };
     let guide = guides.next().ok_or(Location::caller())?;
-    let target = |item| document.evaluate_at("target()", Context::new(Some(item), None)).map(|result| result.value);
+    let target = |item| document.evaluate(Expression { text: "target()", context: Context::new(Some(item), None), .. }).map(|result| result.value);
     assert_matches!(target(sheet.location.ok_or(Location::caller())?)?, Value::Str(kind) if kind.as_str() == "paged");
     assert_matches!(target(guide.location.ok_or(Location::caller())?)?, Value::Str(kind) if kind.as_str() == "html");
     assert_matches!(sheet.position, Some(DocumentPosition::Paged(position)) if position.page.get() == 1);
@@ -278,9 +285,9 @@ fn bundle_queries_return_physical_positions_and_the_actual_linked_html_destinati
     let path = guide.path.ok_or(Location::caller())?;
     let anchor = guide.anchor.ok_or(Location::caller())?;
     let files = document.bundle(&BundleOptions::default(), None).ok()?;
-    let link = format!("{}#{anchor}", path.get_without_slash());
-    assert!(files[&VirtualPath::new("index.html")?].as_str().is_ok_and(|html| html.contains(&link)));
-    assert!(files[&path].as_str().is_ok_and(|html| html.contains(&format!("id=\"{anchor}\""))));
+    let link = format!("{}#{}", path.get_without_slash(), anchor.as_str());
+    assert!(files[&VirtualPath::new("index.html")?].as_str()?.contains(&link));
+    assert!(files[&path].as_str()?.contains(&format!("id=\"{}\"", anchor.as_str())));
     Ok(())
 }
 
@@ -290,13 +297,7 @@ fn bundle_queries_return_physical_positions_and_the_actual_linked_html_destinati
 fn labelled_metadata_round_trips_input_records(#[case] mode: Mode) -> Result<(), Failure> {
     let source = "#metadata(sys.inputs) <payload>\n#metadata(42) <ignored>";
     let mut project = project(source)?;
-    let payload = Payload {
-        tag: "spec".to_owned(),
-        values: vec![3, 1, 4],
-        active: true,
-        wide: (u64::MAX, -(1_i128 << 72) - 5, (1_u128 << 73) + 9),
-        mode,
-    };
+    let payload = Payload { tag: "spec".to_owned(), values: vec![3, 1, 4], active: true, wide: (u64::MAX, -(1_i128 << 72) - 5, (1_u128 << 73) + 9), mode };
     project.set_inputs(inputs(&payload)?);
     let warned = compile::<PagedDocument>(&project)?;
     let items = query::<Payload>(&warned.output, &selector(&project, "<payload>")?).collect::<Result<Vec<_>, _>>()?;
@@ -354,7 +355,7 @@ fn autocomplete_uses_open_buffers_and_explicit_disk_and_package_catalogs() -> Re
     fs_err::write(directory.path().join("on-disk.typ"), "Disk document")?;
     let mut editor = Project::open(directory.path(), VirtualPath::new("main.typ")?, "2026-05-01T00:00Z[UTC]".parse()?)?.into_editor();
     editor.revise([Change::Write { file: file_id("buffer.typ")?, bytes: Some(Bytes::from_string("Editor buffer")) }])?;
-    let paths = ide::siblings(editor.files.base.loader(), editor.main).collect::<Vec<_>>();
+    let paths = editor.files.base.loader.siblings(editor.main).collect::<Vec<_>>();
     let packages = [("@local/shared:1.0.0".parse()?, Some("Shared layouts".into()))];
     let catalog = editor.with_catalog(&paths, &packages);
     let complete = |world: &dyn IdeWorld, source: &Source, kind| {
@@ -365,8 +366,8 @@ fn autocomplete_uses_open_buffers_and_explicit_disk_and_package_catalogs() -> Re
     let source = editor.source(editor.main)?;
     assert_eq!(complete(&editor, &source, CompletionKind::Path)?, ["\"buffer.typ\""]);
     assert_eq!(complete(&catalog, &source, CompletionKind::Path)?, ["\"buffer.typ\"", "\"on-disk.typ\""]);
-    let source = Source::new(editor.main, "#import \"@\"".to_owned());
-    assert_eq!(complete(&catalog, &source, CompletionKind::Package)?, ["\"@local/shared:1.0.0\""]);
+    let import = Source::new(editor.main, "#import \"@\"".to_owned());
+    assert_eq!(complete(&catalog, &import, CompletionKind::Package)?, ["\"@local/shared:1.0.0\""]);
     let disk = file_id("on-disk.typ")?;
     drop(catalog);
     editor.revise([Change::Write { file: disk, bytes: None }])?;

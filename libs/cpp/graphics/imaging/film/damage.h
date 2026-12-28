@@ -1,6 +1,5 @@
 #pragma once
 
-#include "emulsions.h"
 #include "frame.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -92,8 +91,8 @@ typedef struct SUBJECT(age) Film_damage {
     float stain PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Yellow density that age leaves in the gelatin") USUAL(0.0F, 0.3F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of density over the film from uneven development") USUAL(0.0F, 0.1F);
     float unevenness_size PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+6F, "Size of the uneven areas");
-    film_stock_code stock MEANING("Stock whose layers the marks cut in a finished picture. None for the dyes of a film, whose table is then read");
-    uint32_t reserved[3];
+    packed_float3 depths SUPPLIED("Depths of the dyes the marks cut through, which film_dye_depths gives for a stock") LANES("cyan", "magenta", "yellow");
+    uint32_t pictured SUPPLIED("1 for a finished picture, whose density is read back to that of its film, 0 for the dyes of a film");
 } Film_damage;
 
 typedef struct SUBJECT(motion) Film_slip {
@@ -130,205 +129,6 @@ static_assert(sizeof(imaging_film_gate_motion) == 12U && alignof(imaging_film_ga
 static_assert(sizeof(Film_marks) == 136U && alignof(Film_marks) == 4U);
 static_assert(sizeof(Film_event) == 16U && sizeof(Film_point) == 16U && sizeof(Film_marking) == 72U && sizeof(Film_slip) == 12U);
 static_assert(sizeof(Film_damage) == 112U && alignof(Film_damage) == 4U && sizeof(Film_gate) == 140U && alignof(Film_gate) == 4U);
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-// --- [SCATTERED]
-
-PRESET Film_marks film_marks_dust = {
-    .shape = film_mark_code_particle,
-    .density = 15.0F,
-    .gathering = 0.3F,
-    .burst = 9.0e+3F,
-    .size = 14.0F,
-    .size_spread = 0.9F,
-    .roughness = 0.23F,
-    .angle_spread = 3.1415927F,
-    .opacity = 1.6F,
-    .thinning = 0.4F,
-    .height = 14.0F,
-    .shadow = 0.25F
-};
-PRESET Film_marks film_marks_lint = {
-    .shape = film_mark_code_fiber,
-    .density = 0.35F,
-    .gathering = 0.2F,
-    .burst = 9.0e+3F,
-    .size = 700.0F,
-    .size_spread = 0.6F,
-    .width = 9.0F,
-    .angle_spread = 3.1415927F,
-    .curl = 4.5F,
-    .opacity = 1.7F,
-    .height = 28.0F,
-    .shadow = 0.3F,
-    .clearness = 0.5F
-};
-PRESET Film_marks film_marks_scratches = {
-    .shape = film_mark_code_stroke,
-    .density = 0.09F,
-    .gathering = 0.6F,
-    .burst = 6.0e+4F,
-    .size = 2.6e+4F,
-    .size_spread = 0.9F,
-    .width = 11.0F,
-    .taper = 0.2F,
-    .angle_spread = 0.012F,
-    .curl = 0.02F,
-    .wander = 4.0F,
-    .pace = 40.0F,
-    .variation = 0.95F,
-    .depth = 6.0F,
-    .opacity = 0.9F
-};
-PRESET Film_marks film_marks_abrasion = {
-    .shape = film_mark_code_stroke,
-    .density = 3.7F,
-    .gathering = 0.7F,
-    .burst = 5.0e+3F,
-    .size = 1500.0F,
-    .size_spread = 0.7F,
-    .width = 7.0F,
-    .taper = 0.2F,
-    .angle = 0.25F,
-    .angle_spread = 0.35F,
-    .curl = 0.25F,
-    .wander = 3.0F,
-    .pace = 260.0F,
-    .variation = 1.0F,
-    .depth = 3.0F,
-    .opacity = 0.7F
-};
-PRESET Film_marks film_marks_cinch = {
-    .shape = film_mark_code_stroke,
-    .density = 6.3F,
-    .gathering = 0.88F,
-    .burst = 7.0e+3F,
-    .size = 2600.0F,
-    .size_spread = 0.45F,
-    .width = 9.0F,
-    .taper = 0.2F,
-    .angle = 0.05F,
-    .angle_spread = 0.03F,
-    .wander = 3.0F,
-    .pace = 200.0F,
-    .variation = 0.9F,
-    .depth = 4.0F,
-    .opacity = 0.7F
-};
-PRESET Film_marks film_marks_chips = {
-    .shape = film_mark_code_particle,
-    .density = 0.5F,
-    .gathering = 0.5F,
-    .burst = 1.5e+4F,
-    .size = 60.0F,
-    .size_spread = 0.8F,
-    .roughness = 0.23F,
-    .angle_spread = 3.1415927F,
-    .variation = 0.6F,
-    .depth = 24.0F
-};
-PRESET Film_marks film_marks_mold = {
-    .shape = film_mark_code_mold,
-    .density = 0.15F,
-    .gathering = 0.5F,
-    .burst = 1.2e+4F,
-    .size = 4200.0F,
-    .size_spread = 0.5F,
-    .width = 13.0F,
-    .angle_spread = 3.1415927F,
-    .variation = 0.7F,
-    .depth = 9.0F,
-    .opacity = 0.18F
-};
-PRESET Film_marks film_marks_water = {
-    .shape = film_mark_code_water,
-    .density = 0.14F,
-    .gathering = 0.2F,
-    .burst = 2.0e+4F,
-    .size = 4200.0F,
-    .size_spread = 0.6F,
-    .width = 26.0F,
-    .roughness = 0.14F,
-    .angle_spread = 0.6F,
-    .opacity = 0.3F
-};
-
-// --- [SET_BY_HAND]
-
-PRESET Film_marks film_marks_gate_hair = {
-    .shape = film_mark_code_fiber,
-    .place = film_place_code_gate,
-    .size = 3200.0F,
-    .width = 34.0F,
-    .angle = 0.5F,
-    .curl = 2.4F,
-    .wander = 6.0F,
-    .pace = 5.0F,
-    .variation = 0.1F,
-    .opacity = 2.2F,
-    .height = 90.0F,
-    .shadow = 0.1F,
-    .across = 7600.0F,
-    .along = 0.44F
-};
-PRESET Film_marks film_marks_gate_dust = {
-    .shape = film_mark_code_particle,
-    .place = film_place_code_gate,
-    .density = 3.0F,
-    .size = 40.0F,
-    .size_spread = 0.8F,
-    .roughness = 0.23F,
-    .angle_spread = 3.1415927F,
-    .opacity = 2.0F,
-    .thinning = 0.4F,
-    .height = 90.0F
-};
-PRESET Film_marks film_marks_running_scratch = {
-    .shape = film_mark_code_stroke,
-    .span = {.count = 40U, .fade = 2.0F},
-    .width = 18.0F,
-    .wander = 40.0F,
-    .pace = 40.0F,
-    .variation = 0.6F,
-    .depth = 2.2F,
-    .opacity = 0.6F,
-    .across = 2400.0F,
-    .interval = 1.0F
-};
-PRESET Film_marks film_marks_tear = {
-    .shape = film_mark_code_stroke, .size = 1.8e+4F, .width = 420.0F, .taper = 1.0F, .angle = 1.4F, .wander = 600.0F, .pace = 90.0F, .depth = 1.0e+4F, .shadow = 0.5F, .across = 9000.0F
-};
-PRESET Film_marks film_marks_splice = {.shape = film_mark_code_stroke, .size = 2.0e+5F, .width = 1800.0F, .angle = 1.5707964F, .opacity = 0.25F, .shadow = 0.6F, .along = -0.5F};
-PRESET Film_marks film_marks_tape = {.shape = film_mark_code_stroke, .size = 2.0e+5F, .width = 1.9e+4F, .angle = 1.5707964F, .opacity = 0.05F, .shadow = 0.35F, .along = -0.5F};
-
-// --- [STRIPS]
-
-PRESET Film_damage film_damage_print = {.marking = {.amount = 1.0F, .lamp = {0.6F, 0.4F}, .defocus = 0.3F}, .unevenness_size = 5000.0F, .stock = film_stock_code_vision_2383};
-PRESET Film_damage film_damage_aged = {
-    .marking = {.amount = 1.0F, .lamp = {0.6F, 0.4F}, .defocus = 0.3F},
-    .fading = {0.28F, 0.06F, 0.14F},
-    .stain = 0.06F,
-    .unevenness = 0.02F,
-    .unevenness_size = 9000.0F,
-    .stock = film_stock_code_vision_2383
-};
-
-// --- [GATES]
-
-PRESET Film_gate film_gate_camera = {.marking = {.amount = 1.0F, .defocus = 0.25F}, .opening = 1.0F, .weave = {2.0F, 2.0F}, .pace = 3.0F, .jump = 1.5F, .focal_length = 3.5e+4F};
-PRESET Film_gate film_gate_projector = {
-    .marking = {.amount = 1.0F, .lamp = {0.6F, 0.4F}, .defocus = 0.3F},
-    .opening = 0.97F,
-    .corner = 400.0F,
-    .edge = 120.0F,
-    .weave = {6.0F, 6.0F},
-    .pace = 3.0F,
-    .jump = 4.0F,
-    .breathing = 20.0F,
-    .focal_length = 5.0e+4F
-};
-PRESET Film_gate film_gate_scanner = {.marking = {.amount = 1.0F, .defocus = 0.12F}, .opening = 1.0F, .weave = {1.5F, 1.5F}, .pace = 3.0F, .jump = 1.0F, .focal_length = 1.0e+5F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -397,7 +197,6 @@ imaging_film_gate_reach(const Film_gate gate) {
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
-#include "stocks.h"
 
 // --- [RECORDS]
 
@@ -899,7 +698,7 @@ private:
 // --- [STRIP]
 
 template <typename Marks>
-[[gnu::always_inline]] static inline auto damaged(const float4 film, const float2 at, const Film_damage damage, const float3 depths, const thread Marks& marks) -> float4 {
+[[gnu::always_inline]] static inline auto damaged(const float4 film, const float2 at, const Film_damage damage, const thread Marks& marks) -> float4 {
     const Film_frame frame = damage.marking.frame;
     const float2 point = frame.gate(at);
     const auto uneven = [&] {
@@ -909,7 +708,7 @@ template <typename Marks>
     };
     const float developed = metal::max(damage.unevenness > 0.0F ? 1.0F + damage.unevenness * uneven() : 1.0F, 0.0F);
     const float3 aged = film.rgb * (1.0F - float3(damage.fading)) * developed + float3(0.0F, 0.0F, damage.stain);
-    const float4 change = marks(point, Film_layers::of(aged, depths));
+    const float4 change = marks(point, Film_layers::of(aged, float3(damage.depths)));
     return float4(metal::max(aged + change.rgb, 0.0F), film.a + change.a);
 }
 
@@ -917,8 +716,7 @@ template <typename Marks>
 [[gnu::always_inline]] static inline auto damaged_picture(const float4 color, const float2 at, const Film_damage damage, const thread Marks& marks) -> float4 {
     const Film_frame frame = damage.marking.frame;
     const float3 held = frame.density(unpremultiply(color).rgb);
-    const float3 depths = Film_curve{film_stock(damage.stock, nullptr), {}}.depths();
-    const float4 left = damaged(float4(held, 0.0F), at, damage, depths, marks);
+    const float4 left = damaged(float4(held, 0.0F), at, damage, marks);
     return frame.shown(color, held, left.rgb + left.a);
 }
 

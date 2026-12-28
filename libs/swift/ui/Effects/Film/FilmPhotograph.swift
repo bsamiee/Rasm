@@ -9,7 +9,7 @@ internal import Synchronization
 
 private final class BurningFilm: Sendable {
     let stream = Pass.Plan.Stream()
-    let shown = Mutex<(process: Film_tables, seconds: Double)?>(nil)
+    let shown = Mutex<(process: Film_process, seconds: Double)?>(nil)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -47,16 +47,5 @@ extension Light_leak {
         var leak = self
         leak.flicker = 0
         return place == .gate ? leak : nil
-    }
-}
-
-extension shading_color_encoding {
-    fileprivate var gamut: metal_working_gamut {
-        switch primaries {
-        case .rec709: rec709_gamut
-        case .display_p3: display_p3_gamut
-        case .rec2020: rec2020_gamut
-        case .acescg: acescg_gamut
-        }
     }
 }

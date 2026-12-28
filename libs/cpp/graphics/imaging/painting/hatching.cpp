@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
 #include "graphics/imaging/analysis/structure_tensor.h"
@@ -70,7 +71,7 @@ auto ruled(const imaging_hatching_work& work, const Hatch_layer& layer) -> Strip
 }
 
 auto planned(const imaging_hatching_work& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto layers = scheduling::listed(work.layers, work.layer_count);
+    const auto layers = data::outcomes::borrowed(work.layers, work.layer_count);
     Plan plan{request, imaging_hatching_role_drawing};
     return carried(work, layers, plan.holds(imaging_hatching_role_motion)).transform([&] {
         const bool follows = work.hatching.following > 0.0F;

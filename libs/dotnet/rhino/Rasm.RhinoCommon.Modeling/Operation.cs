@@ -179,16 +179,7 @@ public static class Operations {
 
     // --- [ERRORS]
 
-    internal static unsafe Fin<T> Refusing<T>(SentEntry<int, Fin<T>> call, int lead = 0) {
-        int refused = -1;
-        Fin<T> answer = call(&refused);
-        Option<int> index = Conversions.Present(refused).Map(at => at + lead);
-        return answer.MapFail(error => index.Fold(error, static (held, at) => held.Indexed(at)));
-    }
-
     extension(Error error) {
-        internal Error Indexed(int index) => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault.At(index) : leaf)).As());
-
         internal bool WasCancelled => error.CausalChain().Any(static cause => cause.IsCancellation || cause.HasException<OperationCanceledException>());
 
         public Seq<Finding> Findings => error.Faults<RhinoReason>().Bind(static fault => fault.Subject is Seq<Finding> findings ? findings : []).Strict();

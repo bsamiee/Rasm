@@ -5,7 +5,7 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol PictureSource: Hashable, Sendable {}
+public protocol PictureSource: Hashable, Sendable { var isMoving: Bool { get } }
 
 public struct FieldPicture: Hashable, Sendable {
     public enum Source: Hashable, Sendable {
@@ -36,6 +36,13 @@ public struct FieldPicture: Hashable, Sendable {
 
     public init(_ source: Source, holds: field_picture_content) { (self.source, self.holds) = (source, holds) }
 
+    package var isMoving: Bool {
+        switch source {
+        case .made(let made): made.isMoving
+        case .content, .texture, .file, .image: false
+        }
+    }
+
     package var form: field_picture_form {
         switch source {
         case .texture(let texture) where texture.textureType == .type2DArray: .layers
@@ -46,6 +53,8 @@ public struct FieldPicture: Hashable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PictureSource { public var isMoving: Bool { false } }
 
 extension FieldPicture {
     public static let content = Self(.content, holds: .color)

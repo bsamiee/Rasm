@@ -42,10 +42,8 @@ internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Documen
            from fonts in Scopes.Acquired(IO.lift(CanvasAppearance.Typography))
            from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, document, targets, fonts)))
            from covered in host.Cover
-           from appearance in host.Appearance
-           from store in Scopes.Acquired(Editing.Store.Open(Bound(canvas, document, state), appearance.Format))
            from layout in IO.lift(() => Layout(Pinned(declaration.InitialLayout), layoutKey))
-           from session in Scopes.Acquired(declaration.Open(host, store, layout, clock))
+           from session in Scopes.Acquired(declaration.Open(host, Bound(canvas, document, state), clock, layout))
            from watched in host.Watch
            select unit;
 

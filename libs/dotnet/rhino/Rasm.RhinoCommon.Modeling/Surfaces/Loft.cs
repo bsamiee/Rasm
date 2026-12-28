@@ -120,7 +120,7 @@ public closed record Loft : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                },
                static (section, plane) => section with { plane = plane, planar = true })).Strict()
            let fit = CurveRebuild.Settings(lofted.Fit)
-           from breps in IO.lift(() => Operations.Refusing(refused => Native.GeometryRows(nameof(Sections), static made => Calls.Validated<Brep>(made.ValueUnsafe(), nameof(Sections)), receiver => {
+           from breps in IO.lift(() => Native.Refusing(refused => Native.GeometryRows(nameof(Sections), static made => Calls.Validated<Brep>(made.ValueUnsafe(), nameof(Sections)), receiver => {
                rhino_loft loft = new() {
                    start = ends.Start,
                    end = ends.End,

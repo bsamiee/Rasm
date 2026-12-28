@@ -78,7 +78,7 @@ public sealed record SkinDefinition {
     public Func<SkinLoad, IO<Unit>> Loading { get; init; } = static _ => unitIO;
     public Option<IO<Unit>> ChooseTemplate { get; init; }
     public Option<IO<Unit>> ChooseRecent { get; init; }
-    public Option<HelpTopic> Help { get; init; }
+    public Option<string> Help { get; init; }
 }
 
 public sealed class SkinBody {
@@ -180,7 +180,7 @@ public sealed class SkinBody {
 
     public void ShowHelp()
         => ignore(Run(_definition.Help.Match(
-            Some: static topic => topic.Show,
+            Some: static topic => Calls.Accepted(() => RhinoHelp.Show(topic)),
             None: () => (from about in _definition.About.IfNone(static () => use(static Control () => new Label { Text = LocalText.Of("Rhino {0}", RhinoApp.Version).Local }))
                          from content in Framed(about)
                          from dialog in use(() => new Dialog { Title = ApplicationName, Resizable = false, Content = content }, static dialog => Detached(dialog))

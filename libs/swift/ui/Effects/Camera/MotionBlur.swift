@@ -10,35 +10,12 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum CameraFunction: String, EffectFunction {
-    case path = "imaging_path_blur"
-    case defocus = "imaging_defocus_view"
-    case star = "imaging_diffraction_view"
-    case glare = "effect_glare"
-    case shafts = "effect_shafts"
-    case flare = "effect_flare"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? {
-        switch self {
-        case .path, .defocus, .star, .glare: nil
-        case .shafts, .flare: rawValue
-        }
-    }
-    var usage: Shader.UsageType { self == .flare ? .colorEffect : .layerEffect }
-    var dithersColor: Bool { true }
-}
-
 @MemberwiseInit(.public) public struct MotionBlur: RenderedEffect {
-    public struct Motion: Equatable, Sendable {
-        public var field: motion_field
+    @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
+        @Init(label: "_") public var field: motion_field
         public var seconds: Float
-        public var reach: EffectLength?
-        public var readout: SIMD2<Float>
-
-        public init(_ field: motion_field, seconds: Float, reach: EffectLength? = nil, readout: SIMD2<Float> = .zero) {
-            (self.field, self.seconds, self.reach, self.readout) = (field, seconds, reach, readout)
-        }
+        public var reach: EffectLength? = nil
+        public var readout: SIMD2<Float> = .zero
 
         public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.field, rhs.field) && (lhs.seconds, lhs.reach, lhs.readout) == (rhs.seconds, rhs.reach, rhs.readout) }
     }
@@ -87,8 +64,7 @@ internal enum CameraFunction: String, EffectFunction {
         let farthest = 1 + 2 * abs(record.shutter.phase)
         let turned = hypot(record.zoom, record.spin)
         let reach = CGSize(width: CGFloat(farthest * (abs(record.travel.x) + turned)), height: CGFloat(farthest * (abs(record.travel.y) + turned)))
-        return EffectDraw(
-            CameraFunction.path, record, reach: record.edge.reach(reach, in: frame), spread: record.edge.spread(reach), inlineFailure: record.shutter.seconds > 0 ? .textureInputs : nil)
+        return EffectDraw(record, reach: record.edge.reach(reach, in: frame), spread: record.edge.spread(reach), dithers: true, refusal: record.shutter.seconds > 0 ? .textureInputs : nil)
     }
 
     // --- [TEXTURES]
@@ -131,7 +107,7 @@ internal enum CameraFunction: String, EffectFunction {
         let record = imaging_motion_blur(
             through: shutter, following: motion_field_displacement(-Float(interval)), depth: view.current.depth, discontinuity: max(discontinuity, .ulpOfOne),
             reach: Float(frame.points(reach) / (Double(min(source.width, source.height)) * Double(frame.context.pixelLength))), taps: taps,
-            seed: metal_seed_parameters(seed: 0, draw: draw, stream: 0))
+            seed: metal_seed_parameters(seed: 0, draw: draw, stream: "camera-motion-blur"))
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in
             [

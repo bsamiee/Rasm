@@ -36,11 +36,11 @@ internal sealed record ViewportStyleKey(ViewportCapture Capture, DocumentStamp S
 
 [SupportedOSPlatform("macos")]
 internal sealed class PictureCache : IDisposable {
-    private sealed class Rendered(TextureLease texture, Option<DifferenceReach> reach) : IDisposable {
+    private sealed class Rendered(TextureLease texture, Option<PictureDifference> reach) : IDisposable {
         private int _read;
 
         internal TextureLease Texture { get; } = texture;
-        internal Option<DifferenceReach> Reach { get; } = reach;
+        internal Option<PictureDifference> Reach { get; } = reach;
         internal bool First() => Interlocked.Exchange(ref _read, 1) is 0;
         public void Dispose() => Texture.Dispose();
     }
@@ -58,8 +58,8 @@ internal sealed class PictureCache : IDisposable {
         new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
-    private readonly ICache<(Guid Source, long Revision, EffectChain Stack, Guid Effect), DifferenceReach> _reaches =
-        new ConcurrentLruBuilder<(Guid, long, EffectChain, Guid), DifferenceReach>().WithCapacity(Pictures).Build();
+    private readonly ICache<(Guid Source, long Revision, EffectChain Stack, Guid Effect), PictureDifference> _reaches =
+        new ConcurrentLruBuilder<(Guid, long, EffectChain, Guid), PictureDifference>().WithCapacity(Pictures).Build();
     private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
         Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
@@ -96,7 +96,7 @@ internal sealed class PictureCache : IDisposable {
             .Uninterrupted.OnMainThread, key.Comparison))
             .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
-    internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, DifferenceReach Reach)>> render, Func<TextureLease, DifferenceReach, IO<T>> read)
+    internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, PictureDifference Reach)>> render, Func<TextureLease, PictureDifference, IO<T>> read)
         => Used(key, () => render().Map(static made => new Rendered(made.Texture, Some(made.Reach))),
             picture => IO.lift(picture.Reach.ToFin(Fault.Of(RhinoReason.Missing, key))).Bind(reach => read(picture.Texture, reach)));
 
@@ -131,14 +131,14 @@ internal sealed class PictureCache : IDisposable {
                         static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, KeptCamera)>.None)))
             .Map(found => workspace with { Picture = workspace.Picture with { Prints = toHashMap(found.Somes()) } }));
 
-    internal HashMap<Guid, DifferenceReach> Reaches(Guid source, long revision, EffectChain stack)
+    internal HashMap<Guid, PictureDifference> Reaches(Guid source, long revision, EffectChain stack)
         => toHashMap(stack.Effects.Choose(effect => (effect.On
                 ? Found(stack, effect.Id, source, revision)
                 : stack.Applied(new EffectEdit.Replace(effect with { On = true })).ToOption().Bind(enabled => Found(enabled, effect.Id, source, revision)))
             .Map(reach => (effect.Id, reach))));
 
-    private Option<DifferenceReach> Found(EffectChain stack, Guid effect, Guid source, long revision)
-        => _reaches.TryGet((source, revision, stack, effect), out DifferenceReach? found) ? Some(found) : None;
+    private Option<PictureDifference> Found(EffectChain stack, Guid effect, Guid source, long revision)
+        => _reaches.TryGet((source, revision, stack, effect), out PictureDifference? found) ? Some(found) : None;
 
     public void InvalidateSource(Guid sourceId) {
         Drop(_pictures, key => key.SourceId == sourceId);
@@ -164,7 +164,6 @@ internal sealed class PictureCache : IDisposable {
             from first in IO.lift(picture.First)
             from trimmed in when(first, Trim(_pictures, picture.Texture)).As()
             from posted in picture.Reach.Filter(_ => first).Traverse(reach => key.Kind is PictureKind.Film { Analysis.IsNone: true } film
-                && film.Gain is not DifferenceGain.Scaled { Analysis.IsSome: true } and not DifferenceGain.Scaled { Interior.IsSome: true } and not DifferenceGain.Scaled { Window.IsSome: true }
                 ? IO.lift(() => ignore(_reaches.GetOrAdd((key.SourceId, key.SourceRevision, film.Stack, film.Effect), static (_, value) => value, reach)))
                     >> _changes.Post(unit)
                 : unitIO).As()

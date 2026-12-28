@@ -161,17 +161,17 @@ public closed record WidgetHost {
     // --- [MOUNTING]
 
     internal IO<(ShownWidget Shown, IO<Unit> Refreshed)> Mount<TState>(WidgetSource<TState>.State source, RhinoDoc document,
-        IO<(Widget Widget, WidgetState<TState> State)> define, Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> readiness,
+        IO<(Widget Widget, WidgetState<TState> State)> define, CameraPresentation cameras,
         IO<Unit> retire, WidgetNeeds requirements, Store<TState> store, Action<Widget, WidgetState<TState>> adopted) where TState : notnull
         => define.Bind(first => {
             WidgetNeeds Requested(Widget widget) => requirements | Needs(widget, source.Responses.GripsDeleted.IsSome);
             WidgetNeeds Unserved(Widget widget) => Requested(widget) & ~(WidgetNeeds.OneViewport | WidgetNeeds.Output);
             return Native.Available && this is not (Overlay { UseManaged: true } or Grips { UseManaged: true })
-                ? WidgetPeer<TState>.Mount(source, document, first, define, pictures, readiness, retire, store, adopted).Map(WidgetPeer<TState>.Mounted)
+                ? WidgetPeer<TState>.Mount(source, document, first, define, cameras, retire, store, adopted).Map(WidgetPeer<TState>.Mounted)
                 : this switch {
                     DocumentObject or Unselectable => IO.fail<(ShownWidget, IO<Unit>)>(Fault.Of(RhinoReason.Unavailable, Requested(first.Widget))),
-                    Grips grips => GripHost.Open(source, grips, first, define, pictures, readiness, Unserved, retire, store, adopted),
-                    Overlay or Drawn => OverlayHost<TState>.Open(source, document, first, define, pictures, readiness, Unserved, retire, new EditSamples(), adopted)
+                    Grips grips => GripHost.Open(source, grips, first, define, cameras, Unserved, retire, store, adopted),
+                    Overlay or Drawn => OverlayHost<TState>.Open(source, document, first, define, cameras, Unserved, retire, new EditSamples(), adopted)
                         .Map(static hosted => (hosted.Shown, hosted.Refreshed)),
                 };
         });

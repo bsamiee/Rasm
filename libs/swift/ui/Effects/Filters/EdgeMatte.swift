@@ -20,7 +20,7 @@ public import SwiftUI
         let texels = radius.isFinite ? Float(max(0, radius)) : 0
         let matte = Threshold_matte(
             at: threshold, softness: softness, foreground: frame.context.perceived(foreground ?? frame.context.themeColor(\.primaryInk)), background: frame.context.perceived(background))
-        return EffectDraw(PictureFunction.edges, Edge_matte(matte: matte, reach: texels), reach: .square(texels * Float(frame.context.pixelLength)))
+        return EffectDraw(Edge_matte(matte: matte, reach: texels), reach: .square(texels * Float(frame.context.pixelLength)))
     }
 }
 

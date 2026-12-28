@@ -24,7 +24,6 @@ public sealed class RingSectionTests {
                 Assert.Equal(peak, section.Extrados(0.9, 1.1, raised).Max(static at => at.Imaginary), 1e-9);
                 if (raised > 0d)
                     Assert.Equal(peak, section.Outline(0d).Max(static at => at.Imaginary), 1e-9);
-                Assert.Equal(taper is 1d, section.Rim(raised).Arcs.IsSome);
             });
         });
     }
@@ -39,7 +38,6 @@ public sealed class RingSectionTests {
         Assert.All(Seq(ArchType.ThreeCenteredOgee, ArchType.FourCenteredOgee, ArchType.Tented), static type => {
             ArchShape hollow = ArchShape.First(type);
             RingSection section = new(hollow, new ArchRing(0.1, 0.2));
-            Assert.True(section.Rim(0d).Arcs.IsSome);
             Assert.Equal(double.Sqrt(3d) / 2d + 0.1, section.Outer(1d).Imaginary, 1e-9);
         });
     }

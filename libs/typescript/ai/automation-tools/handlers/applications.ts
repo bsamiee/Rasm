@@ -107,7 +107,15 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
     const activation = yield* activate && Option.isSome(running) ? client.activate({ instance: opened.instance }).pipe(AutomationError.toResult, Effect.asSome) : Effect.succeed(opened.activation);
     const applicationInterface = yield* Effect.flatMap(Ref.get(early), Option.match({ onNone: () => setTarget(opened.instance), onSome: Effect.fromResult }));
     const { watched } = applicationInterface;
-    const [states, read] = yield* Effect.all([Server.use((server) => Stream.runHead(server.states(TargetState.Current))), applicationInterface.read().pipe(AutomationError.toResult)], { concurrency: 'unbounded' });
+    const initial = applicationInterface.read();
+    const outline = initial.pipe(
+        Effect.catchIf(
+            (failure) => opened.created && AutomationError.hasReason('unanswered')(failure),
+            () => Effect.andThen(stillLatest, initial),
+        ),
+        AutomationError.toResult,
+    );
+    const [states, read] = yield* Effect.all([Server.use((server) => Stream.runHead(server.states(TargetState.Current))), outline], { concurrency: 'unbounded' });
     const drivers = Array.countBy(Option.toArray(states).flat(), (each) => each.isTarget(watched.instance));
     return {
         target: watched.instance,

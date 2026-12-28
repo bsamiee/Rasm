@@ -23,3 +23,5 @@
     const float4 base = display_decoded(read_or(scene, position, float4(0.0F)), bolt.drawing.source);
     output.write(display_encoded(bolt.over(base, light), bolt.drawing.destination), position);
 }
+
+INSTANTIATE_EFFECT(effect_lightning_drawing);

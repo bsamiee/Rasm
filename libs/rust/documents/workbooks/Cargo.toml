@@ -49,6 +49,7 @@ rasm-graphs        = { workspace = true }
 serde              = { workspace = true }
 thiserror          = { workspace = true }
 uuid               = { workspace = true, public = true }
+xxhash-rust        = { workspace = true }
 
 # --- [INTERCHANGE]
 

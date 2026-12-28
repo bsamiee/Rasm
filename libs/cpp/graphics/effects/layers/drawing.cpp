@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "body.h"
+#include "data/outcomes/borrowed.hpp"
+#include "finishes.h"
 #include "forms.h"
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/filters/distance_transform.h"
@@ -33,13 +35,15 @@ namespace graphics::effects {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::every;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::supplies;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,18 +56,22 @@ struct Rows {
     std::span<const field_knot> knots;
     std::span<const field_section_corner> front;
     std::span<const field_section_corner> back;
+    std::span<const field_section_corner> rim;
+    std::span<const effect_layer_side> sides;
     std::span<const simd_half4> colors;
 
     static auto of(const effect_layer& layer) -> Rows {
         return {
-            .regions = listed(layer.regions, layer.body.regions),
-            .styles = listed(layer.styles, layer.body.styles),
-            .lines = listed(layer.lines, layer.body.lines),
-            .lamps = listed(layer.lamps, layer.body.light.lamps),
-            .knots = listed(layer.knots, layer.knot_count),
-            .front = listed(layer.body.front.pressing.corners.first, layer.body.front.pressing.corners.count),
-            .back = listed(layer.body.back.pressing.corners.first, layer.body.back.pressing.corners.count),
-            .colors = listed(layer.colors, layer.color_count)
+            .regions = borrowed(layer.regions, layer.body.regions),
+            .styles = borrowed(layer.styles, layer.body.styles),
+            .lines = borrowed(layer.lines, layer.body.lines),
+            .lamps = borrowed(layer.lamps, layer.body.light.lamps),
+            .knots = borrowed(layer.knots, layer.knot_count),
+            .front = borrowed(layer.body.front.pressing.corners.first, layer.body.front.pressing.corners.count),
+            .back = borrowed(layer.body.back.pressing.corners.first, layer.body.back.pressing.corners.count),
+            .rim = borrowed(layer.body.outline.corners.first, layer.body.outline.corners.count),
+            .sides = borrowed(layer.sides, layer.side_count),
+            .colors = borrowed(layer.colors, layer.color_count)
         };
     }
 
@@ -74,12 +82,13 @@ struct Rows {
     }
 
     auto counted_by(effect_layer_body body) const -> effect_layer_body {
-        const auto before = regions.size_bytes() + styles.size_bytes() + lines.size_bytes() + lamps.size_bytes() + knots.size_bytes();
+        const auto before = before_corners();
         const auto placed = [](std::span<const field_section_corner> corners, std::size_t offset) static {
             return field_section_corner_rows{.first = nullptr, .count = static_cast<std::uint32_t>(corners.size()), .offset = static_cast<std::uint32_t>(offset)};
         };
         body.front.pressing.corners = placed(front, before);
         body.back.pressing.corners = placed(back, before + front.size_bytes());
+        body.outline.corners = placed(rim, before + front.size_bytes() + back.size_bytes());
         body.regions = static_cast<std::uint32_t>(regions.size());
         body.styles = static_cast<std::uint32_t>(styles.size());
         body.lines = static_cast<std::uint32_t>(lines.size());
@@ -87,7 +96,18 @@ struct Rows {
         return body;
     }
 
-    auto behind(const auto& record) const -> Record { return Record{record, regions, styles, lines, lamps, knots, front, back}; }
+    auto before_corners() const -> std::size_t { return regions.size_bytes() + styles.size_bytes() + lines.size_bytes() + lamps.size_bytes() + knots.size_bytes(); }
+
+    auto behind(const auto& record) const -> Record {
+        const auto before = before_corners() + front.size_bytes() + back.size_bytes() + rim.size_bytes();
+        const auto place = (before + sizeof(effect_layer_side) - 1U) / sizeof(effect_layer_side);
+        const std::vector<std::byte> gap(sides.empty() ? 0U : (place * sizeof(effect_layer_side)) - before);
+        const auto counted = regions | std::views::transform([&](effect_layer_region region) {
+            region.first_side += static_cast<std::uint32_t>(place);
+            return region;
+        }) | std::ranges::to<std::vector>();
+        return Record{record, counted, styles, lines, lamps, knots, front, back, rim, gap, sides};
+    }
 
     auto shown() const {
         return styles | std::views::filter([](const effect_layer_style& style) static { return style.color.w > 0.0F; });
@@ -105,7 +125,14 @@ struct Page {
 
 // --- [READS]
 
-auto covers(const effect_layer_drawing& drawing) -> bool { return drawing.layer.body.backing.opacity > 0.0F; }
+auto finished(const effect_layer_drawing& drawing) -> bool {
+    const auto lit = drawing.finish != nullptr && drawing.layer.body.light.lamps > 0U;
+    return lit && (drawing.finish->foil.strength > 0.0F || (drawing.finish->flake.strength > 0.0F && drawing.finish->flakes.levels > 0U));
+}
+
+auto covers(const effect_layer_drawing& drawing) -> bool { return drawing.layer.body.backing.opacity > 0.0F || finished(drawing); }
+
+auto shows(const effect_layer_drawing& drawing) -> bool { return drawing.layer.body.backing.opacity > 0.0F; }
 
 auto by_opacity(const effect_layer_drawing& drawing) -> bool { return drawing.layer.body.outline.source == effect_layer_outline_source_alpha; }
 
@@ -115,13 +142,13 @@ auto reads_relief(const effect_layer_drawing& drawing) -> bool {
 }
 
 auto reads_outline(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
-    return drawing.layer.body.outline.source == effect_layer_outline_source_shape || std::ranges::contains(rows.regions, 1U, &effect_layer_region::drawn);
+    return !by_opacity(drawing) && std::ranges::any_of(rows.regions, [](const effect_layer_region& region) static { return region.sides == 0U && region.tracing != effect_layer_tracing_none; });
 }
 
 auto measures_opacity(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
     const auto& outline = drawing.layer.body.outline;
     const auto measured = [](const effect_layer_style& style) static {
-        return style.measure == effect_layer_style_measure_distance || style.line > 0U || style.facing.x != 0.0F || style.facing.y != 0.0F;
+        return style.measure == effect_layer_style_measure_distance || style.line > 0U || style.facing.x != 0.0F || style.facing.y != 0.0F || style.copies == effect_layer_style_copies_swept;
     };
     const auto rises = covers(drawing) && outline.rise != 0.0F && outline.bezel.x > 0.0F;
     return by_opacity(drawing) && rows.regions.empty() && (rises || std::ranges::any_of(rows.shown(), measured));
@@ -132,7 +159,7 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
         return style.measure == effect_layer_style_measure_blurred && style.line == 0U && (style.radius > 0.0F || style.height > 0.0F || style.spread != 0.0F);
     };
     const auto& body = drawing.layer.body;
-    const auto seen = covers(drawing) && (effect_layer_body_passes(&body) || body.light.surroundings.x > 0.0F) && effect_layer_body_reach(&body) > 0.0F;
+    const auto seen = shows(drawing) && (effect_layer_passes(body.material, body.content) || body.light.surroundings.x > 0.0F) && effect_layer_body_reach(&body) > 0.0F;
     return seen || (by_opacity(drawing) && std::ranges::any_of(rows.shown(), blurred));
 }
 
@@ -160,17 +187,6 @@ auto softened(Plan& plan, Resource layer, shading_color_encoding encoding) -> Re
 
 // --- [REFUSALS]
 
-auto holding(const Plan& plan, bool needed, std::uint32_t role, const char* control, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
-    return within(control, plan.holds(role) ? 1.0 : 0.0, needed ? 1.0 : 0.0, 1.0, row);
-}
-
-auto each(const std::ranges::range auto& rows, const auto& check) -> std::expected<void, scheduling_refusal> {
-    return std::ranges::fold_left(std::views::enumerate(rows), std::expected<void, scheduling_refusal>{}, [&](const std::expected<void, scheduling_refusal>& held, const auto& row) {
-        const auto& [index, item] = row;
-        return held.and_then([&] { return check(item, static_cast<std::uint32_t>(index) + 1U); });
-    });
-}
-
 auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusal> {
     const auto rows = Rows::of(layer);
     const auto within_list = [](const char* control, std::uint32_t first, std::size_t count, std::size_t held, std::uint32_t row) static {
@@ -181,36 +197,40 @@ auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusa
             .and_then([&] { return within_list("styles.knot_count", style.first_knot, style.knot_count, rows.knots.size(), row); })
             .and_then([&] { return within_list("styles.first_color", style.first_color, style.ink == effect_layer_ink_regions ? rows.regions.size() : 0U, rows.colors.size(), row); });
     };
+    const auto drawn = [&](const effect_layer_region& region, std::uint32_t row) { return within_list("regions.sides", region.first_side, region.sides, rows.sides.size(), row); };
     return every(within("body.regions", layer.body.regions, 0.0, effect_layer_most_regions),
+        within("side_count", layer.side_count, 0.0, effect_layer_most_sides),
         within("body.styles", layer.body.styles, 0.0, effect_layer_most_styles),
         within("body.light.lamps", layer.body.light.lamps, 0.0, effect_layer_most_lamps))
-        .and_then([&] { return each(rows.styles, styled); })
+        .and_then([&] { return each_row(rows.regions, drawn); })
+        .and_then([&] { return each_row(rows.styles, styled); })
         .and_then([&] {
-            return each(rows.lines, [&](const effect_layer_line& line, std::uint32_t row) { return within_list("lines.color_count", line.first_color, line.color_count, rows.colors.size(), row); });
+            return each_row(
+                rows.lines, [&](const effect_layer_line& line, std::uint32_t row) { return within_list("lines.color_count", line.first_color, line.color_count, rows.colors.size(), row); });
         });
 }
 
-auto carried(const effect_layer_drawing& drawing, const Plan& plan) -> std::expected<void, scheduling_refusal> {
+auto carried(const effect_layer_drawing& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto rows = Rows::of(drawing.layer);
     const auto measures = measures_opacity(drawing, rows);
     return carried(drawing.layer)
         .and_then([&] { return every(within("pixel", drawing.pixel, 0x1p-10, 1024.0), within("reads", drawing.reads, 1.0, effect_most_reads)); })
-        .and_then([&] { return holding(plan, measures, effect_layer_role_layer, "layer"); })
-        .and_then([&] { return holding(plan, reads_outline(drawing, rows) || reads_relief(drawing), effect_layer_role_beside, "beside"); })
+        .and_then([&] { return supplies(request, effect_layer_role_layer, "layer", measures); })
+        .and_then([&] { return supplies(request, effect_layer_role_beside, "beside", reads_outline(drawing, rows) || reads_relief(drawing)); })
         .and_then(
             [&] { return within("body.front.relief.source", measures && reads_relief(drawing) ? std::to_underlying(effect_layer_relief_source_picture) : 0U, 0.0, effect_layer_relief_source_light); });
 }
 
-auto carried(const effect_layer_sheet& sheet, const Plan& plan) -> std::expected<void, scheduling_refusal> {
+auto carried(const effect_layer_sheet& sheet, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto placed = [&](const effect_layer_placed& group, std::uint32_t row) {
         const auto named = [&](const char* control, std::uint32_t number) {
             return within(control, number, 0.0, effect_layer_most_pictures, row).and_then([&] {
-                return holding(plan, number > 0U, effect_layer_sheet_role_pictures + std::max(number, 1U) - 1U, control, row);
+                return supplies(request, effect_layer_sheet_role_pictures + std::max(number, 1U) - 1U, control, number > 0U, row);
             });
         };
         return named("groups.picture", group.picture).and_then([&] { return named("groups.beside", group.beside); }).and_then([&] { return carried(*group.layer); });
     };
-    return within("pixel", sheet.pixel, 0x1p-10, 1024.0).and_then([&] { return each(listed(sheet.groups, sheet.group_count), placed); });
+    return within("pixel", sheet.pixel, 0x1p-10, 1024.0).and_then([&] { return each_row(borrowed(sheet.groups, sheet.group_count), placed); });
 }
 
 // --- [REACH]
@@ -250,13 +270,13 @@ auto laid_on(Page page, const effect_layer_placed& group) -> Page {
 
 auto planned(const effect_layer_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, effect_layer_role_picture};
-    return carried(drawing, plan).transform([&] {
+    return carried(drawing, request).transform([&] {
         const auto whole = plan.picture(scheduling_format_any);
         const auto layer = plan.supplied(effect_layer_role_layer, whole);
         const auto width = static_cast<float>(request.width) * drawing.pixel;
         const auto height = static_cast<float>(request.height) * drawing.pixel;
         const auto& margin = drawing.margin;
-        const effect_layer_region traced{.rectangle = {-margin.x, -margin.y, width, height}, .drawn = 1U};
+        const effect_layer_region traced{.rectangle = {-margin.x, -margin.y, width, height}, .range = 1.0F, .tracing = effect_layer_tracing_distance};
         const auto stated = Rows::of(drawing.layer);
         const auto measures = measures_opacity(drawing, stated);
         const auto rows = measures ? stated.outlined_by(traced) : stated;
@@ -264,7 +284,14 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
                             : plan.holds(effect_layer_role_levels)                            ? plan.supplied(effect_layer_role_levels, any_size(whole))
                                                                                               : softened(plan, layer, drawing.encoding);
         const auto beside = measures && !plan.holds(effect_layer_role_beside) ? measured(plan, layer, request, drawing.pixel) : plan.supplied(effect_layer_role_beside, any_size(whole));
-        const auto record = rows.behind(rows.counted_by(drawing.layer.body));
+        const auto body = rows.counted_by(drawing.layer.body);
+        const auto finishing = [&] {
+            auto finish = *drawing.finish;
+            finish.body = body;
+            return rows.behind(finish);
+        };
+        const auto record = finished(drawing) ? finishing() : rows.behind(body);
+        const auto* const kernel = finished(drawing) ? "effect_layer_finish" : covers(drawing) ? "effect_layer_body" : "effect_layer_styles";
         const auto spread = thrown(drawing.layer, stated, width - margin.x - margin.z, height - margin.y - margin.w);
         const auto pictures = beside == Resource::none ? 0U : 1U;
         const effect_placement placement{
@@ -272,7 +299,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         };
         const std::vector whole_picture(pictures, effect_picture_part{.area = {0.0F, 0.0F, 1.0F, 1.0F}, .lanes = 4U});
         const std::vector images(pictures, std::uint64_t{});
-        plan.output({.function = covers(drawing) ? "effect_layer_body" : "effect_layer_styles", .weight = 1.0F + static_cast<float>(rows.styles.size())},
+        plan.output({.function = kernel, .weight = 1.0F + static_cast<float>(rows.styles.size())},
             as_role(effect_layer_role_picture, whole),
             {.resources = {layer, levels},
                 .records = {Record{placement, whole_picture}, record, Record{rows.colors}, Record{images}},
@@ -283,7 +310,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
 
 auto planned(const effect_layer_sheet& sheet, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, effect_layer_sheet_role_target};
-    return carried(sheet, plan).transform([&] {
+    return carried(sheet, request).transform([&] {
         const auto whole = plan.picture(scheduling_format_any);
         const auto target = plan.result(effect_layer_sheet_role_target, whole);
         const auto pictures = std::views::indices(std::uint32_t{effect_layer_most_pictures})
@@ -294,7 +321,7 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
         };
         const effect_layer_canvas canvas{.size = {static_cast<float>(request.width) * sheet.pixel, static_cast<float>(request.height) * sheet.pixel}, .pixel = sheet.pixel, .encoding = sheet.encoding};
         const auto alike = [](const effect_layer_placed& lower, const effect_layer_placed& upper) static { return lower.picture == upper.picture && lower.beside == upper.beside; };
-        std::ranges::for_each(listed(sheet.groups, sheet.group_count) | std::views::chunk_by(alike), [&](const auto& groups) {
+        std::ranges::for_each(borrowed(sheet.groups, sheet.group_count) | std::views::chunk_by(alike), [&](const auto& groups) {
             const auto page = std::ranges::fold_left(groups, Page{}, laid_on);
             const scheduling_target into{
                 .resource = std::to_underlying(target),

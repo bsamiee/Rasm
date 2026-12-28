@@ -1,0 +1,21 @@
+{
+    "imaging_stipple": {
+        "pen": {
+            "source": "Defaults of the C# and Swift stipples. Colors, dots, sizes and carrying chosen",
+            "ink": [0.0, 0.0, 0.0],
+            "inking": 1.0,
+            "paper": [1.0, 1.0, 1.0],
+            "covering": 1.0,
+            "dots": 20000,
+            "rounds": 12,
+            "least_radius": 0.0005,
+            "greatest_radius": 0.003,
+            "carrying": 1.0,
+            "jitter": 0.7,
+            "relaxation": 0.85,
+            "power": 1.0,
+            "faint": 0.12,
+            "stretch": 1.0
+        }
+    }
+}

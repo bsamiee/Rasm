@@ -2,6 +2,7 @@
 Name: ShadingLayout
 Functions:
     - { Name: value_scale_between, SwiftName: 'value_scale.init(from:to:)' }
+    - { Name: value_scale_coordinate, SwiftName: 'value_scale.coordinate(self:of:)' }
     - { Name: value_scale_share, SwiftName: 'value_scale.share(self:of:)' }
     - { Name: value_scale_value, SwiftName: 'value_scale.value(self:at:)' }
     - { Name: value_scale_banded, SwiftName: 'value_scale.banded(self:into:)' }
@@ -18,7 +19,6 @@ Tags:
     - { Name: metal_distribution_code, EnumKind: CFClosedEnum }
     - { Name: metal_cluster_parameters, SwiftConformsTo: Swift.Equatable }
     - { Name: lamp_spectrum, EnumKind: CFClosedEnum }
-    - { Name: metal_lens_glass, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_grating, SwiftConformsTo: Swift.Equatable }
     - { Name: shading_ornament_strap, SwiftConformsTo: Swift.Equatable }
     - { Name: shading_color_encoding, SwiftConformsTo: Swift.Equatable }

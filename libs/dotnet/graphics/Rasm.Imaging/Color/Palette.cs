@@ -15,6 +15,11 @@ namespace Rasm.Imaging.Color;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PaletteColor(Vector3 Oklab, [property: Description("Share of the whole")] float Share) {
+    public PaletteColor(Unicolour color, float share) : this(Gamut.Vector(color.ConvertToConfiguration(Configuration.Default).Oklab), share) { }
+
+    [Description("Middle of what shows the color, as a share of the picture")]
+    public Option<Vector2> Place { get; init; }
+
     public Unicolour Color => new(ColourSpace.Oklab, Oklab.X, Oklab.Y, Oklab.Z);
 }
 
@@ -37,18 +42,43 @@ public sealed record Palette {
                 ImagingReason.Range, mix.Map(static part => part.Share))
             .Map(_ => Mixed(mix.Filter(static part => part.Share > 0d)));
 
+    [Description("Colors with the shares and places a picture shows them at")]
+    public static Fin<Palette> Of(Seq<PaletteColor> colors)
+        => colors.Filter(static color => color.Share is > 0f and < float.PositiveInfinity).Strict() switch {
+            { IsEmpty: true } => Fault.Of(ImagingReason.NoSamples, colors.Count),
+            var shown => new Palette(Shared(shown)),
+        };
+
     [Description("The mix without one of its colors, the others in their proportions")]
     public Fin<Palette> Without(PaletteColor color)
         => Colors.Filter(held => held != color) switch {
             { IsEmpty: true } => Fault.Of(ImagingReason.Degenerate, color),
             { Count: var left } when left == Colors.Count => this,
-            var rest => new Palette(rest.Map(held => held with { Share = held.Share / rest.Sum(static kept => kept.Share) })),
+            var rest => new Palette(Shared(rest)),
         };
+
+    [Description("The mix with colors that differ in brightness alone as one, at the place and the brightness of the widest")]
+    public Palette Joined()
+        => new(Shared(toSeq(Colors.Map(static color => (Color: color, Even: color.Oklab / float.Cbrt(float.Max((float)color.Color.Xyz.Y, FrameStatistic.Floor))))
+            .Aggregate(Lst<(PaletteColor Color, Vector3 Even)>.Empty, static (kept, next) =>
+                kept.Index()
+                    .Select(pair => (Distance: Vector3.DistanceSquared(pair.Item.Even, next.Even), pair.Index))
+                    .Where(static candidate => candidate.Distance < 0.08f * 0.08f)
+                    .DefaultIfEmpty((float.PositiveInfinity, -1))
+                    .Min() switch {
+                        (_, -1) => kept.Add(next),
+                        (_, var index) => kept.SetItem(index, kept[index] with { Color = kept[index].Color with { Share = kept[index].Color.Share + next.Color.Share } }),
+                    })
+            .Select(static held => held.Color))));
+
+    private static Seq<PaletteColor> Shared(Seq<PaletteColor> colors) {
+        float whole = colors.Sum(static color => color.Share);
+        return toSeq(colors.OrderByDescending(static color => color.Share)).Map(color => color with { Share = color.Share / whole });
+    }
 
     private static Palette Mixed(Seq<(Unicolour Color, double Share)> mix) {
         double total = mix.Sum(static part => part.Share);
-        return new Palette(toSeq(mix.OrderByDescending(static part => part.Share)).Map(part =>
-            new PaletteColor(Gamut.Vector(part.Color.ConvertToConfiguration(Configuration.Default).Oklab), (float)(part.Share / total))));
+        return new Palette(toSeq(mix.OrderByDescending(static part => part.Share)).Map(part => new PaletteColor(part.Color, (float)(part.Share / total))));
     }
 }
 
@@ -63,16 +93,6 @@ file sealed class PaletteConverter : JsonConverter<Palette> {
     public override void Write(Utf8JsonWriter writer, Palette value, JsonSerializerOptions options)
         => JsonSerializer.Serialize(writer, value.Colors.Bind(static color => Seq(color.Oklab.X, color.Oklab.Y, color.Oklab.Z, color.Share)).ToArray(), JsonSerializerOptions.Strict);
 }
-
-public closed record PaletteSource {
-    public sealed record Reduced(Option<int> Colors) : PaletteSource {
-        public int Count => int.Clamp(Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors);
-    }
-
-    public sealed record Mapped(Picture Lights) : PaletteSource;
-}
-
-public sealed record Palettized(PaletteSource Source, DitherPattern Pattern, float Strength, uint Period = 0u) : QuantizationScheme;
 
 [Description("Colors a picture is reduced to")]
 public closed record PaletteColors {
@@ -108,10 +128,13 @@ public sealed record PaletteReduction(
 
     private static PaletteReduction Stated(Seq<Unicolour> colors) => Default with { Colors = new PaletteColors.Stated(colors) };
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from source in Colors switch {
-               PaletteColors.Derived derived => Fin.Succ<PaletteSource>(new PaletteSource.Reduced(derived.Count)),
-               PaletteColors.Stated stated => context.Table(stated.Colors).Map(PaletteSource (lights) => new PaletteSource.Mapped(lights)),
-           }
-           select Some<EffectResult>(new Picture.Quantized(input, new Palettized(source, Method, DitherStrength, Clock.At(context).Period)));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        return Colors switch {
+            PaletteColors.Derived { Count: var count } => Fin.Succ(Reduced(int.Clamp(count.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors))),
+            PaletteColors.Stated stated => context.Table(stated.Colors).Map(lights => Reduced(lights)),
+        };
+
+        Option<EffectResult> Reduced(Either<int, Picture> colors)
+            => Some<EffectResult>(new Picture.Quantized(input, new QuantizationScheme.Palettized(colors, Method, DitherStrength, Clock.At(context).Period)));
+    }
 }

@@ -1,3 +1,4 @@
+internal import Concurrency
 public import Foundation
 public import MaterialsLayout
 internal import MemberwiseInit
@@ -43,7 +44,7 @@ public import ShadingLayout
 
     public convenience init(stage: String, preset: String? = nil, in library: MaterialLibrary) throws(RenderingError) {
         let formed = ["formed": [["stage": stage, "base": preset].compactMapValues(\.self)]]
-        let json = try RenderingError.bridging(as: { .renderFailed($0) }) { try JSONEncoder().encode(formed) }
+        let json = try RenderingError.bridging(as: RenderingError.renderFailed) { try JSONEncoder().encode(formed) }
         try self.init(String(decoding: json, as: UTF8.self), in: library)
     }
 
@@ -112,6 +113,12 @@ public import ShadingLayout
         return unsafe MaterialDesign(made, in: library, relativeTo: directory, holding: held)
     }
 
+    /// The weave at a place as a Weaving Information File, which weaving programs and looms open.
+    public func weavingFile(at place: String) throws(RenderingError) -> String {
+        defer { withExtendedLifetime(self) {} }
+        return unsafe String(cString: try library.runtime.made { text, error in unsafe library.runtime.design_weave_read(handle, place, text, error) })
+    }
+
     public func changes(from other: MaterialDesign) throws(RenderingError) -> [String] {
         try library.require(other.library)
         return withExtendedLifetime((self, other)) {
@@ -127,7 +134,7 @@ public import ShadingLayout
         let files = images.compactMap { image in image.url.map { url in (place: image.place, path: url.path(from: folder)) } }
         let moved = try files.map { file throws(RenderingError) in try Edit.write(file.place, file.path) }
         let design = try moved.isEmpty ? self : applying(moved)
-        try RenderingError.bridging(as: { .exportFailed($0) }) { try design.text.write(to: url, atomically: true, encoding: .utf8) }
+        try RenderingError.bridging(as: RenderingError.unwritten) { try design.text.write(to: url, atomically: true, encoding: .utf8) }
     }
 }
 

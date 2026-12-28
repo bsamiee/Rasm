@@ -193,13 +193,13 @@ public sealed unsafe class MaterialStep {
     [Description("Every control that takes its value from a field, with the field")]
     internal Seq<(string Path, string Field)> Reads
         => _design.Retained(() => (Controls.Filter(static held => held.InUse).Choose(held => from path in Path(held.Control)
-                                                                                             from field in Counted(_design.Fields, held.Control.field)
-                                                                                             select (Path: path, Field: field.Key))
+                                                                                             from source in Counted(_design.Fields, held.Control.field)
+                                                                                             select (Path: path, Field: source.Key))
             + Records.Bind(held => held.Record.Parameters.Filter(static parameter => parameter is MaterialParameter.Guide or MaterialParameter.Field)
                     .Bind(parameter => Entered(MaterialMembers.Joined(held.Path, parameter.Name), parameter)))
                 .Choose(path => (Response(path).Filter(static held => held.Curve.InUse).Bind(static held => FieldDriver.Read(held.Curve.Driver)).Map(static driver => driver.Field)
-                    || Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(_design.Fields, (uint)number)).Map(static field => field.Key))
-                    .Map(field => (Path: path, Field: field)))).Strict());
+                    || Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(_design.Fields, (uint)number)).Map(static source => source.Key))
+                    .Map(source => (Path: path, Field: source)))).Strict());
 
     private Seq<(field_control Control, bool InUse)> Controls
         => toSeq(new ReadOnlySpan<field_control>(_node->controls, (int)_node->control_count).ToArray()).Map(static control => (Control: control, InUse: true))

@@ -11,8 +11,8 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/fluids/flow.hpp"
 #include "graphics/simulation/graphs.hpp"

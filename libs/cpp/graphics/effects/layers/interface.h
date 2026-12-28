@@ -19,7 +19,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { effect_loupe_most_lenses = 16, effect_level_most_sides = 512, effect_orb_steps = 12 };
+enum { effect_loupe_most_lenses = 16, effect_orb_steps = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -96,15 +96,11 @@ typedef struct SUBJECT(form) effect_level {
     float crest PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the rim's light that enters the liquid under a crest");
     float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Width of the rim") USUAL(0.5F, 4.0F);
     uint32_t colors MEANING("Colors from the surface to the foot, evenly spaced");
-    uint32_t sides PARAMETER(parameter_unit_one,
-        0U,
-        effect_level_most_sides,
-        "Straight sides of the vessel after the regions, each from its start to its end, filled where a ray crosses an odd number of them. 0 takes the outline");
     effect_layer_outline_source source;
     float flow MEANING("Points over which regions run together");
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
     uint32_t seed;
-    uint32_t reserved[2];
+    uint32_t reserved[3];
 } effect_level;
 
 // --- [PROGRESS]
@@ -246,15 +242,6 @@ effect_scrim_legible(const effect_scrim style, const simd_float4 text, const flo
     return source == effect_layer_outline_source_alpha ? at.color.a : contour.area(float2(at.pixel));
 }
 
-static inline auto sides_contour(const float2 point, const device packed_float4* const sides, const uint count) -> Shape_contour {
-    const Closed_outline walked = fold(Steps<effect_level_most_sides>(count), Closed_outline{}, [&](const uint index, const Closed_outline held) {
-        const float4 side(sides[index]);
-        return with<&Closed_outline::last>(held, float3(side.xy, 0.0F)).extended(float3(side.zw, 0.0F), point, index);
-    });
-    const Outline_side nearest = walked.side();
-    return {nearest.level, nearest.normal};
-}
-
 // --- [LEGIBILITY]
 
 [[gnu::always_inline]] static inline auto scrim_measured(const thread effect_scrim& record, const Site at, const float side, const float softened) -> float {
@@ -385,10 +372,8 @@ static inline auto level_waves(const float2 lengths, const float across, const f
     const float2 sideways(down.y, -down.x);
     const float fallen = metal::dot(local, down);
     const float below = surface.foot - surface.height;
-    const device effect_layer_region* const regions = at.items<effect_layer_region>();
-    const auto pathed = [&] { return sides_contour(local, reinterpret_cast<const device packed_float4*>(regions + record.regions), record.sides); };
-    const Shape_contour wall = record.sides > 0U ? pathed() : outline_contour(at, record.source, record.flow, regions, record.regions);
-    const float inside = below > 0.0F ? mark_coverage(at, record.sides > 0U ? effect_layer_outline_source_regions : record.source, wall) : 0.0F;
+    const Shape_contour wall = outline_contour(at, record.source, record.flow, at.items<effect_layer_region>(), record.regions);
+    const float inside = below > 0.0F ? mark_coverage(at, record.source, wall) : 0.0F;
     const auto body = [&](const float depth) {
         const float place = metal::saturate(depth) * float(record.colors - 1U);
         const uint first = uint(place);
@@ -439,7 +424,8 @@ struct Mark_pictures {
     const auto arrival = [&](const float2 beside) { return field(place.beside(beside)); };
     const float apart = record.progress - arrival(float2(0.0F));
     const float steepness = metal::length(central_difference(arrival, float2(0.0F), 0.5F)) / at.pixel;
-    return record.progress >= 2.0F ? 1.0F / HALF_EPSILON : safe_div(apart, steepness, metal::copysign(1.0F / HALF_EPSILON, apart));
+    constexpr float whole = 1.0F / float(HALF_EPSILON);
+    return record.progress >= 2.0F ? whole : safe_div(apart, steepness, metal::copysign(whole, apart));
 }
 
 [[gnu::always_inline]] static inline auto drawn(const thread effect_front& record, const Site at) -> float4 {

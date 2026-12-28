@@ -93,7 +93,8 @@ struct Picture_pair {
         const shading::Motion_reader own = incoming ? backward : forward;
         const shading::Motion_reader other = incoming ? forward : backward;
         const float2 at = first.placed(uv) * extent;
-        const shading::Motion found = metal::is_null_texture(own.picture) ? other(at, way, way * (moment - 1.0F)) : own(at, way, way * moment);
+        const auto stated = [](const shading::Motion_reader reader) { return !metal::is_null_texture(reader.picture) && reader.field.span != 0.0F; };
+        const shading::Motion found = stated(own) ? own(at, way, way * moment) : stated(other) ? other(at, way, way * (moment - 1.0F)) : shading::Motion{float2(0.0F), 1.0F, 0.0F};
         return float3(found.offset / extent * float2(first.mirrored ? -1.0F : 1.0F, 1.0F), found.confidence);
     }
 

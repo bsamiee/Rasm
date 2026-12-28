@@ -19,7 +19,7 @@
                 "base": "river_pebbles",
                 "fines": { "body": { "color": [0.075, 0.085, 0.016] }, "pitch": 0.012, "relief": 0.0022, "speckle": 0.3 },
                 "stones": {
-                    "exposure": { "recess": 0.016 },
+                    "exposure": { "recess": 0.016, "residue": 0.35 },
                     "aggregate": {
                         "packing": {
                             "volume": 0.55,
@@ -35,8 +35,7 @@
                             "film": 0.008
                         },
                         "parts": { "limestone": { "share": 0.05 }, "sandstone": { "share": 0.55 }, "verona": { "share": 0.1 } }
-                    },
-                    "dusting": 0.35
+                    }
                 }
             }
         ]
@@ -47,8 +46,8 @@
         "width": 2.5,
         "formed": [
             { "chain": "steel_formed_concrete_wall" },
-            { "stage": "material_growth", "base": "algae", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } },
-            { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } }
+            { "stage": "material_growth", "base": "algae", "cover": { "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } } },
+            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } } }
         ]
     },
     {
@@ -58,7 +57,7 @@
         "formed": [
             { "chain": "trodden_clay" },
             { "stage": "material_litter", "base": "straw", "debris": { "straw": { "color": [[0, [0.2, 0.17, 0.07]]], "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } },
-            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "fading": 0.5, "dying": 0.35, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } }
+            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "leaf": { "changes": { "autumn": { "share": 0.5, "course": [] }, "death": { "share": 0.35 } } }, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } }
         ]
     }
 ]

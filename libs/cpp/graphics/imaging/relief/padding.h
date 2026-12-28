@@ -18,7 +18,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_padding_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_padding_role : uint32_t {
     imaging_padding_role_mask MEANING("Picture whose channel marks the texels a chart covers") = 0U,
     imaging_padding_role_planes MEANING("First of 8 planes laid out as the mask, the others in the roles after it") = 1U,
     imaging_padding_role_continuations MEANING("Rows of imaging_continuation, one for each texel past a chart whose surface goes on in another") = imaging_padding_role_planes + relief_planes,

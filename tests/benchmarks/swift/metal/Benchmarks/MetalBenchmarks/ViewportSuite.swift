@@ -8,6 +8,8 @@ internal import ReconstructionLayout
 internal import Rendering
 internal import ShadingLayout
 internal import SwiftUI
+internal import Vector
+internal import VectorLayout
 internal import Viewport
 internal import ViewportLayout
 internal import simd
@@ -383,13 +385,17 @@ private func registerGeometry() {
     [512, 4_096].forEach { segmentCount in
         registerMetalWorkload("Viewport.draftingLines", tags: ["segments": "\(segmentCount)"]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
-            let segments = try makeLineSegments(count: segmentCount, device: output.device)
+            let scene = try await makeLineScene(count: segmentCount, device: output.device)
             let (cameras, _, depth) = try await resolution.geometry(on: output.device)
-            let stroke = ViewportLineSegment.Stroke(width: 2, color: SIMD4(0.95, 0.95, 0.98, 1))
-            let hidden = ViewportLineSegment.HiddenStroke(
-                depth: depth, stroke: ViewportLineSegment.Stroke(width: 1, color: SIMD4(0.5, 0.5, 0.6, 0.5), dash: [6, 4]), depthBias: 0.02, fade: 0.5, fadeDepth: 4)
+            let session = ComputeEffectSession(device: output.device)
+            var deep = vector_sketch.pencil
+            (deep.fading, deep.fading_reach) = (0.5, 4)
+            let pen = ModelPen(
+                .boundary, visible: ModelPen.Stroke(width: 2, ink: .color(SIMD4(0.95, 0.95, 0.98, 1)), sketch: .pencil),
+                hidden: ModelPen.Stroke(ink: .color(SIMD4(0.5, 0.5, 0.6, 0.5)), style: VectorStrokeStyle(dashes: [6, 4], space: .pixels), sketch: deep))
             return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode(segments.drafted(with: stroke, hidden: hidden, pencil: .init(), camera: cameras[cycling: step], into: output, load: .clear))
+                try graph.encode(.render(into: output, load: .clear), label: "Viewport.Cleared")
+                try SurfacePicture(points: .depths(depth), camera: cameras[cycling: step]).encode(ModelLines([pen]), of: scene, into: output, session: session, graph: &graph)
             } answer: { _, picture in
                 [picture.drawn(on: 0.002...0.95)]
             }
@@ -471,12 +477,12 @@ private func registerRelief() {
 
 private func registerPictures() {
     pyramidReductions.forEach { name, reduction in
-        registerMetalWorkload("PlatformImagePass.imagePyramid", tags: ["levels": "\(pyramidLevels)", "reduction": name]) { resolution async throws(RenderingError) in
+        registerMetalWorkload("ComputeEffectSession.pyramid", tags: ["levels": "\(pyramidLevels)", "reduction": name]) { resolution async throws(RenderingError) in
             let device = try Renderer.shared.device
             let sources = try resolution.sources(on: device)
             let session = ComputeEffectSession(device: device)
             return Workload { step, _, graph throws(RenderingError) in
-                try PlatformImagePass.imagePyramid(source: sources[cycling: step], levels: pyramidLevels, session: session, into: &graph, reduction: reduction)
+                try session.pyramid(of: sources[cycling: step], levels: pyramidLevels, reduction: reduction, into: &graph)
             } answer: { step, pyramid, read in
                 let reduced = { (picture: Picture) -> Float in
                     let reds = picture.texels.values.lazy.map(\.x)
@@ -494,16 +500,17 @@ private func registerPictures() {
         }
     }
 
-    registerMetalWorkload("PlatformImagePass.bounceLight") { resolution async throws(RenderingError) in
+    registerMetalWorkload("SurfacePicture.bounced") { resolution async throws(RenderingError) in
         let surfaces = try sharedSurfaces(resolution)
         let positions = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
         let normals = try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-        let motion = try motionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-        let session = ComputeEffectSession(device: surfaces.device)
+        let (camera, stream) = (try defaultViewportCamera(width: resolution.width, height: resolution.height), Pass.Plan.Stream())
+        let surface = SurfacePicture(points: .positions(positions), normals: normals, camera: camera)
         return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
-            try PlatformImagePass.bounceLight(
-                lighting: surfaces.natural[cycling: step], position: positions, normals: normals, motion: motion, destination: surfaces.output, eye: .zero, previousEye: .zero, frame: UInt32(step),
-                radiusPixels: 24, radiusWorld: 1.2, positionTolerance: 0.15, session: session, into: &graph)
+            var occlusion = viewport_occlusion.standard
+            (occlusion.occlusion.radius, occlusion.occlusion.frame) = (1.2, UInt32(step))
+            let passes = try surface.bounced(surfaces.natural[cycling: step], by: occlusion, into: surfaces.output, following: stream, graph: &graph)
+            try graph.encode(passes, label: "Viewport.Bounced")
         } answer: { step, picture in
             let lighting = try Picture(surfaces.natural[cycling: step])
             return [Claim("light against the lighting's", picture.light / lighting.light, in: 1e-7...1)]

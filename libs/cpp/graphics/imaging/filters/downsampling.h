@@ -34,25 +34,6 @@ static inline float imaging_downsample_level(const float deviation) {
 }
 
 #ifdef __METAL_VERSION__
-template <typename Tap, typename Weight>
-[[gnu::always_inline]] static inline auto restrained_mean(const Tap tap, const float2 position, const float2 spacing, const Weight response, const float outer = 2.0F) -> float4 {
-    const auto at = [&](const float x, const float y) { return tap(position + float2(x, y) * spacing, 0.25F); };
-    const auto mean = [](const metal::float2x4 sum) { return safe_div(float4(sum[0]), float4(sum[1])); };
-    const auto group = [&](const metal::float2x4 sum, const float weight) { return sum * (weight * response(mean(sum))); };
-    const auto middle = at(0.0F, 0.0F);
-    const auto center = at(-1.0F, -1.0F) + at(1.0F, -1.0F) + at(-1.0F, 1.0F) + at(1.0F, 1.0F);
-    const auto surrounded = [&] {
-        const auto left = at(-outer, 0.0F) + middle;
-        const auto right = at(outer, 0.0F) + middle;
-        const auto row = [&](const float y) {
-            const auto axis = at(0.0F, y);
-            return group(left + at(-outer, y) + axis, 0.125F) + group(right + axis + at(outer, y), 0.125F);
-        };
-        return row(-outer) + row(outer);
-    };
-    return mean(group(center, 0.5F) + (outer > 0.0F ? surrounded() : group(middle * 4.0F, 0.5F)));
-}
-
 struct Halving_axis {
     float4 places;
     float4 shares;

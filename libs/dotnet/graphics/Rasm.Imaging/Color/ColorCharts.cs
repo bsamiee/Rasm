@@ -4,6 +4,7 @@ using System.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using MathNet.Numerics.LinearAlgebra.Factorization;
 using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -72,6 +73,38 @@ public sealed partial class ChartSamples {
         return (Fault.Unless(values.Count == chart.D50.Count, ImagingReason.Miscounted, values.Count), ColorChart.Finite(values))
             .Apply((_, _) => new ChartSamples(chart, gamut, values)).As();
     }
+
+    [Description("Mix of channels that takes these patches to the target's, how far it magnifies an error of measurement, and the same change as an exposure and a mixer")]
+    public Fin<(ColorTransform.Affine Transform, double Condition, Fin<(SceneExposure Exposure, ChannelMixer Mixer)> Grade)> Fitted(ChartSamples target)
+        => from _ in Fault.Unless(Chart == target.Chart, ImagingReason.Mismatch, (Chart, target.Chart))
+           from enough in Fault.Unless(Patches.Count >= 3, ImagingReason.Degenerate, Patches.Count)
+           let factored = Rows().QR(QRMethod.Thin)
+           let rank = factored.R.Svd(computeVectors: false).Rank
+           from determined in Fault.Unless(rank is 3, ImagingReason.Degenerate, rank)
+           let solved = factored.Solve(target.Rows())
+           let decomposed = solved.Svd(computeVectors: false)
+           from full in Fault.Unless(decomposed.Rank is 3, ImagingReason.Degenerate, decomposed.Rank)
+           let matrix = solved.ToColumnMajorArray()
+           let transform = Scaled(matrix, 1d)
+           from finite in Fault.Unless(transform.All(float.IsFinite), ImagingReason.Range, decomposed.L2Norm)
+           select (new ColorTransform.Affine(Gamut.Homogeneous(transform, 3)), decomposed.ConditionNumber, Grade(matrix, Neutral(), target.Neutral()));
+
+    private static Fin<(SceneExposure Exposure, ChannelMixer Mixer)> Grade(double[] matrix, double source, double target) {
+        double exposure = target / source;
+        float[] mix = Scaled(matrix, exposure);
+        return source > 0d && target > 0d && double.IsNormal(exposure) && mix.All(float.IsFinite)
+            ? (new SceneExposure((float)double.Log2(exposure)), new ChannelMixer(new Vector3(mix), new Vector3(mix.AsSpan(3)), new Vector3(mix.AsSpan(6))))
+            : Fault.Of(ImagingReason.Range, (source, target));
+    }
+
+    private static float[] Scaled(double[] matrix, double exposure) => [.. matrix.Select(value => (float)(value / exposure))];
+
+    private Matrix<double> Rows() => Matrix<double>.Build.Dense(Patches.Count, 3, (row, channel) => Patches[row][channel]);
+
+    private double Neutral() {
+        (Vector3 luma, Vector3 patch) = (Gamut.Luminance, Patches[Chart.Neutral]);
+        return (double)luma.X * patch.X + (double)luma.Y * patch.Y + (double)luma.Z * patch.Z;
+    }
 }
 
 public sealed record ChartPlacement {
@@ -116,7 +149,8 @@ public sealed record ChartPlacement {
         }
     }
 
-    public ChartFindings Findings(PixelExtent frame, Angle skew) {
+    [Description("What speaks against the placement: a mirrored chart, its corner angles where one lies further from a right angle than the skew allowed, and the patches beyond the frame")]
+    public (bool Mirrored, Option<(Angle Smallest, Angle Largest)> Skewed, Seq<int> Outside) Findings(PixelExtent frame, Angle skew) {
         Seq<Vector2> corners = [Quad.TopLeft, Quad.TopRight, Quad.BottomRight, Quad.BottomLeft];
         Seq<Angle> angles = corners
             .Map((corner, index) => (Previous: corners[(index + 3) % 4] - corner, Next: corners[(index + 1) % 4] - corner))
@@ -124,54 +158,9 @@ public sealed record ChartPlacement {
         Angle right = Angle.FromRadians(double.Pi / 2d);
         (Angle smallest, Angle largest) = (angles.Min(right), angles.Max(right));
         Vector2 limit = Panorama.Map(static held => held.Lens.Extent).IfNone(frame).Point(Vector2.One);
-        return new ChartFindings(
-            Quad.Mirrored,
+        return (Quad.Mirrored,
             smallest < right - skew || largest > right + skew ? Some((smallest, largest)) : None,
             Footprints.Map((points, patch) => (points, patch)).Filter(row => row.points.Exists(point => Vector2.Clamp(point, Vector2.Zero, limit) != point))
                 .Map(static row => row.patch).Strict());
-    }
-}
-
-[Description("What speaks against a placement, each on its own")]
-public sealed record ChartFindings(
-    bool Mirrored,
-    [property: Description("Corner angles, where one lies further from a right angle than the skew allowed")] Option<(Angle Smallest, Angle Largest)> Skewed,
-    [property: Description("Patches that reach beyond the frame they are placed in")] Seq<int> Outside);
-
-public sealed record ChartFit {
-    private ChartFit(ColorTransform.Affine transform, double condition, Fin<(ColorTransform.Affine Mix, float Stops)> normalized)
-        => (Transform, Condition, Normalized) = (transform, condition, normalized);
-
-    public ColorTransform.Affine Transform { get; }
-    public double Condition { get; }
-
-    [Description("The same transform as a change of exposure and the mix of channels that is left")]
-    public Fin<(ColorTransform.Affine Mix, float Stops)> Normalized { get; }
-
-    public static Fin<ChartFit> Solve(ChartSamples source, ChartSamples target)
-        => from _ in Fault.Unless(source.Chart == target.Chart, ImagingReason.Mismatch, (source.Chart, target.Chart))
-           from enough in Fault.Unless(source.Patches.Count >= 3, ImagingReason.Degenerate, source.Patches.Count)
-           let factored = Rows(source).QR(QRMethod.Thin)
-           let rank = factored.R.Svd(computeVectors: false).Rank
-           from determined in Fault.Unless(rank is 3, ImagingReason.Degenerate, rank)
-           let solved = factored.Solve(Rows(target))
-           let decomposed = solved.Svd(computeVectors: false)
-           from full in Fault.Unless(decomposed.Rank is 3, ImagingReason.Degenerate, decomposed.Rank)
-           from finite in Fault.Unless(solved.ForAll(static value => float.IsFinite((float)value)), ImagingReason.Range, decomposed.L2Norm)
-           let neutrals = (Source: Neutral(source), Target: Neutral(target))
-           let exposure = neutrals.Target / neutrals.Source
-           select new ChartFit(new(Scaled(solved, 1d)), decomposed.ConditionNumber,
-               neutrals.Source > 0d && neutrals.Target > 0d && double.IsNormal(exposure) && solved.ForAll(value => float.IsFinite((float)(value / exposure)))
-                   ? (new ColorTransform.Affine(Scaled(solved, exposure)), (float)double.Log2(exposure))
-                   : Fault.Of(ImagingReason.Range, neutrals));
-
-    private static Matrix4x4 Scaled(Matrix<double> matrix, double exposure) => Gamut.Homogeneous([.. matrix.ToColumnMajorArray().Select(value => (float)(value / exposure))], 3);
-
-    private static Matrix<double> Rows(ChartSamples samples) => Matrix<double>.Build.Dense(samples.Patches.Count, 3, (row, channel) => samples.Patches[row][channel]);
-
-    private static double Neutral(ChartSamples samples) {
-        Vector3 luma = samples.Gamut.Luminance;
-        Vector3 patch = samples.Patches[samples.Chart.Neutral];
-        return (double)luma.X * patch.X + (double)luma.Y * patch.Y + (double)luma.Z * patch.Z;
     }
 }

@@ -44,7 +44,7 @@ public sealed record Heading(Option<string> Title) : View.Component {
         };
         return new Flex(PhysicalAxis.Horizontal, face.Map(held => Titled(held).Stretched(PhysicalAxis.Horizontal)) + Actions) {
             Align = UnitPoint.Center,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Width = Sizing.Fill,
         };
     }
 }

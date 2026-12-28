@@ -1,28 +1,16 @@
 #include <metal_stdlib>
 
 #include "glare.h"
-#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-namespace {
-
-constexpr metal::sampler picture_uv(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
-
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
-inline auto lane_share(const float3 shares) -> float4 { return float4(shares, luminance(shares)); }
-
 inline auto distance_at(const metal::texture2d<float, metal::access::read> distances, const uint2 position) -> float {
-    const float distance = distances.read(position).r;
-    return is_surface(distance) ? distance : depth_background_limit;
+    return metal::is_null_texture(distances) ? -1.0F : metal::max(distances.read(position).r, 0.0F);
 }
 
 }
@@ -36,11 +24,7 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     constant imaging_glare& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const imaging_glare glare = parameters;
-    const float share = read_or(coverage, position, float4(1.0F)).r;
-    const float3 light = share > 0.0F ? metal::min(share * glare.light(display_decoded(picture.read(position), glare.source)), float(HALF_MAX)) : float3(0.0F);
-    const bool placed = !metal::is_null_texture(distances);
-    const float3 scattered = placed ? light * glare.scattered(distance_at(distances, position)) : light;
-    output.write(float4(scattered, placed ? luminance(light) : glare.opacity * metal::saturate(metal::max3(light.r, light.g, light.b))), position);
+    output.write(glare.sent(display_decoded(picture.read(position), glare.source), read_or(coverage, position, float4(1.0F)).r, distance_at(distances, position)), position);
 }
 
 [[kernel]] void imaging_glare_gather(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -64,17 +48,11 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     metal::texture2d<float, metal::access::read> distances [[texture(4)]],
     metal::texture2d<float, metal::access::sample> dirt [[texture(5)]],
     constant imaging_glare& parameters [[buffer(0)]]) {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
     const imaging_glare glare = parameters;
-    const float4 light = spread.read(position);
-    const bool placed = !metal::is_null_texture(distances);
-    const auto before = [&] {
-        const float3 scattered = glare.scattered(distance_at(distances, position));
-        return metal::saturate(safe_div(luminance(scattered) * light.a, luminance(light.rgb), 1.0F));
-    };
-    const auto soiled = [&] { return 1.0F + glare.dirt * dirt.sample(picture_uv, (float2(position) + 0.5F) / float2(texture_extent(picture))).r; };
-    const float share = (placed ? before() : 1.0F) * (metal::is_null_texture(dirt) ? 1.0F : soiled());
+    const float soil = metal::is_null_texture(dirt) ? 0.0F : dirt.sample(linear, (float2(position) + 0.5F) / float2(texture_extent(picture))).r;
     const float3 moved = metal::is_null_texture(source) ? float3(0.0F) : imaging_glare_taken(glare) * source.read(position).rgb;
-    const float4 joined = imaging_glare_joined(glare, display_decoded(picture.read(position), glare.source), share * light.rgb, moved, placed ? 0.0F : light.a);
+    const float4 joined = glare.joined(display_decoded(picture.read(position), glare.source), spread.read(position), moved, distance_at(distances, position), soil);
     output.write(display_encoded(joined, glare.destination), position);
 }

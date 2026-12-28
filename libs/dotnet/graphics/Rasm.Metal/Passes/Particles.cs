@@ -20,7 +20,7 @@ internal static class Particles {
     private static readonly metal_noise_source_parameters s_glint =
         new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters();
     private static readonly SortOrder s_descending = SortOrder.Keyed.Validated(0, @descending: true).ThrowIfFail();
-    private static Fin<PixelTable> Quadrature { get; } = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
+    private static Fin<Picture> Quadrature { get; } = Picture.Table([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
 
     internal static Fin<Work> Encode(ProceduralField.Particles field, PixelExtent extent)
         => Seq(16, 8, 4, 2, 1).Map(band => (Band: band, Lattices: field.Lattices(extent, band)))
@@ -35,8 +35,8 @@ internal static class Particles {
     private static Fin<Work> Encode(ProceduralField.Particles particles, PixelExtent extent, int band, Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> lattices) {
         metal_noise_source_parameters wind = particles.Wind.Parameters();
         return from motes in PixelExtent.Validated((int)Motes(lattices), (extent.Height - 1) / band + 1)
-               from lattice in PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
-               from nodes in PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))])
+               from lattice in Picture.Table(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
+               from nodes in Picture.Table([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))])
                from quadrature in Quadrature
                from planes in PixelExtent.Validated(motes.Width, (int)InternalMetalTypes.particle_field_planes * motes.Height)
                let field = new KernelRun(PixelKernel.Of(bind => new Dust_field {
@@ -60,7 +60,7 @@ internal static class Particles {
                 incandescence = particles.Incandescence, fade = particles.Fade, fringe = particles.Fringe, twinkle = particles.Twinkle, twinkle_rate = particles.TwinkleRate,
                 nearest = particles.Scene.Map(static held => held.Nearest).IfNone(0f), haze = particles.Haze, cooling = particles.Cooling,
                 emitter = particles.Emitter, launch = particles.Launch, rim = particles.Rim, cat_eye = particles.CatEye,
-                drop_range = particles.DropRange, gravity = particles.Gravity,
+                gravity = particles.Gravity,
                 band = (uint)band, covering = particles.Covering.Flag,
                 color_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
             };

@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "rhino/identities.h"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.h"
 
 namespace rhino::widgets {
 

@@ -127,8 +127,6 @@ constexpr auto reduced(Extent extent, std::size_t level) noexcept -> Extent {
     return {.width = dimension(extent.width), .height = dimension(extent.height)};
 }
 
-constexpr auto uniform_varying(float value) noexcept -> metal_varying_parameters { return {.coverage = {}, .value = value, .least = 0.0F}; }
-
 constexpr auto identity_frame() noexcept -> metal_packed_float3x2 { return {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}}; }
 
 constexpr auto default_seed(std::uint32_t frame) noexcept -> metal_seed_parameters {
@@ -151,20 +149,18 @@ constexpr auto default_projection(
     };
 }
 
-constexpr auto default_noise(metal_noise_basis_code basis = metal_noise_basis_code_perlin) noexcept -> metal_noise_source_parameters {
-    return metal_noise_source_parameters{
-        .scale_x = 6.0F,
-        .scale_y = 6.0F,
-        .drift_x = 0.1F,
-        .drift_y = 0.2F,
-        .evolution = 0.35F,
-        .octaves = {.detail = 4.0F, .roughness = 0.5F, .lacunarity = 2.0F},
-        .distortion = 0.15F,
-        .dimensions = 2,
+constexpr auto default_noise(metal_noise_basis_code basis = metal_noise_basis_code_perlin, std::uint32_t frame = 0U) noexcept -> field_noise {
+    return field_noise{
+        .place = {.origin = {.x = 0.1F, .y = 0.2F, .z = 0.0F}},
+        .wavelength = {.x = 6.0F, .y = 6.0F, .z = 0.0F},
+        .seed = imaging_seed ^ (frame * 0x9E37U),
+        .distortion = 0.042F,
         .basis = basis,
+        .octaves = {.detail = 4.0F, .roughness = 0.5F, .lacunarity = 2.0F},
         .perlin = {.fractal = metal_fractal_code_fbm, .offset = 0.5F, .gain = 2.0F},
         .voronoi = {.feature = metal_voronoi_feature_code_f1, .exponent = 0.5F, .randomness = 1.0F, .smoothness = 0.25F},
         .gabor = {.frequency = 0.5F, .anisotropy = 0.5F, .orientation = 0.25F},
+        .impulses = 8U,
         .magic = {.depth = 2U},
         .wave = {.type = metal_wave_type_code_bands, .profile = metal_wave_profile_code_sine, .phase = 0.5F, .detail_scale = 2.0F}
     };
@@ -230,15 +226,11 @@ auto register_workload(const std::expected<std::shared_ptr<Bench_context>, std::
     sized(*benchmark::RegisterBenchmark(std::string{name}, workload_case<Build>, context, std::move(build)), resolutions, axes...);
 }
 
-auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
-
 auto register_film(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_filters(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_camera(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
-
-auto register_focus(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_video(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
