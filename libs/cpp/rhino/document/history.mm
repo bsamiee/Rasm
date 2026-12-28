@@ -362,21 +362,21 @@ constexpr values::Correspondence value_kinds{
 
 }
 
-extern "C" rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t slot, rhino_rows values) noexcept {
+extern "C" rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t value_id, rhino_rows values) noexcept {
     return values::boundary(
         [=, id = std::bit_cast<ON_UUID>(record)](const rhino_rows& receiver) {
-            return values::build_from([&](const CRhinoHistoryRecord& held, const Value_kind& found) { return found.read({.record = held, .id = slot, .label = found.label}, receiver); },
+            return values::build_from([&](const CRhinoHistoryRecord& held, const Value_kind& found) { return found.read({.record = held, .id = value_id, .label = found.label}, receiver); },
                 document_at(document).and_then(std::bind_front(record_of, id)),
                 value_kinds.decode(kind));
         },
         values::receiver_of(values));
 }
 
-extern "C" rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count) noexcept {
+extern "C" rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count) noexcept {
     return values::boundary(
         [=](CRhinoHistory& history) {
             return values::bounded_count<int>(count).and_then([kind](int) { return value_kinds.decode(kind); }).and_then([&](const Value_kind& found) {
-                return (found.on_main_thread ? values::require_main_thread() : std::expected<void, values::Rhino_error>{}).and_then([&] { return found.write(history, slot, values, count); });
+                return (found.on_main_thread ? values::require_main_thread() : std::expected<void, values::Rhino_error>{}).and_then([&] { return found.write(history, value_id, values, count); });
             });
         },
         borrowed(static_cast<CRhinoHistory*>(record)));
@@ -398,18 +398,18 @@ extern "C" rhino_status rhino_history_relation_read(rhino_object object, rhino_u
     });
 }
 
-extern "C" rhino_status rhino_history_record_info_read(uint32_t document, rhino_uuid record, rhino_history_record_info* info, rhino_rows antecedents, rhino_rows descendants) noexcept {
+extern "C" rhino_status rhino_history_record_read(uint32_t document, rhino_uuid record, rhino_history_record* facts, rhino_rows antecedents, rhino_rows descendants) noexcept {
     return values::boundary(
-        borrowed(info),
+        borrowed(facts),
         [document, id = std::bit_cast<ON_UUID>(record)](const rhino_rows& antecedent_receiver, const rhino_rows& descendant_receiver) {
             return document_at(document).and_then(std::bind_front(record_of, id)).and_then([&antecedent_receiver, &descendant_receiver](const CRhinoHistoryRecord& found) {
                 ON_SimpleArray<ON_UUID> antecedent_ids;
                 ON_SimpleArray<ON_UUID> descendant_ids;
                 return values::require(found.GetAntecedents(antecedent_ids) >= 0 && found.GetDescendants(descendant_ids) >= 0, values::Rhino_error::failed).transform([&] {
-                    const rhino_history_record_info facts{.command_id = std::bit_cast<rhino_uuid>(found.m_hr.m_command_id), .version = found.HistoryVersion(), .reserved = 0U};
+                    const rhino_history_record read{.command = std::bit_cast<rhino_uuid>(found.m_hr.m_command_id), .version = found.HistoryVersion(), .reserved = 0U};
                     values::deliver(antecedent_receiver, antecedent_ids);
                     values::deliver(descendant_receiver, descendant_ids);
-                    return facts;
+                    return read;
                 });
             });
         },
@@ -473,33 +473,24 @@ auto replace_result(CRhinoObjectPair& result, const ON_Geometry& geometry, std::
 
 }
 
-extern "C" rhino_status rhino_history_breaks_count(rhino_broken_count disposition, int32_t* count) noexcept {
-    return values::boundary(borrowed(count), [disposition] {
-        return values::require_main_thread().and_then([disposition] {
-            return values::build_from(
-                [](rhino_broken_count stated, CRhinoHistoryManager& manager) static {
-                    const auto consume = [&manager] {
-                        const auto broken = manager.BrokenRecordCount();
-                        manager.ZeroBrokenRecordCounter();
-                        return broken;
-                    };
-                    return stated == rhino_broken_count_zeroed ? consume() : manager.BrokenRecordCount();
-                },
-                values::enumerator_of(disposition),
-                values::present(RhinoHistoryManager(), values::Rhino_error::missing));
+extern "C" rhino_status rhino_history_broken_count_read(bool reset, int32_t* count) noexcept {
+    return values::boundary(borrowed(count), [reset] {
+        return values::require_main_thread().and_then([] static { return values::present(RhinoHistoryManager(), values::Rhino_error::missing); }).transform([reset](CRhinoHistoryManager& manager) {
+            const auto broken = manager.BrokenRecordCount();
+            std::ranges::for_each(borrowed(reset ? &manager : nullptr), &CRhinoHistoryManager::ZeroBrokenRecordCounter);
+            return broken;
         });
     });
 }
 
-extern "C" rhino_status rhino_history_breaks_report(uint32_t document, rhino_history_action action, rhino_uuid command) noexcept {
-    return values::boundary([document, action, id = std::bit_cast<ON_UUID>(command)] {
+extern "C" rhino_status rhino_history_broken_report(uint32_t document, rhino_uuid command, bool drag) noexcept {
+    return values::boundary([document, drag, id = std::bit_cast<ON_UUID>(command)] {
         return document_at(document).and_then([&](CRhinoDoc& found) {
             return values::build_from(
-                [&](CRhinoHistoryManager& history, rhino_history_action stated, const std::optional<std::reference_wrapper<CRhinoCommand>>& issued) {
-                    history.CheckForBrokenRecords(static_cast<int>(stated), found.RuntimeSerialNumber(), issued ? &issued->get() : nullptr);
+                [&](CRhinoHistoryManager& history, const std::optional<std::reference_wrapper<CRhinoCommand>>& issued) {
+                    history.CheckForBrokenRecords(static_cast<int>(drag), found.RuntimeSerialNumber(), issued ? &issued->get() : nullptr);
                 },
                 values::present(RhinoHistoryManager(&found), values::Rhino_error::missing),
-                values::enumerator_of(action),
                 values::decode_optional(ON_UuidIsNil(id) ? std::nullopt : std::optional<const ON_UUID&>{id},
                     [](const ON_UUID& held) static { return values::present(RhinoApp().RhinoCommandManager().LookupCommand(held), values::Rhino_error::missing); }));
         });

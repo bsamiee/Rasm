@@ -58,11 +58,11 @@ TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore th
     std::array<rhino_handle, 2> holds{};
     std::ranges::for_each(std::views::zip(owners, holds), [this](auto&& pair) {
         auto& [owner, hold] = pair;
-        REQUIRE(rhino_history_hold_add(owner.ownership.get(), serial(), &hold) == rhino_status_done);
+        REQUIRE(rhino_history_recording_pause(owner.ownership.get(), serial(), &hold) == rhino_status_done);
     });
     CHECK(history->RecordSettingStackCount() == depth + 1);
     CHECK(rhino_release(owners[0].ownership.get(), holds[1]) == rhino_status_mismatched);
-    CHECK(rhino_snapshot_hold_restore(owners[0].ownership.get(), holds[0]) == rhino_status_mismatched);
+    CHECK(rhino_snapshot_temporary_restore(owners[0].ownership.get(), holds[0]) == rhino_status_mismatched);
     const auto leaving = GENERATE(0UZ, 1UZ);
     REQUIRE(rhino_release(owners[leaving].ownership.get(), holds[leaving]) == rhino_status_done);
     CHECK(history->RecordSettingStackCount() == depth + 1);

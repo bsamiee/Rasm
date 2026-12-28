@@ -156,12 +156,11 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
                 return Native.Sent(name, title => Native.Sent("A", key => {
                     ReadOnlySpan<rhino_text_pair> rows = [new() { key = key, value = key }, default];
                     fixed (rhino_text_pair* pairs = rows) {
-                        rhino_snapshot_change edit = new() {
-                            name = title,
-                            kind = rhino_snapshot_change_kind.texts,
-                            data = new rhino_snapshot_change_data { texts = new rhino_snapshot_texts { pairs = pairs, count = (nuint)rows.Length } },
+                        rhino_snapshot_edit edit = new() {
+                            kind = rhino_snapshot_edit_kind.texts,
+                            data = new rhino_snapshot_edit_data { texts = new rhino_snapshot_texts { pairs = pairs, count = (nuint)rows.Length } },
                         };
-                        return DocumentNative.rhino_snapshot_change_apply(doc.RuntimeSerialNumber, &edit);
+                        return DocumentNative.rhino_snapshot_edit_apply(doc.RuntimeSerialNumber, title, &edit);
                     }
                 }));
             }

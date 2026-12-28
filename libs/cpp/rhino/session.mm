@@ -205,15 +205,15 @@ extern "C" rhino_status rhino_release(rhino_session* session, rhino_handle handl
 
 // --- [DOCUMENT_STATE]
 
-extern "C" rhino_status rhino_snapshot_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
+extern "C" rhino_status rhino_snapshot_temporary_save(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
     return entry<&Session::document>(session, borrowed(handle), std::bind_back(&document::Leases::save_snapshot, document));
 }
 
-extern "C" rhino_status rhino_snapshot_hold_restore(rhino_session* session, rhino_handle handle) noexcept {
+extern "C" rhino_status rhino_snapshot_temporary_restore(rhino_session* session, rhino_handle handle) noexcept {
     return entry<&Session::document>(session, std::bind_back(&document::Leases::restore_snapshot, handle));
 }
 
-extern "C" rhino_status rhino_history_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
+extern "C" rhino_status rhino_history_recording_pause(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
     return entry<&Session::document>(session, borrowed(handle), std::bind_back(&document::Leases::pause_history, document));
 }
 

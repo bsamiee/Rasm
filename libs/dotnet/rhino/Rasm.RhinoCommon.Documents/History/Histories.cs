@@ -151,22 +151,20 @@ public static unsafe class Histories {
             .Map(static relation => (relation.missing_antecedents, relation.descendant, relation.antecedent))).OnMainThread;
 
     public static IO<HistoryRecordInfo> RecordInfo(RhinoDoc doc, Guid recordId)
-        => IO.lift(() => Native.Rows<rhino_history_record_info, Guid, Guid, Guid, Guid>(recordId, static id => id, static id => id,
-                (info, antecedents, descendants) => DocumentNative.rhino_history_record_info_read(doc.RuntimeSerialNumber, recordId, info, antecedents, descendants))
-            .Map(read => new HistoryRecordInfo(recordId, read.Value.command_id, read.Value.version, read.Rows, read.Extra))).OnMainThread;
+        => IO.lift(() => Native.Rows<rhino_history_record, Guid, Guid, Guid, Guid>(recordId, static id => id, static id => id,
+                (facts, antecedents, descendants) => DocumentNative.rhino_history_record_read(doc.RuntimeSerialNumber, recordId, facts, antecedents, descendants))
+            .Map(read => new HistoryRecordInfo(recordId, read.Value.command, read.Value.version, read.Rows, read.Extra))).OnMainThread;
 
     // --- [BREAKS]
 
     public static IO<int> Broken(bool reset = false)
-        => IO.lift(() => Native.Value<int>(reset, held => DocumentNative.rhino_history_breaks_count(
-            reset ? rhino_broken_count.zeroed : rhino_broken_count.kept, held))).OnMainThread;
+        => IO.lift(() => Native.Value<int>(reset, held => DocumentNative.rhino_history_broken_count_read(reset, held))).OnMainThread;
 
     public static IO<Unit> ReportBroken(RhinoDoc doc, Option<Command> command = default, bool drag = false)
         => IO.lift(() => {
             Guid id = Conversions.Unset(command.Map(static held => held.Id));
-            rhino_history_action action = drag ? rhino_history_action.drag : rhino_history_action.command;
-            return Native.Value<byte>((action, id), _ => DocumentNative.rhino_history_breaks_report(doc.RuntimeSerialNumber, action, id));
-        }).OnMainThread.Map(static _ => unit);
+            return Native.Value<Unit>((id, drag), _ => DocumentNative.rhino_history_broken_report(doc.RuntimeSerialNumber, id, drag));
+        }).OnMainThread;
 
     // --- [REPLAY]
 
@@ -186,7 +184,7 @@ public static unsafe class Histories {
     public static IO<T> PauseRecording<T>(RhinoDoc doc, IO<T> body)
         => IO.lift(static () => Native.Available).Bind(native => native
             ? IO.lift(() => doc.RuntimeSerialNumber).OnMainThread
-                .Bind(static serial => Native.Acquire(serial, (session, handle) => DocumentNative.rhino_history_hold_add(session, serial, handle)))
+                .Bind(static serial => Native.Acquire(serial, (session, handle) => DocumentNative.rhino_history_recording_pause(session, serial, handle)))
                 .Bind(_ => body).Bracket()
             : Paused(
                 s_recordingPause,

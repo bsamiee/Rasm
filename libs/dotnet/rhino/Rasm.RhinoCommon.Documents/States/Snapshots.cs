@@ -119,9 +119,9 @@ public sealed unsafe class Snapshots : NamedTable {
         => IO.lift(static () => Native.Available).Bind(native => native ? Temporary(doc.RuntimeSerialNumber) : Duplicate(doc)).OnMainThread;
 
     private static IO<DocumentHold> Temporary(uint document)
-        => Scopes.Owned(Native.Acquire(document, (session, handle) => DocumentNative.rhino_snapshot_hold_add(session, document, handle)))
+        => Scopes.Owned(Native.Acquire(document, (session, handle) => DocumentNative.rhino_snapshot_temporary_save(session, document, handle)))
             .Map(held => new DocumentHold(
-                Native.Call<byte>(document, (session, _) => DocumentNative.rhino_snapshot_hold_restore(session, held.Value)).Map(unit), held.Release));
+                Native.Call<byte>(document, (session, _) => DocumentNative.rhino_snapshot_temporary_restore(session, held.Value)).Map(unit), held.Release));
 
     private static IO<DocumentHold> Duplicate(RhinoDoc doc)
         => from name in IO.lift(AsideName)
@@ -169,7 +169,7 @@ public sealed unsafe class Snapshots : NamedTable {
                    : IO.pure(Option<SnapshotClient>.None)
                from enabled in Changed(held.Map(static client => client.Enabled), edit.Enabled, next => Calls.Accepted(() => doc.Snapshots.EnableClient(name, edit.Id, next)))
                from partial in Changed(held.Bind(static client => client.PartialRestore), edit.PartialRestore, next =>
-                   IO.lift(() => Applied(doc, name, rhino_snapshot_change_kind.client_partial_restore, new rhino_snapshot_change_data {
+                   IO.lift(() => Applied(doc, name, rhino_snapshot_edit_kind.client_partial_restore, new rhino_snapshot_edit_data {
                        client_partial_restore = new rhino_snapshot_client_partial_restore { client = edit.Id, partial = next },
                    })))
                from data in edit.Data.Traverse(next => OptionalData(doc, name, edit.Id).Map(static prior => prior.IfNone(ReadOnlyMemory<byte>.Empty)).Bind(prior =>
@@ -181,7 +181,7 @@ public sealed unsafe class Snapshots : NamedTable {
                 IO.lift(() => Conversions.Required(prior, subject: edit.Id)).Bind(held => UndoRecords.Write(doc, name, IO.pure(held), write, value))).As().Map(unit);
 
         IO<Unit> Stored(ReadOnlyMemory<byte> payload)
-            => IO.lift(() => Native.Pinned(payload, bytes => Applied(doc, name, rhino_snapshot_change_kind.client_data, new rhino_snapshot_change_data {
+            => IO.lift(() => Native.Pinned(payload, bytes => Applied(doc, name, rhino_snapshot_edit_kind.client_data, new rhino_snapshot_edit_data {
                 client_data = new rhino_snapshot_client_data { client = edit.Id, data = bytes, length = (nuint)payload.Length },
             })));
     }
@@ -223,7 +223,7 @@ public sealed unsafe class Snapshots : NamedTable {
                 };
             }
 
-            return Native.Pinned<rhino_text_pair, Fin<Unit>>(rows.AsMemory(), pairs => Applied(doc, name, rhino_snapshot_change_kind.texts, new rhino_snapshot_change_data {
+            return Native.Pinned<rhino_text_pair, Fin<Unit>>(rows.AsMemory(), pairs => Applied(doc, name, rhino_snapshot_edit_kind.texts, new rhino_snapshot_edit_data {
                 texts = new rhino_snapshot_texts { pairs = pairs, count = (nuint)rows.Length },
             }));
         }
@@ -261,10 +261,9 @@ public sealed unsafe class Snapshots : NamedTable {
            select new SnapshotFacts(name, order, clients, UserText.Of(doc.Snapshots.GetUserStrings(name)), (width, height) => Thumbnail(doc, name, width, height));
 
     public static IO<ViewportInfo> Camera(RhinoDoc doc, StateName name)
-        => Scopes.Transfer(static () => new ViewportInfo(), camera => IO.lift(() => Native.Sent(name, title => Native.Value<byte>(
-                name, _ => DocumentNative.rhino_snapshot_camera_read(doc.RuntimeSerialNumber, title, (void*)Interop.NativeNonConstPointer(camera)), camera)))
-            .Map(_ => camera))
-            .OnMainThread;
+        => (from view in Scopes.Acquired(View(doc, name))
+            from camera in IO.lift(() => new ViewportInfo(view.Viewport))
+            select camera).Bracket().OnMainThread;
 
     public static IO<ViewInfo> View(RhinoDoc doc, StateName name)
         => Scopes.Transfer(static () => new ViewInfo(), view => IO.lift(() => Native.Sent(name, title => Native.Value<byte>(
@@ -276,9 +275,8 @@ public sealed unsafe class Snapshots : NamedTable {
     private static extern nint ViewNonConstPointer(ViewInfo view);
 
     public static IO<ReadOnlyMemory<byte>> Data(RhinoDoc doc, StateName name, Guid client)
-        => IO.lift(() => Requested<byte, ReadOnlyMemory<byte>>(doc, name, new() {
-            kind = rhino_snapshot_read_kind.client_data, client = client,
-        }, static bytes => bytes.ToArray())).OnMainThread;
+        => IO.lift(() => Requested<byte, ReadOnlyMemory<byte>>(
+            name, (title, rows) => DocumentNative.rhino_snapshot_client_data_read(doc.RuntimeSerialNumber, title, client, rows), static bytes => bytes.ToArray())).OnMainThread;
 
     internal static IO<Option<ReadOnlyMemory<byte>>> OptionalData(RhinoDoc doc, StateName name, Guid id)
         => (Data(doc, name, id).Map(Some)
@@ -287,7 +285,7 @@ public sealed unsafe class Snapshots : NamedTable {
 
     private static Fin<Seq<SnapshotClient>> Clients(RhinoDoc doc, StateName name, Option<FrozenDictionary<Guid, SnapshotClientInfo>> registered = default) {
         if (Native.Available)
-            return Requested<rhino_snapshot_client, Seq<SnapshotClient>>(doc, name, new() { kind = rhino_snapshot_read_kind.clients },
+            return Requested<rhino_snapshot_client, Seq<SnapshotClient>>(name, (title, rows) => DocumentNative.rhino_snapshot_clients_read(doc.RuntimeSerialNumber, title, rows),
                 static rows => LanguageExt.Seq.createRange(rows).Map(static row =>
                     new SnapshotClient(row.id, Native.Text(row.name), Native.Text(row.category), row.enabled, Some(row.partial))).Strict());
         FrozenDictionary<Guid, SnapshotClientInfo> catalog = registered.IfNone(() => doc.Snapshots.RegisteredClients.ToFrozenDictionary(static info => info.Id));
@@ -306,9 +304,8 @@ public sealed unsafe class Snapshots : NamedTable {
     private static IO<SnapshotThumbnail> Thumbnail(RhinoDoc doc, StateName name, int width, int height)
         => IO.lift(() => Fault.Unless(width > 0 && height > 0 && width <= int.MaxValue / height, RhinoReason.OutOfRange, (width, height)))
             .Bind(_ => Native.Available
-                ? IO.lift(() => Requested<rhino_pixels, Fin<SnapshotThumbnail>>(doc, name, new() {
-                    kind = rhino_snapshot_read_kind.thumbnail, width = width, height = height,
-                }, images => images is [var image, ..]
+                ? IO.lift(() => Requested<rhino_pixels, Fin<SnapshotThumbnail>>(
+                    name, (title, rows) => DocumentNative.rhino_snapshot_thumbnail_read(doc.RuntimeSerialNumber, title, width, height, rows), images => images is [var image, ..]
                     ? Copied(image.region.Width, image.region.Height, image.data, checked((nint)image.stride), image.bottom_up)
                     : Fault.Of(RhinoReason.Missing, name)).Flatten())
                 : (from bitmap in use(IO.lift(() => Conversions.Required(doc.Snapshots.GetThumbnail(name, width, height), subject: name)))
@@ -326,19 +323,15 @@ public sealed unsafe class Snapshots : NamedTable {
         return new SnapshotThumbnail.Pixels(columns, lines, pixels);
     }
 
-    private static Fin<T> Requested<TRow, T>(RhinoDoc doc, StateName name, rhino_snapshot_request request, Func<ReadOnlySpan<TRow>, T> read)
-        where TRow : unmanaged
-        => Native.Sent(name, title => Native.Read(name, read, rows => {
-            rhino_snapshot_request query = request with { name = title };
-            return DocumentNative.rhino_snapshot_read(doc.RuntimeSerialNumber, &query, *rows);
-        }));
+    private static Fin<T> Requested<TRow, T>(StateName name, Func<rhino_text, rhino_rows, rhino_status> entry, Func<ReadOnlySpan<TRow>, T> read) where TRow : unmanaged
+        => Native.Sent(name, title => Native.Read(name, read, rows => entry(title, *rows)));
 
     // --- [ACCESS]
 
-    private static Fin<Unit> Applied(RhinoDoc doc, StateName name, rhino_snapshot_change_kind kind, rhino_snapshot_change_data data)
+    private static Fin<Unit> Applied(RhinoDoc doc, StateName name, rhino_snapshot_edit_kind kind, rhino_snapshot_edit_data data)
         => Native.Sent(name, title => Native.Value<Unit>(name, _ => {
-            rhino_snapshot_change change = new() { name = title, kind = kind, data = data };
-            return DocumentNative.rhino_snapshot_change_apply(doc.RuntimeSerialNumber, &change);
+            rhino_snapshot_edit edit = new() { kind = kind, data = data };
+            return DocumentNative.rhino_snapshot_edit_apply(doc.RuntimeSerialNumber, title, &edit);
         }, doc));
 
     private static Fin<File3dmNamedSnapshot> Filed(File3dm file, string name) => Optional(file.AllNamedSnapshots.FindName(name)).ToFin(Table.Missing(name));
