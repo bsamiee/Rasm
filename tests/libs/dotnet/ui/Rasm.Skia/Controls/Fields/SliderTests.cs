@@ -6,6 +6,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Sessions;
@@ -117,13 +118,13 @@ public sealed class SliderTests(RasterFixture ui) {
     public void OnlyAnUninterruptedSecondConfirmationCommitsTheLimitAfterTypedOverflow(bool cancel) {
         Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
         Mount shown = ui.Open(new Slider<double>(Measured(1d, Scale.Free.Within(-8d, 8d)) with { Edited = Observe(changes) }), new SKSize(400f, 300f));
-        InputEvent.Perform confirm = new(InputAction.Confirm, new EventTarget.Focused());
+        InputEvent.Perform confirm = new(InputAction.Confirm);
         Mount refused = Dispatch(shown,
-            (new InputEvent.Perform(InputAction.Next, new EventTarget.Focused()), 1, None),
+            (new InputEvent.Perform(InputAction.Next), 1, None),
             (new InputEvent.Pressed('9'), 2, None),
             (confirm, 3, None));
         Assert.DoesNotContain(changes.Value, static edit => edit.Phase == EditPhase.Commit);
-        Mount next = cancel ? Dispatch(refused, (new InputEvent.Perform(InputAction.Cancel, new EventTarget.Focused()), 4, None)) : refused;
+        Mount next = cancel ? Dispatch(refused, (new InputEvent.Perform(InputAction.Cancel), 4, None)) : refused;
         _ = Dispatch(next, (confirm, 5, None));
 
         Seq<double> committed = changes.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change(1d).ThrowIfFail());

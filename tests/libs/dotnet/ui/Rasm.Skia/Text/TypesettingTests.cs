@@ -2,7 +2,6 @@ using System.Globalization;
 using CsCheck;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;

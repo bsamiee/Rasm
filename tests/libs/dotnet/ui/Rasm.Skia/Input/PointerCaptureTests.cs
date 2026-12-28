@@ -42,7 +42,7 @@ public sealed class PointerCaptureTests(RasterFixture raster) {
 
         Seq<InputEvent> sent = [RasterFixture.Pointer(EditPhase.Begin, At(0.2f, 0f)), RasterFixture.Pointer(EditPhase.Preview, At(0.5f, 90f)), RasterFixture.Pointer(EditPhase.Commit, At(0.75f, 90f))];
         _ = sent.Fold(shown, (mount, input) => {
-            (Mount next, Dispatch turn) = mount.Received(presented, input, None, NodaTime.Duration.FromMilliseconds(10));
+            (Mount next, Dispatch turn) = mount.Received(presented, input, NodaTime.Duration.FromMilliseconds(10));
             turn.Effects.Iter(static effect => effect.Run());
             return next;
         });

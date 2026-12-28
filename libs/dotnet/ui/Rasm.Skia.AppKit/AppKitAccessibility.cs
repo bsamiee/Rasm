@@ -7,6 +7,7 @@ using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
@@ -45,7 +46,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     private bool Sent(Func<AccessibilityNode, Option<InputEvent>> read) => Current.Exists(held => read(held.Node).Exists(held.Tree.Send));
 
-    private bool Sent(InputAction act) => Sent(node => node.Perform(act));
+    private bool Sent(AccessibilityAction action) => Sent(node => node.Act(action));
 
     private bool Edited(Func<NavigableText, Option<InputEvent>> read) => Current.Exists(held => read(held.Node.Text(held.Tree.Entering)).Exists(held.Tree.Send));
 
@@ -102,7 +103,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
             ? [
                 .. node.Actions.Filter(static act => !s_actions.Exists((_, standard) => standard == act))
                     .Map(act => new NSAccessibilityCustomAction(act.Label(tree.Tree.Format.Culture), () => Sent(act))),
-                .. node.NamedActions.Map(action => new NSAccessibilityCustomAction(action.Name, () => Sent(held => held.Invoke(action.Command)))),
+                .. node.NamedActions.Map(action => new NSAccessibilityCustomAction(action.Name, () => Sent(action.Command))),
             ]
             : [];
         return unit;
@@ -139,7 +140,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
             ? Some<NSObject>(NSNumber.FromInt32(node.Checked.Map(static on => on ? 1 : 0).IfNone(2)))
             : node.Properties.Range.Map<NSObject>(static range => NSNumber.FromDouble(range.Value)) || Words.Map<NSObject>(static value => new NSString(value))).ValueUnsafe();
         set => ignore(value switch {
-            NSNumber { DoubleValue: var number } => Sent(node => node.Assign(number)),
+            NSNumber { DoubleValue: var number } => Sent(number),
             NSString content => Edited(text => text.Assign(content.ToString())),
             _ => false,
         });
@@ -147,7 +148,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     public override bool AccessibilityFocused {
         get => Node.Exists(static node => node.Phase.Has(StyleState.Focused));
-        set => ignore(value && Sent(static node => node.Focus));
+        set => ignore(value && Sent(InputAction.Focus));
     }
 
     public override bool AccessibilitySelected {
@@ -307,7 +308,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     public override bool AccessibilityPerformConfirm() => Sent(InputAction.Confirm);
 
-    public override bool AccessibilityPerformPick() => Sent(static node => node.Role.Selectable ? node.Perform(InputAction.Press) : None);
+    public override bool AccessibilityPerformPick() => Sent(static node => node.Role.Selectable ? node.Act(InputAction.Press) : None);
 
     public override bool AccessibilityPerformDelete() => Sent(InputAction.Delete);
 }

@@ -4,7 +4,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rasm.Typography;

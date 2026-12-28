@@ -33,7 +33,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
 
     private readonly AppKitAccessibilityTree _spoken;
     private Option<(AppKitPaneHost Host, PresentedPane Pane)> _held;
-    private PlacedControls<NativeSlot> _placed;
+    private readonly PlacedControls<NativeSlot> _placed;
     private Seq<(BackdropShape Shape, NSView View)> _glass;
     private Option<(AppKitTextInput Client, NSTextInputContext Context)> _entering;
     private Option<CGRect> _enteredAt;
@@ -120,8 +120,6 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
     internal PaneBackdrop Backdrop(Func<PresentedPane, Option<(SKImage Picture, SKRect Frame)>> beneath)
         => new() { Native = !_glass.IsEmpty, Behind = _held.Filter(_ => _glass.IsEmpty).Bind(held => beneath(held.Pane)) };
 
-    private static SKRect Clipped(PresentedPane pane) => SKRect.Create(pane.Local(pane.Clip.Location), pane.Clip.Size);
-
     internal Unit Laid(NSView seat, Func<SKRect, Option<CGRect>> projected, float scale)
         => _held.Iter(held => {
             SKRect reach = Reach;
@@ -130,7 +128,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
                 NFloat top = seat.IsFlipped ? aligned.Y - frame.Y : frame.Bottom - aligned.Bottom;
                 CGRect bounds = new(reach.Left + aligned.X - frame.X, reach.Top + top, aligned.Width, aligned.Height);
                 CGSize pixels = new(Math.Round(aligned.Width * scale, MidpointRounding.ToEven), Math.Round(aligned.Height * scale, MidpointRounding.ToEven));
-                SKRect clip = Clipped(held.Pane);
+                SKRect clip = held.Pane.LocalClip;
                 if (Frame != aligned) Frame = aligned;
                 if (Bounds != bounds) Bounds = bounds;
                 if (AlphaValue != held.Pane.Opacity) AlphaValue = held.Pane.Opacity;
@@ -138,7 +136,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
             });
             _ = _glass.Iter(glass => projected(glass.Shape.Frame).Iter(frame => {
                 float opacity = held.Pane.Opacity * glass.Shape.Opacity;
-                glass.View.Hidden = opacity <= 0f || glass.Shape.Visible(Clipped(held.Pane)).IsNone;
+                glass.View.Hidden = opacity <= 0f || glass.Shape.Visible(held.Pane.LocalClip).IsNone;
                 if (glass.View.Frame != frame) glass.View.Frame = frame;
                 if (glass.View.AlphaValue != opacity) glass.View.AlphaValue = opacity;
             }));
@@ -153,33 +151,34 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
 
     internal IO<Unit> Fill(Option<TextSession> entering, Seq<AccessibilityNotice> notices)
         => IO.lift(() => _held.ToFin(Fault.Of(SkiaReason.Missing, nameof(AppKitPaneView))))
-            .Bind(held => _placed.Settled(held.Pane.Controls, (SKPoint.Empty, Some(Clipped(held.Pane))), held.Pane.Accessibility).Bind(settled => IO.lift(() => {
-                _placed = settled.Next;
-                settled.Cleanup.Iter(held.Host.ReportFailure);
+            .Bind(held => _placed.Show(held.Pane).Bind(_ => IO.lift(() => {
                 Enter(entering);
-                return _spoken.Published(held.Pane.Accessibility, notices, entering, settled.Next.Controls.Map(static placed => placed.Control.View));
+                return _spoken.Published(held.Pane.Accessibility, notices, entering, _placed.Controls.Map(static slot => slot.View));
             })));
 
     internal bool OwnsPlacedResponder(NSResponder responder)
-        => responder is NSView view && toSeq(_placed.Controls.Values).Exists(placed => view.IsDescendantOf(placed.Control.Clip));
+        => responder is NSView view && toSeq(_placed.Controls.Values).Exists(slot => view.IsDescendantOf(slot.Clip));
 
     private PlacedControls<NativeSlot> Slots()
         => new(
-            (slot, at, node) => IO.lift(() => _held.ToFin(Fault.Of(SkiaReason.Missing, slot))).Bind(held => held.Host.Native(slot, node))
+            (key, at, node) => IO.lift(() => _held.ToFin(Fault.Of(SkiaReason.Missing, key))).Bind(held => held.Host.Native(key, node)
                 .Transferring(made => IO.lift(() => {
                     NSView clip = new() { ClipsToBounds = true };
                     clip.AddSubview(made.View);
                     AddSubview(clip);
-                    return Slotted(new NativeSlot(clip, made.View, made.Removed), at);
-                }), static made => made.Removed),
+                    NativeSlot slot = new(clip, made.View, Seq(IO.lift(clip.RemoveFromSuperview), IO.lift(made.View.RemoveFromSuperview), made.Removed, IO.lift(clip.Dispose)).RunEvery()
+                        .Catch(error => IO.lift(() => HostFaults.Recorded(nameof(NativeSlot.Removed), error, Some(held.Host.ReportFailure)))).As());
+                    _ = Slotted(slot, at);
+                    return slot;
+                }), static made => made.Removed)),
             static (slot, at) => IO.lift(() => Slotted(slot, at)),
-            static slot => Seq(IO.lift(slot.Clip.RemoveFromSuperview), IO.lift(slot.View.RemoveFromSuperview), slot.Removed, IO.lift(slot.Clip.Dispose)).RunEvery());
+            static slot => slot.Removed);
 
-    private static NativeSlot Slotted(NativeSlot slot, (SKRect Frame, SKRect Clip) at) {
+    private static Unit Slotted(NativeSlot slot, (SKRect Frame, SKRect Clip) at) {
         slot.Clip.Hidden = at.Clip.IsEmpty;
         slot.Clip.Frame = new CGRect(at.Clip.Left, at.Clip.Top, at.Clip.Width, at.Clip.Height);
         slot.View.Frame = new CGRect(at.Frame.Left - at.Clip.Left, at.Clip.Bottom - at.Frame.Bottom, at.Frame.Width, at.Frame.Height);
-        return slot;
+        return unit;
     }
 
     // --- [ACCESSIBILITY]
@@ -268,7 +267,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
     }
 
     public override void KeyDown(NSEvent theEvent) {
-        bool keypadFirst = MacKeys.Keypad(theEvent.KeyCode).IsSome && Session.Exists(static session => !session.IsComposing);
+        bool keypadFirst = theEvent.Keypad.IsSome && Session.Exists(static session => !session.IsComposing);
         bool taken = keypadFirst
             ? Struck(theEvent) || _entering.Exists(open => open.Context.HandleEvent(theEvent))
             : _entering.Exists(open => open.Context.HandleEvent(theEvent)) || Struck(theEvent);
@@ -314,7 +313,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
     [Export("redo:")]
     public void Redo(NSObject? _) => Revised(KeyModifiers.Primary | KeyModifiers.Shift);
 
-    private void Performed(InputAction act) => ignore(Sent(new InputEvent.Perform(act, new EventTarget.Focused())));
+    private void Performed(InputAction act) => ignore(Sent(new InputEvent.Perform(act)));
 
     private void Revised(KeyModifiers modifiers) => ignore(Sent(new InputEvent.Pressed('z') { Modifiers = modifiers }));
 
@@ -425,7 +424,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
         Routed(
             crossed switch {
                 true => ignore(Sent(new InputEvent.Pointer(EditPhase.Cancel, at, PointerButton.Primary, 0) { Modifiers = modifiers }))
-                    .Return(Sent(new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)) { Modifiers = modifiers })),
+                    .Return(Sent(new InputEvent.Perform(InputAction.ShowMenu) { At = at, Modifiers = modifiers })),
                 false => Stroked(at, modifiers, new Stylus(Fraction.Clamped(pressureChangeEvent.Pressure), Vector2.Zero, _eraser)),
             },
             pressureChangeEvent,
@@ -528,7 +527,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
     internal IO<Unit> Released
         => Seq(
             IO.lift(Closed),
-            IO.lift(() => _placed.Released).Flatten(),
+            _placed.Released,
             IO.lift(RemoveFromSuperview),
             IO.lift(() => MainThread.Post(Dispose))).RunEvery();
 

@@ -61,8 +61,12 @@ public static class EtoAppearance {
         CultureInfo culture = CultureInfo.CurrentUICulture;
         MeasuredMetrics metrics = Metrics(culture.Name, s_version.Value);
         ColorScheme scheme = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
-        return new HostAppearance(scheme, metrics.TextStyle, metrics.Size, metrics.ControlHeight, Rounding.Standard.Share, metrics.Repeat, new QuantityFormat(culture), fonts) {
+        return new HostAppearance(scheme, metrics.TextStyle, fonts) {
             CodeStyle = metrics.Code,
+            TextSize = metrics.Size,
+            ControlHeight = metrics.ControlHeight,
+            Format = new QuantityFormat(culture),
+            Repeat = metrics.Repeat,
             Choices = DisplayChoice.Current,
             Modifiers = Application.Instance.CommonModifier is Keys.Application ? ModifierConvention.Apple : ModifierConvention.Standard,
         };
@@ -121,7 +125,7 @@ public static class EtoAppearance {
             () => {
                 EventHandler<EventArgs> themed = (_, _) => {
                     _ = Invalidate();
-                    _ = UiThread.Observed(changed.RunSafe(), nameof(EtoAppearance), faulted);
+                    _ = HostFaults.Observed(changed.RunSafe(), nameof(EtoAppearance), faulted);
                 };
                 control.ThemeChanged += themed;
                 return themed;
@@ -141,7 +145,7 @@ public static class EtoAppearance {
         void Posted() => Application.Instance.AsyncInvoke(() => {
             if (control.IsDisposed) return;
             _ = Invalidate();
-            _ = UiThread.Observed(changed.RunSafe(), nameof(EtoAppearance), faulted);
+            _ = HostFaults.Observed(changed.RunSafe(), nameof(EtoAppearance), faulted);
         });
 
         return use(

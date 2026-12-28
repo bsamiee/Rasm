@@ -7,6 +7,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -84,7 +85,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Assert.Equal(Some("guide"), spoken.Properties.Label);
         Assert.Contains(InputAction.Press, spoken.Actions);
 
-        (_, Dispatch action) = mount.Receive(RasterFixture.Pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(spoken.Key)), NodaTime.Duration.Zero);
+        (_, Dispatch action) = mount.Receive(RasterFixture.Pane, new InputEvent.Act(spoken.Key, InputAction.Press), NodaTime.Duration.Zero);
         await action.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, activated.Value);

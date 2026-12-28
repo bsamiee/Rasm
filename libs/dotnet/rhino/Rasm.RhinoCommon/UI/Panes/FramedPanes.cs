@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Input;
 using Rasm.Skia.Rendering;
 using Rasm.Traversals;
 using Rhino;
@@ -125,7 +124,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
             }).Iter(Received);
 
         private void Received(InputEvent input)
-            => ignore(Session.Run(HeldKeys.Read.Bind(keys => sent(new HostSignal.Received(input with { Modifiers = keys.Modifiers }) { Pane = key }))));
+            => ignore(Session.Run(HeldKeys.Read.Bind(keys => sent(input with { Modifiers = keys.Modifiers, Pane = key }))));
 
         protected override void OnMouseEnter(MouseState mouse) => Pointed(mouse, EditPhase.Step, 0);
 

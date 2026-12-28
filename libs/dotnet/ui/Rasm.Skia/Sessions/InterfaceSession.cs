@@ -47,7 +47,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
         internal Held Notified(Toast toast, Messages messages)
             => this with {
-                Toasts = Toasts.Add((new Key.Ordinal(Told), toast, toast.In(messages, Mount.Theme.Host.Format.Culture).Lifetime(Mount.Waits))),
+                Toasts = Toasts.Add((new Key.Ordinal(Told), toast, toast.In(messages, Mount.Theme.Host.Format.Culture).Lifetime(Mount.Theme.Host.ReadingTime))),
                 Told = Told + 1,
             };
     }
@@ -259,26 +259,25 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private IO<bool> Answered(HostSignal signal)
         => signal switch {
-            HostSignal.Received received => Responded(held => Untaken(held, received.Event, held.Mount.Received(held.Presented, received.Event, received.Pane, Now))),
-            HostSignal.Staged staged => Stepped(held =>
-                from settled in Settled(held, held.Mount.Measured(staged.Stage, held.Mount.Theme, Now))
-                let released = staged.Stage.Phase == StagePhase.Active ? (settled.Next, Dispatch: Dispatch.Empty)
-                    : Unheld(settled.Next with { Pending = None }, static _ => true)
-                select (released.Next, settled.Dispatch.Combine(released.Dispatch))).Map(static _ => false),
-            HostSignal.Appeared appeared => Stepped(held =>
-                appeared.Appearance.Solved(_declared.Theme)
-                    .Bind(theme => Settled(held, held.Mount.Measured(held.Mount.Stage, theme, Now)))).Map(static _ => false),
-            HostSignal.Pointed pointed => Show(state => state with { Spot = pointed.Spot }).Map(static _ => false),
-            HostSignal.Ticked ticked => Stepped(held => ticked.Target - _origin is var at && at < held.Mount.Laid.LastTick ? Unchanged(held)
-                : Settled(held with { Pictures = held.Pictures.Presented(held.Snapshot.Held.IsSome, at, _declared.LivePictures.InteractiveFrameInterval) }, held.Mount.Advance(at)))
-                .Map(static _ => false),
-            HostSignal.Closed closed => Responded(held => (closed.Pane == Slots.Tools, closed.Pane == Slots.Question, closed.Pane == Slots.Search) switch {
-                (true, _, _) when _declared.Collapsed.IsSome => Ran(held, Relaid(static layout => layout with { Panel = layout.Panel == PanelState.Flyout ? PanelState.Collapsed : PanelState.Closed })),
-                (true, _, _) => Ran(held, Relaid(identity)),
+            InputEvent.Closed closed => Responded(held => (closed.Pane == Some(Slots.Tools), closed.Pane == Some(Slots.Question), closed.Pane == Some(Slots.Search)) switch {
+                (true, _, _) => Ran(held, Relaid(layout => _declared.Collapsed.IsNone ? layout
+                    : layout with { Panel = layout.Panel == PanelState.Flyout ? PanelState.Collapsed : PanelState.Closed })),
                 (false, true, _) => held.Questions.Last.Map(question => Ran(held, question.Dismissed)).IfNone(() => Unchanged(held)),
                 (false, false, true) => Unsearched(held),
                 (false, false, false) => Unchanged(held),
-            }).Map(static _ => false),
+            }),
+            InputEvent input => Responded(held => Untaken(held, input, held.Mount.Received(held.Presented, input, Now))),
+            Stage stage => Stepped(held =>
+                from settled in Settled(held, held.Mount.Measured(stage, held.Mount.Theme, Now))
+                let released = stage.Phase == StagePhase.Active ? (settled.Next, Dispatch: Dispatch.Empty)
+                    : Unheld(settled.Next with { Pending = None }, static _ => true)
+                select (released.Next, settled.Dispatch.Combine(released.Dispatch))),
+            HostAppearance appearance => Stepped(held => appearance.Solved(_declared.Theme)
+                .Bind(theme => Settled(held, held.Mount.Measured(held.Mount.Stage, theme, Now)))),
+            Option<Spot> spot => Stepped(held => Reshown(held, held.State with { Spot = spot })),
+            NodaTime.Duration target => Stepped(held => target - _origin is var at && at < held.Mount.Laid.LastTick ? Unchanged(held)
+                : Settled(held with { Pictures = held.Pictures.Presented(held.Snapshot.Held.IsSome, at, _declared.LivePictures.InteractiveFrameInterval) }, held.Mount.Advance(at))),
+            null => IO.pure(value: false),
         };
 
     // --- [KEYS]
@@ -289,19 +288,18 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
            let released = Unheld(settled.Next, prior => input is InputEvent.Unfocused || prior != modifiers)
            from answered in (input, stepped.Dispatch.Taken) switch {
                (InputEvent.Pressed pressed, false) => Chorded(released.Next, pressed, modifiers).IfNone(() => Unchanged(released.Next with { Pending = None })),
-               (InputEvent.Released lifted, false) => released.Next.Holding.Find(lifted.CanonicalKey)
-                   .Map(holding => Ran(released.Next with { Holding = released.Next.Holding.Remove(lifted.CanonicalKey) }, holding.Released))
+               (InputEvent.Released lifted, false) => released.Next.Holding.Find(lifted.Key.Canonical)
+                   .Map(holding => Ran(released.Next with { Holding = released.Next.Holding.Remove(lifted.Key.Canonical) }, holding.Released))
                    .IfNone(() => Unchanged(released.Next)),
                (InputEvent.Pressed, true) => Unchanged(released.Next with { Pending = None }),
                (InputEvent.Released, true)
-                   or (InputEvent.Pointer or InputEvent.Hover or InputEvent.Scroll or InputEvent.Magnify or InputEvent.Rotate or InputEvent.TextInput
-                       or InputEvent.Unfocused or InputEvent.FocusRequested or InputEvent.SelectText or InputEvent.ScrollPosition or InputEvent.Assign
-                       or InputEvent.Drop or InputEvent.Perform or InputEvent.Invoke or InputEvent.Pasted or InputEvent.Picked, _) => Unchanged(released.Next),
+                   or (InputEvent.Located or InputEvent.Hover or InputEvent.TextInput or InputEvent.Unfocused or InputEvent.Closed
+                       or InputEvent.Perform or InputEvent.Act, _) => Unchanged(released.Next),
            }
            select (answered.Next, settled.Dispatch.Combine(released.Dispatch).Combine(answered.Dispatch));
 
     private Option<Fin<(Held Next, Dispatch Dispatch)>> Chorded(Held held, InputEvent.Pressed pressed, KeyModifiers modifiers) {
-        KeyEquivalent key = pressed.CanonicalKey;
+        KeyEquivalent key = pressed.Key.Canonical;
         return (key is ConsoleKey.Escape ? Cancelled(held with { Pending = None }) : Matched())
             .Map(static struck => struck.Map(static done => (done.Next, done.Dispatch with { Taken = true })));
 
@@ -309,7 +307,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
         Option<Fin<(Held Next, Dispatch Dispatch)>> Matched() {
             (Option<(Binding Target, Shortcut Keys)> fired, Option<PendingChord<Binding>> pending) = PendingChord<Binding>.Struck(
-                held.Pending, Bindings(held, keys => (held.Mount.Keys.Entering.IsNone || !keys.Rests) && Struck(keys)), Struck, Now, held.Mount.Waits.Chord);
+                held.Pending, Bindings(held, keys => (held.Mount.Keys.Entering.IsNone || !keys.Rests) && Struck(keys)), Struck, Now, held.Mount.Theme.Host.ChordDelay);
             return fired.Map(row => row.Keys switch {
                 Shortcut.Held when pressed.Repeated || held.Holding.ContainsKey(key) => Unchanged(held),
                 Shortcut.Held or Shortcut.Pressed => row.Target.Struck(held with {
@@ -330,7 +328,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 || SessionPanes<TState>.Visible(_declared, held.State, held.View, held.Snapshot).Rev().Find(pane => pane.Open.IsSome && SessionPanes<TState>.Opened(held.Snapshot, pane))
                     .Bind(static pane => pane.Open).Map(open => Ran(held,
                         open.Member.In(held.Snapshot).Write(EditPhase.Commit, value: false) >> _refresh.Map(static _ => unit)))
-                || (held.State.Layout.Panel == PanelState.Flyout ? Some(Ran(held, Relaid(static layout => layout with { Panel = PanelState.Collapsed }))) : None),
+                || (held.State.Layout.Panel == PanelState.Flyout ? Some(Ran(held, Relaid(static layout => layout with { Panel = PanelState.Collapsed }))) : None)
+                || (held.Mount.Keys.Pane.IsSome && !held.Mount.Stage.Window ? Some(Settled(held, held.Mount.Focus(None, Now))) : None),
         };
 
     private Seq<(Binding Target, Shortcut Keys)> Bindings(Held held, Func<Shortcut, bool> struck) {
@@ -476,9 +475,19 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         => (ReferenceEquals(next.Presented, _shown) ? [] : Seq(_host.Present(next.Presented).Bind(_ => IO.lift(() => Kept(next)))))
             + _pictures.Enact(pictures, Rendered)
             + Seq(IO.lift(Armed))
-            + dispatch.Requests.Map(_host.Request)
+            + dispatch.Requests.Map(request => _host.Request(Answerable(request)))
             + dispatch.Lifted.Map(lifted => lifted.Bind(_host.Request))
             + (prior.State == next.State ? [] : Seq(_changes.Post(next.State)));
+
+    private HostRequest Answerable(HostRequest request) {
+        return request switch {
+            HostRequest.Paste paste => paste with { Answer = transfer => Answered(mount => mount.Pasted(paste.Number, transfer)) },
+            HostRequest.Browse browse => browse with { Answer = path => Answered(mount => mount.Browsed(browse.Field, path)) },
+            HostRequest.Drag or HostRequest.Copy or HostRequest.Announce or HostRequest.Haptic => request,
+        };
+
+        IO<Unit> Answered(Func<Mount, Mount> step) => Responded(held => Settled(held, held.Mount.Answered(step, Now))).Map(static _ => unit);
+    }
 
     private Unit Kept(Held shown) {
         HashSet<ResourceCache<OutlineKey, Outline>> drawn = Outlined(shown.Mount.Laid);

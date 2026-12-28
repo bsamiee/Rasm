@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 
 namespace Rasm.Skia.Input;
@@ -25,21 +27,22 @@ public sealed partial class InputAction {
     public static readonly InputAction Confirm = new([Chord(ConsoleKey.Enter, allowed: KeyModifiers.Shift)], activates: true);
     public static readonly InputAction Cancel = new([Chord(ConsoleKey.Escape)]);
     public static readonly InputAction ShowMenu = new([Chord(ConsoleKey.Applications, allowed: KeyModifiers.Shift), Chord(ConsoleKey.F10, KeyModifiers.Shift)]);
+    public static readonly InputAction Focus = new(offered: false);
     public static readonly InputAction ScrollToVisible = new(offered: false);
     public static readonly InputAction Increment = new(repeats: true);
     public static readonly InputAction Decrement = new(repeats: true);
     public static readonly InputAction Reset = new();
-    public static readonly InputAction Delete = new([Chord(ConsoleKey.Delete, allowed: ModifierFlags.All), Chord(ConsoleKey.Backspace, allowed: ModifierFlags.All)], repeats: true);
+    public static readonly InputAction Delete = new([Chord(ConsoleKey.Delete, allowed: KeyModifiers.All), Chord(ConsoleKey.Backspace, allowed: KeyModifiers.All)], repeats: true);
     public static readonly InputAction Copy = new([Chord('c', KeyModifiers.Primary), Chord(ConsoleKey.Insert, KeyModifiers.Primary)]);
     public static readonly InputAction Cut = new([Chord('x', KeyModifiers.Primary)]);
     public static readonly InputAction Paste = new([Chord('v', KeyModifiers.Primary), Chord(ConsoleKey.Insert, KeyModifiers.Shift)], repeats: true);
     public static readonly InputAction Next = new([Chord(ConsoleKey.Tab)], offered: false, repeats: true);
     public static readonly InputAction Previous = new([Chord(ConsoleKey.Tab, KeyModifiers.Shift)], offered: false, repeats: true);
     public static readonly InputAction SelectAll = new([Chord('a', KeyModifiers.Primary)], offered: false);
-    public static readonly InputAction Left = new(PhysicalAxis.Horizontal, -1, Granularity.Step, Chord(ConsoleKey.LeftArrow, allowed: ModifierFlags.All));
-    public static readonly InputAction Right = new(PhysicalAxis.Horizontal, 1, Granularity.Step, Chord(ConsoleKey.RightArrow, allowed: ModifierFlags.All));
-    public static readonly InputAction Up = new(PhysicalAxis.Vertical, -1, Granularity.Step, Chord(ConsoleKey.UpArrow, allowed: ModifierFlags.All));
-    public static readonly InputAction Down = new(PhysicalAxis.Vertical, 1, Granularity.Step, Chord(ConsoleKey.DownArrow, allowed: ModifierFlags.All));
+    public static readonly InputAction Left = new(PhysicalAxis.Horizontal, -1, Granularity.Step, Chord(ConsoleKey.LeftArrow, allowed: KeyModifiers.All));
+    public static readonly InputAction Right = new(PhysicalAxis.Horizontal, 1, Granularity.Step, Chord(ConsoleKey.RightArrow, allowed: KeyModifiers.All));
+    public static readonly InputAction Up = new(PhysicalAxis.Vertical, -1, Granularity.Step, Chord(ConsoleKey.UpArrow, allowed: KeyModifiers.All));
+    public static readonly InputAction Down = new(PhysicalAxis.Vertical, 1, Granularity.Step, Chord(ConsoleKey.DownArrow, allowed: KeyModifiers.All));
     public static readonly InputAction PageUp = new(PhysicalAxis.Vertical, -1, Granularity.Page, Chord(ConsoleKey.PageUp, allowed: KeyModifiers.Shift | KeyModifiers.Option));
     public static readonly InputAction PageDown = new(PhysicalAxis.Vertical, 1, Granularity.Page, Chord(ConsoleKey.PageDown, allowed: KeyModifiers.Shift | KeyModifiers.Option));
     public static readonly InputAction Home = new(PhysicalAxis.Horizontal, -1, Granularity.End, Chord(ConsoleKey.Home, allowed: KeyModifiers.Shift));
@@ -72,21 +75,13 @@ public sealed partial class InputAction {
 
     public string Label(CultureInfo culture) => Messages.Of(typeof(InputAction).Assembly).Localized(culture, $"{nameof(InputAction)}.{Name}", Name);
 
+    [Description("The action a stroke stands for on every system. A ModifierConvention can answer before it")]
     public static Option<InputAction> Of(KeyEquivalent key, KeyModifiers modifiers)
         => s_bindings.Value.Find(key.Canonical)
             .Bind(chords => chords.Find(chord => modifiers.Matches(chord.Required, chord.Allowed)))
             .Map(static chord => chord.InputAction);
 
-    public static Option<InputAction> Of(KeyEquivalent key, KeyModifiers modifiers, ModifierConvention convention)
-        => convention.Bindings(key.Canonical, convention.Normalize(modifiers));
-
-    public static Option<InputAction> Of(InputEvent.Pressed pressed, Option<ModifierConvention> convention = default) {
-        ModifierConvention policy = convention.IfNone(static () => ModifierConvention.Current);
-        Option<InputAction> action = Of(pressed.Key, pressed.Modifiers, policy);
-        return pressed.Repeated ? action.Filter(policy.Repeats) : action;
-    }
-
     private static (KeyEquivalent Key, KeyModifiers Required, KeyModifiers Allowed) Chord(
         KeyEquivalent key, KeyModifiers required = KeyModifiers.None, KeyModifiers allowed = KeyModifiers.None)
-        => (key.Canonical, required.Canonical, allowed.Canonical);
+        => (key.Canonical, required, allowed);
 }

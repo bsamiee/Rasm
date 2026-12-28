@@ -1,39 +1,16 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
-using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
-using Rasm.Skia.Hosting;
+using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
-using Rasm.Skia.Layout;
 using Rasm.Typography;
 using SkiaSharp;
 
-namespace Rasm.Skia.Input;
+namespace Rasm.Skia.Hosting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public closed record EventTarget {
-    public sealed record Focused : EventTarget;
-
-    public sealed record At(SKPoint Point) : EventTarget;
-
-    public sealed record Element(Key Id) : EventTarget;
-
-    public sealed record Surface : EventTarget;
-
-    public Option<SKPoint> Location => this is At at ? InputCoordinates.OptionalFinite(at.Point) : None;
-
-    public EventTarget Transformed(SKMatrix matrix)
-        => this is At at && !matrix.IsIdentity && InputCoordinates.IsFinite(matrix)
-            ? new At(InputCoordinates.Projected(Vector4.Transform((Vector2)at.Point, (SKMatrix44)matrix))) : this;
-}
-
-public sealed record Stylus(Fraction Pressure, Vector2 Tilt, bool Eraser) {
-    public Vector2 Tilt { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Tilt);
-}
-
-public readonly union AssignedValue(double, string, SelectionChange);
 
 [SmartEnum]
 public sealed partial class PointerButton {
@@ -44,22 +21,7 @@ public sealed partial class PointerButton {
     public Touches Takes { get; }
 }
 
-[SmartEnum]
-public sealed partial class CursorShape {
-    public static readonly CursorShape Default = new();
-    public static readonly CursorShape Pointer = new();
-    public static readonly CursorShape Text = new();
-    public static readonly CursorShape Crosshair = new();
-    public static readonly CursorShape Move = new();
-    public static readonly CursorShape Grab = new();
-    public static readonly CursorShape Grabbing = new();
-    public static readonly CursorShape ColumnResize = new();
-    public static readonly CursorShape RowResize = new();
-    public static readonly CursorShape NotAllowed = new();
-
-    public static CursorShape Resizing(PhysicalAxis along) => along.Map(horizontal: ColumnResize, vertical: RowResize);
-}
-
+[Description("What a person does to the panes, with points in the coordinates of the stage")]
 public closed record InputEvent {
     public closed record Located(EditPhase Phase, SKPoint At) : InputEvent;
 
@@ -78,9 +40,7 @@ public closed record InputEvent {
         public bool Precise { get; init; }
         public bool IsDirectionInvertedFromDevice { get; init; }
 
-        public Vector2 DeviceDelta => IsDirectionInvertedFromDevice ? -Delta : Delta;
-
-        public EditPhase EffectivePhase => Phase == EditPhase.Step && Coasting ? EditPhase.Preview : Phase;
+        internal EditPhase EffectivePhase => Phase == EditPhase.Step && Coasting ? EditPhase.Preview : Phase;
     }
 
     public sealed record Magnify(EditPhase Phase, SKPoint At, float Amount) : Located(Phase, At);
@@ -89,15 +49,13 @@ public closed record InputEvent {
         public float Radians { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Radians);
     }
 
-    public closed record Keystroke(KeyEquivalent Key) : InputEvent {
-        public KeyEquivalent CanonicalKey => Key.Canonical;
-    }
+    public sealed record Drop(EditPhase Phase, SKPoint At, DataTransfer Transfer) : Located(Phase, At);
 
-    public sealed record Pressed(KeyEquivalent Key) : Keystroke(Key) {
+    public sealed record Pressed(KeyEquivalent Key) : InputEvent {
         public bool Repeated { get; init; }
     }
 
-    public sealed record Released(KeyEquivalent Key) : Keystroke(Key);
+    public sealed record Released(KeyEquivalent Key) : InputEvent;
 
     public closed record TextInput : InputEvent {
         public Option<(int Start, int End)> Replaced { get; init; }
@@ -116,51 +74,46 @@ public closed record InputEvent {
         public bool Unmark { get; init; }
     }
 
+    [Description("The keyboard went to something outside the panes")]
     public sealed record Unfocused : InputEvent;
 
-    public sealed record FocusRequested(Key Element) : InputEvent;
+    [Description("The window of a pane was closed from outside the pane")]
+    public sealed record Closed : InputEvent;
 
-    public sealed record SelectText(Key Element, int Start, int End) : InputEvent {
-        public Option<int> Revision { get; init; }
-        public Option<CaretAffinity> Affinity { get; init; }
+    [Description("An action at a point, or without one on what has the keyboard")]
+    public sealed record Perform(InputAction Action) : InputEvent {
+        public Option<SKPoint> At { get; init; }
     }
 
-    public sealed record ScrollPosition(Key Element, Fraction Position) : InputEvent;
+    [Description("What assistive technology asks of an element. AccessibilityNode, AccessibilityTree and NavigableText make it")]
+    public sealed record Act(Key Element, AccessibilityAction Action) : InputEvent;
 
-    public sealed record Assign(Key Element, AssignedValue Value) : InputEvent;
+    public KeyModifiers Modifiers { get; init => field = value & KeyModifiers.All; }
 
-    public sealed record Drop(EditPhase Phase, SKPoint At, DataTransfer Transfer) : Located(Phase, At);
-
-    public sealed record Perform(InputAction Action, EventTarget Target) : InputEvent;
-
-    public sealed record Invoke(Key Element, Key Command) : InputEvent;
-
-    public sealed record Pasted(DataTransfer Transfer, uint Request) : InputEvent;
-
-    public sealed record Picked(Key Field, Option<string> Path) : InputEvent;
-
-    public KeyModifiers Modifiers { get; init => field = value.Canonical; }
+    [Description("The pane that got the event, where the host knows it. Stated, it wins over what stands on top at the point")]
+    public Option<Key> Pane { get; init; }
 
     public Option<SKPoint> Location
         => this switch {
             Located located => InputCoordinates.OptionalFinite(located.At),
             Hover hover => hover.At,
-            Perform perform => perform.Target.Location,
-            Keystroke or TextInput or Unfocused or FocusRequested
-                or SelectText or ScrollPosition or Assign or Invoke or Pasted or Picked => None,
+            Perform perform => InputCoordinates.OptionalFinite(perform.At),
+            Pressed or Released or TextInput or Unfocused or Closed or Act => None,
         };
 
+    [Description("The same event where the panes are drawn through a matrix, given its inverse")]
     public InputEvent Transformed(SKMatrix matrix) {
         Matrix4x4 transform = (SKMatrix44)matrix;
         return matrix.IsIdentity || !InputCoordinates.IsFinite(matrix)
             ? this
             : this switch {
                 Located located => Reproject(located, Vector4.Transform((Vector2)located.At, transform)),
-                Hover hover => hover with { At = hover.At.Map(at => InputCoordinates.Projected(Vector4.Transform((Vector2)at, transform))) },
-                Perform { Target: EventTarget.At } perform => perform with { Target = perform.Target.Transformed(matrix) },
-                Keystroke or TextInput or Unfocused or FocusRequested
-                    or SelectText or ScrollPosition or Assign or Perform or Invoke or Pasted or Picked => this,
+                Hover hover => hover with { At = hover.At.Map(Placed) },
+                Perform perform => perform with { At = perform.At.Map(Placed) },
+                Pressed or Released or TextInput or Unfocused or Closed or Act => this,
             };
+
+        SKPoint Placed(SKPoint at) => InputCoordinates.Projected(Vector4.Transform((Vector2)at, transform));
 
         Located Reproject(Located located, Vector4 origin) {
             SKPoint at = InputCoordinates.Projected(origin);

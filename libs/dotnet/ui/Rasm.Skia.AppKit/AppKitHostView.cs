@@ -59,7 +59,7 @@ internal sealed class AppKitHostView : NSView {
         Detached();
         Option<NSWindow> windowed = Optional(Window);
         _watched = windowed.Bind(window => Watched(window).RunSafe()
-            .MapFail(error => MainThread.Recorded(nameof(Watched), error, _host.Map(static Action<Error> (host) => host.ReportFailure)).Return(error))
+            .MapFail(error => HostFaults.Recorded(nameof(Watched), error, _host.Map(static Action<Error> (host) => host.ReportFailure)).Return(error))
             .ToOption());
         _link = windowed.Map(_ => {
             CADisplayLink link = GetDisplayLink(this, new Selector(nameof(Ticked) + ":"));

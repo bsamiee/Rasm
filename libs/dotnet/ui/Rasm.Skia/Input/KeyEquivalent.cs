@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
@@ -10,9 +11,11 @@ namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("Primary is Command on a Mac and Control elsewhere, Option is Alt")]
 [Flags]
-public enum KeyModifiers { None = 0, Primary = 1, Option = 1 << 1, Shift = 1 << 2, Control = 1 << 3 }
+public enum KeyModifiers { None = 0, Primary = 1, Option = 1 << 1, Shift = 1 << 2, Control = 1 << 3, All = Primary | Option | Shift | Control }
 
+[Description("A key by the character it types or by its name, equal in both forms once Canonical")]
 public readonly union KeyEquivalent(char, ConsoleKey) : IEquatable<KeyEquivalent> {
     public static bool operator ==(KeyEquivalent left, KeyEquivalent right) => left.Equals(right);
 
@@ -50,7 +53,7 @@ public readonly union KeyEquivalent(char, ConsoleKey) : IEquatable<KeyEquivalent
             null => this,
         };
 
-    public Option<string> NumericText(NumberFormatInfo format)
+    internal Option<string> NumericText(NumberFormatInfo format)
         => Canonical switch {
             char glyph when StartsNumber([glyph], format) => char.ToString(glyph),
             char => None,
@@ -71,7 +74,7 @@ public readonly union KeyEquivalent(char, ConsoleKey) : IEquatable<KeyEquivalent
 
     // --- [NUMBERS]
 
-    public static bool StartsNumber(ReadOnlySpan<char> text, NumberFormatInfo format)
+    internal static bool StartsNumber(ReadOnlySpan<char> text, NumberFormatInfo format)
         => Rune.DecodeFromUtf16(text, out Rune first, out _) is OperationStatus.Done
             && (Rune.IsDigit(first) || StartsSign(text, format) || StartsSign(text, NumberFormatInfo.InvariantInfo));
 
@@ -81,6 +84,7 @@ public readonly union KeyEquivalent(char, ConsoleKey) : IEquatable<KeyEquivalent
     private static bool HasPrefix(ReadOnlySpan<char> text, string prefix) => prefix.Length > 0 && text.StartsWith(prefix, StringComparison.Ordinal);
 }
 
+[Description("What modifiers and keys mean on a system, how they are written, and what they do")]
 public sealed record ModifierConvention {
     public static ModifierConvention Apple { get; } = new() {
         Word = KeyModifiers.Option,
@@ -127,25 +131,19 @@ public sealed record ModifierConvention {
 
     public static ModifierConvention Current => OperatingSystem.IsMacOS() ? Apple : Standard;
 
-    public KeyModifiers Normalize(KeyModifiers modifiers) {
-        KeyModifiers canonical = modifiers.Canonical;
-        return ControlIsPrimary && canonical.HasFlag(KeyModifiers.Control)
-            ? (canonical & ~KeyModifiers.Control) | KeyModifiers.Primary
-            : canonical;
-    }
+    public KeyModifiers Normalize(KeyModifiers modifiers)
+        => ControlIsPrimary && modifiers.HasFlag(KeyModifiers.Control) ? (modifiers & ~KeyModifiers.Control) | KeyModifiers.Primary : modifiers;
 
-    public bool IsCommand(KeyModifiers modifiers) => Normalize(modifiers).Includes(KeyModifiers.Primary);
+    internal bool IsCommand(KeyModifiers modifiers) => Normalize(modifiers).Includes(KeyModifiers.Primary);
 
-    public bool Bypasses(KeyModifiers modifiers) => Normalize(modifiers).Includes(Bypass);
+    internal bool Bypasses(KeyModifiers modifiers) => Normalize(modifiers).Includes(Bypass);
 
-    public bool ExtendsSelection(KeyModifiers modifiers) => Normalize(modifiers).Includes(Extend);
+    internal bool ExtendsSelection(KeyModifiers modifiers) => Normalize(modifiers).Includes(Extend);
 
-    public string Format(KeyModifiers modifiers) {
-        KeyModifiers canonical = Normalize(modifiers);
-        return string.Concat(Signs.Filter(sign => canonical.Includes(sign.Flag)).Map(static sign => sign.Sign));
-    }
+    public string Format(KeyModifiers modifiers)
+        => string.Concat(Signs.Filter(sign => Normalize(modifiers).Includes(sign.Flag)).Map(static sign => sign.Sign));
 
-    public Option<(CaretDirection Direction, TextGranularity By, bool Extend)> TextMoveFor(InputAction act, KeyModifiers modifiers) {
+    internal Option<(CaretDirection Direction, TextGranularity By, bool Extend)> TextMoveFor(InputAction act, KeyModifiers modifiers) {
         KeyModifiers normalized = Normalize(modifiers);
         return act.Toward.Map(toward => {
             bool horizontal = toward.Along == PhysicalAxis.Horizontal;
@@ -181,17 +179,10 @@ public sealed record ModifierConvention {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class ModifierFlags {
-    public static readonly KeyModifiers All = Enum.GetValues<KeyModifiers>().Aggregate(KeyModifiers.None, static (all, flag) => all | flag);
-
+internal static class ModifierFlags {
     extension(KeyModifiers modifiers) {
-        public KeyModifiers Canonical => modifiers & All;
-
-        public bool Matches(KeyModifiers required, KeyModifiers allowed = KeyModifiers.None) {
-            KeyModifiers canonical = modifiers & All;
-            KeyModifiers expected = required & All;
-            return canonical.HasFlag(expected) && (canonical & ~(expected | (allowed & All))) is KeyModifiers.None;
-        }
+        internal bool Matches(KeyModifiers required, KeyModifiers allowed = KeyModifiers.None)
+            => modifiers.HasFlag(required) && (modifiers & ~(required | allowed)) is KeyModifiers.None;
 
         internal StepSize StepSize
             => modifiers.HasFlag(KeyModifiers.Option) ? StepSize.Fine
@@ -199,47 +190,4 @@ public static class ModifierFlags {
 
         internal bool Includes(KeyModifiers flags) => flags is not KeyModifiers.None && modifiers.HasFlag(flags);
     }
-}
-
-public static class MacKeys {
-    public static Option<KeyEquivalent> Of(string characters, ushort code)
-        => Keypad(code) || (characters is [var struck, ..] ? Some(Named(struck)) : None);
-
-    public static Option<KeyEquivalent> Keypad(ushort code)
-        => code switch {
-            0x41 => Some<KeyEquivalent>(ConsoleKey.Decimal),
-            0x43 => Some<KeyEquivalent>(ConsoleKey.Multiply),
-            0x45 => Some<KeyEquivalent>(ConsoleKey.Add),
-            0x4B => Some<KeyEquivalent>(ConsoleKey.Divide),
-            0x4E => Some<KeyEquivalent>(ConsoleKey.Subtract),
-            >= 0x52 and <= 0x59 => Some<KeyEquivalent>(ConsoleKey.NumPad0 + (code - 0x52)),
-            0x5B or 0x5C => Some<KeyEquivalent>(ConsoleKey.NumPad8 + (code - 0x5B)),
-            _ => None,
-        };
-
-    public static KeyModifiers Modifiers(ulong flags)
-        => Seq((Bit: 17, Flag: KeyModifiers.Shift), (Bit: 18, Flag: KeyModifiers.Control), (Bit: 19, Flag: KeyModifiers.Option), (Bit: 20, Flag: KeyModifiers.Primary))
-            .Fold(KeyModifiers.None, (held, modifier) => (flags & (1ul << modifier.Bit)) is 0ul ? held : held | modifier.Flag);
-
-    private static KeyEquivalent Named(char struck)
-        => struck switch {
-            '\r' or '\u0003' => ConsoleKey.Enter,
-            '\t' or '\u0019' => ConsoleKey.Tab,
-            '\u001b' => ConsoleKey.Escape,
-            ' ' => ConsoleKey.Spacebar,
-            '\u007f' => ConsoleKey.Backspace,
-            '\uf700' => ConsoleKey.UpArrow,
-            '\uf701' => ConsoleKey.DownArrow,
-            '\uf702' => ConsoleKey.LeftArrow,
-            '\uf703' => ConsoleKey.RightArrow,
-            >= '\uf704' and <= '\uf71b' => ConsoleKey.F1 + (struck - '\uf704'),
-            '\uf727' => ConsoleKey.Insert,
-            '\uf728' => ConsoleKey.Delete,
-            '\uf729' => ConsoleKey.Home,
-            '\uf72b' => ConsoleKey.End,
-            '\uf72c' => ConsoleKey.PageUp,
-            '\uf72d' => ConsoleKey.PageDown,
-            '\uf735' => ConsoleKey.Applications,
-            _ => struck,
-        };
 }

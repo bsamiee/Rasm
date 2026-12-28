@@ -49,7 +49,7 @@ internal sealed record Dispatch(Seq<HostRequest> Requests, Seq<IO<Unit>> Effects
                 where after.Pointers.Pressed != before.Pointers.Pressed || before.Pointers.ActiveTrack.Bind(static track => track.Detent) != Some(stop)
                 let limit = map.Node(capture.Owner).Bind(static layout => layout.View.Case<View.Plotted>()).Exists(plot =>
                     plot.Plane.Dimensions.Exists(axis => axis.Along.Of(stop) is var value && (value == axis.Axis.Domain.From || value == axis.Axis.Domain.To)))
-                select damaged.Requesting(new HostRequest.Haptic(limit ? DetentKind.Limit : DetentKind.Alignment))).IfNone(damaged);
+                select damaged.Requesting(new HostRequest.Haptic(limit))).IfNone(damaged);
 
         static Option<(Seq<Key> Path, TextSelection Selection)> Draft(Mount held)
             => from session in held.Keys.Entering

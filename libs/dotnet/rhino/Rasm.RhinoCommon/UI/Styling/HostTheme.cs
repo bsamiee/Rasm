@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 using Rhino;
@@ -60,8 +59,12 @@ public static class HostTheme {
                 new(RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.ActiveCaption))),
-                font.Style, font.Size, float.Max(20f, MathF.Ceiling(font.Size * 1.9f)), Rounding.Standard.Share, NodaTime.Duration.FromSeconds(1d / 30d),
-                doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)), fonts) { Choices = DisplayChoice.Current })
+                font.Style, fonts) {
+                TextSize = font.Size,
+                ControlHeight = float.Max(20f, MathF.Ceiling(font.Size * 1.9f)),
+                Format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)),
+                Choices = DisplayChoice.Current,
+            })
             select appearance).OnMainThread;
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)

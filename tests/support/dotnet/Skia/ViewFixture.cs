@@ -1,7 +1,6 @@
 using System.Globalization;
 using Rasm.Editing.Quantities;
 using Rasm.Skia;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 using SkiaSharp;
@@ -20,12 +19,10 @@ public sealed class ViewFixture : IDisposable {
         Host = new HostAppearance(
             new ColorScheme(Css.White, new Unicolour("#111111"), new Unicolour("#005FCC")),
             new TextStyle { Family = SKTypeface.Default.FamilyName },
-            13f,
-            22f,
-            Rounding.Standard.Share,
-            NodaTime.Duration.FromMilliseconds(50),
-            new QuantityFormat(CultureInfo.InvariantCulture),
-            _fonts);
+            _fonts) {
+            Repeat = NodaTime.Duration.FromMilliseconds(50),
+            Format = new QuantityFormat(CultureInfo.InvariantCulture),
+        };
         _theme = new(() => Host.Solved().ThrowIfFail());
     }
 

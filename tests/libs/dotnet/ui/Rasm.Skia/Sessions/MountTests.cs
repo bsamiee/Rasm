@@ -173,7 +173,7 @@ public sealed class MountTests(RasterFixture raster) {
         Mount mounted = Opened(new View.Flex(PhysicalAxis.Vertical, opening, Button(outside, unitIO)));
         Mount atOwner = mounted.Focus(Some(owner.Under(Pane)), NodaTime.Duration.FromMilliseconds(10)).Next;
         Assert.Equal(Some(owner.Under(Pane)), atOwner.Focused);
-        Mount opened = atOwner.Receive(Pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Focused()), NodaTime.Duration.FromMilliseconds(20)).Next;
+        Mount opened = atOwner.Receive(Pane, new InputEvent.Perform(InputAction.Press), NodaTime.Duration.FromMilliseconds(20)).Next;
         Assert.Equal(Some(inside.Under(owner.Under(Pane))), opened.Focused);
 
         (Mount traversed, _) = opened.Receive(Pane, new InputEvent.Pressed(ConsoleKey.Tab), NodaTime.Duration.FromMilliseconds(30));
@@ -211,7 +211,7 @@ public sealed class MountTests(RasterFixture raster) {
         Atom<int> actions = Atom(0);
         Shortcut.Pressed prefix = new(ConsoleKey.K) { Then = new Shortcut.Pressed(ConsoleKey.L) };
         View control = Button(key, Counted(actions));
-        HostAppearance host = raster.Host with { Waits = new Waits { Chord = NodaTime.Duration.FromMilliseconds(100) } };
+        HostAppearance host = raster.Host with { ChordDelay = NodaTime.Duration.FromMilliseconds(100) };
         Mount mounted = Opened(control with { Accessibility = control.Accessibility with { Shortcut = prefix } }, host.Solved().ThrowIfFail());
         InputEvent.Pressed first = new('k') { Modifiers = KeyModifiers.Primary };
         InputEvent.Pressed second = new('L') { Modifiers = KeyModifiers.Primary };

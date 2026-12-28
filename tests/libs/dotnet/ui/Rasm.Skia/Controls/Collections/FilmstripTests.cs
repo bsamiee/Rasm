@@ -86,13 +86,13 @@ public sealed class FilmstripTests(RasterFixture raster) {
         SKRect frame = Framed(start, new Key.Named(rows[1].Code));
         SKPoint at = new(frame.MidX, frame.MidY);
         Mount opened = Dispatch(start, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Cancel, at), 2, None),
-            (new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)), 3, None));
+            (new InputEvent.Perform(InputAction.ShowMenu) { At = at }, 3, None));
         Assert.Empty(activated.Value);
         PresentedPane menu = Assert.Single(opened.Panes, static pane => pane.Key != Pane);
         Seq<AccessibilityNode> commands = opened.Accessibility[menu.Key].Flattened;
         Assert.DoesNotContain(commands, node => node.Properties.Label == Some(rows[0].Code));
         AccessibilityNode command = Assert.Single(commands, node => node.Properties.Label == Some(rows[1].Code));
-        Dispatch invoked = opened.Receive(menu.Key, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(command.Key)), NodaTime.Duration.FromMilliseconds(4)).Dispatch;
+        Dispatch invoked = opened.Receive(menu.Key, new InputEvent.Act(command.Key, InputAction.Press), NodaTime.Duration.FromMilliseconds(4)).Dispatch;
         invoked.Effects.Iter(static effect => effect.Run());
         Assert.Equal(rows[1], Assert.Single(activated.Value));
     }
