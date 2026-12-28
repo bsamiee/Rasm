@@ -13,6 +13,7 @@ internal import SwiftUI
     public var fromRadius: EffectLength = 12
     public var toRadius: EffectLength = 20
     public var crossing: ClosedRange<Float> = 0.175...0.825
+    public var outlines: TransitionFieldGrid? = nil
     public var shadow: EffectColor = .clear
     public var shadowFeather: EffectLength = 8
 
@@ -22,8 +23,9 @@ internal import SwiftUI
         let length = { (length: EffectLength) in Float(stage.frame.points(length)) }
         let container = effect_transition_container(
             from_rect: stage.share(of: from), to_rect: stage.share(of: to), shadow: .zero, from_radius: length(fromRadius), to_radius: length(toRadius), shadow_feather: length(shadowFeather),
-            reserved: 0)
+            drawn: outlines == nil ? 0 : 1)
         return PictureTransition(container).painting(\.container.shadow, shadow).with { picture in
+            picture.guide = outlines.map { grid in .sampled(grid, influence: 0) }
             picture.scene.frame.fit = .covering
             (picture.scene.camera.dissolve.leaving, picture.scene.camera.dissolve.arriving) = (crossing.ends, crossing.ends)
             (picture.measuresPoints, picture.followsLayoutDirection) = (true, false)

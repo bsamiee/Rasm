@@ -51,7 +51,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
     effect_transition_role_returning MEANING("Motion read by the second picture, where it has one of its own back to the first"),
     effect_transition_role_first_depth MEANING("Depth of the first picture from 0 at its nearest point to 1, in red, for the parallax"),
     effect_transition_role_second_depth,
-    effect_transition_role_guide MEANING("Moment each place changes, in red, where the guide of the wipe reads a picture"),
+    effect_transition_role_guide MEANING("Moment in red, or for a ranked outline its distance along as a share, piece number, start and end in RGBA"),
     effect_transition_role_shards MEANING("Convex parts of the shards a pane breaks into, as effect_transition_shard, for the dust at a crack or a mesh of each"),
     effect_transition_role_poses MEANING("Where each part stands and how it moves after the last strike, as effect_transition_shard_pose"),
     effect_transition_role_picture MEANING("The finished picture"),
@@ -147,7 +147,7 @@ typedef struct SUBJECT(motion) effect_transition_wipe {
     packed_float2 light PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the first picture, by its sRGB level, that changes first and last. Equal numbers read the guide picture instead");
     uint32_t hexagonal PARAMETER(parameter_unit_one, 0U, 1U, "Six-sided pieces in place of squares");
     uint32_t inverted PARAMETER(parameter_unit_one, 0U, 1U, "Runs the wipe from its end");
-    uint32_t reserved;
+    uint32_t ranked PARAMETER(parameter_unit_one, 0U, 1U, "Read the guide by distance along each outline between its own start and end, keeping its piece number");
 } effect_transition_wipe;
 
 typedef struct SUBJECT(motion) effect_transition_front {
@@ -302,7 +302,7 @@ typedef struct SUBJECT(form) effect_transition_container {
     float from_radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Corner at the start") USUAL(0.0F, 0.5F);
     float to_radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Corner at the end") USUAL(0.0F, 0.5F);
     float shadow_feather PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Softness of the shadow") USUAL(0.0F, 0.2F);
-    uint32_t reserved;
+    uint32_t drawn PARAMETER(parameter_unit_one, 0U, 1U, "Use signed distances to the two drawn boundaries in the guide's red and green, negative inside, in shares of the short side of the box");
     COSTS(1U, 2U)
 } effect_transition_container;
 

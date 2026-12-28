@@ -386,7 +386,10 @@ template <typename Layer>
 
         auto first(const float2) const -> float4 { return at.linear(at.color); }
 
-        auto guided(const float2 uv) const -> float { return at.image.held() ? at.image.sample(uv).r : 0.0F; }
+        auto guided(const float2 uv, const bool smooth) const -> float4 {
+            const auto nearest = [&] { return at.image.read(uint2(metal::min(uv * at.image.size(), at.image.size() - 1.0F))); };
+            return !at.image.held() ? float4(0.0F) : smooth ? at.image.sample(uv) : nearest();
+        }
     };
 
     const float inside = record.opacity * Layer_mark::of(at, record.shape).cover;

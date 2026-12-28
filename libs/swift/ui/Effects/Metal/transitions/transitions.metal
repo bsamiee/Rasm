@@ -27,8 +27,8 @@ struct Value_grid {
     auto get_height() const -> uint { return extent.y; }
 
     auto read(const uint2 at) const -> float4 {
-        const uint index = (at.y * extent.x + at.x) * 2U;
-        return index + 1U < count ? float4(values[index], values[index + 1U], 0.0F, 1.0F) : float4(0.0F);
+        const uint index = (at.y * extent.x + at.x) * 4U;
+        return index + 3U < count ? float4(values[index], values[index + 1U], values[index + 2U], values[index + 3U]) : float4(0.0F);
     }
 
     auto operator()(const float2 uv) const -> float4 { return count != 0U ? bilinear(*this, uv * float2(extent)) : float4(0.0F); }
@@ -143,7 +143,10 @@ struct Layer_pair {
 
     auto depth(const float2, const bool) const -> float { return 1.0F; }
 
-    auto guided(const float2 uv) const -> float { return guides.count != 0U ? guides(uv).x : lane.held() ? lane.level(uv) : 0.0F; }
+    auto guided(const float2 uv, const bool smooth) const -> float4 {
+        const auto sampled = [&] { return smooth ? guides(uv) : guides.read(metal::min(uint2(uv * float2(guides.extent)), guides.extent - 1U)); };
+        return guides.count != 0U ? sampled() : float4(lane.held() ? lane.level(uv) : 0.0F, 0.0F, 0.0F, 1.0F);
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

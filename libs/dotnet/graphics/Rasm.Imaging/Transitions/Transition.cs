@@ -15,7 +15,7 @@ public sealed partial record Transition {
         => Seq<(TransitionGuide Guide, bool Needed)>(
                 (TransitionGuide.Motion, Scene.Flow.Carried is not 0f),
                 (TransitionGuide.Depths, Scene.Camera.ParallaxX != UnitsNet.Length.Zero || Scene.Camera.ParallaxY != UnitsNet.Length.Zero),
-                (TransitionGuide.Order, Scene.Wipe is { Influence: > 0f, Light: var light } && light.X.Equals(light.Y)))
+                (TransitionGuide.Order, Geometry.Exists(static sheet => sheet is TransitionContainer { Drawn: true }) || Scene.Wipe is { Influence: > 0f, Light: var light } && light.X.Equals(light.Y)))
             .Filter(static row => row.Needed).Map(static row => row.Guide).Strict();
 
     [Description("What it needs and this moment does not bring")]
@@ -39,7 +39,7 @@ public sealed record TransitionMoment([property: Description("Share of the trans
     [Description("Depths of the two pictures in red, from 0 at the nearest point to 1")]
     public Option<(Picture First, Picture Second)> Depths { get; init; }
 
-    [Description("Moment each place changes, in red")]
+    [Description("Moment in red, or for a ranked outline its distance along as a share, piece number, start and end in RGBA. Drawn containers read signed distances in red and green")]
     public Option<Picture> Order { get; init; }
 
     [Description("Share of its sites a crazed pane keeps at each place, in red, so its shards are small where it is 1 and large near 0")]

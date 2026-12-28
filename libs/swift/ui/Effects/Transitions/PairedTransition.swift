@@ -148,7 +148,7 @@ extension PictureTransition where Geometry: LayerGeometry {
 
 extension TransitionFieldGrid {
     internal static func arguments(_ grid: Self?) -> [Shader.Argument] {
-        [.floatArray((grid?.vectors ?? []).flatMap { vector in [vector.x, vector.y] }), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
+        [.floatArray((grid?.samples ?? []).flatMap { value in [value.x, value.y, value.z, value.w] }), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
     }
 }
 

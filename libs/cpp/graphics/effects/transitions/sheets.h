@@ -462,7 +462,14 @@ template <typename Pictures>
     const float2 extent = metal::max(rectangle.zw * meters, at.step());
     const float2 local = at.from(rectangle.xy);
     const float2 offset = local - 0.5F * extent;
-    const float distance = Rounded_rectangle{0.5F * extent, float4(metal::mix(settings.from_radius, settings.to_radius, at.progress)), 1.0F}(offset.x, offset.y).distance;
+    const auto outline = [&] {
+        const float2 point = local / extent;
+        const float2 distances = pictures.guided(metal::saturate(point), true).xy;
+        const float away = metal::length((point - metal::saturate(point)) * extent);
+        return metal::mix(distances.x, distances.y, at.progress) * metal::min(extent.x, extent.y) + away;
+    };
+    const auto rounded = [&] { return Rounded_rectangle{0.5F * extent, float4(metal::mix(settings.from_radius, settings.to_radius, at.progress)), 1.0F}(offset.x, offset.y).distance; };
+    const float distance = settings.drawn != 0U ? outline() : rounded();
     const float filled = shape_coverage(distance, at.step().x);
     const float4 shade = premultiply(settings.shadow, settings.shadow_feather > 0.0F ? blurred_coverage(distance / at.step().x, settings.shadow_feather / at.step().x) : 0.0F);
     const float2 widths = extent / meters;

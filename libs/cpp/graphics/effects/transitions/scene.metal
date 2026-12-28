@@ -98,7 +98,7 @@ struct Picture_pair {
 
     auto depth(const float2 uv, const bool incoming) const -> float { return (incoming ? second_depth : first_depth).value(uv, false).x; }
 
-    auto guided(const float2 uv) const -> float { return guide.value(guide.placed(uv)).r; }
+    auto guided(const float2 uv, const bool smooth) const -> float4 { return guide.value(guide.placed(uv), smooth); }
 };
 
 struct Transition_textures {

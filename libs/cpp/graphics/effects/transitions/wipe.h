@@ -217,14 +217,20 @@ struct Wipe_field {
 
     auto named(const Transition_location at) const -> float {
         constexpr int along = 1 << 12;
-        const int2 cell = piece(at.point()).key.xy & (along - 1);
-        return wipe.cell > 0.0F ? float(cell.y * along + cell.x + 1) : 0.0F;
+        const Piece held = piece(at.point());
+        const auto label = [&] { return pictures.guided(metal::saturate(at.frame_uv(held.center)), false).y; };
+        const int2 cell = held.key.xy & (along - 1);
+        return wipe.ranked != 0U ? label() : wipe.cell > 0.0F ? float(cell.y * along + cell.x + 1) : 0.0F;
     }
 
     auto guided(const float shape, const float2 uv) const -> float {
         const float2 light(wipe.light);
         const auto lit = [&] { return (srgb_encoded(float3(luminance(pictures.first(metal::saturate(uv))))).x - light.x) / (light.y - light.x); };
-        const auto stated = [&] { return metal::mix(shape, metal::saturate(light.x != light.y ? lit() : pictures.guided(metal::saturate(uv))), wipe.influence); };
+        const auto mapped = [&] {
+            const float4 guide = pictures.guided(metal::saturate(uv), wipe.ranked == 0U);
+            return wipe.ranked != 0U ? metal::mix(guide.z, guide.w, metal::saturate(guide.x)) : guide.x;
+        };
+        const auto stated = [&] { return metal::mix(shape, metal::saturate(light.x != light.y ? lit() : mapped()), wipe.influence); };
         const float level = metal::saturate(wipe.influence > 0.0F ? stated() : shape);
         const auto repeated = [&] {
             const float last = metal::ceil(wipe.repeats) - 1.0F;

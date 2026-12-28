@@ -46,14 +46,18 @@ public struct FlatGeometry: LayerGeometry {
 public struct TransitionFieldGrid: Equatable, Sendable {
     public let columns: Int
     public let rows: Int
-    internal let vectors: [SIMD2<Float>]
+    internal let samples: [SIMD4<Float>]
 
     public init?(columns: Int, rows: Int, vectors: [SIMD2<Float>]) {
+        self.init(columns: columns, rows: rows, samples: vectors.map { vector in SIMD4(vector.x, vector.y, 0, 1) })
+    }
+
+    public init?(columns: Int, rows: Int, samples: [SIMD4<Float>]) {
         switch (columns, rows) {
-        case (1..., 1...) where rows == vectors.count / columns && vectors.count.isMultiple(of: columns) && vectors.count <= Int(Int32.max / 2):
+        case (1..., 1...) where rows == samples.count / columns && samples.count.isMultiple(of: columns) && samples.count <= Int(Int32.max / 4):
             self.columns = columns
             self.rows = rows
-            self.vectors = vectors.map { vector in .zero.replacing(with: vector, where: simd_abs(vector) .<= .greatestFiniteMagnitude) }
+            self.samples = samples.map { vector in .zero.replacing(with: vector, where: simd_abs(vector) .<= .greatestFiniteMagnitude) }
         default: return nil
         }
     }
@@ -197,13 +201,13 @@ extension TransitionFieldGrid {
     internal var field: shading_motion_field { shading_motion_field(across: SIMD2(Float(columns), 0), down: SIMD2(0, Float(rows)), span: 1, moment: 0, confident: 0, fit: .stretched) }
 
     internal func texture(on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: columns, height: rows, mipmapped: false)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: columns, height: rows, mipmapped: false)
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
         let texture = try device.texture(descriptor)
-        vectors.withUnsafeBytes { bytes in
+        samples.withUnsafeBytes { bytes in
             switch bytes.baseAddress {
-            case let address?: unsafe texture.replace(region: MTLRegionMake2D(0, 0, columns, rows), mipmapLevel: 0, withBytes: address, bytesPerRow: columns * MemoryLayout<SIMD2<Float>>.stride)
+            case let address?: unsafe texture.replace(region: MTLRegionMake2D(0, 0, columns, rows), mipmapLevel: 0, withBytes: address, bytesPerRow: columns * MemoryLayout<SIMD4<Float>>.stride)
             case nil: ()
             }
         }
@@ -272,6 +276,7 @@ extension effect_transition_shatter: SheetGeometry {
 
 nonisolated extension Transition where Self == PictureTransition<FlatGeometry> {
     public static var crossfade: Self { Self(preset: .crossfade) }
+    public static var tracedOutline: Self { Self(preset: .tracedOutline) }
     public static var linearWipe: Self { Self(preset: .linearWipe) }
     public static var irisWipe: Self { Self(preset: .irisWipe) }
     public static var starWipe: Self { Self(preset: .starWipe) }
@@ -330,6 +335,8 @@ nonisolated extension Transition where Self == PictureTransition<effect_transiti
 }
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_melt> { public static var meltingPaint: Self { Self(preset: .meltingPaint) } }
+
+nonisolated extension Transition where Self == PictureTransition<effect_transition_container> { public static var drawnContainer: Self { Self(preset: .drawnContainer) } }
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_genie> { public static var dock: Self { Self(preset: .dock) } }
 

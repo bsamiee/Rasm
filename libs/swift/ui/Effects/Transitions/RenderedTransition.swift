@@ -12,6 +12,7 @@ internal import simd
 public protocol RenderedTransition: Ranged<TransitionStage>, Editable, Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
 
 @MemberwiseInit(.public) public struct TransitionMaps: Sendable {
+    public var guide: (any MTLTexture)? = nil
     public var motion: (any MTLTexture)? = nil
     public var returning: (any MTLTexture)? = nil
     public var sourceDepth: (any MTLTexture)? = nil
@@ -80,7 +81,7 @@ extension PictureTransition: RenderedTransition {
         var record = held(in: stage)
         try RenderingError.require(!stage.changes || record.scene.flow.carried == 0 || maps.motion != nil || motion != nil, .requiredInput)
         try RenderingError.require(!stage.changes || record.scene.camera.parallax == .zero || (maps.sourceDepth != nil && maps.destinationDepth != nil), .requiredInput)
-        let arriving = try stage.changes ? arrival(record.scene.wipe, over: pair, into: &graph) : nil
+        let arriving = try stage.changes ? arrival(record, over: pair, into: &graph) : nil
         let scattered = try (Geometry.code == .shatter && record.shatter.sites > 0 ? density : nil).map { field throws(RenderingError) in
             Pass.Plan.Resource.texture(try laid(field, at: 0, over: pair, label: "Transition.Density", into: &graph), version: UInt64(bitPattern: Int64(field.hashValue)))
         }
@@ -113,12 +114,15 @@ extension PictureTransition: RenderedTransition {
         try graph.encode(overlaps ? ImagePresentation.copy(target, into: output) : [])
     }
 
-    private func arrival(_ wipe: effect_transition_wipe, over pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
-        switch guide {
-        case _ where wipe.influence <= 0 || wipe.light.x != wipe.light.y: return nil
-        case .sampled(let grid, _)?: return try grid.texture(on: pair.output.device)
-        case .field(let field, _)?: return try laid(field, at: pair.stage.frame.context.time, over: pair, label: "Transition.Guide", into: &graph)
-        case .light?, nil: throw .unmet(.requiredInput)
+    private func arrival(_ record: effect_transition, over pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+        let wipe = record.scene.wipe
+        let outlined = record.geometry == .container && record.container.drawn != 0
+        switch (guide, pair.maps.guide) {
+        case _ where !outlined && (wipe.influence <= 0 || wipe.light.x != wipe.light.y): return nil
+        case (.sampled(let grid, _)?, _): return try grid.texture(on: pair.output.device)
+        case (.field(let field, _)?, _): return try laid(field, at: pair.stage.frame.context.time, over: pair, label: "Transition.Guide", into: &graph)
+        case (_, let texture?): return texture
+        default: throw .unmet(.requiredInput)
         }
     }
 
