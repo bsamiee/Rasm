@@ -56,8 +56,8 @@ extension VectorStrokeStyle {
     package func scaled(by factor: Float) -> Self {
         var style = self
         (style.dashes, style.dashPhase, style.dashFade) = (dashes.map { length in length * factor }, dashPhase * factor, dashFade * factor)
-        (style.offset, style.startTaper, style.endTaper) = (offset * factor, startTaper * factor, endTaper * factor)
-        (style.bristleWidth, style.bristleLength, style.arrow) = (bristleWidth * factor, bristleLength * factor, arrow * factor)
+        (style.offset, style.start, style.end) = (offset * factor, start.scaled(by: factor), end.scaled(by: factor))
+        (style.bristleWidth, style.bristleLength) = (bristleWidth * factor, bristleLength * factor)
         return style
     }
 }

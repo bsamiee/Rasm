@@ -327,7 +327,7 @@ struct Film_mark {
 
     // --- [REACH]
 
-    static auto body(const thread Film_marks& kind, const float size, const float tall) -> float2 {
+    static auto body(const Film_marks& kind, const float size, const float tall) -> float2 {
         constexpr float frayed = 2.0F;
         switch (kind.shape) {
         case film_mark_code_stroke:

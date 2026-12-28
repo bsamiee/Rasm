@@ -1042,8 +1042,7 @@ struct Writer {
             return limited ? number().transform([&](std::uint32_t found) { write(0U, found); }) : accepted();
         };
         const auto lane = [&](std::uint32_t index) {
-            write(index, held.lanes[index]);
-            return limited ? allowed(parameter, held.lanes[index], parameter.lanes > 1U ? indexed(place, index) : place) : accepted();
+            return (limited ? allowed(parameter, held.lanes[index], parameter.lanes > 1U ? indexed(place, index) : place) : accepted()).transform([&] { write(index, held.lanes[index]); });
         };
         const auto followed = [&](const Follower& follower) -> std::expected<void, Refusal> {
             const auto spot = parameter.lanes == follower.lanes ? place : indexed(place, follower.first);

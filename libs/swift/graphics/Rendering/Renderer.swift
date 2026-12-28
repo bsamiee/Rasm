@@ -182,7 +182,7 @@ public final class Renderer: Sendable {
         let ready = try prepare(transients.place(passes, in: ring.history), history: ring.history, bundle: bundle)
         let passes = ready.compactMap(\.self)
         let works = passes.map(\.work)
-        return switch passes.count == ready.count && pacer.sendsAtOnce(works, within: TimeInterval(scheduling_pace_frame.command)) {
+        return switch passes.count == ready.count && pacer.next(of: passes, within: TimeInterval(scheduling_pace_frame.command)).rest.isEmpty {
         case false: .mustWait
         case true:
             try ring.trySubmit(measured(SubmissionRequest(presentation: .manual, label: label), works: works), drawable: { drawable }) { graph throws(RenderingError) in

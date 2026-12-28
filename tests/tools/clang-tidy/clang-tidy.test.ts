@@ -117,11 +117,28 @@ struct Offset {
 struct local_node {}; // diagnostic
 struct Local_node {};
 extern "C" {
-    struct WireNode; // diagnostic
+    struct WireNode;
+    struct HostDocument;
+    struct Wire_edge; // diagnostic
+    struct WireFrame { std::uint32_t offset; }; // diagnostic
     struct wire_node;
-    auto receive(struct wire_node*) -> void;
+    auto receive(struct wire_node*, struct HostDocument*) -> void;
 }
+struct WireNode { std::uint32_t offset; }; // diagnostic
 struct wire_node { std::uint32_t offset; };
+`,
+    },
+    {
+        rule: 'type-name',
+        unit: 'type-name.c',
+        source: `#include <stdint.h>
+typedef struct HOST_Document HOST_Document;
+typedef struct HostView HostView;
+typedef struct wire_node WireNode; // diagnostic
+typedef struct wire_edge { uint32_t offset; } WireEdge; // diagnostic
+struct WireFrame { uint32_t offset; }; // diagnostic
+typedef struct wire_node wire_node;
+void wire_receive(const wire_node* node, HOST_Document* document, HostView* view);
 `,
     },
     {
@@ -856,7 +873,7 @@ const compareReports = Effect.fnUntraced(function* ({ rule, unit, source }: (typ
     const folder = yield* temporaryFolder({ [unit]: source });
     const sdk = unit.endsWith('.mm') ? yield* MACOS_SDK : [];
     const fixes = path.join(folder, `${unit}.yaml`);
-    const analysis = yield* runProcess(['clang-tidy', '--experimental-custom-checks', `--config-file=${CONFIG}`, `--checks=-*,custom-${rule}`, `--export-fixes=${fixes}`, unit, '--', '-std=c++2d', ...sdk], { cwd: folder, accepts: (result) => result.hasExitCode(0, 1) });
+    const analysis = yield* runProcess(['clang-tidy', '--experimental-custom-checks', `--config-file=${CONFIG}`, `--checks=-*,custom-${rule}`, `--export-fixes=${fixes}`, unit, '--', unit.endsWith('.c') ? '-std=c2y' : '-std=c++2d', ...sdk], { cwd: folder, accepts: (result) => result.hasExitCode(0, 1) });
     const diagnostics = yield* fs.readFileString(fixes).pipe(
         Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
         Effect.flatMap(decodeFixes),

@@ -23,7 +23,7 @@ struct CommandCosts: Sendable {
         }
     }
 
-    private static let firstAmount = 262_144.0
+    private static let trial = (first: 4_096.0, growth: 4.0)
 
     private var costs = BoundedCache<Kind, scheduling_cost>(capacity: 1_024)
 
@@ -33,7 +33,10 @@ struct CommandCosts: Sendable {
 
     func permits(_ work: Work, within seconds: TimeInterval) -> Bool {
         let cost = cost(of: work.kind)
-        return cost.work > 0 ? scheduling_cost_permits(cost, work.amount, seconds) != 0 : work.amount <= Self.firstAmount
+        return switch cost.work > 0 {
+        case true: scheduling_cost_permits(cost, work.amount, seconds) != 0 || (work.amount <= Self.trial.growth * cost.proven && expected(work) <= seconds)
+        case false: work.amount <= Self.trial.first
+        }
     }
 
     func count(of works: some Collection<Work>, within seconds: TimeInterval) -> Int {
@@ -62,8 +65,6 @@ final class CommandPacer: Sendable {
     private let costs = Mutex(CommandCosts())
 
     func record(_ works: some Collection<CommandCosts.Work>, in seconds: TimeInterval) { costs.withLock { $0.record(works, in: seconds) } }
-
-    func sendsAtOnce(_ works: [CommandCosts.Work], within seconds: TimeInterval) -> Bool { costs.withLock { $0.count(of: works, within: seconds) } == works.count }
 
     func next(of passes: some Collection<PreparedPass>, within seconds: TimeInterval) -> (command: [PreparedPass], rest: [PreparedPass]) {
         costs.withLock { costs in

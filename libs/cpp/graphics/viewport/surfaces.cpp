@@ -17,6 +17,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/analysis/scores.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
@@ -285,20 +286,21 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
 
 // --- [TEXTURES]
 
-auto levels_of(Plan& plan, const viewport_texturing& texturing) -> Resource {
+auto levels_of(Plan& plan, const viewport_texturing& texturing, bool plain) -> imaging::Scored_picture {
+    const auto map = texturing.texture.map;
     const auto stored = scheduling::plane(scheduling_format_any, texturing.columns, texturing.rows);
     const auto whole = scheduling::plane(scheduling_format_rgba16_float, texturing.columns, texturing.rows);
-    auto levels = whole;
+    auto levels = as_role(viewport_texture_role_levels, whole);
     levels.levels = static_cast<std::uint32_t>(std::bit_width(std::max(texturing.columns, texturing.rows)));
-    return plan.prepared(viewport_texture_role_levels, levels, [=, map = texturing.texture.map](Plan& made) {
-        const auto target = made.result(viewport_texture_role_levels, levels);
-        const auto read = made.run({.function = "viewport_texture_read"}, whole, {.resources = {made.required(viewport_texture_role_picture, stored)}, .records = {Record{map}}});
-        const auto each_level = std::views::indices(levels.levels)
-                                | std::views::transform([target](std::uint32_t level) { return imaging::Pyramid_level{.halvings = level, .target = target, .mip = level}; })
-                                | std::ranges::to<std::vector>();
-        imaging::fill_levels(made, read, whole, each_level, {.reduction = pyramid_reduction_mean});
-        return target;
-    });
+    const auto read = [=](Plan& made) {
+        return made.run({.function = "viewport_texture_read"}, whole, {.resources = {made.required(viewport_texture_role_picture, stored)}, .records = {Record{map}}});
+    };
+    const auto mixed = [&] {
+        const auto made = [=](Plan& apart) { return imaging::leveled(apart, read(apart), levels, levels.levels, {.reduction = pyramid_reduction_mean}); };
+        return imaging::Scored_picture{.scores = plan.prepared(viewport_texture_role_levels, levels, made), .table = Resource::none};
+    };
+    const bool colored = map == viewport_texture_map_color || map == viewport_texture_map_opaque;
+    return colored && !plain ? imaging::kept_scores(plan, read, levels, as_role(viewport_texture_role_table, imaging::score_table(levels))) : mixed();
 }
 
 auto starts_of(const viewport_texturing& texturing) -> std::vector<viewport_texture_start> {
@@ -338,10 +340,11 @@ auto planned(const viewport_texturing& texturing, const scheduling_request& requ
             auto laid = texture;
             laid.frame = {.origin = {}, .across = nearest(place_of(texturing.sheet.across)), .up = nearest(place_of(texturing.sheet.up))};
             Plan plan{request, viewport_texture_role_result};
-            const auto levels = levels_of(plan, texturing);
+            const auto [levels, table] = levels_of(plan, texturing, plain);
             plan.output({.function = "viewport_textured", .weight = 1.0F + (plain ? 1.0F : copies)},
                 as_role(viewport_texture_role_result, picture(request)),
-                {.resources = beside(surface_of(plan, request), {levels, plan.supplied(viewport_texture_role_under, picture(request))}), .records = {Record{laid}, Record{starts_of(texturing)}}});
+                {.resources = beside(surface_of(plan, request), {levels, table, plan.supplied(viewport_texture_role_under, picture(request))}),
+                    .records = {Record{laid}, Record{starts_of(texturing)}}});
             return plan;
         });
 }

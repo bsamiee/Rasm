@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CustomDump
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
@@ -60,6 +61,23 @@ private let shaders = """
         let halves = [1..<4, 4..<7].map { run in Pass.Draw.indexed(.triangle, indexType: .uint16, indexBuffer: indices, indices: run) }
         _ = try await Renderer(device: device).run([.render(into: target) { Pass.RenderCommand.draw(.functions(vertex: "cornered", fragment: "white", library: .pipeline(library)), .batch(halves)) }])
         expectNoDifference(try target.raster(.r8), Raster(width: 8, height: 8) { _, _ in .max })
+    }
+
+    @Test func aCancelledProgramSendsNoFurtherCommand() async throws {
+        let device = try GPU.current.device
+        let renderer = try Renderer(device: device)
+        let (steps, step) = AsyncStream<Int>.makeStream()
+        let passes = (0..<3).map { number in Pass.encode(label: "step \(number)") { _ throws(RenderingError) in step.yield(number) } }
+        try await renderer.offscreen.held(by: #require(device.makeSharedEvent())) {
+            let run = Task { try await renderer.run(passes) }
+            let first = await steps.first { _ in true }
+            run.cancel()
+            await #expect(throws: RenderingError.cancelled) { try await run.value }
+            #expect(first == 0)
+        }
+        _ = try await renderer.run(passes)
+        step.finish()
+        #expect(await Array(steps) == [0, 1, 2])
     }
 
     // --- [TIMING]

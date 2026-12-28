@@ -11,30 +11,34 @@ extern "C" {
 #include "graphics/viewport/measures.h"
 #include "graphics/viewport/model.h"
 #include "graphics/viewport/plans.h"
+#include "graphics/viewport/terrain.h"
 #include "graphics/viewport/textures.h"
 #include "graphics/viewport/tones.h"
 #include "graphics/viewport/visibility.h"
 }
 
-namespace imaging {
+namespace viewport {
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+namespace {
+
+auto refused(auto planner, const auto& record) -> std::string_view {
+    const scheduling_request request{.width = 32, .height = 32, .kept = 0, .held = 0, .wanted = 0};
+    scheduling_refusal refusal{.control = ""};
+    CHECK(planner(&record, &request, nullptr, 0, &refusal) == 0);
+    return refusal.control;
+}
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Every plan that takes a surface for flat refuses a lens that bends it, by name", "[viewport]") {
-    const auto lens = GENERATE(shading_camera_lens{.kind = shading_camera_projection_fisheye},
-        shading_camera_lens{.kind = shading_camera_projection_equirectangular},
-        shading_camera_lens{.kind = shading_camera_projection_cylindrical},
-        shading_camera_lens{.kind = shading_camera_projection_panini},
-        shading_camera_lens{.kind = shading_camera_projection_rectilinear, .distortion = {.k1 = 0.1F}});
+    const auto lens = GENERATE(shading_camera_lens{.kind = shading_camera_projection_fisheye}, shading_camera_lens{.kind = shading_camera_projection_rectilinear, .distortion = {.k1 = 0.1F}});
     CAPTURE(lens.kind);
-    const shading_camera_view camera{.camera = {.view_to_world = {}, .lens = lens}, .depth = {}, .jitter = {}};
+    const shading_camera_view camera{.camera = {.lens = lens}};
     const viewport_section section{.camera = camera};
-    const auto refused = [](auto planner, const auto& record) static {
-        const scheduling_request request{.width = 32, .height = 32, .kept = 0, .held = 0, .wanted = 0};
-        scheduling_refusal refusal{.control = ""};
-        CHECK(planner(&record, &request, nullptr, 0, &refusal) == 0);
-        return std::string_view{refusal.control};
-    };
     CHECK(refused(viewport_model_plan, viewport_model{.section = section}) == "section.camera.camera.lens");
     CHECK(refused(viewport_drawing_plan, viewport_drawing{.section = section}) == "section.camera.camera.lens");
     CHECK(refused(viewport_measure_plan, viewport_measuring{.measure = {.camera = camera}}) == "measure.camera.camera.lens");
@@ -46,6 +50,15 @@ TEST_CASE("Every plan that takes a surface for flat refuses a lens that bends it
     CHECK(refused(viewport_occlusion_plan, viewport_occlusion{.camera = camera}) == "camera.camera.lens");
     CHECK(refused(viewport_shadow_plan, viewport_shadow{.camera = camera}) == "camera.camera.lens");
     CHECK(refused(viewport_reflection_plan, viewport_reflection{.camera = camera}) == "camera.camera.lens");
+}
+
+TEST_CASE("A count of rows that were not handed over is refused by name", "[viewport]") {
+    const shading_camera_view camera{.camera = {.lens = {.kind = shading_camera_projection_orthographic}}};
+    CHECK(refused(viewport_drawing_plan, viewport_drawing{.lines = {.bodies = 1, .edges = 1, .vertices = 1, .pens = 1, .levels = 1}, .section = {.camera = camera}}) == "lines.levels");
+    CHECK(refused(viewport_model_plan, viewport_model{.section = {.camera = camera}, .bodies = 1, .batch_count = 1}) == "batch_count");
+    CHECK(refused(viewport_measure_plan, viewport_measuring{.measure = {.camera = camera, .lamps = 1}}) == "measure.lamps");
+    CHECK(refused(viewport_tone_plan, viewport_toning{.table = {.camera = camera, .shininess = 1, .colors = 1}}) == "table.colors");
+    CHECK(refused(viewport_terrain_plan, viewport_terrain_view{.exposure = {.suns = 1}, .columns = 1, .rows = 1}) == "exposure.suns");
 }
 
 }

@@ -136,7 +136,7 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
     const auto furnish = with<&material_strands::seed>(pulp.fibers, branch(pulp.fibers.seed, seed));
     const Strand_sample web = furnish.sampled<4U * material_strand_visits>(run);
     const Dual<2> fibers = web.area() + expm1(-furnish.density);
-    const auto clouds = [&](const uint lane) { return rough(at, pulp.floc, flocculation, branch(branch(seed, 0U), lane)); };
+    const auto clouds = [&](const uint lane) { return rough(at, patch_wavelength * pulp.floc, flocculation, branch(branch(seed, 0U), lane)); };
     const Dual<2> thinned = (mold.kept > 0.0F ? material_mold::relief(mold.wires, at, held.period) * mold.kept : Dual<2>()) + mold.watermark;
     const Dual<2> gathered = clouds(0U) * pulp.formation + material_mold::relief(mold.ribs, at, held.period) * (1.0F / caliper);
 

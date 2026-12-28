@@ -81,7 +81,7 @@ extension VectorLine {
             let spacing = max(pulses.spacing, 1)
             let length = min(max(pulses.length, 0), spacing)
             let passed = Float(pulses.passed.truncatingRemainder(dividingBy: Double(spacing)))
-            let style = VectorStrokeStyle(startCap: .butt, endCap: .butt, dashes: [length, spacing - length], dashPhase: length / 2 - passed, dashFade: max(0, pulses.fade))
+            let style = VectorStrokeStyle(start: .butt, end: .butt, dashes: [length, spacing - length], dashPhase: length / 2 - passed, dashFade: max(0, pulses.fade))
             return length > 0 ? Pen(path: path, stroke: VectorRibbons.Stroke(width: stroke.width, style: style), color: pulses.color, lean: .zero) : nil
         }
         return [line] + [running].compactMap(\.self)

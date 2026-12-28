@@ -5,7 +5,9 @@ valid:
     - "#ifdef __cplusplus\nextern \"C\" {\n#endif\nstatic inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }\n#ifdef __cplusplus\n}\n#endif"
     - "#pragma once\nnamespace rows { template <typename Step> auto each(int count, Step step) -> void { while (count > 0) { step(--count); } } }"
     - "#pragma once\n#ifndef __METAL_VERSION__\nstatic inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }\n#endif"
+    - "#ifdef __METAL_VERSION__\n#endif\nstatic inline float settled(float error) { for (int round = 0; round < 64 && error > 0.0F; round++) { error = 0.5F * error; } return error; }"
 invalid:
+    - "#ifdef __METAL_VERSION__\n#endif\nstatic inline float settled(float at) { for (; at < 1.0F; at += 0.1F) { } return at; }"
     - 'template <typename Step> static inline uint fold(const uint count, uint state, const Step step) { for (uint index = 0U; index < count; ++index) { state = step(index, state); } return state; }'
     - 'template <uint Most, typename Step> static inline uint walked(uint at, const Step step) { while (at != 0U) { at = step(at); } return at; }'
     - 'template <typename Step> static inline uint walked(uint at, const Step step) { do { at = step(at); } while (at != 0U); return at; }'

@@ -201,8 +201,9 @@ struct Copy {
 struct Layout {
     Plane picture;
     bool direct;
+    bool narrow;
     std::vector<std::optional<Guide>> guides;
-    std::optional<int> memory;
+    std::uint64_t staged;
 };
 
 // --- [NETWORKS]
@@ -302,6 +303,20 @@ auto answered(oidn::DeviceRef& device) -> std::expected<void, Failure> {
         return refused(Cause::failed);
     }
     return refused(Cause::failed);
+}
+
+auto exceeding(std::uint64_t memory, std::uint64_t staged, std::uint64_t network) -> Failure {
+    const auto least = staged + network;
+    return {
+        .cause = Cause::out_of_memory,
+        .message = std::format("memory of {} bytes is less than the {} this picture takes, {} of them for copies that textures over buffers go without", memory, least, staged),
+        .place = "memory",
+        .details = {
+            Detail{.key = SCHEDULING_ERROR_CONTROL_KEY, .value = "memory"},
+            Detail{.key = SCHEDULING_ERROR_VALUE_KEY, .value = static_cast<double>(memory)},
+            Detail{.key = SCHEDULING_ERROR_LEAST_KEY, .value = static_cast<double>(least)}
+        }
+    };
 }
 
 constexpr auto advanced = [](void* context, double done) static noexcept -> bool {
@@ -428,14 +443,12 @@ private:
         const auto when = [this](bool needed) { return needed ? std::optional<denoising_filter&>{*this} : std::nullopt; };
         std::ranges::for_each(when(request.cancelled != nullptr || request.share != nullptr), &denoising_filter::settle);
         queue_.run = run;
-        auto outcome = contain([&] {
-            return arrange(request, false)
-                .or_else([&](Failure refused) {
-                    stages_ = {};
-                    return refused.cause == Cause::out_of_memory ? arrange(request, true) : std::unexpected{std::move(refused)};
-                })
-                .and_then([&](const Layout& layout) { return encode(request, layout); });
-        });
+        const auto attempted = [&](bool narrow) { return arrange(request, narrow).and_then([&](const Layout& layout) { return encode(request, layout); }); };
+        const auto narrowed = [&] {
+            stages_ = {};
+            return attempted(true);
+        };
+        auto outcome = contain([&] { return attempted(false).or_else([&](Failure refused) { return refused.cause == Cause::out_of_memory ? narrowed() : std::unexpected{std::move(refused)}; }); });
         queue_.run = std::make_shared<Run>();
         std::ranges::for_each(when(!outcome), &denoising_filter::settle);
         std::ranges::for_each(when(!outcome && outcome.error().cause != Cause::cancelled), [](denoising_filter& filter) static { filter.networks_ = {}; });
@@ -471,8 +484,9 @@ private:
         };
         const std::array<std::pair<Slot, id<MTLTexture> _Nullable>, 2> guides{{{Slot::albedo, request.albedo}, {Slot::normal, request.normal}}};
         return (direct ? std::expected<Plane, Failure>{*place} : stage(kept, Slot::picture, image, stored(image))).and_then([&](const Plane& picture) {
-            return traverse(guides, guide).and_then([&](std::vector<std::optional<Guide>> placed) {
-                return limit(request.memory).transform([&](std::optional<int> memory) { return Layout{.picture = picture, .direct = direct, .guides = std::move(placed), .memory = memory}; });
+            return traverse(guides, guide).transform([&](std::vector<std::optional<Guide>> placed) {
+                const auto staged = std::ranges::fold_left(stages_, std::uint64_t{}, [](std::uint64_t sum, id<MTLBuffer> _Nullable held) static { return sum + held.length; });
+                return Layout{.picture = picture, .direct = direct, .narrow = narrow, .guides = std::move(placed), .staged = staged};
             });
         });
     }
@@ -490,24 +504,6 @@ private:
             stages_[index] = made;
             return Plane{.buffer = made, .offset = 0U, .row = row, .format = format};
         });
-    }
-
-    auto limit(std::uint64_t memory) const -> std::expected<std::optional<int>, Failure> {
-        const auto staged = std::ranges::fold_left(stages_, std::uint64_t{}, [](std::uint64_t sum, id<MTLBuffer> _Nullable held) static { return sum + held.length; });
-        const auto left = std::saturating_sub(memory, staged) / mebibyte;
-        const auto refused = [&] {
-            return std::unexpected{Failure{
-                .cause = Cause::out_of_memory,
-                .message = std::format("memory of {} bytes cannot hold the copies of the textures, which take {}. Textures over buffers need none", memory, staged),
-                .place = "memory",
-                .details = {
-                    Detail{.key = SCHEDULING_ERROR_CONTROL_KEY, .value = "memory"},
-                    Detail{.key = SCHEDULING_ERROR_VALUE_KEY, .value = static_cast<double>(memory)},
-                    Detail{.key = SCHEDULING_ERROR_LEAST_KEY, .value = static_cast<double>(staged + mebibyte)}
-                }
-            }};
-        };
-        return memory >= mebibyte && left == 0U ? refused() : std::expected<std::optional<int>, Failure>{memory != 0U ? std::optional{std::saturating_cast<int>(left)} : std::nullopt};
     }
 
     // --- [ENCODING]
@@ -530,7 +526,7 @@ private:
     auto encode(const denoising_request& request, const Layout& layout) -> std::expected<void, Failure> {
         const id<MTLTexture> image = request.image;
         const id<MTLTexture> target = request.output != nil ? request.output : image;
-        const auto& [picture, direct, guides, memory] = layout;
+        const auto& [picture, direct, _, guides, _] = layout;
         const auto when = [](bool needed, auto step) static { return needed ? step() : std::expected<void, Failure>{}; };
         const auto cleaned = [](const Guide& guide) static { return guide.cleaned; };
         const auto first = [&](denoising_kind kind, const std::optional<Guide>& guide) {
@@ -559,7 +555,8 @@ private:
         const auto carried = direct && image != target ? std::optional{Copy{.from = image, .into = target}} : std::nullopt;
         auto outside = guides | std::views::join | std::views::filter([](const Guide& guide) static { return guide.copied != nil; }) | std::ranges::to<std::vector>();
         outside.append_range(direct ? std::nullopt : std::optional{Guide{.source = picture, .cleaned = picture, .copied = image}});
-        return traverse(outside, staged)
+        return committed(request, passes.back(), layout)
+            .and_then([&](const oidn::FilterRef&) { return traverse(outside, staged); })
             .and_then([&](std::vector<Copy> pairs) {
                 pairs.append_range(carried);
                 return when(!pairs.empty(), [&] { return copy(pairs); });
@@ -567,27 +564,39 @@ private:
             .and_then([&] {
                 return each(std::views::enumerate(passes), [&](const auto& entry) {
                     const auto& [index, pass] = entry;
-                    return perform(request, pass, memory, Progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span});
+                    return perform(request, pass, layout, Progress{.cancelled = request.cancelled, .share = request.share, .done = static_cast<double>(index) * span, .span = span});
                 });
             })
             .and_then([&] { return when(!direct, [&] { return laid(picture, extent).and_then([&](id<MTLTexture> over) { return copy(std::array{Copy{.from = over, .into = target}}); }); }); });
     }
 
-    auto perform(const denoising_request& request, const Pass& pass, std::optional<int> memory, Progress progress) -> std::expected<void, Failure> {
+    auto perform(const denoising_request& request, const Pass& pass, const Layout& layout, Progress progress) -> std::expected<void, Failure> {
+        const bool followed = progress.cancelled != nullptr || progress.share != nullptr;
+        return committed(request, pass, layout).and_then([&](oidn::FilterRef filter) {
+            filter.setProgressMonitorFunction(followed ? static_cast<oidn::ProgressMonitorFunction>(advanced) : nullptr, &progress);
+            followed ? filter.execute() : filter.executeAsync();
+            return answered(device_);
+        });
+    }
+
+    auto committed(const denoising_request& request, const Pass& pass, const Layout& layout) -> std::expected<oidn::FilterRef, Failure> {
         const id<MTLTexture> image = request.image;
         constexpr auto format = [](const Plane& plane) static { return plane.format; };
+        const bool bounded = request.memory >= mebibyte;
+        const auto left = std::saturating_sub(request.memory, layout.staged) / mebibyte;
+        const bool filled = bounded && left == 0U;
         const Setup setup{
             .kind = pass.kind,
             .quality = request.quality,
             .encoding = pass.kind == denoising_kind_beauty ? request.encoding : denoising_encoding_hdr,
             .clean = pass.clean,
-            .memory = memory,
+            .memory = request.memory != 0U ? std::optional{std::saturating_cast<int>(left)} : std::nullopt,
             .width = image.width,
             .height = image.height,
             .formats = {pass.image.format, pass.albedo.transform(format).value_or(MTLPixelFormatInvalid), pass.normal.transform(format).value_or(MTLPixelFormatInvalid), pass.output.format}
         };
-        const bool followed = progress.cancelled != nullptr || progress.share != nullptr;
-        return network(setup).and_then([&](oidn::FilterRef filter) {
+        const auto room = [](bool holds) static { return holds ? std::expected<void, Failure>{} : failure(Cause::out_of_memory, "the copies of the textures fill the memory stated"); };
+        return room(!filled || layout.narrow).and_then([&] { return network(setup); }).and_then([&](oidn::FilterRef filter) {
             const auto bind = [&](const char* name, const Plane& plane) {
                 filter.setImage(name, device_.newBuffer(plane.buffer), plane.channels(), setup.width, setup.height, plane.offset, pixel_bytes(plane.format), plane.row);
             };
@@ -603,16 +612,31 @@ private:
                     return bind("normal", pass.image);
                 }
             };
+            const auto built = [&] {
+                filter.commit();
+                return answered(device_);
+            };
             bind_image();
             std::ranges::for_each(pass.albedo, std::bind_front(bind, "albedo"));
             std::ranges::for_each(pass.normal, std::bind_front(bind, "normal"));
             bind("output", pass.output);
             filter.set("inputScale", pass.scale > 0.0F ? pass.scale : std::numeric_limits<float>::quiet_NaN());
-            filter.setProgressMonitorFunction(followed ? static_cast<oidn::ProgressMonitorFunction>(advanced) : nullptr, &progress);
-            filter.commit();
-            followed ? filter.execute() : filter.executeAsync();
-            return answered(device_);
+            return room(!filled)
+                .and_then(built)
+                .transform_error(
+                    [&](const Failure& refused) { return bounded && layout.narrow && refused.cause == Cause::out_of_memory ? exceeding(request.memory, layout.staged, least(filter)) : refused; })
+                .transform([&] { return filter; });
         });
+    }
+
+    auto least(oidn::FilterRef filter) -> std::uint64_t {
+        const auto exceeds = [&](int mebibytes) {
+            filter.set("maxMemoryMB", mebibytes + 1);
+            filter.commit();
+            return device_.getError() != oidn::Error::None;
+        };
+        const auto sizes = std::views::indices(std::saturating_cast<int>(queue_.queue.device.recommendedMaxWorkingSetSize / mebibyte));
+        return (static_cast<std::uint64_t>(std::ranges::distance(sizes.begin(), std::ranges::partition_point(sizes, exceeds))) + 1U) * mebibyte;
     }
 
     auto network(const Setup& setup) -> std::expected<oidn::FilterRef, Failure> {

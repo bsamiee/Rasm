@@ -20,7 +20,7 @@ using shading::Ray_path;
 using shading::Received;
 using shading::sample_position;
 using shading::Slope_moments;
-using shading::studio_radiance;
+using shading::Studio;
 using shading::Surroundings;
 using shading::Tangent_plane;
 
@@ -43,7 +43,8 @@ struct Water_room {
 
     auto radiance(const float3 heading, const float slope) const -> float3 {
         const metal_environment around = frame->surroundings;
-        return metal::is_null_texture(around.radiance) ? studio_radiance(metal_studio_photographic, heading.xzy, slope) : Environment{around}.radiance(heading, M_PI_F * slope * slope);
+        const float seen = M_PI_F * slope * slope;
+        return metal::is_null_texture(around.radiance) ? Studio{metal_studio_photographic}.radiance(heading.xzy, seen) : Environment{around}.radiance(heading, seen);
     }
 
     auto irradiance() const -> float3 { return M_PI_F * radiance(upward, 1.0F); }

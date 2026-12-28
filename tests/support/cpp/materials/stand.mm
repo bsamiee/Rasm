@@ -35,6 +35,7 @@
 #include "metal/compute.hpp"
 
 using data::outcomes::each;
+using test::material::made;
 using test::metal::Compute_error;
 using test::metal::Compute_failure;
 using test::metal::ns_string;
@@ -180,13 +181,6 @@ auto panorama(id<MTLDevice> device, const std::filesystem::path& file) -> std::e
 }
 
 // --- [LIBRARY]
-
-template <typename Made, auto Destroy>
-auto made(auto create) -> std::expected<std::shared_ptr<Made>, Compute_error> {
-    Made* value = nullptr;
-    const auto given = test::material::answer([&](const material_error** error) { return create(&value, error); });
-    return test::metal::require(given.status == material_status_done, Compute_failure::command, given.message).transform([&] { return std::shared_ptr<Made>{value, Destroy}; });
-}
 
 auto compiled(const Stand& stand, const std::string& name, NSDictionary* row) -> std::expected<Shown_design, Compute_error> {
     return loaded(stand.folder / "designs" / (name + ".json")).and_then([&](NSData* bytes) {
@@ -347,8 +341,8 @@ auto gathered(const Stand& stand, material_scene& scene, const material_lighting
     return each(std::views::indices(passes), [&](std::uint32_t pass) {
         auto next = shot;
         next.sampling.samples = std::min(samples_at_once, stand.samples - pass * samples_at_once);
-        const auto given = test::material::answer([&](const material_error** error) { return material_scene_render(&scene, &lighting, &next, 1U, &picture, scheduling_pace_shared, nullptr, error); });
-        return test::metal::require(given.status == material_status_done, Compute_failure::command, given.message);
+        return test::material::accepted(
+            test::material::answer([&](const material_error** error) { return material_scene_render(&scene, &lighting, &next, 1U, &picture, scheduling_pace_shared, nullptr, error); }));
     });
 }
 

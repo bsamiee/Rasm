@@ -87,7 +87,8 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
     const constant material_unit_search& search,
     const Search_frame frame,
     const Unit_rows rows) -> void {
-    const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), laid.joints, period));
+    const Unit_module grid = laid.module(period);
+    const Set_out_wall set = laid.set_out(wall, grid.bond);
     const float3 start(laid.start(wall), 0.0F);
     const auto seen = [&](const float3 held) { return float2(held[frame.lanes.x], held[frame.lanes.y]); };
     const auto cornered = [&](const float2 squares) {
@@ -105,9 +106,9 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
             const uint inward = 3U - search.across - search.up;
             const float2 face = whole.zw - whole.xy;
             const bool level = face.x >= face.y;
-            const Unit_draw drawn = laid.drawn(unit, set.choices, object);
+            const Unit_draw drawn = laid.drawn(unit, set.choices, object, grid.tile);
             rows.write(search,
-                unit.size - 1U < laid.bond.sizes.count ? float3(laid.bond.sizes.first[unit.size - 1U].size) : laid.sides(),
+                laid.sides(unit.size),
                 {0.5F * (whole.xy + whole.zw),
                     level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F),
                     level ? face : face.yx,
@@ -155,7 +156,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
         const auto placed = [&](const float2 moved) {
             const auto place = layout.place_unit(part, unit, moved, -INFINITY);
             const uint key = layout.named(place.name);
-            const Unit_identity own = layout.identified(key, place.kind);
+            const Unit_identity own = layout.identified(key, place.kind, place.middle);
             const float2 center = set(place.middle);
             const auto rectangle = [&] {
                 const float2 half_extent = place.half_extent - 0.5F * float2(laid.joint);

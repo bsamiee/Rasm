@@ -120,7 +120,7 @@ public enum MaterialSurface: Sendable {
 
     public convenience init(_ rig: MaterialLibrary.Preset, in library: MaterialLibrary) throws(RenderingError) {
         try RenderingError.require(rig.record.count == MemoryLayout<material_light_rig>.size, .parameters)
-        let arena = Arena()
+        let arena = RecordArena()
         defer { withExtendedLifetime((arena, rig)) {} }
         try unsafe self.init(arena.stored(rig.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: material_light_rig.self) }), in: library)
     }

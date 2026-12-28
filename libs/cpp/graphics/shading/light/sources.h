@@ -156,24 +156,26 @@ static inline auto octahedral_wrapped(const float2 position) -> float2 {
 
 // --- [ENVIRONMENT]
 
-constexpr constant float2 sky_rise(-0.75F, 0.75F);
-constexpr constant float2 softbox_rise(-0.45F, 0.3F);
-
-static inline auto studio_radiance(const metal_studio studio, const float3 direction, const float spread = 0.0F) -> float3 {
-    const float sky = metal::mix(studio.ground, 1.0F, metal::smoothstep(sky_rise.x - spread, sky_rise.y + spread, direction.z));
-    const float upright = metal::smoothstep(softbox_rise.x - spread, softbox_rise.y + spread, direction.z);
-    const float2 away = metal::abs(direction.zx - float2(studio.horizon_height, studio.softbox_side));
-    const float2 width(studio.horizon_width, studio.softbox_width);
-    const float2 blurred = metal::max(width + spread, FLT_MIN);
-    const float2 glow = width / blurred * metal::exp(-away / blurred);
-    return sky * float3(studio.sky) + glow.x * float3(studio.horizon) + glow.y * upright * float3(studio.softbox);
-}
-
 struct Studio {
     metal_studio held;
     float4 turn = float4(0.0F, 0.0F, 0.0F, 1.0F);
 
-    auto arriving(const Mirror_lobe lobe) const -> float3 { return lobe.diffuse ? M_1_PI_F * irradiance(lobe.axis) : studio_radiance(held, rotated(turn, lobe.axis), lobe.slope()); }
+    static constexpr constant float2 sky_rise = float2(-0.75F, 0.75F);
+    static constexpr constant float2 softbox_rise = float2(-0.45F, 0.3F);
+
+    auto radiance(const float3 direction, const float solid_angle = 0.0F) const -> float3 {
+        const float3 facing = rotated(turn, direction);
+        const float spread = metal::sqrt(M_1_PI_F * solid_angle);
+        const float sky = metal::mix(held.ground, 1.0F, metal::smoothstep(sky_rise.x - spread, sky_rise.y + spread, facing.z));
+        const float upright = metal::smoothstep(softbox_rise.x - spread, softbox_rise.y + spread, facing.z);
+        const float2 away = metal::abs(facing.zx - float2(held.horizon_height, held.softbox_side));
+        const float2 width(held.horizon_width, held.softbox_width);
+        const float2 blurred = metal::max(width + spread, FLT_MIN);
+        const float2 glow = width / blurred * metal::exp(-away / blurred);
+        return sky * float3(held.sky) + glow.x * float3(held.horizon) + glow.y * upright * float3(held.softbox);
+    }
+
+    auto arriving(const Mirror_lobe lobe) const -> float3 { return lobe.diffuse ? M_1_PI_F * irradiance(lobe.axis) : radiance(lobe.axis, M_PI_F * lobe.slope() * lobe.slope()); }
 
     auto irradiance(const float3 normal) const -> float3 {
         const float3 facing = rotated(turn, normal);
