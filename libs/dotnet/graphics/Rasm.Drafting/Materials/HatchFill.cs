@@ -130,6 +130,12 @@ public closed record HatchFill {
     public sealed record Spanning : HatchFill {
         internal Spanning(Seq<Seq<(double Along, double Across)>> figures, Option<double> repeat = default) => (Figures, Repeat) = (figures, repeat);
 
+        public static readonly Spanning Quilt = new(
+            [toSeq(Generate.LinearSpacedMap(33, 0d, 1d, static at => (
+                Along: 0.5d * at + 0.08d * double.SinPi(4d * at),
+                Across: 0.5d - 0.5d * double.CosPi(2d * at)))).Strict()],
+            repeat: 0.5d);
+
         public Seq<Seq<(double Along, double Across)>> Figures { get; }
         public Option<double> Repeat { get; }
 

@@ -1,7 +1,6 @@
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Scales;
 using System.Diagnostics.CodeAnalysis;
-using MathNet.Numerics;
 using UnitsNet;
 
 namespace Rasm.Drafting.Materials;
@@ -22,12 +21,6 @@ public closed partial class SectionMaterial {
     public override int GetHashCode() => (Name, Source, Fills).GetHashCode();
 
     // --- [PATTERNS]
-
-    private static HatchFill.Spanning Quilt { get; } = new(
-        [toSeq(Generate.LinearSpacedMap(33, 0d, 1d, static at => (
-            Along: 0.5d * at + 0.08d * double.SinPi(4d * at),
-            Across: 0.5d - 0.5d * double.CosPi(2d * at)))).Strict()],
-        repeat: 0.5d);
 
     private static UnitsNet.Length Pens(int count) => LineWidth.Width025.Width * count;
 
@@ -72,7 +65,7 @@ public closed partial class SectionMaterial {
 
         // --- [INSULATION]
 
-        public static readonly Ncs BlanketInsulation = new("insulation, loose fill or blanket", "07 21 00", Detail(Quilt));
+        public static readonly Ncs BlanketInsulation = new("insulation, loose fill or blanket", "07 21 00", Detail(HatchFill.Spanning.Quilt));
         public static readonly Ncs BoardInsulation = new("insulation, rigid board", "07 21 00", Detail(Ruled(0, 5, (0, [])).Combine(Ruled(90, 5, (0, [])))));
 
         // --- [GROUND]
@@ -124,7 +117,7 @@ public closed partial class SectionMaterial {
 
         public static readonly Din Glass = new("SN51", "Glas", Always(Motif(32,
             (2, 2, 8, 8), (6, 2, 12, 8), (10, 2, 16, 8), (18, 18, 24, 24), (22, 18, 28, 24), (26, 18, 32, 24))));
-        public static readonly Din Insulation = new("SN55", "Dämmstoff", Always(Quilt));
+        public static readonly Din Insulation = new("SN55", "Dämmstoff", Always(HatchFill.Spanning.Quilt));
 
         private static Seq<(Option<DrawingScale> Above, HatchFill Fill)> Always(HatchFill fill) => [(None, fill)];
     }
