@@ -88,8 +88,8 @@ typedef struct SUBJECT(motion) simulation_foam_frame {
     effect_water_window before MEANING("Region the foam before it lay on, as simulation_foam_window answered it then");
     effect_water_bands bands MEANING("Bands of the waves given");
     uint32_t side PARAMETER(parameter_unit_one, 1, 4096, "Cells along a side of each ring") USUAL(256, 1024);
-    double time PARAMETER(parameter_unit_second, -1.0e9, 1.0e9, "Moment the frame ends at");
     float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the foam before it");
+    double time PARAMETER(parameter_unit_second, -1.0e9, 1.0e9, "Moment the frame ends at");
 } simulation_foam_frame;
 
 #endif

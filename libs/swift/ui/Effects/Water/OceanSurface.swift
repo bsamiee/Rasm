@@ -92,7 +92,7 @@ public import SimulationLayout
         let side = UInt32(clamping: foamResolution)
         func window(at time: Double) -> effect_water_window { withUnsafePointer(to: foam) { foam in withUnsafePointer(to: bands) { bands in unsafe simulation_foam_window(foam, bands, side, time) } } }
         func plan(of step: SimulationStep, after before: effect_water_window, on stream: Pass.Plan.Stream, under waves: (any MTLTexture)? = nil) -> Pass.Plan {
-            let frame = simulation_foam_frame(foam: foam, before: before, bands: bands, side: side, time: step.time, interval: Float(step.seconds))
+            let frame = simulation_foam_frame(foam: foam, before: before, bands: bands, side: side, interval: Float(step.seconds), time: step.time)
             return Pass.Plan(
                 unsafe simulation_foam_plan, frame, size: SIMD2(foamResolution, foamResolution), reading: [simulation_foam_role.waves: waves.map { waves in .texture(waves) }], stream: stream,
                 step: step.index, library: .bundle(EffectLibrary.bundle))
