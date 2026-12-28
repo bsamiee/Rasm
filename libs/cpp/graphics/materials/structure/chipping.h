@@ -89,7 +89,9 @@ inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, c
     return held.with<&Surface_state::unit, &Surface_state::wear>(unit, metal::max(held.wear, broken.value));
 }
 
-[[gnu::always_inline]] inline auto material_chipping::lost(const Surface_state held) const -> Dual<2> { return lost(held.edge, shape_coverage(held.edge), held.stock, held.element).loss; }
+[[gnu::always_inline]] inline auto material_chipping::lost(const Surface_state held) const -> Dual<2> {
+    return lost(max(held.edge, -held.pieces.wall().distance.field()), shape_coverage(held.edge), held.stock, held.element ^ held.pieces.finest().key).loss;
+}
 
 [[gnu::always_inline]] inline auto material_chipping::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     constexpr float lip = 0x1p-4F;
