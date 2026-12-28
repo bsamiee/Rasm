@@ -67,7 +67,9 @@ static inline auto depth_through(const Dual<2> worn, const Dual<2> laid, const D
 // --- [SURFACES]
 
 [[gnu::always_inline]] static inline auto lowered(const Surface_state held, const Dual<2> loss) -> Surface_state {
-    return held.raised(-loss).with<&Surface_state::pieces, &Surface_state::taken>(held.pieces.lowered(loss.value), held.taken + loss.value);
+    const float depth = metal::max(held.recess_extent.x - loss.value, 0.0F);
+    return held.raised(-loss).with<&Surface_state::pieces, &Surface_state::taken, &Surface_state::recess, &Surface_state::recess_extent>(
+        held.pieces.lowered(loss.value), held.taken + loss.value, max(held.recess - loss, 0.0F), depth > 0.0F ? float2(depth, held.recess_extent.y) : float2(0.0F));
 }
 
 template <typename Event>

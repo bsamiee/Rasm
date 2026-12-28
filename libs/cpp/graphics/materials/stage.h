@@ -239,6 +239,7 @@ struct Surface_state {
     float constituent_breadth MEANING("Meters that grain is wide, infinite where the body has none") = INFINITY;
     Dual<2> constituent_cleavage MEANING("Meters to the plane that grain splits along, through its middle, 0 where the body has none"){};
     Dual<2> recess MEANING("Meters the face lies below the ground a groove, a scratch or an engraving was cut into"){};
+    float2 recess_extent MEANING("Depth and width in meters of the deepest marks below that ground, 0 where none states them"){};
     Band_spectrum conductor MEANING("Reflectance of the metal in 8 bands, 0 where only its color is known"){};
     float taken MEANING("Meters events took off here so far") = 0.0F;
     Differential leveled MEANING("Meters the line of the face came down under tools that plane it, as a grind, a polish or feet, which a chip or a dent leaves alone"){};
