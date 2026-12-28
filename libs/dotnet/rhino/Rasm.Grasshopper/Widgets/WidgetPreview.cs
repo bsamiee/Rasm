@@ -13,7 +13,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Eto;
-using Rhino;
 using Rhino.Display;
 
 namespace Rasm.Grasshopper.Widgets;
@@ -22,42 +21,19 @@ namespace Rasm.Grasshopper.Widgets;
 
 internal sealed record WidgetPreview(
     Guises Guises, DisplayRules Rules, bool Wires, bool Meshes, bool Visible, bool Selected, bool Highlighted, ObjectDisplayStyle Style) {
-    private sealed class DisplayWatch(DocumentDisplay display) {
-        private readonly Ref<HashMap<object, Action<Unit>>> _listeners = Ref(HashMap<object, Action<Unit>>());
-        private readonly Ref<Option<(Guises Guises, DisplayRules Rules, bool Enabled, bool OnlySelected, bool Wires, bool Meshes)>> _seen =
-            Ref(Option<(Guises, DisplayRules, bool, bool, bool, bool)>.None);
-
-        internal IO<Unit> Subscribe(Action<Unit> deliver)
-            => Scopes.Acquired(
-                (from token in IO.lift(static () => new object())
-                 from prior in _listeners.Exchange(held => held.Add(token, deliver))
-                 from attached in when(prior.IsEmpty, IO.lift(() => RhinoApp.Idle += Observed)).As()
-                 select token).OnMainThread,
-                token => (from prior in _listeners.Exchange(held => held.Remove(token))
-                          from detached in when(prior.Count is 1 && prior.ContainsKey(token), IO.lift(() => RhinoApp.Idle -= Observed) >> _seen.Exchange(static _ => None).Map(unit)).As()
-                          select unit).OnMainThread).Map(unit);
-
-        private void Observed(object? sender, EventArgs args)
-            => ignore(Session.Run(
-                from current in IO.lift(() => Some((Guises: display.Guises ?? Defaults.UserDefault, Rules: display.CurrentRuleSet,
-                    display.Enabled, display.OnlySelected, Wires: display.DrawWires, Meshes: display.DrawMeshes)))
-                from prior in _seen.Exchange(_ => current)
-                from notified in when(prior != current, IO.lift(() => toSeq(_listeners.Value.Values).Iter(listener => listener(unit)))).As()
-                select unit, nameof(WidgetPreview)));
-    }
-
     private static readonly WidgetStyle s_faceOnly = Masked(new() {
         Stroke = WidgetPaint.Transparent, Halo = WidgetPaint.Transparent, HaloWidth = 0d,
         Width = Some<Scalar>(0d), OccludedOpacity = 0d,
     });
     private static readonly WidgetStyle s_wireOnly = Masked(new() { Fill = WidgetPaint.Transparent, Preview = WidgetPaint.Transparent });
-    private static readonly ConditionalWeakTable<DocumentDisplay, DisplayWatch> s_watches = [];
+    private static readonly ConditionalWeakTable<DocumentDisplay, HostEvent<Unit>> s_watches = [];
 
     internal Option<DisplayCache> Cache { get; init; }
     internal HashMap<Guid, Color> Overrides { get; init; }
 
     internal static HostEvent<Unit> Changed(DocumentDisplay display)
-        => new(nameof(WidgetPreview), s_watches.GetValue(display, static settings => new DisplayWatch(settings)).Subscribe);
+        => s_watches.GetValue(display, static shown => MainLoop.Idle.Distinct(static _ => unit, _ => (Guises: shown.Guises ?? Defaults.UserDefault, Rules: shown.CurrentRuleSet,
+            shown.Enabled, shown.OnlySelected, Wires: shown.DrawWires, Meshes: shown.DrawMeshes)).Shared());
 
     internal static WidgetPreview Of(IDocumentObject owner, DocumentDisplay display, DisplayRules rules) {
         bool meshes = display.DrawMeshes && owner.DisplayStyle is not (ObjectDisplayStyle.Wireframe or ObjectDisplayStyle.BoundingBox or ObjectDisplayStyle.BoundingBoxCorners);

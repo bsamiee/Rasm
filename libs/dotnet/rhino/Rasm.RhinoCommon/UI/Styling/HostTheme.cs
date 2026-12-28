@@ -101,6 +101,6 @@ public static class HostTheme {
     // --- [CHANGES]
 
     public static IO<Unit> Applied(Option<Control> owner, IO<Unit> apply)
-        => RhinoAppearance.Applied(owner, apply, RhinoAppearance.Changed + HostEvent.Of<EventHandler, EventArgs>(
-            static handler => DisplayChoice.Changed += handler, static handler => DisplayChoice.Changed -= handler, static deliver => (_, args) => deliver(args)).Signal());
+        => RhinoAppearance.Applied(owner, apply, RhinoAppearance.Changed + HostEvent.Of(
+            static handler => DisplayChoice.Changed += handler, static handler => DisplayChoice.Changed -= handler));
 }

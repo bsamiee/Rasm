@@ -39,8 +39,7 @@ public static class InstalledPlugins {
         => HostEvent.Of(add, remove, kind.ToString()).Choose(args => Some(new PluginChange(kind, Some(args.Location), args.State, PluginServer.LoadState)));
 
     private static HostEvent<PluginChange> Raised(PluginEvent kind, Action<EventHandler> add, Action<EventHandler> remove)
-        => HostEvent.Of<EventHandler, PluginChange>(add, remove,
-            deliver => (_, _) => deliver(new PluginChange(kind, None, PluginServer.State, PluginServer.LoadState)), kind.ToString());
+        => HostEvent.Of(add, remove, kind.ToString()).Choose(_ => Some(new PluginChange(kind, None, PluginServer.State, PluginServer.LoadState)));
 
     // --- [READINESS]
 

@@ -316,7 +316,6 @@ public sealed record RhinoTheme(string Name) {
     // --- [SIGNALS]
 
     public static HostEvent<Unit> Changed { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static handler => ThemeSettings.ThemeChanged += handler, static handler => ThemeSettings.ThemeChanged -= handler,
-                static react => (_, args) => react(args)).Signal()
+        HostEvent.Of(static handler => ThemeSettings.ThemeChanged += handler, static handler => ThemeSettings.ThemeChanged -= handler)
             + AppSettings.Changed;
 }

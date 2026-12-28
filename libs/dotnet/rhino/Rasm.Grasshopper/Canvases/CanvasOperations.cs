@@ -229,8 +229,7 @@ public static class CanvasOperations {
     }
 
     internal static HostEvent<Unit> DocumentChanged(Canvas canvas)
-        => HostEvent.Of<EventHandler, Unit>(handler => canvas.DocumentChanged += handler, handler => canvas.DocumentChanged -= handler,
-            static deliver => (_, _) => deliver(unit));
+        => HostEvent.Of(handler => canvas.DocumentChanged += handler, handler => canvas.DocumentChanged -= handler);
 
     internal static IO<Unit> Follow(Canvas canvas, IO<Unit> refresh)
         => DocumentChanged(canvas).Within(_ => refresh) >> canvas.InDocument(document => ModelChanged(canvas, document).PerTurn().Within(_ => refresh));
@@ -239,8 +238,7 @@ public static class CanvasOperations {
         => document.Undo.Changed
             + HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStarted += handler, handler => document.Solution.SolutionStarted -= handler).Signal()
             + HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler, handler => document.Solution.SolutionStopped -= handler).Signal()
-            + HostEvent.Of<EventHandler, Unit>(handler => canvas.DocumentModified += handler, handler => canvas.DocumentModified -= handler,
-                static deliver => (_, _) => deliver(unit))
+            + HostEvent.Of(handler => canvas.DocumentModified += handler, handler => canvas.DocumentModified -= handler)
             + HostEvent.Of<ObjectEventArgs>(handler => document.Objects.ObjectLayoutChanged += handler, handler => document.Objects.ObjectLayoutChanged -= handler).Signal()
             + HostEvent.Of<ObjectNameEventArgs>(handler => document.Objects.ObjectNameChanged += handler, handler => document.Objects.ObjectNameChanged -= handler).Signal()
             + HostEvent.Of<ObjectEventArgs>(handler => document.Objects.ObjectEnabledChanged += handler, handler => document.Objects.ObjectEnabledChanged -= handler).Signal()
