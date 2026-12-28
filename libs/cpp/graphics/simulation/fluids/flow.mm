@@ -12,6 +12,7 @@ using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
+using graphics::scheduling::Fill;
 using graphics::scheduling::filled;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
@@ -41,6 +42,7 @@ using graphics::simulation::within;
 constexpr auto bundle = 4UZ;
 constexpr auto line_radix = 16UZ;
 constexpr auto even_share = 0.01F;
+constexpr auto most_parts = 255.0F;
 
 enum class Draft : std::uint8_t { matter, loads, vorticity, acceleration, predicted, provisional, drained };
 
@@ -66,8 +68,8 @@ auto drives(const simulation_fluid_scene& scene, float frame, std::span<const si
     const auto& air = scene.air;
     const packed_float2 always{0.0F, std::numeric_limits<float>::infinity()};
     const auto length = [](packed_float3 way) static { return std::hypot(way.x, way.y, way.z); };
-    const auto weighed = [&](packed_float2 active, float speed, float force, float excess, float smoke) {
-        const auto surplus = 1.0F / simulation_matter_volume(air, excess) - 1.0F + smoke / air.density;
+    const auto weighed = [&](packed_float2 active, float speed, float force, float excess, float smoke, float lighter = 0.0F) {
+        const auto surplus = 1.0F / simulation_matter_volume(air, excess, lighter) - 1.0F + smoke / air.density;
         const auto pushed = (std::abs(fluid.buoyancy * surplus) * length(fluid.gravity) + force / air.density) / (1.0F + surplus);
         return Fluid::Drive{.active = active, .speed = speed + frame * pushed, .uneven = std::abs(surplus)};
     };
@@ -79,7 +81,8 @@ auto drives(const simulation_fluid_scene& scene, float frame, std::span<const si
             source.push > 0.0F ? length(source.velocity) : 0.0F,
             length(source.force),
             given(matter.temperature - (toward ? air.temperature : 0.0F), rates.temperature),
-            given(matter.smoke, rates.smoke));
+            given(matter.smoke, rates.smoke),
+            scene.fuel != nullptr ? std::min(given(matter.fuel, rates.fuel), 1.0F) * simulation_fuel_lightness(*scene.fuel) : 0.0F);
     };
     const auto moved = [&](const simulation_body& body) {
         return weighed(always, length(body.velocity) + length(body.spin) * length(body.shape.extent), 0.0F, body.warming > 0.0F ? body.temperature - air.temperature : 0.0F, 0.0F);
@@ -160,6 +163,11 @@ auto Fluid::scene(const simulation_fluid_scene& stated, float frame) const -> st
 
 // --- [PRESSURE]
 
+auto Fluid::sealed() const -> bool {
+    return std::ranges::none_of(std::views::indices(3UZ),
+        [&](std::size_t axis) { return along(cells(), axis) > 1U && (std::span{domain_.lower}[axis] == simulation_side_open || std::span{domain_.upper}[axis] == simulation_side_open); });
+}
+
 auto Fluid::lines() const -> std::vector<Line> {
     const std::span lower{domain_.lower};
     const std::span upper{domain_.upper};
@@ -203,8 +211,8 @@ auto Fluid::transformed(const Level& finest) const -> std::vector<Pass> {
 
 // --- [STEPS]
 
-auto Fluid::divided(const Scene& scene, const Drafts& drafts, const State& from, const State& into, Span span) const -> std::vector<Pass> {
-    const auto& [levels, color, age] = drafts;
+auto Fluid::divided(const Scene& scene, const Drafts& drafts, const State& from, const State& into, Span span) const -> std::vector<scheduling::Step> {
+    const auto& [levels, balance, color, age] = drafts;
     const auto& [faces, walls, skins] = into.enclosure;
     const auto& sources = scene.sources;
     const auto& finest = levels.front();
@@ -217,21 +225,44 @@ auto Fluid::divided(const Scene& scene, const Drafts& drafts, const State& from,
     const auto provisional = drafted(Draft::provisional);
     const auto drained = drafted(Draft::drained);
     const auto curl = scene.fluid.confinement > 0.0F ? drafted(Draft::vorticity) : nil;
-    const Argument placed{
-        .slot = 0U,
-        .value = bytes(simulation_fluid_step{
-            .domain = domain_,
-            .fluid = scene.fluid,
-            .air = scene.air,
-            .fuel = scene.fuel,
-            .time = static_cast<float>(span.start),
-            .interval = span.interval,
-            .sources = sources.count,
-            .even = span.even ? 1U : 0U
-        })
+    const auto moved = span.first && from.enclosure.faces != faces ? from.enclosure.faces : nil;
+    const auto placed = [&](std::uint32_t part) {
+        return Argument{
+            .slot = 0U,
+            .value = bytes(simulation_fluid_step{
+                .domain = domain_,
+                .fluid = scene.fluid,
+                .air = scene.air,
+                .fuel = scene.fuel,
+                .time = static_cast<float>(span.start),
+                .interval = span.interval,
+                .rebased = span.first ? from.air.temperature - scene.air.temperature : 0.0F,
+                .sources = sources.count,
+                .even = span.even ? 1U : 0U,
+                .sealed = sealed() ? 1U : 0U,
+                .parts = span.parts,
+                .part = part,
+                .turn = span.turn
+            })
+        };
     };
-    const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, double weight = 1.0) {
-        return Pass{.kernel = {.name = kernel}, .grid = grid, .textures = std::move(textures), .arguments = {placed}, .weight = weight};
+    const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, double weight = 1.0, std::uint32_t part = 0U) {
+        return Pass{.kernel = {.name = kernel}, .grid = grid, .textures = std::move(textures), .arguments = {placed(part)}, .weight = weight};
+    };
+    const auto balanced = [&](Pass summed, std::size_t slot) {
+        summed.arguments.push_back({.slot = slot, .value = Range{.buffer = balance}});
+        return summed;
+    };
+    const auto carried = [&](std::uint32_t part) {
+        const std::array<id<MTLTexture> _Nullable, 3> draft{matter, color, age};
+        const std::array<id<MTLTexture> _Nullable, 3> state{into.matter, into.color, into.age};
+        const auto& [held, held_color, held_age] = part % 2U == 0U ? draft : state;
+        const auto& [next, next_color, next_age] = part % 2U == 0U ? state : draft;
+        return pass("simulation_matter_carry",
+            fine,
+            {next, next_color, next_age, held, held_color, held_age, into.velocity, faces, drained, provisional, into.pressure, loads, into.burning},
+            color != nil || age != nil ? 12.0 : 6.0,
+            part);
     };
     const auto fed = [&](Pass fields) {
         fields.arguments.push_back({.slot = 1U, .value = sources.records});
@@ -247,22 +278,20 @@ auto Fluid::divided(const Scene& scene, const Drafts& drafts, const State& from,
         return passes;
     };
     const auto averaged = static_cast<double>(count_of(fine) / count_of(finest.cells));
-    std::vector passes{
-        fed(pass("simulation_matter_change", fine, {matter, color, age, into.burning, from.matter, from.color, from.age, faces, skins})),
+    std::vector<scheduling::Step> passes{
+        Fill{.range = Range{.buffer = balance}},
+        fed(pass("simulation_matter_change", fine, {matter, color, age, into.burning, from.matter, from.color, from.age, faces, skins, moved, from.velocity})),
         pass("simulation_matter_weigh", finest.cells, {loads, matter, into.burning}, averaged),
     };
     passes.append_range(filled(curl).transform([&](id<MTLTexture> target) { return pass("simulation_vorticity", finest.cells, {target, from.velocity}); }));
-    passes.push_back(fed(pass("simulation_forces", finest.cells, {acceleration, from.velocity, curl, loads, scene.force})));
+    passes.push_back(balanced(fed(pass("simulation_forces", finest.cells, {acceleration, from.velocity, curl, loads, scene.force, faces})), 2U));
     passes.push_back(pass("simulation_velocity_predict", finest.cells, {predicted, from.velocity, faces}));
     passes.push_back(pass("simulation_velocity", finest.cells, {provisional, from.velocity, faces, predicted, acceleration, loads, walls}));
-    passes.push_back(pass("simulation_divergence", finest.cells, {finest.source, provisional, faces, walls, acceleration}));
+    passes.push_back(balanced(pass("simulation_divergence", finest.cells, {finest.source, provisional, faces, walls, acceleration}), 1U));
     passes.append_range((span.even ? transformed(finest) : iterated()) | std::views::as_rvalue);
     passes.push_back(pass("simulation_project", finest.cells, {into.velocity, provisional, into.pressure, loads, faces, walls}));
-    passes.push_back(pass("simulation_matter_drain", fine, {drained, into.velocity, faces, provisional, into.pressure, loads, into.burning}, 6.0));
-    passes.push_back(pass("simulation_matter_carry",
-        fine,
-        {into.matter, into.color, into.age, matter, color, age, into.velocity, faces, drained, provisional, into.pressure, loads, into.burning},
-        color != nil || age != nil ? 12.0 : 6.0));
+    passes.push_back(pass("simulation_matter_drain", fine, {drained, into.velocity, faces, provisional, into.pressure, loads}, 6.0));
+    passes.append_range(std::views::indices(span.parts) | std::views::transform(carried));
     return passes;
 }
 
@@ -327,18 +356,26 @@ auto Fluid::stepped(Step& step, const Scene& scene, const State& before) const -
     const auto narrowest = std::ranges::min(std::views::indices(3UZ) | std::views::transform([&](std::size_t axis) {
         return along(cells(), axis) > 1U ? dimensions(domain_)[axis] / static_cast<float>(along(cells(), axis)) : std::numeric_limits<float>::infinity();
     }));
-    const auto crossed = std::fmax(found(before, simulation_measure_crossed), driven(scene, step.moment, &Drive::speed) / narrowest) * static_cast<float>(resolution_.refinement) * frame;
+    const auto crossed = std::fmax(found(before, simulation_measure_crossed), driven(scene, step.moment, &Drive::speed) / narrowest) * frame;
     const auto steps = static_cast<std::uint32_t>(std::clamp(std::ceil(crossed / resolution_.courant), 1.0F, static_cast<float>(resolution_.steps)));
+    const auto parts = static_cast<std::uint32_t>(std::clamp(std::ceil(crossed * static_cast<float>(resolution_.refinement) / static_cast<float>(steps)), 1.0F, most_parts)) | 1U;
     const auto span = [&](std::uint32_t at) {
         const auto interval = frame / static_cast<float>(steps);
-        return Span{.start = step.moment.start() + at * static_cast<double>(interval), .interval = interval, .even = even};
+        return Span{
+            .start = step.moment.start() + at * static_cast<double>(interval),
+            .interval = interval,
+            .even = even,
+            .parts = parts,
+            .turn = static_cast<std::uint32_t>(step.moment.frame) * steps + at,
+            .first = at == 0U
+        };
     };
     Fresh fresh{step.pool};
     Fresh scratch{step.pool};
     auto next = furnished(fresh, scene);
     next.interval = span(0U).interval;
     const auto like = [&](id<MTLTexture> _Nullable held) { return held != nil ? scratch.image(volume(held.pixelFormat, extent(held))) : nil; };
-    Drafts drafts{.levels = levels_, .color = like(next.color), .age = like(next.age)};
+    Drafts drafts{.levels = levels_, .balance = scratch.room<simulation_balance>(1U), .color = like(next.color), .age = like(next.age)};
     drafts.levels.front().pressure = next.pressure;
     std::ranges::for_each(drafts.levels, [&](Level& level) { level.faces = even ? nil : scratch.image(volume(MTLPixelFormatRGBA16Float, level.cells)); });
     const auto solved = [&](const State& into) {

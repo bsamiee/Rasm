@@ -23,6 +23,12 @@ enum { simulation_most_sources = 1024, simulation_most_refinement = 8, simulatio
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_measure : uint32_t { simulation_measure_crossed, simulation_measure_uneven, simulation_measures } simulation_measure;
 
+typedef struct simulation_balance {
+    uint32_t swelled MEANING("Sum over the open cells of a sealed box of the share each grows by, in whole numbers, so any order of adding gives the same")[2];
+    uint32_t cells MEANING("Open cells counted");
+    uint32_t reserved;
+} simulation_balance;
+
 typedef struct simulation_fluid_source {
     simulation_shape shape;
     simulation_matter matter MEANING("What the source gives");
@@ -63,14 +69,20 @@ typedef struct simulation_fluid_step {
     simulation_fuel fuel;
     float time;
     float interval;
+    float rebased MEANING("Kelvin the stored heat gains, where the air it was counted from changed");
     uint32_t sources PARAMETER(parameter_unit_one, 0, simulation_most_sources, "Sources bound beside the step");
     uint32_t even MEANING("1 where pressure moves hot and cold matter alike, as the transform solves it. The weight that lifts and sinks stays true");
+    uint32_t sealed MEANING("1 where no side of the box lets matter out");
+    uint32_t parts MEANING("Parts the step carries matter in, so none crosses more than one of its cells at once");
+    uint32_t part MEANING("Part this pass carries, counted from 0");
+    uint32_t turn MEANING("Number of the step, which spreads what half floats round off evenly in time");
 } simulation_fluid_step;
 
 static_assert(sizeof(simulation_fluid_source) == 168U && alignof(simulation_fluid_source) == 8U);
 static_assert(__builtin_offsetof(simulation_fluid_source, rates) == 84U && __builtin_offsetof(simulation_fluid_source, push) == 120U && __builtin_offsetof(simulation_fluid_source, active) == 140U);
 static_assert(sizeof(simulation_fluid_parameters) == 84U && alignof(simulation_fluid_parameters) == 4U && __builtin_offsetof(simulation_fluid_parameters, viscosity) == 52U);
-static_assert(sizeof(simulation_fluid_step) == 192U && alignof(simulation_fluid_step) == 4U && __builtin_offsetof(simulation_fluid_step, time) == 176U);
+static_assert(sizeof(simulation_fluid_step) == 220U && alignof(simulation_fluid_step) == 4U && __builtin_offsetof(simulation_fluid_step, time) == 184U);
+static_assert(sizeof(simulation_balance) == 16U && alignof(simulation_balance) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -98,7 +110,7 @@ typedef struct simulation_fluid simulation_fluid;
 typedef struct simulation_resolution {
     float cell PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a velocity cell. An axis shorter than one cell is flat");
     uint32_t refinement PARAMETER(parameter_unit_one, 1, simulation_most_refinement, "Cells of the matter along one velocity cell");
-    float courant PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Most cells matter crosses in one step") USUAL(1.0F, 3.0F);
+    float courant PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Most velocity cells the flow crosses in one step. The matter keeps pace at any number") USUAL(1.0F, 3.0F);
     uint32_t steps PARAMETER(parameter_unit_one, 1, simulation_most_steps, "Most steps one frame is divided into");
     uint32_t cycles PARAMETER(parameter_unit_one, 1, simulation_most_cycles, "Multigrid cycles that solve the pressure of one step") USUAL(1.0F, 4.0F);
     simulation_solver solver MEANING("Automatic takes the transform while no wall stands in the flow and all of it is about as heavy. The transform refuses a scene with walls, and moves hot and cold "
@@ -138,6 +150,27 @@ struct Flow {
         return along_axes([&](const uint axis) { return component(place, axis); });
     }
 
+    auto change(const float3 place, const uint axis) const -> float3 {
+        const float3 along = float3(axis_unit(axis));
+        return ((*this)(place + along) - (*this)(place - along)) / (2.0F * grid.spacing[axis]);
+    }
+
+    auto spin(const float3 place) const -> float3 {
+        const float3 x = change(place, 0U);
+        const float3 y = change(place, 1U);
+        const float3 z = change(place, 2U);
+        return {y.z - z.y, z.x - x.z, x.y - y.x};
+    }
+
+    auto strain(const float3 place) const -> float {
+        const float3 x = change(place, 0U);
+        const float3 y = change(place, 1U);
+        const float3 z = change(place, 2U);
+        const float3 stretched(x.x, y.y, z.z);
+        const float3 sheared(x.y + y.x, y.z + z.y, z.x + x.z);
+        return metal::sqrt(2.0F * metal::length_squared(stretched) + metal::length_squared(sheared));
+    }
+
     auto open(const float3 place) const -> float { return metal::is_null_texture(faces) ? 1.0F : faces.sample(grid_linear, grid.coordinate(place)).w; }
 
     auto departed(const float3 place, const float interval) const -> float3 {
@@ -163,6 +196,8 @@ struct Heaviness {
 
     auto yielding(const float surplus) const -> float { return even ? 1.0F : 1.0F / (1.0F + surplus); }
 };
+
+static inline auto gas_of(const simulation_fluid_step step) -> Gas { return {step.air, simulation_fuel_lightness(step.fuel)}; }
 
 struct Moment {
     simulation_fluid_step record;
@@ -217,10 +252,15 @@ extern "C" {
     return metal::max(metal::min(source.active.y - time, interval) - metal::max(source.active.x - time, 0.0F), 0.0F);
 }
 
-[[gnu::always_inline]] static inline auto supplied(const simulation_fluid_source source, const float3 point, const float width, const float time, const float active) -> float {
-    const float share = active > 0.0F ? occupied(source.shape, point, width) : 0.0F;
+[[gnu::always_inline]] static inline auto supplied(const simulation_fluid_source source, const Grid grid, const float3 point, const float time, const float active) -> float {
+    const simulation_shape held = resolved_shape(source.shape, grid);
+    const float share = active > 0.0F ? occupied(held, point, grid.narrowest()) : 0.0F;
     const auto patchy = [&] { return metal::saturate(1.0F - source.variation * (0.5F - gradient_noise(float4(point / source.patch, time / source.patch_life), source.seed))); };
-    return share > 0.0F && source.variation > 0.0F ? share * patchy() : share;
+    const auto given = [&] {
+        const float filled = source.shape.kind == simulation_shape_kind_solid ? safe_div(shape_content(source.shape, grid, 0.0F), shape_content(held, grid, grid.narrowest())) : 1.0F;
+        return share * filled * (source.variation > 0.0F ? patchy() : 1.0F);
+    };
+    return share > 0.0F ? given() : 0.0F;
 }
 
 #endif

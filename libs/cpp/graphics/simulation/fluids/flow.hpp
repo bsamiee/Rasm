@@ -87,6 +87,7 @@ private:
 
     struct Drafts {
         std::vector<Level> levels;
+        id<MTLBuffer> balance;
         id<MTLTexture> _Nullable color;
         id<MTLTexture> _Nullable age;
     };
@@ -95,6 +96,9 @@ private:
         double start;
         float interval;
         bool even;
+        std::uint32_t parts{1U};
+        std::uint32_t turn{};
+        bool first{};
     };
 
     Fluid(const simulation_domain& domain, const simulation_resolution& resolution, std::vector<Level> levels, scheduling::Transients drafts)
@@ -102,12 +106,13 @@ private:
 
     auto cells() const -> MTLSize { return levels_.front().cells; }
 
+    auto sealed() const -> bool;
     auto lines() const -> std::vector<Line>;
     auto direct(bool fenced) const -> bool;
     auto transformed(const Level& finest) const -> std::vector<scheduling::Pass>;
     auto furnished(Fresh& fresh, const Scene& scene) const -> State;
     auto enclosed(Step& step, const Scene& scene, State state) const -> std::expected<State, scheduling::Failure>;
-    auto divided(const Scene& scene, const Drafts& drafts, const State& from, const State& into, Span span) const -> std::vector<scheduling::Pass>;
+    auto divided(const Scene& scene, const Drafts& drafts, const State& from, const State& into, Span span) const -> std::vector<scheduling::Step>;
     auto measured(const Scene& scene, const State& state, Span span) const -> scheduling::Pass;
 
     simulation_domain domain_;

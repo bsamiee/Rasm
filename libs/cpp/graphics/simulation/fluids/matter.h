@@ -30,7 +30,9 @@ typedef struct simulation_matter_rates {
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_supply : uint32_t {
     simulation_supply_toward MEANING("Matter inside reaches the values, each at its rate"),
-    simulation_supply_added MEANING("Each value times its rate is added every second. The temperature is then a rise")
+    simulation_supply_added MEANING(
+        "Each value times its rate is added every second. The temperature is then a rise, and fuel and burned gas are counted against gas as heavy as the air at rest, so a burner gives "
+        "the same mass however thin its own flame has made the gas there")
 } simulation_supply;
 
 static_assert(sizeof(simulation_air) == 16U && alignof(simulation_air) == 4U);
@@ -39,10 +41,10 @@ static_assert(sizeof(simulation_matter_rates) == 20U && alignof(simulation_matte
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline float simulation_matter_volume(const simulation_air air, const float excess) {
+static inline float simulation_matter_volume(const simulation_air air, const float excess, const float lighter) {
     const float densest = 0x1p-6F;
     const float grown = 1.0F + excess * (air.expansion > 0.0F ? air.expansion : 1.0F / air.temperature);
-    return grown > densest ? grown : densest;
+    return (grown > densest ? grown : densest) * (1.0F + lighter);
 }
 
 #ifdef __METAL_VERSION__
@@ -65,8 +67,9 @@ struct Matter {
 
 struct Gas {
     simulation_air air;
+    float lightness;
 
-    auto volume(const Matter matter) const -> float { return simulation_matter_volume(air, matter.excess); }
+    auto volume(const Matter matter) const -> float { return simulation_matter_volume(air, matter.excess, lightness * matter.fuel); }
 
     auto surplus(const Matter matter) const -> float { return 1.0F / volume(matter) - 1.0F + matter.smoke / air.density; }
 };
