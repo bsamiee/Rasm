@@ -24,8 +24,8 @@ class Turn;
 
 class Clock {
 public:
-    explicit Clock(std::shared_ptr<scheduling_clock> record)
-        : record_{std::move(record)} {}
+    explicit Clock(std::shared_ptr<scheduling_clock> record, std::chrono::steady_clock::time_point (&now)() noexcept = std::chrono::steady_clock::now)
+        : record_{std::move(record)}, now_{&now} {}
 
     auto completed() const -> std::chrono::steady_clock::time_point;
 
@@ -35,6 +35,7 @@ private:
     friend class Turn;
 
     std::shared_ptr<scheduling_clock> record_;
+    std::chrono::steady_clock::time_point (*now_)() noexcept;
 };
 
 class Turn {
@@ -68,7 +69,7 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __OBJC__
-auto clock_of(id<MTL4CommandQueue> queue) -> Clock;
+auto clock_of(id<MTL4CommandQueue> queue, std::chrono::steady_clock::time_point (&now)() noexcept = std::chrono::steady_clock::now) -> Clock;
 #endif
 
 }

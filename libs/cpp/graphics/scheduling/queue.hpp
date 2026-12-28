@@ -37,7 +37,7 @@ struct Opening {
 
 struct Submission {
     scheduling_pace pace{};
-    id _Nullable retained{};
+    id<NSObject> _Nullable retained{};
     const std::uint32_t* _Nullable cancelled{};
     double* _Nullable share{};
     std::uint64_t memory{};
@@ -64,6 +64,8 @@ public:
     auto pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputePipelineState>, Failure>;
 
     auto demand(std::span<const Step> steps) const -> std::expected<Demand, Failure>;
+
+    auto prepare(std::span<const Step> steps, const Submission& submission = {}) const -> std::expected<Demand, Failure>;
 
     template <std::invocable<Schedule&> Record>
     auto submit(Record record, const Submission& submission = {}) const -> std::invoke_result_t<Record, Schedule&> {

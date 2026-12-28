@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -171,6 +172,7 @@ private:
     std::size_t submitted_count_{};
     std::size_t completed_count_{};
     __weak id<MTL4CommandQueue> _Nullable last_queue_{};
+    id<MTLSharedEvent> reached_{};
     dispatch_queue_t submissions_{dispatch_queue_create(nullptr, DISPATCH_QUEUE_SERIAL)};
     std::thread::id owner_{};
     std::set<std::uint64_t> line_{};
@@ -185,7 +187,12 @@ private:
 
 class Schedule {
 public:
-    Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace = scheduling_pace_shared, id _Nullable backing = nil, Timeline timeline = {}, std::optional<std::uint64_t> memory = {});
+    Schedule(Machine& machine,
+        id<MTL4CommandQueue> queue,
+        scheduling_pace pace = scheduling_pace_shared,
+        id<NSObject> _Nullable backing = nil,
+        Timeline timeline = {},
+        std::optional<std::uint64_t> memory = {});
 
     ~Schedule();
 
@@ -210,8 +217,14 @@ private:
         auto operator()(Machine* machine) const noexcept -> void;
     };
 
+    friend class Queue;
+
     struct Charge;
 
+    auto attempt(std::span<const Step> steps) -> std::expected<void, Failure>;
+    auto attempt(const Pass& pass) -> std::expected<void, Failure>;
+
+    auto pipeline_of(const Kernel& kernel) -> const Pipeline&;
     auto charge(std::span<const Access> accesses, std::shared_ptr<Timing> timing, double work) -> Charge;
 
     auto perform(std::ranges::random_access_range auto steps, Portion portion) -> std::expected<void, Failure>;
@@ -245,15 +258,17 @@ private:
     std::unique_ptr<Machine, Release> turn_{};
     std::shared_ptr<std::expected<void, Failure>> completion_result_{std::make_shared<std::expected<void, Failure>>()};
     std::shared_ptr<Command_slot> frame_{};
-    id _Nullable backing_;
+    id<NSObject> _Nullable backing_;
     Timeline timeline_;
     std::uint64_t memory_;
     std::size_t charges_{};
     double portion_{};
     double landed_{};
     double until_{1.0};
+    std::map<Kernel, Pipeline> pipelines_{};
     scheduling_pace pace_{};
     std::atomic_flag recording_{};
+    bool trial_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -99,7 +99,12 @@ public:
 
     auto read() const -> Cost {
         const std::unique_lock held{lock_};
-        return cost_.known() ? cost_ : guessed_;
+        return cost_.known() ? cost_ : guess();
+    }
+
+    auto tried() const -> Cost {
+        const std::unique_lock held{lock_};
+        return trial_;
     }
 
     auto measured() const -> Cost {
@@ -107,14 +112,18 @@ public:
         return cost_;
     }
 
-    auto update(std::invocable<Cost> auto learn) -> void {
+    auto update(bool trial, std::invocable<Cost> auto learn) -> void {
         const std::unique_lock held{lock_};
-        cost_ = std::invoke(std::move(learn), cost_);
+        auto& learned = trial ? trial_ : cost_;
+        learned = std::invoke(std::move(learn), learned);
     }
 
 private:
+    auto guess() const -> Cost;
+
     Cost cost_{};
-    Cost guessed_{};
+    Cost trial_{};
+    Cost neighbor_{};
     mutable std::mutex lock_{};
 };
 
@@ -148,6 +157,8 @@ private:
     struct Workloads {
         std::mutex lock{};
         std::vector<Workload> recent{};
+
+        auto begun() const -> std::shared_ptr<Timing>;
     };
 
     id<MTLComputePipelineState> state_;

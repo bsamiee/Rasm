@@ -70,11 +70,11 @@ auto wake(std::int64_t&) -> void {}
 auto Clock::completed() const -> std::chrono::steady_clock::time_point { return instant(read(record_->completed)); }
 
 auto Clock::enter(scheduling_pace pace, std::optional<const std::uint32_t&> cancelled) const -> std::expected<Turn, Failure> {
-    const auto entered = std::chrono::steady_clock::now();
+    const auto entered = now_();
     const auto length = lasting(static_cast<double>(pace.command) / static_cast<double>(pace.share));
     const auto longest = lasting(static_cast<double>(std::max(pace.command, scheduling_pace_shared.command)));
     const auto claimed = [&](std::int64_t claim) -> std::expected<std::optional<std::int64_t>, Failure> {
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = now_();
         const auto opens = read(record_->next);
         const auto committed = read(record_->committed);
         const auto resting = instant(opens) - now;
@@ -101,7 +101,7 @@ auto Clock::enter(scheduling_pace pace, std::optional<const std::uint32_t&> canc
 // --- [COMMANDS]
 
 auto Turn::commit() -> std::expected<void, Failure> {
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = clock_.now_();
     const auto until = stamp(now + lasting(static_cast<double>(pace_.timeout)));
     const bool holds = claim_ == nullptr || exchanged(claim_->record->next, std::exchange(claim_->until, until), until);
     const auto place = [&] {
