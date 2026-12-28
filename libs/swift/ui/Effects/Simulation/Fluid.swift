@@ -13,10 +13,15 @@ public import SimulationLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Fluid: SurfaceEffect, ComputeEffect, FieldSource, FieldFollower, Simulated {
-    @DefaultedCodable public struct Look: Equatable, Sendable {
+    public struct Look: Codable, Equatable, Sendable {
         fileprivate let record: AuthoredRecord
 
         @safe public init(_ matter: effect_volume) { record = unsafe AuthoredRecord(matter) }
+
+        public init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            record = try DesignParts.of(decoder.userInfo).record(fields.decode(forKey: .record), as: effect_volume.self)
+        }
 
         fileprivate var lift: Self {
             var form = unsafe effect_volume.smoke

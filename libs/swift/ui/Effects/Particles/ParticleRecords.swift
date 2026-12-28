@@ -37,7 +37,9 @@ enum ParticleOrigin {
     }
 }
 
-@DefaultedCodable public struct ParticleLook: Equatable, Sendable {
+public struct ParticleLook: Codable, Equatable, Sendable {
+    private enum CodingKeys: CodingKey { case colors, covers, fadeStart, record }
+
     public var colors: [[EffectColor]]?
     public var covers: Bool
     public var fadeStart: Double
@@ -46,6 +48,22 @@ enum ParticleOrigin {
 
     public init(_ look: simulation_particle_look, colors: [[EffectColor]]? = nil, covers: Bool = false, fadeStart: Double = 1, _ members: FieldMember<simulation_particle_look>...) {
         (self.colors, self.covers, self.fadeStart, record) = (colors, covers, fadeStart, AuthoredRecord(look, members))
+    }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        colors = try fields.decode(forKey: .colors)
+        covers = try fields.decode(forKey: .covers)
+        fadeStart = try fields.decode(forKey: .fadeStart)
+        record = try DesignParts.of(decoder.userInfo).record(fields.decode(forKey: .record), as: simulation_particle_look.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(colors, forKey: .colors)
+        try fields.encode(covers, forKey: .covers)
+        try fields.encode(fadeStart, forKey: .fadeStart)
+        try fields.encode(record, forKey: .record)
     }
 
     var drivers: EffectDriver { record.drivers }

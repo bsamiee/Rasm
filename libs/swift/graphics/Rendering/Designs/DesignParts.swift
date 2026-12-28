@@ -115,10 +115,11 @@ package final class DesignParts: Sendable {
         }
     }
 
-    package func record(_ stated: JSONValue) throws(RenderingError) -> AuthoredRecord {
-        switch kind(of: stated, by: "stage") as? any ListedRecord.Type {
-        case let record?: return try AuthoredRecord(stated.entries ?? [:], as: record, by: self)
-        case nil: throw .refused(.init(.unknown, at: stated["stage"]?.text, stating: "\(stated["stage"]?.text ?? "Nothing") names no record this build knows"))
+    package func record(_ stated: JSONValue, as expected: Any.Type? = nil) throws(RenderingError) -> AuthoredRecord {
+        switch (kind(of: stated, by: "stage") as? any ListedRecord.Type, expected) {
+        case (let record?, let expected?) where record != expected: throw .refused(.init(.unfit, at: stated["stage"]?.text, stating: "This part takes a \(expected), but the design gives a \(record)"))
+        case (let record?, _): return try AuthoredRecord(stated.entries ?? [:], as: record, by: self)
+        case (nil, _): throw .refused(.init(.unknown, at: stated["stage"]?.text, stating: "\(stated["stage"]?.text ?? "Nothing") names no record this build knows"))
         }
     }
 

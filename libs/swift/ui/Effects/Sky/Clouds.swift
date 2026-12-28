@@ -97,7 +97,10 @@ struct SkyTextures: Sendable {
 // --- [DOCUMENTS]
 
 extension HeldRecord: Codable where Record: ListedRecord {
-    init(from decoder: any Decoder) throws(any Error) { self.init(try AuthoredRecord(from: decoder).stated(as: Record.self)) }
+    init(from decoder: any Decoder) throws(any Error) {
+        let record = try DesignParts.of(decoder.userInfo).record(JSONValue(from: decoder), as: Record.self)
+        self.init(record.stated())
+    }
 
     func encode(to encoder: any Encoder) throws(any Error) { try AuthoredRecord(record).encode(to: encoder) }
 }
