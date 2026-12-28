@@ -25,6 +25,7 @@ public closed record SceneMaterial {
     public sealed record Formed(MaterialFormation Formation) : SceneMaterial {
         [Description("Where on the material's endless surface the extent starts")] public Vector2 CornerMeters { get; init; }
         [Description("Texels along the longer side of the extent. Omit for 1,024")] public Option<uint> Texels { get; init; }
+        [Description("What belongs to this surface alone, as its strokes and where its walls start")] public MaterialInstance Instance { get; init; } = new();
         [Description("What stands around the surface before it forms, as in a bake, so both show the same weather")] public MaterialSurroundings Surroundings { get; init; } = new();
     }
 
@@ -35,7 +36,7 @@ public closed record SceneMaterial {
 
     public sealed record Even(MaterialValues Values) : SceneMaterial;
 
-    [Description("Size the maps cover before they repeat. Omit for the width the material shows itself at, then the size of the shape")]
+    [Description("Size the maps cover before they repeat. Omit for the size of the shape, then the width the material shows itself at")]
     public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Extent { get; init; }
 
     [Description("Number the identity plane shows for this material")] public uint Identity { get; init; }
@@ -50,6 +51,7 @@ public closed record SceneMaterial {
 
         material_surface On(Formed formed, MaterialProgram held) => shared with {
             program = (material_program*)held.Native.DangerousGetHandle(),
+            instance = (material_instance*)held.Design.Bound.ToOption().Map(design => (nint)formed.Instance.Parameters(design, pins)).IfNone(0),
             environment = pins.Of<material_environment>(new[] { formed.Surroundings.Parameters(pins) }),
             corner = formed.CornerMeters,
             texels = formed.Texels.IfNone(0u),
@@ -125,7 +127,7 @@ public closed record SceneForm {
 public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materials) {
     internal sealed record Contents(
         Option<MeshBody> Mesh, Option<(NativeHandle Texture, uint Revision)> Positions, Option<ReadOnlyMemory<material_strand_point>> Strands,
-        Seq<(Option<(MaterialProgram Program, MaterialSurroundings Surroundings)> Formed, Option<(NativeHandle Texture, uint Revision)> Rows)> Materials);
+        Seq<(Option<MaterialSurroundings> Surroundings, Option<(NativeHandle Texture, uint Revision)> Rows)> Materials);
 
     [Description("Part of the surface the form shows, right and down as seen from outside. Omit for the extent of the maps")]
     public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Size { get; init; }
@@ -142,14 +144,14 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
 
     internal static MeshBody Placeless(MeshBody body) => body with { Origin = default };
 
-    internal Contents Held(Func<MaterialFormation, MaterialProgram> program) => new(
+    internal Contents Held => new(
         Form is SceneForm.Mesh mesh ? Some(Placeless(mesh.Body)) : None,
         Form is SceneForm.Positions positions ? Some((positions.Meters.Handle, positions.Revision)) : None,
         Form is SceneForm.Strands strands ? Some(strands.Rows) : None,
-        Materials.Map(material => material switch {
-            SceneMaterial.Formed formed => (Some((program(formed.Formation), formed.Surroundings)), Option<(NativeHandle, uint)>.None),
-            SceneMaterial.Baked baked => (Option<(MaterialProgram, MaterialSurroundings)>.None, Some((baked.Rows.Handle, baked.Revision))),
-            SceneMaterial.Even => (Option<(MaterialProgram, MaterialSurroundings)>.None, Option<(NativeHandle, uint)>.None),
+        Materials.Map(static material => material switch {
+            SceneMaterial.Formed formed => (Some(formed.Surroundings), Option<(NativeHandle, uint)>.None),
+            SceneMaterial.Baked baked => (Option<MaterialSurroundings>.None, Some((baked.Rows.Handle, baked.Revision))),
+            SceneMaterial.Even => (Option<MaterialSurroundings>.None, Option<(NativeHandle, uint)>.None),
         }).Strict());
 
     internal unsafe material_shape Parameters(PinnedMemory pins, Func<MaterialFormation, MaterialProgram> program, Func<MeshBody, PinnedMesh> mesh, Vector3 offset, ulong contents) {
@@ -206,21 +208,20 @@ public sealed record DepthRange(UnitsNet.Length Zero, UnitsNet.Length One) {
 }
 
 public closed record SceneCamera {
-    [Description("Frames the whole scene from one side")]
-    public sealed record Framed : SceneCamera {
-        [Description("Straight on from +z, without perspective")] public static Framed Face { get; } = new(material_view.face);
-        [Description("Low from the front, where relief and shine show")] public static Framed Grazing { get; } = new(material_view.grazing);
-        [Description("The middle of the face at about a fifth of its width")] public static Framed Close { get; } = new(material_view.close);
-        [Description("From above a front corner")] public static Framed Corner { get; } = new(material_view.corner);
+    [Description("Frames the scene from a direction, which runs from its middle to the camera and can have any length")]
+    public sealed record Framed(Vector3 Toward) : SceneCamera {
+        [Description("Straight on from +z, without perspective")] public static Framed Face { get; } = Of(NativeMethods.material_view_face);
+        [Description("Low from the front, where relief and shine show")] public static Framed Grazing { get; } = Of(NativeMethods.material_view_grazing);
+        [Description("The middle of the face at about a fifth of its width")] public static Framed Close { get; } = Of(NativeMethods.material_view_close);
+        [Description("From above a front corner")] public static Framed Corner { get; } = Of(NativeMethods.material_view_corner);
 
-        [Description("Part of that picture to show, around its middle")] public float Share { get; init; } = 1f;
+        [Description("Points up in the picture. Omit for +z, or for +y where the camera looks along z")] public Option<Vector3> Up { get; init; }
+        [Description("Radii of the scene from its middle to the camera, which stays outside them. 0 for a picture without perspective")] public float Distance { get; init; }
+        [Description("Part of what frames the whole scene that the picture shows, around its middle")] public float Share { get; init; } = 1f;
 
-        internal material_view View { get; }
+        private static Framed Of(material_view view) => new(view.toward) { Distance = view.distance, Share = view.share };
 
-        private Framed(material_view view) => View = view;
-
-        internal shading_camera_view Applied(shading_camera_view whole)
-            => whole with { camera = whole.camera with { lens = whole.camera.lens with { size = Share * whole.camera.lens.size } } };
+        internal material_view Parameters => new() { toward = Toward, up = Up.IfNone(Vector3.Zero), distance = Distance, share = Share };
     }
 
     [Description("Stands where the caller puts it, in meters from the origin of the scene. The lens keeps its window at any size of the picture")]
@@ -252,42 +253,50 @@ public closed record SceneMethod {
     [Description("First surface alone under filtered light, which casts no shadows. One plane needs no ray tracing")]
     public sealed record Shaded : SceneMethod;
 
+    [Description("As shaded, with every design formed at the pixels of the picture, so it stays sharp however near the camera comes. Rain, wash and regions stay as coarse as one look over the whole surface finds them, and strands, baked rows and drawn units show their maps")]
+    public sealed record Formed : SceneMethod;
+
     [Description("Paths gathered over passes, which end at the true light")]
     public sealed record Traced : SceneMethod;
 
     [Description("A few paths rebuilt by MetalFX at the size of the picture, for a scene that moves")]
     public sealed record Denoised : SceneMethod {
-        [Description("Side of the traced picture over the side shown. Omit for 1")] public Option<float> Scale { get; init; }
+        [Description("Side of the traced picture over the side shown")] public float Scale { get; init; } = 1f;
     }
 
-    internal material_method Code => this switch { Shaded => material_method.shaded, Traced => material_method.traced, Denoised => material_method.denoised };
+    internal material_method Code
+        => this switch { Shaded => material_method.shaded, Formed => material_method.formed, Traced => material_method.traced, Denoised => material_method.denoised };
 }
 
-[Description("How light is followed to the camera. What is left out takes the value of a quick picture")]
+[Description("How light is followed to the camera, as for a quick picture until stated otherwise")]
 public sealed record SceneSampling {
+    private static readonly material_sampling s_quick = NativeMethods.material_sampling_quick;
+
     public SceneMethod Method { get; init; } = new SceneMethod.Traced();
-    [Description("Samples of every pixel a finished picture holds. A denoised picture adds as many each time it is drawn")] public Option<uint> Samples { get; init; }
-    [Description("Most samples drawn before the picture can be shown or left")] public uint Step { get; init; } = 8u;
-    [Description("Surfaces a path meets after the first")] public Option<uint> Bounces { get; init; }
-    [Description("Scattering events along a path before diffusion takes over")] public Option<uint> Scatterings { get; init; }
-    [Description("Most light one bounced path may add, in W/(m² sr)")] public Option<float> Brightest { get; init; }
-    [Description("Luminance of a radiance of 1")] public Option<UnitsNet.Luminance> WhiteLuminance { get; init; }
-    [Description("Refractive index around the shapes")] public Option<float> ExteriorIor { get; init; }
-    public uint Seed { get; init; }
+    [Description("Samples of every pixel a finished picture holds. A denoised picture adds as many each time it is drawn")] public uint Samples { get; init; } = s_quick.samples;
+    [Description("Most samples drawn between two pictures shown on the way")] public uint Step { get; init; } = 8u;
+    [Description("Surfaces a path meets after the first")] public uint Bounces { get; init; } = s_quick.bounces;
+    [Description("Scattering events along a path before diffusion takes over")] public uint Scatterings { get; init; } = s_quick.scatterings;
+    [Description("Most light one bounced path may add, in W/(m² sr)")] public float Brightest { get; init; } = s_quick.brightest;
+    [Description("Luminance of a radiance of 1")] public UnitsNet.Luminance WhiteLuminance { get; init; } = UnitsNet.Luminance.FromCandelasPerSquareMeter(s_quick.white_luminance);
+    [Description("Refractive index around the shapes")] public float ExteriorIor { get; init; } = s_quick.exterior_ior;
+    [Description("Another number draws other grain")] public uint Seed { get; init; }
     [Description("Pixels the whole picture is moved right and down, every ray through the middle of its pixel, as a temporal scaler of the caller asks")] public Option<Vector2> Jitter { get; init; }
 
-    internal material_shot Applied(material_shot usual) => usual with {
-        view = usual.view with { jitter = Jitter.IfNone(Vector2.Zero) },
-        method = Method.Code,
+    internal material_shot Shot(shading_camera_view view) => new() {
+        view = view with { jitter = Jitter.IfNone(Vector2.Zero) },
         centered = Jitter.IsSome ? 1u : 0u,
-        scale = Optional(Method as SceneMethod.Denoised).Bind(static denoised => denoised.Scale).IfNone(0f),
-        samples = Samples.IfNone(usual.samples),
-        bounces = Bounces.IfNone(usual.bounces),
-        scatterings = Scatterings.IfNone(usual.scatterings),
-        brightest = Brightest.IfNone(usual.brightest),
-        white_luminance = WhiteLuminance.Map(static white => (float)white.CandelasPerSquareMeter).IfNone(usual.white_luminance),
-        exterior_ior = ExteriorIor.IfNone(usual.exterior_ior),
-        seed = Seed,
+        sampling = new() {
+            method = Method.Code,
+            scale = Method is SceneMethod.Denoised denoised ? denoised.Scale : 0f,
+            samples = Samples,
+            bounces = Bounces,
+            scatterings = Scatterings,
+            seed = Seed,
+            brightest = Brightest,
+            white_luminance = (float)WhiteLuminance.CandelasPerSquareMeter,
+            exterior_ior = ExteriorIor,
+        },
     };
 }
 
@@ -348,5 +357,5 @@ public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
 
     internal bool GathersWith(MaterialScene other) => Unlimited == other.Unlimited;
 
-    private MaterialScene Unlimited => this with { Sampling = Sampling with { Samples = None, Step = 0u } };
+    private MaterialScene Unlimited => this with { Sampling = Sampling with { Samples = 0u, Step = 0u } };
 }

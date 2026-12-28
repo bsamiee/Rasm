@@ -37,6 +37,7 @@
 
     <ItemGroup Label="Bindings">
         <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
-        <BindingHeader Include="@(MaterialInterface)" Access="Public" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
+        <BindingHeader Include="@(MaterialInterface)" Exclude="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
+        <BindingHeader Include="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(InterfaceLibrary)" Using="Rasm.Geometry.Meshes;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>
