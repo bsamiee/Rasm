@@ -119,7 +119,7 @@ struct Nearest_scale {
         return collected<row_neighbors>([&](const uint index) {
             const Row_member own = large[index];
             const float2 away = safe_div(behind - own.offset, float2(crown), float2(INFINITY));
-            return with<&Row_member::half_extent>(own, own.half_extent * (unit_draws(own.words).w < metal::exp(-metal::length_squared(away)) ? 1.0F : absent));
+            return with<&Row_member::half_extent>(own, own.half_extent * lapped * (unit_draws(own.words).w < metal::exp(-metal::length_squared(away)) ? 1.0F : absent));
         });
     };
     const auto pearls = pearl > 0.0F ? crowned() : metal::array<Row_member, row_neighbors>{};
@@ -173,8 +173,7 @@ struct Nearest_scale {
             return uint(index) == home ? held : held.met(max(meters_to(radii[uint(index)] - radii[home], steps), FLT_EPSILON));
         }).away();
         const Nearest_scale whole{members[home], corner > 0.0F ? min(border, meters_to(rim - radii[home], steps)) : border};
-        const Nearest_scale found = between > 0.0F && whole.edge.value < 0.0F ? seated(whole) : whole;
-        return pearl > 0.0F ? pearled(found) : found;
+        return between > 0.0F && whole.edge.value < 0.0F ? seated(whole) : whole;
     };
     const auto shingled = [&]() -> Nearest_scale {
         const auto outside = collected<row_neighbors>([&](const uint index) { return meters_to(radii[index] - 1.0F, steps); });
@@ -195,13 +194,13 @@ struct Nearest_scale {
         });
         return {top, edge, pile.rise};
     };
-    return overlap > 0.0F ? shingled() : abutting();
+    const Nearest_scale found = overlap > 0.0F ? shingled() : abutting();
+    return pearl > 0.0F ? pearled(found) : found;
 }
 
 [[gnu::always_inline]] inline auto material_scaled_skin::operator()(const Surface_state held) const -> Surface_state {
     const auto scaled = [&] {
-        constexpr float mounded = 4.0F / 9.0F;
-        constexpr float mounding = 64.0F / 225.0F - mounded * mounded;
+        constexpr uint rings = 4U;
         const Skin_place skin = anatomy.mapped(held.stock, branch(seed, 0U));
         const Nearest_scale found = scales.nearest(skin, branch(seed, 1U));
         const auto place = found.member.apart(skin);
@@ -230,11 +229,28 @@ struct Nearest_scale {
         const Dual<2> breadth = length(reach, 0.5F * pixel);
         const Dual<2> valley = crease_profile(distance, breadth, scales.fullness, 0.0F) * (reach / breadth);
         const Dual<2> face = (1.0F - valley) * inside;
-        const float folded = metal::min(half_width * crease_moments(scales.fullness).x * 0.5F * (1.0F / half_extent.x + 1.0F / half_extent.y), 1.0F);
+        const float radius = 2.0F / (1.0F / half_extent.x + 1.0F / half_extent.y);
+        const auto ringed = [&](const uint ring) {
+            const auto bordered = [&](const uint border) {
+                const float within = float(border) / float(rings);
+                const float left = 1.0F - crease_profile(radius * (1.0F - metal::sqrt(within)), half_width, scales.fullness, 0.0F).value;
+                return left * float2(1.0F, depth + dome * (1.0F - within));
+            };
+            const float2 inward = bordered(ring);
+            const float2 outward = bordered(ring + 1U);
+            const float drop = inward.y - outward.y;
+            return float3(0.5F * (inward + outward), drop * drop / 12.0F);
+        };
+        const auto parts = seen.value < 1.0F ? collected<rings>(ringed) : metal::array<float3, rings>{};
+        const float pocketed = scales.pocketed(width);
+        const float3 whole = (1.0F - pocketed) * unrolled<0, int(rings)>(float3(0.0F), [&](const int ring, const float3 sum) {
+            const float3 part = parts[uint(ring)];
+            return sum + float3(part.xy, part.z + part.y * part.y) / float(rings);
+        });
         const float2 plated = metal::saturate(1.0F - gap / half_extent);
-        const auto stripped = [&] { return mix(1.0F - plated.x * plated.y * (1.0F - scales.pocketed(width)), shape_coverage(found.edge - gap) - shape_coverage(abs(found.edge) + gap), seen); };
+        const auto stripped = [&] { return mix(1.0F - plated.x * plated.y * (1.0F - pocketed), shape_coverage(found.edge - gap) - shape_coverage(abs(found.edge) + gap), seen); };
         const Dual<2> bare = scales.skin > 0.0F ? stripped() : Dual<2>();
-        const Dual<2> openness = max(mix(folded, valley, seen), bare);
+        const Dual<2> openness = max(mix(1.0F - whole.x, valley, seen), bare);
 
         const Dual<2> along = place[0] / half_extent.x;
         const Dual<2> across = place[1] / half_extent.y;
@@ -248,14 +264,15 @@ struct Nearest_scale {
         const Crease_relief lined = wrinkles.formed() ? sample_creases(wrinkles, with<&Skin_place::at>(skin, skin_location(place[0] + draw.x, place[1] + draw.y, {}))) : Crease_relief{};
         const Dual<2> top = dome * (max(1.0F - squared(along), 0.0F) * max(1.0F - squared(across), 0.0F)) + place[0] * leaned.x + place[1] * leaned.y + (keel > 0.0F ? keeled() : Dual<2>())
                             - (draw.z < organ_share && organ > 0.0F && organ < 0.5F * narrow ? sensed() : Dual<2>()) - lined.depth;
-        const Dual<2> averaged(depth * (1.0F - folded) + mounded * dome, 0.0F, metal::float2x2(0.0F), mounding * dome * dome);
-        const Dual<2> stood = mix(averaged, depth * (1.0F - valley) + face * top - cleft * slit, seen);
-        const float plane = (scales.depth + scales.dome) * (1.0F - scales.grinding);
-        const Dual<2> ground = scales.grinding > 0.0F ? stood - metal::mix(size, width, scales.leveling) * plane : Dual<2>(-INFINITY);
+        const Dual<2> drawn = depth * (1.0F - valley) + face * top - cleft * slit;
+        const Dual<2> stood = mix(Dual<2>(whole.y, 0.0F, metal::float2x2(0.0F), metal::fdim(whole.z, whole.y * whole.y)), drawn, seen);
+        const float plane = scales.grinding > 0.0F ? metal::mix(size, width, scales.leveling) * (scales.depth + scales.dome) * (1.0F - scales.grinding) : INFINITY;
+        const auto ground = collected<rings>([&](const uint ring) { return mix(Dual<2>(parts[ring].y, 0.0F, metal::float2x2(0.0F), parts[ring].z), drawn, seen) - plane; });
         const Dual<2> laid = scales.overlap > 0.0F ? scales.lift * mix(Dual<2>(0.5F), found.rise, seen) : Dual<2>();
-        const float steep = safe_div(size * metal::max(plane - scales.depth, 0.0F), narrow);
-        const Dual<2> hidden_slope = held.stock.hidden(safe_div(depth * depth, half_width * narrow) * (1.0F - frequency_clamp(safe_div(pixel.value, 2.0F * half_width, 1.0F))))
-                                     + held.stock.hidden(2.0F * steep * steep, seen.value);
+        const float steep = safe_div(metal::min(metal::max(plane - depth, 0.0F), dome), narrow);
+        const Dual<2> hidden_slope =
+            held.stock.hidden(safe_div(depth * depth * crease_moments(scales.fullness).y, half_width * radius) * (1.0F - frequency_clamp(safe_div(pixel.value, 2.0F * half_width, 1.0F))))
+            + held.stock.hidden(2.0F * steep * steep, seen.value);
 
         const Surface_location middle = skin.at.shifted(-float3(place[0].value, place[1].value, 0.0F));
         const float3 marked = marking.over(float3(plate.solved().color), middle, metal::max3(pixel.value, 2.0F * half_extent.x, 2.0F * half_extent.y), draw.x);
@@ -266,7 +283,7 @@ struct Nearest_scale {
         const auto horn = hazed(with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(substance, float4(tone, 1.0F), float4(tone, substance.subsurface.a)), haze, haze_spread);
         const float hung = scales.overlap > 0.0F ? scales.hang * seen.value * metal::smoothstep(0.5F, 1.0F, found.rise.value) : 0.0F;
         const Surface_state grown =
-            held.raised(stood - (scales.grinding > 0.0F ? positive_part(ground) : Dual<2>()) - skin.width * scales.depth + laid + hidden_slope)
+            held.raised(stood - (scales.grinding > 0.0F ? positive_part(stood - plane) : Dual<2>()) - skin.width * scales.depth + laid + hidden_slope)
                 .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent, &Surface_state::displacement>(
                     phase_mixed(horn, hinge.surface(held.surface), bare.value),
                     mix(1.0F - uptake, 1.0F, max(openness, lined.openness)),
