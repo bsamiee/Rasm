@@ -203,11 +203,11 @@ def test_decomposed_and_alternate_glyphs_shape_from_an_original_with_every_alter
 
 
 def test_imported_refuses_a_lookup_a_source_holds_no_record_for() -> None:
-    """A reverse chaining substitution is refused with `Reason.OUTSIDE` naming its lookup and kind."""
+    """A reverse chaining substitution is refused with `Reason.OUTSIDE` naming its lookup, kind and feature."""
     rect = ((0, 0, 100, 100),)
     data = draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect)}, cmap={0x0627: "a", 0x0628: "b", 0x062A: "c"}, features="feature calt { rsub a' c by b; } calt;")
     faults = refused(imported(OpenTypeFont(data=data), NASKH), Reason.OUTSIDE, subject=f"{NASKH.postscript} GSUB")
-    assert "lookup 0 ReverseChainSingleSubst" in faults[0].message
+    assert "lookup 0 ReverseChainSingleSubst of calt" in faults[0].message
 
 
 def test_imported_prioritizes_primary_script_digits_canonical_and_disambiguates_gid() -> None:

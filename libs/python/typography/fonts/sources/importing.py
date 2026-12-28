@@ -54,7 +54,7 @@ def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Sourc
     nested = {index: tuple(subtables(native[index])) for index in inherited.keys() - held.keys()}
     refused = tuple(
         dict.fromkeys(
-            f"lookup {index} {type(sub).__name__}"
+            f"lookup {index} {type(sub).__name__} of {' '.join((inherited | features)[index])}"
             for index, sub in (
                 *((index, sub) for index, found in decoded.items() for sub, rules in found if rules is None),
                 *((index, sub) for index, group in nested.items() for sub in group if _rules(sub) is None),
