@@ -666,6 +666,6 @@
             "radial": 5.0,
             "sapwood": 1.0
         },
-        "spalted": { "color": [0.86, 0.74, 0.56], "border": [0.02, 0.015, 0.012], "places": { "share": 0.45, "size": 0.035, "hurst": 1.0, "border": 0.0031, "stretch": 3.0 }, "strength": 0.55, "radial": 1.0, "line": 0.0009 }
+        "spalted": { "source": "Line: Morris and others 2021, treesearch 62076", "color": [0.86, 0.74, 0.56], "border": [0.02, 0.015, 0.012], "places": { "share": 0.45, "size": 0.035, "hurst": 1.0, "border": 0.0031, "stretch": 3.0 }, "strength": 0.55, "radial": 1.0, "line": 0.0002 }
     }
 }

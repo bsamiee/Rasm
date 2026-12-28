@@ -642,7 +642,7 @@
         },
         "spalted_beech": {
             "synonyms": ["zone-lined beech"],
-            "source": "Pale wood between dark zone lines about a millimeter wide. Color of sound wood: Forests 14(6) 1103 2023",
+            "source": "Pale wood between thin black zone lines, wider where two run together. Color of sound wood: Forests 14(6) 1103 2023",
             "width": 0.5,
             "stages": [{ "stage": "material_sawing", "base": "crown_book" }, { "stage": "material_log", "base": "spalted_beech" }, { "chain": "hardwax_finish" }]
         },
