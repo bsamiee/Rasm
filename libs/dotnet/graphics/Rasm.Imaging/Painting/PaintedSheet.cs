@@ -56,6 +56,12 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
         Sheet = PaintSheet.Rough,
         Steps = [PaintStep.Washed, PaintStep.WorkedUp with { Medium = 2 }, PaintStep.Detailed],
     };
+    [Description("A wash of watercolor under dry brush, touched in with gouache and finished in oil")]
+    public static PaintedSheet MixedMedia { get; } = Oil with {
+        Media = [PaintMedium.Watercolor, PaintMedium.Gouache, PaintMedium.Oil],
+        Sheet = PaintSheet.ColdPressed,
+        Steps = [PaintStep.Washed, PaintStep.Scumbled, PaintStep.TouchedIn with { Medium = 2 }, PaintStep.WorkedUp with { Medium = 3 }],
+    };
     public static PaintedSheet DryBrush { get; } = Default with { Sheet = PaintSheet.Rough, Steps = [PaintStep.Washed, PaintStep.Scumbled] };
 
     // --- [SETTINGS]
