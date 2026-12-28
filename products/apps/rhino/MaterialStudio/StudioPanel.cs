@@ -33,6 +33,7 @@ internal static class StudioTools {
     internal static Key Find { get; } = new Key.Named(nameof(Find));
     internal static Key Edit { get; } = new Key.Named(nameof(Edit));
     internal static Key Paint { get; } = new Key.Named(nameof(Paint));
+    internal static Key Compare { get; } = new Key.Named(nameof(Compare));
     internal static Key Place { get; } = new Key.Named(nameof(Place));
 
     extension(Option<SessionView> session) {
@@ -73,7 +74,7 @@ internal static class StudioTools {
             Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
         new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Shown = static state => state.Stored.IsSome && state.Finish.IsSome },
-        new Tool<StudioState>("Compare", Comparison.Groups) { Shown = static state => state.Appearance.IsSome },
+        new Tool<StudioState>(nameof(Compare), Comparison.Groups) { Shown = static state => state.Appearance.IsSome },
         new Tool<StudioState>(nameof(Place), Placement.Groups) { Shown = static state => state.Appearance.IsSome },
         new Tool<StudioState>("Send", MaterialFiles.Groups.Add(BrickSolids.Rows)),
     ];

@@ -38,8 +38,8 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private Option<Lazy<Fin<MaterialDesign>>> Read { get; init; }
 
     public bool Equals(MaterialTile? other)
-        => other is not null && Key == other.Key && Entry == other.Entry && object.Equals(Content, other.Content)
-            && string.Equals(Name, other.Name, StringComparison.Ordinal) && string.Equals(Source, other.Source, StringComparison.Ordinal);
+        => ReferenceEquals(this, other) || (other is not null && Key == other.Key && Entry == other.Entry && object.Equals(Content, other.Content)
+            && string.Equals(Name, other.Name, StringComparison.Ordinal) && string.Equals(Source, other.Source, StringComparison.Ordinal));
 
     public override int GetHashCode() => HashCode.Combine(Key, Content);
 
@@ -59,7 +59,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
         (string shelf, Seq<string> terms) = material switch {
             MaterialCandidate.Preset { Record.Title: var title, Look: { Synonyms: var synonyms, Source: var source } } => (title, title.Cons(synonyms + source.ToSeq())),
             MaterialCandidate.Chain { Stages: { Synonyms: var synonyms, Source: var source } } => ("Several Layers", synonyms + source.ToSeq()),
-            MaterialCandidate.Own { Terms: var own } => ("", own),
+            MaterialCandidate.Own { Title: var title, Terms: var own } => (title, own),
         };
         return new(KeyOf(material), material.Title, $"Library: {shelf}", KeyOf(material)) {
             Terms = terms, Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),

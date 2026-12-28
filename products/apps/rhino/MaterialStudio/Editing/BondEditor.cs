@@ -86,12 +86,10 @@ internal static class BondEditor {
         Name = nameof(Bond),
         Help = "Select a wall, then click a brick, a board or a tile on it to drag its sides and its joints.",
         Shown = static state => !Layouts(state).IsEmpty,
-        Content = static (snapshot, _) => snapshot.Committed.Head.ToSeq().Bind(static state => Layouts(state) switch {
+        Content = static (snapshot, _) => snapshot.Committed.Head.ToSeq().Bind(static state => (Layouts(state) switch {
             [var only] => Rows(only),
             var several => several.Map(static Row<StudioState> (layout) => new Group<StudioState>(Rows(layout)) { Name = layout.Units.Property.Name, Key = layout.Units.Property.Key }),
-        }).Add(Row.Show<StudioState>("Unformed", static state => new View.Text(state.Unformed.IfNone("")) { Role = TypeRole.Note }) with {
-            Shown = static state => state.Unformed.IsSome,
-        }),
+        }) + state.Unformed.Map(static Row<StudioState> (told) => Row.Show<StudioState>(nameof(StudioState.Unformed), _ => new View.Text(told) { Role = TypeRole.Note })).ToSeq()),
     };
 
     // --- [WALL]
