@@ -142,7 +142,7 @@ public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float
 
     private Option<PixelExtent> Canvas { get; init; }
 
-    private double MaximumEdge => double.Floor(double.Cbrt(Canvas.Map(static canvas => canvas.Width * canvas.Height).IfNone(PixelExtent.MaximumPixels)));
+    private double MaximumEdge => double.Floor(double.Cbrt(Canvas.Map(static canvas => (long)canvas.Width * canvas.Height).IfNone(PixelExtent.MaximumPixels)));
 
     public EffectLut BoundedBy(PixelExtent canvas) => this with { Canvas = canvas };
 
