@@ -271,7 +271,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
                from reverted in touched.Subscribe(row => ignore(Conversions.Present(row.Reverted, row.Solids).Iter(solids => stale.Swap(held => held.TryAddRange(solids)))))
                from followed in Commits.Follow(doc, Title,
                    touched.Choose(row => Conversions.Present(!row.Reverted && !(row.Solids.IsEmpty && stale.Value.IsEmpty), row.Solids)),
-                   rows => stale.ValueIO.Bind(held => stale.SwapIO(static _ => []) >> Settled(doc, (rows.Flatten() + toSeq(held)).Distinct().Strict())))
+                   rows => stale.ValueIO.Bind(held => stale.SwapIO(static _ => []).Map(unit) >> Settled(doc, (rows.Flatten() + toSeq(held)).Distinct().Strict())))
                select unit;
 
         Seq<Guid> Reached(RhinoObject found)

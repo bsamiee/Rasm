@@ -478,10 +478,8 @@ public static unsafe class ObjectGrips {
         };
 
     private static Seq<GripControlPoint> ManagedControls(GripObject grip)
-        => grip.SubDComponentId is > 0u and var component ? [new GripControlPoint.SubD(component)] : SplineControls(grip);
-
-    private static Seq<GripControlPoint> SplineControls(GripObject grip)
-        => grip.GetCurveCVIndices(out int[] curve) > 0 ? toSeq(curve).Map<GripControlPoint>(static index => new GripControlPoint.Curve(index)).Strict()
+        => grip.SubDComponentId is > 0u and var component ? [new GripControlPoint.SubD(component)]
+            : grip.GetCurveCVIndices(out int[] curve) > 0 ? toSeq(curve).Map<GripControlPoint>(static index => new GripControlPoint.Curve(index)).Strict()
             : grip.GetSurfaceCVIndices(out Tuple<int, int>[] surface) > 0
                 ? toSeq(surface).Map<GripControlPoint>(static index => new GripControlPoint.Surface(index.Item1, index.Item2)).Strict() : [];
 
