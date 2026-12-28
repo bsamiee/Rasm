@@ -433,7 +433,7 @@
         "lapped_rust": { "system": "lapped_steel", "climate": "cellar", "age": 4.0 },
         "weathering_steel_3_months": { "synonyms": ["new corten", "orange corten", "young weathering steel"], "system": "weathering_steel", "climate": "urban", "age": 0.25 },
         "weathering_steel": { "synonyms": ["corten", "Cor-Ten"], "system": "weathering_steel", "climate": "urban", "age": 2.0 },
-        "covered_weathering_steel": { "synonyms": ["corten under a roof", "corten soffit"], "system": "weathering_steel", "climate": "sheltered", "age": 1.0 },
+        "covered_weathering_steel": { "synonyms": ["corten under a roof", "corten soffit", "sheltered corten", "sheltered weathering steel"], "system": "weathering_steel", "climate": "sheltered", "age": 1.0 },
         "weathering_steel_10_years": { "synonyms": ["old corten", "brown corten", "mature corten", "old weathering steel"], "system": "weathering_steel", "climate": "urban", "age": 10.0 },
         "flaking_weathering_steel": { "synonyms": ["corten that no longer protects", "salted corten", "corten gone wrong"], "system": "salted_weathering_steel", "climate": { "base": "marine", "chloride": 60.0 }, "age": 5.0 },
         "failing_weathering_steel": {
