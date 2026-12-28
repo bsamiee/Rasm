@@ -22,10 +22,10 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import digest, Graph, GroupDefinition, Link, Node
-from rasm.nodes.interfaces.items import DeclaredItems, is_zone, matched_items
+from rasm.nodes.interfaces.items import DeclaredItems, is_zone
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.settings.contents import NodeContent, NodeSettings
-from rasm.nodes.trees.declarations import applied_changes, DeclaredNode, DeclaredTree, native_defaults, recalled, remembered, restated, Wire, withdrawn
+from rasm.nodes.trees.declarations import applied_changes, DeclaredNode, DeclaredTree, matched_items, native_defaults, recalled, remembered, restated, Wire, withdrawn
 from rasm.nodes.trees.editing import group_tree, new_group, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.interfaces import edited_interface, InterfaceEdit
 from rasm.nodes.trees.keys import KeyedTree

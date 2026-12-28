@@ -49,7 +49,8 @@ from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.placement import Rig
 from rasm.lighting_design.rigs.presets import Matched, RIGS
 from rasm.lights.placement import match_rig, place_rig, remove_rig, RIG_EMPTY, rig_frame, RIG_OWNERSHIPS, RigAxes, RigFocus, StandingRig
-from rasm.rasters.color.processors import applied, REC709_SCENE, space_processor
+from rasm.rasters.color.processors import REC709_SCENE, space_processor
+from rasm.rasters.files.buffers import applied
 from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import combined, Fault, Outcome, present, Reason, typed
 from rasm.records.hashes import content_hash
