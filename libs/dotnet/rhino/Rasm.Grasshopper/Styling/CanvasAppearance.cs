@@ -9,6 +9,7 @@ using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Extensions;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
+using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Skinning;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -45,14 +46,15 @@ public sealed record ShadeState(bool Selected = false, bool Hidden = false, bool
         (false, false, false) => (ShadeKind.Normal, ShadeKind.NormalSelected),
     };
 
-    public ShadeKind BaseKind => Kinds.Normal;
-    public ShadeKind SelectedKind => Kinds.Selected;
-    public ShadeKind Kind => Selected ? SelectedKind : BaseKind;
-    public IconTreatment Treatment => IconTreatment.For(Kind);
+    internal ShadeKind SelectedKind => Kinds.Selected;
+    public ShadeKind Kind => Selected ? SelectedKind : Kinds.Normal;
+
+    public IconContext Drawn(IconContext icon)
+        => Kind is ShadeKind.Disabled or ShadeKind.DisabledSelected ? icon.Treated(static drawing => drawing.WithDisabledFilter()) : icon;
 
     public Shade Resolve(Skin skin, float hoverBlend = 0.5f) {
         Shade selected = skin.Shades[SelectedKind];
-        Shade normal = skin.Shades[BaseKind];
+        Shade normal = skin.Shades[Kinds.Normal];
         Shade hover = Hovered && !Selected && !Tentative ? normal.Interpolate(selected, float.Clamp(hoverBlend, 0f, 1f)) : normal;
         return Selected || Tentative ? selected : Focused ? hover.WithEdge(selected.Edge) : hover;
     }
@@ -130,16 +132,13 @@ public static class CanvasAppearance {
 
     public static Shaping Typography() => new(s_fonts.Value);
 
-    public static HostAppearance Of(HostAppearance platform, Skin skin) => Of(platform, skin, skin.Shades[ShadeKind.Normal]);
-
     public static HostAppearance Of(HostAppearance platform, Skin skin, Shade shade)
         => Build(platform, skin, shade, skin.Shades[ShadeKind.NormalSelected].Apex);
 
+    public static HostAppearance Of(HostAppearance platform, Skin skin) => Of(platform, skin, ShadeState.Normal);
+
     public static HostAppearance Of(HostAppearance platform, Skin skin, ShadeState state)
         => Build(platform, skin, state.Resolve(skin), skin.Shades[state.SelectedKind].Apex);
-
-    public static HostAppearance Of(HostAppearance platform, Skin skin, IDocumentObject owner, Canvas? canvas = null, bool hovered = false)
-        => Of(platform, skin, ShadeState.Of(owner, canvas, hovered));
 
     public static HostEvent<Unit> Watch(Canvas canvas) => s_observed.GetValue(canvas, static current => new Observation(current)).Changed;
 

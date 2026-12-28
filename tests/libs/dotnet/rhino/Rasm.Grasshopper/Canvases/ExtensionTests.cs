@@ -46,12 +46,12 @@ public sealed class ExtensionTests {
             let face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex
             let side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab
             let theme = new GrasshopperTheme("Cycle") {
-                Layers = [_ => [new SkinEdit.Set(face, Binding.Inherit(side)), new SkinEdit.Set(side, Binding.Inherit(face))]],
+                Layers = [skin => skin.Set(side, Colors.Red), skin => skin.Inherit(face, side), skin => skin.Inherit(side, face)],
             }
             from refused in CanvasExtension.Attach(canvas, new CanvasExtension.Denied(CanvasAllowance.SelectObject), floating, new CanvasExtension.Styled(theme))
                 .Bracket().Try().Run().As()
             from observed in IO.lift(() => {
-                Assert.Equal("Lit.Shade.Slab.Normal", Expect.FailedReason(refused, RhinoReason.Invalid).Subject);
+                Assert.Equal(theme.Name, Expect.FailedReason(refused, RhinoReason.Invalid).Subject);
                 Assert.Same(lit, canvas.SkinLit);
                 Assert.Same(dim, canvas.SkinDim);
                 Assert.Same(focus, canvas.FocusObject);

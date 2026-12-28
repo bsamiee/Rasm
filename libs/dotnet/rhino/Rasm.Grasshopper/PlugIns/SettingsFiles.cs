@@ -240,7 +240,7 @@ public static class GrasshopperSettings {
     public static IO<Unit> SetSandBox(bool enabled)
         => IO.lift(() => { Settings.SandBox = enabled; }).OnMainThread;
 
-    public static Preference<bool> AutoSandBox { get; } = GrasshopperPreferences.Setting(Settings.AutoSandBox);
+    public static Preference<bool> AutoSandBox { get; } = Settings.AutoSandBox.Preference;
 
     public static HostEvent<bool> SandBoxChanged { get; } = HostEvent.Of<EventHandler, EventArgs>(
             static handler => Settings.SandBoxChanged += handler,

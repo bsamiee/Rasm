@@ -36,20 +36,14 @@ public sealed record GrasshopperTheme(string Name) {
         static held => when(IO.lift(static () => RhinoDoc.ActiveDoc is not null), IO.lift(() => ignore(Defaults.UserDefault = held.ValueUnsafe()))).As());
 
     public Option<SkinDefinition> Basis { get; init; }
-    public Seq<Func<SkinDefinition, Seq<SkinEdit>>> Layers { get; init; }
+    public Seq<Action<SkinDefinition>> Layers { get; init; }
     public Option<Func<Guises, Guises>> Preview { get; init; }
     public Seq<NamedColour> Swatches { get; init; }
     public Either<PaletteMergeBehaviour, NamedPalette.MergeDelegate> Collisions { get; init; } = PaletteMergeBehaviour.Throw;
     public Seq<Rule> Tabs { get; init; }
     public Seq<IO<IO<Unit>>> Overrides { get; init; }
 
-    public static Seq<string> StandardNames => toSeq(SkinServer.StandardNames()).Strict();
-
-    public static IO<Seq<string>> Names => IO.lift(static () => toSeq(SkinServer.Names()).Strict()).OnMainThread;
-
     public static IO<Skin> CurrentSkin => IO.lift(CurrentCanvasSkin).OnMainThread;
-
-    public static Preference<string> Selection { get; } = GrasshopperPreferences.Setting(Settings.CanvasSkin);
 
     internal static HostEvent<Unit> AppearanceChanged { get; } = new(nameof(AppearanceChanged),
         deliver => IO.lift(static () => ignore(CurrentCanvasSkin())) >> (
@@ -74,36 +68,37 @@ public sealed record GrasshopperTheme(string Name) {
     // --- [DEFINITION]
 
     public static Fin<GrasshopperTheme> Parse(string name, string text)
-        => SkinEdit.Parse(text).Bind(basis => Validated(new(name) { Basis = Some(basis) }));
+        => Read(name, () => (SkinDefinition.Parse(text, out string[] diagnostics), diagnostics));
 
     public static Fin<GrasshopperTheme> Standard(string name)
-        => SkinEdit.Standard(name).Bind(basis => Validated(new(name) { Basis = Some(basis) }));
+        => Conversions.Required(SkinServer.StandardText(name), subject: name).Bind(text => Parse(name, text));
 
     public static IO<GrasshopperTheme> Stored(string name)
         => IO.lift(() =>
             from valid in Fault.Unless(SkinServer.IsValidName(name), RhinoReason.Invalid, name)
             from exists in Fault.Unless(SkinServer.Exists(name), RhinoReason.Missing, name)
-            from loaded in Try.lift(() => (Skin: SkinServer.Load(name, out string[] diagnostics), Diagnostics: diagnostics)).Run()
-                .MapFail(error => Fault.Of(RhinoReason.Invalid, name, inner: error))
-            from clean in Fault.Unless(loaded.Diagnostics.Length is 0, RhinoReason.Invalid, toSeq(loaded.Diagnostics))
-            from theme in Validated(new(name) { Basis = Some(loaded.Skin) })
+            from theme in Read(name, () => (SkinServer.Load(name, out string[] diagnostics), diagnostics))
             select theme).OnMainThread;
 
-    private static Fin<GrasshopperTheme> Validated(GrasshopperTheme theme) => theme.Skins.Map(_ => theme);
+    private static Fin<GrasshopperTheme> Read(string name, Func<(SkinDefinition Skin, string[] Diagnostics)> read)
+        => from held in Try.lift(read).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, name, inner: error))
+           from clean in Fault.Unless(held.Diagnostics.Length is 0, RhinoReason.Invalid, toSeq(held.Diagnostics))
+           let theme = new GrasshopperTheme(name) { Basis = Some(held.Skin) }
+           from rendered in theme.Skins
+           select theme;
 
     public Fin<SkinDefinition> Definition
-        => Named(() => Basis.IfNone(static () => SkinDefinition.Default).Duplicate())
-            .Bind(basis => Layers.FoldM(basis, (skin, layer) => Named(() => layer(skin).Strict()).Bind(edits => SkinEdit.Apply(skin, edits))).As());
+        => Try.lift(() => {
+            SkinDefinition skin = Basis.Match(Some: static held => held.Duplicate(), None: static () => SkinDefinition.Default);
+            _ = Layers.Iter(edit => edit(skin));
+            return skin;
+        }).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, Name, inner: error));
 
     public Fin<(Skin Lit, Skin Dim)> Skins
         => from definition in Definition
            from lit in Rendered(definition, PropertyId.Lit)
            from dim in Rendered(definition, PropertyId.Dim)
            select (lit, dim);
-
-    public Fin<Skin> Compile(PropertyId mode) => Definition.Bind(definition => Rendered(definition, mode));
-
-    private Fin<T> Named<T>(Func<T> action) => Try.lift(action).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, Name, inner: error));
 
     private Fin<Skin> Rendered(SkinDefinition host, PropertyId mode) => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
 
@@ -133,7 +128,7 @@ public sealed record GrasshopperTheme(string Name) {
             from styled in Preview.Traverse(style => CanvasEvents.InDocument(canvas, document => HeldPreview(document, style))).As()
             select unit).OnMainThread;
 
-    public IO<Unit> ScopedPreview(Document document)
+    public IO<Unit> Scoped(Document document)
         => Preview.Traverse(style => HeldPreview(document, style)).As().Map(unit).OnMainThread;
 
     private static IO<Unit> HeldPreview(Document document, Func<Guises, Guises> style) {
@@ -168,7 +163,7 @@ public sealed record GrasshopperTheme(string Name) {
             active => (active
                 ? Selected
                 : Release(theme => ReferenceEquals(theme, this) || StringComparer.OrdinalIgnoreCase.Equals(theme.Name, Name))
-                    >> WhileCurrent(Selection.Write(Settings.CanvasSkin.Default))).OnMainThread,
+                    >> WhileCurrent(Settings.CanvasSkin.Preference.Write(Settings.CanvasSkin.Default))).OnMainThread,
             Some(s_skinSelectionChanged));
 
     private IO<Unit> Installed(SkinDefinition definition, Skin lit)
@@ -245,7 +240,7 @@ public sealed record GrasshopperTheme(string Name) {
     private IO<Unit> Selected
         => from valid in IO.lift(() => Fault.Unless(SkinServer.IsValidName(Name), RhinoReason.Invalid, Name))
            from stored in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
-           from undo in Selection.Swap(Name)
+           from undo in Settings.CanvasSkin.Preference.Swap(Name)
            from applied in Applied(WhileCurrent(undo)).Catch(error => WhileCurrent(undo) >> IO.fail<Unit>(error))
            select unit;
 

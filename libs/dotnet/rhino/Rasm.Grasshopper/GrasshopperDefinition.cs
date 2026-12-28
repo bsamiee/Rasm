@@ -27,9 +27,11 @@ public sealed record GrasshopperDefinition {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GrasshopperPreferences {
-    public static Preference<T> Setting<T>(Settings.Setting<T> setting) where T : notnull
-        => Preference.Of(
-            IO.lift(() => setting.Value),
-            value => IO.lift(() => ignore(setting.Value = value)),
-            Some(HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
+    extension<T>(Settings.Setting<T> setting) where T : notnull {
+        public Preference<T> Preference
+            => Preference.Of(
+                IO.lift(() => setting.Value),
+                value => IO.lift(() => ignore(setting.Value = value)),
+                Some(HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
+    }
 }
