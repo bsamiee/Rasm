@@ -143,7 +143,7 @@ internal static class Declaration<TDefinition>
 }
 #endif
 
-internal static class Entry {
+public static class Entry {
     public static (
 #if RHINO_IMPORT
         Func<FileReadOptions, FileTypeList> Types, Action<nint, string, string> OptionsDialog, Func<string, int, RhinoDoc, FileReadOptions, bool> ReadFile,

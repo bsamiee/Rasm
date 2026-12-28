@@ -33,7 +33,7 @@ internal static class Components<TDefinition> where TDefinition : IDefined<Grass
 }
 #endif
 
-internal static class GrasshopperEntry {
+public static class GrasshopperEntry {
     public static (Action Loaded, IIcon Icon, Func<Assembly[]> Satellites, string? Licence, string? Agreement, string? Documentation) Attach(Plugin host) {
 #if RHINO_SHELL
         return Body.Invoke(host, Attach);
