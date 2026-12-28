@@ -158,6 +158,37 @@ TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of it
     CHECK(std::abs(along(normal, climbed(plane.down, rise))) < 1e-5F);
 }
 
+TEST_CASE("a matched board is turned over or spun, and never the mirror image of wood that did not grow", "[limits]") {
+    const functions::Board board{.match = GENERATE(0U, 1U, 2U, 3U, 4U), .place = {GENERATE(0, 1), GENERATE(0, 1, 2, 3)}, .feed = 0.03F, .kerf = 0.004F};
+    const auto from = functions::sawn(board, {0.0F, 0.0F, 0.0F});
+    const auto way = [&](const std::array<float, 3> step) {
+        const auto to = functions::sawn(board, step);
+        return std::array{(to[0] - from[0]) / 0.1F, (to[1] - from[1]) / 0.1F, (to[2] - from[2]) / 0.1F};
+    };
+    const auto along = way({0.1F, 0.0F, 0.0F});
+    const auto up = way({0.0F, 0.1F, 0.0F});
+    const auto outward = way({0.0F, 0.0F, 0.1F});
+    const float volume = along[0] * (up[1] * outward[2] - up[2] * outward[1]) - along[1] * (up[0] * outward[2] - up[2] * outward[0]) + along[2] * (up[0] * outward[1] - up[1] * outward[0]);
+    CAPTURE(board.match, board.place[0], board.place[1]);
+    CHECK(std::abs(volume - 1.0F) < 1e-4F);
+}
+
+TEST_CASE("the joint inside a book or a box shows the two faces of one cut, a kerf apart in the log", "[limits]") {
+    constexpr std::array half{0.3F, 0.05F};
+    const auto kerf = GENERATE(0.0F, 0.004F);
+    const auto [match, first, second, axis] = GENERATE(table<std::uint32_t, std::array<std::int32_t, 2>, std::array<std::int32_t, 2>, std::size_t>(
+        {{2U, {0, 0}, {0, 1}, 1UZ}, {2U, {0, 2}, {0, 3}, 1UZ}, {3U, {0, 0}, {1, 0}, 0UZ}, {3U, {0, 1}, {1, 1}, 0UZ}}));
+    const auto met = [&](const std::array<std::int32_t, 2> place, const float side) {
+        std::array at{0.11F, 0.02F, 0.0F};
+        at.at(axis) = side * half.at(axis);
+        return functions::sawn({.match = match, .place = place, .feed = 0.03F, .kerf = kerf}, at);
+    };
+    const auto one = met(first, 1.0F);
+    const auto other = met(second, -1.0F);
+    CAPTURE(match, kerf, axis);
+    CHECK(std::abs(std::hypot(one[0] - other[0], one[1] - other[1], one[2] - other[2]) - kerf) < 1e-5F);
+}
+
 TEST_CASE("damp climbs a wall as high as Hall and Hoff's theory and two walls of Rirsch and Zhang say", "[limits]") {
     struct Row {
         const char* wall;
