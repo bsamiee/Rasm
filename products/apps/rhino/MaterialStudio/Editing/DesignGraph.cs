@@ -43,6 +43,25 @@ internal static class DesignGraph {
     private static readonly Key s_on = new Key.Named("on");
     private static readonly GraphLayout s_layout = new() { Cell = new Vector2(200f, 22f), LayerGap = 56f };
 
+    private static readonly Func<MaterialDesign, Graph> s_read = memo<MaterialDesign, Graph>(static design => {
+        Seq<MaterialLink> links = design.Links;
+        ILookup<string, MaterialInput> taken = links.ToLookup(static link => link.To, static link => link.Input, StringComparer.Ordinal);
+        Seq<MaterialStep> stages = toSeq(design.Steps.DistinctBy(static step => step.Place, StringComparer.Ordinal)).Strict();
+        Graph graph = new(
+            (stages.Map(step => Node(step, s_surface)) + toSeq(design.Fields.DistinctBy(static step => step.Place, StringComparer.Ordinal)).Map(step => Node(step, s_field))).Strict(),
+            toSeq(links.Map(static link => new Wire(new(new Key.Named(link.From), s_made), new(new Key.Named(link.To), new Key.Named(link.Input.Path))) {
+                Label = link.Lane.Filter(static lane => lane is not (FieldLane.X or FieldLane.Each)).Map(static lane => lane.ToString()),
+            }).DistinctBy(static wire => wire.Identity)).Strict()) {
+            Frames = toSeq(stages.Choose(static step => step.Chain.Map(chain => (Chain: chain, Key: (Key)new Key.Named(step.Key)))).GroupBy(static held => held.Chain, static held => held.Key, StringComparer.Ordinal))
+                .Map(static chain => new NodeFrame(new Key.Named(chain.Key).Under(s_made), chain.Key, toSeq(chain).Strict())).Strict(),
+        };
+        return graph with { Schema = new GraphSchema { Acyclic = graph.IsAcyclic } };
+
+        GraphNode Node(MaterialStep step, Key made) => new(new Key.Named(step.Key), step.Title) {
+            Inputs = toSeq(taken[step.Key].DistinctBy(static input => input.Path, StringComparer.Ordinal)).Map(Ported).Strict(), Outputs = [new Port(s_made, made) { Name = step.Kind }],
+        };
+    });
+
     internal static Group<StudioState> Rows { get; } = new() {
         Content = static (snapshot, words) => (from state in snapshot.Targets.Head
                                                from finish in state.Finish
@@ -58,7 +77,7 @@ internal static class DesignGraph {
             from finish in IO.lift(() => MaterialFinish.Of(material).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))).OnMainThread
             from laid in TexturePlacement.Of(hit.Piece, finish.MappingChannel)
             from mapping in IO.lift(laid.ToFin(Fault.Of(RhinoReason.Missing, finish.MappingChannel)))
-            from inversePlacement in IO.lift(() => hit.Piece.Placement.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fin.Fail<Transform>(Fault.Of(RhinoReason.Invalid, hit.Piece.Placement)))
+            from inversePlacement in IO.lift(() => hit.Piece.Placement.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Invalid, hit.Piece.Placement))
             from found in mapping.Evaluate([(inversePlacement * hit.At, hit.Piece.Placement.Transpose() * hit.Frame.ZAxis)]).OnMainThread
             from at in IO.lift(() => finish.Projected(finish.Formed).Local(state.Document) * found[0].Texture).OnMainThread
             let width = (float)finish.Formed.Meters
@@ -89,25 +108,6 @@ internal static class DesignGraph {
     ];
 
     // --- [READING]
-
-    private static readonly Func<MaterialDesign, Graph> s_read = memo<MaterialDesign, Graph>(static design => {
-        Seq<MaterialLink> links = design.Links;
-        ILookup<string, MaterialInput> taken = links.ToLookup(static link => link.To, static link => link.Input);
-        Seq<MaterialStep> stages = toSeq(design.Steps.DistinctBy(static step => step.Place)).Strict();
-        Graph graph = new(
-            (stages.Map(step => Node(step, s_surface)) + toSeq(design.Fields.DistinctBy(static step => step.Place)).Map(step => Node(step, s_field))).Strict(),
-            toSeq(links.Map(static link => new Wire(new(new Key.Named(link.From), s_made), new(new Key.Named(link.To), new Key.Named(link.Input.Path))) {
-                Label = link.Lane.Filter(static lane => lane is not (FieldLane.X or FieldLane.Each)).Map(static lane => lane.ToString()),
-            }).DistinctBy(static wire => wire.Identity)).Strict()) {
-            Frames = toSeq(stages.Choose(static step => step.Chain.Map(chain => (Chain: chain, Key: (Key)new Key.Named(step.Key)))).GroupBy(static held => held.Chain, static held => held.Key))
-                .Map(static chain => new NodeFrame(new Key.Named(chain.Key).Under(s_made), chain.Key, toSeq(chain).Strict())).Strict(),
-        };
-        return graph with { Schema = new GraphSchema { Acyclic = graph.IsAcyclic } };
-
-        GraphNode Node(MaterialStep step, Key made) => new(new Key.Named(step.Key), step.Title) {
-            Inputs = toSeq(taken[step.Key].DistinctBy(static input => input.Path)).Map(Ported).Strict(), Outputs = [new Port(s_made, made) { Name = step.Kind }],
-        };
-    });
 
     private static readonly Func<(MaterialDesign Design, string Step), Seq<Port>> s_inputs
         = memo<(MaterialDesign Design, string Step), Seq<Port>>(static asked => asked.Design.Inputs(asked.Step).Map(Ported).Strict());
@@ -141,7 +141,7 @@ internal static class DesignGraph {
 
     private static string Named(Key key) => key is Key.Named { Name: var name } ? name : key.Identifier;
 
-    private static Key Kind(ListedMaterial material) => new Key.Named(material.Name);
+    private static Key.Named Kind(ListedMaterial material) => new Key.Named(material.Name);
 
     private static Option<ListedMaterial> Listed(MaterialDesign design, GraphNode node)
         => node.Kind.Bind(kind => design.Library.ToOption().Bind(library => s_listed(library.Listing).Find(kind)));
@@ -186,7 +186,7 @@ internal static class DesignGraph {
                 Inputs = node => s_inputs((design, Named(node.Key))),
                 Offered = _ => s_offered(design),
                 Face = node => Listed(design, node).Map(static material => new Item<GraphNode>(material.Title) {
-                    Section = material.Kind.Length > 0 ? material.Kind : material.Family, Note = material.Source, Terms = material.Terms,
+                    Section = material.Kind || material.Family, Note = material.Source, Terms = material.Terms,
                 }).IfNone(() => new Item<GraphNode>(node.Title)),
                 Copied = Some<Func<Seq<Key>, IO<DataTransfer>>>(keys => Written(design, keys)),
                 Pasted = Some<Func<DataTransfer, Option<Key>, Fin<IO<Unit>>>>((transfer, at) => transfer switch {
