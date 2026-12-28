@@ -1,10 +1,12 @@
 """What registers, what is refused and what a refusal or a reload leaves behind."""
 
+from base64 import b64encode
 from contextlib import ExitStack
 from typing import Annotated, override, TYPE_CHECKING
 
 import bpy
 from expression import Ok
+import msgspec
 import pytest
 
 from rasm.addons.addon import Addon
@@ -15,12 +17,14 @@ from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.menus import Append
 from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Registration
-from rasm.addons.registration.registries import Translations
+from rasm.addons.registration.registries import CliCommand, Translations
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
-from rasm.blender_host.plugin import Extension
+from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.operators import call_operator, operator_type
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.structs import PropertyCollection
+from rasm.records.faults import Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
 if TYPE_CHECKING:
@@ -35,6 +39,40 @@ class Sampling(bpy.types.PropertyGroup):
     samples: Annotated[int, bpy.props.IntProperty(default=13)]
 
 
+class RefusingGroup(bpy.types.PropertyGroup):
+    """Settings that raise after Blender took their class in."""
+
+    @classmethod
+    def register(cls) -> None:
+        """Declines the registration."""
+        raise RuntimeError("no light meter")
+
+
+class CycleA(bpy.types.PropertyGroup):
+    """Settings pointing at `CycleB`."""
+
+
+class CycleB(bpy.types.PropertyGroup):
+    """Settings pointing at `CycleA`."""
+
+
+CycleA.__annotations__ = {"b": bpy.props.PointerProperty(type=CycleB)}
+CycleB.__annotations__ = {"a": bpy.props.PointerProperty(type=CycleA)}
+
+
+class Weight(bpy.types.PropertyGroup):
+    """Number held as an item of a collection and behind a pointer."""
+
+    weight: Annotated[float, bpy.props.FloatProperty(default=2.5)]
+
+
+class Weights(bpy.types.PropertyGroup):
+    """A collection and an independent pointer sharing one group."""
+
+    entries: Annotated[PropertyCollection[Weight], bpy.props.CollectionProperty(type=Weight)]
+    active: Annotated[Weight, bpy.props.PointerProperty(type=Weight)]
+
+
 class Metering(bpy.types.Operator):
     """Operator some other extension registers."""
 
@@ -43,7 +81,9 @@ class Metering(bpy.types.Operator):
 
     @override
     def execute(self, context: bpy.types.Context) -> "set[rna_enums.OperatorReturnItems]":
-        """Finishes without a change."""
+        """Marks the scene."""
+        assert context.scene is not None
+        context.scene["metered"] = True
         return {"FINISHED"}
 
 
@@ -58,33 +98,62 @@ class Refusing(Metering):
         raise RuntimeError("no light meter")
 
 
+class Batch(msgspec.Struct, frozen=True, kw_only=True):
+    """Record a command line passes to its command."""
+
+    count: int
+    label: str
+
+
 # --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [REFUSALS]
 
 
-def test_a_refusal_releases_what_registered_before_it(extension: Extension, addon: Addon, scene: bpy.types.Scene) -> None:
-    """An operator that refuses late goes with the settings registered before it, which register again without it."""
+def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(extension: Extension, addon: Addon, scene: bpy.types.Scene) -> None:
+    """What registered before an operator or a group that refuses late goes with it, and registers again without it. The classes stay as their author wrote them."""
     attachment = Attachment(key="sampling", form=Sampling, owner=bpy.types.Scene)
+    pointer = addon.identifier(attachment.key)
+    category, refusal = Refusing.bl_idname.split(".")
+    assert pointer not in bpy.types.Scene.bl_rna.properties
+
     with Registration(extension.package, (attachment, Refusing), log=Telemetry).opened() as outcome:
         refused(outcome, BlenderReason.UNREGISTERED, subject=Refusing.__name__, cause=RuntimeError)
-    assert addon.identifier(attachment.key) not in bpy.types.Scene.bl_rna.properties
-    assert operator_type(Refusing.bl_idname).is_error()
+    assert pointer not in bpy.types.Scene.bl_rna.properties
+    assert refusal not in dir(getattr(bpy.ops, category))
+    assert ("bl_rna" in vars(Sampling), Sampling.__name__) == (False, "Sampling")
+
+    with Registration(extension.package, (RefusingGroup,), log=Telemetry).opened() as outcome:
+        refused(outcome, BlenderReason.UNREGISTERED, subject="RefusingGroup")
+    assert ("bl_rna" in vars(RefusingGroup), RefusingGroup.__name__) == (False, "RefusingGroup")
 
     with Registration(extension.package, (attachment,), log=Telemetry).opened() as enabled:
         assert settled(attachment.read(settled(enabled), scene)).samples == 13
+    assert pointer not in bpy.types.Scene.bl_rna.properties
 
 
-def test_an_operator_name_another_extension_holds_is_refused_and_left_to_it(extension: Extension, addon: Addon) -> None:
-    """Blender unregisters the operator that holds a name to make room for a second one. The refusal is in the log with its reason."""
+def test_foreign_class_collision_preserves_foreign_operator(extension: Extension, addon: Addon, scene: bpy.types.Scene) -> None:
+    """The operator of another extension is refused itself, and so is a second one of its name, which Blender would unregister it for. The log says who holds the name."""
+    attachment = Attachment(key="sampling", form=Sampling, owner=bpy.types.Scene)
     rival = type("Rival", (Metering,), {})
     bpy.utils.register_class(Metering)
     with ExitStack() as cleanup:
         cleanup.callback(bpy.utils.unregister_class, Metering)
-        with Registration(extension.package, (rival,), log=Telemetry).opened() as outcome:
-            refused(outcome, BlenderReason.TAKEN, subject=Metering.bl_idname)
-        assert f"{Metering.bl_idname} is taken at bpy.ops" in addon.log.path.read_text(encoding="utf-8")
-        settled(call_operator(Metering.bl_idname, {}))
+        for declared, reason, subject in ((Metering, BlenderReason.UNREGISTERED, Metering.__name__), (rival, BlenderReason.TAKEN, Metering.bl_idname)):
+            with Registration(extension.package, (attachment, declared), log=Telemetry).opened() as outcome:
+                refused(outcome, reason, subject=subject)
+            assert addon.identifier(attachment.key) not in bpy.types.Scene.bl_rna.properties
+            assert settled(call_operator(Metering.bl_idname, {})) == {"FINISHED"}
+            assert scene["metered"] is True
+            del scene["metered"]
+    assert f"{Metering.bl_idname} is taken at bpy.ops" in addon.log.path.read_text(encoding="utf-8")
+
+
+def test_registration_refuses_cycles_without_acquiring_either_class(extension: Extension, addon: Addon) -> None:
+    """Two groups that each hold the other leave neither registered."""
+    with Registration(extension.package, (CycleA, CycleB), log=Telemetry).opened() as cyclic:
+        refused(cyclic, BlenderReason.UNREGISTERED)
+    assert all(bpy.types.PropertyGroup.bl_rna_get_subclass_py(addon.name(bpy.types.PropertyGroup, group.__name__)) is None for group in (CycleA, CycleB))
 
 
 # --- [RELOADS]
@@ -129,7 +198,49 @@ def test_a_persian_translation_draws_in_order_with_its_values(registered: Regist
     assert bpy.app.translations.pgettext(english).format(1.5, 3) == visual_order("1.5 استاپ بالای 3")
 
 
-# --- [NAMES]
+# --- [COMMANDS]
+
+
+def test_cli_command_decodes_base64_json_and_refuses_missing_or_corrupt_args(registered: Registered) -> None:
+    """A command takes its record from the first argument and hands on what follows. It is refused without one, and with one it cannot read."""
+    received: list[tuple[Batch, tuple[str, ...]]] = []
+
+    def run(batch: Batch, trailing: tuple[str, ...]) -> Outcome[int]:
+        received.append((batch, trailing))
+        return Ok(batch.count)
+
+    command = CliCommand(key="probe_cli", decoder=msgspec.json.Decoder(Batch), run=run)
+    registered((command,))
+    batch = Batch(count=7, label="ok")
+    encoded = b64encode(msgspec.json.encode(batch)).decode("ascii")
+    assert settled(command.executed("probe_cli", [encoded, "--extra", "x"])) == 7
+    assert received == [(batch, ("--extra", "x"))]
+
+    refused(command.executed("probe_cli", []), Reason.ABSENT)
+    refused(command.executed("probe_cli", ["!!!not-base64!!!"]), Reason.UNREADABLE)
+
+
+# --- [CLASSES]
+
+
+def test_registration_acquires_both_nested_native_property_group_types(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
+    """The items of a collection and the target of a pointer hold their own values through a file reload."""
+    addon = registered((Weights,))
+    group = bpy.types.PropertyGroup.bl_rna_get_subclass_py(addon.name(bpy.types.PropertyGroup, Weights.__name__))
+    assert group is not None
+    name = addon.identifier("weights")
+
+    with ExitStack() as attached:
+        setattr(bpy.types.Scene, name, bpy.props.PointerProperty(type=group))
+        attached.callback(delattr, bpy.types.Scene, name)
+        settings = getattr(scene, name)
+        first, second = settings.entries.add(), settings.entries.add()
+        assert (first.weight, second.weight, settings.active.weight) == (2.5, 2.5, 2.5)
+        first.weight, second.weight, settings.active.weight = 1.25, 4.5, 7.75
+
+        restored = getattr(blend_file.reload(), name)
+        assert tuple(entry.weight for entry in restored.entries) == (1.25, 4.5)
+        assert restored.active.weight == 7.75
 
 
 @pytest.mark.parametrize("key", ["tools", "placement_options_of_scattered_and_painted_objects_in_an_editor"], ids=["short", "long"])
