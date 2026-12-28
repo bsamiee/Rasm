@@ -141,6 +141,7 @@
                 { "stage": "material_units", "base": "quarries", "size": [0.11, 0.15], "angle": 0.0, "tolerance": { "shift": [0.0006, 0.0006], "tilt": [0.006, 0.006], "turn": 0.004, "reach": 0.1, "span": 1.0 }, "seed": 5 },
                 { "stage": "material_glass", "base": "mended_quarries" },
                 { "stage": "material_impact", "base": "strain_crack" },
+                { "stage": "material_glass_coating", "base": "potash_crust" },
                 { "stage": "material_scratches", "base": "wiping" },
                 { "stage": "material_came", "base": "crept_lead" },
                 { "stage": "material_dust", "base": "city_sill", "matter": { "fresh": { "color": [0.03, 0.028, 0.026] } }, "settling": 0.0, "years": 3.0, "preference": { "clustering": 0.9, "cluster": 0.22 } }

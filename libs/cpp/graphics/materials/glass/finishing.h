@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/breakage/detachment.h"
 #include "graphics/materials/layouts/unit_finish.h"
 #include "graphics/materials/metals/alloys.h"
@@ -50,8 +51,10 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_temper {
 
 typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_glass_coating {
     material_shapes screen MEANING("Openings of the screen, mask or stencil it is laid through, none for a whole face");
+    material_marks_rows pits MEANING("Where the glass was eaten away, the coating then a crust inside the pits and its spoiled color the rim");
+    material_roughness crust MEANING("Relief of the grains in the crust");
     material_detachment loss MEANING("Where damp gets behind it and it lets go");
-    float halo PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the spoiled rim around a loss") USUAL(0.0F, 0.01F);
+    float halo PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the spoiled rim around a loss or inside a pit") USUAL(0.0F, 0.01F);
     material_constituent body MEANING("Fired enamel, paint or a metal, as silver and aluminum today and an amalgam of tin before 1840");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that body stops, below 1 for a two-way mirror, 0 for a clear film alone");
     material_constituent spoiled MEANING("The same once air and water reached it, none for one that keeps its color");
@@ -145,11 +148,18 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         constexpr float micrometer = 1.0e-6F;
         const Dual<2> worn = held.surroundings.worn;
         const float covered = side > 0U ? 0.0F : depth * (held.surface.thickness + worn.value);
-        const Dual<2> open = screen(held);
-        const Dual<2> area = open * (1.0F - held.surroundings.pierced(covered + thickness * micrometer));
+        const Impression eaten = fold(Steps<field_rows_limit>(pits.count), Impression{}, [&](const uint i, const Impression& before) __attribute__((always_inline)) {
+            const material_marks grade = pits.first[i];
+            const Impression fresh = grade.landed(held.stock);
+            return with<&Impression::wall>(before.joined(fresh, grade.ridge), min(before.wall, fresh.wall));
+        });
+        const Dual<2> mask = screen(held);
+        const Dual<2> open = mask * (pits.count > 0U ? eaten.pressed : Dual<2>(1.0F));
+        const Dual<2> hollow = pits.count > 0U ? max(-eaten.rise, 0.0F) : Dual<2>();
+        const Dual<2> area = open * (1.0F - held.surroundings.pierced(covered + thickness * micrometer + hollow));
         const Layer_loss lost = loss.lost(held);
         const float gone = lost.share.value;
-        const float bitten = lost.beside(halo).value;
+        const float bitten = pits.count > 0U && halo > 0.0F ? (metal::isfinite(eaten.wall.value) ? shape_coverage(-eaten.wall - halo).value : 0.0F) : lost.beside(halo).value;
         const auto matter = [&](const material_constituent made) __attribute__((always_inline)) {
             return with<&shading_surface_properties::fluorescence>(made.surface(held.surface), held.surface.fluorescence * float4(float3(1.0F), depth));
         };
@@ -169,7 +179,14 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
                 laid.surface, 1.0F, metal::max(grown.value, 0.0F), film_ior);
             return laid.replaced(colored, open * (1.0F - lost.share) * shape_coverage(-grown), laid.constituent, laid.pores, laid.color_ior);
         };
-        return film > 0.0F ? filmed() : laid;
+        const Surface_state coated_face = film > 0.0F ? filmed() : laid;
+        const auto pitted = [&]() __attribute__((always_inline)) {
+            const Dual<2> relief = crust.active() ? crust(held.stock, seed) * area * (1.0F - bitten) : Dual<2>();
+            const Dual<2> sunk = max(min(-max(hollow - worn, 0.0F) * mask + relief, 0.0F), -held.surface.thickness);
+            const float left = metal::max(coated_face.surface.thickness + sunk.value, 0.0F);
+            return coated_face.raised(sunk).with<&Surface_state::surface, &Surface_state::recess>(with<&shading_surface_properties::thickness>(coated_face.surface, left), held.recess - sunk);
+        };
+        return pits.count > 0U ? pitted() : coated_face;
     };
     return share > 0.0F || film > 0.0F ? coated() : held;
 }

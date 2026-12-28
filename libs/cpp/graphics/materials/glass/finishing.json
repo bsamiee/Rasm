@@ -94,6 +94,19 @@
         "sand": { "pitch": 0.00035, "hurst": 1.74, "share": 0.5, "depth": -2.5e-5, "undercut": 1.5, "seed": 2 }
     },
     "material_glass_coating": {
+        "potash_crust": {
+            "source": "Cleveland Museum of Art 1948.134, CC0, glass-and-plastics study 06. Pits 0.16 to 0.67 mm across, median 0.24 mm. Depth ratio, grading, crowding, rim, grain and colors estimated.",
+            "pits": [
+                { "clustering": { "reach": [0.006, 0.006, 0.0], "contrast": 2.3 }, "size": 0.0003, "least": 0.5333333, "share": 0.07, "depth": 0.23, "spread": 0.35, "easing": 0.7, "seed": 7 },
+                { "clustering": { "reach": [0.008, 0.008, 0.0], "contrast": 2.2 }, "size": 0.00067, "least": 0.4477612, "share": 0.0463, "depth": 0.23, "spread": 0.35, "easing": 0.7, "seed": 27 }
+            ],
+            "crust": { "amplitude": 0.000004, "wavelength": 0.000065, "finest": 0.000018, "hurst": 0.65 },
+            "body": { "color": [0.31, 0.194, 0.09], "roughness": 0.91 },
+            "spoiled": { "color": [0.008, 0.006, 0.005], "roughness": 0.68 },
+            "halo": 0.000075,
+            "share": 1.0,
+            "seed": 33
+        },
         "frit": { "screen": "graded_dots", "body": { "color": [0.82, 0.83, 0.81], "roughness": 0.45 }, "share": 0.96, "thickness": 30.0 },
         "windshield_band": {
             "screen": {
