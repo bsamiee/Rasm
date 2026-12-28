@@ -109,11 +109,8 @@ internal static class ArchGeometry {
         return arch.Shape.Profile.Line switch {
             ProfileLine.Struck struck => struck.Whole.Match(
                 Some: whole => new CurveForm.Placed(whole) { Scale = span }.Run(conditions, frame),
-                None: () => (from near in Scopes.Acquired(new CurveForm.Placed(struck.Half) { Scale = span }.Run(conditions, frame))
-                             from opposite in IO.lift(struck.Half.Mirrored(Complex.Zero, Complex.ImaginaryOne))
-                             from far in Scopes.Acquired(new CurveForm.Placed(opposite.Reversed()) { Scale = span }.Run(conditions, frame))
-                             from joined in new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, [near, far])
-                             select joined).Bracket()),
+                None: () => IO.lift(struck.Half.Mirrored(Complex.Zero, Complex.ImaginaryOne)).Bind(opposite => Joined(
+                    new CurveForm.Placed(struck.Half) { Scale = span }.Run(conditions, frame), new CurveForm.Placed(opposite.Reversed()) { Scale = span }.Run(conditions, frame)))),
             ProfileLine.Camber { Rise: 0d } => Calls.Of<Curve>(() => new LineCurve(At(ArchProfile.Foot), At(-ArchProfile.Foot))),
             ProfileLine.Camber { Rise: var rise } => IO.lift(ParametricCurve.Spline.Conic(
                     new(ArchProfile.Foot.Real * span, 0d, 0d), new(0d, 2d * rise / (1d - 4d * rise * rise) * span, 0d), new(-ArchProfile.Foot.Real * span, 0d, 0d),
@@ -124,11 +121,12 @@ internal static class ArchGeometry {
             ProfileLine.Parabola { Rise: var rise } => CurveFit.ParabolaFromVertex
                 .Run(conditions, [At(ArchProfile.Foot), At(new(0d, rise)), At(-ArchProfile.Foot)]),
             ProfileLine.Ellipse { Center: 0d } round => Elliptic(round, 0d, new Interval(0d, double.Pi)),
-            ProfileLine.Ellipse pointed => (from near in Scopes.Acquired(Elliptic(pointed, pointed.Center, new Interval(0d, pointed.Turn)))
-                                            from far in Scopes.Acquired(Elliptic(pointed, -pointed.Center, new Interval(double.Pi - pointed.Turn, double.Pi)))
-                                            from joined in new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, [near, far])
-                                            select joined).Bracket(),
+            ProfileLine.Ellipse pointed => Joined(Elliptic(pointed, pointed.Center, new Interval(0d, pointed.Turn)),
+                Elliptic(pointed, -pointed.Center, new Interval(double.Pi - pointed.Turn, double.Pi))),
         };
+
+        IO<Curve> Joined(IO<Curve> near, IO<Curve> far)
+            => Scopes.Acquired(Scopes.Transfer(Seq(near, far))).Bind(halves => new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, halves)).Bracket();
 
         IO<Curve> Elliptic(ProfileLine.Ellipse line, double center, Interval turn)
             => new CurveForm.Placed(new CurveShape.EllipticArc(
