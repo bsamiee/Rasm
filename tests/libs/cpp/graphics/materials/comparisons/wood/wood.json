@@ -132,11 +132,73 @@
         "reference": "Wood Table Worn_Poly Haven",
         "width": 0.55,
         "formed": [
-            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.3], "direction": 0, "distance": 0.15, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.027, "dip_scatter": 0.048 },
-            { "stage": "material_log", "base": "mahogany", "wood": { "ring": 0.0038 }, "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005 }, "grain": { "fibers": { "clouding": 0.38, "variety": 0.105, "bundle": 0.00066, "contrast": 0.275, "length": 0.02 } } },
-            { "stage": "material_tooling", "base": "scraped", "proud": 0.00017 },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.315, 0.139, 0.053], "roughness": 0.43, "haze": 0.22 },
-            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.043, "width": 0.00016, "depth": -0.000035 }, "splinters": [0.16, 0.068, 0.026] }
+            {
+                "stage": "material_sawing",
+                "base": "crown_random",
+                "leaf": [
+                    0,
+                    0.3
+                ],
+                "direction": 0,
+                "distance": 0.15,
+                "face_scatter": 0.045,
+                "pith_scatter": 0.05,
+                "dip": 0.027,
+                "dip_scatter": 0.048
+            },
+            {
+                "stage": "material_log",
+                "base": "mahogany",
+                "wood": {
+                    "ring": 0.0038
+                },
+                "stem": {
+                    "years": {
+                        "vigor": 0.22
+                    },
+                    "sweep": 0.005
+                },
+                "grain": {
+                    "fibers": {
+                        "clouding": 0.061,
+                        "variety": 0.105,
+                        "bundle": 0.00066,
+                        "contrast": 0.34,
+                        "length": 0.02,
+                        "cloud_length": 11
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "scraped",
+                "proud": 0.00017
+            },
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    0.315,
+                    0.139,
+                    0.053
+                ],
+                "roughness": 0.43,
+                "haze": 0.22
+            },
+            {
+                "stage": "material_scratches",
+                "base": "keys",
+                "strokes": {
+                    "density": 0.043,
+                    "width": 0.00016,
+                    "depth": -0.000035
+                },
+                "splinters": [
+                    0.16,
+                    0.068,
+                    0.026
+                ]
+            }
         ]
     },
     {
@@ -729,12 +791,49 @@
         "reference": "Worn Wood 3_Textures",
         "width": 0.55,
         "formed": [
-            { "stage": "material_sawing", "base": "quarter" },
-            { "stage": "material_log", "base": "oak", "grain": { "fibers": { "bundle": 0.0007, "contrast": 0.22, "clouding": 0.38 } } },
-            { "stage": "material_tooling", "base": "brushed", "proud": 0.00016 },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.405, 0.327, 0.302] },
-            { "stage": "material_dust", "base": "household", "years": 0.065, "preference": { "pit": 2, "reach": 0.002 } },
-            { "stage": "material_abrasion", "base": "handled" }
+            {
+                "stage": "material_sawing",
+                "base": "quarter"
+            },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "grain": {
+                    "fibers": {
+                        "bundle": 0.0007,
+                        "contrast": 0.34,
+                        "clouding": 0.061,
+                        "cloud_length": 11
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "brushed",
+                "proud": 0.00016
+            },
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    0.405,
+                    0.327,
+                    0.302
+                ]
+            },
+            {
+                "stage": "material_dust",
+                "base": "household",
+                "years": 0.009,
+                "preference": {
+                    "pit": 3,
+                    "reach": 0.0017
+                }
+            },
+            {
+                "stage": "material_abrasion",
+                "base": "handled"
+            }
         ]
     },
     {

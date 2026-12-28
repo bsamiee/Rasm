@@ -13,6 +13,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_dye {
         USUAL(0.0F, 0.0005F);
     float absorption PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far uptake follows open pores, level at 0 and in proportion to them at 1") USUAL(0.0F, 0.8F);
     float flexing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it bending drives out of creases the body opened, which pales them, as milling does to leather") USUAL(0.0F, 0.8F);
+    float retention PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of dye wiped off the ridges but retained in open recesses over the penetration depth");
     float mottling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of uptake over the surface") USUAL(0.0F, 0.3F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places of strong and weak uptake") USUAL(0.02F, 0.5F);
     float rim PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Further uptake at an edge, where a bath creeps in or sour air and soot brown a page first") USUAL(0.0F, 3.0F);
@@ -39,7 +40,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_dye {
         return rim * bordering(held, -min(held.edge, 0.0F), rim_reach / frayed).value;
     };
     const float reached = (1.0F - flexing * held.wear) * (penetration > 0.0F ? metal::exp(-metal::max(held.surroundings.worn.value, 0.0F) / penetration) : 1.0F);
-    const float taken = reached * (depth + (rim > 0.0F ? crept() : 0.0F)) * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock, reach, mottling, seed).value;
+    const float pooled = retention > 0.0F ? metal::saturate(held.pores.value) * -metal::expm1(-metal::max(held.pore_depth.value, 0.0F) / metal::max(penetration, FLT_EPSILON)) : 0.0F;
+    const float taken = reached * (1.0F - retention * (1.0F - pooled)) * (depth + (rim > 0.0F ? crept() : 0.0F)) * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock, reach, mottling, seed).value;
     const Band_spectrum own = metal::any(float3(ground) > 0.0F) ? Pigment::from(float3(ground)).absorption : Band_spectrum();
     const Band_spectrum bath = Pigment::from(float3(color)).absorption.mapped(own, [&](const float4 wanted, const float4 had) { return metal::fdim(wanted, had) * taken; });
     return taken > 0.0F ? redyed(held, [&](const Band_spectrum before) { return before + bath; }) : held;

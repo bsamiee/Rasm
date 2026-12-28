@@ -50,10 +50,46 @@
         "reference": "Diamond Plate 008C_ambientCG#procedural",
         "width": 0.508,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_stamping", "base": "diamond", "shapes": { "turn": 0, "raggedness": 0.00012, "extent": [0.029, 0.0091], "taper": 1 } },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.115, 0.115, 0.12], "roughness": 0.71 } }, "thickness": 0.86, "spread": 0.34, "size": 0.034, "rubbed": 0.0037 }
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "roll_ground",
+                "mottle": 0.034
+            },
+            {
+                "stage": "material_stamping",
+                "base": "diamond",
+                "shapes": {
+                    "turn": 0,
+                    "raggedness": 0.00012,
+                    "extent": [
+                        0.029,
+                        0.0091
+                    ],
+                    "taper": 1
+                }
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.115,
+                            0.115,
+                            0.12
+                        ],
+                        "roughness": 0.71
+                    }
+                },
+                "thickness": 0.86,
+                "spread": 0.046,
+                "size": 0.034,
+                "rubbed": 0.0037
+            }
         ]
     },
     {
@@ -71,9 +107,44 @@
         "reference": "Metal 032_ambientCG#procedural",
         "width": 0.3,
         "formed": [
-            { "stage": "material_alloy", "base": "ferritic_steel" },
-            { "stage": "material_metal_finish", "base": "grit_blast", "roughness": 0.36, "loss": 0.13, "dents": [{ "name": "blows", "base": "hammered", "size": 0.00054, "depth": 0.014, "share": 2.7 }] },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.16, 0.202, 0.26], "roughness": 0.34 } }, "thickness": 0.67, "spread": 0.14, "size": 0.092 }
+            {
+                "stage": "material_alloy",
+                "base": "ferritic_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "grit_blast",
+                "roughness": 0.36,
+                "loss": 0.13,
+                "dents": [
+                    {
+                        "name": "blows",
+                        "base": "hammered",
+                        "size": 0.00054,
+                        "depth": 0.014,
+                        "share": 2.7
+                    }
+                ],
+                "mottle": 0.034
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.16,
+                            0.202,
+                            0.26
+                        ],
+                        "roughness": 0.34
+                    }
+                },
+                "thickness": 0.67,
+                "spread": 0.046,
+                "size": 0.092,
+                "rubbed": 0.00009
+            }
         ]
     },
     {
@@ -200,11 +271,65 @@
         "reference": "Medieval Metal 3_Textures",
         "width": 0.5,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "chain": "scuffed_finish" },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.089, 0.079, 0.074], "roughness": 0.58 } }, "thickness": 0.188, "spread": 0.57, "size": 0.063 },
-            { "stage": "material_scratches", "base": "keys", "strokes": { "length": 0.043, "width": 0.00051, "depth": -0.000052, "density": 0.018 }, "splinters": [0.063, 0.052, 0.043], "filling": 0.8 },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.08, 0.074, 0.073], "roughness": 0.5 } }, "thickness": 0.083, "spread": 1.16, "size": 0.0028 }
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "chain": "scuffed_finish"
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.089,
+                            0.079,
+                            0.074
+                        ],
+                        "roughness": 0.58
+                    }
+                },
+                "thickness": 0.188,
+                "spread": 0.35,
+                "size": 0.063,
+                "rubbed": 0.00009
+            },
+            {
+                "stage": "material_scratches",
+                "base": "keys",
+                "strokes": {
+                    "length": 0.043,
+                    "width": 0.00051,
+                    "depth": -0.000052,
+                    "density": 0.018
+                },
+                "splinters": [
+                    0.063,
+                    0.052,
+                    0.043
+                ],
+                "filling": 0.8
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.08,
+                            0.074,
+                            0.073
+                        ],
+                        "roughness": 0.5
+                    }
+                },
+                "thickness": 0.083,
+                "spread": 0.35,
+                "size": 0.0028,
+                "rubbed": 0.00009
+            }
         ]
     },
     {
@@ -338,22 +463,59 @@
         "reference": "Gunmetal_02_Flying Arch/8k",
         "width": 0.5,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "belt_240", "roughness": 0.17, "mottle": 0.042 },
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "belt_240",
+                "roughness": 0.17,
+                "mottle": 0.034
+            },
             {
                 "stage": "material_tarnish",
-                "matter": { "base": "magnetite", "fresh": { "color": [0.018, 0.018, 0.018], "roughness": 0.13 } },
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.018,
+                            0.018,
+                            0.018
+                        ],
+                        "roughness": 0.13
+                    }
+                },
                 "thickness": {
-                    "field": { "stage": "field_noise", "wavelength": [0.094, 0.00053, 0], "seed": 12, "octaves": { "detail": 2, "roughness": 0.4, "lacunarity": 2 } },
+                    "field": {
+                        "stage": "field_noise",
+                        "wavelength": [
+                            0.094,
+                            0.00053,
+                            0
+                        ],
+                        "seed": 12,
+                        "octaves": {
+                            "detail": 2,
+                            "roughness": 0.4,
+                            "lacunarity": 2
+                        }
+                    },
                     "knots": [
-                        [-0.6, 0.163],
-                        [0.6, 0.21]
+                        [
+                            -0.6,
+                            0.163
+                        ],
+                        [
+                            0.6,
+                            0.21
+                        ]
                     ],
                     "blend": "linear"
                 },
-                "spread": 0.21,
+                "spread": 0.046,
                 "size": 0.035,
-                "rubbed": 0
+                "rubbed": 0.00009
             }
         ]
     },
@@ -398,9 +560,34 @@
         "reference": "Steel 01_Flying Arch/8k",
         "width": 0.5,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "long_belt", "roughness": 0.081, "mottle": 0.15 },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.082, 0.083, 0.085], "roughness": 0.095 } }, "thickness": 0.78, "spread": 0.21, "size": 0.048, "rubbed": 0 }
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "long_belt",
+                "roughness": 0.081,
+                "mottle": 0.034
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.082,
+                            0.083,
+                            0.085
+                        ],
+                        "roughness": 0.095
+                    }
+                },
+                "thickness": 0.78,
+                "spread": 0.046,
+                "size": 0.048,
+                "rubbed": 0.00009
+            }
         ]
     },
     {
@@ -408,23 +595,68 @@
         "reference": "Steel 03_Flying Arch/8k",
         "width": 0.5,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "long_belt", "roughness": 0.071, "mottle": 0.31, "tool": { "lay": { "direction": 1.5708 } } },
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "long_belt",
+                "roughness": 0.071,
+                "mottle": 0.034,
+                "tool": {
+                    "lay": {
+                        "direction": 1.5708
+                    }
+                }
+            },
             {
                 "stage": "material_tarnish",
-                "matter": { "base": "magnetite", "fresh": { "color": [0.111, 0.116, 0.126], "roughness": 0.063 } },
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.111,
+                            0.116,
+                            0.126
+                        ],
+                        "roughness": 0.063
+                    }
+                },
                 "thickness": {
-                    "field": { "stage": "field_noise", "wavelength": [0.063, 0.083, 0], "seed": 53, "octaves": { "detail": 7, "roughness": 0.73, "lacunarity": 2 } },
+                    "field": {
+                        "stage": "field_noise",
+                        "wavelength": [
+                            0.11,
+                            0.0013,
+                            0
+                        ],
+                        "seed": 53,
+                        "octaves": {
+                            "detail": 7,
+                            "roughness": 0.73,
+                            "lacunarity": 2
+                        }
+                    },
                     "knots": [
-                        [-1.6, 0.36],
-                        [0, 0.61],
-                        [1.6, 1]
+                        [
+                            -1.6,
+                            0.36
+                        ],
+                        [
+                            0,
+                            0.61
+                        ],
+                        [
+                            1.6,
+                            1
+                        ]
                     ],
                     "blend": "linear"
                 },
-                "spread": 0.2,
+                "spread": 0.046,
                 "size": 0.0013,
-                "rubbed": 0
+                "rubbed": 0.00009
             }
         ]
     },
@@ -458,10 +690,52 @@
         "width": 0.5,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "grit_blast", "roughness": 0.36 },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.052, 0.052, 0.053], "roughness": 0.36 } }, "thickness": 0.49, "spread": 0.38, "size": 0.022, "rubbed": 0 },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.132, 0.13, 0.127], "roughness": 0.45 } }, "thickness": 0.035, "spread": 2, "size": 0.016, "rubbed": 0 }
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "grit_blast",
+                "roughness": 0.36,
+                "mottle": 0.034
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.052,
+                            0.052,
+                            0.053
+                        ],
+                        "roughness": 0.36
+                    }
+                },
+                "thickness": 0.49,
+                "spread": 0.046,
+                "size": 0.022,
+                "rubbed": 0.00009
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.132,
+                            0.13,
+                            0.127
+                        ],
+                        "roughness": 0.45
+                    }
+                },
+                "thickness": 0.035,
+                "spread": 0.046,
+                "size": 0.0013,
+                "rubbed": 0.00009
+            }
         ]
     },
     {

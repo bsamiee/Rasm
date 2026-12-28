@@ -5,8 +5,36 @@
         "width": 0.4,
         "source": "Width estimated at the scale of the corrugated cardboard scan",
         "formed": [
-            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.476, 0.267, 0.078], "mottle": 0.102, "grade": { "weight": 0.6, "density": 500, "formation": 0.067, "floc": 0.035 } } },
-            { "stage": "material_corrugation", "base": "washboard_e", "flutes": { "pitch": [0.0034, 0], "depth": -0.00012 }, "residue": 0.19 }
+            {
+                "stage": "material_paper",
+                "base": "kraft",
+                "pulp": {
+                    "color": [
+                        0.476,
+                        0.267,
+                        0.078
+                    ],
+                    "mottle": 0.018,
+                    "grade": {
+                        "weight": 0.6,
+                        "density": 500,
+                        "formation": 0.03,
+                        "floc": 0.035
+                    }
+                }
+            },
+            {
+                "stage": "material_corrugation",
+                "base": "washboard_e",
+                "flutes": {
+                    "pitch": [
+                        0.0034,
+                        0
+                    ],
+                    "depth": -0.00012
+                },
+                "residue": 0.19
+            }
         ]
     },
     {
@@ -128,8 +156,39 @@
         "reference": "Cardboard Top Layer_Textures",
         "width": 0.3,
         "formed": [
-            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.304, 0.192, 0.102], "grade": { "weight": 0.16, "floc": 0.016, "formation": 0.065 }, "mottle": 0.086 }, "roughness": 0.8, "tooth": { "amplitude": 0.000019, "wavelength": 0.00125 } },
-            { "stage": "material_corrugation", "base": "double_backer", "flutes": { "pitch": [0.0075, 0] }, "residue": 0.04 }
+            {
+                "stage": "material_paper",
+                "base": "kraft",
+                "pulp": {
+                    "color": [
+                        0.304,
+                        0.192,
+                        0.102
+                    ],
+                    "grade": {
+                        "weight": 0.16,
+                        "floc": 0.016,
+                        "formation": 0.03
+                    },
+                    "mottle": 0.018
+                },
+                "roughness": 0.8,
+                "tooth": {
+                    "amplitude": 0.000019,
+                    "wavelength": 0.00125
+                }
+            },
+            {
+                "stage": "material_corrugation",
+                "base": "double_backer",
+                "flutes": {
+                    "pitch": [
+                        0.0075,
+                        0
+                    ]
+                },
+                "residue": 0.04
+            }
         ]
     },
     {

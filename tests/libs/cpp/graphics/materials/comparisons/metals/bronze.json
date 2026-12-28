@@ -47,9 +47,34 @@
         "width": 0.5,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_alloy", "base": "bronze" },
-            { "stage": "material_metal_finish", "base": "hand_rub", "roughness": 0.24 },
-            { "stage": "material_tarnish", "matter": { "base": "brass_oxide", "fresh": { "color": [0.082, 0.067, 0.037], "roughness": 0.27 } }, "thickness": 1.42, "spread": 0.28, "size": 0.096 }
+            {
+                "stage": "material_alloy",
+                "base": "bronze"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "hand_rub",
+                "roughness": 0.24,
+                "mottle": 0.034
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "brass_oxide",
+                    "fresh": {
+                        "color": [
+                            0.082,
+                            0.067,
+                            0.037
+                        ],
+                        "roughness": 0.27
+                    }
+                },
+                "thickness": 1.42,
+                "spread": 0.046,
+                "size": 0.096,
+                "rubbed": 0.00009
+            }
         ]
     }
 ]

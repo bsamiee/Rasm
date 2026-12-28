@@ -4,11 +4,48 @@
         "reference": "Industrial Rubber Studded Flooring_12993_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_compound", "base": "natural_rubber", "body": { "color": [0.062, 0.06, 0.059], "roughness": 0.84 } },
-            { "stage": "material_marks", "base": "vdi_36" },
-            { "stage": "material_stamping", "base": "studs", "gauge": 0.0032 },
-            { "stage": "material_bloom", "base": "wax", "name": "wax", "cover": 0.002 },
-            { "stage": "material_dust", "base": "household", "years": 0.016, "up": [0, 0, 1] }
+            {
+                "stage": "material_compound",
+                "base": "natural_rubber",
+                "body": {
+                    "color": [
+                        0.062,
+                        0.06,
+                        0.059
+                    ],
+                    "roughness": 0.84
+                }
+            },
+            {
+                "stage": "material_marks",
+                "base": "vdi_36"
+            },
+            {
+                "stage": "material_stamping",
+                "base": "studs",
+                "gauge": 0.0032
+            },
+            {
+                "stage": "material_bloom",
+                "base": "wax",
+                "name": "wax",
+                "cover": 0.002,
+                "contrast": 0.09
+            },
+            {
+                "stage": "material_dust",
+                "base": "household",
+                "years": 0.009,
+                "up": [
+                    0,
+                    0,
+                    1
+                ],
+                "preference": {
+                    "pit": 3,
+                    "reach": 0.0017
+                }
+            }
         ]
     },
     {
@@ -60,11 +97,48 @@
         "reference": "Zigzag Tread Rubber Tire_12034_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "styrene_butadiene", "body": { "color": [0.0105, 0.012, 0.013], "roughness": 0.84 } },
-            { "stage": "material_marks", "base": "vdi_30" },
-            { "stage": "material_stamping", "base": "vent_hairs" },
-            { "stage": "material_tread_face", "base": "road", "tread": { "spacing": 0.1, "depth": 0.0038, "draft": 0.002, "period": 0.102, "width": [0.004, 0.01], "notch": 0.003 } },
-            { "stage": "material_bloom", "base": "wax", "name": "wax", "cover": 0.04 }
+            {
+                "stage": "material_compound",
+                "base": "styrene_butadiene",
+                "body": {
+                    "color": [
+                        0.0105,
+                        0.012,
+                        0.013
+                    ],
+                    "roughness": 0.84
+                }
+            },
+            {
+                "stage": "material_marks",
+                "base": "vdi_30"
+            },
+            {
+                "stage": "material_stamping",
+                "base": "vent_hairs"
+            },
+            {
+                "stage": "material_tread_face",
+                "base": "road",
+                "tread": {
+                    "spacing": 0.1,
+                    "depth": 0.0038,
+                    "draft": 0.002,
+                    "period": 0.102,
+                    "width": [
+                        0.004,
+                        0.01
+                    ],
+                    "notch": 0.003
+                }
+            },
+            {
+                "stage": "material_bloom",
+                "base": "wax",
+                "name": "wax",
+                "cover": 0.04,
+                "contrast": 0.09
+            }
         ]
     }
 ]

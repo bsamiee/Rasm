@@ -22,7 +22,28 @@
             { "chain": "handling_marks" }
         ]
     },
-    { "name": "cast-pitted", "reference": "Pitted Cast Copper Metal_13325_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "fresh", "thickness": 0.009, "spread": 0.51, "size": 0.013, "rubbed": 0.00005 }] },
+    {
+        "name": "cast-pitted",
+        "reference": "Pitted Cast Copper Metal_13325_Poliigon",
+        "width": 0.3,
+        "formed": [
+            {
+                "stage": "material_alloy",
+                "base": "copper"
+            },
+            {
+                "chain": "sand_cast_skin"
+            },
+            {
+                "stage": "material_tarnish",
+                "base": "fresh",
+                "thickness": 0.009,
+                "spread": 0.046,
+                "size": 0.013,
+                "rubbed": 0.00005
+            }
+        ]
+    },
     { "name": "polished", "reference": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "fresh" }, { "chain": "handling_marks" }] },
     {
         "name": "patina-panels",
@@ -41,10 +62,74 @@
         "reference": "Cross Brushed Copper_Substance",
         "width": 0.3,
         "formed": [
-            { "stage": "material_alloy", "base": "copper" },
-            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.00022, "length": 0.09, "density": 0.34 }, "grades": 2, "abundance": 1.3 }, "lay": { "direction": 0.785398 }, "share": 1 }, "roughness": 0.27, "loss": 0.27, "seed": 160 },
-            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.00022, "length": 0.09, "density": 0.34 }, "grades": 2, "abundance": 1.3 }, "lay": { "direction": -0.785398 }, "share": 0.48 }, "roughness": 0.27, "loss": 0.27, "seed": 161 },
-            { "stage": "material_tarnish", "matter": { "base": "cuprite", "fresh": { "color": [0.12, 0.078, 0.055], "roughness": 0.32 } }, "thickness": 0.31, "spread": 0.075, "size": 0.05, "rubbed": 0.000016 }
+            {
+                "stage": "material_alloy",
+                "base": "copper"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "long_belt",
+                "tool": {
+                    "grit": {
+                        "grooves": {
+                            "width": 0.00022,
+                            "length": 0.09,
+                            "density": 0.34
+                        },
+                        "grades": 2,
+                        "abundance": 1.3
+                    },
+                    "lay": {
+                        "direction": 0.785398
+                    },
+                    "share": 1
+                },
+                "roughness": 0.27,
+                "loss": 0.27,
+                "seed": 160,
+                "mottle": 0.034
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "long_belt",
+                "tool": {
+                    "grit": {
+                        "grooves": {
+                            "width": 0.00022,
+                            "length": 0.09,
+                            "density": 0.34
+                        },
+                        "grades": 2,
+                        "abundance": 1.3
+                    },
+                    "lay": {
+                        "direction": -0.785398
+                    },
+                    "share": 0.48
+                },
+                "roughness": 0.27,
+                "loss": 0.27,
+                "seed": 161,
+                "mottle": 0.034
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "cuprite",
+                    "fresh": {
+                        "color": [
+                            0.12,
+                            0.078,
+                            0.055
+                        ],
+                        "roughness": 0.32
+                    }
+                },
+                "thickness": 0.31,
+                "spread": 0.046,
+                "size": 0.05,
+                "rubbed": 0.000016
+            }
         ]
     },
     {

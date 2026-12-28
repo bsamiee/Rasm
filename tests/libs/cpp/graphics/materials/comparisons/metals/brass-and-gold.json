@@ -9,7 +9,28 @@
             { "stage": "material_tarnish", "base": "brass" }
         ]
     },
-    { "name": "brass-cast", "reference": "Cast Brass Metal_13341_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "brass", "thickness": 0.046, "spread": 0.68, "size": 0.013 }] },
+    {
+        "name": "brass-cast",
+        "reference": "Cast Brass Metal_13341_Poliigon",
+        "width": 0.3,
+        "formed": [
+            {
+                "stage": "material_alloy",
+                "base": "brass"
+            },
+            {
+                "chain": "sand_cast_skin"
+            },
+            {
+                "stage": "material_tarnish",
+                "base": "brass",
+                "thickness": 0.046,
+                "spread": 0.046,
+                "size": 0.013,
+                "rubbed": 0.00009
+            }
+        ]
+    },
     {
         "name": "brass-hammered",
         "reference": "Hammered Brass_Textures",

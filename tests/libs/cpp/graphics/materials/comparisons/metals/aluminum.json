@@ -25,10 +25,44 @@
         "width": 0.3,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_alloy", "base": "aluminum" },
-            { "stage": "material_metal_finish", "base": "caustic", "roughness": 0.43, "mottle": 0.26, "mottle_size": 0.055 },
-            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.27, 0.26, 0.25], "roughness": 0.46 }, "scattering": 300000, "ior": 1.65 }, "thickness": 1.6, "size": 0.03, "spread": 0.23 },
-            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.003, "width": 0.000016 } }
+            {
+                "stage": "material_alloy",
+                "base": "aluminum"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "caustic",
+                "roughness": 0.43,
+                "mottle": 0.034,
+                "mottle_size": 0.055
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "fresh": {
+                        "color": [
+                            0.27,
+                            0.26,
+                            0.25
+                        ],
+                        "roughness": 0.46
+                    },
+                    "scattering": 300000,
+                    "ior": 1.65
+                },
+                "thickness": 1.6,
+                "size": 0.03,
+                "spread": 0.046,
+                "rubbed": 0.00009
+            },
+            {
+                "stage": "material_scratches",
+                "base": "wiping",
+                "strokes": {
+                    "density": 0.003,
+                    "width": 0.000016
+                }
+            }
         ]
     },
     {
