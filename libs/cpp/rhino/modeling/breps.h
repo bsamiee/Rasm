@@ -198,17 +198,10 @@ typedef struct rhino_unroll_result {
 
 // --- [CROSSINGS]
 
-typedef struct rhino_surface_limits {
-    rhino_interval u;
-    rhino_interval v;
-} rhino_surface_limits;
-
 typedef struct rhino_surface_intersection {
     double tolerance;
     double overlap_tolerance;
     double fitting_tolerance;
-    rhino_surface_limits a;
-    rhino_surface_limits b;
 } rhino_surface_intersection;
 
 typedef enum rhino_surface_crossing_kind : uint32_t {

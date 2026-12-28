@@ -344,9 +344,8 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
         using RowReceiver<Seq<rhino_surface_crossing>> crossings = RowReceiver.Of<rhino_surface_crossing, rhino_surface_crossing>(this, static row => row);
         using RowReceiver<Seq<Curve>> curves = RowReceiver.Geometry(this, static made => Calls.Validated<Curve>(made.ValueUnsafe(), nameof(Crossing)));
         Fin<byte> called = curves.Explained(Native.Value<byte>(this, _ => {
-            rhino_surface_limits everywhere = new() { u = Interval.Unset, v = Interval.Unset };
             rhino_surface_intersection options = new() {
-                tolerance = tolerances.Absolute, overlap_tolerance = OverlapTolerance.IfNone(0d), fitting_tolerance = FittingTolerance.IfNone(0d), a = everywhere, b = everywhere,
+                tolerance = tolerances.Absolute, overlap_tolerance = OverlapTolerance.IfNone(0d), fitting_tolerance = FittingTolerance.IfNone(0d),
             };
             return ModelingNative.rhino_surface_crossings_read(
                 (ON_Geometry*)Interop.NativeGeometryConstPointer(first), (ON_Geometry*)Interop.NativeGeometryConstPointer(second), &options, crossings.Rows, curves.Rows);
