@@ -5,6 +5,7 @@ using System.Numerics;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
