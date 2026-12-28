@@ -18,6 +18,7 @@ typedef struct material_swaths {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the bands run in");
 #ifdef __METAL_VERSION__
     auto laid(const Nap_lie lie, const float2 point, const float pixel) const -> Nap_lie;
+    auto closing(const Pattern_period period) const -> material_swaths;
 #endif
 } material_swaths;
 
@@ -81,6 +82,15 @@ inline auto material_swaths::laid(const Nap_lie lie, const float2 point, const f
     return width * lean > 0.0F ? banded() : lie;
 }
 
+inline auto material_swaths::closing(const Pattern_period period) const -> material_swaths {
+    const auto fitted = [&]() -> material_swaths {
+        const Repeating_lattice tile = repeating(metal::float2x2(float2(2.0F * width, 0.0F), float2(0.0F)), period, direction + M_PI_2_F);
+        const float2 across = metal::transpose(tile.stated)[0];
+        return with<&material_swaths::width, &material_swaths::direction>(*this, width / metal::length(across), metal::precise::atan2(across.y, across.x) - M_PI_2_F);
+    };
+    return width * lean > 0.0F && metal::any(period.length > 0.0F) ? fitted() : *this;
+}
+
 inline auto material_pile::operator()(const Surface_state held) const -> Surface_state {
     const uint row_yarns = uint(order_extent(rows).yarns);
     const bool ridged = wale.pitch.x > 0.0F && wale.depth != 0.0F;
@@ -123,8 +133,10 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Cut worked = drawn ? carved() : Cut{1.0F, 0.0F};
         return ridged ? Cut{worked.length * ridging(), worked.inside} : worked;
     };
-    const auto swept = [&](const float2 at, const float width) { return swaths.laid(nap.lying(at, width), at, width); };
-    const auto lying = [&](const float2 at, const float width) { return nap.tufted(at, width, swept(at, width)); };
+    const float2 period = held.period.length;
+    const material_swaths bands = swaths.closing(held.period);
+    const auto swept = [&](const float2 at, const float width) { return bands.laid(nap.lying(at, width, period), at, width); };
+    const auto lying = [&](const float2 at, const float width) { return nap.tufted(at, width, swept(at, width), period); };
     const auto growing = [&](const Cut cut, const float2 lean) -> Tuft_growth {
         return {lean, nap.disorder, longest * cut.length.value, metal::mix(tufts.looped, carving.looped, cut.inside), nap.cover};
     };
@@ -239,7 +251,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Tuft_growth growth = with<&Tuft_growth::disorder>(growing(cut, lean), nap.disorder * metal::sqrt(1.0F - clumps * clumps));
         const Tuft_canopy canopy = trod.canopy(center, across, grid, growth, crown * metal::mix(tufts.trodden, 1.0F, nap.cover), spun);
         const auto variation = [&](const uint stream, const float size, const float deviation) {
-            const Dual<2> dye = gradient_noise(branch(seed, stream))(center / size, width / size);
+            const Dual<2> dye = gradient_noise(branch(seed, stream)).repeating(period, float2(size))(center, width);
             const float visible = metal::saturate(1.0F - dye.variance);
             return deviation * (dye.value - 0.5F * deviation * visible);
         };
