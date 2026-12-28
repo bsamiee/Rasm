@@ -45,6 +45,16 @@ internal import Testing
         try await expect(grade, of: [red, blue], shows: [red, 2 * blue])
     }
 
+    @Test func contrastSpreadsStopsAboutMiddleGrayAndNeutralZonesChangeNothing() async throws {
+        let (gray, halfAStopUp) = (SIMD3<Float>(repeating: 0.18), SIMD3<Float>(repeating: 0.18 * Float(2).squareRoot()))
+        var zones = imaging_tone_zones_linear
+        try await expect(Grade([.zones(zones)]), of: [gray, halfAStopUp], shows: [gray, halfAStopUp])
+        zones.contrast = 1.5
+        let toe: Float = 0.000_157_85
+        let steep: Float = 1 / (1.8125 - 0.8125 * 1.5)
+        try await expect(Grade([.zones(zones)]), of: [gray, halfAStopUp], shows: [gray, SIMD3(repeating: (0.18 - toe) * pow((halfAStopUp.x - toe) / (0.18 - toe), steep) + toe)])
+    }
+
     @Test func aGradeOfMoreStepsThanOneDrawHoldsAppliesThemAll() async throws {
         let grade = Grade((0..<96).map { _ in .exposure(stops: 1 / 32) })
         try await expect(grade, of: [SIMD3(0.125, 0.0625, 0.03125)], shows: [SIMD3(1, 0.5, 0.25)])

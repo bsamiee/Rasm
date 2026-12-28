@@ -225,6 +225,13 @@ extension ColorStep {
         return Self(record, members)
     }
 
+    public static func zones(_ zones: imaging_tone_zones, style: Grading_style_parameters = .linear) -> Self {
+        let width = Int(imaging_tone_table_width)
+        var texels = [SIMD4<Float>](repeating: .zero, count: width * Int(imaging_tone_table_rows))
+        let count = texels.withUnsafeMutableBufferPointer { texels in unsafe imaging_tone_zones_table(zones, style.style, texels.baseAddress.unsafelyUnwrapped) }
+        return Self(Tone_parameters(zones: .init(), style: style, zone_count: count), tables: [(\.zones, ColorTable(width: width, texels: Array(texels.prefix(4 * width * Int(count)))))])
+    }
+
     public static func vignette(
         _ strength: Float = 0.45, reach: Float = 2.2, color: PerceptualColor = .black, center: SIMD2<Float> = SIMD2(repeating: 0.5), roundness: Float = 1, highlights: Float = 0, barrel: Float = 0,
         _ members: FieldMember<Lens_vignette>...
