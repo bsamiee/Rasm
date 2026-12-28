@@ -79,10 +79,7 @@ static inline auto map_unpremultiplied(const metal::vec<T, 4> color, const Map m
 
 template <typename T>
 static inline auto channel_fraction(const T value, const T first, const T last) -> T {
-    const auto wide = metal::isinf(last - first) && metal::isfinite(first) && metal::isfinite(last);
-    const auto offset = [&](const T end) { return metal::select(end - first, 0.5F * end - 0.5F * first, wide); };
-    const T span = offset(last);
-    return metal::saturate(metal::select(T(0.0F), offset(value) / metal::select(span, T(1.0F), span == 0.0F), span != 0.0F));
+    return linearstep(first, last, value);
 }
 
 template <typename T>

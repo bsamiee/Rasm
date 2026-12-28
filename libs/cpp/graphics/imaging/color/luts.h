@@ -112,7 +112,7 @@ static inline auto channel_order(const float3 color) -> uint3 {
 template <typename Read>
 [[gnu::always_inline, gnu::flatten]] inline auto lattice_sampled(const float3 color, const Cube_parameters parameters, const Read read) -> float3 {
     const auto interpolated = [&] {
-        const float3 position = channel_fraction(color, float3(parameters.domain_minimum), float3(parameters.domain_maximum)) * float(parameters.size - 1U);
+        const float3 position = linearstep(float3(parameters.domain_minimum), float3(parameters.domain_maximum), color) * float(parameters.size - 1U);
         const uint3 node = metal::min(uint3(position), parameters.size - 2U);
         const float3 fraction = position - float3(node);
         const auto between = [&](const uint axis, const auto sample) {
@@ -173,7 +173,7 @@ template <typename Table>
         return metal::any(between) ? interpolated() : at;
     };
     const auto linear = [&] {
-        const float3 position = channel_fraction(color, float3(parameters.domain_minimum), float3(parameters.domain_maximum)) * float(parameters.length - 1U);
+        const float3 position = linearstep(float3(parameters.domain_minimum), float3(parameters.domain_maximum), color) * float(parameters.length - 1U);
         const float3 lower = metal::floor(position);
         const float3 sample = entries(uint3(lower));
         const bool3 exact = position == lower;
@@ -190,13 +190,13 @@ template <typename Table>
         const uint lower = above - uint(above > start);
         const float near = lower == start ? first : entry(lower);
         const float far = above == end ? last : above == lower ? near : entry(above);
-        const float position = float(lower) + channel_fraction(bounded, near, far);
+        const float position = float(lower) + linearstep(near, far, bounded);
         const float low = float3(parameters.domain_minimum)[channel];
         return metal::mix(low, float3(parameters.domain_maximum)[channel], safe_div(position, float(parameters.length - 1U)));
     };
     const auto restored = [&](const float3 mapped) {
         const uint3 order = 2U - channel_order(color.bgr);
-        const float share = channel_fraction(color[order.y], color[order.z], color[order.x]);
+        const float share = linearstep(color[order.z], color[order.x], color[order.y]);
         const float middle = share == 0.0F ? mapped[order.z] : share == 1.0F ? mapped[order.x] : metal::mix(mapped[order.z], mapped[order.x], share);
         return metal::select(mapped, float3(middle), uint3(0U, 1U, 2U) == order.y);
     };
