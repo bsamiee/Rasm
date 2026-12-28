@@ -143,10 +143,4 @@ static inline auto relative_illumination(const float axial_squared, const float 
     return cosine_squared * cosine_squared;
 }
 
-// --- [HIGHLIGHTS]
-
-static inline auto specular_sweep_band(const float2 uv, const float2 direction, const float progress, const float width) -> float {
-    return 1.0F - metal::smoothstep(0.0F, metal::max(width, FLT_MIN), metal::abs(metal::dot(uv - 0.5F, safe_normalize(direction)) - (2.0F * progress - 1.0F)));
-}
-
 #endif

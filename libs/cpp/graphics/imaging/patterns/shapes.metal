@@ -31,8 +31,9 @@
 [[kernel]] void focus(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_focus_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const auto defocus = [&] {
-        return parameters.cap
-               * defocus_fraction(shape_sample(Shape_program{step_after(parameters), parameters.program}, shading::sample_position(position)).distance, parameters.feather, float(parameters.power));
+        const float distance = shape_sample(Shape_program{step_after(parameters), parameters.program}, shading::sample_position(position)).distance;
+        const float reach = parameters.feather > 0.0F ? metal::saturate(distance / parameters.feather) : float(distance > 0.0F);
+        return reach > 0.0F ? parameters.cap * metal::fast::powr(reach, float(parameters.power)) : 0.0F;
     };
     output.write(float4(float3(parameters.cap > 0.0F ? defocus() : 0.0F), 1.0F), position);
 }
