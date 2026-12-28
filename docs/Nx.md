@@ -34,6 +34,9 @@ Workspace configuration and operations for Nx plugins.
 - Rows the running system takes give that target its options, and each configuration of the other rows stays with its own systems
 - Rows state the systems of a configuration only some run in `configurations`, written to `metadata.configurations.<name>.platforms`
 - Tasks naming such a configuration elsewhere end as kept rows do, in place of Nx's fall back to the default configuration
+- Release rows whose systems each make a part name those systems in `systems`, written to `metadata.systems` of `attach`. [Release](Workflows.md#02-release) gives each a job
+- Release projects list projects whose output they pack in `packs` of `versionActionsOptions`, so a change there releases them too
+- `NxWorkspace.system` reads any spelling of a platform (`darwin-arm64`, `macos-arm64`, a wheel tag) as its Nix system
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
 - `unchecked:` lists requested rows awaiting results from other systems. A final `unchecked:` identifies rows that still have no result
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
