@@ -146,22 +146,23 @@ internal sealed class ViewportPaneHost : IPaneHost {
                     ? Eto.Forms.DragEffects.Copy : args.AllowedEffects))).As()),
                 None: static () => unitIO);
 
-        return from ready in IO.lift(() => ignore(_drop = Some<Func<DataTransfer, EditPhase, IO<bool>>>(Drop)))
-               from host in IO.lift(() => Optional(Rhino.UI.RhinoEtoApp.MainWindowForDocument(doc)))
-               from watched in host.Traverse(window => {
-                   Atom<int> receivers = s_receivers.GetValue(window, static owner => Atom(owner.AllowDrop ? 1 : 0));
-                   return from listening in Scopes.Acquired(receivers.SwapIO(static count => count + 1).Bind(count => when(count is 1,
-                                  IO.lift(() => ignore(window.AllowDrop = true))).As()),
-                              _ => receivers.SwapIO(static count => count - 1).Bind(count => when(count is 0, IO.lift(() => ignore(window.AllowDrop = false))).As()))
-                          from entered in HostEvent.Of<Eto.Forms.DragEventArgs>(handler => window.DragEnter += handler, handler => window.DragEnter -= handler)
-                              .Within(args => Offered(args, EditPhase.Step))
-                          from over in HostEvent.Of<Eto.Forms.DragEventArgs>(handler => window.DragOver += handler, handler => window.DragOver -= handler)
-                              .Within(args => Offered(args, EditPhase.Step))
-                          from dropped in HostEvent.Of<Eto.Forms.DragEventArgs>(handler => window.DragDrop += handler, handler => window.DragDrop -= handler)
-                              .Within(args => Offered(args, EditPhase.Commit))
-                          select unit;
-               }).As()
-               select unit;
+        IO<Unit> Listening(Eto.Forms.Window window) {
+            Atom<int> receivers = s_receivers.GetValue(window, static owner => Atom(owner.AllowDrop ? 1 : 0));
+            HostEvent<Eto.Forms.DragEventArgs> moving = HostEvent.Of<Eto.Forms.DragEventArgs>(handler => window.DragEnter += handler, handler => window.DragEnter -= handler)
+                + HostEvent.Of<Eto.Forms.DragEventArgs>(handler => window.DragOver += handler, handler => window.DragOver -= handler);
+            return from listening in Scopes.Acquired(receivers.SwapIO(static count => count + 1).Bind(count => when(count is 1,
+                       IO.lift(() => ignore(window.AllowDrop = true))).As()),
+                       _ => receivers.SwapIO(static count => count - 1).Bind(count => when(count is 0, IO.lift(() => ignore(window.AllowDrop = false))).As()).OnMainThread)
+                   from over in moving.Within(args => Offered(args, EditPhase.Step))
+                   from dropped in HostEvent.Of<Eto.Forms.DragEventArgs>(handler => window.DragDrop += handler, handler => window.DragDrop -= handler)
+                       .Within(args => Offered(args, EditPhase.Commit))
+                   select unit;
+        }
+
+        return (from ready in IO.lift(() => ignore(_drop = Some<Func<DataTransfer, EditPhase, IO<bool>>>(Drop)))
+                from host in IO.lift(() => Optional(Rhino.UI.RhinoEtoApp.MainWindowForDocument(doc)))
+                from watched in host.Traverse(Listening).As()
+                select unit).OnMainThread;
     }
 
     // --- [PRESENTING]

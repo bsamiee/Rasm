@@ -95,15 +95,15 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
 
     private double Shift(int from, int to) => (_corners[to] - _corners[from]) * Return;
 
-    private int Place(WallFace face) => toSeq(Range(0, Faces.Count)).Find(index => ReferenceEquals(Faces[index], face)).IfNone(Home);
+    private Option<int> Place(WallFace face) => toSeq(Range(0, Faces.Count)).Find(index => ReferenceEquals(Faces[index], face));
 
     internal (Seq<WallFace> Faces, Seq<double> Ends) Wall(WallFace face) {
-        Seq<int> same = toSeq(Range(0, Faces.Count)).Find(index => ReferenceEquals(Faces[index], face)).ToSeq()
+        Seq<int> same = Place(face).ToSeq()
             .Bind(place => toSeq(Range(0, Faces.Count)).Filter(index => _corners[index] == _corners[place])).Strict();
         return same.IsEmpty ? ([face], face.Piers.Bind(static pier => Seq(pier.T0, pier.T1)).Distinct().Strict())
             : (same.Map(index => Faces[index]).Strict(), same.Bind(index => Faces[index].Piers.Bind(pier => {
-                (bool from, bool to) = Inside(Faces[index], pier);
-                return Seq(Conversions.Present(from || !Follows(index), pier.T0), Conversions.Present(to || !Follows(index + 1), pier.T1)).Somes();
+                (_, _, bool starts, bool ends, _) = Ends(index, pier);
+                return Seq(Conversions.Present(starts, pier.T0), Conversions.Present(ends, pier.T1)).Somes();
             })).Distinct().Strict());
     }
 
@@ -208,7 +208,7 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
     }
 
     internal SettingOut Moved(LaidBond bond, BrickCorner corner, double at, double up) {
-        int face = Place(corner.Face);
+        int face = Place(corner.Face).IfNone(Home);
         (bool aside, bool rises) = (double.Abs(at - corner.At) > Tolerance, double.Abs(up - corner.Up) > Tolerance);
         return Begun(bond, face, Along + Shift(Home, face) + at - corner.At) with {
             Up = rises ? Wrapped(Up + up - corner.Up, bond.Side) : Up,
@@ -313,9 +313,9 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
         Seq<WallEdge> met = toSeq(Met.Filter(static edge => !edge.IsLevel).OrderBy(static edge => edge.At)).Strict();
         return toSeq(((met is [var left, var right] ? Middles((left.At + right.At) / 2d, "Joint centered between the two edges", "Brick centered between the two edges") : [])
             + Faces.Map((face, index) => face.Piers.Bind(pier => {
-                (bool from, bool to) = Inside(face, pier);
-                return Seq(Conversions.Present(from || !Follows(index), (At: pier.T0, Name: from ? "Jamb" : index is 0 ? "Left end" : "Corner")),
-                    Conversions.Present(brick > 0d && pier.Length > brick && (to || !Follows(index + 1)), (At: pier.T1 - brick, Name: to ? "Ends at the jamb" : index == Faces.Count - 1 ? "Ends at the right" : "Ends at the corner"))).Somes()
+                (bool from, bool to, bool starts, bool ends, string name) = Ends(index, pier);
+                return Seq(Conversions.Present(starts, (At: pier.T0, Name: name)),
+                    Conversions.Present(brick > 0d && pier.Length > brick && ends, (At: pier.T1 - brick, Name: to ? "Ends at the jamb" : index == Faces.Count - 1 ? "Ends at the right" : "Ends at the corner"))).Somes()
                     + (from && to ? Middles(pier.Mid, "Joint centered between openings", "Brick centered between openings") : []);
             }) + face.Openings.Bind(opening => Middles(opening.Mid, "Joint centered on an opening", "Brick centered on an opening"))).Flatten()).DistinctBy(line => (Rounded(line.At), line.Name))).Strict();
 
@@ -323,7 +323,12 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
             => [(middle + joint / 2d, jointed), .. brick > 0d ? [(middle - brick / 2d, whole)] : Seq<(double At, string Name)>()];
     }
 
-    private (bool From, bool To) Inside(WallFace face, Interval pier) => (pier.T0 > face.Across.T0 + Tolerance, pier.T1 < face.Across.T1 - Tolerance);
+    private (bool From, bool To, bool Left, bool Right, string Name) Ends(int index, Interval pier) {
+        Interval wall = Faces[index].Across;
+        bool from = pier.T0 > wall.T0 + Tolerance;
+        bool to = pier.T1 < wall.T1 - Tolerance;
+        return (from, to, from || !Follows(index), to || !Follows(index + 1), from ? "Jamb" : index is 0 ? "Left end" : "Corner");
+    }
 
     internal Seq<WallEdge> Edges {
         get {
@@ -335,8 +340,8 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
                 _ => "Head",
             }, 0, IsLevel: true, ledge.At, ledge.Below))
                 + Faces.Map((face, index) => face.Piers.Bind(pier => {
-                    (bool from, bool to) = Inside(face, pier);
-                    return Seq(Conversions.Present(from || !Follows(index), new WallEdge(from ? "Jamb" : index is 0 ? "Left end" : "Corner", index, IsLevel: false, pier.T0, Ends: false)),
+                    (_, bool to, bool starts, _, string name) = Ends(index, pier);
+                    return Seq(Conversions.Present(starts, new WallEdge(name, index, IsLevel: false, pier.T0, Ends: false)),
                         Conversions.Present(to || index == Faces.Count - 1, new WallEdge(to ? "Jamb" : "Right end", index, IsLevel: false, pier.T1, Ends: true))).Somes();
                 })).Flatten()).DistinctBy(edge => (edge.Face, edge.IsLevel, edge.Ends, Rounded(edge.At)))).Strict();
         }
