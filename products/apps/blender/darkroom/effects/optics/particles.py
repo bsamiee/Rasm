@@ -117,7 +117,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         Returns:
             Lattice keys, depth scales, centers, radii, gains, and tones of the occupied cells.
         """
-        velocity, focal = self.heading * (self.clock.speed / rate), self.focal
+        velocity, focal = self.heading * self.clock.elapsed(1.0, rate), self.focal
         crop = numpy.array(((bounds.left, bounds.bottom), (bounds.right, bounds.top)))
         times = held + numpy.asarray(shutter)
 
@@ -264,7 +264,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         thermal: NDArray[numpy.float64],
     ) -> Outcome[NDArray[numpy.float64]]:
         held, rate, (opening, closing), scintillation_time = timing
-        speed, heading = self.clock.speed / rate, self.heading
+        speed, heading = self.clock.elapsed(1.0, rate), self.heading
         aperture = radii + self.defocus * numpy.abs(scales - self.focal)
         channels = numpy.array(fringed(numpy.asarray(self.fringe), ARRAYS))
         emitted, emission = numpy.zeros_like(light), self.light
@@ -284,7 +284,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         wind = tuple(drawn(self.wind.texture, POSITION, named_attribute("w"), origin(float(self.seed), float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
         noise = Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, named_attribute("w"))
 
-        def moved(indices: NDArray[numpy.integer], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
+        def moved(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
             depths = scales[indices, None]
             positions = rest[indices] + times[:, None] * heading * speed * depths
             if not wind or not len(indices):
@@ -300,8 +300,8 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             x, y = numpy.moveaxis(offsets[:, None, :] / numpy.where(channels > 0.0, channels, 1.0)[:, None], -1, 0)
             return numpy.where(channels > 0.0, self.iris.profile(x, y, self.population.softness, ARRAYS), 0.0)
 
-        def flicker(indices: NDArray[numpy.integer], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
-            return evaluate_fields(addon.manifest.id, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.speed / rate * (times - held)}, noise).map(
+        def flicker(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
+            return evaluate_fields(addon.manifest.id, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.elapsed(1.0, rate) * (times - held)}, noise).map(
                 lambda fields: 1.0 - self.twinkle * fields[0].astype(numpy.float64)
             )
 

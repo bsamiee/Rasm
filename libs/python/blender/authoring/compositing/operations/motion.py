@@ -59,9 +59,13 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
 
     def clock(self, frame: float, rate_fps: float) -> float:
         """Returns clock units at held scene `frame` under `rate_fps` scene frames per second, from a clock holding values."""
+        return self.elapsed(self.held(frame), rate_fps)
+
+    def elapsed(self, frames: float, rate_fps: float) -> float:
+        """Returns clock units that pass in `frames` under `rate_fps` scene frames per second, from a clock holding values."""
         match self.speed:
             case float() | int() as speed:
-                return speed * self.held(frame) / rate_fps
+                return speed * frames / rate_fps
             case bound:
                 raise TypeError(f"speed reads {bound.kind.__name__}, not a value")
 
