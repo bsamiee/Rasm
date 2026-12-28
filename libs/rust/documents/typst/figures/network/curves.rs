@@ -11,7 +11,7 @@ use merman_render_core::route_paint::{
 use merman_render_core::route_types::{self, BorderStitch, Marker};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 
-// --- [ROUTING] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) struct Painter<'graph> {
     geometry: &'graph LayoutGeometry,
@@ -117,12 +117,12 @@ impl<'graph> Painter<'graph> {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 pub(super) fn endpoints(graph: &Graph, truncated: &[TruncatedRoute]) -> impl Iterator<Item = [Endpoint; 2]> {
     let mut truncated = truncated.iter().peekable();
     (0..).map(EdgeId).zip(&graph.edges).map(move |(id, spec)| truncated.next_if(|route| route.edge == id).map_or([spec.source, spec.target], |route| [route.source, route.target]))
 }
-
-pub(super) const fn label_centers(edge: &EdgeGeometry) -> [Option<merman_layout_shoal::Point>; 3] { [edge.start_label_center, edge.label_center, edge.end_label_center] }
 
 const fn endpoint(value: Endpoint) -> route_types::Endpoint {
     match value {
@@ -130,5 +130,7 @@ const fn endpoint(value: Endpoint) -> route_types::Endpoint {
         Endpoint::Group(id) => route_types::Endpoint::Group(id.0),
     }
 }
+
+pub(super) const fn label_centers(edge: &EdgeGeometry) -> [Option<merman_layout_shoal::Point>; 3] { [edge.start_label_center, edge.label_center, edge.end_label_center] }
 
 pub(super) fn centered(center: merman_layout_shoal::Point, size: merman_layout_shoal::Size) -> Rect { Rect::from_center_size((center.x, center.y), (size.width, size.height)) }

@@ -30,6 +30,8 @@ pub mod separations;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PAGE_LAYOUT]
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Grid {
     pub mut(self) area: Rect,
@@ -112,6 +114,8 @@ impl Grid {
     }
 }
 
+// --- [FOLDING]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fold {
     LeftOverRight,
@@ -143,6 +147,8 @@ pub struct Leaf {
     pub back: [Option<usize>; 2],
     pub depth: usize,
 }
+
+// --- [PRINT_SHEETS]
 
 #[derive(Debug, Clone, Copy, Default)]
 pub enum Intent<'profile> {
@@ -182,6 +188,17 @@ pub fn booklet(pages: Range<usize>, sheets_per_signature: NonZero<usize>) -> imp
     })
 }
 
+#[must_use]
+pub fn crop_marks(trim: Rect, offset: PositiveFinite, length: StrictlyPositiveFinite) -> [Line; 8] {
+    let Rect { x0, y0, x1, y1 } = trim.abs();
+    let corners = [(Point::new(x0, y0), [-1.0, -1.0]), (Point::new(x1, y0), [1.0, -1.0]), (Point::new(x0, y1), [-1.0, 1.0]), (Point::new(x1, y1), [1.0, 1.0])];
+    array::from_fn(|index| {
+        let (corner, [horizontal, vertical]) = corners[index / 2];
+        let direction = [Vec2::new(horizontal, 0.0), Vec2::new(0.0, vertical)][index % 2];
+        Line::new(corner + direction * offset.get(), corner + direction * (offset.get() + length.get()))
+    })
+}
+
 fn folded_panel([columns, rows]: [usize; 2], [x, y]: [usize; 2], folds: &[Fold]) -> (usize, [bool; 2]) {
     let initial = ((columns, x, false), (rows, y, false), 0);
     let (horizontal, vertical, depth) = folds.iter().enumerate().fold(initial, |(across, down, depth), (step, fold)| {
@@ -202,17 +219,6 @@ fn folded_panel([columns, rows]: [usize; 2], [x, y]: [usize; 2], folds: &[Fold])
         }
     });
     (depth, [horizontal.2, vertical.2])
-}
-
-#[must_use]
-pub fn crop_marks(trim: Rect, offset: PositiveFinite, length: StrictlyPositiveFinite) -> [Line; 8] {
-    let Rect { x0, y0, x1, y1 } = trim.abs();
-    let corners = [(Point::new(x0, y0), [-1.0, -1.0]), (Point::new(x1, y0), [1.0, -1.0]), (Point::new(x0, y1), [-1.0, 1.0]), (Point::new(x1, y1), [1.0, 1.0])];
-    array::from_fn(|index| {
-        let (corner, [horizontal, vertical]) = corners[index / 2];
-        let direction = [Vec2::new(horizontal, 0.0), Vec2::new(0.0, vertical)][index % 2];
-        Line::new(corner + direction * offset.get(), corner + direction * (offset.get() + length.get()))
-    })
 }
 
 // --- [WRITING]

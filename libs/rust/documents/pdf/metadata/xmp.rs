@@ -45,6 +45,8 @@ impl Xmp {
         }
     }
 
+    // --- [PROPERTY_LOOKUP]
+
     pub fn property(&self, (namespace, local): (&str, &str)) -> impl Iterator<Item = Node> + use<'_> {
         let name = self.tree.namespace(namespace).and_then(|namespace| self.tree.name_ns(local, namespace));
         name.into_iter().flat_map(move |name| self.properties(name))
@@ -57,6 +59,40 @@ impl Xmp {
     }
 
     pub fn text(&self, name: (&str, &str)) -> impl Iterator<Item = Option<&str>> + use<'_> { self.values(name).map(Value::literal) }
+
+    fn properties(&self, name: NameId) -> impl Iterator<Item = Node> + '_ { self.property_nodes().filter(move |&node| self.tree.node_name(node) == Some(name)) }
+
+    fn property_nodes(&self) -> impl Iterator<Item = Node> + '_ {
+        self.descriptions().flat_map(move |node| {
+            self.tree
+                .attribute_nodes(node)
+                .filter(move |&attribute| {
+                    !self.tree.node_name(attribute).is_some_and(|name| {
+                        let (local, namespace) = self.tree.name_ns_str(name);
+                        namespace == self.tree.namespace_str(self.tree.xml_namespace()) || (namespace == Namespace::Rdf.url() && local != "type")
+                    })
+                })
+                .chain(self.tree.children(node).filter(move |&child| self.tree.is_element(child)))
+        })
+    }
+
+    fn descriptions(&self) -> impl Iterator<Item = Node> + '_ {
+        let namespace = self.tree.namespace(Namespace::Rdf.url());
+        let lookup = |local| namespace.and_then(|id| self.tree.name_ns(local, id));
+        let description = lookup("Description");
+        let about = lookup("about");
+        let blank = [lookup("nodeID"), lookup("ID")];
+        let subject = move |node| about.and_then(|id| self.tree.get_attribute(node, id)).filter(|value| !value.is_empty());
+        let descriptions = || {
+            self.tree
+                .children(self.rdf)
+                .filter(move |&node| description.is_some_and(|name| self.tree.node_name(node) == Some(name)) && blank.into_iter().flatten().all(|name| self.tree.get_attribute(node, name).is_none()))
+        };
+        let primary = descriptions().map(subject).dedup().exactly_one().ok().flatten();
+        descriptions().filter(move |&node| primary == subject(node))
+    }
+
+    // --- [PROPERTY_EDITS]
 
     pub fn set_text(&mut self, name: (&str, &str), text: &str) -> Result<(), PdfError> {
         let target = self
@@ -116,6 +152,13 @@ impl Xmp {
 
     pub fn remove(&mut self, (namespace, local): (&str, &str)) -> Result<usize, PdfError> { self.remove_properties(|candidate| candidate == (local, namespace)) }
 
+    pub(crate) fn remove_properties(&mut self, matches: impl Fn((&str, &str)) -> bool) -> Result<usize, PdfError> {
+        let removed = self.property_nodes().filter(|&node| self.tree.node_name(node).is_some_and(|name| matches(self.tree.name_ns_str(name)))).collect::<Vec<_>>();
+        let count = removed.len();
+        removed.into_iter().try_for_each(|node| Arc::make_mut(&mut self.tree).remove(node))?;
+        Ok(count)
+    }
+
     pub fn merge(&mut self, writer: XmpWriter<'_>) -> Result<(), PdfError> {
         let mut updated = self.clone();
         let document = Arc::make_mut(&mut updated.tree).parse(&writer.finish(None)).map_err(xot::Error::from)?;
@@ -131,28 +174,7 @@ impl Xmp {
         Ok(())
     }
 
-    fn properties(&self, name: NameId) -> impl Iterator<Item = Node> + '_ { self.property_nodes().filter(move |&node| self.tree.node_name(node) == Some(name)) }
-
-    fn property_nodes(&self) -> impl Iterator<Item = Node> + '_ {
-        self.descriptions().flat_map(move |node| {
-            self.tree
-                .attribute_nodes(node)
-                .filter(move |&attribute| {
-                    !self.tree.node_name(attribute).is_some_and(|name| {
-                        let (local, namespace) = self.tree.name_ns_str(name);
-                        namespace == self.tree.namespace_str(self.tree.xml_namespace()) || (namespace == Namespace::Rdf.url() && local != "type")
-                    })
-                })
-                .chain(self.tree.children(node).filter(move |&child| self.tree.is_element(child)))
-        })
-    }
-
-    pub(crate) fn remove_properties(&mut self, matches: impl Fn((&str, &str)) -> bool) -> Result<usize, PdfError> {
-        let removed = self.property_nodes().filter(|&node| self.tree.node_name(node).is_some_and(|name| matches(self.tree.name_ns_str(name)))).collect::<Vec<_>>();
-        let count = removed.len();
-        removed.into_iter().try_for_each(|node| Arc::make_mut(&mut self.tree).remove(node))?;
-        Ok(count)
-    }
+    // --- [RDF_ELEMENTS]
 
     pub(crate) fn edit_property(&mut self, (namespace, local): (&str, &str), edit: impl FnOnce(&mut Xot, Node) -> Result<(), PdfError>) -> Result<(), PdfError> {
         let mut characters = local.chars();
@@ -208,25 +230,11 @@ impl Xmp {
             Ok,
         )
     }
-
-    fn descriptions(&self) -> impl Iterator<Item = Node> + '_ {
-        let namespace = self.tree.namespace(Namespace::Rdf.url());
-        let lookup = |local| namespace.and_then(|id| self.tree.name_ns(local, id));
-        let description = lookup("Description");
-        let about = lookup("about");
-        let blank = [lookup("nodeID"), lookup("ID")];
-        let subject = move |node| about.and_then(|id| self.tree.get_attribute(node, id)).filter(|value| !value.is_empty());
-        let descriptions = || {
-            self.tree
-                .children(self.rdf)
-                .filter(move |&node| description.is_some_and(|name| self.tree.node_name(node) == Some(name)) && blank.into_iter().flatten().all(|name| self.tree.get_attribute(node, name).is_none()))
-        };
-        let primary = descriptions().map(subject).dedup().exactly_one().ok().flatten();
-        descriptions().filter(move |&node| primary == subject(node))
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RDF_NODES]
 
 fn rdf_node(tree: &Xot, document: Node) -> Result<Node, PdfError> {
     let root = tree.document_element(document)?;
@@ -247,6 +255,8 @@ fn path_value<'xml>(value: Value<'xml>, path: &[Step<'_>]) -> Result<Value<'xml>
 fn writer_description(tree: &Xot, document: Node) -> Result<Node, PdfError> {
     tree.children(rdf_node(tree, document)?).find(|&node| tree.is_element(node)).ok_or_else(|| Refusal::Metadata.named("rdf:Description"))
 }
+
+// --- [PROPERTY_VALUES]
 
 fn donor(tree: &mut Xot, writer: XmpWriter<'_>) -> Result<(Node, Node), PdfError> {
     let document = tree.parse(&writer.finish(None)).map_err(xot::Error::from)?;
@@ -292,6 +302,17 @@ fn replace_value(tree: &mut Xot, target: Node, source: Node) -> Result<(), PdfEr
     }
 }
 
+fn set_literal(tree: &mut Xot, property: Node, text: String) -> Result<(), PdfError> {
+    text.chars().all(|character| character.is_xml_char()).ok_or_else(|| Refusal::MetadataProperty.named("literal contains an invalid XML character"))?;
+    match tree.attribute_node_mut(property) {
+        Some(attribute) => attribute.set_value(text),
+        None => tree.text_content_mut(property).ok_or_else(|| Refusal::Metadata.named("literal XMP property"))?.set(text),
+    }
+    Ok(())
+}
+
+// --- [XML_NAMESPACES]
+
 fn appended(tree: &mut Xot, parent: Node, name: NameId) -> Result<Node, PdfError> {
     let node = tree.new_element(name);
     tree.append(parent, node)?;
@@ -323,14 +344,7 @@ fn bind_prefix(tree: &mut Xot, node: Node, namespace: NamespaceId, attribute: bo
     Ok(())
 }
 
-fn set_literal(tree: &mut Xot, property: Node, text: String) -> Result<(), PdfError> {
-    text.chars().all(|character| character.is_xml_char()).ok_or_else(|| Refusal::MetadataProperty.named("literal contains an invalid XML character"))?;
-    match tree.attribute_node_mut(property) {
-        Some(attribute) => attribute.set_value(text),
-        None => tree.text_content_mut(property).ok_or_else(|| Refusal::Metadata.named("literal XMP property"))?.set(text),
-    }
-    Ok(())
-}
+// --- [LOCALIZATION]
 
 fn localize(tree: &mut Xot, property: Node, language: &str, text: String, qualified: Option<Node>) -> Result<(), PdfError> {
     let base = Value { tree, node: property }.base();

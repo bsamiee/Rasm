@@ -11,6 +11,51 @@ use typst_utils::{Numeric as _, Scalar};
 use super::{Allocation, Columns, Group, Plan, occupied, occupied_fragment};
 use crate::layout::Layout;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[elem(Construct)]
+pub(crate) struct PaginateElem {
+    #[required]
+    count: NonZero<u32>,
+    #[required]
+    minimum: Rel<Length>,
+    #[required]
+    height: Smart<Rel<Length>>,
+    #[required]
+    gap: Length,
+    #[required]
+    gutter: Length,
+    #[required]
+    #[internal]
+    groups: Vec<(Group<Content, Content>, Scalar)>,
+}
+
+impl Construct for PaginateElem {
+    fn construct(_: &mut Engine<'_>, args: &mut Args) -> SourceResult<Content> {
+        let groups = args.expect::<Vec<Args>>("groups")?;
+        let columns = args.expect("columns")?;
+        let minimum = args.expect("minimum")?;
+        let height = args.expect("height")?;
+        let gap = args.expect("gap")?;
+        let groups = groups
+            .into_iter()
+            .map(|mut group| {
+                let body = match (stack(group.expect("records")?, gap), group.expect("span")?) {
+                    (body, true) => Group::Band(body),
+                    (body, false) => Group::Column(body),
+                };
+                let cost = Scalar::new(group.expect("cost")?);
+                group.finish()?;
+                Ok((body, cost))
+            })
+            .collect::<SourceResult<_>>()?;
+        let element = Self::new(columns, minimum, height, gap, args.expect("gutter")?, groups);
+        Ok(BlockElem::multi_layouter(Packed::new(element), paginate).pack())
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl Layout<'_, '_> {
     pub fn partition<'body>(
         &mut self,
@@ -73,45 +118,16 @@ impl Layout<'_, '_> {
     }
 }
 
-#[elem(Construct)]
-pub(crate) struct PaginateElem {
-    #[required]
-    count: NonZero<u32>,
-    #[required]
-    minimum: Rel<Length>,
-    #[required]
-    height: Smart<Rel<Length>>,
-    #[required]
-    gap: Length,
-    #[required]
-    gutter: Length,
-    #[required]
-    #[internal]
-    groups: Vec<(Group<Content, Content>, Scalar)>,
-}
-
-impl Construct for PaginateElem {
-    fn construct(_: &mut Engine<'_>, args: &mut Args) -> SourceResult<Content> {
-        let groups = args.expect::<Vec<Args>>("groups")?;
-        let columns = args.expect("columns")?;
-        let minimum = args.expect("minimum")?;
-        let height = args.expect("height")?;
-        let gap = args.expect("gap")?;
-        let groups = groups
-            .into_iter()
-            .map(|mut group| {
-                let body = match (stack(group.expect("records")?, gap), group.expect("span")?) {
-                    (body, true) => Group::Band(body),
-                    (body, false) => Group::Column(body),
-                };
-                let cost = Scalar::new(group.expect("cost")?);
-                group.finish()?;
-                Ok((body, cost))
-            })
-            .collect::<SourceResult<_>>()?;
-        let element = Self::new(columns, minimum, height, gap, args.expect("gutter")?, groups);
-        Ok(BlockElem::multi_layouter(Packed::new(element), paginate).pack())
-    }
+fn paginate(flow: &Packed<PaginateElem>, engine: &mut Engine<'_>, locator: Locator<'_>, styles: StyleChain<'_>, regions: Regions<'_>) -> SourceResult<Fragment> {
+    let columns = Columns {
+        count: flow.count,
+        minimum: flow.minimum.resolve(styles),
+        gutter: flow.gutter.resolve(styles),
+        gap: flow.gap.resolve(styles),
+        height: flow.height.custom().map(|height| height.resolve(styles)),
+        direction: styles.resolve(TextElem::dir),
+    };
+    Layout::new(engine, styles, locator).partition(columns, regions, flow.groups.iter().map(|(body, _)| body), |cut| flow.groups[cut.groups.start].1.get()).map(|plan| plan.fragment)
 }
 
 fn stack(records: Vec<Content>, gap: Length) -> Content {
@@ -132,16 +148,4 @@ fn stack(records: Vec<Content>, gap: Length) -> Content {
             StackElem::new(children).with_dir(Dir::TTB).with_spacing(Some(gap.into())).pack()
         }
     }
-}
-
-fn paginate(flow: &Packed<PaginateElem>, engine: &mut Engine<'_>, locator: Locator<'_>, styles: StyleChain<'_>, regions: Regions<'_>) -> SourceResult<Fragment> {
-    let columns = Columns {
-        count: flow.count,
-        minimum: flow.minimum.resolve(styles),
-        gutter: flow.gutter.resolve(styles),
-        gap: flow.gap.resolve(styles),
-        height: flow.height.custom().map(|height| height.resolve(styles)),
-        direction: styles.resolve(TextElem::dir),
-    };
-    Layout::new(engine, styles, locator).partition(columns, regions, flow.groups.iter().map(|(body, _)| body), |cut| flow.groups[cut.groups.start].1.get()).map(|plan| plan.fragment)
 }

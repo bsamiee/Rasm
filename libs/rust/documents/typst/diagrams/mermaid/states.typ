@@ -1,3 +1,5 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let states(nodes, transitions, direction: auto, ..options) = {
   import "syntax.typ": source, quoted, label, orientation, styling
 
@@ -12,6 +14,7 @@
       ).filter(part => part != none).join(" ", default: "")
     }
   }
+
   let render(nodes, transitions, scope) = {
     let ids = nodes.keys().enumerate().map(((index, key)) => (key, scope + "s" + str(index))).to-dict()
     let endpoint = key => if key == none { "[*]" } else { ids.at(key) }
@@ -55,5 +58,6 @@
     })
     (declarations, links)
   }
+
   source("stateDiagram-v2", (orientation(direction), render(nodes, transitions, "")), ..options)
 }

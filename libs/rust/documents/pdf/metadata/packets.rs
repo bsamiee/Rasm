@@ -11,6 +11,8 @@ use crate::{Document, PdfError, Refusal, Scope};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [SCOPED_PACKETS]
+
 pub fn packet_bytes(document: &Document, scope: Scope) -> Result<Option<Cow<'_, [u8]>>, PdfError> {
     let structure = document.structure()?;
     Ok(content(structure, dictionary(structure.get_object(scope.resolve(document)?)?)?)?)
@@ -59,6 +61,24 @@ fn install(prior: &lopdf::Document, delta: &mut lopdf::Document, scope: Scope, i
     Ok(())
 }
 
+pub(super) fn stage(prior: &lopdf::Document, delta: &mut lopdf::Document, owner: &mut Dictionary, bytes: Option<Vec<u8>>) -> Result<bool, PdfError> {
+    let metadata = bytes.map(|bytes| delta.try_add_object(metadata_stream(stream(prior, owner)?, bytes)).map(Object::Reference)).transpose()?;
+    let installed = metadata.is_some();
+    place(owner, METADATA, metadata);
+    Ok(installed)
+}
+
+// --- [DOCUMENT_CATALOG]
+
+pub(crate) fn packet(structure: &lopdf::Document) -> Result<Option<Xmp>, PdfError> { content(structure, structure.catalog()?)?.as_deref().map(Xmp::parse).transpose() }
+
+pub(crate) fn replace_packet(structure: &mut lopdf::Document, packet: &Xmp) -> Result<(), PdfError> {
+    let metadata = metadata_stream(stream(structure, structure.catalog()?)?, packet.serialize()?.into_bytes());
+    let id = structure.try_add_object(metadata)?;
+    structure.catalog_mut()?.set(METADATA, id);
+    Ok(())
+}
+
 pub(super) fn promote(prior: &lopdf::Document, delta: &mut lopdf::Document) -> Result<(), PdfError> {
     const VERSION_WITH_METADATA: &str = "1.4";
     (delta.version.as_str() < VERSION_WITH_METADATA)
@@ -73,21 +93,7 @@ pub(super) fn promote(prior: &lopdf::Document, delta: &mut lopdf::Document) -> R
     Ok(())
 }
 
-pub(crate) fn packet(structure: &lopdf::Document) -> Result<Option<Xmp>, PdfError> { content(structure, structure.catalog()?)?.as_deref().map(Xmp::parse).transpose() }
-
-pub(crate) fn replace_packet(structure: &mut lopdf::Document, packet: &Xmp) -> Result<(), PdfError> {
-    let metadata = metadata_stream(stream(structure, structure.catalog()?)?, packet.serialize()?.into_bytes());
-    let id = structure.try_add_object(metadata)?;
-    structure.catalog_mut()?.set(METADATA, id);
-    Ok(())
-}
-
-pub(super) fn stage(prior: &lopdf::Document, delta: &mut lopdf::Document, owner: &mut Dictionary, bytes: Option<Vec<u8>>) -> Result<bool, PdfError> {
-    let metadata = bytes.map(|bytes| delta.try_add_object(metadata_stream(stream(prior, owner)?, bytes)).map(Object::Reference)).transpose()?;
-    let installed = metadata.is_some();
-    place(owner, METADATA, metadata);
-    Ok(installed)
-}
+// --- [METADATA_STREAMS]
 
 fn content<'held>(structure: &'held lopdf::Document, owner: &'held Dictionary) -> Result<Option<Cow<'held, [u8]>>, lopdf::Error> {
     stream(structure, owner)?.map(|stream| streams::content(structure, stream)).transpose()

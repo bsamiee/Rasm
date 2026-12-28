@@ -55,6 +55,8 @@ impl Relocation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [DICTIONARY_EDITS]
+
 #[stacksafe::stacksafe]
 pub(crate) fn changed(object: &Object, edit: &mut impl FnMut(&Dictionary) -> Result<Option<Dictionary>, PdfError>) -> Result<Option<Object>, PdfError> {
     let mut dictionary = |fields: &Dictionary| match edit(fields)? {
@@ -81,6 +83,21 @@ pub(crate) fn changed(object: &Object, edit: &mut impl FnMut(&Dictionary) -> Res
         }
         _ => Ok(None),
     }
+}
+
+// --- [OBJECT_IMPORTS]
+
+pub(crate) fn import(
+    target: &mut lopdf::Document,
+    source: &lopdf::Document,
+    roots: impl IntoIterator<Item = Object>,
+    admit: impl Fn(ObjectId, Option<&Object>) -> Result<bool, lopdf::Error>,
+) -> Result<(Vec<Object>, Relocation), lopdf::Error> {
+    let roots = roots.into_iter().collect::<Vec<_>>();
+    let admitted = reachable(source, &roots, admit)?;
+    let relocation = Relocation::reserve(target, admitted)?;
+    target.objects.extend(relocation.ids().map(|(id, destination)| (destination, relocation.remap(source.objects[&id].clone()))));
+    Ok((roots.into_iter().map(|object| relocation.remap(object)).collect(), relocation))
 }
 
 pub(crate) fn reachable<'held>(
@@ -112,17 +129,4 @@ pub(crate) fn reachable<'held>(
     })
     .filter_map(Result::transpose)
     .collect()
-}
-
-pub(crate) fn import(
-    target: &mut lopdf::Document,
-    source: &lopdf::Document,
-    roots: impl IntoIterator<Item = Object>,
-    admit: impl Fn(ObjectId, Option<&Object>) -> Result<bool, lopdf::Error>,
-) -> Result<(Vec<Object>, Relocation), lopdf::Error> {
-    let roots = roots.into_iter().collect::<Vec<_>>();
-    let admitted = reachable(source, &roots, admit)?;
-    let relocation = Relocation::reserve(target, admitted)?;
-    target.objects.extend(relocation.ids().map(|(id, destination)| (destination, relocation.remap(source.objects[&id].clone()))));
-    Ok((roots.into_iter().map(|object| relocation.remap(object)).collect(), relocation))
 }

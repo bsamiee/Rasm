@@ -1,12 +1,15 @@
-use core::cmp::Ordering;
-
 use tiny_skia::{IntRect, Pixmap, Rect, Transform};
 use typst::foundations::Smart;
 use typst::layout::{self, Abs, Frame, FrameItem, FrameKind, GroupItem, Point, Sides, Size};
 use typst::visualize::Paint;
 use typst_layout::Page;
 
-use super::{Projection, projected};
+use super::Projection;
+use super::dimensions::length;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PAGE_TILES]
 
 pub(super) fn render(page: &Page, projection: &Projection, bounds: IntRect) -> Option<(Transform, Pixmap)> {
     let density = projection.options.pixel_per_pt.get().cast::<f32>();
@@ -42,6 +45,8 @@ fn tile(page: &Page, paper_size: Size, size: Size, origin: Point, bleed: Point, 
     frame.push(origin, FrameItem::Group(GroupItem::new(paper)));
     Page { frame, bleed: Sides::default(), fill, ..page.clone() }
 }
+
+// --- [VISIBLE_CONTENT]
 
 fn select(frame: &Frame, transform: Transform, region: Rect) -> Frame {
     let mut selected = Frame::new(frame.size(), frame.kind());
@@ -86,13 +91,3 @@ fn extent(item: &FrameItem) -> Option<layout::Rect> {
 fn translate(transform: Transform, point: Point) -> Transform { transform.pre_translate(pts(point.x), pts(point.y)) }
 
 fn pts(length: Abs) -> f32 { length.to_pt().cast() }
-
-fn length(pixels: u32, density: f32) -> Option<Abs> {
-    let points = (f64::from(pixels) / f64::from(density)).cast::<f32>();
-    let points = match projected(points, density).cmp(&pixels) {
-        Ordering::Less => points.next_up(),
-        Ordering::Equal => points,
-        Ordering::Greater => points.next_down(),
-    };
-    (points.is_finite() && projected(points, density) == pixels).then(|| Abs::pt(f64::from(points)))
-}

@@ -17,14 +17,6 @@ use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-pub struct Session<'document> {
-    document: &'document Document,
-    pub mut(self) inventory: OcProperties,
-    pub mut(self) selected: usize,
-    state: HashMap<ObjectRef, Visibility>,
-}
-
 struct Changes<'session> {
     state: &'session HashMap<ObjectRef, Visibility>,
     radios: &'session [Vec<ObjectRef>],
@@ -53,6 +45,14 @@ impl Changes<'_> {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct Session<'document> {
+    document: &'document Document,
+    pub mut(self) inventory: OcProperties,
+    pub mut(self) selected: usize,
+    state: HashMap<ObjectRef, Visibility>,
+}
+
 impl<'document> Session<'document> {
     pub fn new(document: &'document Document) -> Result<Option<Self>, PdfError> {
         document
@@ -74,6 +74,8 @@ impl<'document> Session<'document> {
             .transpose()
     }
 
+    // --- [CONFIGURATION]
+
     pub fn select(&mut self, index: usize) -> Result<(), PdfError> {
         let configuration = self.config(index)?;
         let on = configuration.on.iter().copied().collect::<HashSet<_>>();
@@ -93,6 +95,37 @@ impl<'document> Session<'document> {
         self.selected = index;
         Ok(())
     }
+
+    fn config(&self, index: usize) -> Result<&OcConfig, PdfError> {
+        match index {
+            0 => Some(&self.inventory.default_config),
+            index => self.inventory.configs.get(index - 1),
+        }
+        .ok_or_else(|| pdf_oxide::Error::InvalidOperation(format!("optional content configuration {index} is outside {} configurations", 1 + self.inventory.configs.len())).into())
+    }
+
+    fn apply(&self, index: usize, event: Event, state: &mut HashMap<ObjectRef, Visibility>) -> Result<(), PdfError> {
+        let structure = self.document.structure()?;
+        let properties = properties(structure)?.ok_or(lopdf::Error::ObjectIdMismatch)?;
+        let config = self.config(index)?;
+        let applied = configuration(structure, properties, index)?.map(|configuration| usage_groups(structure, configuration)).transpose()?.unwrap_or_default();
+        applied
+            .contains_key(&event)
+            .then(|| {
+                self.inventory.groups.iter().filter(|group| participates(config, &group.intents)).try_for_each(|group| {
+                    let id = (group.id.id, group.id.r#gen);
+                    let usage = usage_visibility(structure, id, structure.get_dictionary(id)?, &applied, event)?;
+                    usage.into_iter().for_each(|usage| {
+                        state.insert(group.id, usage);
+                    });
+                    Ok::<_, lopdf::Error>(())
+                })
+            })
+            .transpose()?;
+        Ok(())
+    }
+
+    // --- [VISIBILITY]
 
     #[must_use]
     pub fn visibility(&self, group: ObjectRef) -> Option<Visibility> { self.state.get(&group).copied() }
@@ -121,6 +154,8 @@ impl<'document> Session<'document> {
             _ => Ok(false),
         }
     }
+
+    // --- [OUTPUT]
 
     pub fn preview(&self, event: Event) -> Result<Document, PdfError> {
         let mut state = Cow::Borrowed(&self.state);
@@ -157,37 +192,9 @@ impl<'document> Session<'document> {
             })
             .map(|(projected, ())| projected)
     }
+
     pub fn save_as(&self, name: &str) -> Result<Document, PdfError> {
         save(self.document, self.selected, name, |(id, generation)| self.state.get(&ObjectRef::new(id, generation)) == Some(&Visibility::Hidden))
-    }
-
-    fn config(&self, index: usize) -> Result<&OcConfig, PdfError> {
-        match index {
-            0 => Some(&self.inventory.default_config),
-            index => self.inventory.configs.get(index - 1),
-        }
-        .ok_or_else(|| pdf_oxide::Error::InvalidOperation(format!("optional content configuration {index} is outside {} configurations", 1 + self.inventory.configs.len())).into())
-    }
-
-    fn apply(&self, index: usize, event: Event, state: &mut HashMap<ObjectRef, Visibility>) -> Result<(), PdfError> {
-        let structure = self.document.structure()?;
-        let properties = properties(structure)?.ok_or(lopdf::Error::ObjectIdMismatch)?;
-        let config = self.config(index)?;
-        let applied = configuration(structure, properties, index)?.map(|configuration| usage_groups(structure, configuration)).transpose()?.unwrap_or_default();
-        applied
-            .contains_key(&event)
-            .then(|| {
-                self.inventory.groups.iter().filter(|group| participates(config, &group.intents)).try_for_each(|group| {
-                    let id = (group.id.id, group.id.r#gen);
-                    let usage = usage_visibility(structure, id, structure.get_dictionary(id)?, &applied, event)?;
-                    usage.into_iter().for_each(|usage| {
-                        state.insert(group.id, usage);
-                    });
-                    Ok::<_, lopdf::Error>(())
-                })
-            })
-            .transpose()?;
-        Ok(())
     }
 }
 

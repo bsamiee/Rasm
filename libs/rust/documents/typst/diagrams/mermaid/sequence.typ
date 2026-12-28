@@ -1,5 +1,7 @@
 #import "syntax.typ": items, label, source
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let sequence(participants, events, boxes: (:), number: false, ..options) = {
   let caption(value, fields) = {
     let wrap = fields.at("wrap", default: auto)
@@ -24,6 +26,9 @@
     else if value == false { "autonumber off" }
     else { "autonumber " + str(value.at("start", default: 1)) + " " + str(value.at("step", default: 1)) }
   }
+
+  // --- [MESSAGES_AND_FRAGMENTS]
+
   let branch-token = (alt: "else", par: "and", par_over: "and", critical: "option")
   let fragment-label = (loop: "loop", opt: "opt", "break": "break")
   let heads = (filled: ">>", open: ")", "none": ">", cross: "x", bidirectional: ">>")
@@ -87,6 +92,9 @@
       numbered(event.number)
     }
   })
+
+  // --- [PARTICIPANTS]
+
   let statements = render(events).flatten()
   let created = statements.filter(line => type(line) == dictionary).map(line => (line.key, true)).to-dict()
   let initial = lifelines.pairs().filter(((key, _)) => key not in created).map(pair => pair.last())
@@ -101,6 +109,9 @@
     (open, participant.declaration, close)
   })
   let body = statements.map(line => if type(line) == dictionary { line.declaration } else { line })
+
+  // --- [PROPERTIES_AND_LINKS]
+
   let metadata = lifelines.values().map(lifeline => ("properties", "links").map(field => {
     let values = lifeline.properties.at(field, default: (:))
     if values != (:) {
@@ -108,5 +119,6 @@
       field + " " + lifeline.id + ": " + json.encode(values, pretty: false).replace(regex("[;%&#]"), match => escapes.at(match.text))
     }
   }))
+
   source("sequenceDiagram", (declarations, if number != false { numbered(number) }, body, metadata), ..options)
 }

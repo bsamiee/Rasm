@@ -30,7 +30,9 @@ mod curves;
 pub(crate) mod layout;
 mod routing;
 
-// --- [PAINT] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [PANELS_AND_EDGES]
 
 #[derive(Debug, Default)]
 pub struct Panel {
@@ -40,13 +42,15 @@ pub struct Panel {
     pub stroke: Option<FixedStroke>,
 }
 
-#[derive(Debug, Default)]
-pub struct Edge {
-    pub route: Route,
-    pub labels: [Option<Frame>; 3],
-    pub stroke: Option<FixedStroke>,
-    pub markers: [Option<Marker>; 2],
-    pub style: RouteStyle = RouteStyle::Curved,
+impl Panel {
+    const fn contour(&self, hint: ShapeContourHint) -> ShapeContourHint {
+        match (&self.fill, &self.stroke) {
+            (None, None) => ShapeContourHint::Rectangle,
+            _ => hint,
+        }
+    }
+
+    fn measured(self) -> Self { Self { body: self.body.map(measured), ..self } }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -64,25 +68,29 @@ pub struct Marker {
     bounds: Rect,
 }
 
-// --- [IDENTITY] ------------------------------------------------------------------------
+impl Marker {
+    #[must_use]
+    pub fn new(shape: Shape, trim: Abs) -> Self {
+        let bounds = shape_bounds(&shape);
+        Self { shape, trim, bounds }
+    }
 
-#[derive(Debug)]
-pub struct Network<N, E> {
-    pub mut(self) endpoints: IndexMap<N, Endpoint>,
-    nodes: Vec<(NodeSpec, Panel)>,
-    groups: Vec<(GroupSpec, Panel)>,
-    edges: Vec<(E, EdgeSpec, Edge)>,
+    fn metrics(&self) -> route_types::Marker {
+        let trim = self.trim.to_pt();
+        route_types::Marker { trim, depth: (-self.bounds.min.x.to_pt() - trim).max(0.0), width: 2.0 * self.bounds.min.y.abs().max(self.bounds.max.y.abs()).to_pt() }
+    }
 }
 
-#[derive(Debug)]
-pub struct Drawing<N, E> {
-    pub mut(self) frame: Frame,
-    pub mut(self) layout: LayoutOutput,
-    pub mut(self) origin: Point,
-    pub mut(self) endpoints: IndexMap<N, Endpoint>,
-    pub mut(self) edges: Vec<E>,
-    index: RTree<GeomWithData<Rectangle<[f64; 2]>, (usize, Target<usize, usize>)>>,
+#[derive(Debug, Default)]
+pub struct Edge {
+    pub route: Route,
+    pub labels: [Option<Frame>; 3],
+    pub stroke: Option<FixedStroke>,
+    pub markers: [Option<Marker>; 2],
+    pub style: RouteStyle = RouteStyle::Curved,
 }
+
+// --- [DRAWING]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target<N, E> {
@@ -109,7 +117,25 @@ pub enum DrawingError {
     Edge { edge: EdgeId, reason: RoutePaintError },
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+#[derive(Debug)]
+pub struct Drawing<N, E> {
+    pub mut(self) frame: Frame,
+    pub mut(self) layout: LayoutOutput,
+    pub mut(self) origin: Point,
+    pub mut(self) endpoints: IndexMap<N, Endpoint>,
+    pub mut(self) edges: Vec<E>,
+    index: RTree<GeomWithData<Rectangle<[f64; 2]>, (usize, Target<usize, usize>)>>,
+}
+
+// --- [GRAPH_LAYOUT]
+
+#[derive(Debug)]
+pub struct Network<N, E> {
+    pub mut(self) endpoints: IndexMap<N, Endpoint>,
+    nodes: Vec<(NodeSpec, Panel)>,
+    groups: Vec<(GroupSpec, Panel)>,
+    edges: Vec<(E, EdgeSpec, Edge)>,
+}
 
 impl<N: Eq + Hash, E> Network<N, E> {
     pub fn new(nodes: impl IntoIterator<Item = (N, ShapeContourHint, Panel)>) -> Result<Self, DrawingError> {
@@ -160,8 +186,6 @@ impl<N: Eq + Hash, E> Network<N, E> {
         Ok(&mut self.edges.push_mut((key, EdgeSpec::new(source, target), edge)).1)
     }
 }
-
-fn sequence(index: usize) -> Result<u32, DrawingError> { u32::try_from(index).map_err(|_| DrawingError::Layout(LayoutError::Work(WorkError::ArithmeticOverflow))) }
 
 impl<N, E> Network<N, E> {
     pub fn draw(self, configure: impl FnOnce(&mut Graph), options: &Options) -> Result<Drawing<N, E>, DrawingError> {
@@ -271,31 +295,24 @@ impl<N, E> Network<N, E> {
     }
 }
 
-// --- [MEASUREMENTS] --------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-impl Marker {
-    #[must_use]
-    pub fn new(shape: Shape, trim: Abs) -> Self {
-        let bounds = shape_bounds(&shape);
-        Self { shape, trim, bounds }
-    }
+// --- [GRAPH_TRAVERSAL]
 
-    fn metrics(&self) -> route_types::Marker {
-        let trim = self.trim.to_pt();
-        route_types::Marker { trim, depth: (-self.bounds.min.x.to_pt() - trim).max(0.0), width: 2.0 * self.bounds.min.y.abs().max(self.bounds.max.y.abs()).to_pt() }
-    }
+fn sequence(index: usize) -> Result<u32, DrawingError> { u32::try_from(index).map_err(|_| DrawingError::Layout(LayoutError::Work(WorkError::ArithmeticOverflow))) }
+
+fn group_order(groups: &[GroupGeometry]) -> impl Iterator<Item = GroupId> + use<> {
+    let mut children = (0..).map(GroupId).zip(groups).map(|(id, group)| (group.parent, id)).into_group_map_with_hasher(FxBuildHasher);
+    let mut stack = children.remove(&None).unwrap_or_default();
+    stack.reverse();
+    core::iter::from_fn(move || {
+        let id = stack.pop()?;
+        stack.extend(children.remove(&Some(id)).into_iter().flatten().rev());
+        Some(id)
+    })
 }
 
-impl Panel {
-    const fn contour(&self, hint: ShapeContourHint) -> ShapeContourHint {
-        match (&self.fill, &self.stroke) {
-            (None, None) => ShapeContourHint::Rectangle,
-            _ => hint,
-        }
-    }
-
-    fn measured(self) -> Self { Self { body: self.body.map(measured), ..self } }
-}
+// --- [FRAME_GEOMETRY]
 
 fn measured(frame: Frame) -> Frame {
     let bounds = occupied_bounds(&frame);
@@ -312,17 +329,6 @@ fn orient(mut body: Frame, transpose: bool) -> Frame {
     body
 }
 
-fn group_order(groups: &[GroupGeometry]) -> impl Iterator<Item = GroupId> + use<> {
-    let mut children = (0..).map(GroupId).zip(groups).map(|(id, group)| (group.parent, id)).into_group_map_with_hasher(FxBuildHasher);
-    let mut stack = children.remove(&None).unwrap_or_default();
-    stack.reverse();
-    core::iter::from_fn(move || {
-        let id = stack.pop()?;
-        stack.extend(children.remove(&Some(id)).into_iter().flatten().rev());
-        Some(id)
-    })
-}
-
 const fn axis(direction: Direction) -> Axis {
     match direction {
         Direction::Down | Direction::Up => Axis::Vertical,
@@ -330,8 +336,8 @@ const fn axis(direction: Direction) -> Axis {
     }
 }
 
-fn size(width: f64, height: f64) -> typst::layout::Size { typst::layout::Size::new(Abs::pt(width), Abs::pt(height)) }
+fn dimensions(frame: &Frame) -> Size { Size { width: frame.width().to_pt(), height: frame.height().to_pt() } }
 
 fn point(x: f64, y: f64) -> Point { Point::new(Abs::pt(x), Abs::pt(y)) }
 
-fn dimensions(frame: &Frame) -> Size { Size { width: frame.width().to_pt(), height: frame.height().to_pt() } }
+fn size(width: f64, height: f64) -> typst::layout::Size { typst::layout::Size::new(Abs::pt(width), Abs::pt(height)) }

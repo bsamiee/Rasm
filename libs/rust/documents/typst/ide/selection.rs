@@ -23,18 +23,56 @@ use unicode_bidi::{BidiClass, bidi_class};
 use super::observed;
 use crate::Sources;
 use crate::fonts::{Run, glyph_bounds, runs_with};
-use crate::layout::frame::geometry::{Clip, Coverage, coordinates, corners, kurbo_point};
-use crate::layout::frame::{intersect, union};
+use crate::layout::geometry::{Clip, Coverage, coordinates, corners, intersect, kurbo_point, union};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug)]
-pub struct TextIndex<'document> {
-    clusters: Vec<Cluster<'document>>,
-    pages: FxHashMap<NonZero<usize>, RTree<GeomWithData<Rectangle<[f64; 2]>, usize>>>,
-    sources: FxHashMap<FileId, RTree<GeomWithData<[i64; 2], usize>>>,
-    segments: Vec<TextSegment>,
+// --- [SOURCE_RANGES]
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRange {
+    pub span: Span,
+    pub bytes: Range<usize>,
+    pub exact: bool,
 }
+
+struct Attribution<'world> {
+    files: &'world Sources,
+    spans: FxHashMap<Span, Option<(Range<usize>, Option<&'world str>)>>,
+}
+
+impl Attribution<'_> {
+    fn resolve(&mut self, glyph: &Glyph, rendered: &str) -> Option<SourceRange> {
+        let (span, offset) = glyph.span;
+        let id = span.id()?;
+        let (node, literal) = self
+            .spans
+            .entry(span)
+            .or_insert_with(|| match span.get() {
+                SpanKind::Detached => None,
+                SpanKind::Range { range, .. } => Some((range, None)),
+                SpanKind::Number { .. } => {
+                    let source = observed(self.files.dependency(id)?.source)?;
+                    let node = source.find(span)?;
+                    let range = node.range();
+                    let literal = matches!(node.kind(), SyntaxKind::Text | SyntaxKind::MathText) || (node.kind() == SyntaxKind::Space && range.len() == 1);
+                    Some((range, literal.then(|| source.text())))
+                }
+            })
+            .as_ref()?;
+        let exact = literal.and_then(|text| {
+            node.len().checked_cast::<u16>()?;
+            (!rendered.is_empty()).then_some(())?;
+            let start = node.start + usize::from(offset);
+            let range = start..start + rendered.len();
+            (range.end <= node.end && text.get(range.clone()) == Some(rendered)).then_some(range)
+        });
+        let (bytes, exact) = exact.map_or_else(|| (node.clone(), false), |range| (range, true));
+        Some(SourceRange { span, bytes, exact })
+    }
+}
+
+// --- [GLYPH_CLUSTERS]
 
 #[derive(Debug)]
 pub struct Cluster<'document> {
@@ -48,18 +86,23 @@ pub struct Cluster<'document> {
     visible: Option<Shapes<[f64; 2]>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceRange {
-    pub span: Span,
-    pub bytes: Range<usize>,
-    pub exact: bool,
+impl<'document> Cluster<'document> {
+    pub fn clips(&self) -> impl Iterator<Item = (Transform, &'document Curve)> + '_ { self.clip.as_deref().into_iter().flat_map(Clip::ancestors).map(|clip| (clip.transform, clip.curve)) }
+
+    fn contains(&self, point: Point) -> bool {
+        let needle = kurbo_point(point);
+        let [first, second, third, fourth] = self.quad.map(kurbo_point);
+        let sides = [(first, second), (second, third), (third, fourth), (fourth, first)].map(|(from, to)| (to - from).cross(needle - from));
+        (sides.iter().all(|&side| side >= 0.0) || sides.iter().all(|&side| side <= 0.0)) && self.clip.as_deref().into_iter().flat_map(Clip::ancestors).all(|clip| clip.path.contains(needle))
+    }
 }
 
-#[derive(Debug)]
-pub struct TextMatch<'index, 'document> {
-    pub text: &'index str,
-    indices: &'index [(Range<usize>, usize)],
-    clusters: &'index [Cluster<'document>],
+// --- [READING_ORDER]
+
+struct Passage<'document> {
+    run: Run<'document>,
+    direction: Dir,
+    pieces: Range<usize>,
 }
 
 #[derive(Debug)]
@@ -68,18 +111,42 @@ struct TextSegment {
     clusters: Vec<(Range<usize>, usize)>,
 }
 
-struct Passage<'document> {
-    run: Run<'document>,
-    direction: Dir,
-    pieces: Range<usize>,
+impl<'text> FromIterator<(&'text str, Option<usize>)> for TextSegment {
+    fn from_iter<T>(iter: T) -> Self
+    where T: IntoIterator<Item = (&'text str, Option<usize>)> {
+        let mut text = String::new();
+        let clusters = iter
+            .into_iter()
+            .filter_map(|(part, index)| {
+                let start = text.len();
+                text.push_str(part);
+                (!part.is_empty()).then_some((start..text.len(), index?))
+            })
+            .collect();
+        Self { text, clusters }
+    }
 }
 
-struct Attribution<'world> {
-    files: &'world Sources,
-    spans: FxHashMap<Span, Option<(Range<usize>, Option<&'world str>)>>,
+// --- [TEXT_SEARCH]
+
+#[derive(Debug)]
+pub struct TextMatch<'index, 'document> {
+    pub text: &'index str,
+    indices: &'index [(Range<usize>, usize)],
+    clusters: &'index [Cluster<'document>],
 }
 
-// --- [QUERIES] -------------------------------------------------------------------------
+impl<'index, 'document> TextMatch<'index, 'document> {
+    pub fn clusters(&self) -> impl ExactSizeIterator<Item = &'index Cluster<'document>> { self.indices.iter().map(|&(_, index)| &self.clusters[index]) }
+}
+
+#[derive(Debug)]
+pub struct TextIndex<'document> {
+    clusters: Vec<Cluster<'document>>,
+    pages: FxHashMap<NonZero<usize>, RTree<GeomWithData<Rectangle<[f64; 2]>, usize>>>,
+    sources: FxHashMap<FileId, RTree<GeomWithData<[i64; 2], usize>>>,
+    segments: Vec<TextSegment>,
+}
 
 impl<'document> TextIndex<'document> {
     pub(crate) fn new(document: &'document PagedDocument, files: &Sources) -> Self {
@@ -238,71 +305,7 @@ impl<'document> TextIndex<'document> {
     }
 }
 
-impl<'document> Cluster<'document> {
-    pub fn clips(&self) -> impl Iterator<Item = (Transform, &'document Curve)> + '_ { self.clip.as_deref().into_iter().flat_map(Clip::ancestors).map(|clip| (clip.transform, clip.curve)) }
-
-    fn contains(&self, point: Point) -> bool {
-        let needle = kurbo_point(point);
-        let [first, second, third, fourth] = self.quad.map(kurbo_point);
-        let sides = [(first, second), (second, third), (third, fourth), (fourth, first)].map(|(from, to)| (to - from).cross(needle - from));
-        (sides.iter().all(|&side| side >= 0.0) || sides.iter().all(|&side| side <= 0.0)) && self.clip.as_deref().into_iter().flat_map(Clip::ancestors).all(|clip| clip.path.contains(needle))
-    }
-}
-
-impl<'index, 'document> TextMatch<'index, 'document> {
-    pub fn clusters(&self) -> impl ExactSizeIterator<Item = &'index Cluster<'document>> { self.indices.iter().map(|&(_, index)| &self.clusters[index]) }
-}
-
-// --- [PROJECTION] ----------------------------------------------------------------------
-
-impl<'text> FromIterator<(&'text str, Option<usize>)> for TextSegment {
-    fn from_iter<T>(iter: T) -> Self
-    where T: IntoIterator<Item = (&'text str, Option<usize>)> {
-        let mut text = String::new();
-        let clusters = iter
-            .into_iter()
-            .filter_map(|(part, index)| {
-                let start = text.len();
-                text.push_str(part);
-                (!part.is_empty()).then_some((start..text.len(), index?))
-            })
-            .collect();
-        Self { text, clusters }
-    }
-}
-
-impl Attribution<'_> {
-    fn resolve(&mut self, glyph: &Glyph, rendered: &str) -> Option<SourceRange> {
-        let (span, offset) = glyph.span;
-        let id = span.id()?;
-        let (node, literal) = self
-            .spans
-            .entry(span)
-            .or_insert_with(|| match span.get() {
-                SpanKind::Detached => None,
-                SpanKind::Range { range, .. } => Some((range, None)),
-                SpanKind::Number { .. } => {
-                    let source = observed(self.files.dependency(id)?.source)?;
-                    let node = source.find(span)?;
-                    let range = node.range();
-                    let literal = matches!(node.kind(), SyntaxKind::Text | SyntaxKind::MathText) || (node.kind() == SyntaxKind::Space && range.len() == 1);
-                    Some((range, literal.then(|| source.text())))
-                }
-            })
-            .as_ref()?;
-        let exact = literal.and_then(|text| {
-            node.len().checked_cast::<u16>()?;
-            (!rendered.is_empty()).then_some(())?;
-            let start = node.start + usize::from(offset);
-            let range = start..start + rendered.len();
-            (range.end <= node.end && text.get(range.clone()) == Some(rendered)).then_some(range)
-        });
-        let (bytes, exact) = exact.map_or_else(|| (node.clone(), false), |range| (range, true));
-        Some(SourceRange { span, bytes, exact })
-    }
-}
-
-// --- [READING ORDER] -------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn direction(run: Run<'_>) -> Dir {
     match run.text.glyphs.first().zip(run.text.glyphs.last()).map(|(first, last)| first.range.start.cmp(&last.range.start)) {

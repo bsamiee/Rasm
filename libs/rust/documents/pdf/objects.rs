@@ -20,6 +20,8 @@ pub(crate) const PDF_2_0: &str = "2.0";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [DICTIONARIES]
+
 pub(crate) fn dictionary(object: &Object) -> Result<&Dictionary, lopdf::Error> {
     match object {
         Object::Stream(stream) => Ok(&stream.dict),
@@ -34,12 +36,45 @@ pub(crate) fn dictionary_mut(object: &mut Object) -> Result<&mut Dictionary, lop
     }
 }
 
+pub(crate) fn entry<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, key: impl AsRef<[u8]>) -> Result<Option<&'held Object>, lopdf::Error> {
+    Ok(holder.as_hashmap().get(key.as_ref()).map(|value| resolved(structure, value)).transpose()?.filter(|value| !value.is_null()))
+}
+
+pub(crate) fn nested<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, path: &[&[u8]]) -> Result<Option<&'held Dictionary>, lopdf::Error> {
+    path.iter().try_fold(Some(holder), |found, key| found.map(|parent| entry(structure, parent, key)?.map(Object::as_dict).transpose()).transpose().map(Option::flatten))
+}
+
+pub(crate) fn place(dictionary: &mut Dictionary, key: &[u8], value: Option<Object>) {
+    match value {
+        Some(value) => dictionary.set(key, value),
+        None => drop(dictionary.remove(key)),
+    }
+}
+
+pub(crate) fn present<const N: usize>(fields: [(&[u8], Option<Object>); N]) -> impl Iterator<Item = (Vec<u8>, Object)> {
+    fields.into_iter().filter_map(|(key, value)| value.map(|value| (key.to_vec(), value)))
+}
+
+// --- [OBJECT_REFERENCES]
+
 pub(crate) fn references(items: &[Object]) -> impl Iterator<Item = ObjectId> {
     items.iter().filter_map(|object| match object {
         Object::Reference(id) => Some(*id),
         _ => None,
     })
 }
+
+pub(crate) fn resolved<'held>(structure: &'held lopdf::Document, object: &'held Object) -> Result<&'held Object, lopdf::Error> { structure.dereference(object).map(|(_, target)| target) }
+
+pub(crate) fn explicit<'held>(structure: &'held lopdf::Document, value: &'held Object) -> Result<Option<&'held [Object]>, lopdf::Error> {
+    match resolved(structure, value)? {
+        Object::Array(target) => Ok(Some(target)),
+        Object::Dictionary(action) => entry(structure, action, D)?.map(|object| object.as_array().map(Vec::as_slice)).transpose(),
+        _ => Ok(None),
+    }
+}
+
+// --- [VERSIONS_AND_EXTENSIONS]
 
 pub(crate) fn version(structure: &lopdf::Document) -> Result<&str, PdfError> {
     let header = structure.version.as_str();
@@ -86,6 +121,13 @@ fn merge_extension(structure: &lopdf::Document, item: &Object, independent: bool
 
 fn level(record: &Dictionary) -> Result<(&[u8], i64), lopdf::Error> { Ok((record.get(BASE_VERSION)?.as_name()?, record.get(EXTENSION_LEVEL)?.as_i64()?)) }
 
+// --- [PAGES]
+
+pub(crate) fn page_id(page: &Page<'_>) -> Result<ObjectId, lopdf::Error> {
+    let reference = page.raw().obj_id().ok_or(lopdf::Error::ObjectIdMismatch)?;
+    Ok((reference.obj_number, u16::try_from(reference.gen_number)?))
+}
+
 pub(crate) fn resources(structure: &lopdf::Document, page: ObjectId) -> Result<Option<&Dictionary>, lopdf::Error> {
     let [resources] = inherited(structure, page, [RESOURCES])?;
     resources.map(|value| resolved(structure, value)?.as_dict()).transpose()
@@ -113,38 +155,4 @@ fn inherited_entry<'document>(structure: &'document lopdf::Document, node: &'doc
         Err(lopdf::Error::ObjectNotFound(_)) => Ok(None),
         Err(error) => Err(error),
     })
-}
-
-pub(crate) fn resolved<'held>(structure: &'held lopdf::Document, object: &'held Object) -> Result<&'held Object, lopdf::Error> { structure.dereference(object).map(|(_, target)| target) }
-
-pub(crate) fn entry<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, key: impl AsRef<[u8]>) -> Result<Option<&'held Object>, lopdf::Error> {
-    Ok(holder.as_hashmap().get(key.as_ref()).map(|value| resolved(structure, value)).transpose()?.filter(|value| !value.is_null()))
-}
-
-pub(crate) fn nested<'held>(structure: &'held lopdf::Document, holder: &'held Dictionary, path: &[&[u8]]) -> Result<Option<&'held Dictionary>, lopdf::Error> {
-    path.iter().try_fold(Some(holder), |found, key| found.map(|parent| entry(structure, parent, key)?.map(Object::as_dict).transpose()).transpose().map(Option::flatten))
-}
-
-pub(crate) fn place(dictionary: &mut Dictionary, key: &[u8], value: Option<Object>) {
-    match value {
-        Some(value) => dictionary.set(key, value),
-        None => drop(dictionary.remove(key)),
-    }
-}
-
-pub(crate) fn present<const N: usize>(fields: [(&[u8], Option<Object>); N]) -> impl Iterator<Item = (Vec<u8>, Object)> {
-    fields.into_iter().filter_map(|(key, value)| value.map(|value| (key.to_vec(), value)))
-}
-
-pub(crate) fn page_id(page: &Page<'_>) -> Result<ObjectId, lopdf::Error> {
-    let reference = page.raw().obj_id().ok_or(lopdf::Error::ObjectIdMismatch)?;
-    Ok((reference.obj_number, u16::try_from(reference.gen_number)?))
-}
-
-pub(crate) fn explicit<'held>(structure: &'held lopdf::Document, value: &'held Object) -> Result<Option<&'held [Object]>, lopdf::Error> {
-    match resolved(structure, value)? {
-        Object::Array(target) => Ok(Some(target)),
-        Object::Dictionary(action) => entry(structure, action, D)?.map(|object| object.as_array().map(Vec::as_slice)).transpose(),
-        _ => Ok(None),
-    }
 }

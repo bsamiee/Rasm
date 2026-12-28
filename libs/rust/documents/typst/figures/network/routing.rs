@@ -14,7 +14,18 @@ use merman_render_core::route_types::Marker;
 use super::curves::{centered, endpoints, label_centers};
 use super::{Route, contours, group_order, point};
 
-// --- [LAYOUT] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct Lead {
+    tip: RoutePoint,
+    gate: RoutePoint,
+    side: Side,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [GRAPH_LAYOUT]
 
 pub(super) fn solve<'route>(
     graph: &Graph,
@@ -69,11 +80,9 @@ pub(super) fn solve<'route>(
     Ok((output, typst::layout::Rect::new(point(bounds.x0, bounds.y0), point(bounds.x1, bounds.y1))))
 }
 
-// --- [CONTAINMENT] ---------------------------------------------------------------------
-
-fn rectangle(rect: merman_layout_shoal::Rect) -> Rect { Rect::from_origin_size((rect.x, rect.y), (rect.width, rect.height)) }
-
-const fn frame(rect: Rect) -> merman_layout_shoal::Rect { merman_layout_shoal::Rect { x: rect.x0, y: rect.y0, width: rect.width(), height: rect.height() } }
+impl Route {
+    fn constrained(&self) -> bool { self.bounds.is_some() || !self.via.is_empty() || self.alternatives.iter().any(|ports| !ports.is_empty()) }
+}
 
 fn enclose(graph: &Graph, geometry: &mut LayoutGeometry) {
     let mut contents = iter::zip(&graph.nodes, &geometry.nodes).filter_map(|(node, &rect)| Some((node.parent?, rectangle(rect)))).into_group_map();
@@ -115,35 +124,7 @@ fn enclose(graph: &Graph, geometry: &mut LayoutGeometry) {
     });
 }
 
-// --- [TERMINALS] -----------------------------------------------------------------------
-
-#[derive(Clone, Copy)]
-struct Lead {
-    tip: RoutePoint,
-    gate: RoutePoint,
-    side: Side,
-}
-
-impl Route {
-    fn constrained(&self) -> bool { self.bounds.is_some() || !self.via.is_empty() || self.alternatives.iter().any(|ports| !ports.is_empty()) }
-}
-
-pub(super) fn markers(spec: &EdgeSpec) -> [Marker; 2] { [spec.start_marker, spec.end_marker].map(|metric| Marker { depth: metric.length, width: metric.width, ..Marker::default() }) }
-
-fn offset(side: Side, distance: f64) -> kurbo::Vec2 {
-    match side {
-        Side::Left => kurbo::Vec2::new(-distance, 0.0),
-        Side::Right => kurbo::Vec2::new(distance, 0.0),
-        Side::Top => kurbo::Vec2::new(0.0, -distance),
-        Side::Bottom => kurbo::Vec2::new(0.0, distance),
-    }
-}
-
-const fn position(knot: &RoutePoint) -> kurbo::Point { kurbo::Point::new(knot.x, knot.y) }
-
-fn segment(from: RoutePoint, to: RoutePoint) -> Line { Line::new(position(&from), position(&to)) }
-
-fn span(from: RoutePoint, to: RoutePoint) -> Rect { Rect::from_points(position(&from), position(&to)) }
+// --- [EDGE_ROUTING]
 
 pub(super) fn connect(
     spec: &EdgeSpec,
@@ -271,32 +252,18 @@ fn detour(start: Vec<Lead>, end: Vec<Lead>, via: Vec<kurbo::Point>, sides: [Side
     (points.len() >= 2).then_some((ports, points)).ok_or(LayoutError::Unroutable("coincident ports need a detour"))
 }
 
-// --- [PLACEMENT] -----------------------------------------------------------------------
+pub(super) fn markers(spec: &EdgeSpec) -> [Marker; 2] { [spec.start_marker, spec.end_marker].map(|metric| Marker { depth: metric.length, width: metric.width, ..Marker::default() }) }
 
-const fn labels(spec: &EdgeSpec) -> [Option<Size>; 3] { [spec.start_label, spec.label, spec.end_label] }
-
-fn anchor(points: &[RoutePoint], size: Size, slot: usize, gap: f64, occupied: &[Rect]) -> Option<Point> {
-    let mut segments = points.array_windows().map(|&[first, last]| segment(first, last)).filter(|part| part.length() > 0.0);
-    let part = match slot {
-        0 => segments.next(),
-        2 => segments.next_back(),
-        _ => segments.max_by(|first, last| first.length().total_cmp(&last.length())),
-    }?;
-    let unit = (part.p1 - part.p0).normalize();
-    let origin = match slot {
-        0 => part.p0 + unit * (half_projection(unit, size) + gap),
-        2 => part.p1 - unit * (half_projection(unit, size) + gap),
-        _ => part.midpoint(),
-    };
-    let normal = unit.turn_90();
-    let shift = normal * (gap + half_projection(normal, size));
-    [origin - shift, origin + shift].map(|center| Point { x: center.x, y: center.y }).into_iter().min_by_key(|&point| {
-        let bounds = centered(point, size);
-        occupied.iter().filter(|&&rect| bounds.overlaps(rect)).count()
-    })
+fn offset(side: Side, distance: f64) -> kurbo::Vec2 {
+    match side {
+        Side::Left => kurbo::Vec2::new(-distance, 0.0),
+        Side::Right => kurbo::Vec2::new(distance, 0.0),
+        Side::Top => kurbo::Vec2::new(0.0, -distance),
+        Side::Bottom => kurbo::Vec2::new(0.0, distance),
+    }
 }
 
-fn half_projection(unit: kurbo::Vec2, size: Size) -> f64 { (size.width * unit.x.abs()).midpoint(size.height * unit.y.abs()) }
+// --- [LABEL_PLACEMENT]
 
 fn place<'route>(graph: &Graph, options: &Options, geometry: &mut LayoutGeometry, pinned: bool, edits: impl Iterator<Item = (usize, &'route Route)>) -> Result<(), LayoutError> {
     let routes = edits
@@ -341,9 +308,34 @@ fn place<'route>(graph: &Graph, options: &Options, geometry: &mut LayoutGeometry
     })
 }
 
-// --- [DRAWING] -------------------------------------------------------------------------
+const fn labels(spec: &EdgeSpec) -> [Option<Size>; 3] { [spec.start_label, spec.label, spec.end_label] }
 
 fn captions(edge: &EdgeGeometry, spec: &EdgeSpec) -> impl Iterator<Item = Rect> + use<> { iter::zip(label_centers(edge), labels(spec)).filter_map(|(center, size)| Some(centered(center?, size?))) }
+
+fn anchor(points: &[RoutePoint], size: Size, slot: usize, gap: f64, occupied: &[Rect]) -> Option<Point> {
+    let mut segments = points.array_windows().map(|&[first, last]| segment(first, last)).filter(|part| part.length() > 0.0);
+    let part = match slot {
+        0 => segments.next(),
+        2 => segments.next_back(),
+        _ => segments.max_by(|first, last| first.length().total_cmp(&last.length())),
+    }?;
+    let unit = (part.p1 - part.p0).normalize();
+    let origin = match slot {
+        0 => part.p0 + unit * (half_projection(unit, size) + gap),
+        2 => part.p1 - unit * (half_projection(unit, size) + gap),
+        _ => part.midpoint(),
+    };
+    let normal = unit.turn_90();
+    let shift = normal * (gap + half_projection(normal, size));
+    [origin - shift, origin + shift].map(|center| Point { x: center.x, y: center.y }).into_iter().min_by_key(|&point| {
+        let bounds = centered(point, size);
+        occupied.iter().filter(|&&rect| bounds.overlaps(rect)).count()
+    })
+}
+
+fn half_projection(unit: kurbo::Vec2, size: Size) -> f64 { (size.width * unit.x.abs()).midpoint(size.height * unit.y.abs()) }
+
+// --- [DRAWING_METRICS]
 
 fn extent(graph: &Graph, geometry: &LayoutGeometry) -> Rect {
     let nodes = geometry.nodes.iter().copied().chain(geometry.groups.iter().map(|group| group.rect)).map(rectangle);
@@ -373,3 +365,15 @@ fn crossings(edges: &[EdgeGeometry]) -> u64 {
         })
         .sum()
 }
+
+// --- [GEOMETRY]
+
+fn rectangle(rect: merman_layout_shoal::Rect) -> Rect { Rect::from_origin_size((rect.x, rect.y), (rect.width, rect.height)) }
+
+const fn frame(rect: Rect) -> merman_layout_shoal::Rect { merman_layout_shoal::Rect { x: rect.x0, y: rect.y0, width: rect.width(), height: rect.height() } }
+
+const fn position(knot: &RoutePoint) -> kurbo::Point { kurbo::Point::new(knot.x, knot.y) }
+
+fn segment(from: RoutePoint, to: RoutePoint) -> Line { Line::new(position(&from), position(&to)) }
+
+fn span(from: RoutePoint, to: RoutePoint) -> Rect { Rect::from_points(position(&from), position(&to)) }

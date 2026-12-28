@@ -54,6 +54,8 @@ pub struct Appearance<'source> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [READING]
+
 pub fn read(document: &Document, pages: impl IntoIterator<Item = usize>) -> Result<Vec<Vec<Annotation>>, PdfError> {
     let engine = document.reader()?;
     pages
@@ -91,23 +93,19 @@ fn identities(page: &Page<'_>, count: usize) -> Result<Vec<Option<ObjectId>>, lo
     (objects.len() == count).then_some(objects).ok_or(lopdf::Error::ObjectIdMismatch)
 }
 
-pub fn flatten(document: &Document, pages: impl IntoIterator<Item = usize>, mut selected: impl FnMut(&Annotation) -> bool) -> Result<(Document, Vec<ObjectId>), PdfError> {
-    let pages = pages.into_iter().collect::<BTreeSet<_>>();
-    let picked = pages
-        .iter()
-        .copied()
-        .zip(read(document, pages.iter().copied())?)
-        .filter_map(|(page, annotations)| {
-            let objects = annotations
-                .iter()
-                .filter(|annotation| annotation.source.subtype_enum != AnnotationSubtype::Widget && selected(annotation))
-                .filter_map(|annotation| annotation.object)
-                .collect::<BTreeSet<_>>();
-            (!objects.is_empty()).then_some((page, objects))
-        })
-        .collect::<BTreeMap<_, _>>();
-    bake_selected(document, &picked, |_, _, _| Ok(()))
+pub(super) fn listed<'pdf>(prior: &'pdf lopdf::Document, page: &'pdf Dictionary) -> Result<&'pdf [Object], lopdf::Error> {
+    Ok(entry(prior, page, ANNOTS)?.map(Object::as_array).transpose()?.map_or(&[], Vec::as_slice))
 }
+
+pub(super) fn distinct(items: &[Object]) -> impl Iterator<Item = &Object> {
+    let mut seen = HashSet::new();
+    items.iter().filter(move |item| match item {
+        Object::Reference(id) => seen.insert(*id),
+        _ => true,
+    })
+}
+
+// --- [TEXT_MARKUP]
 
 pub fn markup(page: &Page<'_>, kind: TextMarkupType, quads: NEVec<[Point; 4]>) -> Result<TextMarkupAnnotation, PdfError> {
     let transform = frame(page).0.inverse();
@@ -141,6 +139,8 @@ pub(super) fn enclosing(area: Rect) -> Result<geometry::Rect, PdfError> {
     let bounds = geometry::Rect::new(x, y, width, height);
     (area.width() > 0.0 && area.height() > 0.0 && [x, y, bounds.right(), bounds.y_max()].into_iter().all(f32::is_finite)).then_some(bounds).ok_or(PdfError::Area(area))
 }
+
+// --- [APPEARANCES]
 
 pub fn append<'source>(document: &Document, additions: impl IntoIterator<Item = Appearance<'source>>) -> Result<(Document, Vec<ObjectId>), PdfError> {
     let additions = additions.into_iter().collect::<Vec<_>>();
@@ -200,6 +200,8 @@ fn annotation_permission(engine: &pdf_oxide::PdfDocument) -> Result<Option<DocMd
         Some(permission) => Err(pdf_oxide::Error::InvalidOperation(format!("DocMDP certification P {} does not permit annotation editing", permission.p())).into()),
     }
 }
+
+pub(super) fn unsigned(engine: &pdf_oxide::PdfDocument) -> Result<(), PdfError> { NonZero::new(count_signatures(engine)?).map_or(Ok(()), |count| Err(PdfError::Signed(count))) }
 
 fn appearance_catalog(prior: &lopdf::Document, target: &mut lopdf::Document, imported: &Imported, permission: Option<DocMdpPermission>) -> Result<(), PdfError> {
     match (permission, imported.catalog(prior)?) {
@@ -262,9 +264,7 @@ fn artwork_stream(target: &mut lopdf::Document, imported: &Imported, artwork: Pl
     ))?)
 }
 
-fn rectangle(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> { [x0, y0, x1, y1].map(Object::from).into() }
-
-// --- [APPEARANCES] ---------------------------------------------------------------------
+// --- [PRINTING]
 
 #[cfg(feature = "separations")]
 pub(crate) fn printed(document: &Document) -> Result<Document, PdfError> {
@@ -287,6 +287,26 @@ fn print_page(prior: &lopdf::Document, target: &mut lopdf::Document, sheet: &Pag
     projected.remove(ANNOTS);
     target.set_object(page, projected);
     Ok(())
+}
+
+// --- [FLATTENING]
+
+pub fn flatten(document: &Document, pages: impl IntoIterator<Item = usize>, mut selected: impl FnMut(&Annotation) -> bool) -> Result<(Document, Vec<ObjectId>), PdfError> {
+    let pages = pages.into_iter().collect::<BTreeSet<_>>();
+    let picked = pages
+        .iter()
+        .copied()
+        .zip(read(document, pages.iter().copied())?)
+        .filter_map(|(page, annotations)| {
+            let objects = annotations
+                .iter()
+                .filter(|annotation| annotation.source.subtype_enum != AnnotationSubtype::Widget && selected(annotation))
+                .filter_map(|annotation| annotation.object)
+                .collect::<BTreeSet<_>>();
+            (!objects.is_empty()).then_some((page, objects))
+        })
+        .collect::<BTreeMap<_, _>>();
+    bake_selected(document, &picked, |_, _, _| Ok(()))
 }
 
 pub(super) fn bake_selected(
@@ -351,6 +371,8 @@ fn paint_selected(prior: &lopdf::Document, target: &mut lopdf::Document, sheet: 
         .map(|_| ())
         .map_err(PdfError::from)
 }
+
+// --- [PAINTING]
 
 fn paint(prior: &lopdf::Document, target: &mut lopdf::Document, graphics: &mut Graphics<'_>, sheet: &Page<'_>, dictionary: &Dictionary, screen: Option<&OnceCell<ObjectId>>) -> Result<bool, PdfError> {
     let subtype = entry(prior, dictionary, SUBTYPE)?.map(Object::as_name).transpose()?.map(str::from_utf8).transpose()?;
@@ -435,16 +457,12 @@ fn normal<'pdf>(prior: &'pdf lopdf::Document, dictionary: &'pdf Dictionary, pres
     }
 }
 
-pub(super) fn listed<'pdf>(prior: &'pdf lopdf::Document, page: &'pdf Dictionary) -> Result<&'pdf [Object], lopdf::Error> {
-    Ok(entry(prior, page, ANNOTS)?.map(Object::as_array).transpose()?.map_or(&[], Vec::as_slice))
-}
+// --- [RECTANGLES]
 
-pub(super) fn distinct(items: &[Object]) -> impl Iterator<Item = &Object> {
-    let mut seen = HashSet::new();
-    items.iter().filter(move |item| match item {
-        Object::Reference(id) => seen.insert(*id),
-        _ => true,
-    })
+fn rectangle(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> { [x0, y0, x1, y1].map(Object::from).into() }
+
+pub(super) fn rectangle_of(prior: &lopdf::Document, dictionary: &Dictionary, key: &[u8]) -> Result<Option<Rect>, lopdf::Error> {
+    Ok(dimensions(prior, dictionary, key)?.map(|[x0, y0, x1, y1]| Rect::from_points((x0, y0), (x1, y1))))
 }
 
 fn dimensions<const N: usize>(prior: &lopdf::Document, dictionary: &Dictionary, key: &[u8]) -> Result<Option<[f64; N]>, lopdf::Error> {
@@ -456,9 +474,3 @@ fn dimensions<const N: usize>(prior: &lopdf::Document, dictionary: &Dictionary, 
         })
         .transpose()
 }
-
-pub(super) fn rectangle_of(prior: &lopdf::Document, dictionary: &Dictionary, key: &[u8]) -> Result<Option<Rect>, lopdf::Error> {
-    Ok(dimensions(prior, dictionary, key)?.map(|[x0, y0, x1, y1]| Rect::from_points((x0, y0), (x1, y1))))
-}
-
-pub(super) fn unsigned(engine: &pdf_oxide::PdfDocument) -> Result<(), PdfError> { NonZero::new(count_signatures(engine)?).map_or(Ok(()), |count| Err(PdfError::Signed(count))) }

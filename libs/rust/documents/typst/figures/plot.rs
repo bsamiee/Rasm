@@ -3,24 +3,19 @@ use core::iter;
 use itertools::Itertools as _;
 use rstar::Envelope as _;
 use typst::diag::SourceResult;
-use typst::layout::{Abs, Axis, Frame, FrameItem, GroupItem, Point, Side};
+use typst::layout::{Abs, Axis, Frame, FrameItem, FrameKind, GroupItem, Point, Side};
 use typst::visualize::{Curve, CurveItem};
 use typst_utils::Get as _;
 
-use super::selection::viewport;
-use super::{Plot, Scale};
+use super::{Plot, Scale, selection};
 use crate::layout::curve::contains;
-use crate::layout::frame::geometry::coordinates;
-use crate::layout::occupied_bounds;
+use crate::layout::geometry::coordinates;
+use crate::layout::{enclose, occupied_bounds};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl<X, Y> Plot<X, Y> {
-    #[must_use]
-    pub fn pick(&self, marks: &[(Point, FrameItem)], point: Point) -> Option<usize> {
-        viewport(self.size).contains_point(&coordinates(point)).then_some(())?;
-        marks.iter().rposition(|(offset, item)| contains(item, point - *offset))
-    }
+    // --- [AXES]
 
     pub fn axis<S, I>(
         &self,
@@ -84,5 +79,25 @@ impl<X, Y> Plot<X, Y> {
             .map(|(_, caption)| caption)
             .collect();
         Ok(super::Axis { ruler, grid, ticks, labels })
+    }
+
+    // --- [MARKS]
+
+    #[must_use]
+    pub fn draw(&self, marks: impl IntoIterator<Item = (Point, FrameItem)>, annotations: impl IntoIterator<Item = (Point, FrameItem)>) -> (Frame, Point) {
+        let mut data = Frame::hard(self.size);
+        data.push_multiple(marks);
+        data.clip(Curve::rect(self.size));
+        let mut frame = Frame::hard(self.size);
+        frame.push_multiple(annotations);
+        let bounds = occupied_bounds(&frame);
+        frame.prepend_frame(Point::zero(), data);
+        (enclose(frame, bounds).with_kind(FrameKind::Hard), -bounds.min)
+    }
+
+    #[must_use]
+    pub fn pick(&self, marks: &[(Point, FrameItem)], point: Point) -> Option<usize> {
+        selection::viewport(self.size).contains_point(&coordinates(point)).then_some(())?;
+        marks.iter().rposition(|(offset, item)| contains(item, point - *offset))
     }
 }

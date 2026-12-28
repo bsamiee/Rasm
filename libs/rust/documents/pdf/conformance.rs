@@ -22,13 +22,14 @@ use crate::{Document, PdfError, Subject};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const ENGINEERING_VERSION: &str = "ISO_PDFEVersion";
 pub(crate) const GTS_PDFX_VERSION: &str = "GTS_PDFXVersion";
 const PRESS_CONFORMANCE: &str = "GTS_PDFXConformance";
-const ENGINEERING_VERSION: &str = "ISO_PDFEVersion";
-const VARIABLE_PRINT_VERSION: &str = "GTS_PDFVTVersion";
 const VARIABLE_PRINT_REVISION: &str = "GTS_PDFVTRev";
-const ARCHIVAL_PROPERTIES: [&str; 5] = ["part", "conformance", "rev", "amd", "corr"];
+const VARIABLE_PRINT_VERSION: &str = "GTS_PDFVTVersion";
+
 const ACCESSIBILITY_PROPERTIES: [&str; 4] = ["part", "rev", "amd", "corr"];
+const ARCHIVAL_PROPERTIES: [&str; 5] = ["part", "conformance", "rev", "amd", "corr"];
 const PRESS_PROPERTIES: [&str; 3] = [GTS_PDFX_VERSION, PRESS_CONFORMANCE, "rev"];
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -110,6 +111,8 @@ pub(crate) fn output_intents(structure: &lopdf::Document, page: ObjectId) -> Res
     }
 }
 
+// --- [IDENTIFICATION]
+
 pub fn claims(document: &Document) -> Result<impl Iterator<Item = Result<Standard, PdfError>> + use<>, PdfError> { document.structure().and_then(declared) }
 
 pub(crate) fn declared(structure: &lopdf::Document) -> Result<impl Iterator<Item = Result<Standard, PdfError>> + use<>, PdfError> {
@@ -172,28 +175,7 @@ fn press_level(version: &str, conformance: Option<&str>) -> Option<PdfXLevel> {
     identified.then_some(level)
 }
 
-pub(crate) fn clear_claims(structure: &mut lopdf::Document) -> Result<(), PdfError> {
-    let schemas: [(&str, &[&str]); _] = [
-        (Namespace::PdfAId.url(), &ARCHIVAL_PROPERTIES),
-        (Namespace::PdfUAId.url(), &ACCESSIBILITY_PROPERTIES),
-        (Namespace::PdfXId.url(), &PRESS_PROPERTIES),
-        ("http://www.aiim.org/pdfe/ns/id/", &[ENGINEERING_VERSION]),
-        ("http://www.npes.org/pdfvt/ns/id/", &[VARIABLE_PRINT_VERSION, VARIABLE_PRINT_REVISION, "rev"]),
-    ];
-    let identification = |(local, namespace): (&str, &str)| schemas.iter().any(|&(uri, keys)| namespace == uri && keys.contains(&local));
-    metadata::packet(structure)?.map(|mut packet| (packet.remove_properties(identification)? > 0).then(|| metadata::replace_packet(structure, &packet)).transpose()).transpose()?;
-    let keys = [GTS_PDFX_VERSION, PRESS_CONFORMANCE, ENGINEERING_VERSION, VARIABLE_PRINT_VERSION, VARIABLE_PRINT_REVISION].map(str::as_bytes);
-    let info = nested(structure, &structure.trailer, &[INFO])?.filter(|dictionary| keys.iter().any(|key| dictionary.has(key)));
-    info.cloned()
-        .map(|mut dictionary| {
-            dictionary.as_hashmap_mut().retain(|key, _| !keys.contains(&key.as_slice()));
-            let revised = (!dictionary.is_empty()).then(|| structure.try_add_object(dictionary).map(Object::Reference)).transpose()?;
-            place(&mut structure.trailer, INFO, revised);
-            Ok::<_, lopdf::Error>(())
-        })
-        .transpose()?;
-    Ok(())
-}
+fn archival_id(level: Archival) -> Option<(&'static str, &'static str)> { level.as_str().strip_prefix("PDF/A-").and_then(|level| level.split_at_checked(1)) }
 
 fn identification<const N: usize>(
     packet: Option<&Xmp>,
@@ -220,18 +202,30 @@ fn identification<const N: usize>(
 
 fn unsupported(family: Family, claim: &str) -> PdfError { PdfError::Claim { family, claim: Arc::from(claim) } }
 
-fn archival_validator(level: Archival) -> Option<PdfALevel> { archival_id(level).and_then(|(part, variant)| PdfALevel::from_xmp(part, variant)) }
-
-fn archival_id(level: Archival) -> Option<(&'static str, &'static str)> { level.as_str().strip_prefix("PDF/A-").and_then(|level| level.split_at_checked(1)) }
-
-fn discrepancies(document: &Document) -> Result<impl Fn(Standard) -> Option<String> + use<>, PdfError> {
-    let (identified, errors): (Vec<_>, Vec<_>) = claims(document)?.partition_result();
-    Ok(move |standard| {
-        let family = Family::from(standard);
-        let invalid = errors.iter().find(|error| matches!(error, PdfError::Claim { family: invalid, .. } if family == *invalid));
-        (!identified.contains(&standard)).then(|| invalid.map_or_else(|| format!("document does not declare {standard}"), ToString::to_string))
-    })
+pub(crate) fn clear_claims(structure: &mut lopdf::Document) -> Result<(), PdfError> {
+    let schemas: [(&str, &[&str]); _] = [
+        (Namespace::PdfAId.url(), &ARCHIVAL_PROPERTIES),
+        (Namespace::PdfUAId.url(), &ACCESSIBILITY_PROPERTIES),
+        (Namespace::PdfXId.url(), &PRESS_PROPERTIES),
+        ("http://www.aiim.org/pdfe/ns/id/", &[ENGINEERING_VERSION]),
+        ("http://www.npes.org/pdfvt/ns/id/", &[VARIABLE_PRINT_VERSION, VARIABLE_PRINT_REVISION, "rev"]),
+    ];
+    let identification = |(local, namespace): (&str, &str)| schemas.iter().any(|&(uri, keys)| namespace == uri && keys.contains(&local));
+    metadata::packet(structure)?.map(|mut packet| (packet.remove_properties(identification)? > 0).then(|| metadata::replace_packet(structure, &packet)).transpose()).transpose()?;
+    let keys = [GTS_PDFX_VERSION, PRESS_CONFORMANCE, ENGINEERING_VERSION, VARIABLE_PRINT_VERSION, VARIABLE_PRINT_REVISION].map(str::as_bytes);
+    let info = nested(structure, &structure.trailer, &[INFO])?.filter(|dictionary| keys.iter().any(|key| dictionary.has(key)));
+    info.cloned()
+        .map(|mut dictionary| {
+            dictionary.as_hashmap_mut().retain(|key, _| !keys.contains(&key.as_slice()));
+            let revised = (!dictionary.is_empty()).then(|| structure.try_add_object(dictionary).map(Object::Reference)).transpose()?;
+            place(&mut structure.trailer, INFO, revised);
+            Ok::<_, lopdf::Error>(())
+        })
+        .transpose()?;
+    Ok(())
 }
+
+// --- [COMPLIANCE]
 
 pub fn validate<S>(document: &Document, standards: S) -> Result<Vec<Verdict>, PdfError>
 where S: IntoIterator<Item: Borrow<Standard>> {
@@ -292,6 +286,17 @@ pub fn convert(document: &Document, level: Archival, config: ConversionConfig) -
             Ok((converted.filter(|_| result.success), result))
         }
     }
+}
+
+fn archival_validator(level: Archival) -> Option<PdfALevel> { archival_id(level).and_then(|(part, variant)| PdfALevel::from_xmp(part, variant)) }
+
+fn discrepancies(document: &Document) -> Result<impl Fn(Standard) -> Option<String> + use<>, PdfError> {
+    let (identified, errors): (Vec<_>, Vec<_>) = claims(document)?.partition_result();
+    Ok(move |standard| {
+        let family = Family::from(standard);
+        let invalid = errors.iter().find(|error| matches!(error, PdfError::Claim { family: invalid, .. } if family == *invalid));
+        (!identified.contains(&standard)).then(|| invalid.map_or_else(|| format!("document does not declare {standard}"), ToString::to_string))
+    })
 }
 
 fn archival_verdict(mut verdict: ValidationResult, issue: Option<String>) -> ValidationResult {

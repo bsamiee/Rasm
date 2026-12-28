@@ -11,6 +11,8 @@ use typst_pdf::PdfOptions;
 use super::Imposition;
 use crate::TypstError;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl Imposition<'_> {
     #[must_use]
     pub fn document(&self) -> &PagedDocument { self.document.get_or_init(|| self.render()) }

@@ -31,17 +31,17 @@ pub struct BlockId {
     pub index: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct Diagram {
+    pub svg: Arc<SvgOutput>,
+    pub image: typst::visualize::ImageElem,
+}
+
 #[derive(Debug)]
 pub struct Compilation<T> {
     pub output: Result<Document<T>, TypstError>,
     pub evidence: Vec<(BlockId, Arc<SvgOutput>)>,
     pub errors: Vec<TypstError>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Diagram {
-    pub svg: Arc<SvgOutput>,
-    pub image: typst::visualize::ImageElem,
 }
 
 #[derive(Debug)]
@@ -51,18 +51,16 @@ pub struct Compiler {
     cache: RwLock<FxHashMap<Str, Arc<OnceLock<Diagram>>>>,
 }
 
-// --- [RENDERING] -----------------------------------------------------------------------
-
-impl Clone for Compiler {
-    fn clone(&self) -> Self { Self { renderer: self.renderer.clone(), request: self.request.clone(), cache: RwLock::new(self.cache.read().clone()) } }
-}
-
 impl Default for Compiler {
     fn default() -> Self {
         let renderer = Renderer::new();
         let request = renderer.default_svg_request();
         Self::new(renderer, request)
     }
+}
+
+impl Clone for Compiler {
+    fn clone(&self) -> Self { Self { renderer: self.renderer.clone(), request: self.request.clone(), cache: RwLock::new(self.cache.read().clone()) } }
 }
 
 impl Compiler {
@@ -129,6 +127,20 @@ impl Compiler {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn blocks(source: &typst::syntax::Source) -> impl ExactSizeIterator<Item = (BlockId, Str)> + use<> {
+    let file = source.id();
+    source::raws(source)
+        .enumerate()
+        .map(|(index, raw)| {
+            let text = raw.lines().map(typst::syntax::ast::Text::get).join("\n");
+            (BlockId { file, index }, Str::from(text))
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
 pub fn svg_request<'family>(
     fonts: &FontStore,
     families: impl IntoIterator<Item = &'family str>,
@@ -150,16 +162,4 @@ pub fn svg_request<'family>(
         .map(Bytes::into_vec);
     let environment = NativeFontContext::from_font_bytes(buffers, limits, control).and_then(|context| request.environment.with_native_font_context(context))?;
     Ok(SvgRequest { environment, ..request })
-}
-
-pub fn blocks(source: &typst::syntax::Source) -> impl ExactSizeIterator<Item = (BlockId, Str)> + use<> {
-    let file = source.id();
-    source::raws(source)
-        .enumerate()
-        .map(|(index, raw)| {
-            let text = raw.lines().map(typst::syntax::ast::Text::get).join("\n");
-            (BlockId { file, index }, Str::from(text))
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
 }

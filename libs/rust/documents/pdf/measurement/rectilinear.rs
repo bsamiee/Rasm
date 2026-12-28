@@ -107,6 +107,33 @@ pub struct Calibration<'source> {
     pub name: Option<&'source str> = None,
 }
 
+impl Calibration<'_> {
+    fn factors(self, linear: Affine, unit: Length) -> Result<[f64; 2], PdfError> {
+        let equation = |segment: Line, distance: PositiveLength| {
+            let vector = (linear * (segment.p1 - segment.p0).to_point()).to_vec2();
+            let span = vector.hypot();
+            let Vec2 { x, y } = vector / span;
+            (Vec2::new(x * x, y * y), (*distance / unit).get::<ratio>() / span)
+        };
+        let (along, measured) = equation(self.reference, self.distance);
+        let factors @ [horizontal, vertical] = match self.transverse {
+            None => [measured; 2],
+            Some((reference, distance)) => {
+                let (across, second) = equation(reference, distance);
+                let equations = Affine::new([along.x, across.x, along.y, across.y, 0.0, 0.0]);
+                (equations.determinant().abs() > f64::EPSILON).ok_or(PdfError::MeasureGeometry(equations))?;
+                let Point { x, y } = equations.inverse() * Point::new(measured.powi(2), second.powi(2));
+                [x.sqrt(), y.sqrt()]
+            }
+        };
+        Placement::try_new(Affine::scale_non_uniform(horizontal, vertical)).map_err(|error| match error {
+            LineworkError::Placement(metric) => PdfError::MeasureGeometry(metric),
+            other => PdfError::Linework(other),
+        })?;
+        Ok(factors)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [READING]
@@ -243,33 +270,6 @@ pub fn calibrate<'source>(document: &Document, calibrations: impl IntoIterator<I
     })
 }
 
-impl Calibration<'_> {
-    fn factors(self, linear: Affine, unit: Length) -> Result<[f64; 2], PdfError> {
-        let equation = |segment: Line, distance: PositiveLength| {
-            let vector = (linear * (segment.p1 - segment.p0).to_point()).to_vec2();
-            let span = vector.hypot();
-            let Vec2 { x, y } = vector / span;
-            (Vec2::new(x * x, y * y), (*distance / unit).get::<ratio>() / span)
-        };
-        let (along, measured) = equation(self.reference, self.distance);
-        let factors @ [horizontal, vertical] = match self.transverse {
-            None => [measured; 2],
-            Some((reference, distance)) => {
-                let (across, second) = equation(reference, distance);
-                let equations = Affine::new([along.x, across.x, along.y, across.y, 0.0, 0.0]);
-                (equations.determinant().abs() > f64::EPSILON).ok_or(PdfError::MeasureGeometry(equations))?;
-                let Point { x, y } = equations.inverse() * Point::new(measured.powi(2), second.powi(2));
-                [x.sqrt(), y.sqrt()]
-            }
-        };
-        Placement::try_new(Affine::scale_non_uniform(horizontal, vertical)).map_err(|error| match error {
-            LineworkError::Placement(metric) => PdfError::MeasureGeometry(metric),
-            other => PdfError::Linework(other),
-        })?;
-        Ok(factors)
-    }
-}
-
 pub(crate) fn write<'page>(structure: &mut lopdf::Document, sheets: &[ObjectId], pages: impl IntoIterator<Item = (&'page Page, Affine)>, selected: Units) -> Result<(), PdfError> {
     let (unit, measured) = named_unit(selected)?;
     let ordered = |sign: f64, low: f64, high: f64| match sign {
@@ -372,6 +372,8 @@ fn viewport(Rect { x0, y0, x1, y1 }: Rect, origin: Point, [horizontal, vertical]
         ).collect::<Dictionary>(),
     }
 }
+
+// --- [UNITS]
 
 fn named_unit(selected: Units) -> Result<(&'static str, Length), PdfError> {
     let label = selected.abbreviation();

@@ -7,12 +7,32 @@ use itertools::{Either, Itertools as _};
 use jiff::Timestamp;
 use lopdf::{Dictionary, Object, ObjectId, Stream, text_string};
 
-use super::{Attachment, Location, array, association, directory_root_mut, names, read, remove_orphans, set_array};
+use super::{Attachment, Location, array, association, names, read, remove_orphans, set_array};
 use crate::objects::trees::Kind;
 use crate::objects::{nested, page_id, resolved};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Description<'data> {
+    Set(&'data str),
+    Remove,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+    Revised,
+    Existing(ObjectId),
+}
+
+#[derive(Clone, Debug)]
+pub struct Replacement<'data> {
+    pub bytes: Vec<u8>,
+    pub variant: usize = 0,
+    pub media_type: Option<&'data [u8]> = None,
+    pub modified: Option<Timestamp> = None,
+}
 
 #[derive(Clone, Debug)]
 pub struct Revision<'data> {
@@ -42,27 +62,9 @@ impl Revision<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Description<'data> {
-    Set(&'data str),
-    Remove,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Binding {
-    Revised,
-    Existing(ObjectId),
-}
-
-#[derive(Clone, Debug)]
-pub struct Replacement<'data> {
-    pub bytes: Vec<u8>,
-    pub variant: usize = 0,
-    pub media_type: Option<&'data [u8]> = None,
-    pub modified: Option<Timestamp> = None,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FILE_REVISIONS]
 
 pub fn revise<'document>(document: &'document Document, mut change: impl FnMut(&Attachment<'document>) -> Option<Revision<'document>>) -> Result<Document, PdfError> {
     let files = read(document)?;
@@ -90,6 +92,7 @@ where
     let mut renamed = HashMap::new();
     let mut bindings = Vec::new();
     let mut inline = HashMap::new();
+
     revisions.try_for_each(|(file, mut revision)| {
         revision.aliases.iter().try_for_each(|&(name, changed)| {
             let key = member(name, file.specification)?.key.as_str()?;
@@ -123,6 +126,7 @@ where
         }
         Ok::<_, lopdf::Error>(())
     })?;
+
     (!inline.is_empty()).then(|| {
         structure.objects.iter_mut().filter_map(|(id, object)| prior.objects.get(id).map(|source| (source, object))).for_each(|(source, object)| rewrite_inline(source, object, &inline));
     });
@@ -133,7 +137,7 @@ where
             Location::Name(name) => {
                 let leaf = member(&name, file)?;
                 renamed.get(leaf.key.as_str()?).is_none_or(Option::is_some).ok_or(lopdf::Error::DictKey(name))?;
-                leaf.slot.edit(structure, Kind::Names, directory_root_mut, |entry| {
+                leaf.slot.edit(structure, Kind::Names, names::directory_root_mut, |entry| {
                     *entry = Object::Reference(id);
                     Ok(())
                 })?;
@@ -147,6 +151,7 @@ where
         }
         Ok::<_, lopdf::Error>(())
     })?;
+
     association::edit(prior, structure, owners, |targets, file, entry| Some(targets.get(&ptr::from_ref(file)).copied().map_or_else(|| entry.clone(), Object::Reference)))?;
     markers.into_iter().try_for_each(|(page, edits)| {
         let page = page_id(document.page(page)?)?;
@@ -162,10 +167,13 @@ where
         })?;
         Ok::<_, PdfError>(set_array(structure, page, ANNOTS, entries)?)
     })?;
+
     (!renamed.is_empty()).then(|| names::change(prior, structure, &previous, renamed)).transpose()?;
     remove_orphans(structure, previous);
     Ok(())
 }
+
+// --- [EMBEDDED_CONTENT]
 
 fn replace(structure: &mut lopdf::Document, specification: &mut Dictionary, file: &Attachment<'_>, replacement: Replacement<'_>) -> Result<(), lopdf::Error> {
     let variant = file.files.get(replacement.variant).ok_or(lopdf::Error::InvalidOffset(replacement.variant))?;

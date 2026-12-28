@@ -27,6 +27,19 @@ struct Intents {
 }
 
 impl Intents {
+    fn sheet(&mut self, output: &mut lopdf::Document, sheet: &Sheet<'_>, index: usize) -> Result<Option<ObjectId>, PdfError> {
+        match sheet.intent {
+            Intent::Omit => Ok(None),
+            Intent::Assign(intent) => self.assigned(output, intent).map(Some),
+            Intent::Preserve => {
+                let mut placed = sheet.placements.iter().map(|placement| self.declared(output, placement.source.0, placement.source.1));
+                let expected = placed.next().transpose()?.flatten();
+                placed.try_for_each(|intent| (intent? == expected).ok_or(PdfError::OutputIntentConflict { sheet: index }))?;
+                Ok(expected)
+            }
+        }
+    }
+
     fn declared(&mut self, output: &mut lopdf::Document, document: &Document, index: usize) -> Result<Option<ObjectId>, PdfError> {
         let structure = document.structure()?;
         let intents = output_intents(structure, page_id(document.page(index)?)?)?;
@@ -71,19 +84,6 @@ impl Intents {
         };
         self.cached.insert(source, reference);
         Ok(reference)
-    }
-
-    fn sheet(&mut self, output: &mut lopdf::Document, sheet: &Sheet<'_>, index: usize) -> Result<Option<ObjectId>, PdfError> {
-        match sheet.intent {
-            Intent::Omit => Ok(None),
-            Intent::Assign(intent) => self.assigned(output, intent).map(Some),
-            Intent::Preserve => {
-                let mut placed = sheet.placements.iter().map(|placement| self.declared(output, placement.source.0, placement.source.1));
-                let expected = placed.next().transpose()?.flatten();
-                placed.try_for_each(|intent| (intent? == expected).ok_or(PdfError::OutputIntentConflict { sheet: index }))?;
-                Ok(expected)
-            }
-        }
     }
 }
 

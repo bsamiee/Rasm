@@ -44,6 +44,8 @@ impl<'document> Run<'document> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [LOADING]
+
 #[must_use]
 pub fn embedded() -> Arc<FontStore> {
     static FACES: LazyLock<Vec<(usize, &[u8], u32, FontInfo)>> =
@@ -92,6 +94,8 @@ where T: Send {
         .collect()
 }
 
+// --- [TEXT_RUNS]
+
 pub fn runs(document: &PagedDocument) -> impl Iterator<Item = Run<'_>> { runs_with(document, |(), _, _| ()).map(|(run, ())| run) }
 
 pub(crate) fn runs_with<'document, S>(document: &'document PagedDocument, descend: impl Fn(S, &'document GroupItem, Transform) -> S) -> impl Iterator<Item = (Run<'document>, S)>
@@ -105,6 +109,8 @@ where S: Clone + Default {
         },
     )
 }
+
+// --- [GLYPH_BOUNDS]
 
 pub(crate) fn glyph_bounds(text: &TextItem, glyph: &Glyph, pen: Point) -> (Point, Option<Rect>) {
     let offset = |x: Em, y: Em| pen + Point::new(x.at(text.size), -y.at(text.size));

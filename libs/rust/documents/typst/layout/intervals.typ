@@ -1,5 +1,7 @@
 #import "scales.typ": scale
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let intervals(
   rows,
   domain: auto,
@@ -23,6 +25,9 @@
   }
   let limits = if axis != none { axis.domain.sorted() }
   let read = if axis != none { axis.format }
+
+  // --- [MARKS]
+
   let mark(values, height, breadth, fill) = if limits != none and values != none {
     let (low, high) = if type(values) == array { values } else { (values, values) }
     let first = calc.max(low, limits.first())
@@ -40,6 +45,9 @@
     if limits != none { (0%, 100%, 0.06, 0, guide) },
     mark(reference, 0.82, 0.07, guide),
   )
+
+  // --- [LABELS]
+
   let read-range = bounds => bounds.map(read).join([–])
   let observations = rows.map(row => {
     let detail = if row.detail != none { row.detail } else if row.estimate == none and row.bounds == none {
@@ -55,6 +63,8 @@
     if tolerance != none { [#tolerance-label #read-range(tolerance)] },
   ).filter(it => it != none).join([ · ], default: [])
   let ticks = if axis != none { axis.domain.map(read) }
+
+  // --- [RENDERING]
 
   if target() == "html" {
     let pair = (left, right, axis: false) => {
