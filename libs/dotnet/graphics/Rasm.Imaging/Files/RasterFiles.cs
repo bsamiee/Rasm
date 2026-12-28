@@ -338,9 +338,8 @@ internal static class RasterFiles {
                select Some((Depth: depth, Layers: layers));
 
         IO<Seq<DocumentLayer>> Read<TPixel>(PixelExtent canvas, ColorEncoding encoding) where TPixel : unmanaged, IPixelType<TPixel>
-            => (from document in use(() => PsdImage.ReadLayers<TPixel>(PictureFile.Reader(source.Bytes), source.Basis, source.Context))
-                from layers in IO.lift(() => Stacked<TPixel>(document.Layers.ToLookup(static layer => layer.ParentIndex), -1, canvas, new PixelContent.Colors(AlphaConvention.Straight, Some(encoding))))
-                select layers).Bracket();
+            => use(() => PsdImage.ReadLayers<TPixel>(PictureFile.Reader(source.Bytes), source.Basis, source.Context))
+                .Map(document => Stacked<TPixel>(document.Layers.ToLookup(static layer => layer.ParentIndex), -1, canvas, new PixelContent.Colors(AlphaConvention.Straight, Some(encoding)))).Bracket();
     }
 
     private static Fin<Seq<DocumentLayer>> Stacked<TPixel>(ILookup<int, PsdLayerImage> layers, int parent, PixelExtent canvas, PixelContent content) where TPixel : unmanaged, IPixelType<TPixel>
