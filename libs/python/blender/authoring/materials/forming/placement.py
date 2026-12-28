@@ -479,7 +479,7 @@ def crack_along(
     """
     if not 0 < len(curves) <= 3:
         return Error(Fault.of(Reason.OUTSIDE, receiver, len(curves), member="one to three objects of curves"))
-    inputs = {"attribute": attribute, "meters_per_unit": meters_per_unit, **dict(zip(("primary", "secondary", "tertiary"), curves, strict=False))}
+    inputs: dict[Identifier, Value | bpy.types.ID] = {"attribute": attribute, "meters_per_unit": meters_per_unit, **dict(zip(("primary", "secondary", "tertiary"), curves, strict=False))}
     return _written(receiver, trace_distances, inputs, Fractures(attribute=attribute, share=0.0), meters_per_unit, scope)
 
 
