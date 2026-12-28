@@ -266,15 +266,9 @@ internal static class ProofRows {
                         Change(held => held.Toggled(version with { Look = Some(other.Id) })))),
                 ]) { Name = Word("Files.Proof.With"), Folded = true }.Button(snapshot),
                 .. version.Render.Map<View>(render => PanelLayout.Button(Word("Files.Proof.UseRender"), OutputProof.Comparison.Use(doc, current, render))).ToSeq(),
-                .. version.Look.Bind(workspace.Looks.FindStack).Map<View>(held => PanelLayout.Button(Word("Files.Proof.UseLook"), Used(print, held))).ToSeq(),
+                .. version.Look.Bind(workspace.Looks.FindStack).Map<View>(held => PanelLayout.Button(Word("Files.Proof.UseLook"), ViewRows.Dressed(workspace, print.View, Some(held)))).ToSeq(),
                 PanelLayout.Button(Word("Files.Proof.TakeOut"), Change(held => held.Toggled(version))),
             ]) { Gap = Gap.Inner };
-
-        IO<Unit> Used(PlannedFile.Print print, Looks.Look.Stack look)
-            => IO.lift(workspace.Queue.Entries.Find(entry => entry.Id == print.View).ToFin(Fault.Of(FinishingReason.Missing, print.View)))
-                .Bind(view => ViewRows.Edited(doc, Wording.Write(culture, "Undo.View.Look", ("view", view.Label), ("look", look.DisplayName(culture))),
-                    queue => queue.Entries.Find(entry => entry.Id == view.Id).ToFin(Fault.Of(FinishingReason.Missing, view.Id))
-                        .Map(entry => queue.Replaced(entry with { Look = Some(look.Id) }))));
     }
 
     // --- [SHEETS]

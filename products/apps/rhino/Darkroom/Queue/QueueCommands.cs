@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Looks;
 using Darkroom.Pictures;
@@ -26,8 +27,10 @@ namespace Darkroom.Queue;
 internal static class QueueCommands {
     private sealed record Menu(QueuedRender Draft, ViewList Queue, RunReading Run) {
         public Option<Func<RhinoDoc, IO<Unit>>> Act { get; init; }
-        public Option<System.Drawing.Size> Viewport { get; init; }
-        public Option<System.Drawing.Size> Pixels => Draft.Size is RenderSize.Fixed { Pixels: var pixels } ? Some(pixels) : Viewport;
+
+        [Description("Camera of the draft as it is framed")]
+        public Option<CameraView> Camera { get; init; }
+        public Option<System.Drawing.Size> Pixels => ViewSettings.PixelsOf(Draft.Size, Camera);
     }
 
     public static CommandDefinition Queue { get; } = new("DarkroomQueue", static run => Queued(run.Document));
@@ -81,8 +84,8 @@ internal static class QueueCommands {
         => from queue in ViewList.Read(doc)
            from reading in QueueRun.Reading.Read(doc)
            let entry = draft.IfNone(() => queue.Draft(new RenderView.Active()))
-           from camera in QueuePlan.Recover(entry.SourceCamera(doc).Map(Some), static _ => Option<CameraView>.None)
-           select new Menu(entry, queue, reading) { Viewport = camera.Map(static view => view.Pixels) };
+           from camera in QueuePlan.Recover(entry.Camera(doc).Map(Some), static _ => Option<CameraView>.None)
+           select new Menu(entry, queue, reading) { Camera = camera };
 
     private static IO<StageStep<Menu, Func<RhinoDoc, IO<Unit>>>> Refreshed(RhinoDoc doc, QueuedRender draft)
         => from menu in Reload(doc, Some(draft))
@@ -96,10 +99,14 @@ internal static class QueueCommands {
         StateScope<Menu, System.Drawing.Size> pixels = new(static held => held.Pixels) {
             Write = Some<Func<Menu, System.Drawing.Size, Fin<Menu>>>(static (held, size) => held with { Draft = held.Draft with { Size = new RenderSize.Fixed(size) } }),
         };
+        StateScope<Menu, (QueuedRender Entry, CameraView Camera)> framed = new(static held => held.Camera.Map(camera => (held.Draft, camera))) {
+            Write = Some<Func<Menu, (QueuedRender Entry, CameraView Camera), Fin<Menu>>>(static (held, next) => held with { Draft = next.Entry, Camera = next.Camera }),
+        };
         return [
             ViewSettings.Look(looks).Under(draft), ViewSettings.Environment(environments).Under(draft),
             ViewSettings.Sizes(menu.Queue.Sizes, static _ => None).Under(draft), .. ViewSettings.Sides.Map(side => side.Under(pixels)),
-            ViewSettings.Subject(None).Under(draft),
+            ViewSettings.Subject(None).Under(draft), .. ViewSettings.Framing.Map(setting => setting.Under(framed)),
+            Row.Change<Menu>("SourceFraming", static held => held with { Draft = held.Draft with { Framing = None } }) with { Shown = static held => held.Draft.Framing.IsSome },
             Row.Choose<Menu, FrameRatio>("Format", static _ => FrameRatio.Formats, static (held, ratio) => held.Pixels.ToFin(Fault.Of(RhinoReason.Unavailable, held.Draft.Label))
                     .Map(size => held.Draft.InFormats(size, ratio)).Map(copies => held with {
                         Queue = held.Queue.Entries.Exists(entry => entry.Id == held.Draft.Id) ? held.Queue.Inserted(held.Draft.Id, copies)

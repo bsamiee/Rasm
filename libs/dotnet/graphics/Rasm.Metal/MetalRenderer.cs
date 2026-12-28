@@ -156,7 +156,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("How far the denoiser reads around a pixel, for cleaning a picture in windows that share one input scale")]
     public Fin<EffectReach> DenoiserReach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
-    [Description("How far a filter reads around a pixel, for drawing it in windows. Film, worn film and noise reduction by a known profile answer. One whose result the whole picture decides is refused, as is any other filter")]
+    [Description("How far a filter reads around a pixel, for drawing it in windows. One whose result the whole picture decides is refused, and so is one whose plan states no reach. A repair answers once it knows its widest hole, and noise reduction by a known profile")]
     public static Fin<EffectReach> FilterReach(ImageFilter filter) => Filtering.Reach(filter);
 
     private MetalRenderer(

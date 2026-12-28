@@ -104,12 +104,14 @@ public closed record ProceduralField {
 
     [Description("Light a lens and the air add to a picture, linear. Alpha holds the share of the picture its shafts hold back")]
     public sealed record Flare(FlareScene Settings, Seq<PlacedLamp> Lamps, Gamut Working) : ProceduralField {
-        [Description("Camera that sees its lamps, unset where each stands at a pixel")] public Option<Camera> Camera { get; init; }
-        [Description("Linear picture a lamp is measured in")] public Option<Picture> Scene { get; init; }
-        [Description("Light that casts shafts and shows in the glass, as ImageFilter.BrightPass gives it")] public Option<Picture> Source { get; init; }
+        [Description("Camera that sees its lamps, unset where each stands at a pixel. In a part of a picture it sees that part")] public Option<Camera> Camera { get; init; }
+        [Description("View of the whole picture, in which the axis of the lens lies")] public Option<Projection> View { get; init; }
+        [Description("Size of the whole picture and the first pixel of this part in it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Times the whole picture was halved to its scene, coverage and depth")] public int Halvings { get; init; }
+        [Description("All of the picture, linear, in which lamps are measured and whose bright light casts shafts and shows in the glass")] public Option<Picture> Scene { get; init; }
+        [Description("Share of its light each place of the scene may give")] public Option<Picture> From { get; init; }
         [Description("Meters to each surface, which hides a lamp behind it")] public Option<Picture> Depth { get; init; }
         [Description("Picture hung in the opening of the lens")] public Option<Picture> Opening { get; init; }
-        [Description("Light to add to")] public Option<Picture> Before { get; init; }
         [Description("Time that moves the rays of a star")] public float Seconds { get; init; }
         [Description("Draw of the samples along its shafts")] public HashSeed Draw { get; init; }
     }

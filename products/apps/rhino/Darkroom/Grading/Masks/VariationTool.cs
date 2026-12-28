@@ -111,7 +111,8 @@ internal static class VariationTool {
                         "Vary.AtDistance", ("value", EndText(workspace.Value, effect, setting, first)), ("distance", MaskTool.Distance(workspace.Value, at)))),
                     CoverageSource.Light => CoverageControls.Lights(layer, sheet, ("A", "B")),
                     CoverageSource.Clouds => Patches(layer, sheet),
-                    CoverageSource.Shape or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Elevation or CoverageSource.Distance
+                    CoverageSource.Shape or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Dust
+                        or CoverageSource.Elevation or CoverageSource.Distance
                         or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
                 }).IfNone(Widget.Empty);
     }

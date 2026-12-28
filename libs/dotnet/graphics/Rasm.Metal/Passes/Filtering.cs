@@ -139,8 +139,12 @@ internal static class Filtering {
             ImageFilter.Photographed film => Bounded(Films.Planned(film)),
             ImageFilter.Burned film => Bounded(Films.Planned(film)),
             ImageFilter.NoiseReduction noise => Restoration.Planned(noise).Bind(Bounded),
+            ImageFilter.Defects defects => Restoration.Planned(defects).Bind(Bounded),
+            ImageFilter.Repair repair => Restoration.Planned(repair).Bind(Bounded),
+            ImageFilter.Deblurred blurred => Restoration.Planned(blurred).Bind(Bounded),
             ImageFilter.Worn worn => Films.Reach(worn),
             ImageFilter.Glazed glazed => Bounded(Panes.Planned(glazed)),
+            ImageFilter.Glare glare => Lenses.Planned(glare).Bind(Bounded),
             _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 

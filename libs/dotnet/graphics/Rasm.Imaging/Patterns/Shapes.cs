@@ -144,6 +144,12 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
         return Vector2.Distance(origin, DistanceField.Point(extent, Placement.Center)) + outer.Length() + padding;
     }
 
+    [Description("Pixels across its narrow way")]
+    internal double Across(PixelExtent extent) {
+        Vector2 half = Half(extent);
+        return 2d * extent.ShortSide * (Kind == ShapeKind.Polygon || Kind == ShapeKind.Heart ? half.X : float.Min(half.X, half.Y));
+    }
+
     public Fin<DistanceField> Field(PixelExtent extent)
         => Sized(Half(extent)).Map(DistanceField (shape) => new DistanceField.Placed(shape, DistanceField.Point(extent, Placement.Center), Placement.Rotation));
 

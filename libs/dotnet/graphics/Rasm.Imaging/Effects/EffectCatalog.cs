@@ -57,11 +57,21 @@ public sealed class EffectCatalog {
         Registered<Sea>("sea", EffectStage.SceneLight, EffectFamily.Atmosphere, ["ocean", "water", "lake", "harbor", "waves", "foam"]) with { Exposure = 0f },
         Registered<WetPane>("wet-pane", EffectStage.SceneLight, EffectFamily.Optics, ["raindrops", "window", "fogged glass", "wiper", "condensation"]) with { Exposure = 0f },
         Registered<Lightning>("lightning", EffectStage.SceneLight, EffectFamily.Atmosphere, ["bolt", "storm", "arc", "electric"]) with { Exposure = 0f },
-        Registered<FlareScene>("lens-flare", EffectStage.SceneLight, EffectFamily.Optics, ["flare", "anamorphic", "starburst", "double gauss"]) with { Exposure = 0f, Preset = "Lens Flare" },
+        Registered<FlareScene>("lens-flare", EffectStage.SceneLight, EffectFamily.Optics, ["flare", "anamorphic", "starburst", "double gauss"]) with {
+            Exposure = 0f,
+            Preset = "Lens Flare",
+            Controls = [
+                Effect.Setting(static (FlareScene state) => state.Lamps), Effect.Setting(static (FlareScene state) => state.Size),
+                Effect.Setting(static (FlareScene state) => state.Glass), Effect.Setting(static (FlareScene state) => state.Flare.Lens.Focus.FNumber),
+            ],
+        },
         Registered<FlareScene>("light-rays", EffectStage.SceneLight, EffectFamily.Optics, ["god rays", "sunbeams", "crepuscular"]) with {
             Exposure = 0f,
             Preset = "Light Rays",
             State = FlareScene.Beams,
+            Controls = [
+                Effect.Setting(static (FlareScene state) => state.Lamps), Effect.Setting(static (FlareScene state) => state.Shafts.Reach), Effect.Setting(static (FlareScene state) => state.Threshold),
+            ],
         },
         Registered("scene-exposure", EffectStage.SceneLight, EffectFamily.Grading,
             ["exposure", "brightness", "light", "ev"], static (SceneExposure state) => state.Stops),
@@ -75,14 +85,27 @@ public sealed class EffectCatalog {
             ["color fringe", "purple fringe", "ca"], static (AxialAberration state) => state.Radius.Value),
         Registered("indirect-light", EffectStage.SceneLight, EffectFamily.Optics,
             ["neon", "light spill", "bounce light", "radiosity", "global illumination"], static (IndirectLight state) => state.Reach) with { Exposure = 0f },
-        Registered<GlareScene>("bloom", EffectStage.SceneLight, EffectFamily.Optics, ["glow", "glare", "soft light", "diffusion"]) with { Preset = nameof(GlareScene.Bloom) },
-        Registered<GlareScene>("veiling-glare", EffectStage.SceneLight, EffectFamily.Optics, ["glare", "scatter", "wash", "haze", "eye"]) with { Preset = "Veiling Glare", State = GlareScene.Veil },
-        Registered<GlareScene>("star-glare", EffectStage.SceneLight, EffectFamily.Optics, ["starburst", "diffraction", "sunstar"]) with { Preset = "Star Glare", State = GlareScene.Starburst },
-        Registered<FlareScene>("ghosts", EffectStage.SceneLight, EffectFamily.Optics, ["lens ghosts", "reflections", "flare"]) with { Exposure = 0f, Preset = "Ghosts", State = FlareScene.Images },
+        Registered<GlareScene>("bloom", EffectStage.SceneLight, EffectFamily.Optics, ["glow", "glare", "soft light", "diffusion", "wet lens"]) with { Preset = nameof(GlareScene.Bloom), Controls = Spreading },
+        Registered<GlareScene>("veiling-glare", EffectStage.SceneLight, EffectFamily.Optics, ["glare", "scatter", "wash", "haze", "eye"]) with { Preset = "Veiling Glare", State = GlareScene.Veil, Controls = Spreading },
+        Registered<GlareScene>("star-glare", EffectStage.SceneLight, EffectFamily.Optics, ["starburst", "diffraction", "sunstar"]) with {
+            Preset = "Star Glare",
+            State = GlareScene.Starburst,
+            Controls = [
+                Effect.Setting(Property.Of(static (Diffraction star) => star.Radius).Under<GlareScene>(static glare => glare.Star, static (glare, star) => glare with { Star = star })),
+                Effect.Setting(static (GlareScene state) => state.Glare.Highlights), Effect.Setting(static (GlareScene state) => state.Glare.Threshold),
+            ],
+        },
+        Registered<FlareScene>("ghosts", EffectStage.SceneLight, EffectFamily.Optics, ["lens ghosts", "reflections", "flare"]) with {
+            Exposure = 0f,
+            Preset = "Ghosts",
+            State = FlareScene.Images,
+            Controls = [Effect.Setting(static (FlareScene state) => state.Ghosts.Count), Effect.Setting(static (FlareScene state) => state.Threshold)],
+        },
         Registered<Vignette>("vignette", EffectStage.SceneLight, EffectFamily.Optics, ["dark corners", "edge falloff", "frame"]),
         Registered<GlareScene>("halation", EffectStage.SceneLight, EffectFamily.Optics, ["film glow", "red fringe", "cinestill"]) with {
             Preset = nameof(GlareScene.Halation),
             State = GlareScene.Halation,
+            Controls = Spreading,
         },
         Registered("panorama", EffectStage.SceneLight, EffectFamily.Warping,
             ["fisheye", "panini", "projection", "360"], static (Panorama state) => state.Heading),
@@ -149,8 +172,8 @@ public sealed class EffectCatalog {
             ["clarity", "texture", "structure", "shadows", "highlights", "local contrast", "detail bands"], static (LocalTone state) => state.Clarity),
         Registered("equalize", EffectStage.SceneLight, EffectFamily.Detail, ["clahe", "histogram", "adaptive contrast"], static (Equalize state) => state.Amount),
         Registered("noise-removal", EffectStage.SceneLight, EffectFamily.Detail, ["denoise", "grain", "iso", "chroma noise"], static (NoiseRemoval state) => state.Luminance) with { Fine = true },
-        Registered("dust-removal", EffectStage.SceneLight, EffectFamily.Detail, ["dust", "scratches", "spots", "restore"], static (DustRemoval state) => state.Threshold) with { Fine = true },
-        Registered<Healing>("healing", EffectStage.SceneLight, EffectFamily.Detail, ["remove object", "retouch", "clone stamp", "content-aware fill", "spot healing", "inpaint"]) with { Fine = true },
+        Registered<Healing>("healing", EffectStage.SceneLight, EffectFamily.Detail,
+            ["dust", "scratches", "spots", "hair", "restore", "remove object", "retouch", "clone stamp", "content-aware fill", "spot healing", "inpaint", "wire removal"]) with { Fine = true },
         Registered("deblurring", EffectStage.SceneLight, EffectFamily.Detail,
             ["deconvolution", "refocus", "shake", "camera shake", "out of focus", "sharpen"], static (Deblurring state) => state.Overshoot) with { Fine = true },
         Registered<Cutout>("cutout", EffectStage.SceneLight, EffectFamily.Detail, ["hair", "matte", "replace background", "decontaminate", "spill", "edge color", "backdrop"]) with { Exposure = 0f },
@@ -270,6 +293,10 @@ public sealed class EffectCatalog {
             .Bind(static placed => EffectChain.Validated(placed));
 
     public Option<EffectKind> Find(string key) => _byKey.TryGetValue(key, out EffectKind? kind) ? Some(kind) : None;
+
+    [Description("How much light leaves its place, how far it goes, and from which brightness on")]
+    private static Seq<Property<Effect>> Spreading
+        => [Effect.Setting(static (GlareScene state) => state.Strength), Effect.Setting(static (GlareScene state) => state.Size), Effect.Setting(static (GlareScene state) => state.Glare.Threshold)];
 
     private static EffectKind<T> Registered<T>(string key, EffectStage stage, EffectFamily family, Seq<string> synonyms)
         where T : class, IEffect<T>

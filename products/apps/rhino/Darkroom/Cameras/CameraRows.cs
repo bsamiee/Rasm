@@ -86,7 +86,9 @@ internal static class CameraRows {
                 workspace.Queue.Sources.Exists(available => available == source) ? Source(source.View)
                 : Wording.Write(LocalText.Culture, "Camera.SourceMissing", ("name", Source(source.View))),
                 source => CameraMotion.Linked(doc, entry, source.View, source.Id)),
-            .. PlannedCameras(workspace)(entry).Map(camera => Framing(workspace, entry, camera)).ToSeq(),
+            .. PlannedCameras(workspace)(entry).ToSeq().Bind(camera => PanelLayout.Settings((Entry: entry, Camera: camera), ViewSettings.Framing, PanelInterface.KeyOf(entry.Id), Words,
+                RhinoQuantities.Of(doc), Some<Func<string, Func<(QueuedRender Entry, CameraView Camera), Fin<(QueuedRender Entry, CameraView Camera)>>, IO<Unit>>>((_, change) =>
+                    CameraMotion.Edited(doc, entry.Id, "Camera.EditLens", held => change((held, camera)).Map(static next => next.Entry))))),
             new View.Flex(PhysicalAxis.Horizontal, [
                 Button("Camera.Freeze", CameraMotion.Frozen(doc, entry)),
                 .. entry.Framing.Map(_ => Button("Camera.ResetLens", CameraMotion.Edited(doc, entry.Id, "Camera.ResetLens", static held => held with { Framing = None }))).ToSeq(),
@@ -122,40 +124,6 @@ internal static class CameraRows {
     internal static Func<QueuedRender, Option<CameraView>> PlannedCameras(Workspace workspace) {
         HashMap<Key, CameraView> planned = toHashMap(KeyPlanSnapshot.Held(workspace).ToSeq().Bind(static plan => plan.Cameras).Map(static camera => (camera.Key, camera.Camera)));
         return entry => planned.Find(PanelInterface.KeyOf(entry.Id)) || workspace.Picture.LiveCamera.Filter(_ => entry.View is RenderView.Active && entry.Opening.IsNone);
-    }
-
-    private static View.Flex Framing(Workspace workspace, QueuedRender entry, CameraView camera) {
-        Seq<CameraMeasure> measures = toSeq(Enum.GetValues<CameraMeasureAxis>())
-            .Bind(axis => Seq<CameraMeasure>(new CameraMeasure.FieldOfView(axis), new CameraMeasure.Extent(axis, camera.Unit)))
-            .Add(new CameraMeasure.FocalLength()).Filter(measure => measure.Of(camera).IsSome).Strict();
-        CameraMeasure selected = entry.Framing.Map(static held => held.Measure).Filter(held => measures.Exists(measure => measure == held)).IfNone(() => measures[0]);
-        IO<Unit> Framed(CameraFraming framing) => IO.lift(framing.Apply(camera)).Bind(_ => CameraMotion.Edited(workspace.Document, entry.Id, "Camera.EditLens", held => held with { Framing = Some(framing) }));
-        return new View.Flex(PhysicalAxis.Vertical, [
-            PanelLayout.Setting(Wording.Write(LocalText.Culture, "Camera.Framing"), selected, measures, static measure => Wording.Write(LocalText.Culture, Word(measure)),
-                measure => measure.Of(camera).Map(value => Framed(new CameraFraming(measure, value))).IfNone(unitIO)),
-            .. selected.Of(camera).ToSeq().Bind(value => Settings(workspace, PanelInterface.KeyOf(entry.Id), new CameraFraming(selected, value), [
-                Property.Of(static (CameraFraming framing) => framing.Value) with {
-                    Name = Wording.Write(LocalText.Culture, Word(selected)),
-                    Domain = static framing => new Domain<double>.Measured(framing.Measure switch {
-                        CameraMeasure.FieldOfView => Scale.Angle.Within(new Limit(0d) { Excluded = true }, new Limit(double.Pi) { Excluded = true }),
-                        CameraMeasure.Extent { Unit: var unit } => Lengths(unit),
-                        CameraMeasure.FocalLength => Lengths(LengthUnit.Millimeters),
-                    }),
-                },
-            ], Framed)),
-        ]) { Gap = Gap.Inner };
-
-        static Scale Lengths(LengthUnit unit) => new Scale(new Notation.Number { Suffix = $" {unit.DisplaySymbol}" }).Above(new Limit(0d) { Excluded = true });
-
-        static string Word(CameraMeasure measure) => measure switch {
-            CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalAngle",
-            CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalAngle",
-            CameraMeasure.FieldOfView => "Camera.DiagonalAngle",
-            CameraMeasure.Extent { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalExtent",
-            CameraMeasure.Extent { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalExtent",
-            CameraMeasure.Extent => "Camera.DiagonalExtent",
-            CameraMeasure.FocalLength => "Camera.FocalLength",
-        };
     }
 
     // --- [CUES]

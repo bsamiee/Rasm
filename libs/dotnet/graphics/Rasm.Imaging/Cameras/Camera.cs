@@ -112,6 +112,9 @@ public sealed partial record LensFocus {
 }
 
 public sealed partial record Lens {
+    [Description("This lens closed to another f-number. Dust stays where it lies, so it covers more of a smaller opening")]
+    public Lens Stopped(float number) => this with { Focus = Focus with { FNumber = number }, Glass = Glass with { Speck = float.Clamp(Glass.Speck * number / Focus.FNumber, 0.02f, 1f) } };
+
     [Description("Star a light in focus becomes behind this opening, for a picture so many of its shorter sides high")]
     public Fin<Diffraction> Star(double height = 1d) => Focus.Ring(height).Map(ring => new Diffraction { Iris = Pupil.Iris, Glass = Glass, Radius = ring });
 }
