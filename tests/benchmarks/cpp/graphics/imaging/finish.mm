@@ -22,7 +22,6 @@ extern "C" {
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/video/signals.h"
-#include "graphics/imaging/video/tapes.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 }
@@ -90,16 +89,15 @@ auto film_grain(const Compute_harness& harness, const benchmark::State& state) -
         [&](id<MTLTexture> draws) {
             return stitched_of(harness,
                 extent,
-                std::array{
-                    step("picture_grain",
-                        Picture_grain{
-                            .scan = table_handle(draws),
-                            .grain = {.frame = {.gauge = film_gauge_super35, .stage = film_stage_code_camera, .index = 0, .reel = 0U, .pixel = 6.5F, .origin = {}}, .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
-                            .stock = film_stock_code_vision3_250d,
-                            .chroma = 1.0F
-                        },
-                        {draws})
-                },
+                std::array{step("picture_grain",
+                    Picture_grain{
+                        .scan = table_handle(draws),
+                        .grain =
+                            {.frame = {.gauge = film_gauge_super35, .stage = film_stage_code_camera, .index = 0, .reel = 0U, .pixel = 6.5F, .origin = {}}, .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
+                        .stock = film_stock_code_vision3_250d,
+                        .chroma = 1.0F
+                    },
+                    {draws})},
                 {.alpha = metal_pixel_alpha_premultiplied});
         },
         std::move(grain_draws));

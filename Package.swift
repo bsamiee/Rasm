@@ -204,8 +204,8 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "Vector", "libs/swift/graphics/Vector", ["Concurrency", "Imaging", "Rendering", "ShadingLayout", "VectorLayout", "Algorithms", "MemberwiseInit"], swift: resourceSwiftSettings,
-            plugins: ["MetalShaderPlugin"]), Suite(["VectorLayout"], metal: ["Rendering", "VectorLayout"])
+            "Vector", "libs/swift/graphics/Vector", ["Concurrency", "Imaging", "Rendering", "SchedulingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "MemberwiseInit"],
+            swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), Suite(["Rendering", "VectorLayout"], metal: ["Rendering", "VectorLayout"])
     ),
 
     // --- [HID]
@@ -422,7 +422,7 @@ let layouts: [Target] = [
             "print/impressions.metal", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/plates.metal", "print/proof.json", "print/separations.metal", "print/tearing.json",
             "procedural/atmosphere.metal", "procedural/embers.metal", "procedural/fields.metal", "procedural/normals.metal", "procedural/particles.metal", "procedural/patterns.metal",
             "procedural/relief.metal", "procedural/shapes.metal", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal", "relief/sky_view.metal",
-            "relief/transport.metal", "relighting.metal", "video/codecs.metal", "video/displays.metal", "video/glitch.metal", "video/jpeg.metal", "video/signals.metal", "video/tapes.metal",
+            "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal", "video/displays.json", "video/displays.metal", "video/glitch.metal", "video/signals.json", "video/signals.metal",
             "warping/coordinate_maps.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"
         ],
         sources: [
@@ -432,7 +432,7 @@ let layouts: [Target] = [
             "film/burn.cpp", "film/photograph.cpp", "filters/blur.cpp", "filters/convolution.cpp", "filters/deconvolution.cpp", "filters/distance_transform.cpp", "filters/guided.cpp",
             "filters/local_tone.cpp", "filters/repair.cpp", "filters/restoration.cpp", "masks/foreground.cpp", "masks/selection.cpp", "masks/sky_segmentation.cpp", "painting/glyphs.cpp",
             "painting/kuwahara.cpp", "painting/mosaics.cpp", "painting/paint.cpp", "painting/stippling.cpp", "print/copying.cpp", "print/proof.cpp", "relief/erosion.cpp", "relief/measurement.cpp",
-            "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp", "video/frames.cpp", "video/glitch.cpp", "video/jpeg.cpp", "video/paths.cpp", "warping/meshes.cpp", "warping/pixel_sort.cpp",
+            "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp", "video/glitch.cpp", "video/playback.cpp", "warping/meshes.cpp", "warping/pixel_sort.cpp",
             "warping/resampling.cpp", "warping/strokes.cpp"
         ], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),

@@ -8,12 +8,12 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
+#include "codecs.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
-#include "jpeg.h"
 #else
 #include <stddef.h>
 

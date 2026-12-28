@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "codecs.hpp"
+#include "codecs.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
@@ -12,10 +12,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "jpeg.h"
-
-using graphics::imaging::Codec_block;
-using graphics::imaging::codec_cells;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -53,7 +49,7 @@ struct Block_reading {
 };
 
 struct Carried_block {
-    Codec_block block;
+    imaging_codec_block block;
     float apart;
 };
 
@@ -90,8 +86,8 @@ template <typename Read>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_codec_blocks(device Codec_block* blocks [[buffer(0)]],
-    const device Codec_block* before [[buffer(1)]],
+[[kernel]] void imaging_codec_blocks(device imaging_codec_block* blocks [[buffer(0)]],
+    const device imaging_codec_block* before [[buffer(1)]],
     constant imaging_codec_stream& parameters [[buffer(2)]],
     const device uchar* fields [[buffer(3)]],
     metal::texture2d<float> picture [[texture(0)]],
@@ -105,7 +101,7 @@ template <typename Read>
     const imaging_codec_stream plain = parameters;
     const uint2 cell = grid_position();
     const uint2 extent = texture_extent(picture);
-    const uint columns = codec_cells(extent.x);
+    const uint columns = imaging_codec_cells(extent.x);
     const bool first = metal::is_null_texture(clean);
 
     // --- [VECTORS]
@@ -125,8 +121,8 @@ template <typename Read>
         [&](const Block_motion held) { return held.spread > partition.spread; });
     const uint side = block.side;
     const uint2 corner = cell * cell_side / side * side / cell_side;
-    const auto stood = [&]() -> Codec_block { return before[corner.y * columns + corner.x]; };
-    const Codec_block last = before != nullptr ? stood() : Codec_block{};
+    const auto stood = [&]() -> imaging_codec_block { return before[corner.y * columns + corner.x]; };
+    const imaging_codec_block last = before != nullptr ? stood() : imaging_codec_block{};
     const auto guessed = [&] {
         switch (leading.unknown) {
         case imaging_codec_unknown_motion_still:
@@ -203,7 +199,7 @@ template <typename Read>
     const uint planes = metal::is_null_texture(older) ? 0U : older.get_array_size();
     const uint plane = planes > 0U && fates.w < damage.stale ? 1U + metal::min(uint(ways.z * float(planes)), planes - 1U) : 0U;
     const auto carried = [&] { return over_block(cell, side, 1.0F, float3(0.0F), [&](const float2 at, const float3 held) { return held + texel(shown, at + vector); }) / block_samples; };
-    blocks[cell.y * columns + cell.x] = Codec_block{
+    blocks[cell.y * columns + cell.x] = imaging_codec_block{
         vector,
         fresh ? float2(0.0F) : left,
         expected,
@@ -224,7 +220,7 @@ template <typename Read>
     metal::texture2d<float, metal::access::read> shown_before [[texture(3)]],
     metal::texture2d<float, metal::access::read> clean_before [[texture(4)]],
     metal::texture2d_array<float, metal::access::read> older [[texture(5)]],
-    const device Codec_block* blocks [[buffer(0)]],
+    const device imaging_codec_block* blocks [[buffer(0)]],
     constant imaging_codec_stream& parameters [[buffer(1)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint own [[thread_index_in_threadgroup]],
@@ -238,13 +234,13 @@ template <typename Read>
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(picture);
     const float2 point = shading::sample_position(position);
-    const uint2 cells(codec_cells(extent.x), codec_cells(extent.y));
-    const auto cell_at = [&](const int2 at) -> const device Codec_block& {
+    const uint2 cells(imaging_codec_cells(extent.x), imaging_codec_cells(extent.y));
+    const auto cell_at = [&](const int2 at) -> const device imaging_codec_block& {
         const uint2 cell = uint2(metal::clamp(at, 0, int2(cells) - 1));
         return blocks[cell.y * cells.x + cell.x];
     };
-    const auto block_at = [&](const float2 at) -> Codec_block { return cell_at(int2(metal::floor(at / float(cell_side)))); };
-    const Codec_block block = block_at(point);
+    const auto block_at = [&](const float2 at) -> imaging_codec_block { return cell_at(int2(metal::floor(at / float(cell_side)))); };
+    const imaging_codec_block block = block_at(point);
     const bool first = metal::is_null_texture(clean_before);
 
     const float4 now = clamped(picture, int2(position));
@@ -257,7 +253,7 @@ template <typename Read>
         const float2 toward = metal::select(float2(-0.5F), float2(0.5F), point >= middle) * float(block.side);
         return unrolled<0, 4>(Carried_block{block, INFINITY}, [&](const int corner, const Carried_block held) {
             const float2 at = metal::clamp(point + toward * float2(corner & 1, corner >> 1), 0.5F, float2(extent) - 0.5F);
-            const Codec_block next = block_at(at);
+            const imaging_codec_block next = block_at(at);
             const float half_side = 0.5F * float(next.side);
             const float2 beyond = metal::max(metal::abs(point - (metal::floor(at / float(next.side)) + 0.5F) * float(next.side)) - half_side, 0.0F) / half_side;
             const float3 seen = next.whole && next.light ? now.rgb : clamped(shown_before, int2(metal::floor(point + float2(next.vector)))).rgb;
@@ -265,7 +261,7 @@ template <typename Read>
             return apart < held.apart ? Carried_block{next, apart} : held;
         }).block;
     };
-    const Codec_block piece = form > 0.0F && !first ? pieced() : block;
+    const imaging_codec_block piece = form > 0.0F && !first ? pieced() : block;
 
     // --- [ENCODER]
 
@@ -324,4 +320,25 @@ template <typename Read>
     };
     shown.write(smoothed(shown_blocks), position);
     clean.write(smoothed(clean_blocks), position);
+}
+
+// --- [JPEG]
+
+[[kernel, required_threads_per_threadgroup(jpeg_limit_tile_width, jpeg_limit_tile_height, 1)]] void imaging_jpeg_generation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant imaging_jpeg_save& save [[buffer(0)]],
+    const uint2 local [[thread_position_in_threadgroup]],
+    const uint own [[thread_index_in_threadgroup]],
+    const uint lane [[thread_index_in_simdgroup]],
+    const uint lanes [[threads_per_simdgroup]],
+    const uint wave [[simdgroup_index_in_threadgroup]],
+    const uint waves [[simdgroups_per_threadgroup]]) {
+    threadgroup float4 texels[jpeg::tile_texels];
+    threadgroup float samples[jpeg::tile_samples];
+    const jpeg::Coding coding(save.coding);
+    const int2 position = int2(grid_position()) - int2(int(imaging_jpeg_lead(save.left, jpeg_limit_tile_width)), int(imaging_jpeg_lead(save.top, jpeg_limit_tile_height)));
+    const float4 shade = unpremultiply(clamped(input, position));
+    const float4 codes = jpeg::recoded(coding, shade.a > 0.0F ? coding.encoded(shade.rgb) : float4(NAN), texels, samples, local, own, {lane, lanes}, {wave, waves});
+    const float3 color = coding.decoded(metal::clamp(codes, 0.0F, jpeg::white));
+    metal::all(position >= 0 && position < int2(texture_extent(output))) ? output.write(float4(color * shade.a, shade.a), uint2(position)) : void();
 }

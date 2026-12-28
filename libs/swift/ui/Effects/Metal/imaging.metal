@@ -8,8 +8,7 @@
 // --- [PICTURES]
 
 INSTANTIATE_VIEW(effect_grade);
-INSTANTIATE_VIEW(effect_flat_panel);
-INSTANTIATE_NAMED_VIEW("phosphor", effect_picture_tube);
+INSTANTIATE_VIEW(effect_display);
 INSTANTIATE_NAMED_VIEW("mosaic", effect_mosaic);
 INSTANTIATE_NAMED_VIEW("glyph_mosaic", effect_glyph_mosaic);
 INSTANTIATE_NAMED_VIEW("glitch", Glitch);
