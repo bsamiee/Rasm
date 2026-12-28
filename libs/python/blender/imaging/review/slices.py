@@ -38,8 +38,7 @@ from rasm.addons.theme import CLEAR, display_color
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import EffectScale
 from rasm.compositing.effects.entries import PlacedEffect
-from rasm.compositing.previews.effects import EffectTiles
-from rasm.compositing.previews.tiles import Tiled, TileEdit
+from rasm.compositing.previews import EffectTiles, Tiled, TileEdit
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member
