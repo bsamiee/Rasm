@@ -94,13 +94,13 @@
         },
         "masonry_roller": { "source": "A roller with a long nap, loaded with thick masonry paint. An estimate", "base": "roller", "bead": 5e-5, "relief": 0.0003, "compliance": 0.015 },
         "spray": {
-            "source": "Scans of aerosol paint: cover falls to 83% at 3 mm past the solid film, 46% at 7.5, 14% at 15 and 2% at 42, in drops mostly under 0.15 mm and a few of 0.5 to 1. Relief is an estimate",
-            "stipple": [0.0025, 0.0025],
+            "source": "studies/evidence/masonry/coats.md 4, Spray cans: drops of 39 and 114 um in the middle of their mass and 352 at its upper tenth, on the wall twice as wide, from a cap that draws a line of 50 mm. Paint that falls off as a bell from its middle then covers half the wall 7 to 12 mm past the film. Lumps nearer than 3 mm level out. Their height is an estimate",
+            "stipple": [0.003, 0.003],
             "relief": 4e-5,
             "hurst": 0.8,
             "peaking": 0.4,
-            "feather": 0.014,
-            "drops": 0.001,
+            "feather": 0.016,
+            "drops": 0.0007,
             "seed": 3
         },
         "trowel": {

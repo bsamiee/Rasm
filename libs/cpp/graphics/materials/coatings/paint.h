@@ -329,9 +329,9 @@ template <typename Wet>
 inline auto material_runs::operator()(const Surface_location at, const Pattern_period period, const Wet wet, const uint seed) const -> Dual<2> {
     constexpr uint columns = 1U + uint(0.1F / 0.001F);
     constexpr float halfway = 0.25F;
-    constexpr float funnel = 7.0F;
-    constexpr float narrowing = 0.5F;
-    constexpr float straying = 0.2F;
+    constexpr float funnel = 2.8F;
+    constexpr float narrowing = 2.0F / funnel;
+    constexpr float straying = 0.1F;
     constexpr float bends = math_tau / 12.0F;
     const float2 down = bearing(fall);
     const float2 aside(-down.y, down.x);
