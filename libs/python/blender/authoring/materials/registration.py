@@ -10,13 +10,13 @@ from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout
 from rasm.addons.menus import Append, Menu
-from rasm.addons.operators.calls import PopupTarget
+from rasm.addons.operators.calls import OperatorCall, PopupTarget
 from rasm.addons.operators.files import FileHandler
 from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.materials.designs.baking import export_material_atlas, export_material_textures, import_material_atlas
-from rasm.materials.designs.commands import open_material_design, save_material_design
+from rasm.materials.designs.commands import add_design_step, open_material_design, save_material_design
 from rasm.materials.designs.definitions import Offered
 from rasm.materials.designs.rows import DesignRows
 from rasm.materials.forming.menus import ProcessMenu
@@ -43,7 +43,8 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
     def starts(self) -> Menu:
         """What a material on the active object can start from."""
         items = (
-            Button(open_material_design, text="Design..."),
+            Button(OperatorCall(add_design_step, {"use_new": True}), text="Library..."),
+            Button(open_material_design, text="Design File..."),
             Button(PopupTarget.menu(self.processes.key), text="Processes"),
             Button(make_repeating_material, text="Photograph or Scan..."),
             Button(import_texture_set, text="Texture Set..."),

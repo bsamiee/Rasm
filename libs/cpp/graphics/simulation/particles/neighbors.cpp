@@ -9,6 +9,7 @@
 #include <ranges>
 #include <span>
 
+#include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
@@ -30,12 +31,10 @@ using scheduling::within;
 
 auto counted(const neighbor_grid& grid) -> std::expected<double, scheduling_refusal> {
     constexpr auto most = std::numeric_limits<std::uint32_t>::max() - 1.0;
-    return std::ranges::fold_left(std::views::zip(std::views::iota(1U), std::span{grid.cells}),
-        std::expected<double, scheduling_refusal>{1.0},
-        [](const std::expected<double, scheduling_refusal>& held, const auto& axis) static {
-            const auto& [row, count] = axis;
-            return held.and_then([&](double before) { return within("grid.cells", count, 1.0, std::floor(most / before), row).transform([&] { return before * count; }); });
-        });
+    return data::outcomes::fold(std::views::zip(std::views::iota(1U), std::span{grid.cells}), 1.0, [](double before, const auto& axis) static {
+        const auto& [row, count] = axis;
+        return within("grid.cells", count, 1.0, std::floor(most / before), row).transform([&] { return before * count; });
+    });
 }
 
 auto planned(const simulation_neighbors& neighbors, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

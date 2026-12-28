@@ -2,7 +2,7 @@ use core::iter;
 use core::ops::ControlFlow::{Break, Continue};
 use std::ffi::OsStr;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bstr::BString;
 use either::Either::{Left, Right};
@@ -40,6 +40,7 @@ pub enum PatchOutcome {
 #[derive(Debug)]
 pub struct Patch<'tree> {
     worktree: &'tree Worktree,
+    directory: &'tree Path,
     namespace: &'tree str,
     pub mut(self) file: NamedTempFile,
 }
@@ -47,8 +48,11 @@ pub struct Patch<'tree> {
 impl<'tree> Patch<'tree> {
     pub fn new(worktree: &'tree Worktree, namespace: &'tree str) -> Result<Self, GitError> {
         let file = Builder::new().prefix(&format!("{namespace}-")).suffix(".patch").tempfile_in(worktree.repo.git_dir()).map_err(GitError::io("creating the patch"))?;
-        Ok(Self { worktree, namespace, file })
+        Ok(Self { worktree, directory: &worktree.root, namespace, file })
     }
+
+    #[must_use]
+    pub fn in_directory(self, directory: &'tree Path) -> Self { Self { directory, ..self } }
 
     pub fn retain(self) -> Result<PatchOutcome, GitError> {
         self.process(|patch| Ok(PatchOutcome::Kept { files: paths(&patch.statistics([])?).map(BString::from).collect(), patch: patch.file.path().to_owned() }))
@@ -95,7 +99,9 @@ impl<'tree> Patch<'tree> {
 
     fn statistics(&self, options: impl IntoIterator<Item = &'static str>) -> Result<Vec<u8>, GitError> { self.run(iter::chain(["--numstat", "-z"], options)) }
 
-    fn run(&self, options: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<Vec<u8>, GitError> { run(git(self.worktree, &["apply"]).args(options).arg("--").arg(self.file.path())) }
+    fn run(&self, options: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<Vec<u8>, GitError> {
+        run(git(self.worktree, &["apply"]).current_dir(self.directory).env("GIT_WORK_TREE", self.directory).args(options).arg("--").arg(self.file.path()))
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

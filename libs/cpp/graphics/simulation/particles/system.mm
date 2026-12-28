@@ -14,7 +14,6 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/fluids/flow.hpp"
 #include "graphics/simulation/graphs.hpp"
 #include "graphics/simulation/world.hpp"
@@ -102,7 +101,7 @@ Particles::Design::Design(const simulation_particle_design& design)
 }
 
 auto Particles::scene(const simulation_particle_design& stated, double) const -> std::expected<Scene, Failure> {
-    return scheduling::valid({bounded(domain_)}).and_then([&] { return Plan::accepted(step_of(Design{stated}, 0.0, 1.0), {}); }).transform([&] {
+    return Plan::accepted(step_of(Design{stated}, 0.0, 1.0), {}).transform([&] {
         const auto design = std::make_shared<const Design>(stated);
         const auto textures = design->nodes.textures() | std::views::transform([](void* texture) static -> id<MTLAllocation> { return (__bridge id<MTLTexture>)texture; });
         Needs needs{.named = textures | std::ranges::to<std::vector>(), .passing = stated.passing != 0U};

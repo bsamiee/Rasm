@@ -172,19 +172,17 @@ inline auto sites_along_rows(scheduling::Plan& plan, const scheduling_resource& 
 
 inline auto site_owners(scheduling::Plan& plan, const scheduling_resource& whole, const scheduling_resource& table, scheduling::Resource sites, scheduling::Resource contours, float farthest)
     -> scheduling::Resource {
-    using scheduling::Reach;
-    using scheduling::Resource;
     const auto texels = static_cast<std::uint32_t>(std::ceil(farthest * static_cast<float>(table.extent[0]) / static_cast<float>(whole.extent[0])));
-    const auto searched = [&](Resource owners, std::uint32_t stride) {
+    const auto searched = [&](scheduling::Resource owners, std::uint32_t stride) {
         auto layout = site_layout(whole, table);
         layout.stride = stride;
         return plan.run({.function = "imaging_site_owners"},
             scheduling::plane(scheduling_format_r32_uint, table.extent[0], table.extent[1]),
-            {.resources = {sites, owners, contours}, .records = {scheduling::Record{layout}}, .reach = {Reach{}, Reach{}, Reach{}}});
+            {.resources = {sites, owners, contours}, .records = {scheduling::Record{layout}}, .reach = {scheduling::Reach{}, scheduling::Reach{}, scheduling::Reach{}}});
     };
     const auto flooded = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(std::bit_width(texels))) | std::views::reverse,
-        Resource::none,
-        [&](Resource owners, std::uint32_t halving) { return searched(owners, 1U << halving); });
+        scheduling::Resource::none,
+        [&](scheduling::Resource owners, std::uint32_t halving) { return searched(owners, 1U << halving); });
     return searched(flooded, 1U);
 }
 

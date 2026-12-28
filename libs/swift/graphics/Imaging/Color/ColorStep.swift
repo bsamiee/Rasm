@@ -74,7 +74,7 @@ public struct ColorStep: Equatable, Sendable {
 
     private init(_ code: imaging_color_step_code, in space: imaging_working_space = .light, _ body: AuthoredRecord) { (self.code, self.space, self.body) = (code, space, body) }
 
-    public init<Record: ColorStepRecord>(_ record: Record, in space: imaging_working_space = .light, tables: [ColorTable] = [], _ members: [FieldMember<Record>] = []) {
+    public init<Record: ColorStepRecord & BitwiseCopyable>(_ record: Record, in space: imaging_working_space = .light, tables: [ColorTable] = [], _ members: [FieldMember<Record>] = []) {
         self.init(Record.code, in: space, AuthoredRecord(record, members).followed(by: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes }))
     }
 
@@ -359,12 +359,12 @@ extension ColorStep: Codable {
             Cube_parameters.self, Channel_curve_parameters.self, Night_sight.self, Gamut_compression_parameters.self, Imaging_gamut_fit.self, Eetf_parameters.self, Aces_parameters.self,
             Imaging_transfer.self, Tone_curve_sigmoid_parameters.self, Tone_curve_rational_parameters.self, Tone_curve_segmented_parameters.self, Tone_curve_logarithmic_parameters.self,
             Tone_curve_parameters.self, Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, Lens_vignette.self
-        ] as [any ColorStepRecord.Type]).map { record in (record.function, record) })
+        ] as [any (ColorStepRecord & BitwiseCopyable).Type]).map { record in (record.function, record) })
 
     public init(from decoder: any Decoder) throws(any Error) {
         let stated = try decoder.container(keyedBy: CodingKeys.self)
         let function = try stated.decode(String.self, forKey: .function)
-        func body<Record: ColorStepRecord>(of _: Record.Type) throws(any Error) -> AuthoredRecord {
+        func body<Record: ColorStepRecord & BitwiseCopyable>(of _: Record.Type) throws(any Error) -> AuthoredRecord {
             AuthoredRecord(try stated.decode(Record.self, forKey: .record)).followed(by: try stated.decode(Data.self, forKey: .tables))
         }
         let whole = [Self.gamutCheck, .withoutNegatives].first { step in step.code.function == function }
@@ -391,7 +391,7 @@ extension ColorStep: Codable {
             case false: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "\(code.function) follows a field, which no document holds"))
             }
         var stated = encoder.container(keyedBy: CodingKeys.self)
-        func keep<Record: ColorStepRecord>(_: Record.Type) throws(any Error) {
+        func keep<Record: ColorStepRecord & BitwiseCopyable>(_: Record.Type) throws(any Error) {
             try stated.encode(body.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) }, forKey: .record)
             try stated.encode(Data(body.bytes.dropFirst(RecordArena.aligned(MemoryLayout<Record>.size))), forKey: .tables)
         }

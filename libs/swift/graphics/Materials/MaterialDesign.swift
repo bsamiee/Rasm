@@ -7,6 +7,7 @@ public import MaterialsLayout
 internal import OrderedCollections
 public import Rendering
 public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,6 +30,7 @@ public import ShadingLayout
     public let library: MaterialLibrary
     private let directory: URL?
     private let held: [String: FieldPicture]
+    private let shown = Mutex<[String: MaterialDesign]>([:])
     public let images: [Image]
     public let variants: [Variant]
 
@@ -113,6 +115,14 @@ public import ShadingLayout
         }.first
     }
 
+    fileprivate func word(at place: String) -> String {
+        let whole = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        let stated = place.split { letter in letter == "." || letter == "[" || letter == "]" }.reduce(whole) { held, key in
+            held?[String(key)] ?? Int(key).flatMap { index in held?.array?.dropFirst(index).first }
+        }
+        return stated?.string ?? ""
+    }
+
     // --- [EDITS]
 
     public func applying(_ edits: Edit...) throws(RenderingError) -> MaterialDesign { try applying(edits) }
@@ -123,6 +133,16 @@ public import ShadingLayout
         let pictures = stated.compactMap(\.design).map(\.held) + [writer.pictures]
         let known = pictures.reduce(held) { held, more in held.merging(more) { _, latest in latest } }
         return try unsafe MaterialDesign(edited(stated), in: library, relativeTo: directory, holding: known)
+    }
+
+    public func showing(variant name: String) throws(RenderingError) -> MaterialDesign {
+        switch shown.withLock({ held in held[name] }) {
+        case let known?: return known
+        case nil:
+            let made = try applying(.take(variant: name))
+            shown.withLock { held in held[name] = made }
+            return made
+        }
     }
 
     @unsafe private func edited(_ edits: [Edit]) throws(RenderingError) -> material_design {
@@ -197,7 +217,7 @@ extension MaterialDesign {
         case choice([String])
         case reference(Int)
         case picture(Image?)
-        case word(UInt32)
+        case word(String)
         case part([Control])
         case rows([[Control]])
         case response(FieldResponse)
@@ -315,7 +335,6 @@ extension MaterialDesign {
     private func value(of parameter: MaterialLibrary.Parameter, in record: UnsafeRawPointer, beside standard: UnsafeRawPointer?, at position: Position) -> MaterialDesign.Value {
         let place = unsafe record + position.offset
         let part = parameter.part.flatMap { name in design.library.stages[name] }
-        var number: UInt32 { unsafe place.loadUnaligned(as: UInt32.self) }
         switch parameter.kind {
         case .number, .color: return unsafe .numbers(parameter.numbers(at: place, count: parameter.lanes))
         case .choice:
@@ -325,7 +344,7 @@ extension MaterialDesign {
             return chosen.isEmpty ? .numbers(numbers) : .choice(Array(chosen.keys))
         case .entry, .surface, .field: return unsafe .reference(Int(parameter.numbers(at: place, count: 1).first ?? 0))
         case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(position.path)" })
-        case .word: return .word(number)
+        case .word: return .word(design.word(at: "\(self.place).\(position.path)"))
         case .response: return unsafe .response(FieldResponse(place.loadUnaligned(as: field_response.self)))
         case .guide:
             let guide = unsafe place.loadUnaligned(as: material_guide.self)
@@ -396,7 +415,7 @@ extension MaterialDesign {
             case value(any Encodable & Sendable)
             case numbers([Double])
             case design(MaterialDesign)
-            case followed(String, field_lane, field_reach, FieldResponse)
+            case answer(FieldResponse, field: (name: String, lane: field_lane, reach: field_reach)? = nil)
             case plain(PlainRecord)
             case material(Material)
             case field(Field)
@@ -410,7 +429,7 @@ extension MaterialDesign {
         fileprivate var design: MaterialDesign? {
             switch content {
             case .design(let design): design
-            case .nothing, .text, .value, .numbers, .followed, .plain, .material, .field, .members: nil
+            case .nothing, .text, .value, .numbers, .answer, .plain, .material, .field, .members: nil
             }
         }
 
@@ -421,8 +440,9 @@ extension MaterialDesign {
         public static func write(_ place: String, _ value: some Encodable & Sendable) -> Self { Self(place: place, kind: .text, content: .value(value)) }
         public static func json(_ place: String, _ text: String) -> Self { Self(place: place, kind: .text, content: .text(text)) }
         public static func follow(_ place: String, _ field: String, lane: field_lane = .x, reach: field_reach = .texel, response: FieldResponse = FieldResponse()) -> Self {
-            Self(place: place, kind: .text, content: .followed(field, lane, reach, response))
+            Self(place: place, kind: .text, content: .answer(response, field: (field, lane, reach)))
         }
+        public static func respond(_ place: String, _ response: FieldResponse) -> Self { Self(place: place, kind: .text, content: .answer(response)) }
 
         // --- [RECORDS]
 
@@ -457,16 +477,17 @@ extension MaterialDesign {
             case .material(let material): return try [Self(place: place, kind: kind, content: .design(MaterialDesign(material, in: design.library, relativeTo: design.directory)))]
             case .field(let field): return try writer.edits(of: field, at: place)
             case .members(let record): return try writer.edits(of: record, at: place)
-            case .followed(let field, let lane, let reach, let response):
+            case .answer(let response, let field):
                 let target = place.hasPrefix("variants.") ? place.split(separator: ".", maxSplits: 2).last.map(String.init) ?? place : place
-                return [.write(place, response.statement(lanes: design.control(at: target)?.parameter.lanes ?? 1, following: field, lane: lane, reach: reach))]
+                let lanes = max(1, design.control(at: target)?.parameter.lanes ?? 1)
+                return [.write(place, field.map { field in response.statement(lanes: lanes, following: field.name, lane: field.lane, reach: field.reach) } ?? response.statement(lanes: lanes))]
             }
         }
 
         @unsafe fileprivate func record(in arena: RecordArena) throws(RenderingError) -> material_edit {
             let (value, count): (UnsafeRawPointer?, Int)
             switch content {
-            case .nothing, .followed, .material, .field, .members: unsafe (value, count) = (nil, 0)
+            case .nothing, .answer, .material, .field, .members: unsafe (value, count) = (nil, 0)
             case .text(let text): unsafe (value, count) = (UnsafeRawPointer(arena.text(text)), text.utf8.count)
             case .value(let stated):
                 let text = try RenderingError.bridging(as: { _ in .refused(RenderingError.Refusal(.unfit, at: place, stating: "\(place) was given a value no design can state")) }) { try JSONEncoder().encode(stated) }

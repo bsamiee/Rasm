@@ -107,15 +107,20 @@ public struct ImageSourceFamily: Hashable, Sendable {
 
 public struct ThumbnailRequest: Hashable, Sendable {
     public let maximumPixelDimension: Int
+    public let allowsEmbedded: Bool
     public let sourceFamily: ImageSourceFamily
 
-    public init(_ source: ImageSource, maximumPixelDimension: Int, region: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
+    public init(
+        _ source: ImageSource, maximumPixelDimension: Int, region: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil, allowsEmbedded: Bool = false
+    ) {
         self.maximumPixelDimension = max(1, maximumPixelDimension)
+        self.allowsEmbedded = allowsEmbedded
         sourceFamily = ImageSourceFamily(source: .image(source, source.fileVersion.map(FileRevisionKey.init)), region: region, index: index, colorSpace: colorSpace, range: range)
     }
 
     public init(raster: RasterRevision, maximumPixelDimension: Int, region: CGRect? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
         self.maximumPixelDimension = max(1, maximumPixelDimension)
+        allowsEmbedded = false
         sourceFamily = ImageSourceFamily(source: .raster(raster), region: region, index: nil, colorSpace: colorSpace, range: range)
     }
 
@@ -136,7 +141,8 @@ public struct ThumbnailRequest: Hashable, Sendable {
         let pixels: CGImage
         switch family.source {
         case .image(let source, let version):
-            let decoded = try await source.decode(longestSide: maximumPixelDimension, at: family.index, in: family.region, colorSpace: family.colorSpace, range: family.range)
+            let decoded = try await source.decode(
+                longestSide: maximumPixelDimension, at: family.index, in: family.region, colorSpace: family.colorSpace, range: family.range, allowsEmbedded: allowsEmbedded)
             switch source.fileVersion.map(FileRevisionKey.init) {
             case version: pixels = decoded
             default: throw .cancelled

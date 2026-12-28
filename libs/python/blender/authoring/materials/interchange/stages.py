@@ -96,7 +96,7 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
 
         def read(tree: bpy.types.ShaderNodeTree, /) -> None:
             live = live_tree(tree, _TARGETS.get(scene.render.engine, "ALL"))
-            pictures = dict.fromkeys(node.image for node in live.nodes.values() if isinstance(node, bpy.types.ShaderNodeTexImage) and node.image is not None)
+            pictures = dict.fromkeys(held.node.image for held in live.nodes.values() if isinstance(held.node, bpy.types.ShaderNodeTexImage) and held.node.image is not None)
             held[path] = live, {picture: context.export_texture(picture) for picture in pictures}, material.displacement_method
 
         match tree_of(material).bind(partial(bpy_call, path, read)):
@@ -114,20 +114,9 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
             """Puts the nodes of a document in the place of what Blender's exporter gave a material."""
             losses: list[Fault] = []
             worn, prim = meshes(path), usd.Stage.GetPrimAtPath(stage, path)
-            if (size := worn.world_scale()) is None and ("Displacement" in live.terminals or any(isinstance(node, bpy.types.ShaderNodeBump) for node in live.nodes.values())):
+            if worn.world_scale is None and ("Displacement" in live.terminals or any(isinstance(held.node, bpy.types.ShaderNodeBump) for held in live.nodes.values())):
                 losses.extend(Fault.of(TextureReason.APPROXIMATED, prim.GetName(), "The objects that wear it differ in scale", member="the depth of its relief"))
-            frame = Frame(
-                meters_per_unit=meters,
-                scene_meters=float(geom.GetStageMetersPerUnit(stage)),
-                white_luminance=1.0,
-                world_scale=size or 1.0,
-                charts=worn.names,
-                primary=worn.primary,
-                densities=worn.densities,
-                bounds=worn.bounds,
-                image=lambda picture: images.get(picture) or None,
-                tangents=worn.tangent_frame,
-            )
+            frame = Frame(meters_per_unit=meters, scene_meters=float(geom.GetStageMetersPerUnit(stage)), white_luminance=1.0, receiver=worn, image=lambda picture: images.get(picture) or None)
             document = material_document(prim.GetName(), live, frame, losses.extend, method=method)
             seq.iter(prim.RemoveProperty)([output.GetFullName() for output in shade.Material(prim).GetOutputs()])
             seq.iter(prim.GetStage().RemovePrim)([child.GetPath() for child in prim.GetAllChildren()])

@@ -32,7 +32,7 @@ from rasm.records.files import make_folder, remove_file
 from rasm.records.hashes import content_hash, file_hash
 from rasm.render.cameras import render_views
 from rasm.render.capture.slots import private_slot
-from rasm.render.execution.render import framed_region, render, RenderCall, rendered_as, rendered_scenes
+from rasm.render.execution.render import framed_region, render, render_scope, RenderCall, rendered_scenes
 from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile, Tile
 from rasm.render.formats import OutputFormat
 from rasm.render.resolution.framing import Framing
@@ -91,14 +91,11 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         """Renders one tile of a frame where it is missing, of the scene and every scene its compositor reads."""
 
         def kept(source: bpy.types.Scene) -> Outcome[StoredTile]:
-            with ExitStack() as scope:
-                sized = rendered_as(scope, source, scene)
-                regions = self._regions(source)
-                return sized.bind(
-                    lambda _: self._stored(source, frame, tile, regions[tile]) if tile < len(regions) else Error(Fault.of(Reason.OUTSIDE, source, tile, member=f"a tile below {len(regions)}"))
-                )
+            regions = self._regions(source)
+            return self._stored(source, frame, tile, regions[tile]) if tile < len(regions) else Error(Fault.of(Reason.OUTSIDE, source, tile, member=f"a tile below {len(regions)}"))
 
-        return accumulated(map(kept, rendered_scenes(scene))).map(lambda _: None)
+        with render_scope(scene, RenderCall()) as ready:
+            return ready.bind(lambda _: accumulated(map(kept, rendered_scenes(scene)))).map(lambda _: None)
 
     def remove(self, frame: int, /) -> Outcome[None]:
         """Removes what is stored of a frame of every scene, tiles of another size included, once nothing reads it any more."""

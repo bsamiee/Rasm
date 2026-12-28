@@ -20,6 +20,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/simulation/bodies.hpp"
 #include "graphics/simulation/domain.hpp"
 
 namespace {
@@ -240,15 +241,12 @@ auto Fluid::motion(const State& state) const -> std::expected<motion_field, Fail
 // --- [OPENING]
 
 Fluid::Fluid(const simulation_domain& domain, const simulation_resolution& resolution)
-    : domain_{domain}, resolution_{resolution} {
-    simulation_domain_cells_read(&domain, resolution.cell, cells_.data());
-}
+    : domain_{domain}, resolution_{resolution}, cells_{resolved(domain, resolution.cell)} {}
 
 auto Fluid::spacing(std::size_t axis) const -> float { return dimensions(domain_)[axis] / static_cast<float>(cells_[axis]); }
 
 auto Fluid::open(const simulation_domain& domain, const simulation_resolution& resolution) -> std::expected<Fluid, Failure> {
     return valid({
-                     bounded(domain),
                      {.holds = resolution.cell > 0.0F && resolution.courant > 0.0F, .reason = "the cell and Courant number are above zero"},
                      {.holds = within(resolution.steps, simulation_most_steps), .reason = std::format("a frame takes 1 to {} steps", +simulation_most_steps)},
                      {.holds = resolution.solver <= simulation_solver_transform, .reason = "a resolution names a solver simulation_solver lists"},

@@ -211,5 +211,7 @@ fn outside(args: &[String], root: &Path, cwd: &Path) -> Vec<PathBuf> {
             }
         })
         .filter(|path| !path.starts_with(root) && owned(path))
+        .sorted()
+        .dedup_by(|parent, path| path.starts_with(parent))
         .collect()
 }

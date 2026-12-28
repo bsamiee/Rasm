@@ -27,6 +27,8 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/requirements.hpp"
+#include "graphics/shading/textures.h"
+#include "graphics/vector/paints.h"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
@@ -357,6 +359,7 @@ auto uniforms_of(const Trace& trace, const Resolved_style& resolved, const ON_2d
     const bool tapered = magic_enum::enum_flags_test(style.flags, rhino_style_flags_taper);
     const float width = pixel_length(resolved, resolved.width);
     const float cycle = gaps.empty() ? 0.0F : gaps.back().ends.y;
+    const double repeat = trace.gradient.transform(&Gradient::repeat).value_or(0.0);
     return {
         .color = trace.ink.transform(rgba).value_or(simd_float4{}),
         .halo = trace.halo.transform(rgba).value_or(simd_float4{}),
@@ -369,12 +372,15 @@ auto uniforms_of(const Trace& trace, const Resolved_style& resolved, const ON_2d
         .spread = trace.halo ? pixel_length(resolved, resolved.halo_width) : 0.0F,
         .dash_count = static_cast<std::uint32_t>(gaps.size()),
         .dash_cycle = cycle,
-        .repeat = trace.gradient ? static_cast<float>(trace.gradient->repeat) : 1.0F,
+        .turns = static_cast<float>(std::max(std::abs(repeat), 1.0)),
         .stop_count = trace.gradient ? trace.gradient->stops.UnsignedCount() : 0U,
         .count = 0U,
         .ends = rhino_widget_stroke_ends_joined,
         .cap = cycle > 0.0F ? rhino_widget_stroke_cap_flat : rhino_widget_stroke_cap_round,
-        .gradient = trace.gradient && trace.gradient->type == ON_GradientType::Radial ? rhino_widget_gradient_kind_radial : rhino_widget_gradient_kind_linear
+        .across = repeat > 1.0    ? metal_wrap_mode_code_mirror
+                  : repeat < -1.0 ? metal_wrap_mode_code_periodic
+                                  : metal_wrap_mode_code_clamp,
+        .gradient = trace.gradient && trace.gradient->type == ON_GradientType::Radial ? vector_paint_kind_radial : vector_paint_kind_linear
     };
 }
 
@@ -420,17 +426,25 @@ auto draw_stroke(const Draw_pass& target, const Trace& trace, const Resolved_sty
             gaps.push_back(rhino_widget_dash_gap{.ends = {start, start + pattern[dash + 1U]}, .dots = {float(length <= 0.0F), float(pattern[(dash + 2U) % count] <= 0.0F)}});
             return gaps;
         });
-        stops.assign_range(trace.gradient
-                           | std::views::transform([](const Gradient& gradient) static { return std::span{gradient.stops}; })
-                           | std::views::join
-                           | std::views::transform([&style](const ON_ColorStop& stop) {
-                                 return rhino_widget_gradient_stop{.color = rgba(with_opacity(stop.m_color, style.opacity)), .position = static_cast<float>(stop.m_position)};
-                             }));
+        stops.clear();
+        stops = std::ranges::fold_left(trace.gradient | std::views::transform([](const Gradient& gradient) static { return std::span{gradient.stops}; }) | std::views::join,
+            std::move(stops),
+            [&style](std::vector<vector_ramp_stop> held, const ON_ColorStop& stop) {
+                const simd_float4 color = rgba(with_opacity(stop.m_color, style.opacity));
+                const auto position = static_cast<float>(stop.m_position);
+                const auto since = [&](const vector_ramp_stop& prior) {
+                    const simd_float4 before = prior.before;
+                    const simd_float4 from = prior.color;
+                    return before + 0.5F * (position - prior.position) * (from + color);
+                };
+                held.push_back(vector_ramp_stop{.color = color, .before = held.empty() ? simd_float4{} : since(held.back()), .position = position});
+                return held;
+            });
         const auto bind_patterns = [&] {
             const rhino_widget_dash_gap solid{};
-            const rhino_widget_gradient_stop plain{};
+            const vector_ramp_stop plain{};
             const auto gaps = dashes.empty() ? std::span{&solid, 1UZ} : std::span<const rhino_widget_dash_gap>{dashes};
-            const auto colors = stops.empty() ? std::span{&plain, 1UZ} : std::span<const rhino_widget_gradient_stop>{stops};
+            const auto colors = stops.empty() ? std::span{&plain, 1UZ} : std::span<const vector_ramp_stop>{stops};
             return viewport::bind_bytes(pass.encoder, std::as_bytes(gaps), MTLRenderStageFragment, 2U).and_then([&] {
                 return viewport::bind_bytes(pass.encoder, std::as_bytes(colors), MTLRenderStageFragment, 1U);
             });

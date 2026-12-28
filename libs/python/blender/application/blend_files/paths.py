@@ -110,15 +110,15 @@ def _tile_files(owner: bpy.types.ID, path: Path, /) -> tuple[Path, ...]:
     return tuple(path.with_name(path.name.replace("<UDIM>", str(number)).replace("<UVTILE>", f"u{column + 1}_v{row + 1}")) for number, row, column in tiles)
 
 
-def missing_data(*, data: bpy.types.BlendData | None = None) -> tuple[Fault, ...]:
-    """Names what the open file refers to and does not have.
+def missing_data(*, data: bpy.types.BlendData | None = None, optional: Callable[[Path], bool] = lambda _: False) -> tuple[Fault, ...]:
+    """Names what the open file refers to and does not have. `optional` says which missing files may stay missing, as in `pack`.
 
     Returns:
         A fault for each file that is not on disk, each library Blender could not read, with its reason, each data-block its library no longer holds, and each library a newer Blender saved, whose data can be incomplete.
     """
     database = bpy.data if data is None else data
     wanted = dict.fromkeys((file.owner, file.path) for file in external_files(data=database))
-    files = (Fault.of(Reason.ABSENT, (owner.parent or owner) if isinstance(owner, bpy.types.Library) else owner, member=path) for owner, path in wanted if not path.exists())
+    files = (Fault.of(Reason.ABSENT, (owner.parent or owner) if isinstance(owner, bpy.types.Library) else owner, member=path) for owner, path in wanted if not (path.exists() or optional(path)))
     linked = ((block, block.library) for block in database.all_ids if block.is_missing)
     blocks = (Fault.of(Reason.ABSENT, library, member=f"{block.bl_rna.name} {block.name}") for block, library in linked if library is not None and not library.is_missing)
 

@@ -27,8 +27,8 @@ from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import Bake, bake_maps
 from rasm.materials.baking.positions import uv_densities
 from rasm.materials.interchange.closures import read_closure, shader_writer
-from rasm.materials.interchange.trees import live_tree, LiveTree
-from rasm.materials.interchange.values import Frame, InexpressibleError, Scene, value_reader, value_writer
+from rasm.materials.interchange.trees import float_values, live_tree, LiveTree
+from rasm.materials.interchange.values import Frame, InexpressibleError, Receiver, Scene, value_reader, value_writer
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.closures import mix_shader
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
@@ -42,7 +42,7 @@ from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import completed, converted_value, Fault, Faults, Outcome, Reason
+from rasm.records.faults import combined, completed, converted_value, Fault, Faults, Outcome, Reason
 from rasm.records.files import atomic_write
 from rasm.records.progress import run_steps
 from rasm.records.transactions import commit
@@ -90,6 +90,15 @@ class _Pictures(Struct, frozen=True):
         self.files.update({f"{chosen}{f'.{tile}' if tile else ''}{suffix}": write for tile, write in writers.items()})
         return f"{self.folder}/{chosen}{'.<UDIM>' if any(writers) else ''}{suffix}"
 
+    def hold(self, stem: str, lost: Callable[[Faults], None], image: Outcome[ImageFile], /) -> str | None:
+        """Takes pixels as an EXR file and answers its path, or reports why there are none."""
+        match image:
+            case Ok(held):
+                return self.add(stem, ".exr", {"": lambda path: held.written(path, Storage(compression=Deflate()), {}, PyOpenColorIO.GetCurrentConfig())})
+            case Error(faults):
+                lost(faults)
+                return None
+
     def save(self, stage: Path, /) -> Outcome[object]:
         """Writes every file into a new folder."""
         stage.mkdir()
@@ -136,8 +145,9 @@ def write_materialx(
     meters = length_scale(scene.unit_settings)
 
     def stated(tree: bpy.types.ShaderNodeTree, /) -> Outcome[Document]:
-        frame = _worn(context, receiver, Frame(meters_per_unit=meters, white_luminance=white_luminance, image=partial(_image, pictures, losses.extend)))
-        if receiver is not None and (drawn := next((name for name, held in frame.charts.items() if not held), None)) is not None:
+        worn = _worn(context, receiver)
+        frame = Frame(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, image=partial(_image, pictures, losses.extend))
+        if receiver is not None and (drawn := next((name for name, held in worn.charts.items() if not held), None)) is not None:
             frame = msgspec.structs.replace(frame, baked=partial(_baked, context, material, receiver, pictures, losses.extend, texels, drawn))
         try:
             return Ok(material_document(material.name, live_tree(tree, target), frame, losses.extend, method=material.displacement_method))
@@ -189,18 +199,18 @@ def material_document(name: str, live: LiveTree, frame: Frame, lost: Callable[[F
 # --- [RECEIVERS]
 
 
-def _worn(context: bpy.types.Context, receiver: bpy.types.Object | None, frame: Frame, /) -> Frame:
+def _worn(context: bpy.types.Context, wearer: bpy.types.Object | None, /) -> Receiver:
     """Reads the UV maps of an object by name, the drawn one blank, with their density, its bounds and its size."""
-    if receiver is None:
-        return frame
-    held, scale = receiver.evaluated_get(context.evaluated_depsgraph_get()).data, float(numpy.mean(numpy.abs(receiver.matrix_world.to_scale())))
+    if wearer is None:
+        return Receiver()
+    held, scale = wearer.evaluated_get(context.evaluated_depsgraph_get()).data, float(numpy.mean(numpy.abs(wearer.matrix_world.to_scale())))
     if not isinstance(held, bpy.types.Mesh):
-        return msgspec.structs.replace(frame, world_scale=scale)
-    names = {layer.name: "" if layer.active_render else layer.name for layer in held.uv_layers}
-    source = receiver.data if isinstance(receiver.data, bpy.types.Mesh) else held
+        return Receiver(world_scale=scale)
+    charts = {layer.name: "" if layer.active_render else layer.name for layer in held.uv_layers}
+    source = wearer.data if isinstance(wearer.data, bpy.types.Mesh) else held
     size, center = (numpy.asarray(lanes, dtype=numpy.float64) for lanes in (source.texspace_size, source.texspace_location))
-    densities = {names[name]: density / scale for name, density in uv_densities(held).items()}
-    return msgspec.structs.replace(frame, world_scale=scale, charts=names, densities=densities, bounds=(tuple((center - size).tolist()), tuple((2.0 * size).tolist())))
+    densities = {charts[name]: density / scale for name, density in uv_densities(held).items()}
+    return Receiver(world_scale=scale, charts=charts, densities=densities, bounds=(float_values(center - size), float_values(2.0 * size)))
 
 
 # --- [IMAGES]
@@ -216,12 +226,7 @@ def _image(pictures: _Pictures, lost: Callable[[Faults], None], picture: bpy.typ
     if not picture.is_dirty and all(isinstance(file, bytes) or file.is_file() for file in held.values()):
         return pictures.add(stem, source.suffix, {tile: partial(_filed, file) for tile, file in held.items()})
     config = PyOpenColorIO.GetCurrentConfig()
-    match image_colorspace(picture, config).bind(lambda space: read_image(picture, config, working=space.getName())):
-        case Ok(image):
-            return pictures.add(stem, ".exr", {"": lambda path: image.written(path, Storage(compression=Deflate()), {}, config)})
-        case Error(faults):
-            lost(faults)
-            return None
+    return pictures.hold(stem, lost, image_colorspace(picture, config).bind(lambda space: read_image(picture, config, working=space.getName())))
 
 
 def _filed(source: bytes | Path, path: Path, /) -> Outcome[object]:
@@ -231,7 +236,7 @@ def _filed(source: bytes | Path, path: Path, /) -> Outcome[object]:
 def _baked(
     context: bpy.types.Context,
     material: bpy.types.Material,
-    receiver: bpy.types.Object,
+    wearer: bpy.types.Object,
     pictures: _Pictures,
     lost: Callable[[Faults], None],
     texels: int,
@@ -239,25 +244,20 @@ def _baked(
     socket: bpy.types.NodeSocket,
     kind: str,
     /,
-) -> tuple[str, str] | None:
+) -> str | None:
     """Samples a live output over the object, colors in linear Rec.709."""
-    config, color, width = PyOpenColorIO.GetCurrentConfig(), kind == "color3", 1 if kind == "float" else 3
+    width, space = 1 if kind == "float" else 3, REC709_SCENE if kind == "color3" else PyOpenColorIO.ROLE_DATA
 
-    def filed(images: dict[str, bpy.types.Image], /) -> Outcome[str]:
+    def read(images: dict[str, bpy.types.Image], /) -> Outcome[ImageFile]:
         with ExitStack() as scope:
             scope.callback(bpy.data.batch_remove, ids=tuple(images.values()))
             pixels = read_pixels(images[socket.name]).map(lambda held: numpy.ascontiguousarray(held[::-1, :, :width]))
-        plain = pixels if not color else pixels.bind(lambda held: space_processor(config, working_space(), REC709_SCENE).map(lambda turn: applied(turn, held)))
-        image = plain.map(lambda held: ImageFile(pixels=held, colorspace=REC709_SCENE if color else PyOpenColorIO.ROLE_DATA))
-        stem = bpy.path.clean_name(f"{socket.node.label or socket.node.name}_{socket.name}") if socket.node is not None else socket.name
-        return image.map(lambda held: pictures.add(stem, ".exr", {"": lambda path: held.written(path, Storage(compression=Deflate()), {}, config)}))
+        plain = pixels if kind != "color3" else combined(space_processor(PyOpenColorIO.GetCurrentConfig(), working_space(), space), pixels).map(applied)
+        return plain.map(lambda held: ImageFile(pixels=held, colorspace=space))
 
-    match run_steps(bake_maps(context, receiver, {socket.name: Bake(image=(texels, texels), source={material: socket}, displaced=False)}, uv_map=uv_map)).bind(filed):
-        case Ok(file):
-            return file, ""
-        case Error(faults):
-            lost(faults)
-            return None
+    stem = bpy.path.clean_name(f"{socket.node.label or socket.node.name}_{socket.name}") if socket.node is not None else socket.name
+    bake = bake_maps(context, wearer, {socket.name: Bake(image=(texels, texels), source={material: socket}, displaced=False)}, uv_map=uv_map)
+    return pictures.hold(stem, lost, run_steps(bake).bind(read))
 
 
 # --- [READING]
@@ -279,7 +279,7 @@ def import_materialx(
     Returns:
         The material with each choice Blender could not hold, or a fault naming a surface without any equivalent.
     """
-    frame = _worn(context, receiver, Frame(meters_per_unit=length_scale(context.scene.unit_settings) if context.scene is not None else 1.0, white_luminance=white_luminance))
+    worn, meters = _worn(context, receiver), 1.0 if context.scene is None else length_scale(context.scene.unit_settings)
 
     def selected(document: Document, /) -> Outcome[Node]:
         materials = tuple(node for node in document.getMaterialNodes() if node.getCategory() == "surfacematerial") or tuple(document.getMaterialNodes())
@@ -292,9 +292,9 @@ def import_materialx(
     def planned(node: Node, /) -> Outcome[tuple[str, MaterialPlan]]:
         scene = partial(
             Scene,
-            meters_per_unit=frame.meters_per_unit,
-            charts=frozenset(frame.charts),
-            density=frame.densities.get("", 1.0),
+            meters_per_unit=meters,
+            charts=frozenset(worn.charts),
+            density=worn.densities.get("", 1.0),
             white_luminance=white_luminance,
             load=lambda file, settings: FileImage(path=file, settings=settings),
         )
@@ -306,8 +306,8 @@ def import_materialx(
         def filled(material: bpy.types.Material, /) -> Outcome[ImportedMaterial]:
             made = emptied(material).bind(lambda _: install_material(material, plan, namespace))
             with ExitStack() as scope:
-                worn = made if receiver is None else made.bind(lambda _: assign_material(scope, receiver, material))
-                return commit(worn, scope).map(lambda _: ImportedMaterial(material, plan.losses))
+                assigned = made if receiver is None else made.bind(lambda _: assign_material(scope, receiver, material))
+                return commit(assigned, scope).map(lambda _: ImportedMaterial(material, plan.losses))
 
         return build_id(bpy_call(path, bpy.data.materials.new, name), filled)
 

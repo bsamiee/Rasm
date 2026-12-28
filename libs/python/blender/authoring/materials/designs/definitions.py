@@ -101,16 +101,14 @@ def shared_definitions(listing: Callable[[], Outcome[Listing]], /) -> Generator[
     Yields:
         Whether Blender took the classes.
     """
-    built = dict[object, type]()
+    built, offers = dict[object, type](), getattr(_registered_tree(), "offers", list[_Offer]())
     for kind in _CLASSES:
         fields = {
             name: definition.function(**{**definition.keywords, **({"type": built[target]} if (target := definition.keywords.get("type")) in built else {})})
             for name, definition in property_definitions(kind).items()
         }
-        built[kind] = type(kind)(kind.__name__, (kind,), {"__module__": kind.__module__, "__annotations__": fields, "listing": staticmethod(listing)})
-    offers: list[_Offer] = getattr(_registered_tree(), "offers", [])
+        built[kind] = type(kind)(kind.__name__, (kind,), {"__module__": kind.__module__, "__annotations__": fields, "listing": staticmethod(listing), "offers": offers})
     offer = _Offer(tuple(built.values()))
-    built[DesignTree].offers = offers
     if offers:
         offers[-1].held.close()
     offers.append(offer)

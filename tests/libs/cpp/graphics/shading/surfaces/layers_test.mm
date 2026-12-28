@@ -319,6 +319,29 @@ TEST_CASE_METHOD(shading::Probes, "One evaluation lights metal, plaster and lacq
     });
 }
 
+TEST_CASE_METHOD(shading::Probes, "A metal under a clear coat mirrors its surroundings where the coat bends them", "[gpu][shading][reflectance]") {
+    constexpr std::uint32_t repeats = 64;
+
+    struct Divide {
+        float roughness;
+        double angle;
+        double middle;
+    };
+
+    constexpr std::array divides{Divide{0.25F, 60, 57}, Divide{0.25F, 75, 63}, Divide{0.4F, 60, 46}, Divide{0.4F, 75, 49}};
+    const auto surfaces = divides
+                          | std::views::transform([](const Divide& at) static { return Finish{.metal = 1, .coat = 1, .coat_roughness = 0.1F, .coat_ior = 1.5F}.surface(at.roughness); })
+                          | std::ranges::to<std::vector>();
+    const auto views = divides | std::views::transform([](const Divide& at) static { return direction(std::cos(at.angle * degree), 0); }) | std::ranges::to<std::vector>();
+    const auto sides = divides | std::views::transform([](const Divide& at) static { return direction(-std::sin(at.middle * degree), std::numbers::pi); }) | std::ranges::to<std::vector>();
+    const auto seen = probe<std::array<float, 2>>("divided_probe", divides.size() * repeats, surfaces, views, sides, std::array{repeats});
+    std::ranges::for_each(std::views::indices(divides.size()), [&](std::size_t item) {
+        const auto drawn = std::span{seen}.subspan(item * repeats, repeats);
+        CAPTURE(divides[item].roughness, divides[item].angle);
+        CHECK_THAT(double(drawn.front()[0]), WithinAbs(sampled_mean(drawn), 0.06));
+    });
+}
+
 TEST_CASE_METHOD(shading::Probes, "Gloss lacquer mirrors the bars of a window where they stand", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 256;
     constexpr std::size_t side = 128;

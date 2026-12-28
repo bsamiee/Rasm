@@ -29,6 +29,10 @@ extern "C" {
 typedef struct SUBJECT(light) metal_phase_lobe {
     float asymmetry PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Lean of the lobe. 1 is forward, 0 even, -1 back toward the light") USUAL(-0.5F, 0.98F);
     float alpha PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Weight of the squared cosine. 0 is Henyey-Greenstein, 1 with no asymmetry is Rayleigh") USUAL(0.0F, 50.0F);
+#ifdef __METAL_VERSION__
+    MEANING("Light sent on per steradian at the cosine of a turn") auto operator()(const float cosine) const -> float;
+    MEANING("Cosine of a turn drawn as often as the lobe sends light there") auto cosine(const float draw) const -> float;
+#endif
 } metal_phase_lobe;
 
 typedef struct SUBJECT(light) metal_phase_parameters {
@@ -36,9 +40,9 @@ typedef struct SUBJECT(light) metal_phase_parameters {
     metal_phase_lobe second;
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the second lobe scatters");
 #ifdef __METAL_VERSION__
-    auto operator()(const float cosine) const -> float;
-    auto asymmetry() const -> float;
-    auto cosine(const float2 draw) const -> float;
+    MEANING("Light sent on per steradian at the cosine of a turn") auto operator()(const float cosine) const -> float;
+    MEANING("Mean cosine of the turns") auto asymmetry() const -> float;
+    MEANING("Cosine of a turn drawn as often as the medium sends light there") auto cosine(const float2 draw) const -> float;
 #endif
 } metal_phase_parameters;
 
@@ -83,7 +87,7 @@ typedef struct SUBJECT(light) metal_medium_smoke {
     packed_float3 albedo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it sent on. 0.2 for soot and near 1 for steam and the smoke of oil") USUAL(0.1F, 1.0F);
 } metal_medium_smoke;
 
-typedef struct SUBJECT(light) metal_medium_parameters {
+typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(light) metal_medium_parameters {
     metal_medium_code code;
     metal_phase_parameters phase MEANING("Directions the medium scatters into. Droplets derive theirs from the diameter");
     packed_float3 emission PARAMETER(parameter_unit_watt_per_cubic_meter_steradian, 0.0F, INFINITY, "Light the medium gives off along each meter");
@@ -119,26 +123,6 @@ static inline auto draine(const float cosine, const T asymmetry, const float alp
     const T away = metal::max(1.0F - cosine * metal::copysign(T(1.0F), asymmetry), T(0.0F));
     const T axis = metal::max(metal::fma(2.0F * lean, away, (1.0F - lean) * (1.0F - lean)), T(FLT_EPSILON * FLT_EPSILON));
     return isotropic_phase * (1.0F - squared) * metal::fma(alpha, cosine * cosine, 1.0F) / ((1.0F + alpha * (1.0F + 2.0F * squared) / 3.0F) * axis * metal::sqrt(axis));
-}
-
-static inline auto draine(const float cosine, const metal_phase_lobe lobe) -> float { return draine(cosine, lobe.asymmetry, lobe.alpha); }
-
-static inline auto drawn_cosine(const metal_phase_lobe lobe, const float draw) -> float {
-    constexpr uint rounds = 8U;
-    constexpr float evenest = 1e-3F;
-    const float lean = metal::max(metal::abs(lobe.asymmetry), evenest);
-    const float nearest = 1.0F - lean;
-    const float farthest = 1.0F + lean;
-    const float whole = metal::fma(lean, lean, 1.0F);
-    const float weight = lobe.alpha / (4.0F * lean * lean);
-    const auto passed = [&](const float reach) { return (1.0F + weight * whole * whole) / reach + weight * reach * (2.0F * whole - reach * reach / 3.0F); };
-    const auto turned = [&](const float reach) { return (whole - reach * reach) / (2.0F * lean); };
-    const float wanted = metal::mix(passed(farthest), passed(nearest), draw);
-    const float reach = fold(Steps<rounds>(lobe.alpha > 0.0F ? rounds : 0U), nearest * farthest / metal::fma(2.0F * lean, draw, nearest), [&](const uint, const float held) {
-        const float at = turned(held);
-        return metal::clamp(held + (passed(held) - wanted) * held * held / metal::fma(lobe.alpha, at * at, 1.0F), nearest, farthest);
-    });
-    return metal::clamp(metal::copysign(1.0F, lobe.asymmetry) * turned(reach), -1.0F, 1.0F);
 }
 
 struct Tabulated_phase {
@@ -382,7 +366,27 @@ static inline auto phase_of(const metal_medium_parameters parameters) -> metal_p
 
 }
 
-inline auto metal_phase_parameters::operator()(const float cosine) const -> float { return metal::mix(shading::draine(cosine, first), shading::draine(cosine, second), share); }
+inline auto metal_phase_lobe::operator()(const float cosine) const -> float { return shading::draine(cosine, asymmetry, alpha); }
+
+inline auto metal_phase_lobe::cosine(const float draw) const -> float {
+    constexpr uint rounds = 8U;
+    constexpr float evenest = 1e-3F;
+    const float lean = metal::max(metal::abs(asymmetry), evenest);
+    const float nearest = 1.0F - lean;
+    const float farthest = 1.0F + lean;
+    const float whole = metal::fma(lean, lean, 1.0F);
+    const float weight = alpha / (4.0F * lean * lean);
+    const auto passed = [&](const float reach) { return (1.0F + weight * whole * whole) / reach + weight * reach * (2.0F * whole - reach * reach / 3.0F); };
+    const auto turned = [&](const float reach) { return (whole - reach * reach) / (2.0F * lean); };
+    const float wanted = metal::mix(passed(farthest), passed(nearest), draw);
+    const float reach = fold(Steps<rounds>(alpha > 0.0F ? rounds : 0U), nearest * farthest / metal::fma(2.0F * lean, draw, nearest), [&](const uint, const float held) {
+        const float at = turned(held);
+        return metal::clamp(held + (passed(held) - wanted) * held * held / metal::fma(alpha, at * at, 1.0F), nearest, farthest);
+    });
+    return metal::clamp(metal::copysign(1.0F, asymmetry) * turned(reach), -1.0F, 1.0F);
+}
+
+inline auto metal_phase_parameters::operator()(const float cosine) const -> float { return metal::mix(first(cosine), second(cosine), share); }
 
 inline auto metal_phase_parameters::asymmetry() const -> float {
     const float2 lean(first.asymmetry, second.asymmetry);
@@ -391,5 +395,5 @@ inline auto metal_phase_parameters::asymmetry() const -> float {
     return metal::mix(mean.x, mean.y, share);
 }
 
-inline auto metal_phase_parameters::cosine(const float2 draw) const -> float { return shading::drawn_cosine(draw.x < share ? second : first, draw.y); }
+inline auto metal_phase_parameters::cosine(const float2 draw) const -> float { return (draw.x < share ? second : first).cosine(draw.y); }
 #endif

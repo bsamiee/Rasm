@@ -48,7 +48,6 @@ members = [
     "rasm-lighting-design-tests",
     "rasm-mahak",
     "rasm-material-studio",
-    "rasm-material-studio-tests",
     "rasm-rasters",
     "rasm-rasters-tests",
     "rasm-render-jobs",
@@ -1966,19 +1965,6 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-materials" },
     { name = "rasm-records" },
-]
-
-[[package]]
-name = "rasm-material-studio-tests"
-version = "0.1.0"
-source = { virtual = "../../../tests/products/apps/blender/material_studio" }
-dependencies = [
-    { name = "pytest" },
-    { name = "rasm-blender-addons" },
-    { name = "rasm-blender-datablocks" },
-    { name = "rasm-blender-host" },
-    { name = "rasm-blender-nodes" },
-    { name = "rasm-testing" },
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 package import CoreGraphics
 @unsafe @preconcurrency package import CoreImage
 internal import Dispatch
+internal import Foundation
 @unsafe @preconcurrency package import Metal
 package import Rendering
 

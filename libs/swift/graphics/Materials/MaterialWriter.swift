@@ -282,7 +282,7 @@ extension FieldResponse {
         statement(lanes: lanes).merging(["field": .string(field), "lane": .integer(Int128(lane.rawValue)), "reach": .integer(Int128(reach.rawValue))]) { _, source in source }
     }
 
-    fileprivate func statement(lanes: Int) -> [String: JSONValue] {
+    func statement(lanes: Int) -> [String: JSONValue] {
         let points = knots.map { knot in JSONValue.array([.number(Double(knot.at)), .lanes((0..<min(lanes, 4)).map { lane in Double(knot.value[lane]) })]) }
         return ["knots": .array(points), "blend": .integer(Int128(blend.rawValue)), "measure": .integer(Int128(measure.rawValue))]
     }

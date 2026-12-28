@@ -15,7 +15,7 @@ import numpy
 
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, Socket, Toggle, value_types
 from rasm.nodes.settings.contents import NodeContent
 from rasm.records.faults import accumulated, Fault, Outcome, Reason

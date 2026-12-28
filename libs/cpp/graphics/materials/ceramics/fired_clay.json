@@ -403,6 +403,13 @@
             "gathering": "packs",
             "seed": 5
         },
+        "square_brick": {
+            "base": "brick",
+            "source": "Minaret of Sin, 1132-34: bricks 21 cm square and 4.5 thick in courses of 6.0 to 6.3, Smith in studies/evidence/masonry/bonds.md, Sizes by period. Rising joints of 10 to 15 mm by Bakirer 1980, METU JFA 6(2), pp. 149-153",
+            "size": [0.21, 0.045],
+            "breadth": 0.21,
+            "joint": [0.012, 0.016]
+        },
         "machined_brick": { "base": "brick", "source": "The same size cut from a stiff column", "tolerance": "machined", "edge": "crisp", "lots": ["run"] },
         "modular_brick": { "base": "machined_brick", "source": "https://www.gobrick.com, Technical Note 10: 7 5/8 by 2 1/4 in with joints of 3/8 in", "size": [0.194, 0.057], "joint": [0.0095, 0.0095] },
         "waal_brick": { "base": "brick", "source": "The Dutch waalformaat, 210 by 50 mm. Joints are an estimate", "size": [0.21, 0.05], "joint": [0.012, 0.012] }
@@ -424,7 +431,16 @@
         },
         "molded": { "base": "handmade", "units": "brick", "formings": ["sandfaced"], "kiln": { "base": "even", "lots": { "run": { "spread": 14.0, "stray": 0.05 } }, "drift": 8.0 } },
         "sandfaced": { "base": "molded", "units": { "bond": "flemish" }, "clays": ["limy"], "formings": { "sandfaced": { "sand": { "color": [0.63, 0.46, 0.29], "dark": [0.25, 0.16, 0.08], "size": 0.0009 } } }, "kiln": "hot_clamp" },
-        "hazarbaf": { "base": "sandfaced", "source": "https://next.archnet.org/sites/3827", "units": { "bond": "raised_cross", "joint": [0.006, 0.006], "size": [0.116, 0.04], "turns": 1 } },
+        "square_brick": { "base": "handmade", "source": "Buff brick of a lime clay, of which the plateau has most. Clay and kiln are estimates, as no Persian brick was measured", "units": "square_brick", "clays": ["limy"], "kiln": "hot_clamp" },
+        "mended_square_brick": {
+            "base": "square_brick",
+            "source": "The same wall mended with new brick out of an even fire. Shares and ages are estimates",
+            "units": { "lots": [{ "name": "red" }, { "name": "salmon" }, { "name": "brown" }, { "name": "mend", "share": 0.08, "gathered": 1.0 }] },
+            "kiln": { "lots": [{ "name": "red" }, { "name": "salmon" }, { "name": "brown" }, { "name": "mend", "temperature": 20.0, "spread": 8.0, "stray": 0.02, "bow": 0.02, "age": 40.0 }] }
+        },
+        "raised_headers": { "base": "square_brick", "units": { "bond": "raised_headers", "breadth": 0.1 } },
+        "hazarbaf": { "base": "square_brick", "source": "Halves of 18 to 22 by 9 to 11 cm, 3.5 to 4.5 thick, in joints of 1 to 1.5 cm, Bakirer 1980, METU JFA 6(2), pp. 149-153. Four courses make one brick", "units": { "bond": "hazarbaf", "size": [0.19, 0.04], "breadth": 0.09, "joint": [0.01, 0.01] } },
+        "raised_cross": { "base": "sandfaced", "source": "https://next.archnet.org/sites/3827", "units": { "bond": "raised_cross", "joint": [0.006, 0.006], "size": [0.116, 0.04], "turns": 1 } },
         "stock": {
             "base": "handmade",
             "source": "Lime and town ash worked into the clay, which burned inside the brick. Shares are estimates",
@@ -528,6 +544,30 @@
             "synonyms": ["khofte va raste", "hazar-baf"],
             "stages": [
                 { "stage": "material_fired_clay", "base": "hazarbaf" },
+                { "stage": "material_pointing", "base": "gypsum_hollow" }
+            ]
+        },
+        "square_brick_wall": {
+            "width": 2.0,
+            "synonyms": ["Persian brick", "square brick", "Seljuk brick"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "square_brick" },
+                { "stage": "material_pointing", "base": "gypsum_hollow" }
+            ]
+        },
+        "raised_header_wall": {
+            "width": 2.0,
+            "synonyms": ["raised brick", "brick lozenges", "Seljuk raised headers"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "raised_headers" },
+                { "stage": "material_pointing", "base": "gypsum_hollow" }
+            ]
+        },
+        "raised_cross_brick": {
+            "width": 1.2,
+            "synonyms": ["raised brick crosses"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "raised_cross" },
                 { "stage": "material_pointing", "base": "sanded" }
             ]
         },

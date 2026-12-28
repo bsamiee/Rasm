@@ -93,7 +93,7 @@ static inline auto lying_snow(const thread Surface_state& held) -> Dual<2> {
     const Dual<2> left = thickness - max(around.worn, 0.0F);
     const Dual<2> older = lying_snow(ground);
     const Dual<2> loose = older + thickness;
-    const Surface_state host = ground.with<&Surface_state::surroundings>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, loose, float3(snow.body.color)));
+    const Surface_state host = ground.with<&Surface_state::surroundings>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, loose, float3(snow.body.solved().color)));
 
     const auto covering = [&] {
         const Surface_state bare =

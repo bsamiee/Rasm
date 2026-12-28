@@ -10,7 +10,7 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/sdk.h"
-#include "rhino/viewport/frames.h"
+#include "rhino/views.h"
 
 #ifdef __cplusplus
 extern "C" {

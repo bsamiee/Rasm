@@ -16,6 +16,15 @@
             "power": 1.0,
             "faint": 0.05,
             "stretch": 1.0
+        },
+        "engraving": {
+            "base": "pen",
+            "source": "Campagnola, Venus Reclining in a Landscape, about 1508, Cleveland 1931.205, CC0. Power, sizes and dots measured on three regions, rounds from how much its gaps vary. The rest chosen",
+            "dots": 350000,
+            "rounds": 1,
+            "least_radius": 0.0004,
+            "greatest_radius": 0.00105,
+            "power": 0.45
         }
     }
 }

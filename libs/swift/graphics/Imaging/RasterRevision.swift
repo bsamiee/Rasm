@@ -1,6 +1,6 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
-public import Foundation
+internal import Foundation
 public import ImageIO
 public import Rendering
 

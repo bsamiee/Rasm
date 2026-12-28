@@ -29,7 +29,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
-#include "graphics/simulation/domain.h"
+#include "graphics/simulation/domain.hpp"
 
 namespace graphics::simulation {
 
@@ -746,7 +746,6 @@ auto rowed(std::span<const Grown> grown, const simulation_growth_scene& scene, c
 
 auto sound(const simulation_growth_scene& scene, const auto& asked, std::uint32_t most) -> std::expected<void, scheduling_refusal> {
     const bool celled = scene.openness != nullptr || scene.opening != nullptr;
-    const std::array sizes{scene.domain.size.x, scene.domain.size.y, scene.domain.size.z};
     const auto& girth = asked.girth;
     return every(within("parameters.step", asked.step, least_normal, greatest_finite),
         within("parameters.speed", asked.speed, least_normal, greatest_finite),
@@ -756,12 +755,11 @@ auto sound(const simulation_growth_scene& scene, const auto& asked, std::uint32_
         within("parameters.girth.widest", girth.widest, girth.tip, greatest_finite),
         within("parameters.girth.power", girth.power, 1.0, 8.0),
         within("parameters.girth.thickening", girth.thickening, 0.0, 1.0))
+        .and_then([&] { return bounded(scene.domain); })
         .and_then([&] {
-            return scheduling::each_row(std::views::zip(sizes, scene.cells, scene.domain.lower, scene.domain.upper), [&](const auto& axis, std::uint32_t row) {
-                const auto& [size, cells, lower, upper] = axis;
-                return every(within("domain.size", size, row == 3U ? least_normal : double{asked.step}, greatest_finite, row),
-                    within("cells", celled ? cells : 1U, 1U, 1U << 14U, row),
-                    within("domain.upper", (lower == simulation_side_periodic) != (upper == simulation_side_periodic), 0U, 0U, row));
+            return scheduling::each_row(std::views::zip(dimensions(scene.domain), scene.cells), [&](const auto& axis, std::uint32_t row) {
+                const auto& [size, cells] = axis;
+                return every(within("domain.size", size, row == 3U ? least_normal : double{asked.step}, greatest_finite, row), within("cells", celled ? cells : 1U, 1U, 1U << 14U, row));
             });
         });
 }

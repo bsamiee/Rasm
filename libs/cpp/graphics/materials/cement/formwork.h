@@ -136,8 +136,6 @@ struct Formed_face {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto wall_period(const thread Surface_state& held) -> Pattern_period { return Pattern_period(float2(held.unit.period), held.period.stretch); }
-
 // --- [LIFTS]
 
 inline auto material_lifts::laid(const Surface_location at, const Pattern_period period) const -> Lift {
@@ -164,7 +162,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 
 [[gnu::always_inline]] inline auto material_lifts::operator()(const Surface_state held) const -> Surface_state {
     const auto placed = [&] {
-        const Lift lift = laid(held.site, held.period);
+        const Lift lift = laid(held.site, wall_period(held));
         const Dual<2> gap = min(lift.below, lift.above);
         const Dual<2> seen = lift.visibility(held.site);
         const Dual<2> width = max(2.0F * seam, length(gradient(gap.without_unresolved_variance())));

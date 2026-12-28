@@ -1,16 +1,16 @@
-"""Pictures compared in place: an image with one from before, and a render under other looks or steps of one control."""
+"""Pictures compared in place: an earlier one over the shown one, and the shown one as it was before its effects."""
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from enum import auto, Enum
-from functools import cached_property, partial
-import math
-from typing import Annotated, Final, override
+from functools import cached_property
+from types import MappingProxyType
+from typing import Annotated, Final, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import gpu
 import msgspec
-import numpy
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
@@ -19,37 +19,36 @@ from rasm.addons.drawing.shaders import Geometry, Shader
 from rasm.addons.drawing.text import Shadow
 from rasm.addons.gizmos import Gizmo, GizmoGroup, TargetHandler
 from rasm.addons.icons import Icon
-from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout, separator
 from rasm.addons.layout.properties import DataPath, Property
+from rasm.addons.operators.modal import Modal, Travel
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.screens.areas import AreaRef, EditorArea
 from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown
-from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import display_color, hdr_active, Metrics
-from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
-from rasm.compositing.effects.declaration import CompositorEffect, EffectScale
-from rasm.compositing.effects.entries import PlacedEffect
-from rasm.compositing.previews.effects import EffectTiles
-from rasm.compositing.previews.tiles import Tiled, TileEdit
-from rasm.datablocks.rna.conditions import Condition
+from rasm.datablocks.rna.conditions import Condition, Equals
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.structs import BpyStruct, context_member
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.nodes.interfaces.sockets import Socket
+from rasm.image_data.color import NO_LOOK
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.capture.results import RENDERS
-from rasm.render.capture.slots import shown_slot
-from rasm.review.slices import SlicePicture, SliceView
+from rasm.records.transactions import commit
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+IMAGE_SPACE: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
+NEUTRAL_VIEW: Final[Mapping[str, Value]] = MappingProxyType({
+    f"view_settings.{key}": value for key, value in (("look", NO_LOOK), ("exposure", 0.0), ("gamma", 1.0), ("use_white_balance", False), ("use_curve_mapping", False))
+})
 _RULE: Final = Geometry.of("LINES", ((0.0, 0.0), (1.0, 1.0)))
 _CHANNEL: Final = Shader(
     fragment="""
@@ -62,10 +61,9 @@ void main() {
     textures=("image",),
 )
 
-MOST_STRIPS: Final = 9
-SLICE_MEMORY: Final = 512 * 2**20
-
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type Captioned = tuple[gpu.types.GPUTexture, tuple[str, str]]
 
 
 class ComparisonLayout(Enum):
@@ -113,19 +111,20 @@ class _Split(msgspec.Struct, frozen=True):
         start, end = self.ends
         return start + self.settings.split * (end - start)
 
-    def offset(self) -> tuple[float, ...]:
-        """Handle position from the frame's corner, halfway along the visible line."""
-        x, y = self.visible.center
-        return (self.position - self.frame.x, y - self.frame.y, 0.0) if self.axis == 0 else (x - self.frame.x, self.position - self.frame.y, 0.0)
-
+    @property
     def origin(self) -> tuple[float, float]:
         """Frame's lower left corner."""
         return self.frame.x, self.frame.y
 
+    def offset(self) -> tuple[float, ...]:
+        """Handle position from the frame's corner, halfway along the visible line."""
+        (left, bottom), (x, y) = self.origin, self.visible.center
+        return (self.position - left, y - bottom, 0.0) if self.axis == 0 else (x - left, self.position - bottom, 0.0)
+
     def moved(self, offset: tuple[float, ...], /) -> Outcome[None]:
         """Writes the split a dragged handle asks for."""
         start, end = self.ends
-        return write(self.settings, {"split": (offset[self.axis] + self.origin()[self.axis] - start) / (end - start)}).map(lambda _: None)
+        return write(self.settings, {"split": (offset[self.axis] + self.origin[self.axis] - start) / (end - start)}).map(lambda _: None)
 
     def section(self, bounds: Rect, start: float, end: float, /) -> Rect:
         """Cuts a rectangle to an interval along the axis."""
@@ -140,9 +139,9 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     key: Identifier
     icon: Icon
-    read: Callable[[Addon, Metrics], Outcome[Option[tuple[gpu.types.GPUTexture, tuple[str, str]]]]]
+    read: Callable[[Addon, bpy.types.Context], Outcome[Option[Captioned]]]
     kinds: tuple[str, ...] = ("RENDER_RESULT",)
-    triggers: Callable[[Addon], tuple[RedrawTrigger, ...] | Outcome[tuple[RedrawTrigger, ...]]] = lambda _addon: ()
+    triggers: Callable[[Addon], tuple[RedrawTrigger, ...]] = lambda _addon: ()
 
     @cached_property
     def settings(self) -> Attachment[ComparisonSettings]:
@@ -157,44 +156,48 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def header(self) -> tuple[Layout]:
         """Layout and swap buttons for an Image Editor header."""
-        return (
-            Layout(
-                Property(DataPath(self.settings, "mode"), icon=self.icon), separator("SPACE"), Property(DataPath(self.settings, "swapped"), icon_only=True, icon="ARROW_LEFTRIGHT"), visible=self.shown
-            ),
-        )
+        swap = Property(DataPath(self.settings, "swapped"), icon_only=True, icon="ARROW_LEFTRIGHT")
+        return (Layout(Property(DataPath(self.settings, "mode"), icon=self.icon), separator("SPACE"), swap, visible=self.shown),)
+
+    def compared(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[ComparisonSettings]]:
+        """Returns the comparison of the context's screen, Nothing while it is off."""
+        return self.settings.read(addon, context).map(lambda held: Some(held).filter(lambda settings: settings.mode != ComparisonLayout.OFF.name))
 
     # --- [COMMANDS]
 
-    def _changed[T: bpy.types.PropertyGroup](self, call: Call[T], path: str, value: Callable[[ComparisonSettings], Value]) -> Outcome[OperatorResult]:
-        return self.settings.read(call.addon, call.context).bind(lambda held: write(held, {path: value(held)})).map(lambda _: Finished())
-
-    def show_compare(self, call: Call[LayoutChoice]) -> Outcome[OperatorResult]:
-        """Show the before frame in a layout, hiding it while it shows in that layout."""
-        wanted = call.properties.mode
-        return self._changed(call, "mode", lambda held: ComparisonLayout.OFF.name if held.mode == wanted else wanted)
-
-    def mirror_split(self, call: Call) -> Outcome[OperatorResult]:
-        """Mirror the wipe across the frame."""
-        return self._changed(call, "split", lambda held: 1.0 - held.split)
-
-    def swap_sides(self, call: Call) -> Outcome[OperatorResult]:
-        """Draw the before frame on the other side of the split."""
-        return self._changed(call, "swapped", lambda held: not held.swapped)
+    def _changed[T: bpy.types.PropertyGroup](self, call: Call[T], values: Callable[[ComparisonSettings], Mapping[str, Value]], /) -> Outcome[OperatorResult]:
+        return self.settings.read(call.addon, call.context).bind(lambda held: write(held, values(held))).map(lambda _: Finished())
 
     @cached_property
     def showing(self) -> Operator[LayoutChoice]:
         """Command turning a layout on or off, keyed `show_<key>`."""
-        return Operator.of(LayoutChoice, condition=self.shown, options=frozenset(), key=f"show_{self.key}")(self.show_compare)
+
+        def show_compare(call: Call[LayoutChoice]) -> Outcome[OperatorResult]:
+            """Show the before frame in a layout, hiding it while it shows in that layout."""
+            wanted = call.properties.mode
+            return self._changed(call, lambda held: {"mode": ComparisonLayout.OFF.name if held.mode == wanted else wanted})
+
+        return Operator.of(LayoutChoice, condition=self.shown, options=frozenset(), key=f"show_{self.key}")(show_compare)
 
     @cached_property
     def mirroring(self) -> Operator:
         """Command mirroring the split, keyed `mirror_<key>`."""
-        return Operator.of(condition=self.shown, options=frozenset(), icon="MOD_MIRROR", key=f"mirror_{self.key}")(self.mirror_split)
+
+        def mirror_split(call: Call) -> Outcome[OperatorResult]:
+            """Mirror the wipe across the frame."""
+            return self._changed(call, lambda held: {"split": 1.0 - held.split})
+
+        return Operator.of(condition=self.shown, options=frozenset(), icon="MOD_MIRROR", key=f"mirror_{self.key}")(mirror_split)
 
     @cached_property
     def swapping(self) -> Operator:
         """Command swapping the sides, keyed `swap_<key>`."""
-        return Operator.of(condition=self.shown, options=frozenset(), icon="ARROW_LEFTRIGHT", key=f"swap_{self.key}")(self.swap_sides)
+
+        def swap_sides(call: Call) -> Outcome[OperatorResult]:
+            """Draw the before frame on the other side of the split."""
+            return self._changed(call, lambda held: {"swapped": not held.swapped})
+
+        return Operator.of(condition=self.shown, options=frozenset(), icon="ARROW_LEFTRIGHT", key=f"swap_{self.key}")(swap_sides)
 
     # --- [REGISTRATION]
 
@@ -203,261 +206,39 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Settings the handle, drawing and header read."""
         return (self.settings,)
 
-    def declarations(self, addon: Addon) -> Outcome[Declarations]:
+    def declarations(self, addon: Addon) -> Declarations:
         """Returns the commands, the split handle and the drawing."""
 
-        def rows(attached: Attached[ComparisonSettings], triggers: tuple[RedrawTrigger, ...]) -> Declarations:
-            def shown(context: bpy.types.Context) -> Option[ComparisonSettings]:
-                return context_member(context, bpy.types.Screen).to_option().map(attached.struct).filter(lambda held: held.mode != ComparisonLayout.OFF.name)
+        def split(held: Addon, context: bpy.types.Context) -> Outcome[Option[_Split]]:
+            def placed(settings: ComparisonSettings) -> Option[_Split]:
+                layout, area, region = ComparisonLayout[settings.mode], context.area, context.region
+                if layout is ComparisonLayout.SIDE_BY_SIDE or area is None or region is None:
+                    return NOTHING
+                frame = image_rect(region)
+                visible = frame.intersection(Canvas.of(area, region).extent)
+                return Some(_Split(settings, frame, visible, int(layout is ComparisonLayout.HORIZONTAL_WIPE))).filter(lambda _: min(visible.width, visible.height) > 0.0)
 
-            def split(context: bpy.types.Context) -> Option[_Split]:
-                match shown(context), context.area, context.region:
-                    case Some(held), bpy.types.Area() as area, bpy.types.Region() as region if (layout := ComparisonLayout[held.mode]) is not ComparisonLayout.SIDE_BY_SIDE:
-                        frame = image_rect(region)
-                        visible = frame.intersection(Canvas.of(area, region).extent)
-                        return Some(_Split(held, frame, visible, int(layout is ComparisonLayout.HORIZONTAL_WIPE))).filter(lambda found: min(found.visible.width, found.visible.height) > 0.0)
-                    case _:
-                        return NOTHING
+            return self.compared(held, context).map(lambda found: found.bind(placed))
 
-            def read(addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[ComparisonSettings, tuple[gpu.types.GPUTexture, tuple[str, str]]]]]:
-                match shown(context):
-                    case Some(settings):
-                        return self.read(addon, Metrics.read(context)).map(lambda found: found.map(lambda image: (settings, image)))
-                    case _:
-                        return Ok(NOTHING)
+        def read(held: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[ComparisonSettings, Captioned]]]:
+            def drawn(settings: ComparisonSettings) -> Outcome[Option[tuple[ComparisonSettings, Captioned]]]:
+                return self.read(held, context).map(lambda found: found.map(lambda image: (settings, image)))
 
-            handle = Gizmo.point(TargetHandler(get=_Split.offset, set=_Split.moved), origin=_Split.origin)
-            return (
-                self.showing,
-                self.mirroring,
-                self.swapping,
-                GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda _addon, context: Ok(split(context)), condition=self.shown),
-                Overlay(area=image_editors(self.shown), read=read, draw=_draw_comparison, triggers=triggers),
-            )
+            return self.compared(held, context).bind(lambda found: found.map(drawn).default_value(Ok(NOTHING)))
 
-        triggers = self.triggers(addon)
-        return combined(self.settings.bound(addon), triggers if isinstance(triggers, Ok | Error) else Ok(triggers)).map(rows)
-
-
-class Candidate[K: Hashable](msgspec.Struct, frozen=True, kw_only=True):
-    """One picture of a comparison: what choosing it does, its caption, and the change it renders."""
-
-    key: K
-    label: str
-    record: Tiled
-    scale: EffectScale = EffectScale.BROAD
-    pinned: bool = False
-
-
-class TestStrip(bpy.types.PropertyGroup):
-    """Steps of a test strip and the range they cover."""
-
-    count: Annotated[int, bpy.props.IntProperty(name="Strips", description="Steps across the test strip", min=5, max=MOST_STRIPS, default=7)]
-    spread: Annotated[
-        float,
-        bpy.props.FloatProperty(name="Range", description="Range the strip covers around the current value, 1 for the control's usual range", min=0.001, soft_min=0.05, soft_max=2.0, default=1.0),
-    ]
-
-
-class Parameter(msgspec.Struct, frozen=True):
-    """Compositor entry and input a test strip changes."""
-
-    pointer: int
-    name: str
-    effect: Identifier
-    socket: Identifier
-
-
-class Stepped(msgspec.Struct, frozen=True, kw_only=True):
-    """Active entry with the control its test strip steps and the value it holds."""
-
-    placed: PlacedEffect
-    socket: Socket
-    current: int | float
-
-    @property
-    def effect(self) -> CompositorEffect:
-        """Kind of the active effect."""
-        return self.placed.effect
-
-    @property
-    def parameter(self) -> Parameter:
-        """Identity of the stepped input."""
-        return Parameter(self.placed.owner.as_pointer(), self.placed.owner.name, self.effect.kind, self.socket.key)
-
-    @property
-    def domain(self) -> tuple[float, float]:
-        """Values the control accepts."""
-        return option.of_optional(self.socket.min_value).default_value(-math.inf), option.of_optional(self.socket.max_value).default_value(math.inf)
-
-    def span(self, spread: float) -> float:
-        """Values a share of the usual range covers, of the accepted range where none is declared."""
-        low, high = self.effect.usual or (option.of_optional(self.socket.min_value).default_value(0.0), option.of_optional(self.socket.max_value).default_value(1.0))
-        return spread * max(high - low, 1e-6)
-
-    def candidates(self, count: int, spread: float, /) -> tuple[int | float, ...]:
-        """Evenly spaced values around the current one, moved as a whole to stay inside the accepted range."""
-        low, high = self.domain
-        total = min(self.span(spread), high - low)
-        start = max(low, min(self.current - total * 0.5, high - total))
-        values = tuple(start + index * total / (count - 1) for index in range(count))
-        return tuple(dict.fromkeys(map(round, values))) if isinstance(self.current, int) else values
-
-
-STRIP: Final = Attachment(key="test_strip", form=TestStrip, owner=bpy.types.Scene)
-
-
-class Comparable(Condition, frozen=True, kw_only=True, eq=False):
-    """Holds while the Image Editor shows the render the effect previews are made from."""
-
-    tiles: EffectTiles
-    addon: Addon
-
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return captured(self.tiles, self.addon, context).is_some()
-
-    @property
-    @override
-    def message(self) -> str:
-        return "the latest render in this editor"
-
-
-class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """Compares a finished render under each of `looks` and under steps of the active effect's main control."""
-
-    catalog: EffectCatalog
-    tiles: EffectTiles
-    looks: Mapping[str, Tiled]
-    apply: Callable[[Addon, bpy.types.Context, str], Outcome[None]]
-
-    @cached_property
-    def by_look(self) -> SliceView[tuple[str | None, ContentHash]]:
-        """Every look beside the current effects, the one chosen applied at full strength."""
-        return self._compared("compare_looks", self._looks, lambda addon, context, look: Ok(None) if look is None else self.apply(addon, context, look))
-
-    @cached_property
-    def by_value(self) -> SliceView[tuple[tuple[Parameter, int | float], ContentHash]]:
-        """The active effect at even steps of its main control, the one chosen written into it."""
-        view = self._compared("test_strip", self._steps, self._written, ((STRIP, "spread"), (STRIP, "count")))
-        return msgspec.structs.replace(view, page_size=MOST_STRIPS)
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Registers the strip settings and the effect previews."""
-        return (STRIP, self.tiles)
-
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Returns both comparisons."""
-        return (self.by_look, self.by_value)
-
-    def button(self, view: SliceView[tuple[str | None, ContentHash]] | SliceView[tuple[tuple[Parameter, int | float], ContentHash]], /, *, text: str) -> Layout:
-        """Opens a comparison, dimmed with the reason while the editor shows no render to compare."""
-        return Layout(build=lambda addon: Ok((Layout(Button(view.opening, text=text), active=Comparable(tiles=self.tiles, addon=addon)),)), prerequisites=(view,))
-
-    # --- [CANDIDATES]
-
-    def _looks(self, _addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[str | None], ...]]:
-        effects = scene.compositor_effects
-        current: Candidate[str | None] = Candidate(key=None, label="Current", record=effects[-1].name if effects else (), pinned=True)
-        looks: list[Candidate[str | None]] = [Candidate(key=name, label=name, record=look) for name, look in self.looks.items()]
-        return Ok((current, *looks))
-
-    def stepped(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[Stepped]:
-        """Reads the active entry and the number its main control holds."""
-        entry = scene.compositor_effects.active
-        if entry is None:
-            return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member="active effect"))
-
-        def read(placed: PlacedEffect) -> Outcome[Stepped]:
-            socket = next((item for item in placed.effect.interface.socket_items("INPUT") if item.key == placed.effect.main), None)
-            if socket is None:
-                return Error(Fault.of(Reason.ABSENT, placed.effect.title, member="main control"))
-            match placed.values().map(lambda held: held.get(socket.key)):
-                case Ok((int() | float()) as number) if not isinstance(number, bool):
-                    return Ok(Stepped(placed=placed, socket=socket, current=number))
-                case Error(faults):
-                    return Error(faults)
-                case _:
-                    return Error(Fault.of(Reason.OUTSIDE, entry.name, member=socket.key))
-
-        return SceneEffects(scene, self.catalog, addon.manifest.id).find(entry.name).bind(read)
-
-    def _steps(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[tuple[Parameter, int | float]], ...]]:
-        def candidates(held: Stepped, strip: TestStrip) -> tuple[Candidate[tuple[Parameter, int | float]], ...]:
-            parameter = held.parameter
-            return tuple(
-                Candidate(
-                    key=(parameter, value),
-                    label=f"{held.socket.title} {value:.4g}" + (" · Current" if math.isclose(value, held.current, rel_tol=1e-6, abs_tol=1e-6) else ""),
-                    record=TileEdit(name=parameter.name, values={parameter.socket: value}),
-                    scale=held.effect.scale,
-                )
-                for value in held.candidates(strip.count, strip.spread)
-            )
-
-        return combined(self.stepped(addon, scene), STRIP.read(addon, scene)).map(candidates)
-
-    def _written(self, addon: Addon, context: bpy.types.Context, choice: tuple[Parameter, int | float]) -> Outcome[None]:
-        parameter, value = choice
-
-        def applied(held: Stepped) -> Outcome[None]:
-            return (
-                held.placed.enter({held.socket.key: value}).map(lambda _: None)
-                if held.parameter == parameter
-                else Error(Fault.of(Reason.UNMET, held.placed.owner.name, member="the effect that was compared"))
-            )
-
-        return context_member(context, bpy.types.Scene).bind(partial(self.stepped, addon)).bind(applied)
-
-    # --- [VIEWS]
-
-    def _compared[K: Hashable](
-        self,
-        key: Identifier,
-        candidates: Callable[[Addon, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]],
-        chosen: Callable[[Addon, bpy.types.Context, K], Outcome[None]],
-        refreshes: tuple[RedrawTrigger, ...] = (),
-    ) -> SliceView[tuple[K, ContentHash]]:
-        def choose(addon: Addon, context: bpy.types.Context, choice: tuple[K, ContentHash]) -> Outcome[None]:
-            picked, compared = choice
-            return (
-                captured(self.tiles, addon, context)
-                .filter(lambda shown: shown[1] == compared)
-                .to_result_with(lambda: Fault.of(Reason.UNMET, "Comparison", member="the render that was compared"))
-                .bind(lambda _: chosen(addon, context, picked))
-            )
-
-        def released(addon: Addon, scene: bpy.types.Scene, area: AreaRef) -> Outcome[None]:
-            self.tiles.release_where(addon, scene, partial(outdated, (area, key), 0))
-            return Ok(None)
-
-        return SliceView(
-            key=key, read=partial(self._pictures, key, candidates), choose=choose, release=Some(released), spaces=(bpy.types.SpaceImageEditor,), refreshes=(self.tiles.changed, *refreshes)
+        handle = Gizmo.point(TargetHandler(get=_Split.offset, set=_Split.moved), origin=lambda held: held.origin)
+        return (
+            self.showing,
+            self.mirroring,
+            self.swapping,
+            GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=split, condition=self.shown),
+            Overlay(area=image_editors(self.shown), read=read, draw=_draw_comparison, triggers=self.triggers(addon)),
         )
-
-    def _pictures[K: Hashable](
-        self, key: Identifier, candidates: Callable[[Addon, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]], addon: Addon, context: bpy.types.Context
-    ) -> Outcome[tuple[SlicePicture[tuple[K, ContentHash]], ...]]:
-        match captured(self.tiles, addon, context), EditorArea.current(context).to_option().bind(lambda at: at.ref), context.region:
-            case Some((scene, source)), Some(area), bpy.types.Region() as region:
-
-                def sampled(held: tuple[Candidate[K], ...]) -> tuple[SlicePicture[tuple[K, ContentHash]], ...]:
-                    self.tiles.release_where(addon, scene, partial(outdated, (area, key), len(held)))
-                    side = slice_side(region, len(held))
-                    pictures = tuple(
-                        SlicePicture(key=(item.key, source), label=item.label, pixels=preview.pixels, token=preview.key, pinned=item.pinned)
-                        for index, item in enumerate(held)
-                        for preview in self.tiles.sample(addon, scene, (area, key, index), item.record, side=side, scale=item.scale).to_list()
-                    )
-                    return pictures if len(pictures) == len(held) else ()
-
-                return candidates(addon, scene).map(sampled)
-            case _:
-                return Error(Fault.of(Reason.UNMET, "Comparison", member="the latest render in this editor"))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [DRAWING]
 
 
 def _placed(
@@ -488,14 +269,16 @@ def _placed(
     return plate, clip, split.section(visible, at, at), named
 
 
-def _draw_comparison(state: tuple[ComparisonSettings, tuple[gpu.types.GPUTexture, tuple[str, str]]], canvas: Canvas, /) -> None:
+def _draw_comparison(state: tuple[ComparisonSettings, Captioned], canvas: Canvas, /) -> None:
+    """Draws the earlier image as large as the shown one, whatever its own size."""
     space = canvas.space
     if not isinstance(space, bpy.types.SpaceImageEditor):
         return
     settings, (texture, names) = state
     metrics, channels = canvas.metrics, space.display_channels
-    across, up = space.zoom
-    plate, clip, split, captions = _placed(settings, image_rect(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics)
+    frame, size = image_rect(canvas.region), (texture.width * space.zoom[0], texture.height * space.zoom[1])
+    scale = min(frame.width / size[0], frame.height / size[1])
+    plate, clip, split, captions = _placed(settings, frame, canvas.extent, (size[0] * scale, size[1] * scale), names, metrics)
 
     def pictured() -> None:
         match channels:
@@ -510,7 +293,7 @@ def _draw_comparison(state: tuple[ComparisonSettings, tuple[gpu.types.GPUTexture
             case _:
                 pass
 
-    texture.filter_mode(min(across, up) < 1.0)
+    texture.filter_mode(scale * min(space.zoom) < 1.0)
     canvas.clipped(clip, pictured)
     ink = display_color(metrics.theme.image_editor.metadatatext)
     if split is not None:
@@ -521,35 +304,46 @@ def _draw_comparison(state: tuple[ComparisonSettings, tuple[gpu.types.GPUTexture
         canvas.text(caption, at, color=ink, anchor=(anchor, 0.0))
 
 
-def captured(tiles: EffectTiles, addon: Addon, context: bpy.types.Context) -> Option[tuple[bpy.types.Scene, ContentHash]]:
-    """Returns the scene of the render an Image Editor shows, with the identity of its pixels, while effect previews hold them."""
-    active, space = context.scene, context.space_data
-    if not isinstance(space, bpy.types.SpaceImageEditor):
-        return NOTHING
-
-    def held(scene: bpy.types.Scene, slot: bpy.types.RenderSlot) -> Option[tuple[bpy.types.Scene, ContentHash]]:
-        source = option.of_optional(RENDERS[addon].shown(scene, space)).bind(lambda number: tiles.proxy_key(addon, scene, number=number))
-        return source.map(lambda pixels: (scene, content_hash(bpy.types.SpaceImageEditor, slot.as_pointer(), pixels)))
-
-    return shown_slot(active, space).filter(lambda shown: shown[0] == active).bind(lambda shown: held(*shown))
+# --- [ORIGINAL]
 
 
-def slice_side(region: bpy.types.Region, count: int, /) -> int:
-    """Returns the longer side in pixels each picture renders at: its size on screen, up to an equal share of the memory a comparison takes."""
-    frame = image_rect(region)
-    shown = max(min(frame.width, region.width), min(frame.height, region.height))
-    return max(1, round(min(shown, math.sqrt(SLICE_MEMORY / (4 * numpy.dtype(numpy.float32).itemsize * max(1, count))))))
+def _begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[tuple[ExitStack, bool]]:
+    """Shows the view layer of a render, or an image without look, exposure, gamma, white balance or curves, until the scope closes, and tells a held key from a button."""
+
+    def shown(space: bpy.types.SpaceImageEditor, scene: bpy.types.Scene) -> Outcome[tuple[ExitStack, bool]]:
+        staged = (space.is_render_viewer or space.has_render_stages) and not space.is_property_readonly("render_stage")
+        if not staged and space.image is None:
+            return Error(Fault.of(Reason.ABSENT, space, member="image"))
+        held = ExitStack()
+        with ExitStack() as rollback:
+            plain = write(space, {"render_stage": "LAYERS"}, scope=rollback) if staged else write(scene, NEUTRAL_VIEW, scope=rollback)
+            return commit(plain.map(lambda _: (held, travel.type == "BACK_SLASH")), rollback, held)
+
+    return combined(context_member(context, bpy.types.SpaceImageEditor), context_member(context, bpy.types.Scene)).bind(shown)
 
 
-def outdated(group: tuple[AreaRef, Identifier], size: int, candidate: Hashable, /) -> bool:
-    """Tests whether a preview belongs to one editor's comparison past its first `size` pictures."""
-    match candidate:
-        case (AreaRef() as area, str(key), int(index)):
-            return (area, key) == group and index >= size
+def _handle_original(_context: bpy.types.Context, state: tuple[ExitStack, bool], event: bpy.types.Event) -> Outcome[tuple[tuple[ExitStack, bool], "rna_enums.OperatorReturnItems"]]:
+    """Ends a keyboard hold on release and a button preview on the next click."""
+    match state[1], event.type, event.value:
+        case (True, "BACK_SLASH", "RELEASE") | (False, "LEFTMOUSE" | "RET", "PRESS"):
+            return Ok((state, "FINISHED"))
+        case (_, "ESC" | "RIGHTMOUSE", "PRESS") | (_, "WINDOW_DEACTIVATE", _):
+            return Ok((state, "CANCELLED"))
         case _:
-            return False
+            return Ok((state, "PASS_THROUGH"))
+
+
+def _release_original(state: tuple[ExitStack, bool]) -> Outcome[None]:
+    state[0].close()
+    return Ok(None)
+
+
+@Operator.of(condition=IMAGE_SPACE, options=frozenset(), invoke=Modal(begin=_begin_original, event=_handle_original, release=_release_original))
+def hold_original(_call: Call) -> Outcome[OperatorResult]:
+    """Show the picture before effects until you click, or while you hold Backslash."""
+    return Ok(Finished())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["STRIP", "ComparisonLayout", "EffectComparison", "ImageComparison", "TestStrip"]
+__all__ = ["IMAGE_SPACE", "Captioned", "ComparisonLayout", "ImageComparison", "hold_original"]

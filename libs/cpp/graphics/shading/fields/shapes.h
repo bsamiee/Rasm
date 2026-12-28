@@ -443,8 +443,6 @@ static inline auto strip_coverage(const float position, const float footprint, c
     return periodic_area(-0.5F * duty, duty, position, footprint);
 }
 
-static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, metal::saturate(coverage)); }
-
 template <typename T>
 static inline auto pulse_mean(const periodic_pulse pulse, const T turns, const float footprint) -> T {
     const auto rising = [&](const T share) { return metal::saturate(share / metal::max(pulse.rise, FLT_MIN)); };
@@ -1113,11 +1111,6 @@ template <int N, typename Width, typename Blend = float>
         return distance + radius.value < 0.5F * footprint.value ? narrow() : smoothstep(-0.5F, 0.5F, (radius - abs(center)) / span);
     };
     return radius.value <= 0.0F || edge > 0.5F * footprint.value ? Dual<N>() : edge < -0.5F * footprint.value ? Dual<N>(1.0F) : partial();
-}
-
-static inline auto defocus_fraction(const float distance, const float feather, const float power) -> float {
-    const float reach = feather > 0.0F ? metal::saturate(distance / feather) : float(distance > 0.0F);
-    return reach > 0.0F ? metal::fast::powr(reach, power) : 0.0F;
 }
 
 static inline auto blurred_coverage(const float distance, const float feather) -> float { return normal_survival(distance / metal::max(feather, 0.5F)); }

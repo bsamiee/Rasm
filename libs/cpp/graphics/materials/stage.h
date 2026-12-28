@@ -383,6 +383,12 @@ struct Surface_state {
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
+
+    MEANING("Dry grains lying loose on it, which hide a share of it and leave a share of their own layer open") [[gnu::always_inline]] auto strewn(
+        const Dual<2> depth, const metal_surface_properties grains, const Dual<2> hidden = 0.0F, const Dual<2> open = 0.0F) const -> Surface_state {
+        return replaced(grains, hidden, constituent, open)
+            .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(surroundings.settled(depth, grains.base.rgb), coat + depth, metal::max(deposit, hidden.value));
+    }
 };
 
 struct Surface_loss {
@@ -459,8 +465,7 @@ static inline auto number_of(const float held) -> float { return metal::min(held
     const auto& around = held.surroundings;
     const auto coat = metric_relief(held.site, held.coat);
     const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
-    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior, held.soaked_tint)
-                                                                            : held.surface;
+    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior, held.soaked_tint) : held.surface;
     const auto base = around.loose.value > 0.0F && surface.coat.a <= 0.0F ? coat : metric_relief(held.site, held.height);
     const bool visible = coverage * surface.opacity > 0.0F;
     const auto named = [&](const uint key) { return visible ? float(key) : 0.0F; };

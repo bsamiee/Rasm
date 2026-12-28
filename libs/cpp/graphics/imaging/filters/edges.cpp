@@ -65,7 +65,7 @@ auto planned(const imaging_edge_trace& trace, const scheduling_request& request)
         within("rounds", trace.rounds, 0U, 64U))
         .transform([&] {
             Plan plan{request, imaging_edge_trace_role_edges};
-            const auto softened = static_cast<std::uint16_t>(std::ceil(3.0F * trace.deviation));
+            const auto softened = scheduling::texels(3.0F * trace.deviation);
             const auto profiled = [&](Resource read, bool down, Reach reach) {
                 return plan.run({.function = "imaging_edge_steps", .cut = scheduling_axis_flags_all, .weight = static_cast<float>(2U * softened + 1U)},
                     plan.picture(scheduling_format_rg32_float),

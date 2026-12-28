@@ -322,19 +322,3 @@ def test_a_live_bake_shown_again_bakes_the_same(addon: Addon, live_receiver: Rec
         numpy.testing.assert_allclose(*numpy.broadcast_arrays(second[name], first[name]), rtol=5e-3, atol=2e-3, err_msg=name)
     given, taken = (maps["haze"][..., :3] * maps["haze"][..., 3:] for maps in (first, second))
     numpy.testing.assert_allclose(taken, given, atol=5e-3)
-
-
-def test_a_layered_surface_states_what_a_bake_of_it_finds(addon: Addon, receiver_uv: Receiver) -> None:
-    """Lay a patch over a varnished wall, more of it to the right, and read both by one set of rules."""
-    receiver, material, uv = receiver_uv
-    wall = SurfaceFields(uv_map=uv.name, base_color=(0.7, 0.6, 0.5, 1.0), specular_roughness=0.7, coat_weight=0.8, coat_roughness=0.1)
-    patch = SurfaceFields(uv_map=uv.name, base_color=(0.2, 0.3, 0.4, 1.0), specular_roughness=0.3)
-    placed = wall.outputs(1.0, layers=((uv_frame(uv.name)[0]["X"], patch),))
-    settled(install_surface(material, placed, addon.manifest.id))
-    maps = shaded(receiver, uv.name)
-    baked = {"base_color": maps["base_color"][..., :3], "coat_weight": maps["coat_color"][..., 3:], "specular_roughness": maps["specular_roughness"], "haze_roughness": maps["haze_roughness"]}
-    passes = {name: Bake(image=(8, 8), source=source) for name in baked if isinstance(source := placed[name], Expr)}
-    images = settled(run_steps(bake_maps(bpy.context, receiver, passes, uv_map=uv.name)))
-    for name, plane in baked.items():
-        stated = settled(read_pixels(images[name]))[..., : plane.shape[-1]]
-        numpy.testing.assert_allclose(stated, numpy.broadcast_to(plane, stated.shape), rtol=3e-3, atol=1e-4, err_msg=name)

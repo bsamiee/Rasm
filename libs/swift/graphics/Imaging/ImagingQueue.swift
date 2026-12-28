@@ -9,7 +9,6 @@ internal import Foundation
 public import Host
 @unsafe @preconcurrency public import IOSurface
 public import ImageIO
-internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout

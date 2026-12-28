@@ -27,7 +27,7 @@
             "steady": 20.0,
             "density": 7140.0,
             "dissolving": 0.0041,
-            "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. Runoff of 1.9 to 2.5 g/(m² a) reported from Stockholm"
+            "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. Runoff of 1.9 to 2.5 g/(m² a) reported from Stockholm on panels at 45 degrees, which shed what the rain on that slope carries"
         },
         "copper": {
             "sulfur": { "loss": 0.0053, "exponent": 0.26, "humidity": 5.9, "reference": 283.15, "cooling": 0.126, "warming": -0.08 },
@@ -36,7 +36,7 @@
             "steady": 20.0,
             "density": 8960.0,
             "dissolving": 0.0024,
-            "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. Runoff of 1.2 to 1.5 g/(m² a) reported from Stockholm"
+            "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. Runoff of 1.2 to 1.5 g/(m² a) reported from Stockholm on panels at 45 degrees, which shed what the rain on that slope carries"
         },
         "bronze": { "base": "copper", "density": 8800.0 },
         "aluminum": {

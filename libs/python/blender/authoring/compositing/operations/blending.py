@@ -18,7 +18,7 @@ from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha
 from rasm.nodes.groups.definitions import group_input, node_group, NodeGroup
 from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.menus import MenuItems
+from rasm.nodes.interfaces.items import MenuItems
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Fixed, Socket
 from rasm.records.faults import accumulated, Outcome

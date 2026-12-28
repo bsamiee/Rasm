@@ -64,15 +64,15 @@ public struct MaterialPicker: View {
 private struct MaterialProof: View {
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
-    @State private var shown: (design: String?, outcome: Result<MaterialProgram?, RenderingError>)?
+    @State private var shown: (text: String?, outcome: Result<MaterialDesign?, RenderingError>)?
     let match: MaterialSearch.Match
     let search: MaterialSearch
     let studio: Studio?
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            switch shown.flatMap({ shown in shown.design == match.design ? shown.outcome : nil }) {
-            case .success(let program)?: program.map { program in MaterialPreview(program, spanning: match.width, by: studio) }
+            switch shown.flatMap({ shown in shown.text == match.design ? shown.outcome : nil }) {
+            case .success(let design)?: design.map { design in MaterialPreview(design, spanning: match.width, by: studio) }
             case .failure(let error)?: MaterialFailure(error: error)
             case nil: ProgressView { Text("Preparing material", bundle: .module) }.frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
             }
@@ -81,22 +81,13 @@ private struct MaterialProof: View {
                 Text(Measurement(value: Double(width), unit: UnitLength.meters), format: .measurement(width: .abbreviated, usage: .asProvided).locale(locale)).foregroundStyle(.theme(.secondary))
             }
             match.source.map { source in Text(verbatim: source).font(theme.typography.caption2).foregroundStyle(.theme(.secondary)) }
-        }.task(id: match.design) { await prepare() }
-    }
-
-    private func prepare() async {
-        do { try await Task.sleep(for: .seconds(theme.motion.micro.duration)) } catch { return }
-        do throws(RenderingError) {
-            shown = (match.design, .success(try await Self.program(of: match, in: search)))
-        } catch {
-            shown = error == .cancelled ? shown : (match.design, .failure(error))
+        }.task(id: match.design) {
+            do { try await Task.sleep(for: .seconds(theme.motion.micro.duration)) } catch { return }
+            shown = (match.design, await Self.design(of: match, in: search))
         }
     }
 
-    @concurrent private static func program(of match: MaterialSearch.Match, in search: MaterialSearch) async throws(RenderingError) -> MaterialProgram? {
-        switch try search.design(of: match) {
-        case let design?: try await MaterialProgram(design)
-        case nil: nil
-        }
+    @concurrent private static func design(of match: MaterialSearch.Match, in search: MaterialSearch) async -> Result<MaterialDesign?, RenderingError> {
+        Result { () throws(RenderingError) in try search.design(of: match) }
     }
 }

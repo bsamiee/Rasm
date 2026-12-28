@@ -36,9 +36,6 @@ typedef struct SUBJECT(pattern) material_scales {
     packed_float2 crown PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Half length and half width of that crown, around the spine where the neck starts") USUAL(0.002F, 0.03F);
     float skin PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Half the width of the bare skin at the bottom of the fold");
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Standard deviation of the slope of a scale's face") USUAL(0.0F, 0.04F);
-#ifdef __METAL_VERSION__
-    auto sized(const material_anatomy& body, const float2 center, const float own) const -> float;
-#endif
 } material_scales;
 
 typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_scaled_skin {
@@ -71,16 +68,13 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_scaled_skin {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_scales::sized(const material_anatomy& body, const float2 center, const float own) const -> float {
-    const float2 away = safe_div(center - float2(body.nape, 0.0F), float2(crown), float2(INFINITY));
-    return metal::exp2(spread * triangular_quantile(own) * M_LOG2E_F * metal::sqrt(6.0F) + pearl * metal::exp(-metal::length_squared(away)));
-}
-
 inline auto material_scaled_skin::operator()(const Surface_state held) const -> Surface_state {
     const auto scaled = [&] {
         const Skin_place skin = anatomy.mapped(held.stock, branch(seed, 0U));
-        const Row_element member =
-            scales.rows.nearest(skin, {scales.corner, scales.overlap}, branch(seed, 1U), [&](const float2 center, const float own) { return scales.sized(anatomy, center, own); });
+        const Row_element member = scales.rows.nearest(skin, scales.corner, scales.overlap, branch(seed, 1U), [&](const float2 center, const float own) {
+            const float2 away = safe_div(center - float2(anatomy.nape, 0.0F), float2(scales.crown), float2(INFINITY));
+            return metal::exp2(scales.spread * triangular_quantile(own) * M_LOG2E_F * metal::sqrt(6.0F) + scales.pearl * metal::exp(-metal::length_squared(away)));
+        });
         const Dual<2> pixel = skin.pixel;
         const float2 half_extent = member.half_extent;
         const float narrow = metal::min(half_extent.x, half_extent.y);

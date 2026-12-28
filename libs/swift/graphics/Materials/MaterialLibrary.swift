@@ -32,6 +32,15 @@ public import ShadingLayout
 
         public func measurement(_ number: Double) -> Measurement<Dimension>? { unit.dimension.map { dimension in Measurement(value: number, unit: dimension) } }
 
+        public var displayUnit: Dimension? {
+            switch unit {
+            case parameter_unit_meter: usual.upperBound < 1 ? UnitLength.millimeters : UnitLength.meters
+            case parameter_unit_radian: UnitAngle.degrees
+            case parameter_unit_kelvin: UnitTemperature.celsius
+            default: unit.dimension
+            }
+        }
+
         public func number<Unit: Dimension>(_ measurement: Measurement<Unit>) -> Double? { (unit.dimension as? Unit).map { dimension in measurement.converted(to: dimension).value } }
     }
 

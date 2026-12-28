@@ -159,7 +159,7 @@ template <typename Table>
     const float held = covered * ink.a;
     const auto shone = [&] {
         const float3 light = table_missing(shine) ? ink.rgb : ramp_sample(shine, 0U, shine.get_width(), 0.0F, ink.a).rgb;
-        const float around = forward > 0.0F ? metal::fma(forward, shading::draine(tone.cosine, {lean, 0.0F}) / shading::isotropic_phase, 1.0F) : 1.0F;
+        const float around = forward > 0.0F ? metal::fma(forward, metal_phase_lobe{lean, 0.0F}(tone.cosine) / shading::isotropic_phase, 1.0F) : 1.0F;
         return light * (around * metal::exp2(level - shadow * tone.shaded));
     };
     return {held > 0.0F ? shone() : float3(0.0F), held, float3(extinction)};
