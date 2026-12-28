@@ -240,7 +240,7 @@ template <typename Through>
     const uint index = grid_index().x;
     const effect_volume held = volumes[index];
     const shading::Medium<> medium = shading::medium_of(held.medium);
-    const Steam_mixing mixing = Steam_mixing::of(held.steam, held.air);
+    const Steam_mixing mixing = Steam_mixing::of(held.vapor, held.air);
     output[index] = Volume_matter{
         .box = Volume_box::of(held.place, float3(held.size), held.form == effect_volume_form_flame ? flame_foot : float3(0.0F)),
         .density = Volume_box::of(held.density),
@@ -255,7 +255,7 @@ template <typename Through>
         .condensed = {},
         .stated = held
     };
-    each(Steps<volume_steam_steps + 1U>(held.steam.temperature > 0.0F ? volume_steam_steps + 1U : 0U), [&](const uint step) {
+    each(Steps<volume_steam_steps + 1U>(held.vapor.temperature > 0.0F ? volume_steam_steps + 1U : 0U), [&](const uint step) {
         const float root = float(step) / float(volume_steam_steps);
         output[index].condensed[step] = mixing.drops(root * root);
     });

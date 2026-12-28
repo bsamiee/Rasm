@@ -302,11 +302,11 @@ struct Volumes {
     auto given(const device Volume_matter& held, const float3 point) const -> float {
         const float level = held.stated.density.picture.slot != 0U ? metal::max(value(held.density, held.stated.density, point), 0.0F) : 1.0F;
         const auto condensed = [&] {
-            const float place = metal::sqrt(metal::saturate(level / held.stated.steam.undiluted)) * float(volume_steam_steps);
+            const float place = metal::sqrt(metal::saturate(level / held.stated.vapor.undiluted)) * float(volume_steam_steps);
             const uint step = metal::min(uint(place), volume_steam_steps - 1U);
             return metal::mix(held.condensed[step], held.condensed[step + 1U], place - float(step));
         };
-        return held.stated.steam.temperature > 0.0F ? condensed() : level;
+        return held.stated.vapor.temperature > 0.0F ? condensed() : level;
     }
 
     MEANING("Density with billows on the surface of what light does not pass, which rises within the depth of their edge to what stands behind it") auto billowing(

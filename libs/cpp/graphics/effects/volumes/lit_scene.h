@@ -127,7 +127,7 @@ typedef struct SUBJECT(light) effect_volume {
     float air PARAMETER(parameter_unit_kelvin, 1.0F, 1000.0F, "Temperature of the air around it") USUAL(250.0F, 310.0F) SUBJECT(light);
     effect_fire fire SUBJECT(light);
     effect_flame flame;
-    effect_steam steam MEANING("Moist gas that mixes with the air around it. The density given says how much of it is left, and what shows is the water that condenses, in kg/m3");
+    effect_steam vapor MEANING("Moist gas that mixes with the air around it. The density given says how much of it is left, and what shows is the water that condenses, in kg/m3");
     uint32_t reserved;
 } effect_volume;
 
