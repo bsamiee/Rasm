@@ -93,7 +93,7 @@ public static class Calls {
         => Each(
             toSeq(values.OfType<IDisposable>().Distinct<IDisposable>(ReferenceEqualityComparer.Instance))
                 .Filter(static value => value is not CommonObject { Disposed: true } and not CommonObject { IsDocumentControlled: true }),
-            static (value, _) => Try.lift(fun(value.Dispose)).Run()).Map(static _ => unit).ThrowIfFail();
+            static (value, _) => Try.lift(value.Dispose).Run()).Map(static _ => unit).ThrowIfFail();
 
     // --- [SCOPES]
 
