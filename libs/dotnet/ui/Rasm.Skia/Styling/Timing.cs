@@ -7,8 +7,6 @@ namespace Rasm.Skia.Styling;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Timing {
-    private static readonly TimingCurve s_cut = new TimingCurve.Instant();
-
     public TimingCurve Tone { get; init; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(140), Easing.EaseOut);
     public TimingCurve Fade { get; init; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(220), Easing.EaseOut);
     public TimingCurve Move { get; init; } = new TimingCurve.Spring(NodaTime.Duration.FromMilliseconds(360)) { Bounce = Bounce.Create(0.1f) };
@@ -25,10 +23,10 @@ public sealed record Timing {
             this,
             full: static timing => timing,
             less: static timing => timing.Reduced(timing.Tone.Reduced(), timing.Fade.Reduced(), timing.Hue.Reduced()),
-            none: static timing => timing.Reduced(s_cut, s_cut, s_cut));
+            none: static timing => timing.Reduced(TimingCurve.Instant, TimingCurve.Instant, TimingCurve.Instant));
 
     private Timing Reduced(TimingCurve tone, TimingCurve fade, TimingCurve hue)
-        => this with { Tone = tone, Fade = fade, Move = fade, Hue = hue, Throw = fade, Roles = Roles.Map(curve => curve.Animates ? fade : s_cut) };
+        => this with { Tone = tone, Fade = fade, Move = fade, Hue = hue, Throw = fade, Roles = Roles.Map(curve => curve.Animates ? fade : TimingCurve.Instant) };
 }
 
 public sealed record MotionSample<T>(Key Target, T Value, NodaTime.Duration Elapsed, double Velocity) where T : notnull;
@@ -88,8 +86,6 @@ public closed record Entrance {
 }
 
 public closed record TimingCurve {
-    public sealed record Instant : TimingCurve;
-
     public sealed record Eased(NodaTime.Duration Length, Easing Easing) : TimingCurve {
         public Option<double> Initial { get; init; }
     }
@@ -115,11 +111,12 @@ public closed record TimingCurve {
 
     private static readonly Factor s_atRest = Factor.Create(0.001f);
 
+    public static TimingCurve Instant { get; } = new Eased(NodaTime.Duration.Zero, Easing.Linear);
+
     public bool Animates => Duration > NodaTime.Duration.Zero;
 
     private NodaTime.Duration Duration
         => this switch {
-            Instant => NodaTime.Duration.Zero,
             Eased eased => eased.Length,
             Spring spring => spring.Response,
             Decay decay => decay.HalfLife,
@@ -137,7 +134,7 @@ public closed record TimingCurve {
                     (sampled.Slope + carried * left * left * (1d - 4d * spent)) / seconds),
             Spring spring => Moved(spring.Bounce.Damping, double.Tau / spring.Response.TotalSeconds, elapsed, spring.Initial, spring.Rest),
             Decay decay => Moved(1d, decay.Rate, elapsed, decay.Initial, decay.Rest),
-            Instant or Eased => None,
+            Eased => None,
         };
 
     public bool Settled(NodaTime.Duration elapsed)
@@ -145,17 +142,16 @@ public closed record TimingCurve {
 
     internal TimingCurve Reduced()
         => this switch {
-            Instant => this,
             Eased { Easing: { Y1: >= 0d and <= 1d, Y2: >= 0d and <= 1d } } eased => eased with { Initial = None },
             Eased or Spring or Decay => new Eased(Duration, Easing.EaseOut),
         };
 
     public TimingCurve WithVelocity(double velocity)
         => (this, double.IsFinite(velocity) ? velocity : 0d) switch {
+            ({ Animates: false }, _) => this,
             (Spring spring, var initial) => spring with { Initial = initial },
             (Decay decay, var initial) => decay with { Initial = initial },
             (Eased eased, var initial) => eased with { Initial = Some(initial).Filter(static rate => rate is not 0d) },
-            (Instant, _) => this,
         };
 
     private static Option<(double Progress, double Rate)> Moved(double damping, double rate, NodaTime.Duration elapsed, double initial, Factor rest)

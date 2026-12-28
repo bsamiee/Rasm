@@ -178,7 +178,6 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     private readonly WidgetHistory _history;
     private readonly Shaping _shaping;
-    private static readonly TimingCurve s_instant = new TimingCurve.Instant();
 
     private WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, Func<Key, Key> keyed,
         RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme, Option<Key> hovered, Option<SessionView> session,
@@ -265,11 +264,11 @@ public sealed record WidgetState<TState> where TState : notnull {
         => Transitions.Sample(TransitionKey(key), target, Theme.Map(theme => theme.Motion.Map(
             full: curve,
             less: (fades, curve) switch {
-                (false, _) => s_instant,
+                (false, _) => TimingCurve.Instant,
                 (true, TimingCurve.Spring or TimingCurve.Decay) => theme.Timing.Fade,
                 (true, _) => curve,
             },
-            none: s_instant)).IfNone(curve), at, accepts);
+            none: TimingCurve.Instant)).IfNone(curve), at, accepts);
 
     public MotionSample<T> Sample<T>(Key key, Morph<T> track, NodaTime.Duration at) where T : notnull, IInterpolated<T>
         => WidgetMotion.Sample(TransitionKey(key), track, at);

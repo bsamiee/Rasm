@@ -271,7 +271,7 @@ internal sealed record Tweens {
         Option<Morph<Tween>> Moved(Morph<Tween> open)
             => Some(full ? open.Retargeted(target, now, curve) : new Morph<Tween>(target with { Alpha = open.At(now).Alpha }, target, now, curve))
                 .Filter(static moved => moved.Curve.Animates && moved.From != moved.To);
-        Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant());
+        Morph<Tween> Rested(Tween from) => new(from, from, now, TimingCurve.Instant);
         return Transitions.Find(layout.Path).Match(
             Some: Moved,
             None: () => prior.Index.Find(layout.Path).Match(
@@ -362,7 +362,7 @@ internal sealed record Tweens {
 
     private static HashMap<LiveState, Morph<Fraction>> Faded(PaneTree tree, HashMap<LiveState, Morph<Fraction>> fades,
         LiveState key, HashSet<LiveState> active, NodaTime.Duration now) {
-        TimingCurve curve = Bounds(tree, key).Map(static held => held.Curve).IfNone(() => new TimingCurve.Instant());
+        TimingCurve curve = Bounds(tree, key).Map(static held => held.Curve).IfNone(TimingCurve.Instant);
         Fraction target = active.Contains(key) ? Fraction.MaxValue : Fraction.MinValue;
         Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve))
             .IfNone(() => new Morph<Fraction>(target.Complement, target, now, curve));

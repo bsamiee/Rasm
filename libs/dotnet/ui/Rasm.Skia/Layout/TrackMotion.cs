@@ -10,7 +10,6 @@ public sealed record TrackSample(Key Target, TrackPartition Value, NodaTime.Dura
 }
 
 public sealed record TrackMotion {
-    private static readonly TimingCurve s_instant = new TimingCurve.Instant();
     private readonly Seq<TimingCurve> _curves;
     private Option<(double From, double To)> Extents { get; init; }
 
@@ -25,7 +24,7 @@ public sealed record TrackMotion {
         => (Target, From, Value, _curves, Start, Curve, Keys) = (target, from, to, curves, start, curve, keys);
 
     public static TrackMotion Settled(Key target, TrackPartition partition, NodaTime.Duration now, Seq<Key> keys = default)
-        => new(target, partition, partition, [], now, s_instant, keys.Strict());
+        => new(target, partition, partition, [], now, TimingCurve.Instant, keys.Strict());
 
     public static TrackMotion Between(Key target, TrackPartition from, TrackPartition to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default)
         => curve.Animates && from.Count == to.Count && from != to
@@ -86,7 +85,7 @@ public sealed record TrackMotion {
             double after = extent.IfNone(1d);
             double velocityScale = sample.PointExtent.IsNone ? before : 1d;
             Seq<TimingCurve> curves = sample.Value.Edges.Zip(to.Edges, (start, end) => end * after - start * before)
-                .Zip(sample.Velocities, (change, rate) => change is 0d ? s_instant : curve.WithVelocity(velocityScale * rate / change)).Strict();
+                .Zip(sample.Velocities, (change, rate) => change is 0d ? TimingCurve.Instant : curve.WithVelocity(velocityScale * rate / change)).Strict();
             return curves.ForAll(static item => !item.Animates)
                 ? AtTarget() : new TrackMotion(target, sample.Value, to, curves, now, curve, order) { Extents = extent.Map(_ => (before, after)) };
         }

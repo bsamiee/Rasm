@@ -276,7 +276,7 @@ public closed record Motion {
 
     internal static Fin<rhino_transition> Timed(TimingCurve timing, bool lessMotion, bool fades = true)
         => (timing, lessMotion, fades) switch {
-            (TimingCurve.Instant, _, _) or (_, true, false) => new rhino_transition(),
+            ({ Animates: false }, _, _) or (_, true, false) => new rhino_transition(),
             (TimingCurve.Spring or TimingCurve.Decay, true, true) => Timed(s_reduced, lessMotion: false),
             (TimingCurve.Eased { Length: var length, Easing: var easing }, _, _) => new rhino_transition {
                 seconds = length.TotalSeconds,

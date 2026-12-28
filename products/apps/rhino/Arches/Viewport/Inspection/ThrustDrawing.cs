@@ -57,7 +57,6 @@ internal static class ThrustDrawing {
 
     private static readonly Key s_joint = new Key.Named(nameof(SelectedBed));
     private static readonly MotionCycle s_arrival = MotionCycle.Validated(NodaTime.Duration.FromSeconds(2.4d), repetitions: 3).ThrowIfFail();
-    private static readonly TimingCurve s_instant = new TimingCurve.Instant();
 
     private static readonly ColorBinding s_witness = Tone(Color.FromArgb(200, 60, 160), Color.FromArgb(254, 170, 232));
     private static readonly ColorBinding s_compression = Tone(Color.FromArgb(23, 83, 144), Color.FromArgb(115, 190, 250));
@@ -138,7 +137,7 @@ internal static class ThrustDrawing {
         Option<int> prior = state.Inspecting && primary ? state.Destination<BayFocus>(focus).Map(static bay => bay.Index) : None;
         int selectedBay = (picked.Map(static held => held.Bay) | (edited | stone).Map(static _ => 0) | prior)
             .Filter(index => index >= 0 && index < bays.Count).IfNone(middle);
-        int pinnedBay = primary ? state.Sampled(focus, new BayFocus(selectedBay), s_instant).Index : selectedBay;
+        int pinnedBay = primary ? state.Sampled(focus, new BayFocus(selectedBay), TimingCurve.Instant).Index : selectedBay;
         Widget drawing = Monoid.combine((stoneReadout ? bays.Take(1) : bays).Map((bay, index) => ThrustSolutions.Known(bay).Match(
             Some: result => result.Match(Succ: standing => DrawBay(bay, index, standing), Fail: error => Status(Unavailable(bay, error))),
             None: () => ThrustSolutions.Prepare(bay) + Status(Notice(bay, "Calculating thrust", GuideDrawing.Ink)))));
@@ -338,7 +337,7 @@ internal static class ThrustDrawing {
                 Toward = inside ? None : Some(row ? new Vector2d(0d, 1d) : new Vector2d(1d, 0d)),
                 KeepClear = view.Screen.Project(anchor.Top).ToSeq()
                     + (state.Hovered.IsSome && SelectedBed(state.Hovered, owner).IsNone ? state.PointerIn(view.Screen.Id).ToSeq() : []),
-                Glide = s_instant,
+                Glide = TimingCurve.Instant,
             };
             return siting.Place(state, view.Viewport, view.Screen, slot, source, ink, view.Occupied).ToOption().Flatten()
                 .Map(pose => Plot(pose.Anchor) + Details(view.Avoiding(pose))).IfNone(Unplaced) + Bearings(standing, arch, scale, font);

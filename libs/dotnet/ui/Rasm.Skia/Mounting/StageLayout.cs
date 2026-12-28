@@ -324,7 +324,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 new Tween(pane.Frame.Frame, Fraction.MaxValue),
                 (Map.Frame(pane.Frame.Pane).IsSome || Closing.ContainsKey(pane.Frame.Pane),
                     Thrown(pane.Content), resizing || grip.Exists(held => held.Owner.Head == Some(pane.Frame.Pane)), pane.Laid.Tree.Layout.Style.Motion == MotionLevel.Full) switch {
-                        (_, _, true, _) or (true, _, false, false) => new TimingCurve.Instant(),
+                        (_, _, true, _) or (true, _, false, false) => TimingCurve.Instant,
                         (true, true, false, true) => Tweens.Timed(pane.Laid.Tree.Layout).Throw,
                         (true, false, false, true) => Tweens.Timed(pane.Laid.Tree.Layout).Move,
                         (false, _, false, _) => Curve(pane.Content, pane.Frame, pane.Laid.Tree.Layout),
@@ -401,7 +401,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     private static TimingCurve Curve(PaneContent content, PaneFrame frame, LayoutNode root)
         => (root.Style.Motion == MotionLevel.Full, Arrival(content, frame)) switch {
-            (_, Entrance.Cut) => new TimingCurve.Instant(),
+            (_, Entrance.Cut) => TimingCurve.Instant,
             (false, Entrance) or (true, Entrance.Fade) => Tweens.Timed(root).Fade,
             (true, Entrance.Slide or Entrance.Grow) => Tweens.Timed(root).Move,
         };
