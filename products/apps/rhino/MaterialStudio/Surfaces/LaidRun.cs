@@ -1,7 +1,6 @@
 using System.Numerics;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Prepared;
-using NetTopologySuite.Index.Strtree;
 using NetTopologySuite.Operation.Union;
 using Rasm.Editing;
 using Rasm.Geometry;
@@ -160,7 +159,7 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
             long Whole(double length) => long.CreateSaturating(double.Round(length / tolerance, MidpointRounding.ToEven));
         }
 
-        internal Seq<Polyline> Drawn(STRtree<LineString> lines) {
+        internal Seq<Polyline> Drawn(NetTopologySuite.Index.Strtree.STRtree<LineString> lines) {
             IPreparedGeometry face = PreparedGeometryFactory.Prepare(Region);
             return toSeq(lines.Query(Region.EnvelopeInternal)).Filter(face.Intersects).Map(line => face.Covers(line) ? line : line.Intersection(Region))
                 .Bind(static kept => toSeq(Range(0, kept.NumGeometries)).Map(kept.GetGeometryN)).Filter(static part => part.Length > 0d)
@@ -189,7 +188,7 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
         => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, ArcPolygon.Rectangle(Box.MinX, Box.MinY, Box.MaxX, Box.MaxY))).Map(pieces => this with { Read = pieces, Order = Counted(pieces) });
 
     internal Seq<Polyline> Drawn(bool middles) {
-        STRtree<LineString> lines = new();
+        NetTopologySuite.Index.Strtree.STRtree<LineString> lines = new();
         _ = LaidSurface.Lines(Read, middles, Slack).Iter(line => {
             LineString drawn = GeometryFactory.Default.CreateLineString([.. line.Map(Corner)]);
             lines.Insert(drawn.EnvelopeInternal, drawn);
@@ -198,7 +197,7 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
     }
 
     private MaterialOrder Counted(MaterialPieces read) {
-        STRtree<MaterialPiece> units = new();
+        NetTopologySuite.Index.Strtree.STRtree<MaterialPiece> units = new();
         _ = toSeq(read.Pieces.DistinctBy(static piece => (piece.Element, piece.Place))).Iter(piece => units.Insert(new Envelope(Middle(piece)), piece));
         return new([], toSeq(Facets.Bind(facet => {
             IPreparedGeometry face = PreparedGeometryFactory.Prepare(facet.Region);

@@ -83,8 +83,8 @@ internal sealed class ModelScene {
     private readonly Tolerances _tolerances;
     private readonly double _meters;
     private readonly Point3d _origin;
-    private readonly Ref<HashMap<Guid, Owned<Shape>>> _shapes = Ref(HashMap<Guid, Owned<Shape>>());
-    private readonly Ref<Option<Owned<Sky>>> _sky = Ref(Option<Owned<Sky>>.None);
+    private readonly LanguageExt.Ref<HashMap<Guid, Owned<Shape>>> _shapes = Ref(HashMap<Guid, Owned<Shape>>());
+    private readonly LanguageExt.Ref<Option<Owned<Sky>>> _sky = Ref(Option<Owned<Sky>>.None);
     private readonly Atom<HashMap<uint, Cover>> _read = Atom(HashMap<uint, Cover>());
     private readonly Atom<Stated> _stated;
     private readonly Atom<Model> _model;
