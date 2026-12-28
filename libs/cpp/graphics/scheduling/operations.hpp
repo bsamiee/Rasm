@@ -97,6 +97,10 @@ private:
     std::shared_ptr<Cache> cache_;
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure>;
+
 }
 
 struct graphics_session {
