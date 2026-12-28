@@ -51,7 +51,7 @@
     constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 pixel = grid_position();
     const float2 center = graphics::shading::sample_position(pixel);
-    const uint2 extent = metal::is_null_texture(picture) ? texture_extent(deposits) : texture_extent(picture);
+    const uint2 extent = !metal::is_null_texture(picture) ? texture_extent(picture) : !metal::is_null_texture(deposits) ? texture_extent(deposits) : texture_extent(contacts);
     const float4 stroke = strokes.sample(lookup, center / float2(extent));
     const float coverage = metal::saturate(stroke.x);
     const bool placed_along = !metal::is_null_texture(places);
