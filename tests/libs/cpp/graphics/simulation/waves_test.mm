@@ -13,7 +13,7 @@
 #include <ranges>
 #include <vector>
 
-#include "../library.hpp"
+#include "library.hpp"
 #include "graphics/simulation/waves.h"
 
 namespace {
