@@ -9,6 +9,7 @@ using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Forming;
