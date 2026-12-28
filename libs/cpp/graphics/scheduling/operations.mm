@@ -462,7 +462,7 @@ private:
     auto timed(const Queue& queue, const Section& section, scheduling_pass stated) const -> std::expected<double, Failure>;
 
     auto lasting(const Operation& operation, const scheduling_resource& content, MTLTextureUsage usage) const -> std::expected<id<MTLResource>, Failure> {
-        return operation.allocate ? operation.allocate(content, shape_of(content, usage)) : allocated(memory_, content, usage);
+        return operation.allocate ? operation.allocate(content, shape_of(content, usage | MTLTextureUsageShaderRead)) : allocated(memory_, content, usage);
     }
 
     static auto bound(const Operation& operation, std::uint32_t role) -> std::optional<Bound&> {
