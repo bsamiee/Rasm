@@ -29,7 +29,8 @@ internal sealed class ModelSights(RhinoDoc document) {
 
     private const int Earlier = 2;
 
-    private readonly Atom<Seq<(Look Look, bool Own)>> _looks = Atom(Seq<(Look Look, bool Own)>());
+    private readonly Lock _gate = new();
+    private Seq<Look> _looks;
 
     [Description("Those of the model now. Its document holds them until it changes or closes")]
     internal static IO<ModelSights> Of(RhinoDoc doc)
@@ -59,20 +60,23 @@ internal sealed class ModelSights(RhinoDoc document) {
             | @catch(error => !RhinoResults.NotCancelled(error) && !cancellation.IsCancellationRequested, _ => Seen(asked.Filter(look.Shows).Strict()))
             | @catch(static error => error.Only(RhinoReason.Unavailable), _ => SightedScene.Read(document, look.Sights));
 
-    private Seq<(Look Look, bool Own)> Shared(Seq<SceneSight> asked, EnvIO caller)
-        => _looks.Swap(rows => {
-            Seq<Look> prior = rows.Map(static row => row.Look);
-            Seq<Look> held = prior.Filter(look => asked.Exists(look.Shows)).Strict();
+    private Seq<(Look Look, bool Own)> Shared(Seq<SceneSight> asked, EnvIO caller) {
+        lock (_gate) {
+            Seq<Look> held = _looks.Filter(look => asked.Exists(look.Shows)).Strict();
             Seq<SceneSight> missing = asked.Filter(sight => !held.Exists(look => look.Shows(sight))).Strict();
-            Seq<Look> earlier = prior.Filter(look => !asked.Exists(look.Shows)).Take(Earlier);
-            Seq<(Look Look, bool Own)> kept = (held + earlier).Map(static look => (Look: look, Own: false)).Strict();
-            return missing.IsEmpty ? kept : (Look: Made(missing, caller), Own: true).Cons(kept);
-        }).Filter(row => asked.Exists(row.Look.Shows)).Strict();
+            Seq<Look> made = missing.IsEmpty ? [] : [Made(missing, caller)];
+            _looks = (made + held + _looks.Filter(look => !asked.Exists(look.Shows)).Take(Earlier)).Strict();
+            return (made.Map(static look => (Look: look, Own: true)) + held.Map(static look => (Look: look, Own: false))).Strict();
+        }
+    }
 
     private Look Made(Seq<SceneSight> sights, EnvIO caller) {
         Look? made = null;
         made = new(sights, new AsyncLazy<HashMap<SceneSight, (Camera Camera, Picture Depth)>>(() => SightedScene.Read(document, sights).Ensuring(outcome => when(outcome.IsFail,
-            _looks.SwapIO(rows => rows.Filter(row => !ReferenceEquals(row.Look, made)).Strict()).Map(unit)).As()).RunAsync(caller).AsTask(), joinableTaskFactory: null));
+            IO.lift(() => {
+                lock (_gate)
+                    _looks = _looks.Filter(row => !ReferenceEquals(row, made)).Strict();
+            })).As()).RunAsync(caller).AsTask(), joinableTaskFactory: null));
         return made;
     }
 }
