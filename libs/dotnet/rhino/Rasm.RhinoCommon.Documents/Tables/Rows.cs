@@ -21,6 +21,8 @@ public sealed partial class Prune {
 public readonly union ComponentRef<T>(Guid, int, string) where T : ModelComponent {
     private static ModelComponentType Kind { get; } = ManifestTable.GetModelComponentTypeFromGenericType<T>();
 
+    internal Error Missing => Fault.Of(RhinoReason.Missing, (Address: Value, Kind));
+
     public IO<Option<T>> TryFind(RhinoDocCommonTable<T> table, bool deleted = false)
         => (this switch {
             Guid id => IO.lift(() => Optional(table.Document.Manifest.FindId<T>(id))),
@@ -31,15 +33,14 @@ public readonly union ComponentRef<T>(Guid, int, string) where T : ModelComponen
         }).Map(found => found.Filter(row => deleted || !row.IsDeleted));
 
     public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false) {
-        object? address = Value;
-        return TryFind(table, deleted).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, (Address: address, Kind)))));
+        Error missing = Missing;
+        return TryFind(table, deleted).Bind(found => IO.lift(found.ToFin(missing)));
     }
 
-    internal IO<T> Put(IO<T> lookup, IO<Option<T>> tryLookup, Func<T, IO<T>> change, Func<string, IO<T>> create)
-        => this switch {
-            Guid or int => lookup.Bind(change),
-            string name => tryLookup.Bind(found => found.Match(Some: change, None: () => create(name))),
-        };
+    internal IO<T> Put(IO<Option<T>> lookup, Func<T, IO<T>> change, Func<string, IO<T>> create) {
+        IO<T> absent = this is string name ? create(name) : IO.fail<T>(Missing);
+        return lookup.Bind(found => found.Match(Some: change, None: () => absent));
+    }
 }
 
 public sealed record ComponentIdentity(Guid Id, ModelComponentType Type) {

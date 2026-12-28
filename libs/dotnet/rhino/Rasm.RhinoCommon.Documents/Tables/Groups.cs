@@ -68,7 +68,7 @@ public static class Groups {
     public static IO<Group> Put(RhinoDoc doc, ComponentRef<Group> address, GroupSpec spec)
         => Commits.Write(doc,
             spec.Resolve(doc).Bind(members => address.Put(
-                Find(doc, address), TryFind(doc, address), held => Changed(doc, held, spec.Name, members).Map(changed => changed.IfNone(held)), _ => Added(doc, spec.Name, members))));
+                TryFind(doc, address), held => Changed(doc, held, spec.Name, members).Map(changed => changed.IfNone(held)), _ => Added(doc, spec.Name, members))));
 
     public static IO<Group> Add(RhinoDoc doc, GroupSpec spec)
         => Commits.Write(doc, spec.Resolve(doc).Bind(members => Added(doc, spec.Name, members)));

@@ -107,10 +107,10 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     protected override RhinoDocCommonTable<Linetype> Host(RhinoDoc doc) => doc.Linetypes;
 
-    public override IO<Linetype> Find(RhinoDoc doc, ComponentRef<Linetype> address)
+    protected override IO<Option<Linetype>> Located(RhinoDoc doc, ComponentRef<Linetype> address, bool deleted)
         => address switch {
-            int index when index < 0 => IO.lift(() => Conversions.Required(doc.Linetypes.FindIndex(index), subject: index)).OnMainThread,
-            Guid or int or string => base.Find(doc, address),
+            int index when index < 0 => IO.lift(() => Optional(doc.Linetypes.FindIndex(index))).OnMainThread,
+            Guid or int or string => base.Located(doc, address, deleted),
         };
 
     protected override Linetype Fresh() => new();
