@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { assertInstanceOf } from '@effect/vitest/utils';
+import { assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
@@ -22,29 +22,30 @@ const installed = (name: string, identifier: string, options: Partial<Pick<Insta
     Installation.make({ url: new URL(`file:///Applications/${options.folder === undefined ? '' : `${options.folder}/`}${options.bundleFile ?? name}.app/`), identifier, name, ...Struct.pick(options, ['bundleName', 'activationPolicy', 'claim']), activationPolicy: options.activationPolicy ?? 'regular' });
 
 const application = (installation: Installation, product = installation.identifier) => ApplicationCatalog.Application.make({ ...Struct.pick(installation, Struct.keys(Installation.fields)), product, channel: Option.none(), drivenBy: Option.none() });
+const running = ({ identifier, url }: Installation, instance: string) =>
+    Instance.make({ instance: Instance.fields.instance.make(instance), identifier, url, state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) });
 const listing = (installations: readonly Installation[], unreadable: readonly AutomationError[] = []): typeof Installation.Listing.Type => ({ installations, unreadable });
 const openCatalog = Effect.fnUntraced(function* <E extends Error = never>(
-    initial: typeof Installation.Listing.Type,
+    initial: typeof Installation.Listing.Type | undefined,
     {
         additional = [],
-        instances = [],
+        instances = Result.succeed([]),
         identify,
-    }: { readonly additional?: readonly Installation[]; readonly instances?: readonly Instance[]; readonly identify?: (offer: (listed: typeof Installation.Listing.Type) => Effect.Effect<unknown>) => NonNullable<Parameters<typeof ApplicationCatalog.make<E>>[0]>['identify'] } = {},
+    }: { readonly additional?: readonly Installation[]; readonly instances?: typeof AutomationRpcs.Event.cases.instances.Type.read; readonly identify?: (offer: (listed: typeof Installation.Listing.Type) => Effect.Effect<unknown>) => NonNullable<Parameters<typeof ApplicationCatalog.make<E>>[0]>['identify'] } = {},
 ) {
     const [pushes, searchCount, logs] = yield* Effect.all([Queue.unbounded<typeof AutomationRpcs.Event.Type>(), Ref.make(0), Queue.unbounded<Logger.Options<unknown>>()]);
     const offer = ({ installations, unreadable }: typeof Installation.Listing.Type) => Queue.offer(pushes, AutomationRpcs.Event.cases.installations.make({ installations, unreadable }));
-    yield* offer(initial);
-    yield* Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(instances) }));
+    yield* initial === undefined ? Effect.void : offer(initial);
+    yield* Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: instances }));
     const handlers = AutomationRpcs.toLayer({
         ...Struct.Record(['installationsOpening', 'dictionary', 'pasteboard', 'watch', 'release', 'activate', 'quit', 'interface', 'query', 'intern', 'act', 'execute', 'capture', 'screen', 'scale', 'diagnostics'], () => Effect.die(new Error('unexpected host call'))),
         launch: () => Stream.die(new Error('unexpected launch')),
         subscribe: () => Stream.fromQueue(pushes).pipe(Stream.mapEffect((event) => Effect.orDie(encodeEvent(event)))),
         installations: ({ name }) => Effect.as(Ref.update(searchCount, Number.increment), listing(additional.filter((row) => row.name === name || row.identifier === name))),
-        installation: ({ url }) =>
-            Effect.fromOption(
-                Array.findFirst(additional, (row) => row.url.href === url.href),
-                () => AutomationError.of({ _tag: 'absent' }, url.href),
-            ),
+        installation: ({ url }) => Effect.andThen(Ref.update(searchCount, Number.increment), Effect.fromOption(
+            Array.findFirst(additional, (row) => row.url.href === url.href),
+            () => AutomationError.of({ _tag: 'absent' }, url.href),
+        )),
     });
     const context = yield* ApplicationCatalog.layer({ identify: identify?.(offer) }).pipe(
         Layer.provideMerge(AutomationClient.layerHandlers.pipe(Layer.provide(handlers))),
@@ -58,7 +59,7 @@ const openCatalog = Effect.fnUntraced(function* <E extends Error = never>(
         yield* Queue.offer(pushes, AutomationRpcs.Event.cases.instances.make({ read: Result.succeed(rows) }));
         yield* Fiber.join(applied);
     });
-    return { service: Context.get(context, ApplicationCatalog), offer, list, logs, searches: Ref.get(searchCount) };
+    return { service: Context.get(context, ApplicationCatalog), instancesRead: client.instances.get, offer, list, logs, searches: Ref.get(searchCount) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -66,9 +67,13 @@ const openCatalog = Effect.fnUntraced(function* <E extends Error = never>(
 describe('ApplicationCatalog.Location', () => {
     it.each([
         { raw: '/Applications/Canvas & Ink.app', href: 'file:///Applications/Canvas%20&%20Ink.app' },
+        { raw: '/Applications/Canvas #1 50%.app', href: 'file:///Applications/Canvas%20%231%2050%25.app' },
         { raw: 'file:///Applications/Canvas.app/', href: 'file:///Applications/Canvas.app/' },
+        { raw: 'https://example.org/art%20file?view=1#tools', href: 'https://example.org/art%20file?view=1#tools' },
     ])('decodes $raw to $href', ({ raw, href }) => {
-        assert.strictEqual(location(raw).href, href);
+        const url = location(raw);
+        assert.strictEqual(url.href, href);
+        assert.strictEqual(Schema.encodeSync(ApplicationCatalog.Location)(url), href);
     });
 
     it.each(['Canvas.app', ''])('rejects non-URL relative location %j', (raw) => {
@@ -157,20 +162,35 @@ describe(ApplicationCatalog, () => {
     const claim = { prefixes: ['example.canvas.'], server: 'canvas-provider', scope: 'drawing' };
     const agent = installed('Background Agent', 'example.agent', { activationPolicy: 'prohibited', claim: Option.some(claim) });
     const owned = installed('Shapes', 'example.canvas.shapes');
-    const archive = installed('Archived Canvas', 'example.archive', { folder: 'Archive' });
+    const archive = installed('Archived Canvas', 'example.canvas.archive', { folder: 'Archive' });
 
     it.effect(
-        'leaves out background agents, whose claims still name the server driving an application',
+        'admits process reads before applications arrive and preserves claims from hidden agents',
         Effect.fnUntraced(function* () {
-            const { service } = yield* openCatalog(listing([editor, agent, palette, owned]));
+            const identified = yield* Ref.make(0);
+            const { service, instancesRead, offer } = yield* openCatalog(undefined, {
+                instances: Result.succeed([running(editor, '42@100')]),
+                identify: () => (rows) => Effect.as(Ref.update(identified, Number.increment), rows.map((row) => application(row))),
+            });
+            const entries = yield* Effect.forkChild(service.entries, { startImmediately: true });
+            const bundles = yield* Effect.forkChild(service.byBundle, { startImmediately: true });
+            const driver = yield* Effect.forkChild(service.drivenBy(owned.identifier), { startImmediately: true });
+            assert.deepStrictEqual((yield* instancesRead).running.map(Struct.get('instance')), ['42@100']);
+            assertUndefined(entries.pollUnsafe());
+            assertUndefined(bundles.pollUnsafe());
+            assertUndefined(driver.pollUnsafe());
+            yield* offer(listing([editor, agent, palette, owned]));
+            assert.deepStrictEqual(yield* Fiber.join(driver), Option.some(claim));
+            assert.deepStrictEqual(Record.keys(yield* Fiber.join(bundles)), [editor.url.href, palette.url.href, owned.url.href]);
             assert.deepStrictEqual(
-                (yield* service.entries).map(({ name, drivenBy }) => ({ name, drivenBy })),
+                (yield* Fiber.join(entries)).map(({ name, drivenBy }) => ({ name, drivenBy })),
                 [
                     { name: 'Canvas', drivenBy: Option.none() },
                     { name: 'Palette', drivenBy: Option.none() },
                     { name: 'Shapes', drivenBy: Option.some(claim) },
                 ],
             );
+            assert.strictEqual(yield* Ref.get(identified), 1);
         }),
     );
 
@@ -188,9 +208,16 @@ describe(ApplicationCatalog, () => {
     );
 
     it.effect(
-        'keeps the previous listing when a newer one fails',
+        'retries an unread first listing and keeps the previous one when a refresh fails',
         Effect.fnUntraced(function* () {
-            const { service, offer, logs } = yield* openCatalog(listing([editor]), { identify: () => (rows) => (rows.some(({ url }) => url.href === palette.url.href) ? Effect.fail(new Cause.UnknownError('boom', 'lister failed')) : Effect.succeed(rows.map((row) => application(row)))) });
+            const failed = new Cause.UnknownError('boom', 'lister failed');
+            const ready = yield* Ref.make(false);
+            const { service, offer, logs } = yield* openCatalog(listing([editor]), {
+                identify: () => (rows) => Effect.flatMap(Ref.get(ready), (available) => available && rows.every(({ url }) => url.href !== palette.url.href) ? Effect.succeed(rows.map((row) => application(row))) : Effect.fail(failed)),
+            });
+            assert.strictEqual(yield* Effect.flip(service.entries), failed);
+            yield* Ref.set(ready, true);
+            assert.deepStrictEqual((yield* service.entries).map(Struct.get('name')), ['Canvas']);
             yield* offer(listing([palette]));
             const logged = yield* Queue.take(logs);
             assert.strictEqual(logged.logLevel, 'Error');
@@ -229,39 +256,51 @@ describe(ApplicationCatalog, () => {
     );
 
     it.effect(
-        'finds the application of a running instance, and of one that has left the running list',
+        'keeps the original installation when a PID is reused for another bundle',
         Effect.fnUntraced(function* () {
-            const { service, list } = yield* openCatalog(listing([editor]), {
-                instances: [Instance.make({ instance: Instance.fields.instance.make('42@100'), ...Struct.pick(editor, ['identifier', 'url']), state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) })],
-            });
+            const { service, list, searches } = yield* openCatalog(listing([editor, archive]), { instances: Result.succeed([running(editor, '42@100')]) });
             assert.strictEqual((yield* service.find('42@100')).url.href, editor.url.href);
-            yield* list([]);
+            yield* list([running(archive, '42@200')]);
+            assert.strictEqual((yield* service.find('42@200')).url.href, archive.url.href);
             assert.strictEqual((yield* service.find('42@100')).url.href, editor.url.href);
+            const missing = yield* Effect.flip(service.find('42@300'));
+            assertInstanceOf(missing, SearchError);
+            assert.deepStrictEqual({ reason: missing.reason, query: missing.query }, { reason: { _tag: 'Missing' }, query: '42@300' });
+            assert.strictEqual(yield* searches, 0);
         }),
     );
 
     it.effect(
-        'looks a name up that reads as a URL of its own scheme',
+        'recognizes a URL-like name and distinguishes unread processes from a missing application',
         Effect.fnUntraced(function* () {
             const studio = installed('Canvas: Studio', 'example.studio');
-            const { service } = yield* openCatalog(listing([editor, studio]));
+            const unread = AutomationError.of({ _tag: 'unanswered' }, 'processes');
+            const { service } = yield* openCatalog(listing([editor, studio]), { instances: Result.fail(unread), additional: [archive] });
             assert.strictEqual((yield* service.find('Canvas: Studio')).url.href, studio.url.href);
+            assert.strictEqual((yield* service.find(archive.identifier)).url.href, archive.url.href);
+            const failure = yield* Effect.flip(service.find('Zygote'));
+            assertInstanceOf(failure, AutomationError);
+            assert.deepStrictEqual(failure.reason, unread.reason);
+            assert.strictEqual(failure.message, unread.message);
         }),
     );
 
     it.effect(
-        'remembers an unlisted bundle it found after a newer listing',
+        'refreshes claims for a remembered bundle without reading its details twice',
         Effect.fnUntraced(function* () {
-            const { service, offer } = yield* openCatalog(listing([editor]), { additional: [archive] });
-            assert.strictEqual((yield* service.find('Archived Canvas')).url.href, archive.url.href);
-            yield* offer(listing([palette]));
+            const { service, offer, searches } = yield* openCatalog(listing([editor]), { additional: [archive], instances: Result.succeed([running(archive, '42@100')]) });
+            const found = yield* service.find('Archived Canvas');
+            assert.strictEqual(found.url.href, archive.url.href);
+            assert.deepStrictEqual(found.drivenBy, Option.none());
+            yield* offer(listing([palette, agent]));
             yield* service.changes.pipe(
                 Stream.filter((entries) => entries.some(({ url }) => url.href === palette.url.href)),
                 Stream.runHead,
             );
             assert.deepStrictEqual((yield* service.entries).map(Struct.get('name')), ['Palette', 'Archived Canvas']);
             assert.deepStrictEqual(Record.keys(yield* service.byBundle), [palette.url.href, archive.url.href]);
-            assert.strictEqual((yield* service.find(archive.url.href)).url.href, archive.url.href);
+            assert.deepStrictEqual((yield* service.find(archive.url.href)).drivenBy, Option.some(claim));
+            assert.strictEqual(yield* searches, 1);
         }),
     );
 

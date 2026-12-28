@@ -1,5 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined } from '@effect/vitest/utils';
+import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
@@ -335,7 +336,7 @@ describe('InterfaceMap.observe', () => {
 
 describe(InterfaceMap, () => {
     it('serves what it remembers of an application whose bundle states no build', () => {
-        const map = observedMap(newDocument.map((read) => Struct.assign(read, { build: Option.none<string>() }))).recordRoute({ address: { container: DIALOG, control: UNITS }, from: 'window', outcome: Result.succeed({ proof: 'change', tried: [], popUps: [], disturbed: [] }) });
+        const map = observedMap(newDocument.map((read) => Struct.assign(read, { build: Option.none<string>() }))).recordRoute({ address: { container: DIALOG, control: UNITS }, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'accepted', route: { _tag: 'accessibility' } })) });
         assert.deepStrictEqual(map.coverage.containers, { window: 1, dialog: 1 });
         assert.deepStrictEqual(map.route({ container: DIALOG, control: UNITS }), Option.some('accessibility'));
     });
@@ -370,10 +371,11 @@ describe(InterfaceMap, () => {
         const address = { container: DIALOG, control: UNITS };
         const passed = read.recordRoute({
             address,
-            from: 'accessibility',
             outcome: Result.succeed({
                 proof: 'change',
                 route: { _tag: 'window', number: 7 },
+                inputDelivery: { posted: 2, processReceipt: false, receivedEvent: 1, uncertain: true },
+                observationFailure: AutomationError.of({ _tag: 'unansweredMayHaveRun' }, 'receipt'),
                 tried: [
                     { route: 'accessibility', failure: AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'value') },
                     { route: 'focused', failure: AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'value') },
@@ -382,25 +384,35 @@ describe(InterfaceMap, () => {
                 disturbed: [],
             }),
         });
-        const failed = passed.recordRoute({ address, from: 'window', outcome: Result.fail(AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'every route from window failed read-back')) });
+        const failed = passed.recordRoute({ address, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'unanswered', tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'dropRefused' }, 'drop') }] })) });
         const [, dialog] = newDocument;
         const [, rebuilt] = passed.observe(Struct.assign(dialog, { build: Option.some(BUILDS[1]), opened: DateTime.add(dialog.at, { minutes: 5 }), at: DateTime.add(dialog.at, { minutes: 5 }) }), OWNER);
         assert.deepStrictEqual({ unread: read.route(address), passed: passed.route(address), failed: failed.route(address), rebuilt: rebuilt.route(address) }, { unread: Option.none(), passed: Option.some('window'), failed: Option.none(), rebuilt: Option.none() });
         assert.deepStrictEqual({ passed: failedRoutes(passed), failed: failedRoutes(failed) }, { passed: ['accessibility', 'focused'], failed: ['accessibility', 'focused', 'window'] });
-        assert.strictEqual(passed.recordRoute({ address: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(AutomationError.of({ _tag: 'absent' }, 'gone')) }), passed);
+        assert.strictEqual(passed.recordRoute({ address, outcome: Result.fail(AutomationError.of({ _tag: 'absent' }, 'gone')) }), passed);
+        assert.strictEqual(passed.recordRoute({ address, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'unanswered', tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'unansweredMayHaveRun' }, 'drop') }] })) }), passed);
+        assert.strictEqual(passed.recordRoute({ address, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'unanswered', route: { _tag: 'window', number: 7 }, observationFailure: AutomationError.of({ _tag: 'absent' }, 'value') })) }), passed);
     });
 
-    it('remembers where a write started when only the focused route passed', () => {
+    it('does not infer an accessibility or window route from a focused write', () => {
         const address = { container: DIALOG, control: UNITS };
-        const focused = observedMap(newDocument).recordRoute({ address, from: 'accessibility', outcome: Result.succeed({ proof: 'change', route: { _tag: 'focused', number: 7 }, tried: [], popUps: [], disturbed: [] }) });
-        assert.deepStrictEqual(focused.route(address), Option.some('accessibility'));
+        const focused = observedMap(newDocument).recordRoute({ address, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'change', route: { _tag: 'focused', number: 7 } })) });
+        assert.deepStrictEqual(focused.route(address), Option.none());
     });
 
     it('learns no route from a step that proved nothing', () => {
         const read = observedMap(newDocument);
         const address = { container: DIALOG, control: UNITS };
-        const unproven = (['unanswered', 'exit', 'unchanged'] as const).map((proof) => read.recordRoute({ address, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [], disturbed: [] }) }));
-        assert.deepStrictEqual(unproven, [read, read, read]);
+        const unproven = (['unanswered', 'exit', 'unchanged', 'posted', 'delivered'] as const).map((proof) => read.recordRoute({
+            address,
+            outcome: Result.succeed(Action.StepOutcome.make({
+                proof,
+                route: { _tag: 'window', number: 7 },
+                inputDelivery: { posted: 2, processReceipt: proof === 'delivered', receivedEvent: proof === 'delivered' ? 2 : 1, uncertain: proof !== 'delivered' },
+            })),
+        }));
+        assert.deepStrictEqual(unproven, Array.replicate(read, unproven.length));
+        assert.strictEqual(read.recordRoute({ address, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'change' })) }), read);
     });
 
     it('counts the tools seen with each custom cursor of the newest build', () => {

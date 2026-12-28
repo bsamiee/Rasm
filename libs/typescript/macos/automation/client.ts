@@ -1,10 +1,10 @@
 import { ProcessInheritance } from '@rasm/process/inheritance';
 import { ChildProcessTransport } from '@rasm/rpc/transport/child-process';
-import { Array, Cause, Chunk, Context, Effect, Fiber, Function, HashMap, Layer, Number, Option, Predicate, PubSub, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Channel, Chunk, Context, Deferred, Effect, Fiber, Function, HashMap, Layer, LogLevel, Number, Option, Predicate, PubSub, Record, Result, Schema, Sink, Stream, Struct, SubscriptionRef } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { RpcClient, type RpcClientError, RpcSerialization, RpcTest } from 'effect/rpc';
 import { Socket } from 'effect/socket';
-import { Installation } from '#/application/installation';
+import type { Installation } from '#/application/installation';
 import { Instance } from '#/application/instance';
 import type { InstanceEvent } from '#/application/instance-event';
 import { Instances } from '#/application/instances';
@@ -14,59 +14,79 @@ import { AutomationRpcs } from '#/rpcs';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Launched = typeof AutomationRpcs.LaunchEvent.cases.launched.Type;
-type Inventory<A> = Option.Option<Result.Result<A, AutomationError>>;
+type Inventory<A> = Option.Option<Result.Result<A, typeof AutomationError.Thrown.Type>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeEvent = Schema.decodeEffect(Schema.toCodecJson(AutomationRpcs.Event));
-const isOpenError = Schema.is(Socket.SocketOpenError);
-const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: Effect.Effect<void>) => Effect.Effect<RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, never, R>) {
-    const [connectionCount, installed, instances, session, events, observations] = yield* Effect.all([
+const severities = new Map(LogLevel.values.filter((level) => level !== 'All' && level !== 'None').map((level) => [level.toUpperCase(), level] as const));
+const decodeDiagnostic = Schema.decodeOption(Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ severity_text: Schema.String, body: Schema.String }), [Schema.Record(Schema.String, Schema.Json)])));
+const logDiagnostic = (line: string) => Option.match(decodeDiagnostic(line), {
+    onNone: () => line.length === 0 ? Effect.void : Effect.logWarning(line),
+    onSome: ({ body, ...fields }) => Effect.logWithLevel(severities.get(fields.severity_text) ?? 'Warn')(body).pipe(Effect.annotateLogs(fields)),
+});
+const diagnostics = Channel.decodeText<never, void>().pipe(Channel.pipeTo(Channel.splitLines<never, void>()), Channel.pipeTo(Sink.toChannel(Sink.forEach(logDiagnostic))), Sink.fromChannel);
+const reconnecting = Schema.is(Schema.Union([Socket.SocketCloseError, Socket.SocketReadError]));
+const publish = <A>(inventory: SubscriptionRef.SubscriptionRef<Inventory<A>>, read: Result.Result<A, typeof AutomationError.Thrown.Type>) =>
+    SubscriptionRef.updateSome(inventory, (current) => Result.isFailure(read) && Option.exists(current, Result.isSuccess) ? Option.none() : read.pipe(Option.some, Option.some));
+const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: Effect.Effect<void>, onOpenError: (error: RpcClientError.RpcClientError) => Effect.Effect<void>) => Effect.Effect<RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, never, R>) {
+    const [connectionCount, openFailure, installed, instances, session, events, observations] = yield* Effect.all([
         SubscriptionRef.make(0),
+        Deferred.make<never, RpcClientError.RpcClientError>(),
         SubscriptionRef.make<Inventory<typeof Installation.Listing.Type>>(Option.none()),
         SubscriptionRef.make<Inventory<Instances>>(Option.none()),
         SubscriptionRef.make(Option.none<typeof AutomationRpcs.LoginSession.Type>()),
         PubSub.unbounded<InstanceEvent>(),
         PubSub.unbounded<typeof AutomationRpcs.Event.cases.observed.Type>(),
     ]);
-    const client = yield* connect(SubscriptionRef.update(connectionCount, Number.increment));
-    const connections = SubscriptionRef.changes(connectionCount).pipe(Stream.map(Number.max(1)), Stream.changes);
+    const client = yield* connect(SubscriptionRef.update(connectionCount, Number.increment), (error) => Effect.asVoid(Deferred.fail(openFailure, error)));
+    const connections = SubscriptionRef.changes(connectionCount).pipe(Stream.filter(Number.isGreaterThan(0)));
+    const openingFailed = Deferred.await(openFailure);
+    yield* connections.pipe(Stream.runHead, Effect.raceFirst(openingFailed));
     const handleRead =
         <A>(subject: string, onSuccess: (value: A) => Effect.Effect<unknown>) =>
         ({ read }: { readonly read: Result.Result<A, unknown> }) =>
-            Result.match(read, { onSuccess, onFailure: (failure) => Effect.logWarning(`${subject} read failed`, failure) });
+            Result.match(read, { onSuccess, onFailure: (failure) => Effect.logWarning(`${subject} read failed`, Cause.fail(failure)) });
     const handleEvent = AutomationRpcs.Event.match({
-        installations: (listing): Effect.Effect<unknown> => SubscriptionRef.set(installed, Option.some(Result.succeed(listing))),
-        instances: ({ read }) => Result.match(read, {
-            onSuccess: (entries) => SubscriptionRef.set(instances, Option.some(Result.succeed(new Instances({ entries })))),
-            onFailure: (failure) => {
-                const unread = failure instanceof AutomationError ? failure : AutomationError.make({ domain: failure.name, reason: { _tag: 'reported', code: failure.reason._tag }, message: failure.message, cause: failure });
-                return Effect.andThen(Effect.logWarning('instances read failed', failure), SubscriptionRef.updateSome(instances, (current) => Option.exists(current, Result.isSuccess) ? Option.none() : Option.some(Option.some(Result.fail(unread)))));
-            },
-        }),
+        installations: ({ installations, unreadable }) => publish(installed, Result.succeed({ installations, unreadable })),
+        instances: ({ read }) => Effect.andThen(
+            Result.isFailure(read) ? Effect.logWarning('instances read failed', Cause.fail(read.failure)) : Effect.void,
+            publish(instances, Result.map(read, (entries) => new Instances({ entries }))),
+        ),
         changed: handleRead('event', (event) => PubSub.publish(events, event)),
         observed: (observation) => PubSub.publish(observations, observation),
         session: handleRead('session', (state) => SubscriptionRef.set(session, Option.some(state))),
     });
+    const handlePush = (pushed: Schema.Json) => decodeEvent(pushed).pipe(Effect.matchEffect({
+        onSuccess: handleEvent,
+        onFailure: (cause) => {
+            const unread = Result.fail(AutomationError.of({ _tag: 'invalidReply' }, name, { cause }));
+            return Effect.andThen(Effect.logError('server push decode failed', Cause.fail(cause)), Predicate.isTagged(pushed, 'instances') ? publish(instances, unread) : Predicate.isTagged(pushed, 'installations') ? publish(installed, unread) : Effect.void);
+        },
+    }));
+    const disconnected = AutomationError.of({ _tag: 'ended' }, name);
     const eventFiber = yield* connections.pipe(
         Stream.switchMap(() =>
             client.subscribe().pipe(
+                Stream.tap(handlePush),
+                Stream.onEnd(Effect.fail(disconnected)),
+                Stream.ensuring(Effect.all([SubscriptionRef.set(installed, Option.none()), SubscriptionRef.set(instances, Option.none()), SubscriptionRef.set(session, Option.none())])),
                 Stream.catchIf(
-                    ({ reason }) => !isOpenError(reason),
-                    (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', error)),
+                    (error) => error._tag === 'RpcClientError' && reconnecting(error.reason),
+                    (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', Cause.fail(error))),
                 ),
             ),
         ),
-        Stream.runForEach((pushed) => decodeEvent(pushed).pipe(Effect.matchEffect({ onFailure: (error) => Effect.logError('server push decode failed', Cause.fail(error)), onSuccess: handleEvent }))),
+        Stream.runDrain,
+        Effect.raceFirst(openingFailed),
+        Effect.mapError((cause) => cause._tag === 'RpcClientError' ? AutomationError.of({ _tag: 'ended' }, name, { cause }) : cause),
         Effect.forkScoped,
     );
-    const stopped = eventFiber.pipe(Fiber.join, Effect.andThen(Effect.never));
-    yield* SubscriptionRef.changes(connectionCount).pipe(Stream.filter(Number.isGreaterThan(0)), Stream.runHead, Effect.raceFirst(stopped));
-    const ended = Effect.mapError(stopped, (cause) => AutomationError.of({ _tag: 'ended' }, name, { cause }));
+    const ended = Effect.andThen(Fiber.join(eventFiber), Effect.fail(disconnected));
     const untilEnded = Stream.interruptWhen(Effect.ignore(ended));
     const inventory = <A>(ref: SubscriptionRef.SubscriptionRef<Inventory<A>>) => {
         const reads = SubscriptionRef.changes(ref).pipe(Stream.filterMap(Result.fromOption(Function.constVoid)));
-        const first = reads.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption(() => AutomationError.of({ _tag: 'ended' }, name))), Effect.flatMap(Effect.fromResult), Effect.raceFirst(ended));
+        const first = reads.pipe(Stream.runHead, Effect.flatMap(Effect.fromOption(() => disconnected)), Effect.flatMap(Effect.fromResult), Effect.raceFirst(ended));
         return {
             get: Effect.flatMap(SubscriptionRef.get(ref), Option.match({ onNone: () => first, onSome: Effect.fromResult })),
             changes: reads.pipe(Stream.filterMap(Function.identity), untilEnded),
@@ -132,9 +152,14 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
     };
 });
 const make = (executable: string, options: Pick<ChildProcess.CommandOptions, 'forceKillAfter'> = {}) =>
-    connectClient(executable.slice(executable.lastIndexOf('/') + 1), (onConnect) =>
+    connectClient(executable.slice(executable.lastIndexOf('/') + 1), (onConnect, onTransientError) =>
         RpcClient.make(AutomationRpcs, { spanPrefix: 'AutomationClient' }).pipe(
-            Effect.provideServiceEffect(RpcClient.Protocol, new ChildProcessTransport({ spawn: ChildProcess.make(executable, { stderr: 'inherit', ...options }).pipe(Effect.provide(ProcessInheritance.layer())) }).makeProtocol()),
+            Effect.provideServiceEffect(RpcClient.Protocol, new ChildProcessTransport({
+                spawn: ChildProcess.make(executable, { stderr: 'pipe', ...options }).pipe(
+                    Effect.provide(ProcessInheritance.layer()),
+                    Effect.map(({ stdin, stdout, stderr, exitCode }) => ({ stdin, stdout, stderr: Stream.tapSink(stderr, diagnostics), exitCode })),
+                ),
+            }).makeProtocol({ retryTransientErrors: true, onTransientError })),
             Effect.provideService(RpcClient.ConnectionHooks, { onConnect, onDisconnect: Effect.void }),
             Effect.provide(RpcSerialization.layerNdJsonRpc({ maxBufferSize: 'unbounded' })),
         ),

@@ -5,6 +5,7 @@ import { MediaEncoderProduct } from '@rasm/mediaencoder/product.node';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Declaration } from '@rasm/object-model/declaration';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { Array, Cache, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { products } from '#/products';
@@ -43,7 +44,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                         onSome: Effect.fnUntraced(function* (host) {
                             const catalog: Effect.Success<ReturnType<NonNullable<AdobeProduct['declarations']>>> = yield* catalogOf(host);
                             const { addContent } = yield* ToolCall;
-                            const { errors, deprecated } = catalog.check === undefined ? { errors: [], deprecated: [] } : yield* catalog.check(program.text);
+                            const { errors, deprecated } = yield* catalog.check?.(program.text) ?? ObjectModelError.unavailable(`${application.name} declaration checker`)();
                             const describe = ({ line, text }: (typeof errors)[number]) => `${line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (bodyLine) => `line ${bodyLine}: ` }))}${text}`;
                             const refuse = Effect.gen(function* () {
                                 const { classes, enumerations } = catalog.index;

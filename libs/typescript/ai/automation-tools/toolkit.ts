@@ -8,7 +8,6 @@ import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import type { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
-import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Cause, Context, Duration, Effect, HashMap, Layer, Option, Path, Record, Schema, Struct } from 'effect';
 import { type Tool, Toolkit } from 'effect/ai';
@@ -32,7 +31,7 @@ import { AutomationTools } from '#/tools';
 type Tools = (typeof AutomationTools)['tools'];
 interface Script {
     readonly description: string;
-    readonly run: (target: ApplicationInterface, code: string) => Effect.Effect<Tool.Success<Tools['execute_script']>, Error, AutomationClient>;
+    readonly run: (target: ApplicationInterface, code: string, within?: Duration.Duration) => Effect.Effect<Tool.Success<Tools['execute_script']>, Error, AutomationClient>;
 }
 interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<Parameters<typeof diagnostics>[0], 'serverLogFolders'> {
     readonly tools?: readonly (keyof Tools)[] | undefined;
@@ -55,19 +54,17 @@ const clipboard = Effect.fnUntraced(function* () {
     return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([target.watched.instance])) };
 }, Effect.scoped);
 const executeScript = (run: Script['run']) =>
-    Effect.fnUntraced(function* ({ code }: Tool.Parameters<Tools['execute_script']>) {
+    Effect.fnUntraced(function* ({ code, within }: Tool.Parameters<Tools['execute_script']>) {
         const { current, returnEarly } = yield* Target;
         const target = yield* current;
         yield* returnEarly(target.application, target.watched.instance);
-        return yield* run(target, code);
+        return yield* run(target, code, within);
     }, Effect.scoped);
 const scriptCommand: Script = {
     description: 'code is the direct parameter of the script command in the target dictionary',
-    run: Effect.fnUntraced(function* ({ application, watched }, code) {
+    run: Effect.fnUntraced(function* ({ watched }, code, within) {
         const client = yield* AutomationClient;
-        const { script, command } = yield* client.dictionary({ url: application.url });
-        yield* Effect.fromOption(script, SearchError.from({ _tag: 'Missing' }, `script command in the dictionary of ${application.name}`, { candidates: command.map(Struct.get('name')) }));
-        const { reply, ...execution } = yield* client.execute({ instance: watched.instance, arguments: { direct: code } });
+        const { reply, ...execution } = yield* client.execute({ instance: watched.instance, arguments: { direct: code }, ...Record.getSomes({ within: Option.fromUndefinedOr(within) }) });
         return { result: Option.some(reply), ...execution };
     }),
 };
@@ -133,6 +130,7 @@ const AutomationToolkit = {
                 () => new Cause.NoSuchElementError('no launch agent runs this program, state its identifier, version and executable in program'),
             );
             const exitWindow = Option.map(Option.flatMap(job, Struct.get('exitTimeout')), Duration.divideUnsafe(2));
+            const listener = Option.flatMap(job, ({ sockets }) => Array.findFirst(Record.values(sockets), ({ address }) => Option.isSome(address)));
             return yield* Cli.serve({
                 ...server,
                 identifier,
@@ -140,15 +138,14 @@ const AutomationToolkit = {
                 settings: [...Record.values(limits), ...(settings ?? Array.empty<never>())],
                 registrations: registrations.pipe(Layer.provide(Layer.effect(AutomationTools.Limits, Effect.all(limits))), Layer.provideMerge(AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow })))),
                 ended: AutomationClient.use(Struct.get('ended')),
-                address: Option.getOrUndefined(Option.flatMap(job, Struct.get('address'))),
-                descriptors: Option.getOrUndefined(Option.map(job, ({ sockets }) => Record.values(sockets).flat())),
+                address: Option.getOrUndefined(Option.flatMap(listener, Struct.get('address'))),
+                activate: Option.getOrUndefined(Option.map(listener, Struct.get('activate'))),
                 gracefulShutdownTimeout: Option.getOrUndefined(exitWindow),
                 configProvider: Option.getOrUndefined(Option.map(job, Struct.get('preferences'))),
-                telemetry: NodeTelemetry.layerSystem,
+                telemetry: (options) => NodeTelemetry.layerSystem(options).pipe(Layer.provide([UnifiedLog.layer, KernelStatistics.layer])),
             });
         },
         Effect.scoped,
-        Effect.provide([UnifiedLog.layer, KernelStatistics.layer]),
     ),
 };
 
