@@ -139,7 +139,7 @@ template <typename Read>
     const float4 lost = metal::sqrt(held.variance);
     const bool varies = metal::any(held.slope[0] != 0.0F) || metal::any(held.slope[1] != 0.0F) || metal::any(lost != 0.0F);
     const float3 spread = fold(Steps<directions>(varies ? directions : 0U), float3(0.0F), [&](const uint index, const float3 sum) {
-        const float4 step = index < sides ? held.slope[index] : metal::select(float4(0.0F), lost, uint4(0U, 1U, 2U, 3U) == index - sides);
+        const float4 step = index < sides ? held.slope[int(index)] : metal::select(float4(0.0F), lost, uint4(0U, 1U, 2U, 3U) == index - sides);
         const float apart = level(held.value + 0.5F * step) - level(held.value - 0.5F * step);
         const float nearest = circular(measure) ? apart - metal::rint(apart) : apart;
         const float change = metal::isfinite(nearest) ? nearest : 0.0F;
