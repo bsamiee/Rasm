@@ -26,7 +26,3 @@ public import SwiftUI
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension imaging_display: NativeRecord {}
-
-extension Display_view: NativeRecord {}

@@ -5,7 +5,7 @@ module MaterialsLayout {
     use ShadingLayout
     use VectorLayout
     umbrella "."
-    exclude header "baking/bake.hpp"
+    exclude header "bake.hpp"
     exclude header "baking/delivery.hpp"
     exclude header "baking/domain.hpp"
     exclude header "baking/evaluations.hpp"

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO.Pipelines;
 using Microsoft.Win32.SafeHandles;
 using Rasm.Storage.Serialization;
@@ -68,6 +69,17 @@ internal static class DurabilityFlushes {
         internal IO<Unit> Flush(params Seq<FolderPath> folders)
             => when(durability is Durability.ContentAndDirectory && !OperatingSystem.IsWindows(),
                 NativeFiles.OffUi(folders.Distinct().Map(static folder => IO.lift(() => NativeFiles.Flush(folder))).RunEvery())).As();
+    }
+}
+
+public static class FileWriteModes {
+    extension(FileWriteMode mode) {
+        [Description("Condition a staged write carries, so a new file never takes the place of one that stands")]
+        public Option<Precondition> Condition
+            => mode switch {
+                FileWriteMode.CreateNew => Some<Precondition>(new Precondition.Absent()),
+                FileWriteMode.Overwrite => None,
+            };
     }
 }
 

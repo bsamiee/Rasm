@@ -94,8 +94,8 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that sort points into the cells of a grid, for Neighbor_cells to read") size_t
-    simulation_neighbors_plan(const simulation_neighbors* neighbors, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that sort points into the cells of a grid, for Neighbor_cells to read") size_t simulation_neighbors_plan(
+    const simulation_neighbors* neighbors, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

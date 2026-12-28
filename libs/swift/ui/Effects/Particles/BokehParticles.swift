@@ -16,8 +16,8 @@ public import SwiftUI
     public var rimWidth: Double = 0.22
     public var softness: Double = 0.25
     public var catEye: Double = 0.45
-    public var primaryColor: Color = Color(.sRGBLinear, red: 1, green: 0.46, blue: 0.09)
-    public var secondaryColor: Color = Color(.sRGBLinear, red: 0.16, green: 0.52, blue: 1)
+    public var primaryColor: EffectColor = .light(SIMD4(1, 0.46, 0.09, 1))
+    public var secondaryColor: EffectColor = .light(SIMD4(0.16, 0.52, 1, 1))
     public var depth: Double = 2.6
     public var variation: Double = 0.85
     public var focus: Double = 1
@@ -25,12 +25,12 @@ public import SwiftUI
     public var fringe: Double = 0.05
 
     public var drivers: EffectDriver { lights.drivers.union(speed == 0 ? [] : .clock) }
-    public var authoredColors: Set<Color> { [primaryColor, secondaryColor] }
+    public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         EffectDraw(
             layer(at: frame.context.time), members: lights.members(at: \.population.elements),
-            colors: [frame.context.resolveRGBA(primaryColor), frame.context.resolveRGBA(secondaryColor), .zero], reach: .zero)
+            colors: [primaryColor.displayP3(in: frame.context), secondaryColor.displayP3(in: frame.context), .zero], reach: .zero)
     }
 
     private func layer(at time: Double) -> effect_population_layer {

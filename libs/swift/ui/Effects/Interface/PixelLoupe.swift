@@ -20,13 +20,13 @@ public import SwiftUI
     public var lenses: [Lens]
     public var picture: Image? = nil
     public var squares: ClosedRange<Float> = 5...7
-    public var grid: Color? = nil
-    public var mark: Color = .white
+    public var grid: EffectColor? = nil
+    public var mark: EffectColor = .white
     public var line: EffectLength? = nil
-    public var backing: Color = .clear
+    public var backing: EffectColor = .clear
 
     public var drivers: EffectDriver { lenses.reduce([]) { held, lens in held.union(lens.center.drivers).union(lens.outline.drivers) } }
-    public var authoredColors: Set<Color> { .stated(grid, mark, backing) }
+    public var authoredColors: [EffectColor] { [grid, mark, backing].compactMap(\.self) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let context = frame.context
@@ -35,8 +35,8 @@ public import SwiftUI
         let firsts = placed.reductions(0) { first, lens in first + lens.edge.regions.count }
         let records = zip(placed, firsts).map { lens, first in lens.record(after: first) }
         var record = effect_loupe()
-        record.grid = context.resolveLinearSRGB(grid ?? .black.opacity(isIncreased ? 1 : 0.5))
-        (record.mark, record.backing) = (context.resolveLinearSRGB(mark), context.resolveLinearSRGB(backing))
+        record.grid = (grid ?? .black.opacity(isIncreased ? 1 : 0.5)).sRGB(in: context)
+        (record.mark, record.backing) = (mark.sRGB(in: context), backing.sRGB(in: context))
         record.onset = SIMD2(squares.lowerBound, squares.upperBound)
         record.line = Float(line.map(frame.points) ?? (isIncreased ? 2 : 1) * Double(context.pixelLength))
         (record.lenses, record.pictured) = (UInt32(records.count), picture == nil ? 0 : 1)

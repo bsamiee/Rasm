@@ -42,7 +42,7 @@ typedef enum Stripes_stage : uint32_t {
 } Stripes_stage;
 
 typedef struct SUBJECT(pattern) imaging_course {
-    float hand PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the form is taken to have where nothing shows it");
+    float hand PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the form is taken to have where nothing shows it") USUAL(-3.1415927F, 3.1415927F);
     float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which rows turn along the form. 0 lays them straight");
     float bordering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Rows that run along an outline before the rest lie along the hand. 0 lets every row follow the form") USUAL(0.0F, 5.0F);
     float smoothing PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Size of the detail that neither rows nor outlines follow") USUAL(0.001F, 0.02F);
@@ -62,7 +62,7 @@ typedef struct Stripes {
     float spacing PARAMETER(parameter_unit_one, 1.0F, 4096.0F, "Distance between rows in pixels of the picture, and in texels of the solved one for the passes that write it");
     float pitch PARAMETER(parameter_unit_one, 0.05F, 256.0F, "Distance between marks along a row, in spacings");
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in marks");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows from the form, 0 along it and a quarter turn around it");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows from the form, 0 along it and a quarter turn around it") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 crowding MEANING("Share of the tone rows and marks take by moving closer, 0 for an even distance and 1 along a row for dots of one size that slide");
     float middle PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Darkness at which rows and marks lie at their stated distance");
     float reach PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Most times that distance shrinks or grows");
@@ -78,9 +78,6 @@ static_assert(sizeof(Stripes) == 120U && alignof(Stripes) == 4U && __builtin_off
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 MEANING("Texels of the solved pictures from row to row, where rows crowd at most so many times closer than their spacing") static inline float imaging_stripes_texels(const float closest) {
     return closest > 1.6F ? 2.5F * closest : 4.0F;
 }
@@ -88,17 +85,15 @@ MEANING("Texels of the solved pictures from row to row, where rows crowd at most
 MEANING("Texels a side of the solved pictures takes for a spacing in pixels, more than the picture has where its rows lie closer than those texels, and no more than a picture can "
         "have") static inline uint32_t
 imaging_stripes_side(const uint32_t side, const float spacing, const float closest) {
-    const float scaled = __builtin_ceilf(imaging_stripes_texels(closest) / spacing * (float)side);
+    const float scaled = __builtin_ceilf(imaging_stripes_texels(closest) / spacing * STATIC_CAST(float, side));
     const uint32_t most = side > stripes_most_texels ? side : stripes_most_texels;
-    return scaled < 1.0F ? 1U : scaled < (float)most ? (uint32_t)scaled : most;
+    return scaled < 1.0F ? 1U : scaled < STATIC_CAST(float, most) ? STATIC_CAST(uint32_t, scaled) : most;
 }
 
 MEANING("Times closer than their spacing the rows crowd in the darkest places") static inline float imaging_stripes_crowded(const Stripes rows) {
     const float closer = __builtin_powf(rows.middle, -rows.crowding.x);
     return closer < 1.0F ? 1.0F : closer > rows.reach ? rows.reach : closer;
 }
-
-#pragma clang diagnostic pop
 
 [[gnu::nothrow]] size_t imaging_stripes_plan(const Stripes* _Nonnull rows, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

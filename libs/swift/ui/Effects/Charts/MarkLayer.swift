@@ -32,7 +32,7 @@ internal import simd
     public var progress: Float = 1
     public var shapes: [chart_shape] = [.disk]
     public var crowding: Crowding? = nil
-    public var outline: LayerColor = .light(.zero)
+    public var outline: EffectColor = .light(.zero)
     public var outlineWidth: Float = 0
 }
 
@@ -62,13 +62,11 @@ internal import simd
     public var cushions: Cushions? = nil
     public var edge: chart_edge = chart_edge()
     public var glow: chart_glow = chart_glow()
-    public var outline: LayerColor = .light(.zero)
+    public var outline: EffectColor = .light(.zero)
     public var outlineWidth: Float = 0
 }
 
-extension chart_glow: NativeRecord {}
-
-extension chart_shape: NativeRecord {
+extension chart_shape {
     public static let disk = polygon(0)
     public static let square = polygon(4, turn: .degrees(45))
     public static let diamond = polygon(4)
@@ -80,8 +78,6 @@ extension chart_shape: NativeRecord {
         Self(corners: Float(corners), inset: inset, roundness: roundness, arm: 0, aspect: 1, turn: Float(turn.radians))
     }
 }
-
-extension chart_cushion: NativeRecord {}
 
 // --- [MARKS] ---------------------------------------------------------------------------
 
@@ -119,7 +115,7 @@ extension MarkLayer {
         let (figures, buffers) = (shapes.isEmpty ? [.disk] : shapes, answers + states.flatMap(\.columns).flatMap(\.buffers))
         nonisolated(unsafe) let record = unsafe chart_marks(
             frame: page.geometry, page: page.placement, rows: states[0].record(channels.prefix(4), on: page.frame), earlier: states[1].record(channels.suffix(4), on: page.frame),
-            lattice: binned?.lattice ?? chart_lattice(), crowding: crowding?.record ?? chart_crowding(), outline: outline.linear(in: page.context), outline_width: outlineWidth,
+            lattice: binned?.lattice ?? chart_lattice(), crowding: crowding?.record ?? chart_crowding(), outline: outline.sRGB(in: page.context), outline_width: outlineWidth,
             progress: earlier == nil ? 1 : held(progress, in: 0...1), shapes: UInt32(figures.count), count: UInt32(count))
         let seen = try graph.buffer(of: SIMD4<UInt32>.self, count: count / 4 + 1, label: "Chart.MarksSeen")
         let corners = try graph.buffer(of: SIMD4<UInt32>.self, count: 1, label: "Chart.MarkCorners")
@@ -189,7 +185,8 @@ extension BarLayer {
         }
         let record = unsafe chart_bars(
             frame: page.geometry, page: page.placement, rows: rows.record(channels.prefix(2), on: page.frame), earlier: states[1].record(channels.suffix(2), on: page.frame),
-            cushions: raised?.gpuAddress ?? 0, edge: edge, light: packed_float3(simd_normalize(cushions?.light ?? SIMD3(0, 0, 1))), ambient: cushions?.ambient ?? 1, outline: outline.linear(in: page.context),
+            cushions: raised?.gpuAddress ?? 0, edge: edge, light: packed_float3(simd_normalize(cushions?.light ?? SIMD3(0, 0, 1))), ambient: cushions?.ambient ?? 1,
+            outline: outline.sRGB(in: page.context),
             outline_width: outlineWidth, progress: earlier == nil ? 1 : held(progress, in: 0...1), follow: follow, glow: glow)
         let read = (answers + states.flatMap(\.columns).flatMap(\.buffers) + [raised].compactMap(\.self)).map { buffer in
             PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment]))

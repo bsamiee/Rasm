@@ -70,4 +70,19 @@ public sealed class ProjectionTests {
             static first => RhinoHost.PointsClose(new Point3d(2, 3, 0), first.Point, ModelGrid.Model.Absolute),
             static second => RhinoHost.PointsClose(new Point3d(10, 3, 12), second.Point, ModelGrid.Model.Absolute));
     }
+
+    [Fact]
+    public async Task ACurvePulledOntoTwoTowersFollowsTheNearestFaceAndTheCornersBetweenThem() {
+        using Brep near = new BoundingBox(0, 0, 0, 4, 4, 4).ToBrep();
+        using Brep far = new BoundingBox(10, 0, 0, 14, 4, 4).ToBrep();
+        using LineCurve rising = new(new Point3d(1, -3, 1), new Point3d(13, -3, 3));
+        using ProjectedCurves pulled = await RhinoHost.RunAsync(new Projection(Seq(near, far)).Run(ModelGrid.Model, [rising]));
+        Assert.Equal([0, 0, 1, 1], pulled.Targets);
+        Assert.All(pulled.Values.Zip<Curve, (Point3d Start, Point3d End)>([
+            (new(1, 0, 1), new(4, 0, 1.5)), (new(4, 0, 1.5), new(4, 0, 2)), (new(10, 0, 2), new(10, 0, 2.5)), (new(10, 0, 2.5), new(13, 0, 3)),
+        ]), static row => {
+            RhinoHost.PointsClose(row.Second.Start, row.First.PointAtStart, 2d * ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(row.Second.End, row.First.PointAtEnd, 2d * ModelGrid.Model.Absolute);
+        });
+    }
 }

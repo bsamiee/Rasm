@@ -116,9 +116,7 @@ public import Tagged
         case bindingReflection
         case rayTracing
         case deviceFamily(MTLGPUFamily)
-        case framebufferAccess
         case metalFX
-        case effectCase
         case gainRange
         case headroom(ClosedRange<Float>)
         case parameters
@@ -199,6 +197,17 @@ extension RenderingError {
 }
 
 extension RenderingError.Refusal {
+    package init(_ number: Double, outside limits: ClosedRange<Double>, at place: String, titled title: String) {
+        let text = { (number: Double) in Int64(exactly: number).map { whole in String(whole) } ?? number.description }
+        let range =
+            switch (limits.lowerBound > -Double(Float.greatestFiniteMagnitude), limits.upperBound < Double(Float.greatestFiniteMagnitude)) {
+            case (true, true): "\(text(limits.lowerBound)) to \(text(limits.upperBound))"
+            case (true, false): "\(text(limits.lowerBound)) or more"
+            case (false, _): "\(text(limits.upperBound)) or less"
+            }
+        self.init(.outside(limits), at: place, stating: "\(title) is \(text(number)), and takes \(range)")
+    }
+
     fileprivate init?(_ status: scheduling_status, _ error: NSError) {
         let details = error.userInfo
         let reason: Reason =

@@ -31,7 +31,7 @@ struct Pictures : Library {
         const auto result = drawn([](float, float) static { return 0.0F; });
         potential.problem.pitch = 1.0F;
         potential.problem.channels = 1U;
-        potential.cycles = 12U;
+        potential.problem.cycles = 12U;
         potential.result = result;
         done(simulation_potential_solve, held.get(), &potential, scheduling_pace_shared);
         return stored(result);

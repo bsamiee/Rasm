@@ -32,16 +32,16 @@ public class ShotBenchmarks {
     public void Prepare() {
         _renderer = MetalRenderer.Default.Run();
         PixelExtent clip = PixelExtent.Validated(640, 360).ThrowIfFail();
-        _street = Plated(s_print.Extent, Frames, DeterministicLcg.DefaultSeed);
-        Seq<Picture> dancer = Plated(clip, Frames, DeterministicLcg.DefaultSeed + Frames);
+        _street = Plated(s_print.Extent, Frames, seed: 0);
+        Seq<Picture> dancer = Plated(clip, Frames, seed: Frames);
         _dancer = new PictureSequence(clip, Rate, index => dancer[index]) { Count = Frames };
         _ = toSeq(Range(0, Frames)).Iter(frame => ignore(Drawn(frame, rendering: 0)));
         MetalGpuDiagnoser.ExpectCommandBuffers(2 * Frames);
         Verify();
     }
 
-    private static Seq<Picture> Plated(PixelExtent extent, int count, uint seed)
-        => toSeq(Range(0, count)).Map(frame => Picture.Of(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Associated), seed + (uint)frame, static pixel => pixel with { W = 1f }))).Strict();
+    private static Seq<Picture> Plated(PixelExtent extent, int count, int seed)
+        => toSeq(Range(0, count)).Map(frame => Picture.Of(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Associated), seed + frame, static pixel => pixel with { W = 1f }))).Strict();
 
     [Benchmark]
     public PixelFrame Forward() {

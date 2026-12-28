@@ -1,4 +1,4 @@
-#include "baking/bake.hpp"
+#include "bake.hpp"
 
 #import <Metal/MTLTexture.h>
 #include <simd/simd.h>

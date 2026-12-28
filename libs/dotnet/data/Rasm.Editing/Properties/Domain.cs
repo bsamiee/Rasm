@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq.Expressions;
 using LanguageExt.ClassInstances;
@@ -155,7 +156,7 @@ public closed record Domain<T> where T : notnull {
         StateShape shape = StateShape.Of<T>();
         return (value is IDriven { Driver: var followed } ? followed.Bind(key => Drivers.Find(driver => driver.Key == key)).Map(static driver => driver.Name) : None)
             || Number(value).Map(number => Displayed(value, Measure.Map(static scale => scale.Notation).IfNone(s_quantity), format, [number]))
-            || shape.Named(value)
+            || (shape is StateShape.Maybe ? None : shape.Named(value))
             || (shape, value) switch {
                 (_, bool stated) => Messages.Of(typeof(Messages).Assembly).Write(format.Culture, stated ? "Value.Yes" : "Value.No"),
                 (_, string text) => text,
@@ -176,8 +177,14 @@ public closed record Domain<T> where T : notnull {
     internal Fin<T> Clamped(T value) => Admitted(Nearest(value).At);
 
     public Fin<T> Admitted(T value, QuantityFormat format)
-        => Admitted(value).MapFail(refusal => Measure.Bind(scale => scale.Extent(format))
-            .Map(extent => Error.New(refusal.Code, $"{refusal.Message}. {extent}", refusal)).IfNone(refusal));
+        => Admitted(value).MapFail(refusal => Measure.Filter(_ => refusal is not Fault<EditingReason>).Bind(scale => scale.Extent(format))
+            .Map(extent => Error.New(refusal.Code, $"{refusal.Message}. {extent}", refusal)).IfNone(() => Refused(refusal, format)));
+
+    internal Error Refused(Error refusal, QuantityFormat format)
+        => (refusal is Fault<EditingReason> fault ? fault.Reason : None).Map(reason =>
+            Error.New(refusal.Code, (reason == EditingReason.Range ? Measure.Bind(scale => scale.Extent(format)) : None).Match(
+                Some: extent => Messages.Of(typeof(Messages).Assembly).Write(format.Culture, "Refusal.Outside", ("extent", extent)),
+                None: () => Messages.Of(typeof(Messages).Assembly).Write(format.Culture, $"Refusal.{reason.Name}")), refusal)).IfNone(refusal);
 
     public (T At, Option<Error> Refusal) Nearest(T value)
         => this switch {
@@ -201,6 +208,16 @@ public closed record Domain<T> where T : notnull {
             ? Measure.Map(scale => scale.Notation.Raised(factor))
                 .Filter(static times => times is > 0d and < double.PositiveInfinity and not 1d && double.IsFinite(1d / times))
             : None;
+
+    [Description("The same limits, choices or rules for values made from these")]
+    public Domain<TOther> Mapped<TOther>(Func<T, TOther> item) where TOther : notnull
+        => this switch {
+            Any => new Domain<TOther>.Any(),
+            Measured { Scale: var scale } => new Domain<TOther>.Measured(scale),
+            Offered { Items: var items } => new Domain<TOther>.Offered(items.Map(item).Strict()),
+            Text { Rules: var rules } => new Domain<TOther>.Text(rules),
+            File { Rules: var rules } => new Domain<TOther>.File(rules),
+        };
 
     internal Domain<T> Rescaled(double times) => Measure.Map<Domain<T>>(scale => new Measured(scale.Rescaled(times)) { Drivers = Drivers }).IfNone(this);
 
@@ -262,6 +279,20 @@ public abstract record DomainRule<TState> where TState : notnull {
 
 internal sealed record DomainRule<TState, T>(Key Key, Func<TState, Domain<T>> Domain) : DomainRule<TState>(Key) where TState : notnull where T : notnull;
 
+file sealed record Held<TState>(Property<TState> Property, TState State) : IShapeReader<Seq<Error>> where TState : notnull {
+    public Seq<Error> Read<T>() where T : notnull
+        => Property is Property<TState, T> typed
+            ? typed.Read(State).Map(value => StateLimits.Refusals(typed.Domain(State), value)).IfNone([])
+                .Map<Error>(refusal => Fault.Of(EditingReason.Range, Property.Key, inner: refusal))
+            : [];
+}
+
+file sealed record Within<TOuter>(TOuter Outer, Option<Scale> Measure) : IShapeReader<Seq<Error>> where TOuter : notnull {
+    public Seq<Error> Read<TInner>() where TInner : notnull
+        => (Outer is Option<TInner> held ? held.ToSeq() : StateShape.Collection<TOuter, TInner>().Map(list => list.Items(Outer)).IfNone([]))
+            .Bind(inner => StateLimits.Refusals(Measure.Map<Domain<TInner>>(static scale => new Domain<TInner>.Measured(scale)).IfNone(static () => new Domain<TInner>.Any()), inner));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Domain {
@@ -269,10 +300,8 @@ public static class Domain {
 
     public static Option<Fin<T>> Numbered<T>(Option<T> current, double number) where T : notnull => Domain<T>.Numbered(current, number);
 
-    public static string Displayed<T>(T value, Notation notation, QuantityFormat format, Seq<double> numbers) where T : notnull
-        => Domain<T>.Displayed(value, notation, format, numbers);
-
-    public static Option<string> WrittenLiteral<T>(Notation notation, CultureInfo culture, T value) where T : notnull => Domain<T>.WrittenLiteral(notation, culture, value);
+    [Description("A value as numbers and back, or none for a kind without them")]
+    public static Option<Numbers<T>> Numbers<T>() where T : notnull => Properties.Numbers<T>.Derived;
 }
 
 public static class DomainRule {
@@ -303,4 +332,25 @@ public static class DomainRule {
         Key outer = Property.Keyed(member);
         return channels.Map(channel => Of<TState, T>(Property.Keyed([outer, Property.Keyed(channel)]), state => new Domain<T>.Measured(scale(state))));
     }
+}
+
+public static class StateLimits {
+    [Description("The state itself, or a fault for each of its numbers and texts outside the limits its members state, parts and list entries included")]
+    public static Fin<TState> Admitted<TState>(TState state) where TState : notnull
+        => Refusals(state) switch {
+            { IsEmpty: true } => state,
+            var refusals => Error.Many(refusals),
+        };
+
+    private static Seq<Error> Refusals<TState>(TState state) where TState : notnull
+        => Property.Derived(state).Bind(property => property.Open(new Held<TState>(property, state))).Strict();
+
+    internal static Seq<Error> Refusals<T>(Domain<T> domain, T value) where T : notnull
+        => StateShape.Of<T>() switch {
+            StateShape.Maybe { Inner: var inner } => inner.Read(new Within<T>(value, domain.Measure)),
+            StateShape.Sequence { Element: var element } => element.Read(new Within<T>(value, domain.Measure)),
+            StateShape.Record or StateShape.Cases => Refusals(value),
+            StateShape.Value or StateShape.Choice or StateShape.Mapping => (domain is Domain<T>.Measured or Domain<T>.Text ? domain.Nearest(value).Refusal
+                : Domain<T>.Number(value).Filter(double.IsNaN).Map<Error>(number => Fault.Of(EditingReason.Range, number))).ToSeq(),
+        };
 }

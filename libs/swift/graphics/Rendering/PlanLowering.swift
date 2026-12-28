@@ -144,7 +144,7 @@ extension RenderingError {
         let (limits, value, row) = unsafe (refusal.least...refusal.most, refusal.value, refusal.row)
         self =
             switch unsafe refusal.control.map({ unsafe String(cString: $0) }) {
-            case let control?: .refused(Refusal(.outside(limits), at: row == 0 ? control : "\(control)[\(row - 1)]", stating: "\(value) lies outside \(limits.lowerBound) to \(limits.upperBound)"))
+            case let control?: .refused(Refusal(value, outside: limits, at: row == 0 ? control : "\(control)[\(row - 1)]", titled: control))
             case nil: .unavailable(.plan)
             }
     }
@@ -157,6 +157,17 @@ extension PassGraph {
         let (passes, results) = try slot.transients.passes(of: plan, changing: &plans, history: history)
         try encode(passes)
         return results
+    }
+}
+
+extension Pass.Plan {
+    public var window: (margin: (across: Int?, down: Int?), step: Int) {
+        get throws(RenderingError) {
+            try unsafe asked(following: [:]).read { stated in
+                let (across, down) = unsafe (Int(stated.reach.0), Int(stated.reach.1))
+                return ((across == 0 ? nil : across - 1, down == 0 ? nil : down - 1), max(unsafe Int(stated.step), 1))
+            }
+        }
     }
 }
 
@@ -293,7 +304,7 @@ extension TransientPool {
             let start: [Pass.Binding: Pass.Argument] = origin == .zero ? [:] : [.buffer(Int(grid_origin_slot)): .value(origin)]
             let bindings = try unsafe arguments(of: step, at: .main, in: places).merging(start) { _, start in start }
             var pass = try unsafe Pass(
-                function, bindings: bindings, library: library, constants: FunctionConstants(step), linkage: FunctionLinkage(step), grid: Pass.Grid(step, in: places), cut: step.cut, weight: weight)
+                function, bindings: bindings, library: library, constants: constants(of: step), linkage: FunctionLinkage(step), grid: Pass.Grid(step, in: places), cut: step.cut, weight: weight)
             pass.allowsSpareArguments = true
             return pass
         }
@@ -303,27 +314,26 @@ extension TransientPool {
         let compare = unsafe MTLCompareFunction(rawValue: UInt(draw.comparison.rawValue)) ?? .always
         let depth = unsafe listed(draw.depth, 1).first
         let state = RenderState(depthStencil: try depth.map { depth throws(RenderingError) in try device.depthStencilState(compare, writes: depth.access != .read) })
-        let colors = unsafe listed(draw.targets, draw.target_count)
-        let (blends, masks) = (colors.map { PipelineBlendMode($0.blend) }, colors.map { $0.access == .read ? [] : MTLColorWriteMask.all })
-        let (vertex, fragment) = unsafe (String(cString: draw.vertex), String(cString: step.function))
-        let object = unsafe draw.object.map { name in unsafe String(cString: name) }
-        let (constants, linkage) = unsafe (FunctionConstants(step), FunctionLinkage(step))
+        let targets = unsafe listed(draw.targets, draw.target_count).map { target in
+            RenderRequest.Attachment(blend: PipelineBlendMode(target.blend), writeMask: target.access == .read ? [] : .all)
+        }
+        let (geometry, object) = unsafe (String(cString: draw.vertex), draw.object.map { name in unsafe String(cString: name) })
         let (inputs, outputs) = (try unsafe arguments(of: step, at: .vertex, in: places), try unsafe arguments(of: step, at: .main, in: places))
         let (size, origin, threads, counted) = unsafe (MTLSize(step.grid), step.origin, groupSize(of: step), counts(of: step, in: places))
+        func shader(_ stages: RenderRequest.Stages) -> Pass.RenderShader {
+            unsafe .request(RenderRequest(stages, fragment: String(cString: step.function), attachments: targets, constants: constants(of: step), linkage: FunctionLinkage(step)), library: library)
+        }
         switch unsafe draw.primitive.type {
         case let primitive?:
             let shape =
                 counted.map { buffer, offset in .indirect(primitive, arguments: buffer, offset: offset) }
                 ?? Pass.Draw.primitives(primitive, vertexCount: size.width, vertexStart: Int(origin.0), instances: size.height, baseInstance: Int(origin.1))
-            return .draw(
-                .functions(vertex: vertex, fragment: fragment, library: library, constants: constants, linkage: linkage, blendModes: blends, writeMasks: masks), shape, vertexBindings: inputs,
-                fragmentBindings: outputs, state: state)
+            return .draw(shader(.vertex(geometry)), shape, vertexBindings: inputs, fragmentBindings: outputs, state: state)
         case nil:
             let shape = counted.map { buffer, offset in .indirect(arguments: buffer, offset: offset) } ?? Pass.MeshGrid.threadgroups(size)
             return .mesh(
-                .mesh(vertex, object: object, fragment: fragment, library: library, constants: constants, linkage: linkage, blendModes: blends, writeMasks: masks), shape,
-                meshThreads: object == nil ? threads : nil, objectThreads: object == nil ? nil : threads, objectBindings: try unsafe arguments(of: step, at: .object, in: places), meshBindings: inputs,
-                fragmentBindings: outputs, state: state)
+                shader(.mesh(geometry, object: object)), shape, meshThreads: object == nil ? threads : nil, objectThreads: object == nil ? nil : threads,
+                objectBindings: try unsafe arguments(of: step, at: .object, in: places), meshBindings: inputs, fragmentBindings: outputs, state: state)
         }
     }
 
@@ -358,11 +368,20 @@ extension TransientPool {
 
 // --- [DECODING] ------------------------------------------------------------------------
 
-private func listed<Item>(_ first: UnsafePointer<Item>?, _ count: Int) -> [Item] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : count)) }
+@unsafe private func listed<Item>(_ first: UnsafePointer<Item>?, _ count: Int) -> [Item] {
+    unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : count))
+}
 
-private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] { unsafe listed(first, count).map { name in unsafe String(cString: name) } }
+@unsafe private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] { unsafe listed(first, count).map { name in unsafe String(cString: name) } }
 
 private func statedResources(of plan: scheduling_plan) -> [PlanResource] { unsafe listed(plan.resources, plan.resource_count).map { resource in unsafe PlanResource(resource) } }
+
+private func constants(of step: scheduling_pass) -> [Int: FunctionConstantValue] {
+    let stated = unsafe listed(step.constants, step.constant_count)
+    return Dictionary(stated.map { constant in (Int(constant.index), FunctionConstantValue(type: MTLDataType(rawValue: UInt(constant.type.rawValue)) ?? MTLDataType.none, bits: constant.value)) }) { _, last in
+        last
+    }
+}
 
 private func groupSize(of step: scheduling_pass) -> MTLSize? { unsafe step.group.0 == 0 ? nil : MTLSize((step.group.0, max(step.group.1, 1), max(step.group.2, 1))) }
 
@@ -462,24 +481,5 @@ extension FunctionLinkage.Chain {
     fileprivate init(_ stated: scheduling_chain) {
         unsafe self.init(
             name: String(cString: stated.name), steps: texts(stated.steps, stated.step_count), advance: stated.advance.map { name in unsafe String(cString: name) }, inputs: Int(stated.inputs))
-    }
-}
-
-extension FunctionConstants {
-    fileprivate init(_ stated: scheduling_pass) {
-        let constants = unsafe listed(stated.constants, stated.constant_count)
-        self.init(Dictionary(constants.map { constant in (Int(constant.index), FunctionConstantValue(constant)) }) { _, last in last })
-    }
-}
-
-extension FunctionConstantValue {
-    fileprivate init(_ stated: scheduling_constant) {
-        self =
-            switch stated.type {
-            case .float: .float(Float(bitPattern: stated.value))
-            case .int: .int32(Int32(bitPattern: stated.value))
-            case .uint: .uint32(stated.value)
-            case .bool: .bool(stated.value != 0)
-            }
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Geometry.Curves;
@@ -7,26 +8,7 @@ namespace Rasm.Geometry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class Combination {
-    public static readonly Combination Union = new(1d, static operands =>
-        from found in operands.Traverse(static bounds => bounds).As()
-        from head in found.Head
-        select found.Tail.Fold(head, static (held, next) => held.Union(next)));
-    public static readonly Combination Intersection = new(-1d, static operands => {
-        Seq<Bounds> found = operands.Somes();
-        return from head in found.Head
-               let extent = found.Tail.Fold((Low: head.Min, High: head.Max), static (held, next) => (held.Low.Upper(next.Min), held.High.Lower(next.Max)))
-               let middle = extent.Low / 2d + extent.High / 2d
-               from clamped in Bounds.Validated(extent.Low.Lower(middle), extent.High.Upper(middle)).ToOption()
-               select clamped;
-    });
-
-    internal double Sign { get; }
-
-    [UseDelegateFromConstructor]
-    internal partial Option<Bounds> Bounded(Seq<Option<Bounds>> operands);
-}
+public enum Combination { Union, Intersection }
 
 public closed record ScalarField {
 
@@ -82,26 +64,6 @@ public closed record ScalarField {
                 .Apply((_, _) => new HalfSpace(origin, normal.Unit)).As();
     }
 
-    public sealed record Sphere : ScalarField {
-        public Vector3D<double> Center { get; }
-
-        public double Radius { get; }
-
-        private Sphere(Vector3D<double> center, double radius) => (Center, Radius) = (center, radius);
-
-        internal override double Steepness => 1d;
-
-        public override double Distance(Vector3D<double> point) => (point - Center).Norm - Radius;
-
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => (point - Center).Direction;
-
-        public override Option<Bounds> BoundsAt(double level = 0d) => Bounds.Of(Center, Center).Inflated(Radius + double.Max(level, 0d)).ToOption();
-
-        [MethodShape]
-        public static Fin<Sphere> Validated(Vector3D<double> center, double radius)
-            => (Fault.Unless(center.IsFinite, GeometryReason.OutOfRange, center), Positive(radius)).Apply((_, _) => new Sphere(center, radius)).As();
-    }
-
     public sealed record Box(Bounds Extent) : ScalarField {
         internal override double Steepness => 1d;
 
@@ -131,6 +93,7 @@ public closed record ScalarField {
         public override Option<Bounds> BoundsAt(double level = 0d) => Extent.Inflated(double.Max(level, 0d)).ToOption();
     }
 
+    [Description("Every point within a radius of the line between two ends, a sphere where they meet")]
     public sealed record Capsule : ScalarField {
         private readonly Vector3D<double> _segment;
         private readonly double _lengthSquared;
@@ -280,7 +243,7 @@ public closed record ScalarField {
 
         private Combined(Seq<ScalarField> operands, Combination combination, double blend) {
             (Operands, Combination, Blend) = (operands, combination, blend);
-            bool united = combination == Combination.Union;
+            bool united = combination is Combination.Union;
             Seq<(ScalarField Field, Bounds Extent)> bounded = operands.Choose(static field => field.BoundsAt().Map(extent => (field, extent))).Strict();
             Seq<(ScalarField Field, Bounds Extent)> leaves = united ? bounded.Filter(static row => row.Field.Steepness > 0d).Strict() : [];
             _tree = leaves.IsEmpty ? null : new FieldTree([.. leaves]);
@@ -300,14 +263,24 @@ public closed record ScalarField {
         public override int GetHashCode() => HashCode.Combine(Operands, Combination, Blend);
 
         public override Option<Bounds> BoundsAt(double level = 0d) {
-            double reach = Combination == Combination.Union ? level + Blend / 4d : level;
-            return Combination.Bounded(Operands.Map(operand => operand.BoundsAt(reach)));
+            return Combination switch {
+                Combination.Union => Operands.Traverse(operand => operand.BoundsAt(level + Blend / 4d)).As()
+                    .Bind(static found => found.Head.Map(head => found.Tail.Fold(head, static (held, next) => held.Union(next)))),
+                Combination.Intersection => Shared(Operands.Choose(operand => operand.BoundsAt(level)).Strict()),
+            };
+
+            static Option<Bounds> Shared(Seq<Bounds> found)
+                => from head in found.Head
+                   let extent = found.Tail.Fold((Low: head.Min, High: head.Max), static (held, next) => (held.Low.Upper(next.Min), held.High.Lower(next.Max)))
+                   let middle = extent.Low / 2d + extent.High / 2d
+                   from shared in Bounds.Validated(extent.Low.Lower(middle), extent.High.Upper(middle)).ToOption()
+                   select shared;
         }
 
         public override double Distance(Vector3D<double> point) {
             Nearest found = Measured(point);
             double overlap = Overlap(found);
-            return Combination.Sign * (overlap > 0d ? double.FusedMultiplyAdd(-0.25d * overlap, overlap / Blend, found.First) : found.First);
+            return Sign * (overlap > 0d ? double.FusedMultiplyAdd(-0.25d * overlap, overlap / Blend, found.First) : found.First);
         }
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
@@ -317,12 +290,14 @@ public closed record ScalarField {
             return share > 0d && found.Next is { } next ? (1d - share) * near + share * next.Gradient(point, step) : near;
         }
 
+        private double Sign => Combination is Combination.Union ? 1d : -1d;
+
         private double Overlap(Nearest found) => Blend > 0d ? found.First == found.Second ? Blend : double.Max(Blend - (found.Second - found.First), 0d) : 0d;
 
         private Nearest Measured(Vector3D<double> point) {
             Nearest found = new(double.PositiveInfinity, double.PositiveInfinity, Near: null, Next: null);
             foreach (ScalarField field in _scanned)
-                found = found.Offered(Combination.Sign * field.Distance(point), field);
+                found = found.Offered(Sign * field.Distance(point), field);
             return _tree is null ? found : _tree.Search(point, found, Blend);
         }
     }
@@ -423,6 +398,9 @@ public closed record ScalarField {
         }
     }
 
+    public static Fin<Capsule> Sphere(Vector3D<double> center, double radius) => Capsule.Validated(center, center, radius);
+
+    [Description("Tube around a curve")]
     public static Fin<Combined> Along(ParametricCurve path, double radius, double chordTolerance)
         => from samples in path.Sample(chordTolerance)
            from links in samples.Zip(samples.Tail).Filter(static link => (link.Second.Position - link.First.Position).IsNonZero)

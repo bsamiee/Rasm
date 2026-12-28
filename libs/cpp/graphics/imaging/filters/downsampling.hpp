@@ -32,7 +32,7 @@ inline auto halvings(const scheduling_resource& picture) -> std::vector<scheduli
 }
 
 inline auto downsampled(
-    scheduling::Plan& plan, scheduling::Resource picture, scheduling_resource content, std::uint32_t levels, std::uint32_t restrained = 0U, float restraint = 1.0F, bool repeats = false)
+    scheduling::Plan& plan, scheduling::Resource picture, scheduling_resource content, std::uint32_t levels, std::uint32_t restrained = 0U, float restraint = 1.0F, std::uint32_t repeats = 0U)
     -> scheduling::Resource {
     constexpr std::uint16_t farthest_tap = 3U;
     content.levels = std::clamp(levels, 1U, most_levels(content));
@@ -47,7 +47,7 @@ inline auto downsampled(
                     .access = scheduling_access_read,
                     .level = level,
                     .reach = {farthest_tap + 1U, farthest_tap + 1U}}},
-            {.records = {scheduling::Record{Imaging_downsample{.restraint = level < restrained ? restraint : 0.0F, .repeats = repeats ? 1U : 0U}}}});
+            {.records = {scheduling::Record{Imaging_downsample{.restraint = level < restrained ? restraint : 0.0F, .repeats = repeats}}}});
     });
     return held;
 }

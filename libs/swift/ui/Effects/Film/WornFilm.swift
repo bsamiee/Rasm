@@ -7,8 +7,8 @@ public import ImagingLayout
 internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
 internal import simd
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ internal import simd
 
     @MemberwiseInit(.public) public struct Leak: Equatable, Sendable {
         public var light: Light_leak = .cameraBack
-        public var tint: Color = .white
+        public var tint: EffectColor = .white
         public var advance: Advance = .every(1)
     }
 
@@ -75,7 +75,7 @@ internal import simd
 
 extension WornFilm {
     public var drivers: EffectDriver { gauge.rate != 0 && isVisible ? .clock : [] }
-    public var authoredColors: Set<Color> { Set(leaks.lazy.map(\.tint)) }
+    public var authoredColors: [EffectColor] { leaks.map(\.tint) }
 
     public var withoutFlashes: Self {
         with { film in
@@ -136,7 +136,7 @@ extension WornFilm {
         let moves = controls.contains { control in Self.gateMembers.contains(control.offset) }
         let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
         return EffectDraw(
-            record, members: controls.map(FieldMember.control), payload: lists.reduce(Data(), +), colors: exposed.map { leak in frame.context.resolveRGBA(leak.tint) },
+            record, members: controls.map(FieldMember.control), payload: lists.reduce(Data(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) },
             reach: gate == nil ? .zero : farthest, spread: .zero, time: sceneTime(at: time))
     }
 }
@@ -210,21 +210,3 @@ extension Film_frame {
 }
 
 // --- [EQUALITY]
-
-extension Film_damage: NativeRecord {}
-
-extension Film_event: NativeRecord {}
-
-extension Film_gate: NativeRecord {}
-
-extension Film_gauge: NativeRecord {}
-
-extension Film_marks: NativeRecord {}
-
-extension Film_point: NativeRecord {}
-
-extension Film_stage: NativeRecord {}
-
-extension Light_leak: NativeRecord {}
-
-extension imaging_film_stop: NativeRecord {}

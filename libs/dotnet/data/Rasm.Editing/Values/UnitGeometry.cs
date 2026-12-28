@@ -87,18 +87,18 @@ public readonly record struct UnitRect(UnitPoint Low, UnitPoint High) : IInterpo
         return new(UnitPoint.Clamped((Vector2.One - extent) / 2f), UnitPoint.Clamped((Vector2.One + extent) / 2f));
     }
 
+    [Description("Drags a corner to a pointer and keeps the one across from it, given as the anchor. At a proportion of pixels it is the largest that fits the box between them. A drag that leaves less than a pixel changes nothing")]
     public UnitRect Resized(UnitPoint anchor, UnitPoint pointer, Vector2 pixels, Option<Factor> proportion = default) {
         Vector2 direction = new(anchor.X == Low.X ? 1f : -1f, anchor.Y == Low.Y ? 1f : -1f);
         Vector2 requested = (pointer.Vector - anchor.Vector) * direction;
-        return requested.X * pixels.X >= 1f && requested.Y * pixels.Y >= 1f ? Reaching(proportion.Map(held => Fitted(held, pixels)).Map(fitted => {
+        Vector2 extent = proportion.Map(held => Fitted(held, pixels)).Map(fitted => {
             Vector2 span = fitted.High.Vector - fitted.Low.Vector;
             return span * float.Min(requested.X / span.X, requested.Y / span.Y);
-        }).IfNone(requested)) : this;
-
-        UnitRect Reaching(Vector2 extent) {
-            Vector2 moved = anchor.Vector + extent * direction;
-            return new(UnitPoint.Clamped(Vector2.Min(anchor.Vector, moved)), UnitPoint.Clamped(Vector2.Max(anchor.Vector, moved)));
-        }
+        }).IfNone(requested);
+        Vector2 moved = anchor.Vector + extent * direction;
+        return extent.X * pixels.X >= 1f && extent.Y * pixels.Y >= 1f
+            ? new UnitRect(UnitPoint.Clamped(Vector2.Min(anchor.Vector, moved)), UnitPoint.Clamped(Vector2.Max(anchor.Vector, moved)))
+            : this;
     }
 
     public Option<UnitRect> Toward(UnitRect to, float progress)

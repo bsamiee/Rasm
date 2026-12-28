@@ -76,7 +76,8 @@ typedef struct SUBJECT(form) material_rows {
 typedef struct SUBJECT(relief) material_creases {
     material_fracture_network lines MEANING("Order the creases formed in, each ending on an older one. Their opening is the width of a crease at half its depth, closing by its taper toward an end "
                                             "and toward a line that stayed shut");
-    float steepness PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Depth of a crease over half its width, none at 0 and a ridge below it") USUAL(0.1F, 1.5F);
+    float steepness PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Depth of a crease over half its width, none at 0 and a ridge below it. One shallower than 0.2 opens the skin by as much less")
+        USUAL(0.1F, 1.5F);
     float fullness PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Section of a cell, a cushion with sharp creases below 1 and a plate with steep sides above it") USUAL(0.7F, 3.0F);
     float strain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far bending opened the skin along these creases");
     material_regions regions MEANING("Depth of the creases on the belly and the neck");
@@ -393,6 +394,7 @@ static inline auto crease_profile(const Dual<2> distance, const Dual<2> reach, c
 static inline auto sample_creases(const material_creases& set, const Skin_place& skin) -> Crease_relief {
     constexpr float halvings = 12.0F;
     constexpr float sharpest = 0.5F;
+    constexpr float opened_up = 0.2F;
     const material_fracture_network& lines = set.lines;
     const material_fractures cracks{.network = lines};
     const Dual<2> pixel = max(skin.at.pixel(), FLT_MIN);
@@ -416,9 +418,9 @@ static inline auto sample_creases(const material_creases& set, const Skin_place&
         return held + unseen(lines.aperture * metal::powr(scale, lines.scaling), lines.spacing * scale);
     });
     const Dual<2> deepened = set.regions(skin);
-    const float steep = set.steepness * deepened.value;
-    const float lost = 0.5F * crowd * frame.gathered.value * lines.share * steep * steep * crease_moments(set.fullness).y / (1.0F + lines.taper);
-    return {sqrt(sqrt(found.depth)) * deepened * set.steepness + skin.at.hidden(lost), found.edge, found.openness * min(deepened, 1.0F)};
+    const Dual<2> steep = deepened * set.steepness;
+    const float lost = 0.5F * crowd * frame.gathered.value * lines.share * steep.value * steep.value * crease_moments(set.fullness).y / (1.0F + lines.taper);
+    return {sqrt(sqrt(found.depth)) * steep + skin.at.hidden(lost), found.edge, found.openness * min(abs(steep) / opened_up, 1.0F)};
 }
 
 #endif

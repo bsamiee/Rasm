@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -11,7 +12,7 @@
 
 #include "formats.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/display_lists.h"
 
 namespace rhino::widgets {
 
@@ -77,7 +78,7 @@ struct Raster_key {
 
 struct Raster {
     Raster_key key;
-    std::vector<std::uint8_t> pixels;
+    std::shared_ptr<const std::vector<std::uint8_t>> pixels;
     CRhinoCacheHandle cache{};
 };
 
@@ -120,7 +121,7 @@ struct Candidate_key {
     std::uint32_t primitive;
     std::uint32_t run;
 
-    auto operator==(const Candidate_key&) const -> bool = default;
+    auto operator<=>(const Candidate_key&) const -> std::strong_ordering = default;
 };
 
 struct Field {

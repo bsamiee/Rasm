@@ -122,6 +122,9 @@ public sealed unsafe class MaterialStep {
     [Description("Every place inside the stage, through the entries its lists have")]
     private Seq<MaterialPlace> Held => Listing.Places(Stage, None, static (record, _) => record.Parameters, Count);
 
+    [Description("Every place that holds a name of a lot, a kind or a joint")]
+    internal Seq<string> Words => Held.Filter(static place => place.Parameter is MaterialParameter.Word).Map(static place => place.Path);
+
     [Description("The record of the stage at the empty path, and every part and list entry inside it")]
     internal Seq<(string Path, MaterialRecord Record)> Records
         => (Path: "", Record: Stage).Cons(Held.Filter(static place => !place.IsList).Choose(place => Listing.Inside(place.Parameter).Map(record => (place.Path, Record: record)))).Strict();

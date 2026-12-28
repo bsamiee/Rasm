@@ -52,7 +52,7 @@
             "streaks": { "amount": 0.03, "width": 0.004, "length": 0.4, "angle": 1.570796 }
         },
         "risograph": {
-            "source": "sites.saic.edu EverythingRiso_2024.pdf and intranet.mcad.edu riso-info.pdf: register within a few millimeters between passes. Tracks of the feed tire by eye",
+            "source": "Register and skew estimated. Shops warn of up to 5 mm of shift between passes, risogeist.com/Risograph. Path of the feed tire 1 inch wide, down the middle, intranet.mcad.edu riso-info.pdf and web.faa.illinois.edu riso_print_guide.pdf. Its circumference and lift by eye",
             "film": 4e-6,
             "roughness": 0.9,
             "spread": 8e-6,
@@ -144,7 +144,7 @@
         "thermal": { "screen": "thermal", "press": "thermal" },
         "photocopy": { "screen": { "tool": 3e-5 }, "press": "photocopy" },
         "dot_matrix": { "screen": "dot_matrix", "press": "dot_matrix" },
-        "crayon_lithograph": { "source": "Ruling gives the grain the length of edge its fitted size has", "screen": { "ruling": 86.0, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "crayon" }, "press": "crayon_lithograph" },
+        "crayon_lithograph": { "source": "Grains of 86 um, fitted to Cleveland Museum of Art 2024.57 and 1964.27", "screen": { "ruling": 86.0, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "clumped" }, "press": "crayon_lithograph" },
         "photogravure": { "source": "Ruling gives the grain the length of edge its fitted size has", "screen": { "ruling": 277.0, "lattice": { "columns": 44, "aspect": 1.0 }, "grain": "resin_dust" }, "press": "photogravure" },
         "inkjet": { "source": "Dots of 40 um in chance order, for a print without the head", "screen": { "ruling": 168.0, "lattice": { "columns": 42, "aspect": 1.0 }, "grain": "stochastic" }, "press": "inkjet" },
         "spattered_lithograph": { "source": "Shapes drawn with a brush, their rounding estimated", "screen": { "tool": 0.00015 }, "press": "spattered_lithograph" }

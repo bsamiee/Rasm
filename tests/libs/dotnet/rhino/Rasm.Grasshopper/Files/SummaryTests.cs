@@ -31,16 +31,14 @@ public sealed class SummaryTests(Fixtures fixtures) {
         await File.WriteAllTextAsync(damaged.To(), "not an archive", TestContext.Current.CancellationToken);
         PluginRequirement ghost = new(Guid.NewGuid(), "Weaver", new Version(3, 2), core: false, [Guid.NewGuid()]);
 
-        (Guid sampler, Guid reader, Guid scribble, Plugin owner, Seq<(FilePath File, Fin<DefinitionSummary> Summary)> rows) = await RhinoHost.RunAsync((
+        await RhinoHost.RunAsync((
             from inner in GrasshopperHost.Inert
             from outer in GrasshopperHost.Inert
-            from placed in IO.lift(() => {
-                ImageSamplerObject image = new() { ImageUri = absent.To() };
-                TextParameter file = new() { Flavour = TextFlavour.OpenFile, PersistentDataWeak = Garden.TreeFromList([present.To()]) };
-                ScribbleObject note = new("Ask the mason");
-                Assert.True(inner.Objects.Add(image, PointF.Empty));
-                Assert.True(inner.Objects.Add(file, new PointF(200, 0)));
-                Assert.True(inner.Objects.Add(note, new PointF(0, 200)));
+            let image = new ImageSamplerObject { ImageUri = absent.To() }
+            let text = new TextParameter { Flavour = TextFlavour.OpenFile, PersistentDataWeak = Garden.TreeFromList([present.To()]) }
+            let note = new ScribbleObject("Ask the mason")
+            from written in IO.lift(() => {
+                Assert.All(Seq<IDocumentObject>(image, text, note), item => Assert.True(inner.Objects.Add(item, PointF.Empty)));
                 Assert.True(outer.Objects.Add(new Cluster { InnerDocument = inner }, PointF.Empty));
                 Archive archive = new(complete.To());
                 Node root = Node.Create(nameof(Document));
@@ -48,20 +46,19 @@ public sealed class SummaryTests(Fixtures fixtures) {
                 archive.AddRoot("Document.root", root);
                 new PluginRequirements([ghost]).Write(archive);
                 archive.Write(complete.To());
-                return (image, file, note);
             })
-            from listed in DefinitionSummary.List(complete.Folder)
-            select (placed.image.InstanceId, placed.file.InstanceId, placed.note.InstanceId, PluginServer.FindPluginForObject(placed.image), listed)).Bracket().OnMainThread);
-
-        Assert.Equal([complete, damaged], rows.Map(static row => row.File));
-        Assert.Equal(damaged, Expect.FailedReason(rows[1].Summary, RhinoReason.Unreadable).Subject);
-        DefinitionSummary summary = rows[0].Summary.ThrowIfFail();
-        Assert.Equal(ghost.Id, Assert.Single(summary.Requirements.Missing).Id);
-        Assert.Contains(summary.Requirements.All, requirement => requirement.Id == owner.Id && requirement.IsLoaded);
-        Assert.Equal((scribble, "Ask the mason"), Assert.Single(summary.Scribbles));
-        Assert.Equal(
-            [new ReferencedFile(sampler, absent.To(), None), new ReferencedFile(reader, present.To(), Some(present))],
-            summary.Files);
+            from rows in DefinitionSummary.List(complete.Folder)
+            from observed in IO.lift(() => {
+                Assert.Equal([complete, damaged], rows.Map(static row => row.File));
+                Assert.Equal(damaged, Expect.FailedReason(rows[1].Summary, RhinoReason.Unreadable).Subject);
+                DefinitionSummary summary = rows[0].Summary.ThrowIfFail();
+                Assert.Equal(ghost.Id, Assert.Single(summary.Requirements.Missing).Id);
+                Assert.Contains(summary.Requirements.All, requirement => requirement.IsLoaded && requirement.Id == PluginServer.FindPluginForObject(image).Id);
+                Assert.Equal((note.InstanceId, "Ask the mason"), Assert.Single(summary.Scribbles));
+                Assert.Equal(
+                    [new ReferencedFile(image.InstanceId, absent.To(), None), new ReferencedFile(text.InstanceId, present.To(), Some(present))], summary.Files);
+            })
+            select unit).Bracket().OnMainThread);
     }
 
     [Fact]

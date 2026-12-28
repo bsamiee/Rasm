@@ -110,7 +110,7 @@ internal sealed record FieldGraph<TSource>(params Seq<FieldNode<TSource>> Fields
             byte[] bytes = Pinned(node.Record.Bytes.Span);
             node.Record.Handles.Map((handle, index) => (handle.Offset, Number: (nint)(first + index))).Iter(row => MemoryMarshal.Write(bytes.AsSpan(row.Offset), row.Number));
             node.Lists.Iter(list => {
-                MemoryMarshal.Write(bytes.AsSpan(list.Offset), (nint)Address(Pinned(list.Rows.Bytes.Span)));
+                MemoryMarshal.Write(bytes.AsSpan(list.Offset), (nint)Address(Pinned(list.Rows.Record.Bytes.Span)));
                 MemoryMarshal.Write(bytes.AsSpan(list.Offset + sizeof(nint)), (uint)list.Rows.Count);
             });
             return new() { type = node.Kind, record = Address(bytes), controls = Rows(node.Followers.Map(Control)), control_count = (uint)node.Followers.Count };
@@ -155,6 +155,7 @@ internal static class DrawnEffect {
                     mix = 1f, reads = 1u, blending = new Blending_parameters { mode = Blending_mode_code.normal }, time = graph.Time, shutter = graph.Shutter, pixel = 1f,
                     margin = window.Map(static held => -new Vector4(
                         held.Origin.X, held.Origin.Y, held.Canvas.Width - held.Origin.X - held.Drawn.Width, held.Canvas.Height - held.Origin.Y - held.Drawn.Height)).IfNone(Vector4.Zero),
+                    across = metal_wrap_mode_code.clamp, down = metal_wrap_mode_code.clamp,
                 },
             ]), .. stated.Bytes.Span,
         ];

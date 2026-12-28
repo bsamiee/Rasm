@@ -61,7 +61,7 @@ public sealed record EffectNeeds {
             StateShape.Sequence when state is System.Collections.IEnumerable items =>
                 items.OfType<object>().Aggregate(None, (needs, value) => needs + Read(value, ancestors)),
             StateShape.Maybe { Inner: var inner } => inner.Read(new OptionalReader(state, ancestors)),
-            StateShape.Mapping { Indexed: var index } => index.ToEntries(state).Match(
+            StateShape.Mapping map => map.ToEntries(state).Match(
                 Succ: entries => entries.Fold(None, (needs, row) => needs + Read(row.Key, ancestors)
                     + Optional(row.Value).Map(value => Read(value, ancestors)).IfNone(None)),
                 Fail: static _ => None),

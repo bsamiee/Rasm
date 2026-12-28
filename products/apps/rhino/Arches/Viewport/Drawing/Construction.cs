@@ -30,10 +30,9 @@ internal static class Construction {
     private static readonly ICache<(ArchShape Shape, Scale Rise), Seq<(double Rise, Complex Center)>> s_centers =
         new ConcurrentLruBuilder<(ArchShape, Scale), Seq<(double, Complex)>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    private static readonly WidgetStyle s_line = new() {
-        Stroke = Some<WidgetPaint>(Ink), Ink = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.05d), HaloWidth = 0d,
-        Reveal = WidgetReveal.Always, InactiveOpacity = 1d, InactiveWidth = 1d,
-    };
+    private static readonly WidgetStyle s_line = new WidgetStyle {
+        Ink = Some<WidgetPaint>(Ink), HaloWidth = 0d, Reveal = WidgetReveal.Always, InactiveOpacity = 1d, InactiveWidth = 1d,
+    }.Stroked(Ink, 1.05d);
 
     private static readonly WidgetStyle s_pull = s_line with {
         Stroke = None,
@@ -56,7 +55,7 @@ internal static class Construction {
         Arch arch = held.Arch;
         double span = arch.Length;
         double height = arch.Shape.Profile.Rise * span;
-        double factor = ArchGuides.CrownRay(arch).Factor;
+        double factor = ArchParts.Climb(arch);
         Rhino.Geometry.Plane face = arch.Facing;
         Rhino.Geometry.Plane beside = arch.Span.Frame with { Origin = face.Origin };
         WidgetPart center = WidgetPart.Anchored(face.PointAt(0d, height / 2d));
@@ -95,24 +94,17 @@ internal static class Construction {
         (Property<ArchState, double> spanProperty, double anchor) = spanEdit.IfNone(() => held.Draft.Exists(static draft => draft.Centered)
             ? (ArchParameters.BothFeet, 0.5d) : (ArchParameters.Span, 0d));
         Widget grid = Field(state, state.Of(spanProperty), held.Turned ? 1d - anchor : anchor, rise, factor, extent, heightLimit, aids, increments);
-        Widget datums = new WidgetPart(new Primitive.Path(face.PointAt(-extent, 0d), face.PointAt(extent, 0d))) {
-            Style = s_line with { Opacity = Some<Scalar>(0.53d) },
-        }
-            + new WidgetPart(new Primitive.Label(Readout.Length(span), face.Origin) {
+        Widget datums = new(
+            Trace(new Primitive.Path(face.PointAt(-extent, 0d), face.PointAt(extent, 0d)), s_line.Faded(0.53d)),
+            new WidgetPart(new Primitive.Label(Readout.Length(span), face.Origin) {
                 Places = [new LabelPlace(new Vector2d(0d, 17d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 21, Most = 56d,
-            }) { Role = WidgetRole.Measure, Style = new WidgetStyle { Reveal = WidgetReveal.Always } }
-            + new WidgetPart(new Primitive.Path(face.PointAt(-extent, height), face.PointAt(extent, height))) {
-                Style = s_line with {
-                    Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(caught, [new GradientStop(0d, Ink), new GradientStop(1d, Caught)])),
-                    Opacity = Some<Scalar>(0.78d),
-                },
-            }
-            + new WidgetPart(new Primitive.Path(face.PointAt(0d, -arch.Stilt), face.PointAt(0d, heightLimit))) {
-                Style = s_line with { Opacity = Some<Scalar>(0.56d) },
-            }
-            + new WidgetPart(new Primitive.Path(new Point3d(10d, 0d, 0d), new Point3d(10d, 10d, 0d), new Point3d(0d, 10d, 0d))) {
-                Frame = new PartFrame.Sized(face), Style = s_line with { Opacity = Some<Scalar>(0.72d) }, Shown = Some(height > 20d * unit),
-            };
+            }) { Role = WidgetRole.Measure, Style = new WidgetStyle { Reveal = WidgetReveal.Always } },
+            Trace(new Primitive.Path(face.PointAt(-extent, height), face.PointAt(extent, height)), s_line.Faded(0.78d) with { Stroke = Between(caught, Ink, Caught) }),
+            Trace(new Primitive.Path(face.PointAt(0d, -arch.Stilt), face.PointAt(0d, heightLimit)), s_line.Faded(0.56d)),
+            Trace(new Primitive.Path(new Point3d(10d, 0d, 0d), new Point3d(10d, 10d, 0d), new Point3d(0d, 10d, 0d)), s_line.Faded(0.72d)) with {
+                Frame = new PartFrame.Sized(face),
+                Shown = Some(height > 20d * unit),
+            });
         Widget levels = !held.Type.HasSkewback ? Levels(held, scale, rise) : Widget.Empty;
         Seq<WidgetPart> targets = levels.Parts.Filter(static part => part.Input is PartInput.Choose).Strict();
         Scalar preview = targets.Fold((Scalar)0d, static (any, part) => any.Max(new Scalar.StateWeight(part, WidgetStyleState.Hover, WidgetStyleState.Focused)));
@@ -180,12 +172,7 @@ internal static class Construction {
         Primitive.Ruler upright = Lines(vertical, floor, ground ? floor : plane.Origin, plane.YAxis, ground ? 1d : sign / factor,
             arch.Stilt + top, new Interval(-extent, extent), ground ? state.Of(ArchParameters.Stilt) : rise);
         return new WidgetPart(spanGrid.Add(upright)) {
-            Style = s_line with {
-                Stroke = Wash(Ink, 0.30d, 0.26d),
-                Ink = Wash(Ink, 0.11d, 0.08d),
-                Width = Some<Scalar>(1d),
-                Opacity = Some<Scalar>(state.Held ? 1d : 0.82d),
-            },
+            Style = s_line.Faded(state.Held ? 1d : 0.82d) with { Stroke = Wash(Ink, 0.30d, 0.26d), Ink = Wash(Ink, 0.11d, 0.08d), Width = Some<Scalar>(1d) },
         };
     }
 
@@ -193,7 +180,7 @@ internal static class Construction {
 
     private static Widget Levels(ArchState held, Scale scale, Bound<double> rise) {
         double current = double.Abs(held.Rise);
-        double factor = ArchGuides.CrownRay(held.Arch).Factor;
+        double factor = ArchParts.Climb(held.Arch);
         Seq<(Detent Mark, int Index)> marks = toSeq(scale.Detents
             .Map(static (mark, index) => (Mark: mark, Index: index))
             .Where(row => row.Mark.Name.Length > 0 && double.Abs(row.Mark.At - current) * factor < 0.55d * held.Span)
@@ -209,25 +196,14 @@ internal static class Construction {
         double current = double.Abs(held.Rise);
         double signed = double.CopySign(mark.At, held.Rise);
         bool named = rank < 4;
-        Option<Arch> proposed = held.Risen(signed).ToOption().Map(static next => next.Arch);
-        return proposed.Map(next => LevelAt(next, (next.Top - arch.Facing.Origin) * arch.Up)).IfNone(Widget.Empty);
+        Option<Arch> other = held.Other(mark);
+        return named || other.IsSome ? held.Risen(signed).ToOption().Map(next => LevelAt(next.Arch, (next.Arch.Top - arch.Facing.Origin) * arch.Up)).IfNone(Widget.Empty) : Widget.Empty;
 
         Widget LevelAt(Arch next, double height) {
             Point3d left = arch.Facing.PointAt(-0.68d * span, height);
             Point3d right = arch.Facing.PointAt(0.62d * span, height);
             Point3d apex = next.Top;
             Scalar caught = rise.Is(signed);
-            Option<Arch> other = held.Other(mark);
-            WidgetStyle style = s_line with {
-                PickboxRadius = 8d,
-                FontSize = Some<Scalar>(12d),
-                Opacity = Some<Scalar>(other.IsSome ? 0.9d : 0.83d),
-                Fill = Wash(Ground, 0.54d, 0.48d),
-                Inset = new Vector2d(5d, 2.5d),
-                States = HashMap(
-                    (WidgetStyleState.Hover, new WidgetStyle { Ink = Some<WidgetPaint>(Active), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Medium }),
-                    (WidgetStyleState.Selected, new WidgetStyle { Ink = Some<WidgetPaint>(Caught), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Semibold })),
-            };
             Readout difference = current == mark.At ? mark.Title : (current > mark.At ? "Down " : "Up ") + Readout.Length(double.Abs(current - mark.At));
             WidgetPart target = new(new Primitive.Label(mark.Title, Point3d.Origin) {
                 Places = [
@@ -241,40 +217,39 @@ internal static class Construction {
                 Input = new PartInput.Choose(rise, signed), Rank = 5, Role = WidgetRole.Label,
                 HoverInstance = mark.Of.IfNone(() => new Key.Ordinal((uint)index)).Under(new Key.Named(nameof(Levels))).Under(rise.Key),
                 Readout = Some(Readout.Of($"Rise {Readout.Length(mark.At).Weighted(Font.FontWeight.Semibold)}\n{difference}")),
-                Style = style with { Width = Some<Scalar>(0d), Stroke = WidgetStyleSheet.Tint(Ink, 0d) },
+                Style = s_line.Faded(other.IsSome ? 0.9d : 0.83d) with {
+                    Width = Some<Scalar>(0d),
+                    Stroke = WidgetStyleSheet.Tint(Ink, 0d),
+                    PickboxRadius = 8d,
+                    FontSize = Some<Scalar>(12d),
+                    Fill = Wash(Ground, 0.54d, 0.48d),
+                    Inset = new Vector2d(5d, 2.5d),
+                    States = HashMap(
+                        (WidgetStyleState.Hover, new WidgetStyle { Ink = Some<WidgetPaint>(Active), Weight = Font.FontWeight.Medium }.Faded(1d)),
+                        (WidgetStyleState.Selected, new WidgetStyle { Ink = Some<WidgetPaint>(Caught), Weight = Font.FontWeight.Semibold }.Faded(1d))),
+                },
             };
             Scalar hot = named ? target.In(WidgetStyleState.Hover).Max(target.In(WidgetStyleState.Focused)) : 0d;
             Scalar reveal = named ? new Scalar.StateWeight(target, WidgetStyleState.Hover, WidgetStyleState.Focused) : 0d;
-            Widget line = new WidgetPart(new Primitive.Path(left, right)) {
-                Style = s_line with {
-                    Dash = DashPattern.Of(7d, 3d),
-                    Opacity = Some<Scalar>(other.IsSome ? 0.6d : 0.44d),
-                    Width = Some<Scalar>(other.IsSome ? 1.2d : 1d),
-                },
-                Shown = Some((1d - caught) * (1d - hot)),
-            };
+            WidgetPart line = Trace(new Primitive.Path(left, right), s_line.Faded(other.IsSome ? 0.6d : 0.44d) with { Dash = DashPattern.Of(7d, 3d), Width = Some<Scalar>(other.IsSome ? 1.2d : 1d) })
+                .While((1d - caught) * (1d - hot));
             Widget source = other.Map(neighbor => {
                 Point3d from = neighbor.Top;
                 Point3d toe = from.DistanceTo(left) < from.DistanceTo(right) ? left : right;
-                WidgetStyle reached = s_line with {
-                    Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(hot + caught * (2d - hot), [new GradientStop(0d, Ink), new GradientStop(1d, Active), new GradientStop(2d, Caught)])),
-                    Opacity = Some(0.72d + 0.28d * hot.Max(caught)),
-                    Width = Some<Scalar>(1.25d),
-                };
-                return new WidgetPart(new Primitive.Path(from, ((ScalarPoint)toe).Toward(apex, caught))) { Style = reached with { Dash = DashPattern.Of(7d, 3d) } }
-                    + new WidgetPart(new Primitive.Path(from)) {
-                        Role = WidgetRole.Handle, Style = reached with { Point = PointStyle.Circle, Extent = Some<Scalar>(6.4d), Width = Some<Scalar>(1.2d) },
-                    };
+                WidgetStyle reached = s_line.Faded(0.72d + 0.28d * hot.Max(caught)) with { Stroke = Between(hot + caught * (2d - hot), Ink, Active, Caught), Width = Some<Scalar>(1.25d) };
+                return new Widget(Trace(new Primitive.Path(from, ((ScalarPoint)toe).Toward(apex, caught)), reached with { Dash = DashPattern.Of(7d, 3d) }),
+                    Ringed(from, reached with { Width = Some<Scalar>(1.2d) }, 6.4d));
             }).IfNone(Widget.Empty);
-            WidgetStyle trial = s_line with { Stroke = Some<WidgetPaint>(Active), Width = Some<Scalar>(1.55d), Opacity = Some(reveal) };
-            Widget preview = named ?
-                (new WidgetPart(new Primitive.Path(left, right)) { Style = trial } + ArchPreview.Contour(next, trial)).While(reveal)
-                + ArchPreview.Contour(arch, s_line with { Dash = DashPattern.Of(3d, 5d), Opacity = Some<Scalar>(0.6d) }).While(hot * (1d - caught))
-                + new WidgetPart(new Primitive.Path(apex)) {
-                    Role = WidgetRole.Handle, Style = trial with { Point = PointStyle.Circle, Extent = Some<Scalar>(6.8d) }, Shown = Some(reveal),
-                } : Widget.Empty;
-            return named || other.IsSome ? source + line + (named ? (Widget)target : Widget.Empty) + preview : Widget.Empty;
+            WidgetStyle trial = s_line.Stroked(Active, 1.55d).Faded(reveal);
+            return source + line + (named
+                ? target + (Trace(new Primitive.Path(left, right), trial) + ArchPreview.Contour(next, trial)).While(reveal)
+                    + ArchPreview.Contour(arch, s_line.Faded(0.6d) with { Dash = DashPattern.Of(3d, 5d) }).While(hot * (1d - caught))
+                    + Ringed(apex, trial, 6.8d).While(reveal)
+                : Widget.Empty);
         }
+
+        static WidgetPart Ringed(Point3d at, WidgetStyle style, double extent)
+            => new(new Primitive.Path(at)) { Role = WidgetRole.Handle, Style = style with { Point = PointStyle.Circle, Extent = Some<Scalar>(extent) } };
     }
 
     // --- [COMPASS]
@@ -310,10 +285,7 @@ internal static class Construction {
                 Style = s_pull,
                 Shown = Some(separate * (arch.At(current.Sample.Center).DistanceTo(arch.Top) > 18d * unit)),
             }) with {
-                Beside = [new WidgetPart(new Primitive.Path(points.Map(static at => (ScalarPoint)at).Strict())) {
-                    Style = s_line with { Stroke = Some<WidgetPaint>(ink), Width = Some<Scalar>(1.1d), Dash = DashPattern.Of(1.5d, 4d), Opacity = Some<Scalar>(0.64d) },
-                    Shown = Some(separate),
-                }],
+                Beside = [Trace(Path(points), s_line.Stroked(ink, 1.1d).Faded(0.64d) with { Dash = DashPattern.Of(1.5d, 4d) }).While(separate)],
             }, arch, tangent, ink));
     }
 
@@ -359,12 +331,7 @@ internal static class Construction {
         WidgetPart arrows = new(Seq(1d, -1d).Map<Primitive>(static side => new Primitive.Path(
             new Point3d(side * 7d, -2.7d, 0d), new Point3d(side * 11d, 0d, 0d), new Point3d(side * 7d, 2.7d, 0d)))) {
             Frame = new PartFrame.Sized(plane with { Origin = grip.Frame is PartFrame.Sized sized ? sized.Plane.Origin : Point3d.Origin }),
-            Style = s_pull with {
-                Stroke = Some<WidgetPaint>(ink),
-                Width = Some<Scalar>(1.3d),
-                HaloWidth = 0.9d,
-                Opacity = Some((1d - distance / (bar ? 100d : 120d)).Max(0.53d)),
-            },
+            Style = s_pull.Stroked(ink, 1.3d).Faded((1d - distance / (bar ? 100d : 120d)).Max(0.53d)) with { HaloWidth = 0.9d },
             Shown = Some((1d - grip.In(WidgetStyleState.Pressed)) * (bar ? distance < 40d : 1d)),
         };
         return handle.Adorned(arrows) with { Appearance = new HandlePaint.Paint(ink) };

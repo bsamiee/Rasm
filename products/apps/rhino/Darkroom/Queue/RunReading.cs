@@ -37,7 +37,7 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     public bool Running => Work.Exists(run => run.Active.IsSome || (Working && !run.Ended && run.Started.IsSome));
 
-    public bool Paused => CurrentRender.Exists(static state => state.Status is RenderStatus.Paused) || Active.Exists(static job => job.Job.State is JobState.Waiting);
+    public bool Paused => CurrentRender.Exists(static state => state.Status is RenderStatus.Paused) || Active.Exists(static job => job.Job.State is JobState.Rendering { Paused: true });
 
     internal bool InProgress => Running || Paused;
 
@@ -51,7 +51,7 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     public Option<Guid> Rendering => Active.Map(static job => job.Entry.Id);
 
-    public Option<SequenceNumber> Position => Active.Bind(static job => job.Job.Progress).Bind(static held => held.Frame).Map(static frame => frame.Number);
+    public Option<SequenceNumber> Position => Active.Bind(static job => job.Job.State is JobState.Rendering { Frame: var frame } ? frame : None).Map(static frame => frame.Number);
 
     public Seq<QueuedRender> Entries => Work.Map(static run => run.Entries).IfNone([]);
 
@@ -64,13 +64,11 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     internal Option<ViewJob> JobOf(Guid entry) => Work.Bind(run => run.Find(entry));
 
-    internal Option<JobProgress> ProgressOf(Guid entry) => JobOf(entry).Bind(static job => job.Job.Progress);
-
     public Option<string> Skipped(Guid entry) => JobOf(entry).Bind(static job => job.LeftOut);
 
     public bool CanRetry(Guid entry) => JobOf(entry).Exists(job => job.Unfinished || (job.Job.State is JobState.Finished && !HasKept(entry)));
 
-    public bool CanMove(Guid entry) => JobOf(entry).Exists(static job => job.Job.State is JobState.Waiting && !job.Active);
+    public bool CanMove(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended && !job.Active);
 
     public bool CanCancel(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended);
 
@@ -86,17 +84,21 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
     public Option<NodaTime.Duration> Time(QueuedRender entry)
         => JobOf(entry.Id).Filter(job => (job.Entry.RenderIdentity() with { Name = entry.Name, Active = entry.Active }) == entry.RenderIdentity()).Bind(static job => job.Time);
 
-    public Option<string> Wait(Guid entry, DateTimeZone zone, CultureInfo culture)
-        => JobOf(entry).Bind(job => job.Job.State is JobState.Waiting { For: var reason } ? Some(reason switch {
-            JobWait.Turn when job.Deferred => Wording.Write(culture, "Run.RetryAfter", ("reason", job.Failure.IfNone(""))),
-            JobWait.Turn { Ahead.IsEmpty: true } => Wording.Write(culture, "Run.First"),
-            JobWait.Turn { Ahead.Count: var ahead } => Wording.Write(culture, "Run.Behind", ("count", ahead)),
-            JobWait.Start { At: var at } => Wording.Write(culture, "Run.Starts", ("clock", Wording.FormatClock(at, zone, culture)), ("priority", job.Job.Priority)),
-            JobWait.Retry { At: var at, Reason: var failure } => Wording.Write(culture, "Run.Retries", ("clock", Wording.FormatClock(at, zone, culture)), ("reason", failure)),
-            JobWait.Machine { Host: var host, Until: var until } => Wording.Write(culture, "Run.Silent", ("machine", host), ("clock", Wording.FormatClock(until, zone, culture))),
-            JobWait.Program { Name: var name, Version: var version } => Wording.Write(culture, "Run.Program", ("name", name), ("version", version)),
-            JobWait.Person => Wording.Write(culture, "Run.Paused"),
-        }) : None);
+    public Option<string> Wait(Guid entry, DateTimeZone zone, CultureInfo culture) {
+        string Clock(Instant at) => Wording.FormatClock(at, zone, culture);
+        return JobOf(entry).Bind(job => job.Job.State switch {
+            JobState.Waiting { Served: false } => Some(Wording.Write(culture, "Run.Program", ("name", job.Job.Program), ("version", job.Job.Version))),
+            JobState.Waiting { Until.IsSome: true, Until: var until, Reason: var reason } => until.Map(at => reason.Match(
+                Some: failure => Wording.Write(culture, "Run.Retries", ("clock", Clock(at)), ("reason", failure)),
+                None: () => Wording.Write(culture, "Run.Starts", ("clock", Clock(at)), ("priority", job.Job.Priority)))),
+            JobState.Waiting { Ahead.Count: var ahead } => Some(job.Job.Failure.Map(reason => Wording.Write(culture, "Run.RetryAfter", ("reason", reason)))
+                .IfNone(() => ahead is 0 ? Wording.Write(culture, "Run.First") : Wording.Write(culture, "Run.Behind", ("count", ahead)))),
+            JobState.Rendering { By: var worker, Silent: var silent, Paused: var paused } =>
+                silent.Map(until => Wording.Write(culture, "Run.Silent", ("machine", worker.Host), ("clock", Clock(until))))
+                    || Conversions.Present(paused, Wording.Write(culture, "Run.Paused")),
+            JobState.Finished or JobState.Failed or JobState.Cancelled => None,
+        });
+    }
 
     public Option<string> Summary(DateTimeZone zone, CultureInfo culture)
         => Work.Filter(_ => Waiting).Bind(run => Conversions.Present(CanResume, Wording.Write(culture, "Run.Unattended"))
@@ -122,10 +124,9 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
     internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published
         => toHashMap(from run in Work.ToSeq()
                      from job in run.Jobs
-                     from progress in job.Job.Progress.ToSeq()
-                     from destination in progress.Destination.ToSeq()
-                     from shot in progress.Receipts
-                     from kept in job.Frames.Find(shot.Number.IfNone(SequenceNumber.MinValue).To()).ToSeq()
+                     from destination in job.Job.Destination.ToSeq()
+                     from shot in job.Job.Rendered
+                     from kept in job.Frames.Find(shot.Number.To()).ToSeq()
                      from pair in job.Work.Output.Targets.Zip(shot.Files)
                      select ((FileIdentity)new FileIdentity.Print(kept, pair.First.Recipe), (destination.Folder, pair.First, pair.Second)));
 
@@ -196,7 +197,7 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
         Option<Instant> completed = phase is TimelinePhase.Finished ? run.Bind(static held => held.EndedAt) : None;
         Option<Instant> forecast = phase is TimelinePhase.Run ? run.Bind(static held => held.Finishes) : None;
         return new RunTimeline(rows, duration, now, run.Bind(static held => held.Started),
-            run.Match(Some: static held => held.Jobs.Choose(static job => job.Job.State is JobState.Waiting { For: JobWait.Start { At: var at } } ? Some(at) : None).Head, None: () => scheduled),
+            run.Match(Some: static held => held.Jobs.Choose(static job => job.Job.State is JobState.Waiting { Until: var until, Reason.IsNone: true } ? until : None).Head, None: () => scheduled),
             completed, completed || forecast || run.Match(Some: static _ => None, None: () => from start in scheduled from total in duration select start + total),
             forecast.Map(at => NodaTime.Duration.Max(NodaTime.Duration.Zero, at - now)),
             toHashMap(run.ToSeq().Bind(static held => held.Jobs).Map(static job => (job.Entry.Id, (job.Job.Starts, job.Job.Finishes)))));

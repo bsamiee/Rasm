@@ -30,6 +30,7 @@
 
 #include "annotation.hpp"
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
@@ -45,8 +46,13 @@
 #include "rhino/pixels.hpp"
 #include "rhino/text.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::each;
+using data::outcomes::filled;
+using data::outcomes::present;
+using data::outcomes::require;
 using data::outcomes::traverse;
 
 namespace rhino::document {
@@ -108,7 +114,7 @@ namespace {
 auto names_font(const rhino_typeface& stated) -> bool { return stated.font != nullptr || stated.managed_font_serial != 0U || stated.postscript_name.count != 0U || stated.family.count != 0U; }
 
 auto resolve_font(const rhino_typeface& stated) -> std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error> {
-    return values::build_from(
+    return build_from(
         [&stated](const ON_wString& family, const ON_wString& postscript) {
             const auto found = borrowed(stated.managed_font_serial == 0U ? nullptr : ON_Font::GetManagedFontFromSerialNumber(stated.managed_font_serial))
                                    .or_else([&stated] { return borrowed(stated.font); })
@@ -124,7 +130,7 @@ auto resolve_font(const rhino_typeface& stated) -> std::expected<std::reference_
                                                                               ON_FontMetrics::DefaultLineFeedRatio,
                                                                               ON_Font::Default.LogfontCharSet()));
                                    });
-            return values::present(found, names_font(stated) ? values::Rhino_error::missing : values::Rhino_error::invalid);
+            return present(found, names_font(stated) ? values::Rhino_error::missing : values::Rhino_error::invalid);
         },
         values::terminated_text(stated.family),
         values::terminated_text(stated.postscript_name));
@@ -142,7 +148,7 @@ auto font_metrics_of(const ON_Font& face, values::Text_rows& texts) -> std::expe
     const bool substituted = face.IsManagedSubstitutedFont();
     const auto* const substitute = substituted ? face.SubstituteFont() : nullptr;
     const int upm = units.UPM();
-    return values::build_from(
+    return build_from(
         [&](rhino_text name) {
             return rhino_font_metrics{
                 .ascent = static_cast<double>(normalized.Ascent()),
@@ -186,12 +192,12 @@ auto owned_cf(Reference resource) {
 
 auto text_string(std::span<const std::byte> bytes, NSStringEncoding encoding) {
     NSString* const string = bytes.empty() ? @"" : [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:encoding];
-    return values::filled(owned_cf((__bridge_retained CFStringRef)string), values::Rhino_error::invalid, [](const auto& held) static { return static_cast<bool>(held); });
+    return filled(owned_cf((__bridge_retained CFStringRef)string), values::Rhino_error::invalid, [](const auto& held) static { return static_cast<bool>(held); });
 }
 
 auto text_string(rhino_text text) {
     return values::elements_of(text.units, text.count).and_then([](std::span<const std::uint16_t> units) static {
-        return values::require(!std::ranges::contains(units, 0U), values::Rhino_error::invalid).and_then([&] { return text_string(std::as_bytes(units), NSUTF16LittleEndianStringEncoding); });
+        return require(!std::ranges::contains(units, 0U), values::Rhino_error::invalid).and_then([&] { return text_string(std::as_bytes(units), NSUTF16LittleEndianStringEncoding); });
     });
 }
 
@@ -207,7 +213,7 @@ auto core_font(const ON_Font& font, double em_size, bool tabular) {
         const auto selected = owned_cf(CTFontDescriptorCreateCopyWithFeature(descriptor.get(), type.get(), selector.get()));
         return owned_cf(CTFontCreateCopyWithAttributes(face.get(), 0.0, nullptr, selected.get()));
     };
-    return values::filled(tabular && face ? numbered() : std::move(face), values::Rhino_error::missing, [](const auto& held) static { return static_cast<bool>(held); });
+    return filled(tabular && face ? numbered() : std::move(face), values::Rhino_error::missing, [](const auto& held) static { return static_cast<bool>(held); });
 }
 
 auto attributed_text(CFStringRef text, CTFontRef font, bool kerning, double tracking) {
@@ -231,12 +237,12 @@ auto attributed_text(CFStringRef text, CTFontRef font, bool kerning, double trac
 }
 
 auto shape_line(const ON_Font& font, std::wstring_view text, double em_size, bool kerning, double tracking, bool tabular) -> std::expected<std::shared_ptr<const __CTLine>, values::Rhino_error> {
-    return values::all(values::positive(em_size), values::valid(tracking)).and_then([&] {
-        return values::build_from(
+    return all(values::positive(em_size), values::valid(tracking)).and_then([&] {
+        return build_from(
             [&](const auto& string, const auto& face) {
                 const auto attributed = attributed_text(string.get(), face.get(), kerning, tracking);
                 auto line = owned_cf(CTLineCreateWithAttributedString(attributed.get()));
-                return values::require(static_cast<bool>(line), values::Rhino_error::declined).transform([&] { return std::shared_ptr<const __CTLine>{std::move(line)}; });
+                return require(static_cast<bool>(line), values::Rhino_error::declined).transform([&] { return std::shared_ptr<const __CTLine>{std::move(line)}; });
             },
             text_string(std::as_bytes(std::span{text}), NSUTF32LittleEndianStringEncoding),
             core_font(font, em_size, tabular));
@@ -256,7 +262,7 @@ auto triangulate(const ON_Outline& outline, double scale, double tolerance, bool
         const auto count = shape.vertices.UnsignedCount();
         return std::ranges::all_of(shape.triangles, [count](const ON_3udex& triangle) { return std::max({triangle.i, triangle.j, triangle.k}) < count; });
     };
-    return values::require(meshed, values::Rhino_error::declined).and_then([&] { return values::require(indexed(), values::Rhino_error::failed); }).transform([&] {
+    return require(meshed, values::Rhino_error::declined).and_then([&] { return require(indexed(), values::Rhino_error::failed); }).transform([&] {
         std::ranges::for_each(shape.vertices, [scale](ON_2dPoint& point) { point *= scale; });
         shape.metrics.boundary_area = shape.metrics.boundary_area * scale * scale;
         shape.metrics.triangle_area = shape.metrics.triangle_area * scale * scale;
@@ -287,33 +293,32 @@ auto write_mesh(ON_Mesh& out, std::span<const Placed_glyph> placed) -> std::expe
             }
         };
     });
-    return values::all(values::bounded_count<int>(totals.vertices), values::bounded_count<int>(totals.faces)).and_then([&] {
+    return all(values::bounded_count<int>(totals.vertices), values::bounded_count<int>(totals.faces)).and_then([&] {
         ON_SimpleArray<ON_3dPoint> vertices{totals.vertices};
         ON_SimpleArray<ON_MeshFace> faces{totals.faces};
-        return values::require(std::cmp_greater_equal(vertices.Capacity(), totals.vertices) && std::cmp_greater_equal(faces.Capacity(), totals.faces), values::Rhino_error::out_of_memory)
-            .transform([&] {
-                std::ranges::for_each(placed, [&](const Placed_glyph& glyph) {
-                    const int start = vertices.Count();
-                    std::ranges::for_each(glyph.shape.get().vertices, [&](const ON_2dPoint& point) { vertices.Append(ON_3dPoint{glyph.origin.x + point.x, glyph.origin.y + point.y, 0.0}); });
-                    std::ranges::for_each(glyph.shape.get().triangles, [&](const ON_3udex& triangle) {
-                        const int last = start + static_cast<int>(triangle.k);
-                        faces.Append(ON_MeshFace{.vi = {start + static_cast<int>(triangle.i), start + static_cast<int>(triangle.j), last, last}});
-                    });
+        return require(std::cmp_greater_equal(vertices.Capacity(), totals.vertices) && std::cmp_greater_equal(faces.Capacity(), totals.faces), values::Rhino_error::out_of_memory).transform([&] {
+            std::ranges::for_each(placed, [&](const Placed_glyph& glyph) {
+                const int start = vertices.Count();
+                std::ranges::for_each(glyph.shape.get().vertices, [&](const ON_2dPoint& point) { vertices.Append(ON_3dPoint{glyph.origin.x + point.x, glyph.origin.y + point.y, 0.0}); });
+                std::ranges::for_each(glyph.shape.get().triangles, [&](const ON_3udex& triangle) {
+                    const int last = start + static_cast<int>(triangle.k);
+                    faces.Append(ON_MeshFace{.vi = {start + static_cast<int>(triangle.i), start + static_cast<int>(triangle.j), last, last}});
                 });
-                out = ON_Mesh{};
-                ON_SimpleArray<ON_3dPoint>& points = out.DoublePrecisionVertices();
-                points = std::move(vertices);
-                out.m_F = std::move(faces);
-                out.UpdateSinglePrecisionVertices();
-                out.ComputeFaceNormals();
-                out.ComputeVertexNormals();
-                return totals.metrics;
             });
+            out = ON_Mesh{};
+            ON_SimpleArray<ON_3dPoint>& points = out.DoublePrecisionVertices();
+            points = std::move(vertices);
+            out.m_F = std::move(faces);
+            out.UpdateSinglePrecisionVertices();
+            out.ComputeFaceNormals();
+            out.ComputeVertexNormals();
+            return totals.metrics;
+        });
     });
 }
 
 auto render_glyph(const ON_FontGlyph& original) -> std::expected<Text_glyph, values::Rhino_error> {
-    return values::present(original.IsEndOfLineCodePoint() ? &original : original.RenderGlyph(true), values::Rhino_error::missing).transform([&original](const ON_FontGlyph& rendered) {
+    return present(original.IsEndOfLineCodePoint() ? &original : original.RenderGlyph(true), values::Rhino_error::missing).transform([&original](const ON_FontGlyph& rendered) {
         return Text_glyph{.code_point = original.CodePoint(), .rendered = std::cref(rendered)};
     });
 }
@@ -333,10 +338,10 @@ auto pair_adjustments(std::span<const Text_glyph> run, const ON_Font& font, bool
 auto code_point_run(
     std::span<const Text_glyph> run, ON_2dPoint& pen, const rhino_text_mesh_parameters& parameters, std::unordered_map<const ON_FontGlyph*, Glyph_shape>& cache, std::vector<Placed_glyph>& placed)
     -> std::expected<void, values::Rhino_error> {
-    return values::present(run.front().rendered.get().Font(), values::Rhino_error::missing).and_then([&](const ON_Font& font) {
+    return present(run.front().rendered.get().Font(), values::Rhino_error::missing).and_then([&](const ON_Font& font) {
         const auto scale = font.FontUnitFontMetrics().GlyphScale(parameters.height);
         const auto spacing = font.FontMetrics().GlyphScale(parameters.height);
-        return values::all(values::positive(scale), values::positive(spacing)).and_then([&] {
+        return all(values::positive(scale), values::positive(spacing)).and_then([&] {
             const auto offsets = pair_adjustments(run, font, parameters.kerning);
             return each(run | std::views::enumerate, [&](const auto& entry) {
                 const auto& [index, glyph] = entry;
@@ -348,7 +353,7 @@ auto code_point_run(
                 }).and_then([&](const Glyph_shape& shape) {
                     const double shift = index < offsets.Count() ? offsets[static_cast<int>(index)] : 0.0;
                     const double advance = spacing * (rendered.GlyphBox().m_advance.i + shift);
-                    return values::require(shape.outlined || ON_IsUnicodeSpaceOrControlCodePoint(glyph.code_point) != 0, values::Rhino_error::declined).transform([&] {
+                    return require(shape.outlined || ON_IsUnicodeSpaceOrControlCodePoint(glyph.code_point) != 0, values::Rhino_error::declined).transform([&] {
                         placed.push_back({.shape = std::cref(shape), .origin = pen});
                         pen.x += advance;
                     });
@@ -366,7 +371,7 @@ auto code_point_mesh(const ON_Font& font, const ON_wString& source, const rhino_
     std::unordered_map<const ON_FontGlyph*, Glyph_shape> cache;
     std::vector<Placed_glyph> placed;
     placed.reserve(glyphs.UnsignedCount());
-    return traverse(glyphs, [](const auto& glyph) static { return values::present(glyph, values::Rhino_error::missing).and_then(render_glyph); })
+    return traverse(glyphs, [](const auto& glyph) static { return present(glyph, values::Rhino_error::missing).and_then(render_glyph); })
         .and_then([&](const std::vector<Text_glyph>& rendered) {
             const auto same_face = [](const Text_glyph& left, const Text_glyph& right) static { return left.rendered.get().Font() == right.rendered.get().Font(); };
             const auto same_line = [](const Text_glyph& left, const Text_glyph&) static { return !line_end(left); };
@@ -407,7 +412,7 @@ auto append_element(ON_OutlineAccumulator& accumulator, const CGPathElement& ele
 auto path_mesh(CGPathRef path, unsigned int units, double scale, double tolerance) -> std::expected<Glyph_shape, values::Rhino_error> {
     ON_Outline outline;
     ON_OutlineAccumulator accumulator;
-    return values::require(accumulator.BeginGlyphOutline(units, ON_OutlineFigure::Type::Perimeter, &outline), values::Rhino_error::declined)
+    return require(accumulator.BeginGlyphOutline(units, ON_OutlineFigure::Type::Perimeter, &outline), values::Rhino_error::declined)
         .and_then([&] {
             auto* const builder = &accumulator;
             __block rhino_status status = rhino_status_done;
@@ -419,7 +424,7 @@ auto path_mesh(CGPathRef path, unsigned int units, double scale, double toleranc
                                                            })
                                                      : status;
             });
-            return values::outcome_of(status).and_then([&] { return values::require(accumulator.EndOutline(), values::Rhino_error::declined); });
+            return values::outcome_of(status).and_then([&] { return require(accumulator.EndOutline(), values::Rhino_error::declined); });
         })
         .and_then([&] { return triangulate(outline, scale, tolerance, true, accumulator.ErrorCount()); });
 }
@@ -463,7 +468,7 @@ auto shaped_run(CTRunRef run, CFStringRef source, double baseline, double layout
     const auto append = [&] {
         const auto attributes = CTRunGetAttributes(run);
         const auto font = attributes == nullptr ? nullptr : static_cast<CTFontRef>(CFDictionaryGetValue(attributes, kCTFontAttributeName));
-        return values::require(font != nullptr, values::Rhino_error::missing).and_then([&] {
+        return require(font != nullptr, values::Rhino_error::missing).and_then([&] {
             const auto text_matrix = CTRunGetTextMatrix(run);
             const auto matrix = CGAffineTransformMake(text_matrix.a, text_matrix.b, text_matrix.c, text_matrix.d, 0.0, 0.0);
             auto& cached = run_font(shaped.fonts, font, matrix);
@@ -485,7 +490,7 @@ auto shaped_run(CTRunRef run, CFStringRef source, double baseline, double layout
                             shaped.placed.push_back({.shape = std::cref(shape), .origin = ON_2dPoint{layout_scale * position.x, baseline + (layout_scale * position.y)}});
                             return std::expected<void, values::Rhino_error>{};
                         };
-                        return shape.outlined ? place() : values::require(pathless_glyph(run, source, index, color), values::Rhino_error::unsupported);
+                        return shape.outlined ? place() : require(pathless_glyph(run, source, index, color), values::Rhino_error::unsupported);
                     });
                 });
             });
@@ -496,7 +501,7 @@ auto shaped_run(CTRunRef run, CFStringRef source, double baseline, double layout
 
 auto shaped_mesh(const ON_Font& font, rhino_text source, const rhino_text_mesh_parameters& parameters, double line_space, ON_Mesh& out)
     -> std::expected<rhino_glyph_mesh_metrics, values::Rhino_error> {
-    return values::build_from(
+    return build_from(
         [&](const auto& text, const auto& face) {
             const auto& metrics = font.FontUnitFontMetrics();
             const double scale = static_cast<double>(metrics.UPM()) * metrics.GlyphScale(parameters.height) / CTFontGetSize(face.get());
@@ -505,13 +510,13 @@ auto shaped_mesh(const ON_Font& font, rhino_text source, const rhino_text_mesh_p
             Shaped_glyphs shaped;
             const auto shape = [&](NSRange range, double baseline) {
                 const auto line = owned_cf(CTTypesetterCreateLine(typesetter.get(), CFRangeMake(static_cast<CFIndex>(range.location), static_cast<CFIndex>(range.length))));
-                return values::require(static_cast<bool>(line), values::Rhino_error::declined).and_then([&] {
+                return require(static_cast<bool>(line), values::Rhino_error::declined).and_then([&] {
                     const CFArrayRef runs = CTLineGetGlyphRuns(line.get());
                     return each(std::views::indices(CFArrayGetCount(runs)),
                         [&](CFIndex index) { return shaped_run(static_cast<CTRunRef>(CFArrayGetValueAtIndex(runs, index)), text.get(), baseline, scale, parameters.tolerance, shaped); });
                 });
             };
-            return values::all(values::positive(scale), values::require(static_cast<bool>(typesetter), values::Rhino_error::declined)).and_then([&] {
+            return all(values::positive(scale), require(static_cast<bool>(typesetter), values::Rhino_error::declined)).and_then([&] {
                 auto* const string = (__bridge NSString*)text.get();
                 __block double baseline{};
                 __block std::expected<void, values::Rhino_error> result;
@@ -534,7 +539,7 @@ auto shaped_mesh(const ON_Font& font, rhino_text source, const rhino_text_mesh_p
 
 auto text_mesh(const ON_Font& font, rhino_text text, const rhino_text_mesh_parameters& parameters, ON_Mesh& out) -> std::expected<rhino_glyph_mesh_metrics, values::Rhino_error> {
     const auto& metrics = font.FontMetrics();
-    const auto spacing = values::all(values::positive(parameters.height), values::positive(parameters.tolerance), values::positive(parameters.line_space_scale)).and_then([&] {
+    const auto spacing = all(values::positive(parameters.height), values::positive(parameters.tolerance), values::positive(parameters.line_space_scale)).and_then([&] {
         return values::valid(metrics.LineSpace() * metrics.GlyphScale(parameters.height) * parameters.line_space_scale);
     });
     return spacing.and_then([&](double line_space) -> std::expected<rhino_glyph_mesh_metrics, values::Rhino_error> {
@@ -582,7 +587,7 @@ auto text_run_record(const ON_TextRun& run, values::Text_rows& texts) -> std::ex
         const auto run_part = stack.and_then([part](const ON_StackedText& held) { return borrowed(std::invoke(part, held)); });
         return texts.try_view(borrowed(run_part ? run_part->TextString() : nullptr));
     };
-    return values::build_from(
+    return build_from(
         [&](rhino_text text, rhino_text display, rhino_text family, rhino_text postscript, rhino_text top, rhino_text bottom) {
             return rhino_text_run{
                 .text = text,
@@ -629,12 +634,12 @@ auto text_run_record(const ON_TextRun& run, values::Text_rows& texts) -> std::ex
 auto optional_positive(double value) -> std::expected<double, values::Rhino_error> { return value == 0.0 ? std::expected<double, values::Rhino_error>{0.0} : values::positive(value); }
 
 auto stacked_text(const rhino_text_run& row, wchar_t separator) -> std::expected<ON_wString, values::Rhino_error> {
-    return values::build_from(
+    return build_from(
         [separator](const ON_wString& text, const ON_wString& top, const ON_wString& bottom) {
             const auto written = values::view_of(text);
             const bool evaluated = written.contains(L"%<");
             const bool parted = !top.IsEmpty() || !bottom.IsEmpty();
-            return values::require(evaluated || (parted ? !values::view_of(top).contains(separator) : written.contains(separator)), values::Rhino_error::invalid).transform([&] {
+            return require(evaluated || (parted ? !values::view_of(top).contains(separator) : written.contains(separator)), values::Rhino_error::invalid).transform([&] {
                 return evaluated || !parted ? text : top + separator + bottom;
             });
         },
@@ -668,18 +673,18 @@ auto append_run(ON_TextRunArray& runs, const rhino_text_run& row, const ON_Font&
         run.SetStacked(role);
         run.SetUnicodeString(points.size(), points.data());
         run.SetDisplayString(type == ON_TextRun::RunType::kField ? display.Array() : nullptr);
-        return values::require(
+        return require(
             role != ON_TextRun::Stacked::kStacked || ON_TextContent::CreateStackedText(&run, text.Length(), points.data(), std::bit_cast<ON__UINT32>(separator)), values::Rhino_error::declined);
     };
-    return values::all(values::require(std::cmp_equal(std::to_underlying(type), row.run_type) && std::cmp_equal(std::to_underlying(stated), row.stacked), values::Rhino_error::invalid),
-        values::require(!(row.superscript && row.subscript) && (stated == ON_TextRun::Stacked::kNone || stated == role), values::Rhino_error::invalid),
-        values::require(row.stacked_separator == 0U || ON_IsValidUnicodeCodePoint(row.stacked_separator) != 0, values::Rhino_error::invalid),
+    return all(require(std::cmp_equal(std::to_underlying(type), row.run_type) && std::cmp_equal(std::to_underlying(stated), row.stacked), values::Rhino_error::invalid),
+        require(!(row.superscript && row.subscript) && (stated == ON_TextRun::Stacked::kNone || stated == role), values::Rhino_error::invalid),
+        require(row.stacked_separator == 0U || ON_IsValidUnicodeCodePoint(row.stacked_separator) != 0, values::Rhino_error::invalid),
         optional_positive(row.text_height),
         optional_positive(row.line_space_scale),
         optional_positive(row.height_scale_factor),
         optional_positive(row.stack_height_fraction))
         .and_then([&] {
-            return values::build_from(append,
+            return build_from(append,
                 role == ON_TextRun::Stacked::kStacked ? stacked_text(row, separator) : values::terminated_text(row.text),
                 values::terminated_text(row.display),
                 names_font(row.typeface) ? resolve_font(row.typeface) : std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error>{base});
@@ -701,7 +706,7 @@ auto write_runs(ON_Annotation& target, std::span<const rhino_text_run> rows, std
             rows, [&](const rhino_text_run& row) { return append_run(authored, row, base); }, values::naming(refused))
             .and_then([&] {
                 auto content = existing ? std::make_unique<ON_TextContent>(*existing) : std::make_unique<ON_TextContent>();
-                return values::require(content->CreateFromRuns(authored) && content->ComposeText(base), values::Rhino_error::declined).transform([&] {
+                return require(content->CreateFromRuns(authored) && content->ComposeText(base), values::Rhino_error::declined).transform([&] {
                     std::ranges::for_each(dimension, [&](ON_Dimension& held) {
                         content->SetDimensionTemplate(authored);
                         content->SetDimensionTemplateBaseline(existing && existing->DimensionTemplateFont() != nullptr ? existing->DimensionTemplateFont() : &base,
@@ -719,7 +724,7 @@ auto write_runs(ON_Annotation& target, std::span<const rhino_text_run> rows, std
 
 auto text_corners(const ON_Annotation& annotation) -> std::expected<rhino_text_corners, values::Rhino_error> {
     std::array<ON_3dPoint, 4> corners{};
-    return values::require(annotation.GetText3dCorners(corners.data()), values::Rhino_error::declined).transform([&corners] { return std::bit_cast<rhino_text_corners>(corners); });
+    return require(annotation.GetText3dCorners(corners.data()), values::Rhino_error::declined).transform([&corners] { return std::bit_cast<rhino_text_corners>(corners); });
 }
 
 }
@@ -739,8 +744,7 @@ extern "C" rhino_status rhino_annotation_runs_read(const ON_Geometry* annotation
 
 extern "C" rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count, int32_t* refused) noexcept {
     return values::boundary(
-        [annotation, runs, count](
-            std::int32_t& named) { return values::build_from(std::bind_back(write_runs, std::ref(named)), as_mutable<ON_Annotation>(annotation), values::elements_of(runs, count)); },
+        [annotation, runs, count](std::int32_t& named) { return build_from(std::bind_back(write_runs, std::ref(named)), as_mutable<ON_Annotation>(annotation), values::elements_of(runs, count)); },
         values::cleared(refused, -1));
 }
 
@@ -843,7 +847,7 @@ auto drawing_of(const ON_Dimension& dimension, const ON_DimStyle& style, double 
     const auto drawn_by = [&dimension](auto draw) {
         Dimension_drawing seed{};
         seed.has_text = dimension.GetTextRect(seed.text.data());
-        return values::filled(seed, values::Rhino_error::declined, draw);
+        return filled(seed, values::Rhino_error::declined, draw);
     };
     return borrowed(ON_DimAngular::Cast(&dimension))
         .transform([&](const ON_DimAngular& angular) {
@@ -901,9 +905,8 @@ extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, rhino_uuid 
 }
 
 extern "C" rhino_status rhino_dimension_display_read(const ON_Geometry* dimension, const ON_DimStyle* style, double scale, rhino_dimension_display* display) noexcept {
-    return values::boundary(borrowed(display), [dimension, style, scale] {
-        return values::build_from(dimension_display, values::as<ON_Dimension>(dimension), values::present(style, values::Rhino_error::invalid), values::positive(scale));
-    });
+    return values::boundary(borrowed(display),
+        [dimension, style, scale] { return build_from(dimension_display, values::as<ON_Dimension>(dimension), present(style, values::Rhino_error::invalid), values::positive(scale)); });
 }
 
 // --- [HATCHES]

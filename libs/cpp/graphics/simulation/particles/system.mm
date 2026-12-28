@@ -42,6 +42,7 @@ public:
 
     struct State {
         id<MTLBuffer> particles{};
+        id<MTLBuffer> homes{};
         id<MTLBuffer> order{};
         id<MTLBuffer> store{};
         std::vector<std::shared_ptr<const Lease>> leases{};
@@ -113,7 +114,10 @@ auto Particles::scene(const simulation_particle_design& stated, double) const ->
 // --- [STEPS]
 
 auto Particles::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> {
-    constexpr auto wanted = std::uint64_t{1} << simulation_particles_role_particles | std::uint64_t{1} << simulation_particles_role_order | std::uint64_t{1} << simulation_particles_role_store;
+    constexpr auto wanted = std::uint64_t{1} << simulation_particles_role_particles
+                            | std::uint64_t{1} << simulation_particles_role_homes
+                            | std::uint64_t{1} << simulation_particles_role_order
+                            | std::uint64_t{1} << simulation_particles_role_store;
     const auto record = step_of(*scene.design, step.moment.start(), step.moment.interval);
     const auto named = pictures(record);
     const auto solved = [&](const std::vector<field_picture_slot>& slots) {
@@ -121,21 +125,26 @@ auto Particles::stepped(Step& step, const Scene& scene, const State& before) con
         resources[simulation_particles_role_before].resource = before.particles;
         resources[simulation_particles_role_order_before].resource = before.order;
         resources[simulation_particles_role_store_before].resource = before.store;
+        resources[simulation_particles_role_homes_before].resource = before.homes;
         std::ranges::for_each(std::views::zip(slots, resources | std::views::drop(simulation_particles_role_pictures)), [](auto pair) static {
             auto& [slot, bound] = pair;
             bound.resource = (__bridge id<MTLTexture>)slot.texture;
         });
         std::ranges::for_each(std::views::repeat(scene.design->air, scene.design->air ? 1 : 0), [&](const std::shared_ptr<const Track<Fluid>>& air) {
             std::ranges::for_each(step.state(*air).transform([](const Fluid::State& state) static { return std::vector{state}; }).value_or({}), [&](const Fluid::State& state) {
-                resources[simulation_particles_role_velocity].resource = state.velocity;
-                resources[simulation_particles_role_faces].resource = state.standing.enclosure.faces;
-                resources[simulation_particles_role_walls].resource = state.standing.enclosure.walls;
+                resources[simulation_particles_role_velocity].resource = state.texture(simulation_fluid_role_velocity);
+                resources[simulation_particles_role_faces].resource = state.texture(simulation_fluid_role_faces);
+                resources[simulation_particles_role_walls].resource = state.texture(simulation_fluid_role_walls);
             });
         });
         const auto buffer_of = [&](simulation_particles_role role) { return static_cast<id<MTLBuffer>>(resources[role].resource); };
         return step.run(Plan::operation(record, resources, wanted)).transform([&](const std::shared_ptr<const Lease>& lease) {
             return State{
-                .particles = buffer_of(simulation_particles_role_particles), .order = buffer_of(simulation_particles_role_order), .store = buffer_of(simulation_particles_role_store), .leases = {lease}
+                .particles = buffer_of(simulation_particles_role_particles),
+                .homes = buffer_of(simulation_particles_role_homes),
+                .order = buffer_of(simulation_particles_role_order),
+                .store = buffer_of(simulation_particles_role_store),
+                .leases = {lease}
             };
         });
     };
@@ -158,7 +167,7 @@ extern "C" auto simulation_particles_buffers_read(const simulation_particles* pa
     -> scheduling_status {
     return reported(error, [&] {
         return particles->held.state(*frame).transform(
-            [&](const Particles::State& state) { *buffers = {.particles = state.particles, .order = state.order, .store = state.store, .time = frame->held->time()}; });
+            [&](const Particles::State& state) { *buffers = {.particles = state.particles, .homes = state.homes, .order = state.order, .store = state.store, .time = frame->held->time()}; });
     });
 }
 

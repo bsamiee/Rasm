@@ -2,9 +2,9 @@
 
 #include "control.h"
 #include "evaluation.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "pictures.h"
 #include "preparation.h"
 
 #ifndef __METAL_VERSION__
@@ -49,7 +49,8 @@ typedef struct field_type {
     float (*_Nullable reach MEANING("Farthest from its point it reads the picture under an effect, for a picture of this width and height"))(const void* record, packed_float2 extent);
     field_made (*_Nullable made MEANING("Makes the rows a shader reads from what the author wrote, as a tree from a path or bands from a tiling and an angle. Bytes of null ask for the length alone"))(
         const void* record, void* _Nullable bytes);
-    uint32_t (*_Nullable pictured MEANING("1 where the record reads the picture it holds, which then has to be given. Null for a type that always reads it, and takes the one under an effect where none is given"))(
+    uint32_t (*_Nullable pictured
+        MEANING("1 where the record reads the picture it holds, which then has to be given. Null for a type that always reads it, and takes the one under an effect where none is given"))(
         const void* record);
 } field_type;
 

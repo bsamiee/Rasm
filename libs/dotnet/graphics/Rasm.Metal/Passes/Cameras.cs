@@ -48,12 +48,9 @@ internal static class Lenses {
             glare = new imaging_glare { threshold = pass.Threshold, knee = pass.Knee, tint = Vector3.One, opacity = 1f },
         }, (imaging_glare_role.source, target.Destination), [(imaging_glare_role.scene, target.Source), (imaging_glare_role.coverage, pass.From)]);
 
-    internal static IO<Unit> Spread(CommandScope scope, PointSpread spread, MPSImage destination)
-        => spread switch {
-            PointSpread.Diffraction star => scope.Record(nameof(Planners.imaging_diffraction_plan), _ => new imaging_diffraction {
-                iris = star.Pupil.Parameters(), glass = star.Glass.Parameters(), radius = (float)star.Airy, dispersion = star.SpectralSpread, gamut = star.Working.Parameters(),
-                bands = star.Bands, bandwidth = star.Bandwidth, samples = (uint)star.Samples,
-            }, (imaging_diffraction_role.picture, destination)),
+    internal static IO<Unit> Spread(CommandScope scope, ProceduralField.Spread spread, MPSImage destination)
+        => spread.Function switch {
+            PointSpread.Diffraction star => scope.Record(nameof(Planners.imaging_diffraction_plan), _ => star.Star.Parameters(spread.Frame, star.Working), (imaging_diffraction_role.picture, destination)),
             PointSpread.Bokeh bokeh => scope.Record(nameof(Planners.imaging_defocus_plan), _ => new imaging_defocus_shot {
                 defocus = new imaging_defocus {
                     lens = new Rasm.Imaging.Shading.Lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,

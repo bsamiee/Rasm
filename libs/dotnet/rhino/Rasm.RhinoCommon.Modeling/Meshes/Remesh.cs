@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -39,9 +40,8 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
             (Quads quads, [Brep brep]) => Shapes<Mesh>.Computed(token => Mesh.QuadRemeshBrep(brep, quads.Settings, guides, Percent.Of(conditions), token)),
             (Quads quads, [Mesh mesh]) => Quadded(mesh, quads.Settings, []),
             (Quads quads, [_, _, ..]) when sources.ForAll(static source => source is Mesh) =>
-                (from joined in use(static () => new Mesh())
-                 let meshes = toSeq(sources.OfType<Mesh>()).Strict()
-                 from appended in IO.lift(() => joined.Append(meshes))
+                (from meshes in IO.pure(toSeq(sources.OfType<Mesh>()).Strict())
+                 from joined in Scopes.Acquired(MeshCombination.Appended(meshes))
                  from remeshed in Quadded(joined, quads.Settings, meshes.Scan(0, static (faces, part) => faces + part.Faces.Count))
                  select remeshed).Bracket(),
             (Quads, _) => IO.fail<Mesh>(Fault.Of(RhinoReason.Mismatched, sources.Map(static source => source.ObjectType))),
@@ -53,39 +53,26 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
     }
 }
 
-public readonly union Refinement(Refinement.CatmullClark, LoopFormula) {
-    public sealed record CatmullClark;
-
-    internal IO<(Mesh Mesh, Seq<int> Vertices)> Refined(Mesh mesh, int levels, CreaseEdges nakedEdges, bool track) {
-        Refinement scheme = this;
-        return from valid in IO.lift(Fault.Unless(levels >= 0, RhinoReason.OutOfRange, levels))
-               from mode in IO.lift(Conversions.Known(nakedEdges))
-               from made in scheme switch {
-                   CatmullClark => scheme.Applied(mesh, levels, mode, track, Mesh.CreateRefinedCatmullClarkMesh),
-                   LoopFormula loop => IO.lift(Conversions.Known(loop))
-                       .Bind(formula => scheme.Applied(mesh, levels, mode, track, (prior, pass) => Mesh.CreateRefinedLoopMesh(prior, formula, pass))),
-                   null => IO.fail<(Mesh Mesh, Seq<int> Vertices)>(Fault.Of(RhinoReason.Missing, nameof(Refinement))),
-               }
-               select made;
-    }
-
-    private IO<(Mesh Mesh, Seq<int> Vertices)> Applied(Mesh mesh, int levels, CreaseEdges mode, bool track, Func<Mesh, RefinementSettings, Mesh> refine) {
-        bool loop = this is LoopFormula;
+internal static class MeshRefinement {
+    internal static IO<(Mesh Mesh, Seq<int> Vertices)> Refined(Mesh mesh, MeshEdit.Refine refine, bool track) {
+        (int levels, CreaseEdges mode, bool loop) = (refine.Level, refine.NakedEdges, refine.Loop.IsSome);
         bool precise = mesh.Vertices.UseDoublePrecisionVertices;
         bool restore = loop || (precise && mode is CreaseEdges.NakedFixed);
         (Mesh Mesh, Seq<int> Vertices) seed = (mesh, track ? toSeq(Enumerable.Range(0, mesh.Vertices.Count)) : []);
-        return levels switch {
-            0 => Calls.Copied(mesh).Map(copy => (copy, seed.Vertices)),
-            1 => Pass(seed, 1),
-            _ => Shapes.Successive(seed, toSeq(Enumerable.Range(1, levels)), Pass, static prior => [prior.Mesh]),
-        };
+        return IO.lift((Fault.Unless(levels >= 0, RhinoReason.OutOfRange, levels), Conversions.Known(mode), refine.Loop.Traverse(static formula => Conversions.Known(formula)).As())
+                .Apply(static (_, _, _) => unit).As())
+            .Bind(_ => levels switch {
+                0 => Calls.Copied(mesh).Map(copy => (copy, seed.Vertices)),
+                1 => Pass(seed, 1),
+                _ => Shapes.Successive(seed, toSeq(Enumerable.Range(1, levels)), Pass, static prior => [prior.Mesh]),
+            });
 
         IO<(Mesh Mesh, Seq<int> Vertices)> Pass((Mesh Mesh, Seq<int> Vertices) prior, int level)
             => (from token in cancelToken
                 from ready in token.Active
                 from folded in IO.lift(() => loop ? Welded(prior.Mesh) : (Map: Seq<int>(), Sources: Seq<int>()))
                 from reply in Scopes.Captured(RefinementInput(prior.Mesh, folded)
-                    .Map(input => refine(input, new RefinementSettings {
+                    .Map(input => Once(input, new RefinementSettings {
                         Level = 1, NakedEdgeMode = loop ? CreaseEdges.NakedSmooth : mode, ContinueRequest = token,
                     })).Bracket(), static made => [made])
                 from active in token.Active
@@ -94,6 +81,9 @@ public readonly union Refinement(Refinement.CatmullClark, LoopFormula) {
                 from repaired in when(restore, Restored(prior.Mesh, made, vertices, level, precise, mode)).As()
                 from result in IO.lift(() => Calls.Validated<Mesh>(made, mode, level))
                 select (result, prior.Vertices.Map(index => vertices[index]).Strict())).BracketFail();
+
+        Mesh Once(Mesh input, RefinementSettings settings)
+            => refine.Loop.Match(Some: formula => Mesh.CreateRefinedLoopMesh(input, formula, settings), None: () => Mesh.CreateRefinedCatmullClarkMesh(input, settings));
     }
 
     private static Fin<(Seq<int> Map, Seq<int> Sources)> Welded(Mesh mesh) {
@@ -206,45 +196,35 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
         public bool Join { get; init; }
 
         internal IO<Seq<Mesh>> Joined(Conditions conditions, Seq<Mesh> faces)
-            => faces.Count < 2 || !Join ? IO.pure(faces) :
-                (from parts in Scopes.Acquired(IO.pure(faces))
-                 from whole in Scopes.Transfer(static () => new Mesh(), joined =>
-                     from appended in IO.lift(() => joined.Append(parts))
-                     from aligned in Calls.Accepted(() => joined.Vertices.Align(conditions.Tolerances.Absolute, onlyNaked: true, average: false) >= 0)
-                     select joined)
-                 select Seq(whole)).Bracket();
+            => faces.Count < 2 || !Join ? IO.pure(faces) : Scopes.Transfer(Scopes.Acquired(IO.pure(faces)).Bind(MeshCombination.Appended).Bracket(), whole =>
+                Calls.Accepted(() => whole.Vertices.Align(conditions.Tolerances.Absolute, onlyNaked: true, average: false) >= 0).Map(_ => Seq(whole)));
     }
-
-    public sealed record Density(int Level) : Tessellation;
 
     public sealed record ControlNet : Tessellation { public bool TextureCoordinates { get; init; } }
 
     public sealed record Curvature(CurvatureAnalysisSettingsState Settings) : Tessellation { public Option<MeshingParameters> Meshing { get; init; } }
 
-    public IO<Shapes<Mesh>> Run(Conditions conditions, GeometryBase source)
-        => Calls.OnGeometry([source], ((this, source) switch {
-            (Meshed meshed, _) => conditions.Meshing(meshed.Meshing, meshing => source switch {
-                Brep or BrepFace => BrepConversion.Scoped(source).Bind(brep => Calls.Many(() => Mesh.CreateFromBrep(brep, meshing))).Bracket(),
-                Extrusion extrusion => Calls.Of(() => Mesh.CreateFromExtrusion(extrusion, meshing)).Map(static mesh => Seq(mesh)),
-                Surface surface => Calls.Of(() => Mesh.CreateFromSurface(surface, meshing)).Map(static mesh => Seq(mesh)),
-                SubD subd => use(meshing.SubDDisplayParameters)
-                    .Bind(display => Calls.Of(() => Mesh.CreateFromSubD(subd, (int)display.DisplayDensity(subd))))
-                    .Bracket()
-                    .Map(static mesh => Seq(mesh)),
-                _ => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, source.ObjectType)),
+    public IO<Shapes<Mesh>> Run(Conditions conditions, GeometryBase source) {
+        return Operations.Detached(Seq(source), held => (this, held[0]) switch {
+            (Meshed meshed, var solid) => conditions.Meshing(meshed.Meshing, meshing => solid switch {
+                Brep or BrepFace => BrepConversion.Scoped(solid).Bind(brep => Calls.Many(() => Mesh.CreateFromBrep(brep, meshing))).Bracket(),
+                Extrusion extrusion => One(() => Mesh.CreateFromExtrusion(extrusion, meshing)),
+                Surface surface => One(() => Mesh.CreateFromSurface(surface, meshing)),
+                SubD subd => use(meshing.SubDDisplayParameters).Bind(display => One(() => Mesh.CreateFromSubD(subd, (int)display.DisplayDensity(subd)))).Bracket(),
+                _ => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, solid.ObjectType)),
             }).Bind(faces => meshed.Joined(conditions, faces)),
-            (Curvature curvature, _) =>
-                (from brep in BrepConversion.Scoped(source)
+            (Curvature curvature, var solid) =>
+                (from brep in BrepConversion.Scoped(solid)
                  from meshing in curvature.Meshing.Match(Some: static parameters => IO.pure(parameters), None: static () => use(static () => MeshingParameters.DefaultAnalysisMesh))
                  from meshes in Calls.Many(() => Brep.CreateCurvatureAnalysisMesh(brep, curvature.Settings, meshing))
                  select meshes).Bracket(),
-            (Density density, SubD subd) => IO.lift(Fault.Unless(density.Level >= 0, RhinoReason.OutOfRange, density.Level))
-                .Bind(_ => Calls.Of(() => Mesh.CreateFromSubD(subd, density.Level))).Map(static mesh => Seq(mesh)),
-            (ControlNet { TextureCoordinates: true }, SubD subd) => Calls.Of(() => Mesh.CreateFromSubDControlNetWithTextureCoordinates(subd)).Map(static mesh => Seq(mesh)),
-            (ControlNet, SubD subd) => Calls.Of(() => Mesh.CreateFromSubDControlNet(subd)).Map(static mesh => Seq(mesh)),
-            (ControlNet, Surface surface) => Calls.Of(() => Mesh.CreateFromSurfaceControlNet(surface)).Map(static mesh => Seq(mesh)),
-            (Density or ControlNet, _) => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, source.ObjectType)),
-        }).Map(static meshes => new Shapes<Mesh>(meshes)));
+            (ControlNet net, SubD subd) => One(() => net.TextureCoordinates ? Mesh.CreateFromSubDControlNetWithTextureCoordinates(subd) : Mesh.CreateFromSubDControlNet(subd)),
+            (ControlNet, Surface surface) => One(() => Mesh.CreateFromSurfaceControlNet(surface)),
+            (ControlNet, var other) => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, other.ObjectType)),
+        }).Map(static meshes => new Shapes<Mesh>(meshes));
+
+        static IO<Seq<Mesh>> One(Func<Mesh?> make, [CallerArgumentExpression(nameof(make))] string expression = "") => Calls.Of(make, expression).Map(static mesh => Seq(mesh));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

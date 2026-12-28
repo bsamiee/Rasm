@@ -173,6 +173,8 @@ struct Rock_body {
     Dual<2> opened MEANING("Share within its lining");
     Dual<2> sunk MEANING("Mean meters it leaves empty below the face");
     float fines MEANING("Share of bodies too fine for the pixel");
+    Dual<2> edge MEANING("Meters to the outline of the one in view, negative inside") = FLT_MAX;
+    float breadth MEANING("Its width in meters") = INFINITY;
 };
 
 struct Mineral_fraction {
@@ -191,6 +193,9 @@ struct Rock_texture {
     Dual<2> pores;
     float wall_power MEANING("Fourth power of roughness on the walls of its pores, by their share");
     float obscured;
+    Dual<2> fine MEANING("Share in pores of the bed too fine to see") = 0.0F;
+    Dual<2> edge MEANING("Meters to the outline of the solid body in view, negative inside, and 0 where the bed itself is") = 0.0F;
+    float breadth MEANING("Its width in meters") = INFINITY;
 
     static auto of(const Mineral_fraction a, const Mineral_fraction b, const Mineral_fraction c, const float4 levels) -> Rock_texture;
 
@@ -216,7 +221,6 @@ struct Bed_reading {
     uint index MEANING("Place of that kind in the list");
     Grain_sample grain;
     Rock_texture texture;
-    Dual<2> fine MEANING("Share in pores too fine to see");
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -238,7 +242,8 @@ struct Bed_reading {
     const float2 facing = parted ? piece.facing.yx : float2(1.0F);
     const float2 local = metal::select(point, facing * inside * lattice.pitch, cut && parted);
     const int number = match == material_match_box ? 0 : int(page.y);
-    const float3 start = parted ? quarry * unit_draws(int4(int2(piece.block), number, 0), held.element).xyz : float3(0.0F);
+    const uint wall = (held.object.object | held.object.instance) != 0U ? mixed_word(mixed_word(held.object.object) + held.object.instance) : 0U;
+    const float3 start = parted ? quarry * unit_draws(int4(int2(piece.block), number, 0), wall).xyz : float3(0.0F);
     const float side = facing.x * facing.y;
     const float depth = parted ? piece.depth(feed, kerf, side) : 0.0F;
 
@@ -351,7 +356,13 @@ inline auto Rock_texture::crystallized(const Grain_sample lump, const float puri
 
 inline auto Rock_texture::holding(const material_inclusion& kind, const Rock_body body) const -> Rock_texture {
     const float flatness = kind.bodies.shape.flatness * kind.bodies.shape.flatness;
-    return with<&Rock_texture::depth, &Rock_texture::pores, &Rock_texture::wall_power, &Rock_texture::obscured>(taken(kind.mineral, body.area * kind.concentration),
+    const Dual<2> solid = body.area * (kind.concentration * (1.0F - kind.openness));
+    const bool shown = solid.value > 0.5F && body.breadth < INFINITY;
+    return with<&Rock_texture::fine, &Rock_texture::edge, &Rock_texture::breadth, &Rock_texture::depth, &Rock_texture::pores, &Rock_texture::wall_power, &Rock_texture::obscured>(
+        taken(kind.mineral, body.area * kind.concentration),
+        fine * (1.0F - solid),
+        shown ? body.edge : edge,
+        shown ? body.breadth : breadth,
         depth * (1.0F - body.area * (1.0F - kind.openness)) + body.sunk * kind.openness,
         pores * (1.0F - body.area) + body.opened * kind.openness,
         metal::mix(wall_power, kind.openness * roughness_variance(kind.roughness), body.area.value),
@@ -380,7 +391,7 @@ inline auto material_inclusion::cut(const Surface_location at, const float conte
     const Dual<2> area = (found.share + found.vacancy) * kept;
     const Dual<2> opened = lining > 0.0F ? max(area - found.lining(-lining) * kept, 0.0F) : area;
     const Dual<2> fine = packed.fines * left * (1.0F - area);
-    return {area + fine, opened + fine, found.relief * -kept, fine.value};
+    return {area + fine, opened + fine, found.relief * -kept, fine.value, found.edge, found.breadth};
 }
 
 inline auto material_inclusion::parted(const Strata_point at, const Surface_location block, const uint field) const -> Strata_point {
@@ -496,7 +507,7 @@ inline auto material_inclusion::parted(const Strata_point at, const Surface_loca
             const Dual<2> fading = saturate((stain.reach - joint) * (4.0F / stain.reach));
             return seamed.taken(stain.mineral, stain.share * fading * (stain.rings.spacing > 0.0F ? stain.rings.settled(joint) : Dual<2>(1.0F)));
         };
-        return Bed_reading{layers, kind, index, lump, joint.value < stain.reach ? ringed() : seamed, fraction(3, kind.porosity).share};
+        return Bed_reading{layers, kind, index, lump, with<&Rock_texture::fine>(joint.value < stain.reach ? ringed() : seamed, fraction(3, kind.porosity).share)};
     };
     const auto bodied = [&](const Bed_reading& bed, const Strata_point place) {
         return fold(Steps<field_rows_limit>(inclusions.count), bed.texture, [&](const uint index, const Rock_texture rock) {
@@ -524,8 +535,9 @@ inline auto material_inclusion::parted(const Strata_point at, const Surface_loca
     });
 
     const float polished = 1.0F - texture.pores.value;
-    const float tight = 1.0F - cut.fine.value;
-    const float power = polished * metal::mix(roughness_variance(light.roughness), 1.0F, cut.fine.value) + texture.wall_power;
+    const float tight = 1.0F - texture.fine.value;
+    const float sound = 1.0F - cut.kind.porosity;
+    const float power = polished * metal::mix(roughness_variance(light.roughness), 1.0F, texture.fine.value) + texture.wall_power;
     const material_constituent body = with<&material_constituent::roughness, &material_constituent::hardness>(light, variance_roughness(power), light.hardness * tight * tight);
 
     const float4 facets = lanes_of<material_rock_minerals, float>([&](const int index) { return safe_div(1.0F, minerals[index].flake * minerals[index].flake); });
@@ -542,11 +554,14 @@ inline auto material_inclusion::parted(const Strata_point at, const Surface_loca
         const Dual<3> inside = bed.thickness.value > 0.0F ? saturate(2.0F * bed.contact / bed.thickness) : Dual<3>();
         return along((squared(1.0F - inside) - 1.0F) * (recession * bed.resolved * unit_draws(int2(1, 0), bed.key).x), block);
     };
+    const bool embedded = texture.breadth < INFINITY;
     const Constituent_face laying{
         .rise = relief + (recession > 0.0F && parted ? weathered() : Dual<2>()) - texture.depth + texture.rise,
-        .edge = cut.grain.edge,
-        .breadth = cut.kind.grain.size > 0.0F ? cut.kind.grain.size : INFINITY,
-        .hardness = with<&Dual<2>::variance>(Dual<2>(body.hardness), unsorted)
+        .edge = embedded ? texture.edge : cut.grain.edge,
+        .breadth = embedded                     ? texture.breadth
+                   : cut.kind.grain.size > 0.0F ? cut.kind.grain.size
+                                                : INFINITY,
+        .hardness = with<&Dual<2>::variance>(Dual<2>(body.hardness), embedded ? 0.0F : unsorted)
     };
     const Dual<2> shown = at.above.exposed;
     const bool vein = at.above.shown() < 0.5F;
@@ -558,15 +573,15 @@ inline auto material_inclusion::parted(const Strata_point at, const Surface_loca
         &Surface_state::element,
         &Surface_state::body_hardness,
         &Surface_state::constituent_cleavage,
-        &Surface_state::flakes>(mix(cut.fine, 1.0F, texture.pores) * shown,
+        &Surface_state::flakes>(mix(texture.fine, 1.0F, texture.pores) * shown,
         safe_div(texture.depth, texture.pores),
         sawn.local_visibility * (1.0F - texture.obscured * shown.value),
         vein        ? sawn.element
         : laminated ? branch(at.element, cut.layers.lamina.key)
         : parted    ? branch(at.element, bed.key)
                     : at.element,
-        moments.x,
-        vein || cut.grain.seen <= 0.0F ? Dual<2>() : along(dot(cut.grain.travel, cut.grain.pole), block) * -splits_along,
+        moments.x * sound * sound,
+        vein || embedded || cut.grain.seen <= 0.0F ? Dual<2>() : along(dot(cut.grain.travel, cut.grain.pole), block) * -splits_along,
         formed.flakes.added(shading::Flakes::of(metal::dot(texture.parts, facets) * polished * shown.value, body.roughness)));
 }
 

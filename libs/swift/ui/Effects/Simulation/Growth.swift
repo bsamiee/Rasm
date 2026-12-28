@@ -114,15 +114,7 @@ internal import Vector
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension field_branch_girth: NativeRecord {}
-
-extension field_branch_station: NativeRecord {}
-
-extension simulation_branch_parameters: NativeRecord {}
-
-extension simulation_discharge_parameters: NativeRecord {}
-
-extension simulation_growth_tip: NativeRecord {
+extension simulation_growth_tip {
     public init(at place: SIMD3<Float>, heading: SIMD3<Float> = .zero, time: Double = 0) {
         self.init(position: packed_float3(place), heading: packed_float3(heading), time: Float(time))
     }

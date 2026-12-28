@@ -13,9 +13,9 @@ public class MeshFieldBenchmarks {
     private const double Slope = 0.25d;
 
     private RhinoBenchHost.Scope? _scope;
-    private IO<MeshContours>? _contours;
+    private IO<Shapes<Curve>>? _contours;
     private Seq<double> _levels;
-    private MeshContours? _cuts;
+    private Shapes<Curve>? _cuts;
 
     [Params(128, 256, 512)]
     public int Divisions { get; init; }
@@ -33,34 +33,34 @@ public class MeshFieldBenchmarks {
             MeshField field = RhinoBenchHost.Run(MeshField.Of(site, MeshVertexSpace.Vertex, elevations), cancellation);
             _levels = toSeq(Range(0, Contours)).Map(index => Extent * (0.25d + (index + 1d / 3d) / (2 * Contours))).Strict();
             _contours = field.Levels(ModelGrid.Model, _levels);
-            using MeshContours probe = RhinoBenchHost.Run(_contours, cancellation);
+            using Shapes<Curve> probe = RhinoBenchHost.Run(_contours, cancellation);
             Validate(probe);
         }, Cancellation).Scope;
 
     [Benchmark]
-    public MeshContours Levels() => _cuts = DigestValidator.Required(_scope).Run(DigestValidator.Required(_contours));
+    public Shapes<Curve> Levels() => _cuts = DigestValidator.Required(_scope).Run(DigestValidator.Required(_contours));
 
     [IterationCleanup]
     public void Verify() {
-        using MeshContours cuts = DigestValidator.Required(Interlocked.Exchange(ref _cuts, value: null));
+        using Shapes<Curve> cuts = DigestValidator.Required(Interlocked.Exchange(ref _cuts, value: null));
         Validate(cuts);
     }
 
     [GlobalCleanup]
     public void Release() {
-        using MeshContours? remaining = Interlocked.Exchange(ref _cuts, value: null);
+        using Shapes<Curve>? remaining = Interlocked.Exchange(ref _cuts, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
     }
 
-    private void Validate(MeshContours contours) {
+    private void Validate(Shapes<Curve> contours) {
         double length = double.Hypot(Extent, Extent * Slope);
         double tolerance = ModelGrid.Model.Absolute;
-        DigestValidator.Require(nameof(Levels), contours.Cuts.Map(static row => row.Level).SequenceEqual(_levels) && contours.Cuts.ForAll(row =>
-            row.Curves is [var contour]
-            && double.Abs(contour.GetLength() - length) <= tolerance
-            && contour.TryGetPolyline(out Polyline points) && points.All(point => double.Abs(point.X + Slope * double.Abs(point.Y - Extent / 2d) - row.Level) <= tolerance)
-            && double.Abs(double.Min(contour.PointAtStart.Y, contour.PointAtEnd.Y)) <= tolerance
-            && double.Abs(double.Max(contour.PointAtStart.Y, contour.PointAtEnd.Y) - Extent) <= tolerance));
+        DigestValidator.Require(nameof(Levels), contours.Values.Count == _levels.Count && contours.Values.Zip(contours.Sources).ForAll(row =>
+            row.Second is [var level]
+            && double.Abs(row.First.GetLength() - length) <= tolerance
+            && row.First.TryGetPolyline(out Polyline points) && points.All(point => double.Abs(point.X + Slope * double.Abs(point.Y - Extent / 2d) - _levels[level]) <= tolerance)
+            && double.Abs(double.Min(row.First.PointAtStart.Y, row.First.PointAtEnd.Y)) <= tolerance
+            && double.Abs(double.Max(row.First.PointAtStart.Y, row.First.PointAtEnd.Y) - Extent) <= tolerance));
     }
 }
 

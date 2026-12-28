@@ -26,7 +26,7 @@ internal sealed class EnginePipeline : RenderPipeline {
         internal bool Running => _running;
 
         internal void Pause(bool paused)
-            => ignore(Session.Run(_loops.Value.Traverse(owned => owned.Value.Change((held, now) => held.With(new RenderControl.Pause(paused), now))).As()));
+            => ignore(Session.Run(_loops.Value.Traverse(owned => owned.Value.Change((held, now) => held.With(held.Control with { Paused = paused }, now))).As()));
 
         internal IO<Unit> Start(IO<RenderOpening> open)
             => (from marked in IO.lift(() => ignore(_running = true))

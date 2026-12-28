@@ -18,7 +18,7 @@ typedef struct SUBJECT(variation) Film_variation {
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the film as a share of its thickness");
     float width PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance between changes across the direction");
     float length PARAMETER(parameter_unit_meter, 1.0e-5F, 10.0F, "Distance between changes along the direction");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the pattern runs in");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the pattern runs in") USUAL(-3.1415927F, 3.1415927F);
 } Film_variation;
 
 typedef enum __attribute__((enum_extensibility(closed))) Mark_shape : uint32_t {
@@ -40,7 +40,7 @@ typedef struct SUBJECT(variation) Scattered_marks {
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its radius over which a spot fades out, 0 for a clear edge");
     float curl PARAMETER(parameter_unit_radian, 0.0F, 6.0F, "Most a line or a pleat turns from one end to the other");
     float fork PARAMETER(parameter_unit_radian, 0.0F, 1.2F, "Angle at which a line or a pleat parts in two halfway, 0 for none");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of their length, from the right edge toward the foot at a quarter turn");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of their length, from the right edge toward the foot at a quarter turn") USUAL(-3.1415927F, 3.1415927F);
     float angle_spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Deviation of that direction. Past 1 every direction up to it is as likely");
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the strength that differs from mark to mark");
     uint32_t seed SEED("Draw of these marks alone, so they can be dealt again while the others stay");

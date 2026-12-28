@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Imaging;
@@ -17,7 +16,7 @@ namespace Rasm.Metal.Benchmarks.Passes;
 [BenchmarkCategory("Statistics")]
 public class StatisticsBenchmarks : FramePassBenchmarks {
     private static readonly HistogramScale s_scale = HistogramScale.Highlights(binsPerStop: 16, topStop: 8).ThrowIfFail();
-    private static readonly PixelExtent s_histogramExtent = PixelExtent.Validated(s_histogram.Bins, 1).ThrowIfFail();
+    private static readonly PixelExtent s_histogramExtent = PixelExtent.Validated(s_scale.Bins, 1).ThrowIfFail();
 
     [Params(false, true)]
     public bool FlatExposure { get; init; }
@@ -28,24 +27,23 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
 
     private protected override Picture PassAt(int slot) => new Picture.Measured(new Picture.Frame(), new Measurement.Histogram(s_scale) { Working = Gamut.Acescg });
 
-    private protected override FramePixels Source(uint seed)
-        => FlatExposure
-            ? new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated),
-                PixelSamples.Fill(Extent.Width, Extent.Height, new Vector4(new Vector3(0.18f + seed % 3u * 0.25f), 1f)))
-            : new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated),
-                block => _ = new DeterministicLcg(seed).Generate(MemoryMarshal.Cast<float, Vector4>(block), static (rng, _) => {
-                    (double draw, DeterministicLcg next) = rng.NextRange(0, s_histogram.Bins);
-                    int bin = (int)draw;
-                    float level = (s_histogram.LowerBound(bin) + s_histogram.LowerBound(bin + 1)) / 2f;
-                    return (new Vector4(level, level / 2f, level / 4f, 1f), next);
-                }));
+    private protected override FramePixels Source(int seed) {
+        Random random = new(seed);
+        return new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated), FlatExposure
+            ? PixelSamples.Fill(Extent.Width, Extent.Height, new Vector4(new Vector3(0.18f + seed % 3 * 0.25f), 1f))
+            : PixelSamples.Fill(Extent.Width, Extent.Height, _ => {
+                int bin = random.Next(s_scale.Bins);
+                float level = (s_scale.LowerBound(bin) + s_scale.LowerBound(bin + 1)) / 2f;
+                return new Vector4(level, level / 2f, level / 4f, 1f);
+            }));
+    }
 
     [Benchmark]
     public Unit Measure() => SubmitNextFrame();
 
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
         Vector4[] source = ReadPixels(frame.Read);
-        float[] boundaries = [.. Enumerable.Range(0, s_histogram.Bins).Select(s_histogram.LowerBound)];
+        float[] boundaries = [.. Enumerable.Range(0, s_scale.Bins).Select(s_scale.LowerBound)];
         DigestValidator.Require(nameof(Measure), (from lane in Enumerable.Range(0, 4)
                                                   let counts = (from index in Enumerable.Range(0, source.Length)
                                                                 let level = lane is 3 ? Vector3.Dot(source[index].AsVector3(), Gamut.Acescg.Luminance) : source[index][lane]

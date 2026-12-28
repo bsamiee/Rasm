@@ -43,34 +43,6 @@ namespace Darkroom;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectChain Stack) {
-    public Option<LookBasis> Basis { get; init; }
-    public Seq<LookControl> Controls { get; init; }
-
-    public static LookDraft Of(string name, LookPlace place, EffectChain stack) => new(Guid.CreateVersion7(), name, place, stack);
-
-    public static LookDraft Suggested(Workspace workspace) {
-        CultureInfo culture = LocalText.Culture;
-        (double Weight, string Change) Difference(Effect effect, Effect previous)
-            => (effect, previous) switch {
-                (Effect<WhiteBalance> next, Effect<WhiteBalance> prior) => (double.Abs(double.Log2(next.State.White.Cct / prior.State.White.Cct)),
-                    Wording.Write(culture, next.State.White.Cct > prior.State.White.Cct ? "Look.Cooler" : "Look.Warmer")),
-                (Effect<SceneExposure> next, Effect<SceneExposure> prior) => (double.Abs(next.State.Stops - prior.State.Stops),
-                    Wording.Write(culture, next.State.Stops > prior.State.Stops ? "Look.Lighter" : "Look.Darker")),
-                _ => (double.Abs(effect.Mix.Value - previous.Mix.Value), effect.Kind.Name),
-            };
-
-        return workspace.BaseLook.Match(
-            Some: look => Of(toSeq(workspace.Stack.Effects.Choose(effect => look.Effects.Find(effect.Id).Filter(previous => previous != effect)
-                    .Map(previous => Difference(effect, previous)))
-                .OrderByDescending(static item => item.Weight)).Head
-                .Map(item => Wording.Write(culture, "Look.Changed", ("look", look.DisplayName(culture)), ("change", item.Change)))
-                .IfNone(() => look.DisplayName(culture)),
-                look.Place.Writable ? look.Place : LookPlace.Document, workspace.Stack) with { Basis = Some(new LookBasis(look.Id, look.Effects)) },
-            None: () => Of(Wording.Write(culture, "Look.New"), LookPlace.Document, workspace.Stack));
-    }
-}
-
 internal closed record SheetState(Option<Guid> Seen) {
     internal sealed record Closed(Option<Guid> Seen) : SheetState(Seen);
     internal sealed record Compare(Option<Guid> Seen, Option<Guid> Target = default) : SheetState(Seen);
@@ -89,7 +61,7 @@ internal sealed record WorkspaceView {
     public UnitPoint Spot { get; init; } = UnitPoint.Center;
     public Option<PicturePreview> Preview { get; init; }
     public SheetState Sheet { get; init; } = new SheetState.Closed(None);
-    public Option<LookDraft> Naming { get; init; }
+    public Option<Look.Stack> Naming { get; init; }
     public bool CornerHeld { get; init; }
     public bool PlacingCamera { get; init; }
     public bool Plain { get; init; }

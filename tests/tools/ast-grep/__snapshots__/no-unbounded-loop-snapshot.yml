@@ -1,28 +1,5 @@
 id: no-unbounded-loop
 snapshots:
-  "#ifdef __METAL_VERSION__\n#endif\nstatic inline float settled(float at) { for (; at < 1.0F; at += 0.1F) { } return at; }":
-    labels:
-    - source: for (; at < 1.0F; at += 0.1F) { }
-      style: primary
-      start: 72
-      end: 105
-    - source: __METAL_VERSION__
-      style: secondary
-      start: 7
-      end: 24
-    - source: |-
-        #ifdef __METAL_VERSION__
-        #endif
-      style: secondary
-      start: 0
-      end: 31
-    - source: |-
-        #ifdef __METAL_VERSION__
-        #endif
-        static inline float settled(float at) { for (; at < 1.0F; at += 0.1F) { } return at; }
-      style: secondary
-      start: 0
-      end: 118
   "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#ifdef __METAL_VERSION__\n#endif\nstatic inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }\n#ifdef __cplusplus\n}\n#endif":
     labels:
     - source: while (count > 0) { held += count--; }

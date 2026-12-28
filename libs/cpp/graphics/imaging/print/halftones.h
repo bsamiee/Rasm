@@ -40,7 +40,7 @@ typedef struct SUBJECT(pattern) Screen_mark {
     Mark_outline outline MEANING("Shape every mark of the screen has, unless a picture gives it");
     packed_float2 size PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Width and height of a full mark in pitches") USUAL(0.2F, 4.0F);
     packed_float2 growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How width and height follow the tone, 0 for a fixed measure and 1 for even growth") USUAL(0.0F, 1.0F);
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of a mark from the rows");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of a mark from the rows") USUAL(-3.1415927F, 3.1415927F);
     float sides PARAMETER(parameter_unit_one, 3.0F, 24.0F, "Points of a star, whose inset 0 gives a triangle, diamond or polygon");
     float inset PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Depth of the notches of a star or cross as a share of its size");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Round part of the corners, 1 turning a long box into a dash with round ends");
@@ -67,7 +67,7 @@ typedef struct SUBJECT(variation) Screen_grain {
     float dot PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Diameter of one grain in texels of the threshold tile, 0 for marks on a lattice") USUAL(1.0F, 8.0F);
     float spacing PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Reach over which grains repel, in grain diameters") USUAL(1.5F, 3.0F);
     float elongation PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Length of a grain over its width");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of long grains");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of long grains") USUAL(-3.1415927F, 3.1415927F);
     uint32_t rounds PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Times the grains push each other apart, 1 for grains that clump by chance as those of a crayon do");
     uint32_t seed SEED("Set of grains");
 } Screen_grain;
@@ -94,7 +94,7 @@ typedef struct SUBJECT(variation) Screen_wander {
 
 typedef struct SUBJECT(pattern) Print_screen {
     float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand") USUAL(30.0F, 200.0F);
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows of marks, from the form where they follow it");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows of marks, from the form where they follow it") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift of the screen in marks") USUAL(-0.5F, 0.5F);
     Screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
     packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Place on the sheet rings and rays start from") USUAL(-0.2F, 0.2F);

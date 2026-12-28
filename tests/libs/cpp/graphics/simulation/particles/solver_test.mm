@@ -83,13 +83,15 @@ struct Trial {
         const std::array next{
             Supplied{.role = simulation_particles_role_particles, .object = stage.buffer(std::vector<simulation_particle>(capacity))},
             Supplied{.role = simulation_particles_role_order, .object = stage.buffer(std::vector<std::uint32_t>((capacity / 4U + 1U) * 4U))},
-            Supplied{.role = simulation_particles_role_store, .object = stage.buffer(std::vector<simulation_particle_store>(1U))}
+            Supplied{.role = simulation_particles_role_store, .object = stage.buffer(std::vector<simulation_particle_store>(1U))},
+            Supplied{.role = simulation_particles_role_homes, .object = stage.buffer(std::vector<simulation_particle_home>(capacity))}
         };
         stage.run(simulation_particles_plan, stated, next, before);
         before = {
             {.role = simulation_particles_role_before, .object = next[0].object},
             {.role = simulation_particles_role_order_before, .object = next[1].object},
-            {.role = simulation_particles_role_store_before, .object = next[2].object}
+            {.role = simulation_particles_role_store_before, .object = next[2].object},
+            {.role = simulation_particles_role_homes_before, .object = next[3].object}
         };
         time += interval;
     }
@@ -157,6 +159,23 @@ TEST_CASE("a full store lets births wait, drops them or ends the oldest, and nev
         CHECK(living.front().number == (renewed ? 200U : 0U));
         CHECK(trial.store().number == (renewed ? 300U : 100U));
         CHECK(std::to_array(trial.store().waiting).front() == (overflow == simulation_particle_overflow_wait ? 200U : 0U));
+    }
+}
+
+TEST_CASE("a store with room left ends nothing, however many were born since", "[native][gpu][particles]") {
+    @autoreleasepool {
+        const auto kept = source_of({.burst = 1U, .length = endless}, {.life = endless, .radius = 1e-3F, .density = 1000.0F});
+        const auto passing = source_of({.rate = 600.0F, .length = endless}, {.life = 0.1F, .radius = 1e-3F, .density = 1000.0F});
+        Trial trial{
+            .sources = {entry(simulation_particle_origin_shape, kept), entry(simulation_particle_origin_shape, passing)},
+            .forces = {moved},
+            .capacity = 100U,
+            .overflow = simulation_particle_overflow_oldest
+        };
+        const auto living = trial.flown(1.0, 60U);
+        REQUIRE(living.size() < 100U);
+        REQUIRE(trial.store().number > 500U);
+        CHECK(living.front().source == 0U);
     }
 }
 

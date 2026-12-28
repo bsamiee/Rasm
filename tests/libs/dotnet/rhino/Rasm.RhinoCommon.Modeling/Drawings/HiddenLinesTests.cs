@@ -43,7 +43,7 @@ public sealed class HiddenLinesTests {
     [InlineData(HiddenLineDrawingSegment.Visibility.Visible, SilhouetteType.MiscellaneousFeature, true, true, LineKind.Curve)]
     [InlineData(HiddenLineDrawingSegment.Visibility.Duplicate, SilhouetteType.SectionCut, false, false, null)]
     public void ALineThatShowsTwoThingsIsKnownByTheOneItsPenIsFor(HiddenLineDrawingSegment.Visibility visibility, SilhouetteType silhouette, bool wire, bool profile, LineKind? expected)
-        => Assert.Equal(Optional(expected), new HiddenLine(0, "", 0, visibility, silhouette, ComponentIndex.Unset) { Wire = wire, SceneSilhouette = profile }.Kind);
+        => Assert.Equal(Optional(expected), new HiddenLine(null!, 0, "", 0, visibility, silhouette, ComponentIndex.Unset) { Wire = wire, SceneSilhouette = profile }.Kind);
 
     // --- [REVISIONS]
 
@@ -74,6 +74,31 @@ public sealed class HiddenLinesTests {
         Assert.Same(kept, Assert.Single(Curves(cleared, 1, HiddenLineDrawingSegment.Visibility.Visible)));
 
         static Curve[] Curves(HiddenLineShapes shapes, int subject, HiddenLineDrawingSegment.Visibility visibility)
-            => [.. shapes.Values.Zip(shapes.Lines).Filter(row => row.Second.Subject == subject && row.Second.Visibility == visibility).Map(static row => row.First)];
+            => [.. shapes.Lines.Filter(line => line.Subject == subject && line.Visibility == visibility).Map(static line => line.Curve)];
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEdgeTwoBricksShareBelongsToTheFirstOfThemAndIsOneLineAgainOnceItsCoverMovesAway(bool threaded) {
+        using ViewportInfo top = ViewportInfo.DefaultTop;
+        using Brep brick = new BoundingBox(0, 0, 0, 4, 2, 1).ToBrep();
+        DrawingSubject right = new(brick) { Xform = Transform.Translation(4, 0, 0) };
+        DrawingSubject left = new(brick);
+        DrawingSubject cover = new(brick) { Xform = Transform.Translation(2, 1, 3) };
+        await Assert.AllAsync<Seq<DrawingSubject>>([[right, left, cover], [left, right, cover]], async wall => {
+            using HiddenLineShapes drawn = await RhinoHost.RunAsync(new HiddenLines(top) { Threaded = threaded }.Run(ModelGrid.Model, wall));
+            Shared(drawn, length: 1d);
+            using HiddenLineShapes cleared = await RhinoHost.RunAsync(drawn.Updated(ModelGrid.Model, [wall[0], wall[1], cover with { Xform = Transform.Translation(40, 0, 3) }]));
+            Shared(cleared, length: 2d);
+        });
+
+        static void Shared(HiddenLineShapes shapes, double length) {
+            double seam = (shapes.WorldToDrawing * new Point3d(4, 0, 1)).X;
+            HiddenLine line = Assert.Single(shapes.Lines, drawn => drawn.Visibility is HiddenLineDrawingSegment.Visibility.Visible
+                && Seq(drawn.Curve.PointAtStart, drawn.Curve.PointAtEnd).ForAll(end => double.Abs(end.X - seam) <= ModelGrid.Model.Absolute));
+            Assert.Equal(0, line.Subject);
+            Assert.Equal(length, line.Curve.GetLength(), ModelGrid.Model.Absolute);
+        }
     }
 }

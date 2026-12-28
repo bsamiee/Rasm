@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 public import Foundation
@@ -21,6 +22,8 @@ extension DrawnEffect {
     public var appliesLimit: Bool { true }
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] { [draw(in: frame)] }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draws(in: frame).flatMap(\.refusals).uniqued(on: \.place) }
 
     internal func inlinePasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let count = draws(in: EffectFrame(size: CGSize(width: 1, height: 1), context: context, budget: budget)).count
@@ -73,6 +76,7 @@ public struct EffectDraw: Sendable {
     private let time: Double?
     private var limit: EffectLimit?
     private var refusal: RenderingError?
+    internal var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) = (.clamp, .clamp)
 
     internal var record: Data { authored.bytes }
 }
@@ -84,7 +88,7 @@ extension EffectDraw {
     ) {
         self.init(
             authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time, dithers: dithers,
-            refusal: refusal ?? RecordLayout(of: Record.self).unnumbered(in: record))
+            refusal: refusal)
     }
 
     internal init(
@@ -101,6 +105,8 @@ extension EffectDraw {
         copy.limit = limit?.within(outer) ?? outer
         return copy.limit?.mix.value == 0 ? .unchanged : copy
     }
+
+    fileprivate var refusals: [RenderingError.Refusal] { [refusal?.refusal].compactMap(\.self) + authored.refusals }
 
     internal func holds(_ record: String) -> Bool { authored.name == record }
 
@@ -132,20 +138,21 @@ extension EffectDraw {
     ) throws(RenderingError) -> Placed {
         let limit = limit?.within(outer) ?? outer ?? EffectLimit()
         let now = time ?? frame.context.time
-        let stated = effect_placement(
+        let placement = effect_placement(
             mix: Float(limit.mix.value), masked: limit.mix.control == nil ? 0 : 1, keeps_reach: limit.keepsReach ? 1 : 0, reads: UInt32(frame.reads(passes: passes)),
             blending: limit.space.blending(limit.blend), margin: frame.margin, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now), shutter: 0,
-            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0)
-        switch RecordLayout(of: effect_placement.self).unnumbered(in: stated) {
-        case let refusal?: throw refusal
+            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0, across: edges.across, down: edges.down,
+            reserved: (0, 0))
+        let heading = AuthoredRecord(placement, limit.mix.members(at: \.mix))
+        switch (heading.refusals + authored.refusals).first(where: { refusal in refusal.reason == .invalid }) {
+        case let refusal?: throw .refused(refusal)
         case nil: ()
         }
-        let lowered = try lowered(
-            behind: AuthoredRecord(stated, limit.mix.members(at: \.mix)), under: FieldConditions(extent: frame.bounds.size.extent, time: now), preparing: prepare)
+        let lowered = try lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), preparing: prepare)
         let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in !lowered.pictures.contains(picture) }
-        var placement = lowered.heading(as: effect_placement.self)
-        placement.image = picture.flatMap { picture in pictures.firstIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
-        return Placed(placement: placement, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
+        var settled = lowered.heading(as: effect_placement.self)
+        settled.image = picture.flatMap { picture in pictures.firstIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
+        return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
     }
 
     private func lowered(
@@ -256,6 +263,5 @@ extension Angle { internal var direction: SIMD2<Float> { SIMD2(Float(cos(radians
 
 extension CGSize { internal static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) } }
 
-extension Set<Color> { internal static func stated(_ colors: Color?...) -> Self { Self(colors.compactMap(\.self)) } }
 
 extension Data { internal init(elements: [some BitwiseCopyable]) { self = elements.withUnsafeBytes { bytes in unsafe Data(bytes) } } }

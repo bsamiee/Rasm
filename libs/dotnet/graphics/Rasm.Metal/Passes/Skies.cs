@@ -97,6 +97,12 @@ internal static class Atmospheres {
     [Description("The same camera in a world with y up")]
     internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();
 
+    [Description("The light around a scene for a plan with y up, which takes its map apart from it")]
+    internal static metal_environment Around(Option<metal_environment> given)
+        => given.Map(static held => held with {
+            radiance = default, filtered = default, turn = Quaternion.Concatenate(Quaternion.CreateFromRotationMatrix(Matrix4x4.Transpose(s_upright)), held.turn),
+        }).IfNone(new metal_environment { turn = Quaternion.Identity });
+
     [Description("Turn from the axes of a sky, y up, to those of the world")]
     internal static Vector3 Level(Vector3 direction) => Vector3.TransformNormal(direction, Matrix4x4.Transpose(s_upright));
 
@@ -172,15 +178,10 @@ internal static class Starfields {
             glass = new Lens_glass { vanes = (uint)telescope.Vanes, vane_width = (float)(telescope.VaneWidth.Meters.ToDouble() / aperture), vane_turn = (float)telescope.VaneAngle.Radians },
             radius = (float)telescope.Airy, dispersion = 1f, bands = 1e-3f * telescope.Bands, bandwidth = telescope.Bandwidth, samples = (uint)telescope.Samples, gamut = Gamut.StandardRgb.Parameters(),
         };
-        return new KernelRun(new KernelPlan(typeof(Starfields).Assembly, BundledNativeLibrary.Export(nameof(Planners.imaging_diffraction_plan)), tile, () => Pinned(star)) {
+        return new KernelRun(new KernelPlan(typeof(Starfields).Assembly, BundledNativeLibrary.Export(nameof(Planners.imaging_diffraction_plan)), tile, PlannedRun.Pinned(_ => star)) {
             Writes = [(uint)imaging_diffraction_role.picture, (uint)imaging_diffraction_role.reach],
             Version = XxHash128.HashToUInt128(MemoryMarshal.AsBytes<imaging_diffraction>([star])),
         }, new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
-    }
-
-    private static unsafe (nint Address, IDisposable Owner) Pinned(imaging_diffraction star) {
-        PinnedMemory pins = new();
-        return ((nint)pins.Of<imaging_diffraction>(new[] { star }), pins);
     }
 
     private static effect_star_field Record(ProceduralField.Starfield field, PixelExtent extent, Func<Picture, metal_table_texture> bind) {

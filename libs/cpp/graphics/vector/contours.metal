@@ -427,7 +427,7 @@ struct Field_reader {
         const bool turned = (held.place & 1U) != 0U;
         const auto begun = [&] {
             const Contour_mark mark = marks[piece];
-            paths[held.contour] = {contour.curve_count + contour.closed + 1U, 0U, mark.seed, 0U};
+            paths[held.contour] = {contour.curve_count + contour.closed + 1U, 0U, mark.seed};
             levels[held.contour] = mark.level;
             verbs[verb - 1U] = vector_verb_move;
             points[point - 1U] = turned ? own.end : own.start;

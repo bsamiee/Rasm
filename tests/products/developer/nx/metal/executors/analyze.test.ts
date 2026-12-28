@@ -149,8 +149,15 @@ const it = Workspace.it
         vi.stubEnv('XDG_CACHE_HOME', store);
         return async (files: Readonly<Record<string, string>>, ...paths: readonly string[]) => {
             const graph = await workspace
-                .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
-                .graph(metal, { checks: ['shaders/**/*.metal'], ...('CMakePresets.json' in files && { cmakePreset: 'shaders' }) });
+                .write({
+                    'package.json': Formatter.formatJson({ name: 'shaders' }),
+                    '.config/metal.cfg': '-ffp-contract=off\n',
+                    'textures/module.modulemap': 'module textures { header "textures.h" export * }\n',
+                    'textures/textures.h': '#pragma once\n#include <metal_stdlib>\n',
+                    'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n',
+                    ...files,
+                })
+                .graph(metal, { checks: ['shaders/**/*.metal'], textures: 'textures', ...('CMakePresets.json' in files && { cmakePreset: 'shaders' }) });
             const { success, result } = await workspace.execute(analyzeExecutor, { graph, project: 'shaders', target: 'check--metal' }, { __unparsed__: paths });
             return { success, printed: result.terminalOutput };
         };

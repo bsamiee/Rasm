@@ -141,7 +141,7 @@ public sealed record Series {
         };
     }
 
-    private static Series Of(string name, Fin<Series> series) => Of(name, Content.Arrived(series), static made => made);
+    private static Series Of(string name, Fin<Series> series) => Of(name, (Content<Series>)series, static made => made);
 
     private static Series Of<T>(string name, T inputs, Func<T, PlotFrame, Fin<Marks>> place, Seq<Vector2> points = default, bool measured = true) where T : notnull
         => new(name, new Placement<T>(inputs, place) { Points = points, Measured = measured });

@@ -49,8 +49,6 @@ public import ViewportLayout
     public var tone: Tone = .picture
 }
 
-extension viewport_marks: NativeRecord {}
-
 // --- [PRESETS] -------------------------------------------------------------------------
 
 extension SurfaceMarks.Row {

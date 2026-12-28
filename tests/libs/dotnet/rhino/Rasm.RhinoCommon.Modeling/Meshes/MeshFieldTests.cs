@@ -34,8 +34,8 @@ public sealed class MeshFieldTests {
             double level = eighth + 0.3;
             ScalarField height = ScalarField.HalfSpace.Validated(Point3d.Origin.ToVector3D(), Vector3d.ZAxis.ToVector3D()).ThrowIfFail();
             MeshField field = await RhinoHost.RunAsync(MeshField.Of(mesh, topology ? MeshVertexSpace.TopologyVertex : MeshVertexSpace.Vertex, height));
-            using MeshContours contours = await RhinoHost.RunAsync(field.Levels(ModelGrid.Model, [level]));
-            Curve section = Assert.Single(Assert.Single(contours.Cuts).Curves);
+            using Shapes<Curve> contours = await RhinoHost.RunAsync(field.Levels(ModelGrid.Model, [level]));
+            Curve section = Assert.Single(contours.Values);
             Assert.True(section.IsClosed);
             Assert.Equal(36d, section.GetLength(), ModelGrid.Model.Absolute);
             BoundingBox bounds = section.GetBoundingBox(accurate: true);
@@ -59,7 +59,7 @@ public sealed class ImplicitMeshTests {
     [Fact]
     public async Task ASphereMeshedFromItsFieldIsClosedAndLiesOnItsRadius() {
         Point3d center = new(3, -2, 5);
-        ScalarField field = ScalarField.Sphere.Validated(center.ToVector3D(), 4d).ThrowIfFail();
+        ScalarField field = ScalarField.Sphere(center.ToVector3D(), 4d).ThrowIfFail();
         using Mesh mesh = await RhinoHost.RunAsync(new ImplicitMesh(32) { RootSteps = 5 }.Single(ModelGrid.Model, field));
         Assert.True(mesh.IsValidWithLog(out string log), log);
         Assert.True(mesh.IsClosed);

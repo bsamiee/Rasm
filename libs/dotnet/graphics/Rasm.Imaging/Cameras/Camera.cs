@@ -97,6 +97,9 @@ public sealed partial record LensFocus {
     [Description("Width and height of the view at this focus over those at infinity. An anamorphic lens breathes less across")]
     public Vector2 Breathing(double squeeze = 1d) => CameraTypes.lens_breathing(Optics, (float)squeeze);
 
+    [Description("Distance to the first dark ring of a star, for a picture so many of its shorter sides high. It grows as the lens closes")]
+    public Fin<ShortSideLength> Ring(double height = 1d) => Focusing.Bind(focus => ShortSideLength.Validated(StarTypes.imaging_diffraction_radius(focus.Optics, (float)height)));
+
     [Description("Picture value of a surface of 1 cd/m2, where the metered gray is 0.18")]
     public double Exposed(Exposure exposure, double squeeze = 1d)
         => CameraTypes.lens_exposed(new Shading.Lens {
@@ -106,6 +109,11 @@ public sealed partial record LensFocus {
                 sensitivity = exposure.Sensitivity, transmission = exposure.Transmission,
             },
         });
+}
+
+public sealed partial record Lens {
+    [Description("Star a light in focus becomes behind this opening, for a picture so many of its shorter sides high")]
+    public Fin<Diffraction> Star(double height = 1d) => Focus.Ring(height).Map(ring => new Diffraction { Iris = Pupil.Iris, Glass = Glass, Radius = ring });
 }
 
 [ComplexValueObject]

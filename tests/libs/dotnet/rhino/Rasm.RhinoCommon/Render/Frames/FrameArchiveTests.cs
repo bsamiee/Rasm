@@ -31,36 +31,33 @@ public sealed class FrameArchiveTests(Fixtures fixtures) {
         FilePath small = FilePath.From(await fixtures.PathAsync("small.exr")).ThrowIfFail();
         Rectangle region = new(17, 9, 40, 30);
         Rectangle window = new(8, 8, 80, 48);
-        PixelFrame light = Plane(FramePlanes.Light(Gamut.Rec2020), static at => new Vector4(at.X / 8f, at.Y / 8f, at.Index % 13, 1f));
+        PixelFrame light = Plane(FrameImaging.Light(Gamut.Rec2020), static at => new Vector4(at.X / 8f, at.Y / 8f, at.Index % 13, 1f));
         PixelFrame ids = Plane(new PixelContent.Values(), static at => new Vector4(new Vector3(at.X < 50 ? 7f : 4011f), 1f));
         Guid owner = Guid.NewGuid();
         FrameSource source = FrameSource.Of(light, [(RenderGuide.ObjectId, ids)], window,
             [new RenderOwnerId(RenderWindow.StandardChannels.ObjectIds, 7, [owner])]).ThrowIfFail();
 
-        await RhinoHost.RunAsync(RhinoHost.Native(
+        _ = await RhinoHost.RunAsync(RhinoHost.Native(
             from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
             from kept in FrameArchive.Keep(new RenderedView(source, doc, camera) { Window = Some(window), Time = Some(NodaTime.Duration.FromSeconds(3)) },
                 Gamut.StandardRgb, TimeProvider.System, [(print, None), (small, Some(24))])
-            from whole in FrameArchive.Open(print, archive =>
-                from colors in archive.Plane(RenderChannel.Rgba, FramePlanes.Light(archive.Working), region)
+            from whole in FrameArchive.Read(print).Bind(archive =>
+                from colors in archive.Plane(RenderChannel.Rgba, FrameImaging.Light(archive.Working), region)
                 from planes in archive.Channels
                 from held in IO.lift(() => {
                     Assert.Equal((Gamut.Rec2020, window, Some(NodaTime.Duration.FromSeconds(3))), (archive.Working, archive.Window, archive.Time));
                     Assert.True(planes.Holds(RenderGuide.ObjectId.Channel) && !planes.Holds(RenderGuide.Depth.Channel));
                     Assert.Equal(region, colors.Window);
-                    Assert.All(Enumerable.Range(0, region.Height), row => Assert.Equal(
-                        light.View.Span.GetRowSpan(region.Y + row).Slice(region.X, region.Width).ToArray(), colors.View.Span.GetRowSpan(row).ToArray()));
+                    Assert.Equal(light.View.Slice(region.Y, region.X, region.Height, region.Width).ToArray(), colors.View.ToArray());
                     Assert.Equal((ushort)7, Assert.Single(RenderOwnerId.Unique(archive.Owners), row => row.Key == owner).Value);
                 })
                 select unit)
-            from reduced in FrameArchive.Open(small, archive =>
+            from reduced in FrameArchive.Read(small).Bind(archive =>
                 from size in archive.Size
                 from values in archive.Plane(RenderGuide.ObjectId.Channel, new PixelContent.Values())
                 from held in IO.lift(() => {
-                    Assert.Equal(new Size(24, 16), size);
-                    Assert.Equal(new Rectangle(2, 2, 20, 12), archive.Window);
-                    Assert.Equal(size, archive.Camera.Pixels);
-                    Assert.All(Enumerable.Range(0, 24 * 16), index => Assert.Contains(values[index].X, new[] { 7f, 4011f }));
+                    Assert.Equal((new Size(24, 16), new Rectangle(2, 2, 20, 12), size), (size, archive.Window, archive.Camera.Pixels));
+                    Assert.Equal([7f, 4011f], values.View.ToArray().Cast<Vector4>().Select(static sample => sample.X).Distinct().Order());
                 })
                 select unit)
             select unit));

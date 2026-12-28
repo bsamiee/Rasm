@@ -105,6 +105,7 @@ typedef struct vector_query {
 
 typedef struct vector_hit {
     uint32_t id MEANING("Name of the node");
+    uint32_t node MEANING("Row of the node in the drawing");
     uint32_t copy MEANING("Copy of it within one repeat, vector_none past the last hit");
     int32_t cell MEANING("Repeat along a row, and row, it lies in")[2];
     float distance MEANING("Pixels to the edge of what shows of the node, negative inside, and no farther than the reach");
@@ -113,7 +114,7 @@ typedef struct vector_hit {
 
 static_assert(sizeof(vector_node) == 48U && alignof(vector_node) == 4U);
 static_assert(sizeof(vector_shape) == 20U && sizeof(vector_group) == 56U && sizeof(vector_placement) == 40U && sizeof(vector_instances) == 56U);
-static_assert(sizeof(vector_query) == 16U && sizeof(vector_hit) == 28U && alignof(vector_hit) == 4U);
+static_assert(sizeof(vector_query) == 16U && sizeof(vector_hit) == 32U && alignof(vector_hit) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -206,7 +207,7 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : u
                                        "middle, negative on the left as the path was drawn, half its width there in pixels, and its heading on the page in radians. All 0 past the spread"),
     vector_picture_role_identity MEANING("Name of the node on top over most of the pixel, 0 for empty ground"),
     vector_picture_role_drawing MEANING("Bytes vector_drawing_write made, in a buffer"),
-    vector_picture_role_points MEANING("Points of the query as packed_float2, in the drawing"),
+    vector_picture_role_points MEANING("Points of the query as packed_float2, in pixels of the page"),
     vector_picture_role_hits MEANING("Rows of vector_hit, those of one point together"),
     vector_picture_role_counts MEANING("What the counting passes found. Read it back and ask again with its bytes, until a plan no longer writes it"),
     vector_picture_role_levels MEANING("This role and those after it hold what the views keep between plans. A plan makes each one the request does not hold"),

@@ -80,16 +80,6 @@ extension LayerFace {
     }
 }
 
-extension field_section_corner: NativeRecord {}
-
-extension effect_layer_swell: NativeRecord {}
-
-extension effect_layer_brushing: NativeRecord {}
-
-extension effect_layer_relief: NativeRecord {}
-
-extension effect_layer_beading: NativeRecord {}
-
 // --- [RECORDS]
 
 extension LayerFace {

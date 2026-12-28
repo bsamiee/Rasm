@@ -5,6 +5,7 @@
 #include "slots.h" // IWYU pragma: export
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -318,6 +319,7 @@ struct Surface_state {
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
     Filtered cells MEANING("Share of the body hollow in cells too fine for a filler, a scratch or the eye, which pores counts too"){};
     float moisture_ior MEANING("Refractive index of that liquid") = 1.333F;
+    float3 soaked_tint MEANING("Color of the face once that liquid fills its pores, over that of one body wetted alike, as a wash, a crust or scum turns clear over what it hides dry") = 1.0F;
     float local_visibility = 1.0F;
     shading::Flakes flakes MEANING("Facets of the face that flash on their own, fine and coarse"){};
     uint element;
@@ -358,13 +360,26 @@ struct Surface_state {
         return conducted > 0.0F ? body + metal_bands() * conducted : body;
     }
 
+    MEANING("Tint of this ground soaked under a porous film, whose pores and its own leave that share of the face open") [[gnu::always_inline]] auto soaked_under(
+        const Pigment film, const float index, const float porosity, const float open) const -> float3 {
+        const auto left = [&](const float solid, const float hollow) { return shading::imbibed_scattering(solid, shading::drinking_share(hollow), moisture_ior); };
+        const auto soaked = [](const Band_spectrum dry, const float scattered) {
+            const Pigment body = Pigment::from(dry);
+            return Pigment{body.absorption, body.scattering * scattered}.opaque().color();
+        };
+        const Band_spectrum ground = bands();
+        const Band_spectrum beneath = Band_spectrum::reflecting(metal::saturate(soaked(ground, left(surface.ior, pores.value)) * soaked_tint));
+        const float3 seen = Pigment{film.absorption, film.scattering * left(index, porosity)}.over(beneath).color();
+        return safe_div(seen, soaked(film.over(ground), left(index, open)), float3(1.0F));
+    }
+
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
     [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F) const -> Surface_state {
         const Dual<2> left = mix(pores, open, share);
         const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
-        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells>(
-            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept);
+        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked_tint>(
+            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept, metal::mix(soaked_tint, float3(1.0F), share.value));
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
@@ -444,7 +459,8 @@ static inline auto number_of(const float held) -> float { return metal::min(held
     const auto& around = held.surroundings;
     const auto coat = metric_relief(held.site, held.coat);
     const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
-    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior) : held.surface;
+    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior, held.soaked_tint)
+                                                                            : held.surface;
     const auto base = around.loose.value > 0.0F && surface.coat.a <= 0.0F ? coat : metric_relief(held.site, held.height);
     const bool visible = coverage * surface.opacity > 0.0F;
     const auto named = [&](const uint key) { return visible ? float(key) : 0.0F; };

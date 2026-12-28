@@ -407,7 +407,7 @@ internal static class Overlays {
                 ],
                 (false, true) => [
                     Said(Wording.Write(culture, "Pill.Stopped"), Wording.Write(culture, "Pill.StoppedHint")),
-                    Row.Run<Workspace>(Wording.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.RenderView(held.Now))),
+                    Row.Run<Workspace>(Wording.Write(culture, "Pill.Continue"), static held => RenderPreview.Render(held.Document, held.Now)),
                     new Command<Workspace>.Run(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
                         .Map(frame => RenderRows.Keep(held, frame, culture))) { Name = Wording.Write(culture, "Pill.Keep") },
                 ],

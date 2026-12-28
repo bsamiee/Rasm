@@ -10,7 +10,7 @@ public import SwiftUI
         public var count: Int
         public var length: Double
         public var width: Double = 0.01
-        public var color: LayerColor
+        public var color: EffectColor
     }
 
     @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
@@ -22,10 +22,10 @@ public import SwiftUI
     @Init(label: "_") public var value: Double
     public var range: ClosedRange<Double> = 0...1
     public var width: Double
-    public var ramp: [LayerColor]
+    public var ramp: [EffectColor]
     public var start: Angle = .degrees(-90)
     public var sweep: Angle = .degrees(360)
-    public var track: LayerColor = .light(.zero)
+    public var track: EffectColor = .light(.zero)
     public var ticks: Ticks? = nil
     public var glow: Glow? = nil
     public var margin: Double = 0

@@ -82,14 +82,15 @@ private let ribbons = RibbonField.allCases.flatMap { field in
             ["flow": field.rawValue, "ribbons": "\(count)"], at: .running, answer: changes(light: 1.00001...3, detail: 0.9...2, touched: 5e-4...0.98, balance: nil)
         ) { surfaces throws(RenderingError) in
             Ribbons(
-                along: try field.flow(for: surfaces.output), count: count, width: .length(5), root: Color(red: 0.2, green: 0.7, blue: 1), tip: Color(red: 1, green: 0.4, blue: 0.8, opacity: 0.1),
+                along: try field.flow(for: surfaces.output), count: count, width: .length(5), root: .stated(Color(red: 0.2, green: 0.7, blue: 1)),
+                tip: .stated(Color(red: 1, green: 0.4, blue: 0.8, opacity: 0.1)),
                 seed: 3)
         }
     }
 }
 
 private let trails = [4_096, 32_768].map { count in
-    let trod = TrailAgents(count: count, food: .picture(.content).combined(.product, with: .value(1), lanes: (.luminance, .each)), color: Color(red: 0.95, green: 0.85, blue: 0.3), seed: 17)
+    let trod = TrailAgents(count: count, food: .picture(.content).combined(.product, with: .value(1), lanes: (.luminance, .each)), color: .stated(Color(red: 0.95, green: 0.85, blue: 0.3)), seed: 17)
     return EffectCase(trod, ["agents": "\(count)"], at: .running, answer: changes(light: 0.5...3, detail: 0.5...2, touched: 5e-4...0.98, balance: nil))
 }
 

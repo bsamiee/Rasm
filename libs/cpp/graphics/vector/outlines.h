@@ -28,8 +28,7 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_verb : uint8_t {
 typedef struct vector_path {
     uint32_t verb_count MEANING("Verbs of this path, which follow those of the path before it");
     uint32_t sample_count MEANING("Pen samples of this path, 0 where no hand was recorded");
-    uint32_t seed MEANING("Random draws that stay with the path");
-    uint32_t revision MEANING("Raised by the caller when the path changes, so an update compares no points");
+    uint32_t seed MEANING("Random draws that stay with the path. 0 for those of the place it starts at");
 } vector_path;
 
 typedef struct SUBJECT(form) vector_pen_sample {
@@ -59,5 +58,5 @@ typedef struct vector_paths {
 
 #endif
 
-static_assert(sizeof(vector_verb) == 1U && sizeof(vector_path) == 16U && alignof(vector_path) == 4U);
+static_assert(sizeof(vector_verb) == 1U && sizeof(vector_path) == 12U && alignof(vector_path) == 4U);
 static_assert(sizeof(vector_pen_sample) == 40U && alignof(vector_pen_sample) == 4U && __builtin_offsetof(vector_pen_sample, values) == 24U);

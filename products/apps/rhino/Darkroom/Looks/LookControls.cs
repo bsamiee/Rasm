@@ -5,6 +5,8 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Panels;
 
 namespace Darkroom.Looks;
@@ -81,6 +83,11 @@ internal sealed record LookControls(Look.Stack Look, Seq<Look.Stack> Variations)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class LookRows {
+    internal static Command<TState> Placed<TState>(string name, LookLibrary looks, Func<TState, PresetLocation, TState> change) where TState : notnull
+        => Row.Choose<TState, PresetLocation>(name, _ => looks.Places, (state, place) => change(state, place)) with {
+            Face = static (_, place) => new Item<PresetLocation>(Wording.Place(place, LocalText.Culture)),
+        };
+
     private sealed record Promoted(Property<EffectChain> Member, LookControl.Setting Control, EffectChain Look) : IShapeReader<Row<EffectChain>> {
         public Row<EffectChain> Read<T>() where T : notnull
             => Member is Property<EffectChain, T> member
@@ -103,7 +110,7 @@ internal static class LookRows {
                 : (held.Closed, held.Open with { Rows = held.Open.Rows + Drawn(controls, control, culture).ToSeq() }));
         Seq<Row<Workspace>> departures = controls.Edits(workspace.Stack).ToOption().Map(change => change.Rows.Map<Row<Workspace>>(row =>
             Row.Change<Workspace>(row.Said(format), state => row.Without(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);
-        Seq<Command<Workspace>> arrange = active.Place.Writable
+        Seq<Command<Workspace>> arrange = active.Location.IsSome
             ? [Row.Run<Workspace>(Wording.Write(culture, "Look.Arrange"), state => Arrange(state, controls, culture))]
             : [];
         return [
@@ -141,7 +148,7 @@ internal static class LookRows {
                     Face = (_, control) => Described(control),
                 }),
             })) { Accept = Some(Wording.Write(culture, "Views.Apply")) },
-            arranged => EffectGallery.Updated(workspace, new LookEdit.Arranged(controls.Look.Id, arranged), culture));
+            arranged => LookLibrary.Edit(workspace.Document, controls.Look, held => held with { Controls = arranged }));
 
         string Word(string key) => Wording.Write(culture, $"Look.{key}");
 

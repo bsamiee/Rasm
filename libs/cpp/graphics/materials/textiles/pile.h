@@ -288,7 +288,9 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Dual<2> upright = tuft.lie.upright();
         const Dual<2> crown = longest * cut.length * upright;
         const Tuft_growth growth = combed.averaged(tuft.lie, frequency_clamp(width / nap.clump), longest * tallest, looped(cut));
-        const Tuft_canopy canopy = trod.canopy(center, metal::float2x2(held.stock.dx.xy, held.stock.dy.xy), grid, growth, crown, spun);
+        const Dual<2> length = whole_cut.length;
+        const float apart = walled ? metal::sqrt(metal::max(safe_div((length.value * length.value + length.variance) * grown, length.value * length.value) - 1.0F, 0.0F)) : 0.0F;
+        const float reached = walled ? metal::min(grown + 1.8F * trod.disorder * crown.value / wide, 1.0F) : grown;
         const auto variation = [&](const uint stream, const float size, const float deviation) {
             const Dual<2> dye = gradient_noise(branch(seed, stream)).repeating(held.period.length, float2(size))(center, width);
             const float visible = metal::saturate(1.0F - dye.variance);
@@ -296,29 +298,34 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         };
         const float tone = variation(5U, metal::max(nap.clump, narrow), yarn.shade) + variation(4U, narrow, yarn.fiber.mottle);
         const float3 color = blended(cut, center, width) * metal::exp(tone);
-        const Cloth_sample shown = canopy.descended(Cloth_sample{}, [&](const Cloth_sample sum, const float share, const float level) -> Cloth_sample {
-            const Cloth_sample plain = with<&Cloth_sample::color, &Cloth_sample::height>(Cloth_sample{}, color, level);
-            return sum + shaded(plain, metal::max(crown.value - level * canopy.stand.value, 0.0F)) * Dual<2>(share);
-        });
-        const float filled = canopy.covered();
-        const float whole = safe_div(1.0F, filled);
         const float strand = trod.width(yarn.diameter);
-        const float dome = 0.5F * strand * (1.0F - tufts.compression) * (0.95F - 0.165F / metal::max(canopy.layers, 1.0F));
-        const Dual<2> rise = canopy.stand * (shown.height * whole) * max(1.0F + tuft.rise * (tufts.unevenness * noise_reach), 0.0F) + dome + knot;
         const float slope = metal::length(growth.lean);
         const float2 way = safe_normalize(growth.lean);
         const float coherence = (1.0F - growth.looped) * slope * metal::rsqrt(slope * slope + 2.0F * trod.disorder * trod.disorder + growth.disorder * growth.disorder + FLT_MIN);
-        const float steep = metal::min(safe_div(canopy.lay.y, canopy.lay.x, 2.0F), 2.0F);
         const float rounding = yarn_rounding(with<&material_yarn::diameter>(yarn, strand), 1.0F - tufts.compression, 1.0F);
-        const float along = steep * steep * coherence * coherence;
-        const float around = 0.5F * (steep * steep - along + rounding);
-        const float3 power(along * way.x * way.x + around, along * way.y * way.y + around, along * way.x * way.y);
         const material_fiber loose = with<&material_fiber::disorder>(yarn.fiber, metal::length(float2(yarn.fiber.disorder, 1.0F - coherence)));
-        const float3 tangent = safe_normalize(float3(way * canopy.lay.x, canopy.lay.y));
-        const Cloth_sample laid = Cloth_sample::lying(loose, shown.color * whole, tangent, metal::normalize(float3(-rise.slope, 1.0F)), rise, packing, 0U);
-        const Dual<2> cover = canopy.ground * (filled * grown);
-        const Cloth_sample pile = with<&Cloth_sample::power, &Cloth_sample::open>(laid, laid.power + power + float3(canopy.hidden, 0.0F), shown.open * whole) * cover;
-        return sheltering(knot > 0.0F ? pile + tied_afar(whole_cut, color, width, crown.value) * (1.0F - cover) : pile, crown.value);
+        const auto raised = [&](const float part) __attribute__((always_inline)) -> Cloth_sample {
+            const Dual<2> top = crown * part;
+            const Tuft_canopy dense = trod.canopy(center, metal::float2x2(held.stock.dx.xy, held.stock.dy.xy), grid, growth, top, spun);
+            const Tuft_canopy canopy = with<&Tuft_canopy::layers>(dense, dense.layers * safe_div(grown, reached));
+            const Cloth_sample shown = canopy.descended(Cloth_sample{}, [&](const Cloth_sample sum, const float share, const float level) -> Cloth_sample {
+                const Cloth_sample plain = with<&Cloth_sample::color, &Cloth_sample::height>(Cloth_sample{}, color, level);
+                return sum + shaded(plain, metal::max(top.value - level * canopy.stand.value, 0.0F)) * Dual<2>(share);
+            });
+            const float filled = canopy.covered();
+            const float whole = safe_div(1.0F, filled);
+            const float dome = 0.5F * strand * (1.0F - tufts.compression) * (0.95F - 0.165F / metal::max(canopy.layers, 1.0F));
+            const Dual<2> rise = canopy.stand * (shown.height * whole) * max(1.0F + tuft.rise * (tufts.unevenness * noise_reach), 0.0F) + dome + knot;
+            const float steep = metal::min(safe_div(canopy.lay.y, canopy.lay.x, 2.0F), 2.0F);
+            const float along = steep * steep * coherence * coherence;
+            const float around = 0.5F * (steep * steep - along + rounding);
+            const float3 power(along * way.x * way.x + around, along * way.y * way.y + around, along * way.x * way.y);
+            const float3 tangent = safe_normalize(float3(way * canopy.lay.x, canopy.lay.y));
+            const Cloth_sample laid = Cloth_sample::lying(loose, shown.color * whole, tangent, metal::normalize(float3(-rise.slope, 1.0F)), rise, packing, 0U);
+            return with<&Cloth_sample::power, &Cloth_sample::open>(laid, laid.power + power + float3(canopy.hidden, 0.0F), shown.open * whole) * (canopy.ground * (filled * reached));
+        };
+        const Cloth_sample pile = apart > 0.02F ? (raised(metal::max(1.0F - apart, 0.0F)) + raised(1.0F + apart)) * Dual<2>(0.5F) : raised(1.0F);
+        return sheltering(knot > 0.0F ? pile + tied_afar(whole_cut, color, width, crown.value) * (1.0F - Dual<2>(pile.cover, pile.edge)) : pile, crown.value);
     };
 
     const float width = held.stock.footprint();
@@ -326,9 +333,9 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const Cloth_sample pile = sample_filtered_cloth<2U>(held.stock, narrow, near, far, beyond);
     const Dual<2> area = saturate(Dual<2>(pile.cover, held.stock.differential(float3(pile.edge, 0.0F))));
     const Dual<2> foot = mix(held.height, metal::isfinite(held.bed.value) ? held.bed : held.height, area);
-    const Surface_state napped = hairs(pile.bedded(held.with<&Surface_state::height, &Surface_state::coat>(foot, foot)));
-    const Nap_lie lie = combed.tufted({held.stock}).lie;
     const float bald = rubbed ? metal::saturate(rubbed_off(held.stock).value / (longest * tallest)) : 0.0F;
+    const Surface_state napped = with<&material_hairs::fuzz>(hairs, hairs.fuzz * (1.0F - bald))(pile.bedded(held.with<&Surface_state::height, &Surface_state::coat>(foot, foot)));
+    const Nap_lie lie = combed.tufted({held.stock}).lie;
     return napped.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture, &Surface_state::wear>(
         with<&metal_surface_properties::thickness>(Nap_lie{lie.lean * (1.0F - bald)}.combed(napped.surface, held.stock), held.surface.thickness + knot),
         max(napped.pores, 1.0F - packing),

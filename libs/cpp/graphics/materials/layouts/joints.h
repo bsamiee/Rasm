@@ -124,7 +124,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
         return partly_pointed(held, pointed(held, filling), area * filling_left(held, section.recess));
     };
     const bool stated = joint == 0U || joint == held.unit.joint;
-    return stated && area.value > 0.0F && metal::isfinite(held.bed.value) ? filled() : held;
+    return stated && area.value > 0.0F && metal::isfinite(held.bed.value) && !runs_through(held) ? filled() : held;
 }
 
 [[gnu::always_inline]] inline auto material_pointing::bonded(const Surface_state held, const Surface_state wall) const -> Surface_state {
@@ -178,7 +178,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
         const Surface_state face = beside ? smeared() : held;
         return filled ? partly_pointed(face, pointed(face, filling), filling_left(held, joint.recess)) : face.with<&Surface_state::gap_depth>(0.0F);
     };
-    return metal::isfinite(held.bed.value) ? bonded(held, filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F)) : held;
+    return metal::isfinite(held.bed.value) && !runs_through(held) ? bonded(held, filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F)) : held;
 }
 
 #endif

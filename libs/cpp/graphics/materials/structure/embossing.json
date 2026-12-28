@@ -1,4 +1,13 @@
 {
+    "material_stamping": {
+        "piping": {
+            "synonyms": ["welting", "piped edge", "cord-filled seam"],
+            "source": "Leather or cloth sewn round a cord of 5 mm, down both long sides of a panel half a meter long. Sizes are estimates",
+            "shapes": { "rows": { "spacing": [0.5, 0.0], "margin": [0.25, 0.006] }, "extent": [0.496, 0.008], "ground": "unit" },
+            "section": { "corners": [{ "place": -0.7, "height": 1.0, "radius": 0.8 }, { "radius": 0.05 }] },
+            "gauge": 0.0045
+        }
+    },
     "material_pressing": {
         "even": { "share": 1.0, "depth": 1.0, "pressure": 1.0, "closing": 1.0 },
         "shallow": { "share": 1.0, "depth": 0.8, "pressure": 0.5, "closing": 0.5 },

@@ -256,7 +256,7 @@ public sealed partial class ArcChain {
             .Map(part => part is { From: 0d, To: 1d } ? part.Arc : part.Arc.SubArc(part.From, part.To))
             .Traverse(identity).As().Bind(arcs => Validated(arcs, Tolerance));
 
-    public Fin<ArcChain> Transformed(Complex origin, Complex scaleRotation) {
+    public Fin<ArcChain> Placed(Complex origin, Complex scaleRotation) {
         double scale = Complex.Abs(scaleRotation);
         return Fault.Unless(Complex.IsFinite(origin) && scale is > 0d and < double.PositiveInfinity, GeometryReason.Degenerate, (origin, scaleRotation))
             .Bind(_ => Validated(Arcs.Map(arc => arc.Placed(at => origin + scaleRotation * at)), Tolerance * scale));

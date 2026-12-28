@@ -58,9 +58,7 @@ public struct VectorPath: Hashable, Sendable {
     }
 }
 
-extension vector_nib: NativeRecord {}
-
-extension vector_end: NativeRecord {
+extension vector_end {
     public static let round = Self(cap: .round)
     public static let butt = Self(cap: .butt)
 

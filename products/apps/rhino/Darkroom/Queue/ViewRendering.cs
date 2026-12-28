@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using NodaTime;
@@ -9,7 +10,6 @@ using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.Storage.Files;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 
@@ -20,17 +20,18 @@ namespace Darkroom.Queue;
 internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGeneration> Frames) {
     internal QueuedRender Entry => Work.Entry;
 
-    internal Seq<SequenceNumber> Completed => Job.Progress.Map(static held => held.Completed).IfNone([]);
+    internal Seq<SequenceNumber> Completed => Job.Rendered.Map(static frame => frame.Number);
 
-    internal Option<string> Failure => Job.Progress.Bind(static held => held.Failure);
+    [Description("The Macs that rendered its frames, with how many each of them made")]
+    internal Seq<(string Host, int Frames)> Makers => toSeq(Job.Rendered.CountBy(static frame => frame.By.Host, StringComparer.OrdinalIgnoreCase).Select(static row => (row.Key, row.Value))).Strict();
 
     internal Option<string> LeftOut => Job.State is JobState.Failed failed ? Some(failed.Reason) : None;
 
-    internal bool Active => Job.State is JobState.Rendering or JobState.Waiting { For: JobWait.Person };
+    internal bool Active => Job.State is JobState.Rendering { Silent.IsNone: true };
 
     internal bool Delivering => Active && Job.Saved >= Job.Frames;
 
-    internal bool Deferred => Job.State is JobState.Waiting && !Active && Failure.IsSome;
+    internal bool Deferred => Job.State is JobState.Waiting && Job.Failure.IsSome;
 
     internal bool Unfinished => Job.State is JobState.Failed or JobState.Cancelled;
 
@@ -64,19 +65,19 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
 
     internal Option<ViewJob> Active => Jobs.Find(static job => job.Active);
 
-    internal Option<Instant> Started => Jobs.Choose(static job => job.Job.Progress.Map(static held => held.Started)).Fold(Option<Instant>.None, static (first, at) => Some(first.Map(held => Instant.Min(held, at)).IfNone(at)));
+    internal Option<Instant> Started => Jobs.Choose(static job => job.Job.Started).Fold(Option<Instant>.None, static (first, at) => Some(first.Map(held => Instant.Min(held, at)).IfNone(at)));
 
-    internal Option<Instant> EndedAt => Ended ? Last(Jobs.Choose(static job => job.EndedAt)) : None;
+    internal Option<Instant> EndedAt => Ended ? Latest(Jobs.Choose(static job => job.EndedAt)) : None;
 
     internal Option<Instant> Finishes
-        => Jobs.Filter(static job => !job.Job.Ended).Traverse(static job => job.Job.Finishes).As().Bind(Last);
+        => Jobs.Filter(static job => !job.Job.Ended).Traverse(static job => job.Job.Finishes).As().Bind(Latest);
 
     internal Option<ViewJob> Find(Guid entry) => Jobs.Find(job => job.Entry.Id == entry);
 
-    private static Option<Instant> Last(Seq<Instant> times) => times.Fold(Option<Instant>.None, static (last, at) => Some(last.Map(held => Instant.Max(held, at)).IfNone(at)));
+    internal static Option<Instant> Latest(Seq<Instant> times) => times.Fold(Option<Instant>.None, static (last, at) => Some(last.Map(held => Instant.Max(held, at)).IfNone(at)));
 
-    internal static Seq<ViewRun> Of(QueueReading reading, RenderProgram<ViewWork, ViewFrames> program)
-        => toSeq(reading.Jobs.Choose(job => program.Read(job).ToOption().Map(held => new ViewJob(job, held.Work, held.Kept.Map(static kept => kept.Frames).IfNone([]))))
+    internal static Seq<ViewRun> Of(Seq<QueuedJob> jobs)
+        => toSeq(jobs.Choose(static job => ViewRendering.Program.Read(job).ToOption().Map(held => new ViewJob(job, held.Work, held.Kept.Map(static kept => kept.Frames).IfNone([]))))
             .OrderBy(static job => job.Job.Id).GroupBy(static job => job.Work.Run).OrderBy(static run => run.Key)
             .Select(static run => new ViewRun(run.Key, toSeq(run.GroupBy(static job => job.Entry.Id).Select(static tries => tries.Last())).Strict()))).Strict();
 }
@@ -84,12 +85,11 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class ViewRendering {
-    private static readonly Ref<HashMap<FolderPath, bool>> s_workers = Ref(HashMap<FolderPath, bool>());
     private static readonly Atom<long> s_changes = Atom(0L);
     private static readonly Atom<Option<PushAttachment>> s_picture = Atom(Option<PushAttachment>.None);
     private static readonly Ref<Option<ForkIO<Unit>>> s_power = Ref(Option<ForkIO<Unit>>.None);
 
-    internal static RenderProgram<ViewWork, ViewFrames> Program { get; } = new(nameof(Darkroom), 1, RhinoJson.Info<ViewWork>(), RhinoJson.Info<ViewFrames>(), Opened);
+    internal static RenderProgram<ViewWork, ViewFrames> Program { get; } = new(nameof(Darkroom), 1, Opened);
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_changes).Signal() + RenderWorker.Changed;
 
@@ -108,31 +108,17 @@ internal static partial class ViewRendering {
            from followed in PlugInSettings.Stored.Changed(_ => +watch >> Signal)
            select unit;
 
-    // --- [DOCUMENTS]
-
-    internal static IO<Func<QueuedJob, bool>> Belonging(RhinoDoc doc)
-        => IO.lift<Func<QueuedJob, bool>>(() => {
-            uint serial = doc.RuntimeSerialNumber;
-            Option<FilePath> source = Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption());
-            return job => source.Exists(path => job.Source == Some(path)) || (job.Document == serial && job.Author.Exists(static author => author.IsCurrent()));
-        }).OnMainThread;
-
-    internal static IO<Option<RhinoDoc>> Origin(QueuedJob job)
-        => IO.lift(() => job.Author.Filter(static author => author.IsCurrent()).Bind(_ => Optional(RhinoDoc.FromRuntimeSerialNumber(job.Document)))
-            || job.Source.Bind(static path => Optional(RhinoDoc.FromFilePath(path.To())))).OnMainThread;
-
     // --- [SUBMISSION]
 
     internal static IO<Unit> Submit(RhinoDoc doc, RenderQueue queue, Seq<(ViewWork Work, double Weight)> views, int priority, Option<NodaTime.Duration> delay)
         => from stamp in DocumentStamp.Of(doc)
-           from now in queue.Now
            from jobs in IO.lift(views.Traverse(view => from key in view.Work.Key(stamp)
                                                        from job in Program.Job(view.Work.Entry.Label, view.Work.Entry.Frames, view.Work)
                                                        select job with {
                                                            Weight = view.Weight,
                                                            Priority = priority,
                                                            Key = Some(key),
-                                                           State = new JobState.Waiting(new JobWait.Start(now + delay.IfNone(NodaTime.Duration.Zero))),
+                                                           Delay = delay.IfNone(NodaTime.Duration.Zero),
                                                        }).As())
            from submitted in queue.Submit(doc, jobs)
            from told in Signal
@@ -147,35 +133,27 @@ internal static partial class ViewRendering {
 
     // --- [WORKER]
 
-    internal static IO<bool> Working(FolderPath folder) => s_workers.ValueIO.Map(held => held.ContainsKey(folder));
-
     internal static IO<Unit> Start(FolderPath folder) => IO.lift(() => ignore(Session.StartAsync(Rendered(folder), nameof(ViewRendering))));
 
     internal static IO<Unit> Rendered(FolderPath folder)
-        => s_workers.Exchange(held => held.AddOrUpdate(folder, held.ContainsKey(folder))).Bind(prior => prior.ContainsKey(folder) ? unitIO
-            : After(None) >> Signal >> Monad.recur(unit, _ => Round(folder)).As()
-                .Ensuring(_ => s_workers.Exchange(held => held.Remove(folder)).Map(unit) >> Signal));
-
-    private static IO<Next<Unit, Unit>> Round(FolderPath folder)
-        => from settings in QueueSettings.Read
-           let queue = RenderQueue.In(folder)
-           let work = new RenderWorker(queue, [Program with { Finish = (doc, turn) => Finished(queue, doc, turn) }]) {
-               Clock = DarkroomPlugIn.Clock, Failure = settings.Failure, Retries = settings.Retries, Delay = settings.Delay,
-               Interval = settings.Interval, Silence = settings.Silence, Lead = settings.Lead,
-               Stays = from current in QueueSettings.Read from shared in current.Queue select current.Stays && shared.Folder == folder,
-               Report = happened => Reported(queue, happened),
-           }.Run
-           from ran in (settings.KeepAwake ? MachinePower.Awake(nameof(Darkroom), work) : work)
-               | @catch(static error => !error.Is(Errors.Cancelled), error => NoticeSender.Notify(settings.Notices, new QueueNotice.Failed(error)))
-           from prior in s_workers.Exchange(held => held.Find(folder).Exists(identity) ? held.SetItem(folder, value: false) : held.Remove(folder))
-           select prior.Find(folder).Exists(identity) ? Next.Loop<Unit, Unit>(unit) : Next.Done<Unit, Unit>(unit);
+        => After(None) >> QueueSettings.Read.Bind(settings => {
+            RenderQueue queue = RenderQueue.In(folder);
+            IO<Unit> work = new RenderWorker(queue, [Program with { Finish = (doc, turn) => Finished(queue, doc, turn) }]) {
+                Clock = DarkroomPlugIn.Clock, Failure = settings.Failure, FrameRetries = settings.FrameRetries, Retries = settings.Retries, Delay = settings.Delay,
+                Interval = settings.Interval, Silence = settings.Silence, Lead = settings.Lead,
+                Stays = from current in QueueSettings.Read from shared in current.Queue select current.Stays && shared.Folder == folder,
+                Report = happened => Reported(queue, happened),
+            }.Run;
+            return (settings.KeepAwake ? MachinePower.Awake(nameof(Darkroom), work) : work)
+                | @catch(static error => !error.Is(Errors.Cancelled), error => NoticeSender.Notify(settings.Notices, new QueueNotice.Failed(error)));
+        }).Ensuring(Signal);
 
     // --- [VIEWS]
 
     private static IO<JobPlan> Opened(RhinoDoc doc, RenderTurn<ViewWork, ViewFrames> turn)
         => from settings in QueueSettings.Read
            from stamp in DocumentStamp.Of(doc)
-           let view = turn.Work.Alone with { Saved = HashMap((turn.Work.Entry.Id, turn.Job.Progress.Map(static held => toHashSet(held.Completed)).IfNone([]))) }
+           let view = turn.Work.Alone with { Saved = HashMap((turn.Work.Entry.Id, toHashSet(turn.Job.Rendered.Map(static frame => frame.Number)))) }
            from draft in QueuePlan.Inspect(doc, view, settings, new QueuePlan.Retention(turn.Job.Id, stamp,
                frame => turn.Keep(held => held.IfNone(static () => new ViewFrames([])).With(frame))))
            from found in QueueChecks.Find(draft, view, new QueueTarget.Here(), settings)
@@ -185,10 +163,10 @@ internal static partial class ViewRendering {
 
     private static IO<Unit> Finished(RenderQueue queue, RhinoDoc doc, RenderTurn<ViewWork, ViewFrames> turn)
         => from settings in QueueSettings.Read
-           from reading in queue.Read(Program)
+           from jobs in queue.Read(Program)
            from kept in turn.Kept
            let job = new ViewJob(turn.Job, turn.Work, kept.Map(static held => held.Frames).IfNone([]))
-           let views = Run(reading, turn.Job).Map(run => run.Jobs.Map(held => held.Job.Id == turn.Job.Id ? job : held)).IfNone([job]).Strict()
+           let views = Run(jobs, turn.Job).Map(run => run.Jobs.Map(held => held.Job.Id == turn.Job.Id ? job : held)).IfNone([job]).Strict()
            from closed in when(views.ForAll(static view => view.Job.Ended || view.Job.Saved >= view.Job.Frames),
                Delivered(doc, turn.Work.Alone, views.Filter(static view => !view.Completed.IsEmpty)) >> Pictured(doc, settings, views)).As()
            select unit;
@@ -211,35 +189,35 @@ internal static partial class ViewRendering {
 
     // --- [NOTICES]
 
-    private static Option<ViewRun> Run(QueueReading reading, QueuedJob job) => ViewRun.Of(reading, Program).Find(run => run.Jobs.Exists(held => held.Job.Id == job.Id));
+    private static Option<ViewRun> Run(Seq<QueuedJob> jobs, QueuedJob job) => ViewRun.Of(jobs).Find(run => run.Jobs.Exists(held => held.Job.Id == job.Id));
 
     private static IO<Unit> Reported(RenderQueue queue, QueueEvent happened)
         => QueueSettings.Read.Bind(settings => happened switch {
             QueueEvent.Started started => Told(settings, started.Job, Run(started.Queue, started.Job).Filter(static run => run.Started.IsNone)
                 .Map<QueueNotice>(static run => new QueueNotice.Started(run.Jobs.Count, run.Jobs.Sum(static job => (long)job.Job.Frames)))),
-            QueueEvent.Saved saved => IO.lift(() => Session.Logger.Filter(static logger => logger.IsEnabled(LogLevel.Information))
-                .Iter(logger => Rendered(logger, saved.Job.Title, saved.Job.Saved, saved.Job.Frames, saved.Timing.Setup, saved.Timing.Render, saved.Timing.Save))),
-            QueueEvent.Forecast forecast => queue.Now.Bind(now => Told(settings, forecast.Job, Run(forecast.Queue, forecast.Job).Bind(static run => run.Finishes)
-                .Map<QueueNotice>(finish => new QueueNotice.Estimate(finish - now, finish)))),
+            QueueEvent.Saved { Job: var job, Forecast: var forecast } => IO.lift(() => Session.Logger.Filter(static logger => logger.IsEnabled(LogLevel.Information))
+                    .Iter(logger => job.Rendered.Last.Iter(frame => Rendered(logger, job.Title, job.Saved, job.Frames, frame.Setup, frame.Render, frame.Save))))
+                >> queue.Now.Bind(now => Told(settings, job, forecast.Bind(jobs => Run(jobs, job)).Bind(static run => run.Finishes)
+                    .Map<QueueNotice>(finish => new QueueNotice.Estimate(finish - now, finish)))),
             QueueEvent.Settled settled => Run(settled.Queue, settled.Job).Filter(static run => run.Ended).Traverse(run => Ended(queue, settings, settled, run)).As().Map(unit),
+            QueueEvent.Failed { Again: true, Reason: var reason } lost when StorageReason.Fenced.IsCauseOf(reason) => Told(settings, lost.Job, Some<QueueNotice>(
+                new QueueNotice.Failed(Error.New(Wording.Write(LocalText.Culture, "Notice.Queue.TakenOver", ("view", lost.Job.Title)), reason)))),
             QueueEvent.Rendering or QueueEvent.Failed => unitIO,
-            QueueEvent.Lost lost => Told(settings, lost.Job, Some<QueueNotice>(new QueueNotice.Failed(lost.Reason.IfNone(() => Fault.Of(StorageReason.Fenced, lost.Job.Title))))),
         }).Ensuring(Signal);
 
     private static IO<Unit> Told(QueueSettings settings, QueuedJob job, Option<QueueNotice> notice, Option<(string Caption, IO<Unit> Run)> action = default)
-        => notice.Traverse(told => Origin(job).Bind(origin => NoticeSender.Notify(settings.Notices, told, action, origin))).As().Map(unit);
+        => notice.Traverse(told => NoticeSender.Notify(settings.Notices, told, action, job.Origin)).As().Map(unit);
 
     private static IO<Unit> Ended(RenderQueue queue, QueueSettings settings, QueueEvent.Settled settled, ViewRun run)
         => !run.Finished
             ? Told(settings, settled.Job, Some<QueueNotice>(QueueNotice.Stopped.Of(run)), Some((Wording.Write(LocalText.Culture, "Run.Resume"), Resume(run))))
-            : from armed in settings.After.Filter(_ => settled.Queue.Jobs.ForAll(static job => job.Ended)).Traverse(Armed).As()
+            : from armed in settings.After.Filter(_ => settled.Queue.ForAll(static job => job.Ended)).Traverse(Armed).As()
               from picture in s_picture.SwapIO(identity)
-              from origin in Origin(settled.Job)
               from told in Told(settings, settled.Job, Some<QueueNotice>(new QueueNotice.Complete(run.Jobs.Count(static job => job.Job.State is JobState.Finished), run.Jobs.Count,
                       run.Jobs.Choose(static job => job.LeftOut.Map(reason => (job.Job.Title, reason))).Strict(), picture)),
                   armed.Map(static _ => (Caption: Wording.Write(LocalText.Culture, "Picture.Cancel"), Run: After(None)))
-                      || origin.Map(static doc => (Caption: Wording.Write(LocalText.Culture, "Results.Review"), Run: QueueSession.Review(doc))))
-                  .Bind(_ => armed.Traverse(enable => queue.Read(Program).Bind(reading => IO.lift(() => ignore(enable.TrySetResult(reading.Jobs.ForAll(static job => job.Ended)))))).As())
+                      || settled.Job.Origin.Map(static doc => (Caption: Wording.Write(LocalText.Culture, "Results.Review"), Run: QueueSession.Review(doc))))
+                  .Bind(_ => armed.Traverse(enable => queue.Read(Program).Bind(jobs => IO.lift(() => ignore(enable.TrySetResult(jobs.ForAll(static job => job.Ended)))))).As())
                   .Ensuring(IO.lift(() => armed.Iter(static enable => ignore(enable.TrySetResult(result: false)))))
               from cleared in s_picture.SwapIO(static _ => None)
               select unit;

@@ -38,7 +38,7 @@ typedef struct effect_piece_counts {
     uint32_t first MEANING("Pieces that cover the first picture");
     uint32_t second;
     uint32_t group MEANING("Pieces one group of the pass over them takes");
-    uint32_t dispatch[6] MEANING("Threads, then threads of a group, for that pass");
+    uint32_t dispatch MEANING("Threads, then threads of a group, for that pass")[6];
 } effect_piece_counts;
 
 static_assert(sizeof(effect_pieces) == 100U && alignof(effect_pieces) == 4U && __builtin_offsetof(effect_pieces, extent) == 32U && __builtin_offsetof(effect_pieces, progress) == 64U);

@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.Render;
@@ -19,8 +20,6 @@ namespace Rasm.RhinoCommon.Tests.Render.Lighting;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class PictureLightingTests(Fixtures fixtures) {
-    private const double SolarPrecision = 0.01d;
-
     private static readonly LocalDateTime s_afternoon = new(2026, 10, 15, 16, 0);
 
     private static SunSite Tabriz => SunSite.Validated(
@@ -42,7 +41,8 @@ public sealed class PictureLightingTests(Fixtures fixtures) {
         };
         (PictureLighting model, Seq<LightingDifference> before, Seq<LightingDifference> after) = await RhinoHost.RunAsync(RhinoHost.Native(
             from lit in RenderSettingsSource.Edit(doc, Sunlit(s_afternoon), RenderSettingsSource.Part(static settings => settings.LinearWorkflow,
-                Step.Write<LinearWorkflow>(static flow => IO.lift(() => ignore((flow.PreProcessGammaOn, flow.PreProcessColors, flow.PreProcessTextures, flow.PreProcessGamma) = (true, true, true, 1.8f))))))
+                Step.Write<LinearWorkflow>(static flow => IO.lift(() => ignore(
+                    (flow.PreProcessGammaOn, flow.PreProcessColors, flow.PreProcessTextures, flow.PreProcessGamma) = (true, true, true, 1.8f))))))
             from model in PictureLighting.Of(doc)
             from compared in DisplayModes.Temporary(own, id =>
                 from first in Compared(id, model)
@@ -52,7 +52,7 @@ public sealed class PictureLightingTests(Fixtures fixtures) {
             select (model, compared.Before, compared.After)));
 
         (Vector3d Direction, double, Option<LocalDateTime> Time) sun = Assert.Single(model.Sun.ToSeq());
-        Assert.True(sun.Direction.EpsilonEquals(toSun, SolarPrecision), $"{sun.Direction}");
+        Assert.True(sun.Direction.EpsilonEquals(toSun, 0.01d), $"{sun.Direction}");
         Assert.Equal(Some(s_afternoon), sun.Time);
         Assert.Contains(LightingAspect.InputGamma, before.Map(static difference => difference.Aspect));
         Assert.Contains(LightingAspect.Shadows, before.Map(static difference => difference.Aspect));

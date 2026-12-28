@@ -62,9 +62,9 @@ vector_picture_prepare(const vector_preparation* _Nullable pictures, size_t coun
                          "once the last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves") scheduling_status
 vector_picture_draw(vector_picture* picture, const vector_results* _Nullable results, scheduling_commands* _Nullable commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]]
-MEANING("Answers which nodes lie at points, in a view last prepared. points holds a packed_float2 for each, in the drawing, and hits receives the rows of the query for each, from the "
-        "topmost node down. It waits or records as vector_picture_draw does") scheduling_status
+[[gnu::nothrow]] MEANING("Answers which nodes lie at points of a view last prepared. points holds a packed_float2 for each, in pixels of the page as a pointer gives them, and hits receives the rows "
+                         "of the query for each, from the "
+                         "topmost node down. It waits or records as vector_picture_draw does") scheduling_status
 vector_picture_query(vector_picture* picture,
     const vector_query* query,
     METAL_OBJECT(MTLBuffer) points,

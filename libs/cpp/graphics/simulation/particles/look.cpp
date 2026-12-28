@@ -81,6 +81,7 @@ auto planned(const simulation_particle_drawing& drawing, const scheduling_reques
                 sprites,
                 {.resources =
                         {supplied(simulation_particle_sprites_role_particles, std::uint64_t{drawing.capacity} * sizeof(simulation_particle)),
+                            supplied(simulation_particle_sprites_role_homes, std::uint64_t{drawing.capacity} * sizeof(simulation_particle_home)),
                             plan.supplied(simulation_particle_sprites_role_order, scheduling::counts(drawing.capacity)),
                             store,
                             plan.supplied(simulation_particle_sprites_role_fluence, {.kind = scheduling_resource_kind_volume})},

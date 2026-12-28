@@ -18,22 +18,23 @@
 #include <span>
 
 #include "data/outcomes/overloaded.hpp"
-#include "rhino/arguments.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/pixels.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scalars.hpp"
 #include "views.hpp"
 
 using data::outcomes::Overloaded;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -105,7 +106,7 @@ auto transition_of(const rhino_transition& transition) -> std::expected<rhino_tr
             const bool cubic = unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2);
             const bool damped = std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0
                                 && (easing == rhino_easing_decay || std::fabs(transition.bounce) < 1.0);
-            return values::require(timed && cubic && (!physical(transition) || damped), values::Rhino_error::invalid);
+            return require(timed && cubic && (!physical(transition) || damped), values::Rhino_error::invalid);
         })
         .transform([&transition] { return transition; });
 }

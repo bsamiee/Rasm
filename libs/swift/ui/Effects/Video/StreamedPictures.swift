@@ -1,8 +1,31 @@
 internal import Imaging
 internal import ImagingLayout
-@unsafe @preconcurrency internal import Metal
-internal import Rendering
-internal import ShadingLayout
+@unsafe @preconcurrency public import Metal
+public import Rendering
+public import ShadingLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum PictureMotion: Sendable {
+    case texture(any MTLTexture, field: motion_field? = nil)
+    case field(Field)
+
+    internal var drawn: Field? {
+        switch self {
+        case .texture: nil
+        case .field(let field): field
+        }
+    }
+
+    internal func read(_ drawn: (any MTLTexture)?, over picture: any MTLTexture) -> (picture: any MTLTexture, field: motion_field?) {
+        switch self {
+        case .texture(let texture, let field): return (texture, field)
+        case .field:
+            let side = Float(min(picture.width, picture.height))
+            return (drawn ?? picture, motion_field(across: SIMD2(side, 0), down: SIMD2(0, side), span: 1, moment: 0, confident: 0, fit: .stretched))
+        }
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

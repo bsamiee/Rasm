@@ -263,12 +263,11 @@ struct Painted_order {
     const float reach = part.query.reach;
     const uint most = part.query.hit_count;
     const Drawing_block block{drawing};
-    const float3 projected = transform(window.matrix) * float3(float2(points[index]), 1.0F);
-    const float2 point = projected.xy / projected.z;
+    const float2 point = float2(points[index]) - float2(int2(window.origin[0], window.origin[1]));
     const float2 grid = float2(window_grid(window));
     const float2 low = metal::floor((point - reach) / side);
     const float2 high = metal::floor((point + reach) / side);
-    const bool met = projected.z > 0.0F && metal::all(low < grid) && metal::all(high >= 0.0F);
+    const bool met = metal::all(low < grid) && metal::all(high >= 0.0F);
     const uint2 first = uint2(metal::clamp(low, 0.0F, grid - 1.0F));
     const vector_tile_range asked{first, met ? uint2(metal::clamp(high, 0.0F, grid - 1.0F)) - first + 1U : uint2(0U)};
     device vector_found* const rows = found + (size_t(index) * part.window_count + part.window) * most;
@@ -298,12 +297,10 @@ struct Painted_order {
         const float2 way = apart > edge_clearance ? reached.offset / apart : reached.outward;
         const float2 outward = metal::dot(way, reached.outward) < 0.0F ? -way : way;
         constant vector_batch& batch = batches[own.batch];
+        const device vector_item& item = block.items()[own.item];
         const int2 cell = repeat_of(batch, own.copy);
         rows[place] = {
-            {block.items()[own.item].id, own.copy % metal::max(batch.placement_count, 1U), {cell.x, cell.y}, reached.inside ? -apart : apart, packed_float2(outward)},
-            own.batch,
-            own.item,
-            uint(reached.inside)
+            {item.id, item.node, own.copy % metal::max(batch.placement_count, 1U), {cell.x, cell.y}, reached.inside ? -apart : apart, packed_float2(outward)}, own.batch, own.item, uint(reached.inside)
         };
     };
     const Steps<vector_item_limit / simd_lanes> steps(asked.extent.x > 0U ? vector_steps(part.placed_count, simd_lanes) : 0U);
@@ -358,7 +355,7 @@ struct Painted_order {
             return Taken{order, false};
         };
         const auto emptied = [&] {
-            own[rank] = {0U, vector_none, {0, 0}, part.query.reach, packed_float2(0.0F)};
+            own[rank] = {0U, vector_none, vector_none, {0, 0}, part.query.reach, packed_float2(0.0F)};
             return Taken{before.last, true};
         };
         return before.ended || topmost == vector_none ? emptied() : joined();

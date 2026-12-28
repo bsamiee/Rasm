@@ -21,8 +21,8 @@ internal import simd
     public var depth: Depth = .flat
     public var tilt: Angle = .zero
     public var sway: Angle = .zero
-    public var colors: [Color] = [.cyan, .blue]
-    public var rim: Color = .white.opacity(0.55)
+    public var colors: [EffectColor] = [.stated(.cyan), .stated(.blue)]
+    public var rim: EffectColor = .white.opacity(0.55)
     public var rimWidth: EffectLength = 1
     public var amplitude: EffectLength = EffectLength(points: 1, share: 0.02)
     public var wavelength: EffectLength = .share(0.6)
@@ -40,7 +40,7 @@ internal import simd
     private var stirs: Bool { phase == nil && level > 0 && level < 1 && amplitude != .zero && (wavesPerSecond != .zero || (backWavesPerSecond ?? .zero) != .zero) }
 
     public var drivers: EffectDriver { outline.drivers.union(stirs ? .clock : []) }
-    public var authoredColors: Set<Color> { Set(colors).union([rim]) }
+    public var authoredColors: [EffectColor] { colors + [rim] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw { level > 0 && !colors.isEmpty ? filled(in: frame) : .unchanged }
 
@@ -56,9 +56,9 @@ internal import simd
             let turns = rate * (phase ?? context.time)
             return SIMD2<Float>(turns - turns.rounded(.down))
         }
-        let line = context.resolveLinearSRGB(rim)
+        let line = rim.sRGB(in: context)
         let palette = colors.map { color in
-            let light = context.resolveRGBA(color)
+            let light = color.displayP3(in: context)
             return SIMD4(light.x, light.y, light.z, context.reduceTransparency && light.w > 0 ? 1 : light.w)
         }
         var record = effect_level()

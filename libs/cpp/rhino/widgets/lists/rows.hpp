@@ -28,7 +28,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
-#include "lists.h"
+#include "display_lists.h"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -314,7 +314,7 @@ constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::o
 }
 
 template <typename... Shapes>
-inline constexpr auto is_shape = [](const Primitive& primitive) static { return primitive.shape.visit([](const auto& shape) static { return values::One_of<decltype(shape), Shapes...>; }); };
+inline constexpr auto is_shape = [](const Primitive& primitive) static { return primitive.shape.visit([](const auto& shape) static { return data::outcomes::One_of<decltype(shape), Shapes...>; }); };
 
 inline auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::uint32_t> part) noexcept [[clang::nonallocating]] -> bool {
     const auto row = rows.part_at(part);
@@ -324,7 +324,7 @@ inline auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::u
 inline auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(range_key(range))->second; }
 
 constexpr auto refused_in(rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
-    return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
+    return [pool, row](values::Rhino_error error, std::size_t at = 0U) noexcept { return Refusal{.error = error, .pool = pool, .row = row + static_cast<std::uint32_t>(at)}; };
 }
 
 auto validate_list_rows(const values::Slot_map<std::shared_ptr<viewport::Drawing>>& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;

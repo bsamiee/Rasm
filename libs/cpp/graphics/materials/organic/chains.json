@@ -74,7 +74,7 @@
             "synonyms": ["glace kid", "glazed goatskin"],
             "width": 0.1,
             "stages": [
-                { "stage": "material_dye", "base": "garnet" },
+                { "stage": "material_dye", "base": "garnet", "flexing": 0.6 },
                 { "stage": "material_oiling", "base": "fatliquor", "burnish": 0.85 }
             ]
         },
@@ -83,6 +83,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_oiling", "base": "fatliquor" },
+                { "stage": "material_fading", "base": "sun_tanned" },
                 { "stage": "material_stain", "base": "rained" }
             ]
         },
@@ -212,6 +213,7 @@
                 { "stage": "material_abrasion", "base": "scuffed", "name": "scuffs" }
             ]
         },
+        "rewaxed_finish": { "synonyms": ["restored leather", "conditioned leather"], "width": 0.3, "stages": [{ "chain": "distressed_finish" }, { "stage": "material_oiling", "base": "currying_wax", "pull": 0.0 }] },
         "cracked_finish": {
             "synonyms": ["cracked leather", "dried-out leather"],
             "width": 0.1,

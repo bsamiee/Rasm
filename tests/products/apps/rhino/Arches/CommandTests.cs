@@ -368,7 +368,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from cut in Opened(doc, Stones, right: 30d)
             let standing = Present(doc)
             let records = doc.GetUndoRecords().Length
-            from copied in WallOpening.Following(doc, "Copy", ObjectEdits.Transform(doc,
+            from copied in Commits.Commit(doc, "Copy", ObjectEdits.Transform(doc,
                 new ObjectTarget.Ids(Parts(doc, cut.Arch)), Transform.Translation(16d, 0d, 0d), deleteOriginal: false))
             from arches in ArchObjects.Definition.FindAll(doc)
             from doubled in IO.lift(() => {

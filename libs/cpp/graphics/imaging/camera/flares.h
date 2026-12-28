@@ -84,7 +84,7 @@ typedef struct SUBJECT(light) imaging_flare_answer {
     packed_float2 range LANES("start", "whole") PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Measures at which the answer starts and is whole, in either order") USUAL(-1.0F, 1.0F);
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on its red, green and blue light by then, 0 to fade it out") USUAL(0.0F, 2.0F);
     float size PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on its size by then") USUAL(0.0F, 4.0F);
-    float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn it has made by then");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn it has made by then") USUAL(-3.1415927F, 3.1415927F);
 } imaging_flare_answer;
 
 typedef struct SUBJECT(light) imaging_flare_element {
@@ -116,7 +116,7 @@ typedef struct SUBJECT(light) imaging_flare_element {
         USUAL(0.0F, 8.0F);
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which a streak narrows to a point at its ends");
     float lamps PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Widths of the lamp a streak is wider by, 1 as a cylinder draws it") USUAL(0.0F, 2.0F);
-    float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Direction of a streak or of the first spike of a star, clockwise from the right");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of a streak or of the first spike of a star, clockwise from the right") USUAL(-3.1415927F, 3.1415927F);
     uint32_t spikes MEANING("Spikes of a star, 0 for those the opening gives");
     float rays PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Rays of dust around a whole turn of a star") USUAL(0.0F, 100.0F);
     float sharpness PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Power on spikes and rays, which thins them") USUAL(0.5F, 20.0F);
@@ -184,12 +184,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : ui
     imaging_flare_role_scene MEANING("Linear picture a lamp is measured in"),
     imaging_flare_role_source
     MEANING("Light a glare selects with an opacity of 1, linear, which casts shafts and whose images the glass shows. Alpha holds the share of a lamp that shows there where no depth tells it"),
-    imaging_flare_role_depth MEANING("Distance along the view to each surface, in red, which hides a lamp behind it"),
-    imaging_flare_role_before MEANING("Light to add to, such as that of another flare or the spread of glare, linear"),
+    imaging_flare_role_depth MEANING("Meters along the view to each surface, in red, which hides a lamp behind it"),
+    imaging_flare_role_before MEANING("Light to add to, linear, such as that of another flare, the spread of glare or a finished picture. A picture keeps its coverage where shafts have no shade"),
     imaging_flare_role_reflections MEANING("What each pair of faces reflects, kept while the glass stays"),
     imaging_flare_role_aperture MEANING("Picture hung in the opening, by whose mean light passes, which ghosts then show"),
     imaging_flare_role_opening MEANING("Light each point of the opening passes, 1 on average, prepared from the glass or that picture"),
-    imaging_flare_role_lamps MEANING("Light of each lamp that shows, with the share of it that shows in alpha, a texel to a lamp"),
+    imaging_flare_role_lamps MEANING("Light of each lamp that shows, with the share of it that shows in alpha, a texel to a lamp. One the caller holds is taken as it is"),
     imaging_flare_role_light MEANING("Light of all parts, linear, which glare takes as its spread. Alpha holds the share of the picture the shafts hold back")
 } imaging_flare_role;
 

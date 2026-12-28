@@ -61,11 +61,12 @@
             "base": "gesso",
             "pattern": { "network": { "walls": { "amplitude": 0.0175 }, "seed": 15 } },
             "depth": 0.00038,
-            "loss": 0.02,
+            "loss": 0.013,
             "drying": 0.0,
             "curl": 1.0,
             "loosened": 50.0,
-            "source": "Oil paint and ground 0.38 mm thick (Getty, Conserving Canvas, 40). Cracks lie 1.8 to 2.5 mm apart along a line and open 0.06 to 0.11 mm on a canvas of 1638 (Cleveland Museum of Art 1948.137, CC0), 1.4 to 2.5 mm and 0.03 to 0.05 mm on one of about 1890 (1941.14, CC0)"
+            "closest": 15.0,
+            "source": "Oil paint and ground 0.38 mm thick (Getty, Conserving Canvas, 40). A model of canvas paintings cracks 6 mm apart, 3 either way (Bury and Bratasz 2024, doi.org/10.1186/s40494-024-01493-x). Along a line cracks lie 2.1 mm apart on a canvas of 1638, 7 on one of 1774, 15 on one of about 1846 and 1.8 on one of about 1890 (Cleveland Museum of Art 1948.137, 2011.49, 2004.35 and 1941.14, CC0), and they open 0.06 to 0.11 mm on the first and 0.03 to 0.05 on the last"
         },
         "alligatored_paint": {
             "base": "aged_paint",

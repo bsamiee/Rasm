@@ -28,9 +28,9 @@
 #include "rhino/session.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino_host/library_session.hpp"
 #include "rhino_host/runtime.hpp"
 

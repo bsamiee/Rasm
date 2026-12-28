@@ -54,7 +54,7 @@ public class MetalRendererBenchmarks : FramePassBenchmarks {
 
     private protected override bool ReusesSource => Execution is LookExecution.InteractiveTailEdit;
 
-    private protected override FramePixels Source(uint seed)
+    private protected override FramePixels Source(int seed)
         => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed, static pixel => pixel with { W = float.ScaleB(1f, float.ILogB(pixel.W)) });
 
     private protected override int ExpectedStages

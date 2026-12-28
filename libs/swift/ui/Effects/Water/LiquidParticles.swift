@@ -3,7 +3,6 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
-public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +33,7 @@ public import SwiftUI
     public var id: Int = 0
 
     public var drivers: EffectDriver { body.drivers.union([.clock, container?.drivers ?? []]) }
-    public var authoredColors: Set<Color> { body.authoredColors }
+    public var authoredColors: [EffectColor] { body.authoredColors }
     public var withoutTransparency: Self { with { liquid in liquid.body = body.withoutTransparency } }
 
     // --- [DRAWING]

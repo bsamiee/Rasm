@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
+using System.Text.Json.Serialization;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics.RootFinding;
@@ -10,6 +12,80 @@ using Rasm.Geometry.Statics;
 namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("How the stones of an arch are cut and laid, in one unit of length. RingSection takes shares of the clear span")]
+public sealed record ArchRing(
+    [property: Description("Thickness at the crown")] double Crown,
+    [property: Description("How far the ring reaches into the wall")] double Depth = 0d) {
+    public const int MaximumStones = 99;
+
+    public ArcCorner Corner { get; init; } = ArcCorner.Extended;
+
+    [Description("Thickness at the foot as a share of that at the crown")]
+    public double Taper { get; init; } = 1d;
+
+    [JsonIgnore]
+    [Display(Name = "Ring at the foot")]
+    public double Foot => Crown * Taper;
+
+    // --- [STONES]
+
+    [Display(Name = "Stones")]
+    public int Count { get; init => field = Keystone ? value | 1 : value; } = 13;
+
+    public double Joint { get; init; }
+
+    public int Rings { get; init => field = int.Max(1, value); } = 1;
+
+    internal double Thick => (Crown - (Rings - 1) * Joint) / Rings;
+
+    [Display(Name = "Whole bricks")]
+    public bool Rough { get; init; }
+
+    [Display(Name = "Step between rings")]
+    public double Step { get; init; }
+
+    [Display(Name = "Abutment")]
+    public double Slope { get; init; } = double.Pi / 3d;
+
+    // --- [KEYSTONE]
+
+    public bool Keystone { get; init => (field, Count) = (value, value ? Count | 1 : Count); }
+
+    [Display(Name = "Keystone")]
+    public double KeyWidth { get; init; } = 1.25;
+
+    [JsonIgnore]
+    [Description("The ring counted in widths of a common stone")]
+    public double Widths => Keystone ? Count - 1d + KeyWidth : Count;
+
+    public double Projection { get; init; } = 0.25;
+
+    [JsonIgnore]
+    [Display(Name = "Above the ring")]
+    public double KeyProjection => Keystone ? Crown * Projection : 0d;
+
+    // --- [JAMBS]
+
+    [Display(Name = "Jamb")]
+    public double LeftJamb { get; init; }
+
+    [Display(Name = "Jamb")]
+    public double RightJamb { get; init; }
+
+    [JsonIgnore]
+    public bool Square => LeftJamb is 0d && RightJamb is 0d;
+
+    public double Splay(double depth) => depth * (double.Tan(LeftJamb) + double.Tan(RightJamb));
+
+    public double Skew(double depth) => depth * (double.Tan(RightJamb) - double.Tan(LeftJamb)) / 2d;
+
+    // --- [SIZE]
+
+    public ArchRing Facing() => this with { Depth = 0d, LeftJamb = 0d, RightJamb = 0d };
+
+    public ArchRing Scaled(double along, double up, double through) => this with { Crown = Crown * up, Joint = Joint * along, Depth = Depth * through, Step = Step * through };
+}
 
 [Description("A ring of stones on an arch, its lengths as shares of the clear span. Stations run along the soffit, 0 at the left foot, 1 at the crown and 2 at the right foot")]
 public sealed class RingSection {
@@ -189,8 +265,7 @@ public sealed class RingSection {
                     double blend = chain.Arcs.Count is 3 ? chain.Arcs[1].Length / (2d * chain.Length) : 0d;
                     double low = station * (1d - blend);
                     double high = station + (1d - station) * blend;
-                    Complex Shift(CircularArc arc, double t, double along) => arc.Center + (arc.At(t) - arc.Center)
-                        * (1d - double.Sign(arc.Sweep) * (Thickness(along, raised) - atTurn) / arc.Radius);
+                    Complex Shift(CircularArc arc, double t, double along) => arc.At(t) + arc.Normal(t) * (Thickness(along, raised) - atTurn);
                     Complex At(double at) => at <= low ? Shift(chain.Arcs[0], at / low, station * (at / low))
                         : at < high ? chain.Arcs[1].At((at - low) / (high - low))
                         : Shift(chain.Arcs[^1], (at - high) / (1d - high), double.Lerp(station, 1d, (at - high) / (1d - high)));
@@ -226,14 +301,13 @@ public sealed class RingSection {
         OuterEdge Capped() {
             Complex eave = Edge(1d);
             Complex crown = Profile.Bedding.At(1d);
-            Option<ArcChain> crownPair = Profile.Bedding is ProfileLine.Struck { Half.Arcs: [.., var last], TangentEnd.IsNone: true }
-                ? ArcChain.Validated([last, new CircularArc(-Complex.Conjugate(last.Center), last.End, last.Sweep)], ArchProfile.Tolerance)
+            Option<ArcChain> crownPair = Profile.Bedding is ProfileLine.Struck { Half.Arcs: [.., var last] }
+                ? ArcChain.Validated([last], ArchProfile.Tolerance).Bind(static side => side.Symmetric(Complex.Zero, Complex.ImaginaryOne))
                     .Bind(chain => chain.Offset(height, corner)).ToOption()
                 : None;
-            Complex center = crownPair.Filter(static chain => int.IsEvenInteger(chain.Arcs.Count))
-                .Map(static chain => chain.Arcs[chain.Arcs.Count / 2 - 1].Center).IfNone(crown);
             Complex apex = crownPair.Map(static chain => chain.Locate(0.5).Point).IfNone(crown + Complex.ImaginaryOne * height);
-            CircularArc cap = new(center, eave, ((apex - center) / (eave - center)).Phase);
+            Complex center = crownPair.Filter(static chain => int.IsEvenInteger(chain.Arcs.Count)).Map(static chain => chain.Arcs[chain.Arcs.Count / 2 - 1].Center).IfNone(crown);
+            CircularArc cap = Complex.IsInfinity(center) ? CircularArc.Between(eave, apex) : new(center, eave, ((apex - center) / (eave - center)).Phase);
             return Reflected(2d, along => along <= 1d ? Edge(along) : cap.At(along - 1d), joins.Add(1d));
         }
 
@@ -383,7 +457,7 @@ public sealed class RingSection {
         return from projected in Fault.Unless(Complex.Abs(pull) > ArchProfile.Tolerance && Complex.IsFinite(pull), MasonryReason.GravityOutsideSection, pull)
                from toward in Fault.Unless(wall.IsNone || -pull.Imaginary > ArchProfile.Tolerance * Complex.Abs(pull), MasonryReason.WallGravityOutsideSection, pull)
                from above in wall.Map(load => load.Over(this, pull).MapFail(static error => Fault.Of(MasonryReason.LoadBroken, subject: null, inner: error))).IfNone(Seq<Seq<Load>>())
-               from ring in RigidBlockRing.Of(Stones.Map(static stone => new Block(stone.Beds[0], stone.Beds[1], stone.Face.Flattened(Drawn)[0])).Strict(),
+               from ring in RigidBlockRing.Of(Stones.Map(static stone => new Block(stone.Beds[0], stone.Beds[1], stone.Face)).Strict(),
                    1d, ArchProfile.Tolerance, above, pull)
                select ring;
     }

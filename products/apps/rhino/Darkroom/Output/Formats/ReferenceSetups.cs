@@ -1,5 +1,4 @@
 using Darkroom.Grading;
-using Darkroom.Looks;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -29,17 +28,17 @@ internal static class ReferenceSetups {
         };
 
     internal static CommandDefinition Command { get; } = new("DarkroomReference", static run => GradeCommands.Worked(run, "Command.Reference",
-        ("Export", Choosing(run, static _ => true, static (command, setup) => IO.lift(setup.Value)
+        ("Picture", Choosing(run, static _ => true, static (command, setup) => IO.lift(setup.Value)
             .Bind(lighting => new OutputExport.Reference(setup.Name, lighting).Run(command.Document)))),
-        ("Photograph", Photographed(run)),
-        ("Draw", Drawn(run)),
-        ("Import", from file in Filed(run.Document, FileChoice.Open, "Reference.Import", CodecKind.Json.Key)
+        ("FromPhotograph", Photographed(run)),
+        ("Random", Drawn(run)),
+        ("Import", from file in Setup(run.Document, FileChoice.Open, "Reference.Import")
                    from place in Placed(run.Document)
                    from kept in Kept(run.Document, Path.GetFileNameWithoutExtension(file.To()), said => Saved.Import(Some(run.Document), file, place, Some(said)))
                    select kept),
-        ("Save", Choosing(run, static _ => true, static (command, setup) => IO.lift(setup.Value).Bind(lighting =>
-            Filed(command.Document, FileChoice.Save, "Reference.Save", CodecKind.Json.Key).Bind(file => FilePublication.Write(file, lighting, ReferenceLighting.Json))))),
-        ("Rename", Choosing(run, Writable, static (command, setup) => Named(command.Document, setup.Name)
+        ("Export", Choosing(run, static _ => true, static (command, setup) => IO.lift(setup.Value).Bind(lighting =>
+            Setup(command.Document, FileChoice.Save, "Reference.Save").Bind(file => FilePublication.Write(file, lighting, ReferenceLighting.Json))))),
+        ("Rename", Choosing(run, Writable, static (command, setup) => GradeCommands.Named(command.Document, Some(setup.Name), "Reference.Name")
             .Bind(name => Kept(command.Document, name, said => Saved.Save(Some(command.Document), setup with { Name = name }, Some(said)))))),
         ("Delete", Choosing(run, Writable, static (command, setup) => {
             string said = Said("Undo.Reference.Deleted", setup.Name);
@@ -49,7 +48,7 @@ internal static class ReferenceSetups {
     // --- [SETUPS]
 
     private static IO<Unit> Photographed(CommandRun run)
-        => from file in Filed(run.Document, FileChoice.Open, "Reference.Photograph", [.. ImageFile.Extensions])
+        => from file in GradeCommands.Filed(run.Document, FileChoice.Open, "Reference.Photograph", "Reference.Photograph", [.. ImageFile.Extensions])
            from picture in ImageFile.Read(file.To())
            from lamps in Counted(run.Document, "Reference.Lamps", 8, 3)
            from lighting in IO.lift(() => ReferenceLighting.Of(picture, PictureRegion.Whole(picture.Extent), lamps))
@@ -63,7 +62,7 @@ internal static class ReferenceSetups {
            select kept;
 
     private static IO<Unit> Added(RhinoDoc doc, string suggested, ReferenceLighting lighting)
-        => from name in Named(doc, suggested)
+        => from name in GradeCommands.Named(doc, Some(suggested), "Reference.Name")
            from place in Placed(doc)
            from kept in Kept(doc, name, said => Saved.Add(Some(doc), name, place, lighting, Some(said)))
            select kept;
@@ -77,34 +76,23 @@ internal static class ReferenceSetups {
 
     private static IO<Unit> Choosing(CommandRun run, Func<Preset<ReferenceLighting>, bool> offered, Func<CommandRun, Preset<ReferenceLighting>, IO<Unit>> act)
         => from setups in Saved.Of(Some(run.Document)).Read
-           from setup in GradeCommands.Chosen(run.Document, "Command.WhichReference", setups.Filter(offered), static setup =>
-               Wording.Write(LocalText.Culture, "Command.LookChoice", ("name", setup.Name),
-                   ("place", Wording.Place(LookPlace.Of(setup.Location), LocalText.Culture))))
+           from setup in GradeCommands.Chosen(run.Document, "Command.WhichReference", setups.Filter(offered),
+               static setup => GradeCommands.Placed(setup.Name, setup.Location))
            from done in act(run, setup)
            select done;
 
-    private static bool Writable(Preset<ReferenceLighting> setup) => LookPlace.Of(setup.Location).Writable;
+    private static bool Writable(Preset<ReferenceLighting> setup) => setup.Location.IsSome;
 
     private static IO<PresetLocation> Placed(RhinoDoc doc)
         => from locations in PlugInSettings.Locations.Read
-           from place in GradeCommands.Chosen(doc, "Command.Place", locations.Filter(static at => LookPlace.Of(at).Writable),
-               static at => Wording.Place(LookPlace.Of(at), LocalText.Culture))
+           from place in GradeCommands.Chosen(doc, "Command.Place", locations, static at => Wording.Place(at, LocalText.Culture))
            select place;
-
-    private static IO<string> Named(RhinoDoc doc, string suggested)
-        => Prompt.Of(Wording.Write(LocalText.Culture, "Reference.Name"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
-            Default = Some(suggested),
-            Entry = TextEntry.Literal,
-        }).Ask(doc).Map(static entered => entered.Value);
 
     private static IO<int> Counted(RhinoDoc doc, string prompt, int most, int usual)
         => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(0d, most))) { Default = Some(usual) })
             .Ask(doc).Map(static entered => entered.Value);
 
-    private static IO<FilePath> Filed(RhinoDoc doc, FileChoice choice, string prompt, params Seq<string> kinds)
-        => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new FileRequest(new FileRules(choice) {
-            Kinds = [(Wording.Write(LocalText.Culture, prompt), kinds.Map(static kind => $".{kind.TrimStart('.')}"))],
-        })).Ask(doc);
+    private static IO<FilePath> Setup(RhinoDoc doc, FileChoice choice, string prompt) => GradeCommands.Filed(doc, choice, prompt, prompt, CodecKind.Json.Key);
 
     private static string Said(string message, string name) => Wording.Write(LocalText.Culture, message, ("name", name));
 }

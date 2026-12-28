@@ -4,7 +4,6 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
-public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,10 +19,14 @@ public struct Limited<Base: Effect>: Effect {
     public var limit: EffectLimit
 
     public var drivers: EffectDriver { base.drivers.union(limit.mix.drivers) }
-    public var authoredColors: Set<Color> { base.authoredColors }
+    public var authoredColors: [EffectColor] { base.authoredColors }
     public var degradesOnReduceTransparency: Bool { base.degradesOnReduceTransparency }
     public var withoutFlashes: Self { Self(base: base.withoutFlashes, limit: limit) }
     public var withoutTransparency: Self { Self(base: base.withoutTransparency, limit: limit) }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        base.refusals(in: frame) + [effect_placement.parameter(\.mix)?.refusal(of: limit.mix.value)].compactMap(\.self) + (limit.mix.follows?.field.refusals ?? [])
+    }
 }
 
 @MemberwiseInit(.public) public struct EffectShare: Sendable {

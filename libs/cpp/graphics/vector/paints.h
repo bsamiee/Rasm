@@ -410,8 +410,7 @@ static inline auto radial_position(const float2 point, const float2 focus, const
     const float square = metal::abs(squares.x - squares.y) > rounding * (squares.x + squares.y) ? squares.x - squares.y : 0.0F;
     const float half_linear = metal::dot(offset, focus) - focus_radius * growth;
     const float constant_term = metal::length_squared(offset) - focus_radius * focus_radius;
-    const float discriminant = determinant(float2(half_linear, square), float2(constant_term, half_linear));
-    const float2 roots = quadratic_roots({square, half_linear, constant_term}, discriminant);
+    const auto [discriminant, roots] = quadratic_roots(float3(square, half_linear, constant_term));
     const float2 kept = metal::select(float2(-INFINITY), roots, metal::isfinite(roots) && focus_radius + roots * growth >= 0.0F);
     return present(metal::max(kept.x, kept.y), discriminant >= 0.0F && metal::any(kept > -INFINITY));
 }

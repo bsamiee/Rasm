@@ -61,6 +61,17 @@ internal sealed class CommandStream : MPSCommandBuffer {
         : base(first) {
         (Resources, Pipelines, Purpose) = (resources, pipelines, purpose);
         (_queue, Pace, _cancellation) = (queue, pace, cancellation);
+        ignore(purpose is CommandPurpose.Lent ? Followed(first) : unit);
+    }
+
+    [Description("Holds what a host's commands read until they end or are dropped. This stream retains them, so it is closed as soon as they are written, and they never wait for themselves")]
+    private Unit Followed(IMTLCommandBuffer commands) {
+        WorkEnd end = new(() => _ = PublishAsync(Errors.Closed, default));
+        commands.AddCompletedHandler(command => {
+            Completed(command);
+            end.Reached();
+        });
+        return unit;
     }
 
     internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
@@ -118,12 +129,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 destination = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied },
             })),
             _ => color.Match(
-                Some: conversion => Dispatched(KernelRecord.Of(conversion).Called(layered ? ShaderFunction.PresentConvertArray : ShaderFunction.PresentConvert) with { Constants = Alpha(conversion) }),
-                None: () => Dispatched(new KernelRecord(layered ? ShaderFunction.PresentCopyArray : ShaderFunction.PresentCopy))),
+                Some: conversion => Dispatched(KernelRecord.Of(conversion).Called(layered ? ShaderFunction.ImagingPresentConvertArray : ShaderFunction.ImagingPresentConvert) with { Constants = Alpha(conversion) }),
+                None: () => Dispatched(new KernelRecord(layered ? ShaderFunction.ImagingPresentCopyArray : ShaderFunction.ImagingPresentCopy))),
         };
 
         IO<Unit> Drawn(Present_color conversion) {
-            KernelRecord step = KernelRecord.Stitched([KernelRecord.Of(conversion).Called(ShaderFunction.PixelConversion)]) with { Constants = Alpha(conversion) };
+            KernelRecord step = KernelRecord.Stitched([KernelRecord.Of(conversion).Called(ShaderFunction.ImagingPresentStep)]) with { Constants = Alpha(conversion) };
             return step.Draw(this, target, source, coverage: Some(new MTLRegion(origin, size)));
         }
 
@@ -260,13 +271,19 @@ internal sealed class CommandStream : MPSCommandBuffer {
         _cancellation = CancellationToken.None;
         try {
             ignore(Written());
-            AddCompletedHandler(Completed);
-            ignore(Purpose is CommandPurpose.Own ? _queue.Commit(RootCommandBuffer, _work, _added, Pace, Following(base.Commit), _cancellation) : unit);
-            return unit;
-        } catch (Exception error) {
+            return Purpose is CommandPurpose.Own ? Committed() : unit;
+        } catch (Exception error) when (Purpose is CommandPurpose.Own) {
             Fin<Unit> failure = LanguageExt.Common.Error.New(error);
             _ = PublishAsync((failure, Try.lift(() => ignore(Settled())).Run()).Apply(static (_, _) => unit).As(), default);
             throw;
+        } catch {
+            _submission = Submission.Abandoned;
+            throw;
+        }
+
+        Unit Committed() {
+            AddCompletedHandler(Completed);
+            return _queue.Commit(RootCommandBuffer, _work, _added, Pace, Following(base.Commit), _cancellation);
         }
     }
 
@@ -308,7 +325,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         _completion.TrySetResult((
             outcome,
             Try.lift(() => Interlocked.Exchange(ref _onComplete, value: null)?.Invoke(timing, outcome)).Run(),
-            Try.lift(() => Resources.Release(outcome.IsSucc)).Run())
+            Try.lift(() => Resources.Release(published: outcome.IsSucc && _submission is Submission.Submitted)).Run())
             .Apply(static (_, _, _) => unit).As());
     }
 
@@ -462,11 +479,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     private IO<Unit> Closing() {
-        bool abandoned = Interlocked.CompareExchange(ref _submission, Submission.Abandoned, Submission.Open) is Submission.Open
-            || (Purpose is CommandPurpose.Lent && RootCommandBuffer.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued);
         IO<Unit> release = IO.lift(Released);
-        if (!abandoned)
-            return IO.liftAsync(environment => _completion.Task.WaitAsync(environment.Token)).Map(unit).Ensuring(release);
+        if (Interlocked.CompareExchange(ref _submission, Submission.Abandoned, Submission.Open) is Submission.Submitted)
+            return Purpose is CommandPurpose.Lent ? unitIO : IO.liftAsync(environment => _completion.Task.WaitAsync(environment.Token)).Map(unit).Ensuring(release);
 
         _ = Interlocked.Exchange(ref _copyOutput, value: null);
         Fin<Option<IMTLCommandBuffer>> root = Try.lift(() => Handle == NativeHandle.Zero ? None : Some(Settled().RootCommandBuffer)).Run();
@@ -487,7 +502,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             _readings.Clear();
             Interlocked.Exchange(ref _onDrop, value: null)?.Invoke();
         } finally {
-            ignore(Resources?.Release(published: false));
+            ignore(Purpose is CommandPurpose.Lent ? unit : Resources?.Release(published: false));
         }
     }
 }

@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import Darwin
 internal import Imaging
+internal import Interface
 public import Rendering
 public import ShadingLayout
 public import SimulationLayout
@@ -18,7 +19,9 @@ public struct ParticleRow<Kind: RawRepresentable<UInt32>>: Equatable, Sendable {
     internal let type: UInt32
     internal var record: AuthoredRecord
 
-    public init<Record: ParticleRecord>(_ record: Record, _ members: FieldMember<Record>...) where Record.Kind == Kind {
+    public init<Record: ParticleRecord>(_ record: Record, _ members: FieldMember<Record>...) where Record.Kind == Kind { self.init(record, members) }
+
+    internal init<Record: ParticleRecord>(_ record: Record, _ members: [FieldMember<Record>]) where Record.Kind == Kind {
         (type, self.record) = (Record.kind.rawValue, AuthoredRecord(record, members))
     }
 
@@ -26,6 +29,8 @@ public struct ParticleRow<Kind: RawRepresentable<UInt32>>: Equatable, Sendable {
         type == Record.kind.rawValue ? record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } : nil
     }
 }
+
+public protocol ShapedParticleSource: ParticleRecord where Kind == simulation_particle_origin { var shape: simulation_shape { get } }
 
 public struct ParticleSource: Equatable, Sendable {
     public enum Outline: Equatable, CaseIterable, Sendable {
@@ -37,26 +42,30 @@ public struct ParticleSource: Equatable, Sendable {
     internal var row: ParticleRow<simulation_particle_origin>
     private var place: (outline: Outline, region: CGRect)?
 
-    public init(_ source: simulation_particle_shape_source, _ members: FieldMember<simulation_particle_shape_source>...) {
-        row = ParticleRow(source)
-        row.record = AuthoredRecord(source, members)
-    }
+    public init<Record: ParticleRecord>(_ source: Record, _ members: FieldMember<Record>...) where Record.Kind == simulation_particle_origin { row = ParticleRow(source, members) }
 
-    public init(from outline: Outline, in region: CGRect, _ source: simulation_particle_shape_source, _ members: FieldMember<simulation_particle_shape_source>...) {
-        row = ParticleRow(source)
-        row.record = AuthoredRecord(source, members)
-        place = (outline, region)
-    }
+    public init<Record: ShapedParticleSource>(from outline: Outline, in region: CGRect, _ source: Record, _ members: FieldMember<Record>...) { self.init(from: outline, in: region, source, members) }
 
-    public init(_ source: simulation_particle_child_source, _ members: FieldMember<simulation_particle_child_source>...) {
-        row = ParticleRow(source)
-        row.record = AuthoredRecord(source, members)
+    internal init<Record: ShapedParticleSource>(from outline: Outline, in region: CGRect, _ source: Record, _ members: [FieldMember<Record>]) {
+        (row, place) = (ParticleRow(source, members), (outline, region))
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.row == rhs.row && lhs.place?.outline == rhs.place?.outline && lhs.place?.region == rhs.place?.region }
 
     internal var emission: simulation_particle_emission? { row.stated(as: simulation_particle_shape_source.self)?.emission }
-    internal var birth: simulation_particle_birth { row.stated(as: simulation_particle_shape_source.self)?.birth ?? row.stated(as: simulation_particle_child_source.self)?.birth ?? .init() }
+    internal var isGrid: Bool { row.type == simulation_particle_origin.grid.rawValue }
+    internal var birth: simulation_particle_birth {
+        row.stated(as: simulation_particle_shape_source.self)?.birth ?? row.stated(as: simulation_particle_grid_source.self)?.birth ?? row.stated(as: simulation_particle_child_source.self)?.birth ?? .init()
+    }
+
+    internal func cells(over bounds: SIMD2<Float>) -> Double? {
+        var laid = row
+        laid.record = placed(over: bounds, after: 0).record
+        return laid.stated(as: simulation_particle_grid_source.self).map { grid in
+            let extent = grid.shape.extent
+            return [extent.x, extent.y].map { half in max(1, Double(2 * half / grid.width).rounded()) }.reduce(1, *)
+        }
+    }
 
     internal func placed(over bounds: SIMD2<Float>, after lead: Double) -> (type: UInt32, record: AuthoredRecord) {
         let begun = emission.map { emission in
@@ -71,13 +80,11 @@ public struct ParticleSource: Equatable, Sendable {
         let ring: Float = 0.02
         let center = (SIMD2(Float(region.midX), Float(region.midY)) - 0.5) * bounds
         let half = pointwiseMax(SIMD2(Float(region.width), Float(region.height)) * bounds / 2, SIMD2(repeating: thickness))
-        let placed =
-            record.setting(\simulation_particle_shape_source.shape.center, to: packed_float3(SIMD3(center, 0))).setting(
-                \simulation_particle_shape_source.shape.extent, to: packed_float3(SIMD3(half, thickness)))
+        let placed = record.setting(\simulation_shape.center, to: packed_float3(SIMD3(center, 0))).setting(\simulation_shape.extent, to: packed_float3(SIMD3(half, thickness)))
         func cut(_ operation: metal_distance_field_code, _ last: Float) -> AuthoredRecord {
             let figure = metal_field_instruction_parameters(operation: operation, frame: .identity, first: SIMD4(half, 2, last), second: .zero)
             let shape = Field.shape([field_figure(shape: figure, carried: 0)], at: field_placement(basis: .site, origin: packed_float3(SIMD3(center, 0)), turn: .init()))
-            return placed.setting(\simulation_particle_shape_source.shape.measure, to: .distance).holding(shape, at: \simulation_particle_shape_source.shape.field)
+            return placed.setting(\simulation_shape.measure, to: .distance).holding(shape, at: \simulation_shape.field)
         }
         return switch outline {
         case .box: placed
@@ -88,7 +95,7 @@ public struct ParticleSource: Equatable, Sendable {
 }
 
 public struct ParticleLook: Equatable, Sendable {
-    public var colors: [[Color]]?
+    public var colors: [[EffectColor]]?
     public var covers: Bool
     public var fadeStart: Double
 
@@ -96,7 +103,7 @@ public struct ParticleLook: Equatable, Sendable {
     private let record: AuthoredRecord
 
     public init(
-        _ look: simulation_particle_look, colors: [[Color]]? = nil, covers: Bool = false, fadeStart: Double = 1, _ members: FieldMember<simulation_particle_look>...
+        _ look: simulation_particle_look, colors: [[EffectColor]]? = nil, covers: Bool = false, fadeStart: Double = 1, _ members: FieldMember<simulation_particle_look>...
     ) {
         (self.colors, self.covers, self.fadeStart, strength) = (colors, covers, fadeStart, look.opacity)
         record = AuthoredRecord(look, members)
@@ -107,8 +114,8 @@ public struct ParticleLook: Equatable, Sendable {
     internal func drawn(in context: EffectContext, as space: PixelColorSpace) -> AuthoredRecord {
         colors.map { ramps in
             let inks = (ramps.isEmpty ? [[]] : ramps).map { ramp in
-                (ramp.isEmpty ? [context.theme.primaryInk] : ramp.map(context.resolveRGBA)).map { color in
-                    let light = EffectContext.convertLinearDisplayP3(color, to: space)
+                (ramp.isEmpty ? [.theme(\.primaryInk)] : ramp).map { color in
+                    let light = context.straight(color, in: space)
                     return light * SIMD4(light.w, light.w, light.w, 1) * strength
                 }
             }
@@ -140,7 +147,8 @@ public struct ParticleLook: Equatable, Sendable {
 
 // --- [KINDS]
 
-extension simulation_particle_shape_source: ParticleRecord { public static var kind: simulation_particle_origin { .shape } }
+extension simulation_particle_shape_source: ShapedParticleSource { public static var kind: simulation_particle_origin { .shape } }
+extension simulation_particle_grid_source: ShapedParticleSource { public static var kind: simulation_particle_origin { .grid } }
 extension simulation_particle_child_source: ParticleRecord { public static var kind: simulation_particle_origin { .child } }
 extension simulation_particle_gravity: ParticleRecord { public static var kind: simulation_particle_force { .gravity } }
 extension simulation_particle_air: ParticleRecord { public static var kind: simulation_particle_force { .air } }
@@ -213,5 +221,3 @@ extension simulation_particle_birth {
 
     internal var longest: Double { life.isFinite ? Double(life) * exp2(2 * Double(life_spread)) : 0 }
 }
-
-extension simulation_medium: NativeRecord {}

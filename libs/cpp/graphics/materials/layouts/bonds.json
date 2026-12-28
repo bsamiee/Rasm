@@ -806,7 +806,7 @@
         },
         "barsian": {
             "synonyms": ["khofte va raste", "خفته و راسته"],
-            "source": "Minaret of the Friday mosque at Barsian, 1097: Smith 1936, Manars, figs 207-208, and Smith 1937, Barsian, Ars Islamica 4, p. 16, which prints the brick, its joints and the module they make. The figures show how the bricks follow one another",
+            "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16, brick and joint dimensions. Original repeat on sixteen courses. Three steps of stretchers between a soldier frame around each sunk cross and the crossing bands of soldiers",
             "joints": ["wide_perpend", "wide_bed"],
             "kinds": ["stretcher", "soldier", "sunk"],
             "drawings": [
@@ -822,7 +822,7 @@
                         { "name": "|", "kind": "soldier", "joined": "up" },
                         { "name": "o", "kind": "sunk", "joined": "along" }
                     ],
-                    "marks": ["oo||---|||---||o", "o||---||-||---||", "||---||---||---|", "|---||-----||---", "---||---|---||--", "--||---|||---||-", "-||---||o||---||", "||---||ooo||---|", "-||---||o||---||", "--||---|||---||-", "---||---|---||--", "|---||-----||---", "||---||---||---|", "o||---||-||---||"]
+                    "marks": ["oo||---|||---||o", "o||---|||||---||", "||---|||-|||---|", "|---|||---|||---", "---|||-----|||--", "--|||---|---|||-", "-|||---|||---|||", "|||---||o||---||", "||---||ooo||---|", "|||---||o||---||", "-|||---|||---|||", "--|||---|---|||-", "---|||-----|||--", "|---|||---|||---", "||---|||-|||---|", "o||---|||||---||"]
                 }
             ],
             "divisions": [{ "drawing": "lozenges" }]
@@ -916,6 +916,116 @@
             "tiling": { "outlines": [{ "corners": [{}, { "place": [1, 0, 1, 0] }, { "place": [1, 0, 1, 1] }, { "place": [0, 0, 0, 1] }] }, { "corners": [{ "place": [1, 0, 1, 0] }, { "place": [2, 0, 0, 0] }, { "place": [2, 0, 0, 1] }, { "place": [1, 0, 1, 1] }] }], "along": [2, 0, 0, 0], "up": [0, 0, 0, 1] }
         },
         "hexagon": { "tiling": { "outlines": [{ "corners": [{}, { "place": [0.5, 0, 0, -0.25] }, { "place": [1, 0, 0, 0] }, { "place": [1, 0, 0, 0.75] }, { "place": [0.5, 0, 0, 1] }, { "place": [0, 0, 0, 0.75] }] }], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 1] } },
+        "star_and_cross": {
+            "synonyms": ["eight-pointed star and cross", "khatam and cross", "setare va chalipa", "ستاره و چلیپا"],
+            "source": "Constructed: two squares turned by 45 degrees make the star, and four stars that meet at their points leave the cross",
+            "kinds": [{ "name": "star" }, { "name": "cross" }],
+            "tiling": {
+                "outlines": [
+                    {
+                        "corners": [
+                            { "place": [0.5, 0, 0, 0] },
+                            { "place": [0.3535534, 0, 0, 0.1464466] },
+                            { "place": [0.3535534, 0, 0, 0.3535534] },
+                            { "place": [0.1464466, 0, 0, 0.3535534] },
+                            { "place": [0, 0, 0, 0.5] },
+                            { "place": [-0.1464466, 0, 0, 0.3535534] },
+                            { "place": [-0.3535534, 0, 0, 0.3535534] },
+                            { "place": [-0.3535534, 0, 0, 0.1464466] },
+                            { "place": [-0.5, 0, 0, 0] },
+                            { "place": [-0.3535534, 0, 0, -0.1464466] },
+                            { "place": [-0.3535534, 0, 0, -0.3535534] },
+                            { "place": [-0.1464466, 0, 0, -0.3535534] },
+                            { "place": [0, 0, 0, -0.5] },
+                            { "place": [0.1464466, 0, 0, -0.3535534] },
+                            { "place": [0.3535534, 0, 0, -0.3535534] },
+                            { "place": [0.3535534, 0, 0, -0.1464466] }
+                        ],
+                        "kind": "star"
+                    },
+                    {
+                        "corners": [
+                            { "place": [0.5, 0, 0, 0] },
+                            { "place": [0.6464466, 0, 0, 0.1464466] },
+                            { "place": [0.6464466, 0, 0, 0.3535534] },
+                            { "place": [0.8535534, 0, 0, 0.3535534] },
+                            { "place": [1.0, 0, 0, 0.5] },
+                            { "place": [0.8535534, 0, 0, 0.6464466] },
+                            { "place": [0.6464466, 0, 0, 0.6464466] },
+                            { "place": [0.6464466, 0, 0, 0.8535534] },
+                            { "place": [0.5, 0, 0, 1.0] },
+                            { "place": [0.3535534, 0, 0, 0.8535534] },
+                            { "place": [0.3535534, 0, 0, 0.6464466] },
+                            { "place": [0.1464466, 0, 0, 0.6464466] },
+                            { "place": [0, 0, 0, 0.5] },
+                            { "place": [0.1464466, 0, 0, 0.3535534] },
+                            { "place": [0.3535534, 0, 0, 0.3535534] },
+                            { "place": [0.3535534, 0, 0, 0.1464466] }
+                        ],
+                        "kind": "cross"
+                    }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0, 0, 0, 1]
+            }
+        },
+        "eight_pointed_stars": {
+            "synonyms": ["gereh-e hasht", "eight-fold girih", "گره هشت"],
+            "source": "Kharazmi and Sarhangi, pp. 303-307, figs 1, 6 and 7: lines from the middles of the sides of octagons and squares at 67.5 degrees. The star is cut into a heart of two squares and eight petals, as mosaic cutters part it, which is constructed here",
+            "kinds": [{ "name": "heart" }, { "name": "petal" }, { "name": "star" }, { "name": "hexagon" }, { "name": "upright_hexagon" }],
+            "tiling": {
+                "outlines": [
+                    {
+                        "corners": [
+                            { "place": [0.2071068, 0, 0, 0] },
+                            { "place": [0.25, 0, 0, 0.1035534] },
+                            { "place": [0.1464466, 0, 0, 0.1464466] },
+                            { "place": [0.1035534, 0, 0, 0.25] },
+                            { "place": [0, 0, 0, 0.2071068] },
+                            { "place": [-0.1035534, 0, 0, 0.25] },
+                            { "place": [-0.1464466, 0, 0, 0.1464466] },
+                            { "place": [-0.25, 0, 0, 0.1035534] },
+                            { "place": [-0.2071068, 0, 0, 0] },
+                            { "place": [-0.25, 0, 0, -0.1035534] },
+                            { "place": [-0.1464466, 0, 0, -0.1464466] },
+                            { "place": [-0.1035534, 0, 0, -0.25] },
+                            { "place": [0, 0, 0, -0.2071068] },
+                            { "place": [0.1035534, 0, 0, -0.25] },
+                            { "place": [0.1464466, 0, 0, -0.1464466] },
+                            { "place": [0.25, 0, 0, -0.1035534] }
+                        ],
+                        "kind": "heart"
+                    },
+                    { "corners": [{ "place": [0.2071068, 0, 0, 0] }, { "place": [0.25, 0, 0, -0.1035534] }, { "place": [0.5, 0, 0, 0] }, { "place": [0.25, 0, 0, 0.1035534] }], "kind": "petal" },
+                    { "corners": [{ "place": [0.1464466, 0, 0, 0.1464466] }, { "place": [0.25, 0, 0, 0.1035534] }, { "place": [0.3535534, 0, 0, 0.3535534] }, { "place": [0.1035534, 0, 0, 0.25] }], "kind": "petal" },
+                    { "corners": [{ "place": [0, 0, 0, 0.2071068] }, { "place": [0.1035534, 0, 0, 0.25] }, { "place": [0, 0, 0, 0.5] }, { "place": [-0.1035534, 0, 0, 0.25] }], "kind": "petal" },
+                    { "corners": [{ "place": [-0.1464466, 0, 0, 0.1464466] }, { "place": [-0.1035534, 0, 0, 0.25] }, { "place": [-0.3535534, 0, 0, 0.3535534] }, { "place": [-0.25, 0, 0, 0.1035534] }], "kind": "petal" },
+                    { "corners": [{ "place": [-0.2071068, 0, 0, 0] }, { "place": [-0.25, 0, 0, 0.1035534] }, { "place": [-0.5, 0, 0, 0] }, { "place": [-0.25, 0, 0, -0.1035534] }], "kind": "petal" },
+                    { "corners": [{ "place": [-0.1464466, 0, 0, -0.1464466] }, { "place": [-0.25, 0, 0, -0.1035534] }, { "place": [-0.3535534, 0, 0, -0.3535534] }, { "place": [-0.1035534, 0, 0, -0.25] }], "kind": "petal" },
+                    { "corners": [{ "place": [0, 0, 0, -0.2071068] }, { "place": [-0.1035534, 0, 0, -0.25] }, { "place": [0, 0, 0, -0.5] }, { "place": [0.1035534, 0, 0, -0.25] }], "kind": "petal" },
+                    { "corners": [{ "place": [0.1464466, 0, 0, -0.1464466] }, { "place": [0.1035534, 0, 0, -0.25] }, { "place": [0.3535534, 0, 0, -0.3535534] }, { "place": [0.25, 0, 0, -0.1035534] }], "kind": "petal" },
+                    {
+                        "corners": [
+                            { "place": [0.6464466, 0, 0, 0.6464466] },
+                            { "place": [0.5, 0, 0, 0.5857864] },
+                            { "place": [0.3535534, 0, 0, 0.6464466] },
+                            { "place": [0.4142136, 0, 0, 0.5] },
+                            { "place": [0.3535534, 0, 0, 0.3535534] },
+                            { "place": [0.5, 0, 0, 0.4142136] },
+                            { "place": [0.6464466, 0, 0, 0.3535534] },
+                            { "place": [0.5857864, 0, 0, 0.5] }
+                        ],
+                        "kind": "star"
+                    },
+                    { "corners": [{ "place": [0.5, 0, 0, 0] }, { "place": [0.75, 0, 0, 0.1035534] }, { "place": [0.6464466, 0, 0, 0.3535534] }, { "place": [0.5, 0, 0, 0.4142136] }, { "place": [0.3535534, 0, 0, 0.3535534] }, { "place": [0.25, 0, 0, 0.1035534] }], "kind": "hexagon" },
+                    { "corners": [{ "place": [0.25, 0, 0, -0.1035534] }, { "place": [0.3535534, 0, 0, -0.3535534] }, { "place": [0.5, 0, 0, -0.4142136] }, { "place": [0.6464466, 0, 0, -0.3535534] }, { "place": [0.75, 0, 0, -0.1035534] }, { "place": [0.5, 0, 0, 0] }], "kind": "hexagon" },
+                    { "corners": [{ "place": [0, 0, 0, 0.5] }, { "place": [-0.1035534, 0, 0, 0.75] }, { "place": [-0.3535534, 0, 0, 0.6464466] }, { "place": [-0.4142136, 0, 0, 0.5] }, { "place": [-0.3535534, 0, 0, 0.3535534] }, { "place": [-0.1035534, 0, 0, 0.25] }], "kind": "upright_hexagon" },
+                    { "corners": [{ "place": [0.1035534, 0, 0, 0.25] }, { "place": [0.3535534, 0, 0, 0.3535534] }, { "place": [0.4142136, 0, 0, 0.5] }, { "place": [0.3535534, 0, 0, 0.6464466] }, { "place": [0.1035534, 0, 0, 0.75] }, { "place": [0, 0, 0, 0.5] }], "kind": "upright_hexagon" }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0, 0, 0, 1]
+            }
+        },
         "octagon": {
             "synonyms": ["octagon and dot"],
             "kinds": ["plain", { "name": "dot" }],

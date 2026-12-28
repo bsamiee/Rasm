@@ -1,5 +1,3 @@
-#include "rhino/widgets/lists/lists.h"
-
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -20,6 +18,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/session.h"
+#include "rhino/widgets/lists/display_lists.h"
 #include "scene.hpp"
 
 namespace bench::widgets {

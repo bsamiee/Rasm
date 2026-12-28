@@ -38,14 +38,11 @@ public class ControlNetBenchmarks {
             from row in toSeq(Enumerable.Range(0, v + 1))
             from column in toSeq(Enumerable.Range(0, u + 1))
             select Displaced(new(column / (double)u, row / (double)v, layer / (double)w))).Strict()).ThrowIfFail();
-        _parameters = new DeterministicLcg(31u).Generate(Samples,
-            static (rng, _) => rng.NextTriple(0d, 1d, static (x, y, z) => new Vector3D<double>(x, y, z))).Items;
+        Random random = new(31);
+        _parameters = [.. Enumerable.Range(0, Samples).Select(_ => new Vector3D<double>(random.NextDouble(), random.NextDouble(), random.NextDouble()))];
         _axes = [(u, s_span), (v, s_span), (w, s_span)];
         int cells = (u + 1) * (v + 1) * (w + 1);
-        _coefficients = toSeq(new DeterministicLcg(53u).Generate(cells, static (rng, index) => {
-            (Vector3D<double> drawn, DeterministicLcg next) = rng.NextTriple(-0.08d, 0.08d, static (x, y, z) => new Vector3D<double>(x, y, z));
-            return (Vector256.Create(drawn.X, drawn.Y, drawn.Z, index is 0 ? 1d : 0d), next);
-        }).Items);
+        _coefficients = toSeq(Enumerable.Range(0, cells)).Map(index => Vector256.Create(Drawn(), Drawn(), Drawn(), index is 0 ? 1d : 0d)).Strict();
         ControlNet raised = Power();
         toSeq(_parameters.Where(static (_, index) => index % 101 is 0)).Iter(unit => {
             Vector3D<double> at = new(s_span.At(unit.X), s_span.At(unit.Y), s_span.At(unit.Z));
@@ -53,6 +50,8 @@ public class ControlNetBenchmarks {
                 * (double.Pow(at.X, cell % (u + 1)) * double.Pow(at.Y, cell / (u + 1) % (v + 1)) * double.Pow(at.Z, cell / ((u + 1) * (v + 1)))));
             DigestValidator.RequireFiniteInRange(nameof(Power), (raised.At(at) - new Vector3D<double>(reference[0], reference[1], reference[2])).Length(), 0d, 1e-9d);
         });
+
+        double Drawn() => double.Lerp(-0.08d, 0.08d, random.NextDouble());
     }
 
     [Benchmark(OperationsPerInvoke = Samples)]
@@ -88,10 +87,11 @@ public class SplineBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _stations = toSeq(new DeterministicLcg(11u).Generate(Stations, static (rng, index) => {
+        Random random = new(11);
+        _stations = toSeq(Enumerable.Range(0, Stations)).Map(index => {
             double t = index * 0.12d;
-            return rng.NextTriple(-0.02d, 0.02d, (dx, dy, dz) => new Vector3D<double>(t + dx, 2.5d * double.Sin(t) + dy, 1.5d * double.Cos(t * 0.5d) + dz));
-        }).Items);
+            return new Vector3D<double>(t + Drawn(), 2.5d * double.Sin(t) + Drawn(), 1.5d * double.Cos(t * 0.5d) + Drawn());
+        }).Strict();
         ParametricCurve.Spline spline = Interpolate();
         DigestValidator.RequireEqual(nameof(Interpolate), 3 * (Stations - 1) + 1, spline.Net.Controls.Count);
         toSeq(Enumerable.Range(0, Stations)).Iter(index => DigestValidator.RequireFiniteInRange(nameof(Interpolate), (spline.Net[3 * index] - _stations[index]).Length(), 0d, 0d));
@@ -109,6 +109,8 @@ public class SplineBenchmarks {
         _lengths = toSeq(Enumerable.Range(0, Stations)).Map(static station => (station + 1d / 3d) * double.Pi / 2d).Strict();
         Locate().Zip(_lengths).Iter(static pair => DigestValidator.RequireFiniteInRange(nameof(Locate),
             (pair.First.Position - new Vector3D<double>(double.Cos(pair.Second), double.Sin(pair.Second), 0d)).Length(), 0d, 1e-7d));
+
+        double Drawn() => double.Lerp(-0.02d, 0.02d, random.NextDouble());
     }
 
     [Benchmark]

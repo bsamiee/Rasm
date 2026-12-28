@@ -216,7 +216,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
              map.Element.Read(new Column(slot.Under(map.Type, nameof(KeyValuePair<,>.Value))))],
             cells => (Conversions.Required(cells[0], subject: map.Index.Type), Conversions.Required(cells[1], subject: map.Element.Type))
                 .Apply(static (object Key, object? Value) (key, value) => (key, value)).As(),
-            rows => map.Indexed.FromEntries(rows).Map(static object? (value) => value));
+            rows => map.FromEntries(rows).Map(static object? (value) => value));
 
     private static Inlet Zipped<TRow>(Slot slot, Seq<Inlet> columns, Func<Seq<object?>, Fin<TRow>> row, Func<Seq<TRow>, Fin<object?>> whole)
         => new(columns.Bind(static column => column.Ports).Strict(), at =>

@@ -120,7 +120,7 @@ public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<Compon
         => from source in (from geometry in Scopes.Acquired(Calls.Copied(item.Geometry))
                            from meshing in use(() => item.GetRenderMeshParameters())
                            select (Geometry: geometry, Meshing: meshing)).OnMainThread
-           from meshes in Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(source.Geometry, MeshType.Render, Some(source.Meshing)).Map(static made => toSeq(made))))
+           from meshes in MeshRequest.Tessellate(source.Geometry, MeshType.Render, Some(source.Meshing))
            select meshes.Map((mesh, index) => Whole(mesh, source.Geometry is Brep brep && brep.Faces.Count == meshes.Count ? Some(brep.Faces[index].ComponentIndex()) : None)).Strict();
 
     private static Part Whole(Mesh mesh, Option<ComponentIndex> component) => new(mesh, _ => component);

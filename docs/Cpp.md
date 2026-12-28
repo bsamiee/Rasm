@@ -8,43 +8,43 @@ Files of the C++ workspace, each the one place to edit what it owns:
 
 | [INDEX] | [PATH]                                             | [OWNS]                                                                           |
 | :-----: | :------------------------------------------------- | :------------------------------------------------------------------------------- |
-|   [01]  | `CMakeLists.txt`                                   | Target policy, package order, project include, overlay inputs                    |
-|   [02]  | `CMakePresets.json`                                | Families, standards, build types, sanitizers, port features, step presets        |
-|   [03]  | `vcpkg.json`                                       | Port catalog as features, registry baseline, overlay roots                       |
-|   [04]  | `.config/cmake/toolchains/clang.cmake`             | Flags of every family: hardening, sanitizers, debug info, source paths           |
-|   [05]  | `.config/cmake/toolchains/<family>.cmake`          | Compiler, standard library, and linker of one family                             |
-|   [06]  | `.config/cmake/triplets/<triplet>.cmake`           | Architecture, linkage, build type, ABI hash inputs, sanitizer of ports           |
-|   [07]  | `.config/cmake/ports/<port>/`                      | Port the registry lacks or needs patched: `version`, `SHA512`, patches           |
-|   [08]  | `.config/cmake/package.cmake`                      | Published files, components, exports, warnings, dSYMs, installation, SBOM, CPack |
-|   [09]  | `.config/cmake/exports.cmake`                      | Export list of a Windows library, read from its objects and components           |
-|   [10]  | `.config/cmake/metallib.cmake`                     | Metal compilation, linking and listing callbacks                                 |
-|   [11]  | `.config/metal.cfg`                                | Metal language, arithmetic, diagnostics and analyzer flags                       |
-|   [12]  | `.config/metal-textures/`                          | Clang module that precompiles common Metal texture specializations               |
-|   [13]  | `.config/cmake/digest.cmake`                       | Interface and shader digests                                                     |
-|   [14]  | `.config/cmake/Find<package>.cmake`                | Imported targets of `rhino_sdk_cpp` and `compiler-rt` and their components       |
-|   [15]  | `assets/sdks/rhino/rhino/cpp/`                     | Reference Windows libraries, Mac link stubs, and Xcode settings                  |
-|   [16]  | `libs/cpp/<package path>/CMakeLists.txt`           | Project, targets, and links of one package                                       |
-|   [17]  | `libs/cpp/<package path>/module.modulemap`         | Clang module of one package and the headers it leaves out                        |
-|   [18]  | `libs/cpp/<package path>/<module>.apinotes`        | Swift import refinements for C declarations                                      |
-|   [19]  | `libs/cpp/graphics/shading/listing/`               | Listings and preset constants from package headers and JSON                      |
-|   [20]  | `libs/cpp/graphics/emulation/lower.cmake`          | Shader and host units for CPU execution                                          |
-|   [21]  | `tests/CMakeLists.txt`                             | Order and systems of support, suites, and benchmarks                             |
-|   [22]  | `tests/libs/cpp/<package path>/`                   | Suites of one package                                                            |
-|   [23]  | `tests/benchmarks/cpp/<category>/<package>/`       | Benchmarks of one package                                                        |
-|   [24]  | `tests/support/cpp/sources.cmake`                  | Executable from the units and headers of a folder                                |
-|   [25]  | `tests/support/cpp/testing/`                       | Catch2 support, suites, case discovery, and fuzzers                              |
-|   [26]  | `tests/support/cpp/metal/`                         | Metal support, suites, benchmarks, and executables                               |
-|   [27]  | `tests/support/cpp/package/`                       | Outside project that installs, moves and reads a package                         |
-|   [28]  | `tests/support/cpp/{bench,rhino_host,background}/` | Benchmark harness, Rhino suites and benchmarks, and background-app library       |
-|   [29]  | `tests/support/cpp/{materials,meshes}/`            | Material references and solid mesh fixtures                                      |
-|   [30]  | `.clang-tidy`                                      | Checks, check options, `CustomChecks` queries, `ExtraArgs`                       |
-|   [31]  | `.clang-format`                                    | Format of C, C++, Objective-C, Objective-C++ and Metal                           |
-|   [32]  | `.clangd`                                          | Compile database per folder, editor diagnostics, index scope                     |
-|   [33]  | `.config/hk.pkl` step `gersemi`                    | CMake format: line length, command definitions                                   |
-|   [34]  | `products/developer/nx/cpp/`                       | `@rasm/nx-cpp` plugin, executors, version actions                                |
-|   [35]  | `.config/nx.json` `@rasm/nx-cpp` options           | Output path of reports and archives, host packages                               |
-|   [36]  | `.config/nix/shells.nix` C++ and `sysroot`         | Tools, environment variables, LLVM major                                         |
-|   [37]  | `flake.lock`                                       | Forge releases of every C++ tool and the Rhino C++ SDK                           |
+|  [01]   | `CMakeLists.txt`                                   | Target policy, package order, project include, overlay inputs                    |
+|  [02]   | `CMakePresets.json`                                | Families, standards, build types, sanitizers, port features, step presets        |
+|  [03]   | `vcpkg.json`                                       | Port catalog as features, registry baseline, overlay roots                       |
+|  [04]   | `.config/cmake/toolchains/clang.cmake`             | Flags of every family: hardening, sanitizers, debug info, source paths           |
+|  [05]   | `.config/cmake/toolchains/<family>.cmake`          | Compiler, standard library, and linker of one family                             |
+|  [06]   | `.config/cmake/triplets/<triplet>.cmake`           | Architecture, linkage, build type, ABI hash inputs, sanitizer of ports           |
+|  [07]   | `.config/cmake/ports/<port>/`                      | Port the registry lacks or needs patched: `version`, `SHA512`, patches           |
+|  [08]   | `.config/cmake/package.cmake`                      | Published files, components, exports, warnings, dSYMs, installation, SBOM, CPack |
+|  [09]   | `.config/cmake/exports.cmake`                      | Export list of a Windows library, read from its objects and components           |
+|  [10]   | `.config/cmake/metallib.cmake`                     | Metal compilation, linking and listing callbacks                                 |
+|  [11]   | `.config/metal.cfg`                                | Metal language, arithmetic, diagnostics and analyzer flags                       |
+|  [12]   | `.config/metal-textures/`                          | Clang module that precompiles common Metal texture specializations               |
+|  [13]   | `.config/cmake/digest.cmake`                       | Interface and shader digests                                                     |
+|  [14]   | `.config/cmake/Find<package>.cmake`                | Imported targets of `rhino_sdk_cpp` and `compiler-rt` and their components       |
+|  [15]   | `assets/sdks/rhino/rhino/cpp/`                     | Reference Windows libraries, Mac link stubs, and Xcode settings                  |
+|  [16]   | `libs/cpp/<package path>/CMakeLists.txt`           | Project, targets, and links of one package                                       |
+|  [17]   | `libs/cpp/<package path>/module.modulemap`         | Clang module of one package and the headers it leaves out                        |
+|  [18]   | `libs/cpp/<package path>/<module>.apinotes`        | Swift import refinements for C declarations                                      |
+|  [19]   | `libs/cpp/graphics/shading/listing/`               | Listings and preset constants from package headers and JSON                      |
+|  [20]   | `libs/cpp/graphics/emulation/lower.cmake`          | Shader and host units for CPU execution                                          |
+|  [21]   | `tests/CMakeLists.txt`                             | Order and systems of support, suites, and benchmarks                             |
+|  [22]   | `tests/libs/cpp/<package path>/`                   | Suites of one package                                                            |
+|  [23]   | `tests/benchmarks/cpp/<category>/<package>/`       | Benchmarks of one package                                                        |
+|  [24]   | `tests/support/cpp/sources.cmake`                  | Executable from the units and headers of a folder                                |
+|  [25]   | `tests/support/cpp/testing/`                       | Catch2 support, suites, case discovery, and fuzzers                              |
+|  [26]   | `tests/support/cpp/metal/`                         | Metal support, suites, benchmarks, and executables                               |
+|  [27]   | `tests/support/cpp/package/`                       | Outside project that installs, moves and reads a package                         |
+|  [28]   | `tests/support/cpp/{bench,rhino_host,background}/` | Benchmark harness, Rhino suites and benchmarks, and background-app library       |
+|  [29]   | `tests/support/cpp/{materials,meshes}/`            | Material references and solid mesh fixtures                                      |
+|  [30]   | `.clang-tidy`                                      | Checks, check options, `CustomChecks` queries, `ExtraArgs`                       |
+|  [31]   | `.clang-format`                                    | Format of C, C++, Objective-C, Objective-C++ and Metal                           |
+|  [32]   | `.clangd`                                          | Compile database per folder, editor diagnostics, index scope                     |
+|  [33]   | `.config/hk.pkl` step `gersemi`                    | CMake format: line length, command definitions                                   |
+|  [34]   | `products/developer/nx/cpp/`                       | `@rasm/nx-cpp` plugin, executors, version actions                                |
+|  [35]   | `.config/nx.json` `@rasm/nx-cpp` options           | Output path of reports and archives, host packages                               |
+|  [36]   | `.config/nix/shells.nix` C++ and `sysroot`         | Tools, environment variables, LLVM major                                         |
+|  [37]   | `flake.lock`                                       | Forge releases of every C++ tool and the Rhino C++ SDK                           |
 
 Generated paths, which Git ignores:
 
@@ -118,9 +118,9 @@ Environment variables the flake sets:
 
 | [INDEX] | [FAMILY] | [PRESETS]                                                      | [COMPILER]                                  | [HOSTS]                            |
 | :-----: | :------- | :------------------------------------------------------------- | :------------------------------------------ | :--------------------------------- |
-|   [01]  | `llvm`   | `default`, `release`, `asan`, `tsan`, `lint`, `fix`            | Flake LLVM `clang++`                        | Linux and Windows, `tsan` on Linux |
-|   [02]  | `xcode`  | `xcode`, `xcode-asan`, `xcode-tsan`, `xcode-lint`, `xcode-fix` | Flake LLVM `clang++`                        | Mac                                |
-|   [03]  | `unreal` | `unreal`                                                       | Engine Clang on Linux, Apple Clang on macOS | Linux or macOS with the engine     |
+|  [01]   | `llvm`   | `default`, `release`, `asan`, `tsan`, `lint`, `fix`            | Flake LLVM `clang++`                        | Linux and Windows, `tsan` on Linux |
+|  [02]   | `xcode`  | `xcode`, `xcode-asan`, `xcode-tsan`, `xcode-lint`, `xcode-fix` | Flake LLVM `clang++`                        | Mac                                |
+|  [03]   | `unreal` | `unreal`                                                       | Engine Clang on Linux, Apple Clang on macOS | Linux or macOS with the engine     |
 
 Family toolchains:
 - `llvm.cmake` takes the first `clang++` on `PATH` and resolves both drivers through `-print-prog-name`
@@ -174,16 +174,18 @@ Functions a manifest calls:
 
 | [INDEX] | [CALL]                                                             | [EFFECT]                                                                                        |
 | :-----: | :----------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
-|   [01]  | `target_interface(<target>)`                                       | Publishes headers, kernels and Clang module of the folder                                       |
-|   [02]  | `target_exports(<target> <prefix>…)`                               | Limits a shared library to C functions opening with a prefix, on every system                   |
-|   [03]  | `target_components(<target> <target>…)`                            | Composes a shared library of other targets and publishes their C headers                        |
-|   [04]  | `target_frameworks(<target> <scope> …)`                            | Links Apple frameworks by path in the tree and by name once installed                           |
-|   [05]  | `target_metallib(<target> …)`                                      | Compiles the shader library of a target, after `include(metallib)`                              |
-|   [06]  | `package_listing(<output> PACKAGES <folders>…)`                    | Generates a listing or preset source from package folders, with optional dependencies in `FROM` |
-|   [07]  | `target_listing(<target> PACKAGES <targets>… EXPORTS <prefixes>…)` | Writes and installs `<target>.json` with the package records, C interface and digest            |
-|   [08]  | `target_presets(<target> <folder>…)`                               | Adds `<folder>/presets.h` with one `<record>_<look>` constant per fixed look                    |
-|   [09]  | `target_metal_sources(<target> SOURCES <files>…)`                  | Lowers shaders to C++ and links the emulation library                                           |
-|   [10]  | `target_metal_host_sources(<target> <files>…)`                     | Compiles host sources as C++ for emulation                                                      |
+|  [01]   | `target_interface(<target>)`                                       | Publishes headers, kernels and Clang module of the folder                                       |
+|  [02]   | `target_exports(<target> <prefix>…)`                               | Limits a shared library to C functions opening with a prefix, on every system                   |
+|  [03]   | `target_components(<target> <target>…)`                            | Composes a shared library of other targets and publishes their C headers                        |
+|  [04]   | `target_frameworks(<target> <scope> …)`                            | Links Apple frameworks by path in the tree and by name once installed                           |
+|  [05]   | `target_metallib(<target> …)`                                      | Compiles the shader library of a target, after `include(metallib)`                              |
+|  [06]   | `target_metal_archive(<target> <program> …)`                       | Adds `<target>_archive`, compiling pipelines ahead for every GPU into `<target>.mtl4archive`    |
+|  [07]   | `package_listing(<output> PACKAGES <folders>…)`                    | Generates a listing or preset source from package folders, with optional dependencies in `FROM` |
+|  [08]   | `target_listing(<target> PACKAGES <targets>… EXPORTS <prefixes>…)` | Writes and installs `<target>.json` with the package records, C interface and digest            |
+|  [09]   | `target_presets(<target> <folder>…)`                               | Adds `<folder>/presets.h` with one `<record>_<look>` constant per fixed look                    |
+|  [10]   | `target_limits(<target> <folder>…)`                                | Compiles the ranges a folder states with `PARAMETER` into a library, for its plans to refuse by |
+|  [11]   | `target_metal_sources(<target> SOURCES <files>…)`                  | Lowers shaders to C++ and links the emulation library                                           |
+|  [12]   | `target_metal_host_sources(<target> <files>…)`                     | Compiles host sources as C++ for emulation                                                      |
 
 - Leave `LANGUAGES` out of `project()`, as the root enables the languages of each system and Linux has no `OBJCXX`
 - Name the target in each `add_library` itself, as Nx reads a loop variable there as one target called `${library}`
@@ -215,7 +217,7 @@ module <Library>Layout {
 ```
 
 - Packages no C importer reads hold no module map
-- Exclude each `.hpp`, as Clang collects it below an umbrella, and a `.h` another target of the folder publishes. Rows can precede their file
+- Exclude C++ headers (`.hpp`, `.hxx`) under the umbrella and any `.h` published by a different target. Exclusions can name generated headers before they exist
 - `target_interface` reads the `exclude header` rows, and an excluded `.h` leaves `HEADERS` too. Publish it through its own target
 - `use` names the modules a header includes. SwiftPM reads those dependencies for native targets and their interface digests
 
@@ -459,7 +461,8 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Cases run under API and shader validation. Tag a case `[native]` where validation changes what it measures or takes minutes
 - Cases tagged `[ends]` run before every other case of their suite, which wait for them to pass. Use one where a shader can run without end
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. A `LISTING` function receives the output path, both digests and the published `INTERFACE` sources
-- `presets.h` ends in a list of its looks, `<FOLDER>_PRESETS(APPLY)`. An output named `*.swift` holds them as static members, importing the modules in `LISTING_MODULES`
+- Plans refuse a member past the limits `target_limits` compiled with `within_limits(record, record.member)`, and an entry of a list with `entry_within_limits<&Record::list>(entry, row, entry.member)`, both in `scheduling/limits.hpp`. Naming no member checks every limit of the record
+- `presets.h` ends in a list of its looks, `<FOLDER>_PRESETS(APPLY)`. An output named `*.swift` holds them as static members, and the controls of each annotated record as text of its extension
 - Looks that follow a field or hold a picture stay out of both, with a line in the build output
 - Faults name their file and line, all in one run. Those of a listed package stop its build, and one of a package it draws from warns and leaves out that look or limit
 - Other hosts read a look by its name from the listing
@@ -472,7 +475,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
 - Release builds move the sources of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture
 - Libraries keep their line tables, as `metal-strip` leaves every pipeline of an archive unfound
-- `target_metal_archive(<target> <program> …)` adds target `<target>_archive`, which compiles pipelines ahead for every GPU into `<target>.mtl4archive`. The program is a target or a path, opens the built library, builds its pipelines and writes their script to the path in its last argument
+- The program `target_metal_archive` runs is a target or a path. It opens the built library, builds its pipelines and writes their script to the path in its last argument
 - `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 

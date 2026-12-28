@@ -48,10 +48,9 @@ public class BakeBenchmarks {
 
     private (Revision Initial, Revision Shifted) Revisions(RhinoDoc document) {
         const int Bays = 64;
-        ImmutableArray<Point3d> anchors = new DeterministicLcg(361u).Generate(Anchors, static (rng, index) => {
-            (double inset, DeterministicLcg next) = rng.NextRange(-0.02d, 0.02d);
-            return (new Point3d(index % Bays * 1.5d, inset, index / Bays * 3.6d), next);
-        }).Items;
+        Random random = new(361);
+        ImmutableArray<Point3d> anchors = [.. Enumerable.Range(0, Anchors).Select(index =>
+            new Point3d(index % Bays * 1.5d, double.Lerp(-0.02d, 0.02d, random.NextDouble()), index / Bays * 3.6d))];
         ImmutableArray<Point3d> shifted = [.. anchors.Select(static point => point + Vector3d.YAxis)];
         Bake initial = Bake.Named(nameof(Anchors), Garden.TreeFromList(anchors));
         Bake moved = initial with { Values = Garden.TreeFromList(shifted) };

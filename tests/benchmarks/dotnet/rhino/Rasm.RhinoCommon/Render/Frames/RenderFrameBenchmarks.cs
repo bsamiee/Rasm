@@ -60,9 +60,9 @@ public class RenderFrameBenchmarks {
            from frame in RenderFrame.Create(document, sized)
            from extent in frame.Size
            from matched in IO.lift(() => DigestValidator.RequireEqual(nameof(RenderFrame.Size), pixels, extent))
-           let written = new DeterministicLcg(DeterministicLcg.DefaultSeed)
-               .Generate(checked(pixels.Width * pixels.Height * SamplesPerPixel), static (rng, _) => rng.NextSingle()).Items
-               .AsMemory().AsMemory2D(pixels.Height, pixels.Width * SamplesPerPixel)
+           let random = new Random(0)
+           let written = new ReadOnlyMemory2D<float>([.. Enumerable.Range(0, checked(pixels.Width * pixels.Height * SamplesPerPixel)).Select(_ => random.NextSingle())],
+               pixels.Height, pixels.Width * SamplesPerPixel)
            from painted in frame.Write(Channel, new Rectangle(default, pixels), written)
            let crop = Region switch {
                FrameRegion.Tile => Some(new Rectangle(pixels.Width / 4, pixels.Height / 4, 256, 256)),

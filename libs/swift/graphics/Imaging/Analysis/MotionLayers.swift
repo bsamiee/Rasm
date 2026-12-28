@@ -18,12 +18,10 @@ public struct MotionLayer: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [MotionLayer] {
-    public func plan(over seconds: Float, into joined: any MTLTexture) -> Pass.Plan {
-        let reading: [(imaging_motion_role, Pass.Plan.Resource?)] = enumerated().map { index, layer in
-            (imaging_motion_role(imaging_motion_role_layer.rawValue + UInt32(index)), .texture(layer.picture))
-        }
+    public func plan(over seconds: Float, into joined: any MTLTexture) throws(RenderingError) -> Pass.Plan {
+        let reading = try imaging_motion_role_layer.resources(following: map(\.picture))
         let records = map(\.record)
-        return Pass.Plan(reading: .init(uniqueKeysWithValues: reading), writing: [imaging_motion_role_joined: .texture(joined)], library: .imaging) { request, storage, size, refusal in
+        return Pass.Plan(reading: reading, writing: [imaging_motion_role_joined: .texture(joined)], library: .imaging) { request, storage, size, refusal in
             unsafe records.withUnsafeBufferPointer { layers in
                 unsafe withUnsafePointer(to: imaging_motion_stack(layers: layers.baseAddress, count: UInt32(layers.count), seconds: seconds)) { stack in
                     unsafe imaging_motion_layers_plan(stack, request, storage, size, refusal)

@@ -26,9 +26,9 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 
 using data::outcomes::borrowed;

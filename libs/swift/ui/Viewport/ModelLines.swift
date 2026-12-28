@@ -76,7 +76,7 @@ public enum ModelLevel: Equatable, Sendable {
 
 // --- [RECORDS] -------------------------------------------------------------------------
 
-extension viewport_level: Editable {
+extension viewport_level {
     fileprivate init(_ field: viewport_field, _ kind: viewport_line_flags, first: Float = 0, every interval: Float = .infinity, count: UInt32 = 1) {
         self.init(plane: viewport_plane(), light: packed_float4(), field: field, kind: kind, first: first, interval: interval, count: count, cut: 0)
     }

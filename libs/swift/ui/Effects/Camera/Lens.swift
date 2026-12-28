@@ -7,7 +7,7 @@ public import SwiftUI
 
 // --- [OPENING]
 
-extension Lens_pupil: NativeRecord {
+extension Lens_pupil {
     public init(
         blades: Int, rotation: Angle = .zero, roundness: Float = 0.35, obstruction: Float = 0, squeeze: Float = 1, skew: Angle = .zero, play: Float = 0, seed: UInt32 = 0, axialColor: Float = 0,
         spherical: Float = 0, coma: Float = 0, astigmatism: Float = 0, barrel: Float = 0, swirl: Angle = .zero
@@ -26,8 +26,6 @@ extension Lens_pupil: NativeRecord {
 }
 
 // --- [FOCUS]
-
-extension Lens_focus: NativeRecord {}
 
 extension Lens_focus: @retroactive Animatable {
     public var animatableData: AnimatableValues<Float, Float, Float, Float, Float, Float, Float> {

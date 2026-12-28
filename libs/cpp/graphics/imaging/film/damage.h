@@ -39,7 +39,7 @@ typedef struct SUBJECT(age) Film_marks {
     float width PARAMETER(parameter_unit_micrometer, 0.5F, 5.0e+4F, "Width of a stroke, a fiber, a hypha or the rim of a stain");
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a stroke's length over which its ends narrow");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of an outline, or of the width of a stroke, as a share of its size");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction against the travel of the film");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction against the travel of the film") USUAL(-3.1415927F, 3.1415927F);
     float angle_spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Deviation of the direction");
     float curl PARAMETER(parameter_unit_radian, 0.0F, 12.0F, "Turn from one end to the other");
     float wander PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+5F, "Deviation of the place: along a stroke, from copy to copy, and from frame to frame in the gate") USUAL(0.0F, 100.0F);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "flake_pigments.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/application.h"
@@ -15,7 +16,6 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/weathering/fronts.h"
-#include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -24,7 +24,6 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #endif
@@ -78,23 +77,6 @@ typedef struct SUBJECT(color) material_pigmentation {
     auto mixture(const float ior, const Dual<2> thickness) const -> struct Film_mixture;
 #endif
 } material_pigmentation;
-
-typedef struct SUBJECT(light) material_flakes {
-    packed_float3 color REFLECTANCE("Reflectance of a flake facing the light, linear Rec.709");
-    packed_float3 edge REFLECTANCE("Reflectance of a flake seen at 82 degrees, linear Rec.709");
-    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a flake stops, the rest reaching the paint below");
-    float size PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Width of a flake") USUAL(0.00001F, 0.0003F);
-    float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the area flakes hide");
-    float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of a flake's slope from the film") USUAL(0.03F, 0.3F);
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the face of one flake");
-    float shell PARAMETER(parameter_unit_micrometer, 0.0F, 3.0F, "Thickness of the clear shell around a pearl, 0 for bare metal") USUAL(0.05F, 0.7F);
-    float shell_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of that thickness between flakes over the mean");
-    float shell_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction of the shell");
-    uint32_t seed SEED("Draw of the flakes");
-#ifdef __METAL_VERSION__
-    auto over(const Surface_state held, const Surface_location at, const Dual<2> carrier) const -> Surface_state;
-#endif
-} material_flakes;
 
 typedef struct SUBJECT(relief) material_runs {
     float spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places where the film can run");
@@ -276,8 +258,6 @@ static inline auto laid_over(const Surface_state held, const material_film film,
     return laid_over(scale > 1.0F ? evened() : bare, film);
 }
 
-static inline auto lognormal_deviation(const float spread) -> float { return metal::sqrt(metal::log(1.0F + spread * spread)); }
-
 static inline auto drained(const material_film film, const Surface_state bare, const Film_laying laying, const uint seed) -> Dual<2> {
     const float4 draws = unit_draws(int4(as_type<int>(bare.element), 0, 0, 0), seed);
     const float thinned = 1.0F - film.cling;
@@ -420,60 +400,6 @@ inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickn
     return clear > 0.0F ? seen_through() : veil;
 }
 
-// --- [FLAKES]
-
-inline auto material_flakes::over(const Surface_state held, const Surface_location at, const Dual<2> carrier) const -> Surface_state {
-    struct Flake {
-        Dual<2> plane;
-        float gauge = 1.0F;
-        float cover;
-    };
-
-    const auto apply_flakes = [&] {
-        const float seen = frequency_clamp(at.footprint() / size);
-        const auto sample_flake = [&] {
-            const uint stream = branch(seed, 1U);
-            const auto point = (at * float3(1.0F / size)).coordinates();
-            const auto domain = Place<3, 2, true>{point, metal::float2x2(1.0F), int3(0), 0U, 0U}.branched(seed);
-            const auto cells = Cells<>{{}, 1.0F, 0.0F}(domain);
-            const auto face = [&](const float3 from, const uint4 words) {
-                const float4 lean = normal_quantile(unit_draws(pcg(words)));
-                const float gauge = lognormal(lognormal_deviation(shell_spread), lean.w);
-                const Dual<2> plane(-size * metal::dot(from, tilt * lean.xyz), at.differential(tilt * lean.xyz));
-                const float covered = float(unit_draws(words).x < cover);
-                return Flake{plane * covered, gauge, covered};
-            };
-            const Flake own = face(cells.first.from, hashed(cells.first.cell, stream));
-            const auto add = [&](const Flake mean, const Voronoi_section::Site site, const Dual<2> area) {
-                const Flake adjacent = face(site.from, cell_words(site.draw));
-                return Flake{mean.plane + area * (adjacent.plane - own.plane), mean.gauge + area.value * (adjacent.gauge - own.gauge), mean.cover + area.value * (adjacent.cover - own.cover)};
-            };
-            const auto finish = [&](const Flake mean, const Dual<2> scale) {
-                const Dual<2> area = squared(scale);
-                return Flake{area * mean.plane, metal::mix(1.0F, mean.gauge, area.value), metal::mix(cover, metal::saturate(mean.cover), area.value)};
-            };
-            return seen > 0.0F ? integrate_cells(cells, stream, own, add, finish) : own;
-        };
-        const Flake sample = seen > 0.0F || shell * shell_spread > 0.0F ? sample_flake() : Flake{};
-        const Dual<2> resolved = carrier * (opacity * seen);
-        const float unresolved = opacity * carrier.value * (1.0F - seen) * cover;
-        const float shown = resolved.value * sample.cover + unresolved;
-        const float thickness = shell * sample.gauge;
-        const auto flake = with<&metal_surface_properties::conductor,
-            &metal_surface_properties::edge,
-            &metal_surface_properties::conductor_weight,
-            &metal_surface_properties::roughness,
-            &metal_surface_properties::film_weight,
-            &metal_surface_properties::film_thickness,
-            &metal_surface_properties::film_ior>(
-            held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), thickness, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
-        const Dual<2> facing = sample.plane * resolved + hidden(sample.plane, resolved.value * (1.0F - resolved.value)) + at.hidden(2.0F * unresolved * tilt * tilt);
-        const auto flashing = held.flakes.mixed(shading::Flakes::of(safe_div(unresolved, shown * size * size), roughness), shown);
-        return held.replaced(flake, shown, held.constituent + 1U).with<&Surface_state::height, &Surface_state::flakes>(held.height + facing, flashing);
-    };
-    return cover * opacity * size * carrier.value > 0.0F ? apply_flakes() : held;
-}
-
 // --- [DRYING]
 
 [[gnu::always_inline]] inline auto material_coating::dried(const Surface_state bare, const Film_laying laying) const -> Dried_film {
@@ -548,9 +474,13 @@ template <typename Body>
     const Dual<2> opaque = area * (1.0F - clear);
     const Dual<2> open = 1.0F - area;
     const Dual<2> bed = with<&Dual<2>::slope_covariance>(ground.coat, ground.coat.slope_covariance * metal::mix(1.0F, response * response, area.value));
+    const Dual<2> hollow = film.porosity * (1.0F - hand.closed);
+    const Dual<2> left = mix(ground.pores, hollow, area);
+    const auto cleared = [&] { return ground.soaked_under(layer.pigment + layer.upper, film.ior, hollow.value, left.value); };
     const Surface_state coated = ground.with<&Surface_state::surface,
         &Surface_state::height,
         &Surface_state::coat,
+        &Surface_state::soaked_tint,
         &Surface_state::pores,
         &Surface_state::pore_depth,
         &Surface_state::hardness,
@@ -560,7 +490,8 @@ template <typename Body>
         &Surface_state::constituent>(phase_mixed(ground.surface, shade_film(finish, layer, ground, depth.value, clear.value, chalked, hand.tone), area.value),
         mix(ground.height, bed + depth, opaque) + lifted * area,
         bed + (depth + lifted) * area,
-        mix(ground.pores, film.porosity * (1.0F - hand.closed), area),
+        metal::mix(ground.soaked_tint, hollow.value > 0.0F ? cleared() : float3(1.0F), area.value),
+        left,
         mix(ground.pore_depth, depth, area),
         film.hardness > 0.0F ? mix(ground.hardness, film.hardness, area) : ground.hardness,
         ground.oxide * open.value,

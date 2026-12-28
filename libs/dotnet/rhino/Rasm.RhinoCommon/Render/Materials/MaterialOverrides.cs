@@ -49,7 +49,7 @@ public sealed partial class MaterialSeed : DomainType<MaterialSeed, uint> {
 public sealed record PaintedStroke(string Field, SurfaceStroke Stroke);
 
 [Description("""
-    What one object states for itself over the design it shares: the number of its draw, the units a person kept or swapped, and the strokes they painted.
+    What one object states for itself over the design it shares: the number of its draw, the units a person kept or swapped, the pieces they drew, and the strokes they painted.
     It lies on the object, or for a piece of a block on the outermost instance, so each instance has its own and a copy takes it along
     """)]
 public sealed record MaterialOverrides([property: Description("Number the ids of the object lead to, which decides where none is stated")] MaterialSeed Usual) {
@@ -57,6 +57,8 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
         "MaterialSeed", static text => Fin.Succ(MaterialSeed.Named(text)), static seed => seed.To().ToString(CultureInfo.InvariantCulture), MaterialSeed.Of);
 
     private static readonly PlacedRecord<Seq<LayoutChoice>> s_units = PlacedRecord.Of(DictionaryCodec.Json<Seq<LayoutChoice>>("KeptUnits", 1), static _ => Seq<LayoutChoice>());
+
+    private static readonly PlacedRecord<Seq<Placed<PieceDrawing>>> s_drawings = PlacedRecord.Of(DictionaryCodec.Placed<PieceDrawing>("PieceDrawings", 1), static _ => Seq<Placed<PieceDrawing>>());
 
     private static readonly PlacedRecord<Seq<PaintedStroke>> s_strokes = PlacedRecord.Of(DictionaryCodec.Json<Seq<PaintedStroke>>("PaintedStrokes", 1) with {
         Transformed = Some<Func<Seq<PaintedStroke>, Transform, Fin<Seq<PaintedStroke>>>>(static (rows, move) => rows
@@ -69,6 +71,9 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     [Description("Units that stay as they lie, whatever the number, or lie where another did")]
     public Seq<LayoutChoice> Units { get; init; }
 
+    [Description("Pieces that take the place of the units a design lays, each drawing on the face nearest to its plane, in the model's coordinates and units")]
+    public Seq<Placed<PieceDrawing>> Drawings { get; init; }
+
     [Description("Strokes in the order they were painted, in the model's coordinates and units. What they lay and when is the design's, so one design serves walls with other strokes")]
     public Seq<PaintedStroke> Strokes { get; init; }
 
@@ -78,6 +83,9 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     public UInt128 Digest => ContentKeys.Of(nameof(MaterialOverrides), hash => hash.Integer(Seed.To())
         .Rows(Units, static (rows, unit) => Placed(rows, unit.Place).Optional(unit.Drawn, static (draws, drawn) => Placed(draws, drawn.Place).Integer(drawn.Object))
             .Optional(unit.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(lot.Name.IfNone(""))))
+        .Rows(Drawings, static (rows, drawing) => Seq(drawing.Origin.X, drawing.Origin.Y, drawing.Origin.Z, drawing.X.X, drawing.X.Y, drawing.X.Z, drawing.Y.X, drawing.Y.Y, drawing.Y.Z)
+            .Fold(rows, static (sum, number) => sum.Number(number))
+            .Rows(drawing.Value.Pieces, static (pieces, piece) => pieces.Text(piece.Outline.To()).Rows(piece.Words, static (words, word) => words.Text(word))))
         .Rows(Strokes, static (rows, row) => rows.Text(row.Field).Rows(row.Stroke.Points, static (numbers, point) => Seq(
             point.At.X, point.At.Y, point.At.Z, point.Normal.X, point.Normal.Y, point.Normal.Z, point.Width, point.Pressure, point.Corner ? 1d : 0d).Fold(numbers, static (sum, number) => sum.Number(number)))));
 
@@ -138,18 +146,23 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
 
     private Option<Seq<LayoutChoice>> Held => Conversions.Present(!Units.IsEmpty, Units);
 
+    private Option<Seq<Placed<PieceDrawing>>> Drawn => Conversions.Present(!Drawings.IsEmpty, Drawings);
+
     private Option<Seq<PaintedStroke>> Marked => Conversions.Present(!Strokes.IsEmpty, Strokes);
 
     [Description("Gives them to an object as it is added, or to a member of a block before its definition is")]
-    public Seq<Step<ObjectAttributes>> Attributes => [s_seeds.Store("", Stated), s_units.Store("", Held), s_strokes.Store("", Marked)];
+    public Seq<Step<ObjectAttributes>> Attributes => [s_seeds.Store("", Stated), s_units.Store("", Held), s_drawings.Store("", Drawn), s_strokes.Store("", Marked)];
 
     [Description("What each piece states, once however many of its faces are named")]
     public static IO<Seq<(PlacedObject Placed, MaterialOverrides Overrides)>> Read(Seq<PlacedObject> pieces) {
         Seq<PlacedObject> placed = toSeq(pieces.DistinctBy(static piece => piece.Path)).Strict();
         return from seeds in s_seeds.Read(placed)
                from units in s_units.Read(placed)
+               from drawings in s_drawings.Read(placed)
                from strokes in s_strokes.Read(placed)
-               select placed.Map((piece, index) => (piece, Overrides: new MaterialOverrides(seeds[index].Usual) { Stated = seeds[index].Kept, Units = units[index].Value, Strokes = strokes[index].Value })).Strict();
+               select placed.Map((piece, index) => (piece, Overrides: new MaterialOverrides(seeds[index].Usual) {
+                   Stated = seeds[index].Kept, Units = units[index].Value, Drawings = drawings[index].Value, Strokes = strokes[index].Value,
+               })).Strict();
     }
 
     [Description("Keeps what the change answers for each piece, in one undo step. An object that states nothing any more holds nothing. Objects their mode or layer locks are left out of the answer")]
@@ -158,8 +171,9 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
         return Read(pieces).Map(rows => rows.Map(row => (row.Placed, Held: row.Overrides, Next: change(row.Placed, row.Overrides))).Strict()).Bind(rows => Commits.Write(doc,
             from seeds in Written(rows, s_seeds, static row => row.Stated)
             from units in Written(rows, s_units, static row => row.Held)
+            from drawings in Written(rows, s_drawings, static row => row.Drawn)
             from strokes in Written(rows, s_strokes, static row => row.Marked)
-            let refused = toHashSet(seeds + units + strokes)
+            let refused = toHashSet(seeds + units + drawings + strokes)
             select rows.Filter(row => !refused.Contains(row.Placed.Path)).Map(static row => (row.Placed, Overrides: row.Next)).Strict()));
 
         IO<Seq<Seq<Guid>>> Written<T>(Seq<(PlacedObject Placed, MaterialOverrides Held, MaterialOverrides Next)> rows, PlacedRecord<T> record, Func<MaterialOverrides, Option<T>> part) {
@@ -177,7 +191,8 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     public static IO<Seq<Guid>> Explode(RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true)
         => from seeds in s_seeds.Carried(doc, instances)
            from units in s_units.Carried(doc, instances)
+           from drawings in s_drawings.Carried(doc, instances)
            from strokes in s_strokes.Carried(doc, instances)
-           from made in Instances.Explode(doc, instances, nested, visibility, deleteInstances, piece => seeds(piece) + units(piece) + strokes(piece))
+           from made in Instances.Explode(doc, instances, nested, visibility, deleteInstances, piece => seeds(piece) + units(piece) + drawings(piece) + strokes(piece))
            select made;
 }

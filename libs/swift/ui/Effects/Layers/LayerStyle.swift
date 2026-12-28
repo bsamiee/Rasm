@@ -2,7 +2,7 @@ public import CoreGraphics
 public import EffectsLayout
 internal import Foundation
 public import Imaging
-internal import Interface
+public import Interface
 internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
@@ -12,8 +12,8 @@ public import SwiftUI
 
 @MemberwiseInit(.public) public struct LayerStyle: Editable, Equatable, Sendable {
     public enum Ink: Equatable, Sendable {
-        case even(LayerColor)
-        case regions([LayerColor])
+        case even(EffectColor)
+        case regions([EffectColor])
         case content(pull: CGFloat)
     }
 
@@ -39,58 +39,60 @@ internal struct LoweredStyles {
 // --- [CHOICES]
 
 extension LayerStyle {
-    public static func fill(_ color: Color? = nil, opacity: Float = 1, mode: Blending_mode_code = .blending_mode_code_normal) -> Self {
-        Self(style: .over, ink: .even(LayerColor(color, or: \.surface)), opacity: opacity, mode: mode)
+    public static func fill(_ color: EffectColor = .theme(\.surface), opacity: Float = 1, mode: Blending_mode_code = .blending_mode_code_normal) -> Self {
+        Self(style: .over, ink: .even(color), opacity: opacity, mode: mode)
     }
 
-    public static func fill(regions colors: [Color], opacity: Float = 1) -> Self { Self(style: .over, ink: .regions(colors.map(LayerColor.stated)), opacity: opacity) }
+    public static func fill(regions colors: [EffectColor], opacity: Float = 1) -> Self { Self(style: .over, ink: .regions(colors), opacity: opacity) }
 
     public static func fill(carrying pull: CGFloat, opacity: Float = 1) -> Self { Self(style: .over, ink: .content(pull: pull), opacity: opacity) }
 
-    public static func shadow(_ color: Color? = nil, radius: CGFloat = 16, offset: CGSize = CGSize(width: 0, height: 4), spread: CGFloat = 0, opacity: Float = 0.35) -> Self {
-        Self(style: effect_layer_style_shadow.placed(radius: radius, offset: offset, spread: spread), ink: .even(LayerColor(color, or: \.shadow)), opacity: opacity)
+    public static func shadow(_ color: EffectColor = .theme(\.shadow), radius: CGFloat = 16, offset: CGSize = CGSize(width: 0, height: 4), spread: CGFloat = 0, opacity: Float = 0.35) -> Self {
+        Self(style: effect_layer_style_shadow.placed(radius: radius, offset: offset, spread: spread), ink: .even(color), opacity: opacity)
     }
 
-    public static func lifted(_ height: CGFloat, color: Color? = nil, opacity: Float = 1) -> Self {
+    public static func lifted(_ height: CGFloat, color: EffectColor = .theme(\.shadow), opacity: Float = 1) -> Self {
         var style = effect_layer_style_lifted
         style.height = Float(max(height, 0))
-        return Self(style: style, ink: .even(LayerColor(color, or: \.shadow)), opacity: opacity)
+        return Self(style: style, ink: .even(color), opacity: opacity)
     }
 
-    public static func glow(_ color: Color? = nil, radius: CGFloat = 18, spread: CGFloat = 0, opacity: Float = 0.6) -> Self {
-        Self(style: effect_layer_style_glow.placed(radius: radius, spread: spread), ink: .even(LayerColor(color, or: \.accent)), opacity: opacity)
+    public static func glow(_ color: EffectColor = .theme(\.accent), radius: CGFloat = 18, spread: CGFloat = 0, opacity: Float = 0.6) -> Self {
+        Self(style: effect_layer_style_glow.placed(radius: radius, spread: spread), ink: .even(color), opacity: opacity)
     }
 
-    public static func innerShadow(_ color: Color? = nil, radius: CGFloat = 8, offset: CGSize = CGSize(width: 0, height: 2), spread: CGFloat = 0, opacity: Float = 0.35) -> Self {
-        Self(style: effect_layer_style_inner_shadow.placed(radius: radius, offset: offset, spread: spread), ink: .even(LayerColor(color, or: \.shadow)), opacity: opacity)
+    public static func innerShadow(_ color: EffectColor = .theme(\.shadow), radius: CGFloat = 8, offset: CGSize = CGSize(width: 0, height: 2), spread: CGFloat = 0, opacity: Float = 0.35) -> Self {
+        Self(style: effect_layer_style_inner_shadow.placed(radius: radius, offset: offset, spread: spread), ink: .even(color), opacity: opacity)
     }
 
-    public static func innerGlow(_ color: Color? = nil, radius: CGFloat = 12, spread: CGFloat = 0, opacity: Float = 0.5) -> Self {
-        Self(style: effect_layer_style_inner_glow.placed(radius: radius, spread: spread), ink: .even(LayerColor(color, or: \.primaryInk)), opacity: opacity)
+    public static func innerGlow(_ color: EffectColor = .theme(\.primaryInk), radius: CGFloat = 12, spread: CGFloat = 0, opacity: Float = 0.5) -> Self {
+        Self(style: effect_layer_style_inner_glow.placed(radius: radius, spread: spread), ink: .even(color), opacity: opacity)
     }
 
-    public static func satin(_ color: Color? = nil, radius: CGFloat = 14, offset: CGSize = CGSize(width: 6, height: 6), opacity: Float = 0.3) -> Self {
-        Self(style: effect_layer_style_satin.placed(radius: radius, offset: offset), ink: .even(LayerColor(color, or: \.shadow)), opacity: opacity)
+    public static func satin(_ color: EffectColor = .theme(\.shadow), radius: CGFloat = 14, offset: CGSize = CGSize(width: 6, height: 6), opacity: Float = 0.3) -> Self {
+        Self(style: effect_layer_style_satin.placed(radius: radius, offset: offset), ink: .even(color), opacity: opacity)
     }
 
-    public static func rim(_ color: Color? = nil, width: CGFloat = 5, facing angle: Angle = .degrees(-135), opacity: Float = 0.7, mode: Blending_mode_code = .blending_mode_code_normal) -> Self {
+    public static func rim(
+        _ color: EffectColor = .theme(\.primaryInk), width: CGFloat = 5, facing angle: Angle = .degrees(-135), opacity: Float = 0.7, mode: Blending_mode_code = .blending_mode_code_normal
+    ) -> Self {
         var style = effect_layer_style_rim.placed(radius: width)
         style.facing = angle.direction
-        return Self(style: style, ink: .even(LayerColor(color, or: \.primaryInk)), opacity: opacity, mode: mode)
+        return Self(style: style, ink: .even(color), opacity: opacity, mode: mode)
     }
 
-    public static func wall(_ color: Color? = nil, by offset: CGSize, foot: Float = effect_layer_style_wall.foot, radius: CGFloat = 0, opacity: Float = 1) -> Self {
+    public static func wall(_ color: EffectColor = .theme(\.surface), by offset: CGSize, foot: Float = effect_layer_style_wall.foot, radius: CGFloat = 0, opacity: Float = 1) -> Self {
         var style = effect_layer_style_wall.placed(radius: radius, offset: offset)
         style.foot = min(max(foot, 0), 1)
-        return Self(style: style, ink: .even(LayerColor(color, or: \.surface)), opacity: opacity)
+        return Self(style: style, ink: .even(color), opacity: opacity)
     }
 
-    public static func stroke(_ line: RegionLine, color: Color? = nil, opacity: Float = 1) -> Self {
-        Self(style: .over, ink: .even(LayerColor(color, or: \.border)), opacity: opacity, line: line)
+    public static func stroke(_ line: RegionLine, color: EffectColor = .theme(\.border), opacity: Float = 1) -> Self {
+        Self(style: .over, ink: .even(color), opacity: opacity, line: line)
     }
 }
 
-extension effect_layer_style: NativeRecord {
+extension effect_layer_style {
     fileprivate static let over: Self = {
         var style = Self()
         (style.falloff, style.side) = (1, effect_layer_style_side_over)
@@ -109,11 +111,11 @@ extension effect_layer_style: NativeRecord {
 extension LayerStyle {
     internal var drivers: EffectDriver { line?.drivers ?? [] }
 
-    internal var authoredColors: Set<Color> {
+    internal var authoredColors: [EffectColor] {
         switch ink {
-        case .even(let color): color.authored
+        case .even(let color): [color]
         case .content: []
-        case .regions(let colors): colors.reduce([]) { held, color in held.union(color.authored) }
+        case .regions(let colors): colors
         }
     }
 
@@ -127,7 +129,7 @@ extension LayerStyle {
     private func color(in context: EffectContext) -> SIMD4<Float> {
         let color =
             switch ink {
-            case .even(let color): color.linear(in: context)
+            case .even(let color): color.sRGB(in: context)
             case .regions, .content: SIMD4<Float>.one
             }
         return color * SIMD4(SIMD3(repeating: max(opacity, 1)), isStressed(in: context) && opacity > 0 ? 1 : min(max(opacity, 0), 1))
@@ -136,7 +138,7 @@ extension LayerStyle {
     fileprivate func laid(over held: LoweredStyles, in context: EffectContext, lean: Float) -> LoweredStyles {
         let drawn = line?.lowered(in: context, after: held.colors.count)
         let tones = held.colors + (drawn?.colors ?? [])
-        let (source, regions, pull): (effect_layer_ink, [LayerColor], CGFloat) =
+        let (source, regions, pull): (effect_layer_ink, [EffectColor], CGFloat) =
             switch ink {
             case .even: (effect_layer_ink_even, [], 0)
             case .regions(let colors): (effect_layer_ink_regions, colors, 0)
@@ -150,7 +152,7 @@ extension LayerStyle {
         row.blending = space.blending(mode)
         return LoweredStyles(
             styles: held.styles + [row], lines: held.lines + [drawn?.line].compactMap(\.self),
-            knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) }, colors: tones + regions.map { color in color.stored(in: context) },
+            knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) }, colors: tones + regions.map { color in color.displayP3(in: context) },
             reach: max(held.reach, effect_layer_style_reach(row, drawn?.line ?? effect_layer_line(), lean)))
     }
 }

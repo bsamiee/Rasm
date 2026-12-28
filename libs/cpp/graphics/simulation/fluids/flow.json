@@ -190,7 +190,7 @@
         },
         "soap_film": {
             "synonyms": ["soap film", "bubble colors", "marginal regeneration"],
-            "source": "A film standing upright in a frame 10 cm wide and high, in a box 0.25 mm deep with its first corner at 0 and closed sides. Smoke is the water past the thinnest film: 4 kg/m3 for each um. Thin patches start at the lower rim and rise, thick ones sink from the upper. Thickness, patches and their pace are estimates",
+            "source": "A film standing upright in a frame 10 cm wide and high, in a box 0.25 mm deep with its first corner at 0 and closed sides. Smoke is the water past the thinnest film: 4 kg/m3 for each um. Thin patches start along both side rims and rise, thick ones sink from the upper. The rims after https://arxiv.org/abs/2401.03931, up to 10 cm a second after https://doi.org/10.1103/PhysRevLett.118.048001, read in its abstract alone. Thickness and the size of the patches are estimates",
             "fields": { "patches": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.008, 0.008, 0.0], "evolution": 1.0, "seed": 6, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } } },
             "fluid": "soap_film",
             "air": "soap_film",
@@ -198,8 +198,26 @@
                 { "base": "plain", "shape": { "radius": 0.0, "extent": [1.0, 1.0, 1.0] }, "matter": { "smoke": 3.2 }, "rates": { "smoke": 200.0 }, "active": [0.0, 0.05] },
                 {
                     "base": "plain",
-                    "shape": { "radius": 0.0, "center": [0.05, 0.001, 0.000125], "extent": [0.05, 0.0015, 0.001] },
-                    "matter": { "smoke": 0.0 },
+                    "shape": { "radius": 0.0, "center": [0.001, 0.05, 0.000125], "extent": [0.0015, 0.05, 0.001] },
+                    "matter": { "smoke": 2.1 },
+                    "rates": {
+                        "smoke": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 0.0,
+                            "knots": [
+                                [0.6, 0.0],
+                                [0.8, 30.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "active": [0.05, 1000000000.0]
+                },
+                {
+                    "base": "plain",
+                    "shape": { "radius": 0.0, "center": [0.099, 0.05, 0.000125], "extent": [0.0015, 0.05, 0.001] },
+                    "matter": { "smoke": 2.1 },
                     "rates": {
                         "smoke": {
                             "field": "patches",

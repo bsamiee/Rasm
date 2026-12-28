@@ -22,7 +22,7 @@ struct CapturePlan: Sendable {
     }
 
     static let imagingQueue: ImagingQueue? = MTLCreateSystemDefaultDevice().flatMap { device in
-        Result { () throws(RenderingError) in try ImagingQueue(device: device, pressurePolicy: .automatic) }[case: \.success]
+        Result { () throws(RenderingError) in try ImagingQueue(device: device) }[case: \.success]
     }
     static let imageContext = imagingQueue?.ciContext ?? CIContext(options: [.cacheIntermediates: false])
 

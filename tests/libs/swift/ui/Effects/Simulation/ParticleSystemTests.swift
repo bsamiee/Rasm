@@ -25,7 +25,7 @@ struct ParticleSystemTests {
 
     @Test func aStoreHoldsWhatLivesAtOnceWithItsChildren() {
         let family = ParticleSystem(sources: [.stream(rate: 10, of: Self.birth), .children(5, of: 0, birth: Self.birth), .children(1, of: 0, each: .flight, every: 0.5, birth: Self.birth)])
-        #expect(family.most >= 30 + 150 + 180)
+        #expect(family.most() >= 30 + 150 + 180)
     }
 
     @Test(arguments: [.reduced, .disabled] as [Motion.Policy]) func aStillSkyIsDrawnForAPersonWhoAskedForLessMotionAndABurstIsNot(_ policy: Motion.Policy) {

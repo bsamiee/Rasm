@@ -1122,8 +1122,9 @@ auto bound(const material_design& design, std::span<void* _Nullable const> textu
         return each(node.made.pictures, [&](const Picture_slot& held) -> std::expected<void, Refusal> {
             const auto slot = got<field_picture_slot>(node.made.at(held.at));
             const std::string_view path{static_cast<const char* _Nonnull>(slot.path)};
-            return slot.texture != nullptr ? accepted()
-                                           : refused(material_refusal_absent, held.place, path.empty() ? std::string{"names no picture, and none was given"} : std::format("has no texture for \"{}\"", path));
+            return slot.texture != nullptr
+                       ? accepted()
+                       : refused(material_refusal_absent, held.place, path.empty() ? std::string{"names no picture, and none was given"} : std::format("has no texture for \"{}\"", path));
         });
     };
     return textures.size() != count || (count != 0U && count != images.size())

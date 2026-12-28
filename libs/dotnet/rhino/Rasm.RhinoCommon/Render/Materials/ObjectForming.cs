@@ -17,7 +17,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Forms procedural materials on the objects that wear them, from what is measured around each. An object gets a material of its own, and the design stays one for all of them")]
+[Description("Forms procedural materials on the objects that wear them, from what is measured around each. An object gets a material of its own, and the design stays one for all of them. Whatever the measurement asks for, only what a finish reads is measured")]
 [SupportedOSPlatform("macos")]
 public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     private sealed record Sheet(MeasuredObject Measured) : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
@@ -48,7 +48,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     public int Side { get; init; } = 1 << 12;
 
     private SurfaceMeasurement Measuring
-        => Measurement with { Measures = Measurement.Measures with { Properties = (Measurement.Measures.Properties + LaidObject.Reads).Distinct().Strict() } };
+        => Measurement with { Measures = Measurement.Measures with { Properties = LaidObject.Reads } };
 
     // --- [ASSIGNMENT]
 
@@ -146,7 +146,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
         """)]
     public IO<Unit> Follow(RhinoDoc doc)
         => from scope in IO.env
-           from measured in Scopes.Acquired(IO.lift(static () => Ref(Seq<MeasuredObject>())), static held => held.Exchange(static _ => []).Bind(static left => Dropped(left, [])))
+           from measured in Scopes.Acquired(IO.lift(static () => Ref(Seq<MeasuredObject>())), static held => held.Exchange(static _ => []).Bind(static left => SurfaceMeasurement.Dropped(left, [])))
            from working in Scopes.Acquired(IO.lift(static () => Ref(Option<Owned<ForkIO<Unit>>>.None)), static work => Scopes.Clear(work))
            from offered in IO.lift(static () => Atom(HashSet<(Guid Owner, UInt128 Sheet)>()))
            let renewed = (Scopes.Clear(working) >> Scopes.Replace(working, Scopes.Forked(Renewed(doc, measured, offered))).Map(unit)).Scoped(Some(scope))
@@ -160,9 +160,9 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     private IO<Unit> Renewed(RhinoDoc doc, Ref<Seq<MeasuredObject>> held, Atom<HashSet<(Guid Owner, UInt128 Sheet)>> offered)
         => from surfaces in Wearers(doc)
            from measured in (from earlier in held.ValueIO
-                             from made in Scopes.Acquired(Measuring.Measure(doc, surfaces, earlier), fresh => Dropped(fresh, earlier))
+                             from made in Scopes.Acquired(Measuring.Measure(doc, surfaces, earlier), fresh => SurfaceMeasurement.Dropped(fresh, earlier))
                              from prior in held.Exchange(_ => made)
-                             from dropped in Dropped(prior, made)
+                             from dropped in SurfaceMeasurement.Dropped(prior, made)
                              select made).BracketFail()
            from gamma in MaterialBake.Decoding(Some(doc))
            from formed in measured.IterM(wall => +(Settled(doc, wall, gamma, offered)
@@ -191,9 +191,6 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                };
            }).As()
            select unit;
-
-    private static IO<Unit> Dropped(Seq<MeasuredObject> walls, Seq<MeasuredObject> kept)
-        => IO.lift(() => Calls.Disposed(walls.Filter(wall => !kept.Exists(held => ReferenceEquals(held.Mesh, wall.Mesh)))));
 
     // --- [FILES]
 

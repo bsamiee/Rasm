@@ -1,18 +1,16 @@
 #pragma once
 
-#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/folding.h"
 #include "graphics/materials/structure/interlacing.h"
+#include "graphics/materials/structure/mounting.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/impressions.h"
-#include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
@@ -56,8 +54,6 @@ typedef struct SUBJECT(joints) material_lapping {
 #endif
 } material_lapping;
 
-ROWS(material_patches);
-
 typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
     material_constituent body MEANING("Plastic, resin or paper of the sheet");
     material_strip strip;
@@ -71,16 +67,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the sheet, 0 for none") USUAL(0.00001F, 0.0005F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its face");
     float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief below that the press irons out") USUAL(0.0F, 0.7F);
-    float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hollows left below that a sheet pressed on them sinks into");
     float matting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss the pores of what lies below cost the face");
-    material_patches_rows air MEANING("Places it does not touch what it lies on, of any number of kinds. It stands over those of the first, which also part one lap from the next, and later ones are "
-                                      "too fine to lift it, as "
-                                      "where an adhesive never wetted the face");
-    float pressure PARAMETER(parameter_unit_one, -4.0F, 4.0F, "How much harder than usual it was rubbed down, in standard deviations, which closes every kind of them at once") USUAL(-1.0F, 2.0F);
-    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the sheet stands over a pocket, reached over the border of those pockets: a pale rim where that is narrow, a dome where it is wide")
-        USUAL(0.0F, 0.0005F);
-    float drawing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the edges it is drawn tight over and of the hollows it bridges, 0 for a sheet laid without a pull") USUAL(0.0F, 0.1F);
-    material_marks grains MEANING("Dust and grit caught beneath it, a depth below 0 standing the sheet up in a tent around each");
+    material_sheet_contact contact MEANING("Where it touches what it lies on. Pockets of the first kind also part one lap from the next");
     packed_float3 dirt COLOR("Color of the dust its adhesive and laps caught, linear Rec.709");
     float soiling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that dust stops along an edge") USUAL(0.0F, 0.6F);
     float soiled PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from an edge over which it thins out") USUAL(0.0002F, 0.003F);
@@ -185,23 +173,14 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
 
         // --- [CONTACT]
 
-        constexpr float parting = 2.0e-5F;
-        constexpr float surest = 4.0F;
-        const bool spans = loose == 0U && drawing * held.surroundings.finest > 0.0F;
-        const Dual<2> bridge = spans ? max(-local_relief(held, drawing).without_unresolved_variance(), 0.0F) : Dual<2>();
-        const float tight = spans ? metal::saturate(held.shape(drawing).convexity.x * drawing) : 0.0F;
-        const float parted = surest * (metal::saturate(bridge.value / parting) - tight) - pressure;
-        const Impression tents = grains.active() ? grains.landed(at) : Impression{};
-        const float speck = metal::saturate(2.0F * safe_div(tents.rise.value, -grains.depth * grains.size) - 1.0F);
-        const auto apart = [&](const uint index) {
-            const material_patches kind = air.first[index];
-            return with<&material_patches::seed>(kind, branch(branch(seed, 2U), index) + kind.seed);
-        };
-        const Dual<2> pocket = air.count > 0U ? apart(0U)(own, parted) : Dual<2>();
-        const Dual<2> pockets =
-            1.0F - fold(Steps<field_rows_limit>(metal::subsat(air.count, 1U)), 1.0F - pocket, [&](const uint index, const Dual<2> closed) { return closed * (1.0F - apart(index + 1U)(own, parted)); });
-        const Dual<2> lifted = pockets + (1.0F - pockets) * tents.pressed;
-        const float between = laps.width > 0.0F && air.count > 0U ? with<&material_patches::share, &material_patches::seed>(apart(0U), 1.0F - laps.cling, branch(seed, 3U))(own).value : 0.0F;
+        const bool stuck = loose == 0U;
+        const Dual<2> made = pulls.relief(straight_guide(own, 0.0F).closing(tile, rotation(strip.direction))) + woven * mix(print_through, 1.0F, border.pulled) + left * wound.layers + wound.ridge;
+        const Dual<2> ironed = held.height * (1.0F - flattening);
+        const auto bare = with<&metal_surface_properties::thin_wall, &metal_surface_properties::thickness>(held.surface, stuck ? held.surface.thin_wall : 1.0F, stuck ? held.surface.thickness : mass);
+        const Folded_sheet creases = folding.laid(held.with<&Surface_state::surface, &Surface_state::height>(bare, stuck ? ironed : made));
+        const Sheet_rest rest = contact.met(held, own, seed, creases.tented(), stuck);
+        const float between =
+            laps.width > 0.0F && contact.air.count > 0U ? with<&material_patches::share, &material_patches::seed>(contact.kind(0U, seed), 1.0F - laps.cling, branch(seed, 3U))(own).value : 0.0F;
         const float gaps = (wound.layers.value - 1.0F) * between;
 
         // --- [BODY]
@@ -209,26 +188,26 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const auto dusted = [&](const metal_surface_properties faced, const float share) { return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), share); };
         const auto freed = [&] {
             const auto film = sheeted(body.filling(dielectric_surface(float3(1.0F), roughness), mass));
-            return dusted(with<&metal_surface_properties::ior>(film, stacked_index(body.index(), 1.0F + gaps + float(behind))), speck);
+            return dusted(with<&metal_surface_properties::ior>(film, stacked_index(body.index(), 1.0F + gaps + float(behind))), rest.speck);
         };
-        const auto stuck = [&] {
-            const auto ground = dusted(held.surface, speck);
+        const auto adhered = [&] {
+            const auto ground = dusted(held.surface, rest.speck);
             const auto faced = [&](const float faces) { return faces > 0.0F ? with<&metal_surface_properties::ior>(ground, body.index() * stacked_index(body.index(), faces)) : ground; };
-            return submerged(phase_mixed(faced(2.0F * gaps), faced(2.0F * gaps + 2.0F), lifted.value), body, metal::mix(roughness, 1.0F, matting * held.pores.value), mass);
+            return body.over(phase_mixed(faced(2.0F * gaps), faced(2.0F * gaps + 2.0F), rest.parted.value), mass, metal::mix(roughness, 1.0F, matting * held.pores.value));
         };
-        const auto clear = loose > 0U ? freed() : stuck();
-        const auto silvered = [&] { return phase_mixed(clear, submerged(metallic_beneath(dielectric_surface(), float3(metal), roughness, 0.0F), body, roughness, mass), metallizing); };
-        const auto drawn = turbid(metallizing > 0.0F ? silvered() : clear, float3(0.0F), strip.paling * border.pulled.value);
+        const auto clear = stuck ? adhered() : freed();
+        const auto silvered = [&] { return phase_mixed(clear, body.over(material_constituent{.color = metal, .metalness = 1.0F, .roughness = roughness}.surface(), mass, roughness), metallizing); };
+        const auto drawn = turbid(metallizing > 0.0F ? silvered() : clear, strip.paling * border.pulled.value);
 
         // --- [FACE]
 
-        const Dual<2> rise = pulls.relief(straight_guide(own, 0.0F).closing(tile, rotation(strip.direction))) + woven * mix(print_through, 1.0F, border.pulled) + left * wound.layers + wound.ridge
-                             + pocket * lift + bridge + tents.rise;
-        const Dual<2> bed = loose > 0U ? rise : held.height * (1.0F - flattening);
-        const Dual<2> face = loose > 0U ? rise : max(held.coat * ((1.0F - flattening) * following), bed) + rise;
-        const Surface_state flat = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(drawn, bed, face, max(held.edge, edge)) >> folding;
+        const Dual<2> rise = made + rest.rise;
+        const Dual<2> bed = stuck ? ironed : rise;
+        const Dual<2> face = stuck ? max(held.coat * ((1.0F - flattening) * contact.following), ironed) + rise : rise;
+        const Surface_state flat =
+            folding.over(held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(drawn, bed, face, max(held.edge, edge)), creases);
         const auto covered = phase_mixed(held.surface, flat.surface, cover.value);
-        const auto seen = with<&metal_surface_properties::opacity>(loose > 0U ? flat.surface : covered, loose > 0U ? held.surface.opacity * cover.value : covered.opacity);
+        const auto seen = with<&metal_surface_properties::opacity>(stuck ? covered : flat.surface, stuck ? covered.opacity : held.surface.opacity * cover.value);
         const auto caught = [&] { return soiling * metal::exp(-min(abs(edge), wound.edge).value / soiled) * metal::saturate(1.0F + undulation(at, float3(soiled), branch(seed, 5U)).value); };
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear, &Surface_state::constituent>(
             soiling * soiled > 0.0F ? dusted(seen, caught()) : seen,

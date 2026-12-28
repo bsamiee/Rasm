@@ -9,10 +9,9 @@ namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed record Building(File3dm Archive, Seq<int> Layers, Seq<int> Materials, Seq<int> Blocks, Seq<int> Groups) {
-    internal Seq<Guid> Place(int count, int start)
-        => toSeq(new DeterministicLcg(341u + (uint)start).Generate(count, (rng, offset) => {
-            (Point3d point, DeterministicLcg next) = rng.NextTriple(-60d, 60d, static (x, y, z) => new Point3d(x, y, z));
-            int index = start + offset;
+    internal Seq<Guid> Place(int count, int start) {
+        Random random = new(start);
+        return toSeq(Enumerable.Range(start, count)).Map(index => {
             int layer = index % Layers.Count;
             using ObjectAttributes attributes = new() {
                 LayerIndex = Layers[layer],
@@ -20,13 +19,16 @@ internal sealed record Building(File3dm Archive, Seq<int> Layers, Seq<int> Mater
                 MaterialIndex = Materials[layer % Materials.Count],
             };
             attributes.AddToGroup(Groups[index % Groups.Count]);
-            double height = layer / Materials.Count * 3.6d;
+            Point3d at = new(Drawn(), Drawn(), layer / Materials.Count * 3.6d);
             Guid id = index % 4 is 0
-                ? Archive.Objects.AddInstanceObject(Blocks[index % Blocks.Count], Transform.Translation(point.X, point.Y, height), attributes)
-                : Archive.Objects.AddPoint(new Point3d(point.X, point.Y, height), attributes);
+                ? Archive.Objects.AddInstanceObject(Blocks[index % Blocks.Count], Transform.Translation(at.X, at.Y, at.Z), attributes)
+                : Archive.Objects.AddPoint(at, attributes);
             DigestValidator.Require(nameof(Place), id != Guid.Empty);
-            return (id, next);
-        }).Items);
+            return id;
+        }).Strict();
+
+        double Drawn() => double.Lerp(-60d, 60d, random.NextDouble());
+    }
 }
 
 internal static class ArchiveFixtures {

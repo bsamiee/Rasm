@@ -17,18 +17,21 @@ internal static class Painting {
     internal static unsafe IO<Unit> Hatch(Target target, ImageFilter.Hatched hatched)
         => from valid in IO.lift(Fault.Unless(
                hatched.Following is >= 0f and <= 1f && hatched.Toning is >= 0f and <= 1f && hatched.Slack is >= 0f and <= 1f
-                   && hatched.Grounds.Count <= int.Min(hatched.Layers.Count, MediaTypes.hatch_most_grounds), ImagingReason.Range, hatched))
+                   && hatched.Grounds.Count <= hatched.Layers.Count, ImagingReason.Range, hatched))
            from drawn in target.Scope.Record(nameof(Planners.imaging_hatching_plan), pins => new imaging_hatching_work {
                hatching = new Hatching {
-                   ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, hand = (float)hatched.Hand.Radians, following = hatched.Following, toning = hatched.Toning,
+                   ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, toning = hatched.Toning,
                    bend = hatched.Relief.Map(static held => held.Bend).IfNone(0f), relief = hatched.Relief.Map(static held => held.Kind).IfNone(Hatch_relief.none), seed = hatched.Seed,
+                   course = new imaging_course {
+                       hand = (float)hatched.Hand.Radians, following = hatched.Following, smoothing = (float)hatched.Smoothing / target.Extent.ShortSide, faint = MediaTypes.imaging_structure_faint,
+                       contrast = hatched.Contrast, slack = hatched.Slack, interval = hatched.Motion.Map(static motion => motion.Seconds).IfNone(0f),
+                       motion = hatched.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)),
+                   },
                },
                layers = pins.Of<Hatch_layer>(hatched.Layers.ToArray()), layer_count = (uint)hatched.Layers.Count,
-               structure = new imaging_structure { deviation = (float)hatched.Smoothing, faint = MediaTypes.imaging_structure_faint },
-               slack = hatched.Slack, interval = hatched.Motion.Map(static motion => motion.Seconds).IfNone(0f), motion = hatched.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)),
            }, (imaging_hatching_role.drawing, target.Destination), [
-               (imaging_hatching_role.picture, target.Source), (imaging_hatching_role.relief, hatched.Relief.Map(static held => held.Picture)), (imaging_hatching_role.outlines, hatched.Outlines),
-               (imaging_hatching_role.motion, hatched.Motion.Map(static motion => motion.Vectors)), (imaging_hatching_role.form, hatched.Form),
+               (imaging_hatching_role.picture, target.Source), (imaging_hatching_role.relief, hatched.Relief.Map(static held => held.Picture)), (imaging_hatching_role.guides + (uint)imaging_guide.outlines, hatched.Outlines),
+               (imaging_hatching_role.guides + (uint)imaging_guide.motion, hatched.Motion.Map(static motion => motion.Vectors)), (imaging_hatching_role.guides + (uint)imaging_guide.form, hatched.Form),
                .. hatched.Grounds.Bind(static ground => Seq(ground.Form, ground.Area)).Map(static (ground, index) => (imaging_hatching_role.grounds + (uint)index, new PlannedSource(ground))),
            ], keeps: hatched.Motion.IsSome)
            select drawn;

@@ -14,6 +14,7 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
 using Rasm.Storage.Digests;
@@ -52,6 +53,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Volumes on the graphics card that settings name by number, counted from 1, as solved smoke in a box or a plume among the clouds of a sky")]
     public Seq<VolumeGrid> Volumes { get; init; }
+
+    [Description("Light around the scene past the edges of the picture, which water, rain and wet ground mirror: the map a rendered scene is lit by, with the turn that leads from the world to it. A photographic studio without it")]
+    public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
 
     [Description("Shot the picture is a frame of. Where none is given, every frame is the picture in hand")]
     public Option<Shot> Shot { get; init; }
@@ -265,6 +269,10 @@ public sealed record EffectClock(NodaTime.Duration Clock, float Pace) {
         (NodaTime.Duration held, uint period) = Hold.Map(hold => hold.At(time)).IfNone((time, 0u));
         return (time, held, period);
     }
+
+    [Description("Time of the shot at which this clock reads another time. None for a clock that stands still, and for a picture without a time")]
+    public Option<NodaTime.Duration> When(EffectContext context, NodaTime.Duration time)
+        => context.Time.Filter(_ => Pace is not 0f).Map(now => now - (At(context).Time - time) / Pace);
 }
 
 [ValueObject<NodaTime.Duration>(SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None,

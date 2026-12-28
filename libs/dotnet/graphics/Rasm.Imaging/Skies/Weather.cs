@@ -43,7 +43,7 @@ public sealed record Weather : IEffect<Weather> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.View.Map(camera => Some<EffectResult>(context.Field(
             new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
-                Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window,
+                Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
             }).Converted(s_light, context.Encoding)));
 }
 

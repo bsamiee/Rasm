@@ -1,7 +1,10 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Linq.Expressions;
 using System.Numerics;
 using System.Text.Json.Serialization;
 using Darkroom.Looks;
+using Darkroom.Pictures;
 using NodaTime;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -12,6 +15,7 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Lighting;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
@@ -188,6 +192,22 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Option<string> LookName(LookLibrary looks, Option<Guid> activeLook, EffectChain documentStack)
         => (Look.Bind(looks.Find) || activeLook.Bind(looks.Find)).Map(static look => look.Name)
             || looks.Matching(documentStack).Map(static look => look.Name);
+
+    [Description("This view once more in each proportion, with its longest side, its look and every setting")]
+    internal Seq<QueuedRender> InFormats(System.Drawing.Size pixels, params Seq<FrameRatio> ratios) {
+        RenderSize.Fixed size = Size is RenderSize.Fixed stated ? stated : new RenderSize.Fixed(pixels);
+        return ratios.Map(ratio => this with {
+            Name = Some(Wording.Write(LocalText.Culture, "Views.FormatOf", ("view", Label), ("format", ratio.Title(LocalText.Culture)))),
+            Size = size with { Pixels = FrameRatio.Within(int.Max(size.Pixels.Width, size.Pixels.Height), ratio.AspectAt(size.Pixels)) },
+        }).Strict();
+    }
+
+    [Description("What a view states in place of the document: whether it does, then every setting of it")]
+    internal static Seq<Property<QueuedRender>> Stated<T>(Expression<Func<QueuedRender, Option<T>>> part, T initial) where T : notnull {
+        Property<QueuedRender, Option<T>> own = Property.Of(part);
+        Property<QueuedRender> stated = own.Mapped(static held => held.IsSome, enabled => Conversions.Present(enabled, initial));
+        return stated.Cons(Property.Derived<T>().Map(setting => setting.Under(own.Inside())));
+    }
 
     public static QueuedRender Of(RenderView view) => new(Guid.CreateVersion7(), view);
 }

@@ -1,14 +1,12 @@
 using System.Drawing;
 using System.Runtime.Versioning;
 using Rasm.Imaging.Pixels;
-using Rasm.Materials;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Meshes;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;
@@ -29,30 +27,24 @@ public sealed class LaidObjectTests {
             let walls = placed.Map(static row => new ReachedSurface(row, [])).Strict()
             from first in Scopes.Acquired(s_measurement.Measure(doc, walls))
             from before in first.MapM(wall => Faces(doc, wall))
-            from raised in IO.lift(() => Assert.NotEqual(Guid.Empty, doc.Objects.Transform(model.Roof, Transform.Translation(0d, 0d, 0.4d * model.Meter), deleteOriginal: true)))
+            from raised in IO.lift(() => Assert.NotEqual(Guid.Empty, doc.Objects.Transform(model.Roof, Transform.Translation(0d, 0d, 0.4d), deleteOriginal: true)))
             from again in Scopes.Acquired(s_measurement.Measure(doc, walls, first))
             from after in again.MapM(wall => Faces(doc, wall))
             from compared in IO.lift(() => {
                 Assert.Equal(before[1], after[1]);
-                Assert.Equal(before[0].Keys.ToHashSet(), after[0].Keys.ToHashSet());
+                Assert.Equal(toHashSet(before[0].Keys), toHashSet(after[0].Keys));
                 Assert.NotEqual(before[0][-Vector3d.YAxis], after[0][-Vector3d.YAxis]);
                 Assert.Equal(before[0][-Vector3d.XAxis], after[0][-Vector3d.XAxis]);
             })
             select compared).Bracket()));
 
-    private static (Guid Corner, Guid Garden, Guid Roof, double Meter) Built(RhinoDoc doc) {
-        double meter = Quantities.As(UnitsNet.Length.FromMeters(1), doc.ModelUnits);
+    private static (Guid Corner, Guid Garden, Guid Roof) Built(RhinoDoc doc) {
+        doc.ModelUnitSystem = UnitSystem.Meters;
         using PolylineCurve plan = new([
-            new Point3d(0d, 0d, 0d), new Point3d(6d * meter, 0d, 0d), new Point3d(6d * meter, 0.3 * meter, 0d), new Point3d(0.3 * meter, 0.3 * meter, 0d),
-            new Point3d(0.3 * meter, 6d * meter, 0d), new Point3d(0d, 6d * meter, 0d), new Point3d(0d, 0d, 0d),
+            new Point3d(0d, 0d, 0d), new Point3d(6d, 0d, 0d), new Point3d(6d, 0.3, 0d), new Point3d(0.3, 0.3, 0d), new Point3d(0.3, 6d, 0d), new Point3d(0d, 6d, 0d), new Point3d(0d, 0d, 0d),
         ]);
-        using Extrusion corner = Extrusion.Create(plan, Plane.WorldXY, 3d * meter, cap: true);
-        return (doc.Objects.AddExtrusion(corner), Added(0d, -9d, 0d, 4d, -8.7, 2d), Added(3d, -1d, 3d, 6.6, 1.3, 3.1), meter);
-
-        Guid Added(double x0, double y0, double z0, double x1, double y1, double z1) {
-            using Brep solid = new BoundingBox(x0 * meter, y0 * meter, z0 * meter, x1 * meter, y1 * meter, z1 * meter).ToBrep();
-            return doc.Objects.AddBrep(solid);
-        }
+        using Extrusion corner = Extrusion.Create(plan, Plane.WorldXY, 3d, cap: true);
+        return (doc.Objects.AddExtrusion(corner), doc.Objects.AddBox(new Box(new BoundingBox(0d, -9d, 0d, 4d, -8.7, 2d))), doc.Objects.AddBox(new Box(new BoundingBox(3d, -1d, 3d, 6.6, 1.3, 3.1))));
     }
 
     private static IO<HashMap<Vector3d, Seq<UInt128>>> Faces(RhinoDoc doc, MeasuredObject wall)
@@ -68,8 +60,7 @@ public sealed class LaidObjectTests {
             Point2d middle = (new Point2d(wall.TextureCoordinates[face.A]) + new Point2d(wall.TextureCoordinates[face.B]) + new Point2d(wall.TextureCoordinates[face.C])) / 3d;
             return window.Contains((int)(middle.X * extent.Width), (int)((1d - middle.Y) * extent.Height));
         });
-        Vector3d normal = Vector3d.CrossProduct(wall.Vertices.Point3dAt(face.B) - wall.Vertices.Point3dAt(face.A), wall.Vertices.Point3dAt(face.C) - wall.Vertices.Point3dAt(face.A));
-        _ = normal.Unitize();
+        Vector3d normal = new Plane(wall.Vertices.Point3dAt(face.A), wall.Vertices.Point3dAt(face.B), wall.Vertices.Point3dAt(face.C)).Normal;
         return new Vector3d(double.Round(normal.X), double.Round(normal.Y), double.Round(normal.Z));
     }
 }

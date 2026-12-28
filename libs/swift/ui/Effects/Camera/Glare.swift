@@ -5,7 +5,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,17 +28,17 @@ public import SwiftUI
     public var cause: Cause = .halo()
     public var threshold: Float = 0
     public var knee: Float = 0
-    public var tint: Color = .white
+    public var tint: EffectColor = .white
     public var restraint: Int = 1
     public var from: Following? = nil
     public var dirt: Varying = 0
     public var veil: Float = 0
 
     public var drivers: EffectDriver { [Varying(1, follows: from), Varying(1, follows: cause.depth), dirt].reduce([]) { held, number in held.union(number.drivers) } }
-    public var authoredColors: Set<Color> { [tint] }
+    public var authoredColors: [EffectColor] { [tint] }
 
     private func record(in frame: EffectFrame, stored encoding: shading_color_encoding = .init()) -> (glare: imaging_glare, causes: [imaging_glare_cause], reach: Double) {
-        let light = frame.context.resolveLinearSRGB(tint)
+        let light = tint.sRGB(in: frame.context)
         let (causes, air, radian, reach) = cause.stated(in: frame)
         let side = Float(max(1, min(frame.bounds.width, frame.bounds.height)) / frame.context.pixelLength)
         let glare = imaging_glare(

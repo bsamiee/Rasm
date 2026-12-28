@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Color
 public import ImagingLayout
 internal import MemberwiseInit
@@ -19,6 +20,35 @@ public import simd
         public var drawing: imaging_scope_drawing
         public var marks: [imaging_scope_mark] = []
         public var size: SIMD2<Int> = .zero
+    }
+
+    public struct Reading: Sendable {
+        public let mean: SIMD4<Float>
+        public let deviation: SIMD4<Float>
+        public let least: SIMD4<Float>
+        public let greatest: SIMD4<Float>
+        public let weight: Float
+        public let count: Float
+        public let share: Float
+        public let place: SIMD2<Float>
+        public let spread: SIMD2<Float>
+        public let peak: SIMD2<Float>
+
+        fileprivate init(_ columns: ArraySlice<SIMD4<Float>>) {
+            func column(_ column: Measured_column) -> SIMD4<Float> { columns[columns.startIndex + Int(column.rawValue)] }
+            (mean, deviation, least, greatest) = (column(.measured_column_mean), column(.measured_column_deviation), column(.measured_column_least), column(.measured_column_greatest))
+            (weight, count, share) = (column(.measured_column_amount).x, column(.measured_column_amount).y, column(.measured_column_amount).z)
+            (place, spread, peak) = (column(.measured_column_place).lowHalf, column(.measured_column_place).highHalf, column(.measured_column_peak).lowHalf)
+        }
+    }
+
+    public struct Answers: Sendable {
+        public let readings: [Reading]
+        public let ranks: [SIMD4<Float>]
+        public let palette: [(color: SIMD3<Float>, share: Float, place: SIMD2<Float>)]
+        public let tallies: [UInt32]
+        public let tones: [SIMD4<Float>]
+        public let patches: [SIMD4<Float>]
     }
 
     private struct Parts {
@@ -51,6 +81,35 @@ public import simd
         ) { request, storage, size, refusal in
             unsafe withRecord { record in unsafe imaging_measurement_plan(record, request, storage, size, refusal) }
         }
+    }
+
+    // --- [ANSWERS]
+
+    public func answers(
+        of picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource] = [:], using renderer: Renderer
+    ) async throws(RenderingError) -> Answers {
+        var asked = self
+        asked.isSingleColumn = false
+        let sizes: [imaging_measurement_role: SIMD2<Int>?] = [
+            .readings: SIMD2(Int(measured_columns), rows.count), .ranks: ranks.map { ranks in SIMD2(ranks.shares.count, 1) }, .palette: palette.map { palette in SIMD2(Int(palette.count), 2) },
+            .tones: tiles.map { tiles in SIMD2(Int(tiles.columns), Int(tiles.rows)) }, .patches: patches.map { patches in SIMD2(Int(patches.columns), Int(patches.rows)) }
+        ]
+        let tables = try sizes.compactMapValues(\.self).mapValues { size throws(RenderingError) in
+            try ImageGPU.texture(on: renderer.device, width: size.x, height: size.y, format: .rgba32Float, storage: .shared, usage: [.shaderRead, .shaderWrite])
+        }
+        let bins = scope.map { scope in Int(scope.drawing.scope.columns) * Int(scope.drawing.scope.rows) * Int(scope.drawing.scope.planes) } ?? 0
+        let empty = [UInt32](repeating: 0, count: bins)
+        let tallies = try renderer.device.buffer(copying: empty.span)
+        let writing = tables.mapValues { table in Pass.Plan.Resource.texture(table) }.merging(bins == 0 ? [:] : [.tallies: .buffer(tallies)]) { table, _ in table }
+        _ = try await renderer.run([.plan(asked.plan(of: picture, reading: reading, writing: writing))])
+        let texels = tables.mapValues(ImageGPU.texels)
+        let colors = texels[.palette] ?? []
+        return Answers(
+            readings: (texels[.readings] ?? []).chunks(ofCount: Int(measured_columns)).map(Reading.init), ranks: texels[.ranks] ?? [],
+            palette: zip(colors.prefix(colors.count / 2), colors.dropFirst(colors.count / 2)).filter { color, _ in color.w > 0 }.map { color, place in
+                (color: SIMD3(color.x, color.y, color.z), share: color.w, place: SIMD2(place.x, place.y))
+            }, tallies: unsafe Array(UnsafeBufferPointer(start: tallies.contents().assumingMemoryBound(to: UInt32.self), count: bins)), tones: texels[.tones] ?? [],
+            patches: texels[.patches] ?? [])
     }
 
     public static func digest(of picture: any MTLTexture, using renderer: Renderer) async throws(RenderingError) -> SIMD4<UInt32> {
@@ -89,6 +148,18 @@ public import simd
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RasterRevision {
+    public func answers(
+        longestSide: Int? = nil, using renderer: Renderer, to question: (Imaging_measured) throws(RenderingError) -> PictureMeasurement
+    ) async throws(RenderingError) -> PictureMeasurement.Answers {
+        let color = PixelContract(keeping: layout)
+        let texture = try await renderer.imageContext(color: color).picture(of: self, longestSide: longestSide).texture
+        var pixels = Imaging_measured(.channels, of: texture, light: color.drawableColorSpace.gamut.luminanceWeights)
+        pixels.coverage = 1
+        return try await question(pixels).answers(of: texture, using: renderer)
+    }
+}
 
 extension imaging_measures {
     public static let channels = Self(x: .red, y: .green, z: .blue, w: .light)

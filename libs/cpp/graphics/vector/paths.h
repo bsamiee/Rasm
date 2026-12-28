@@ -82,7 +82,8 @@ typedef struct SUBJECT(form) vector_width {
 
 typedef struct SUBJECT(form) vector_nib {
     float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the pen is narrower one way than the other, 0 for a round pen and 1 for an edge") USUAL(0.0F, 0.95F);
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of its broad side, held to the page however the path turns, and to the screen on a ribbon");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of its broad side, held to the page however the path turns, and to the screen on a ribbon")
+        USUAL(-3.1415927F, 3.1415927F);
 } vector_nib;
 
 typedef struct SUBJECT(form) vector_end {
@@ -230,10 +231,10 @@ typedef struct SUBJECT(variation) vector_hand {
     float bow PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the arc a straight line bends into, as a share of its length") USUAL(0.0F, 0.011F);
     float wobble PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Deviation of the hand from its way, slow and fast together. A faster hand draws the same wobble longer") USUAL(0.0F, 0.00014F);
     float altitude PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Angle between the pen and the page") USUAL(0.89F, 1.08F);
-    float azimuth PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the pen leans in at the origin of the page");
+    float azimuth PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the pen leans in at the origin of the page") USUAL(-3.1415927F, 3.1415927F);
     float azimuth_drift PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Radians by which that direction turns for each meter to the right") USUAL(0.0F, 1.48F);
     float sway PARAMETER(parameter_unit_radian, 0.0F, 1.0F, "Deviation of both angles within a line") USUAL(0.03F, 0.07F);
-    float roll PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the pen about its own length");
+    float roll PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the pen about its own length") USUAL(-3.1415927F, 3.1415927F);
     float twist PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Deviation of the roll within a line") USUAL(0.044F, 0.11F);
     uint32_t seed SEED("Another hand drawing the same paths. The seed of a path keeps its own line");
 } vector_hand;

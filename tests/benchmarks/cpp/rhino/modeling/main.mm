@@ -21,8 +21,8 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
@@ -33,6 +33,8 @@
 #include "rhino/modeling/morphs.h"
 #include "rhino/modeling/subds.h"
 #include "rhino_host/runtime.hpp"
+
+using data::outcomes::require;
 
 namespace bench {
 
@@ -92,14 +94,14 @@ auto caged_morph(std::mt19937& engine) -> std::expected<Caged_morph, std::string
     cage = ON_NurbsCage{
         ON_BoundingBox{ON_3dPoint{-half_extent, -half_extent, -half_extent}, ON_3dPoint{half_extent, half_extent, half_extent}}, cage_order, cage_order, cage_order, cage_order, cage_order, cage_order
     };
-    return rhino::values::require(ON_GetCageXform(cage, control.m_nurbs_cage0), rhino::values::Rhino_error::invalid)
+    return require(ON_GetCageXform(cage, control.m_nurbs_cage0), rhino::values::Rhino_error::invalid)
         .and_then([&] {
             return data::outcomes::each(std::views::indices(cage.CVCount()), [&](int index) {
                 const auto [r, s, t] = std::array{index % cage_order, index / cage_order % cage_order, index / cage_order / cage_order};
                 ON_3dPoint point;
                 const bool held = cage.GetCV(r, s, t, point);
                 const auto jitter = [&engine] { return std::uniform_real_distribution<>{-1.0, 1.0}(engine); };
-                return rhino::values::require(held && cage.SetCV(r, s, t, point + ON_3dVector{jitter(), jitter(), jitter()}), rhino::values::Rhino_error::invalid);
+                return require(held && cage.SetCV(r, s, t, point + ON_3dVector{jitter(), jitter(), jitter()}), rhino::values::Rhino_error::invalid);
             });
         })
         .and_then([&] {

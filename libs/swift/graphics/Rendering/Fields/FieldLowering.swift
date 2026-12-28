@@ -15,7 +15,7 @@ public struct FieldRefusal: Error, Equatable {
     package var overflowing: Field? {
         switch cause {
         case .steps, .places: field
-        case .none, .type, .order, .record, .list, .distribution, .capacity, .memory: nil
+        case .none, .type, .order, .record, .list, .distribution, .picture, .capacity, .memory: nil
         }
     }
 }

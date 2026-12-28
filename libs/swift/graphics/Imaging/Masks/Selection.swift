@@ -75,10 +75,7 @@ extension imaging_canvas {
     ) throws(RenderingError) -> Pass.Plan {
         let (record, pictures) = try field.chain(on: self, over: matte, made: made)
         try RenderingError.require(!record.readsContent || picture != nil, .requiredInput)
-        let followed = pictures.enumerated().compactMap { index, texture in
-            imaging_selection_role(rawValue: imaging_selection_role.followed.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(texture))) }
-        }
-        let reading = Dictionary(uniqueKeysWithValues: followed).merging([.picture: picture.map { .texture($0) }]) { _, canvas in canvas }
+        let reading = try imaging_selection_role.followed.resources(following: pictures, beside: [.picture: picture])
         return Pass.Plan(reading: reading, writing: [.matte: .texture(matte)], library: .imaging) { request, storage, size, refusal in
             unsafe record.chain.withUnsafeBytes { chain in
                 unsafe withUnsafePointer(to: imaging_selection(canvas: self, fields: chain.baseAddress)) { selection in unsafe imaging_selection_plan(selection, request, storage, size, refusal) }

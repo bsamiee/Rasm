@@ -201,14 +201,11 @@ static inline auto luminance(const metal::vec<T, 4> color, const float3 weights 
     return luminance(unpremultiply(color).rgb, weights);
 }
 
-static inline auto soft_knee(const float level, const float threshold, const float knee) -> float {
-    const float rise = metal::max(knee - metal::abs(level - threshold), 0.0F);
-    return metal::max(level - threshold, 0.0F) + (knee > 0.0F ? 0.25F * rise * (rise / knee) : 0.0F);
-}
-
 static inline auto bright_light(const float3 color, const float threshold, const float knee) -> float3 {
     const float peak = metal::max3(color.r, color.g, color.b);
-    const float passed = soft_knee(peak, threshold, metal::min(knee, threshold));
+    const float bend = metal::min(knee, threshold);
+    const float rise = metal::max(bend - metal::abs(peak - threshold), 0.0F);
+    const float passed = metal::max(peak - threshold, 0.0F) + (bend > 0.0F ? 0.25F * rise * (rise / bend) : 0.0F);
     return peak > 0.0F && passed > 0.0F ? color * (metal::isinf(peak) ? 1.0F : passed / peak) : float3(0.0F);
 }
 

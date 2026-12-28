@@ -138,7 +138,10 @@ public sealed record CircularArc {
 
     public Complex At(double t) => t is 1d ? End : IsLine ? Start + (End - Start) * t : Start + Turned(Start - Center, t * Sweep);
 
-    public Complex Tangent(double t) => IsLine ? (End - Start) / Length : Complex.ImaginaryOne * double.Sign(Sweep) * ((At(t) - Center) / Radius);
+    [Description("Way travelled as t rises by one at the pace held at t, the whole line where it is one")]
+    public Complex Velocity(double t) => IsLine ? End - Start : Complex.ImaginaryOne * Sweep * (At(t) - Center);
+
+    public Complex Tangent(double t) => Velocity(t) / Length;
 
     public Complex Normal(double t) => Complex.ImaginaryOne * Tangent(t);
 

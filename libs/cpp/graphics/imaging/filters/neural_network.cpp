@@ -104,7 +104,8 @@ auto carried(const imaging_neural_network& network, const scheduling_request& re
 // --- [LAYERS]
 
 auto kept_weights(Plan& plan, const imaging_neural_pass& pass, std::span<const float> weights, std::uint32_t role) -> Resource {
-    const auto content = scheduling::buffer(std::uint64_t{neural_stored_count(pass)} * neural_weight_size);
+    const auto numbers = (neural_row_weights(pass) + pass.layer.hidden + 1U) * pass.layer.width;
+    const auto content = scheduling::buffer(std::uint64_t{numbers} * neural_weight_size);
     return plan.prepared(role, content, [&](Plan& made) {
         const auto stored = made.result(role, content);
         made.update(
@@ -139,7 +140,9 @@ auto planned(const imaging_neural_network& network, const scheduling_request& re
         const auto made = std::views::indices(layer.targets) | std::views::transform([&](std::uint32_t target) {
             return !last ? plan.scratch(content) : grade ? cells : plan.result(imaging_neural_role_target + target, any);
         }) | std::ranges::to<std::vector>();
-        std::vector arguments{storage(1U, kept_weights(plan, pass, own, imaging_neural_role_weights + index)), memory(0U, neural_scratch_bytes(pass))};
+        std::vector arguments{
+            storage(1U, kept_weights(plan, pass, own, imaging_neural_role_weights + index)), memory(0U, std::uint64_t{pass.inputs + pass.layer.width} * neural_rows * neural_weight_size)
+        };
         arguments.append_range(std::views::indices(layer.targets) | std::views::transform([&](std::uint32_t target) {
             auto written = texture(target, made[target], scheduling_access_written);
             written.plane = last && grade ? target + 1U : 0U;

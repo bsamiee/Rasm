@@ -43,6 +43,23 @@ typedef struct SUBJECT(joints) material_split {
 #endif
 } material_split;
 
+#ifdef __METAL_VERSION__
+struct Folded_sheet {
+    Dual<2> rise MEANING("Meters its folds stand over the sheet laid flat") = 0.0F;
+    Dual<2> outside MEANING("Meters to the nearest opening torn along a fold, below 0 inside it") = INFINITY;
+    float2 drawn MEANING("Step from here, in the frame of the slopes, to the matter that lay here before") = 0.0F;
+    float open MEANING("Share of the pixel torn open") = 0.0F;
+    float worn MEANING("Share of the face broken") = 0.0F;
+    float away MEANING("Meters to the nearest crease or crushed ridge") = INFINITY;
+
+    auto tented() const -> float {
+        constexpr float spanned = 4.0F;
+        const float reached = safe_div(away, spanned * metal::max(rise.value, 0.0F), INFINITY);
+        return metal::max(rise.value, 0.0F) * metal::exp(-reached * reached);
+    }
+};
+#endif
+
 typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_folding {
     Sheet_crease_rows folds MEANING("Folds in the order they were made, each with the angle it was folded to");
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point those folds are measured from");
@@ -68,6 +85,11 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_folding {
     float pressing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the finer relief pressed flat beside a fold");
     uint32_t seed SEED("Draw of the sheet");
     STAGE
+#ifdef __METAL_VERSION__
+    auto laid(const Surface_state held) const -> Folded_sheet;
+
+    auto over(const Surface_state held, const Folded_sheet folded) const -> Surface_state;
+#endif
 } material_folding;
 
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
@@ -132,9 +154,7 @@ MEANING("Breaks the face over a share of the surface, its tufts standing out of 
                 roughness,
                 float4(sheet.coat.rgb, sheet.coat.a * left),
                 sheet.film_weight * left);
-        const Band_spectrum dirt = Pigment::from(float3(grime)).absorption * gathered;
-        const auto fibrous = [&] { return shading::repigmented(bared, [&](const Pigment own) { return Pigment{own.absorption + dirt * own.scattering, own.scattering * (1.0F + whitening)}; }); };
-        return whitening + gathered <= 0.0F ? bared : sheet.transmission.a > 0.0F ? turbid(bared, dirt.color(), whitening) : fibrous();
+        return turbid(bared, whitening, Pigment::from(float3(grime)).absorption * gathered);
     };
     const auto torn = [&] { return held.with<&Surface_state::surface, &Surface_state::wear>(phase_mixed(sheet, opened(), broken.value), metal::max(held.wear, broken.value)).raised(broken * nap); };
     return broken.value > 0.0F ? torn() : held;
@@ -163,7 +183,7 @@ MEANING("Nearer of an opening along the nearest fold and the hole at its crossin
 
 // --- [FOLDING]
 
-inline auto material_folding::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_folding::laid(const Surface_state held) const -> Folded_sheet {
     constexpr float flattest = 0x1p-10F;
     constexpr float farthest = 4.0F;
     const Surface_location at = held.stock;
@@ -194,12 +214,18 @@ inline auto material_folding::operator()(const Surface_state held) const -> Surf
     const float bent = crease_wear * metal::saturate(safe_div(fallen.value, creases.depth));
     const float lined = companion_wear * metal::saturate(safe_div(beside.value, companions.depth));
     const float worn = 1.0F - (1.0F - found.strain) * (1.0F - bent) * (1.0F - lined) * (1.0F - crossing_wear * found.crossing) * (1.0F - rim);
-    const Surface_state broken = face(held, worn, branch(seed, ~1U));
+    return {.rise = found.height + (beside + fallen) * left - pressed, .outside = gash.outside, .drawn = found.drawn, .open = gash.share.value, .worn = worn, .away = metal::abs(found.away.value)};
+}
+
+inline auto material_folding::over(const Surface_state held, const Folded_sheet folded) const -> Surface_state {
+    const Surface_state broken = face(held, folded.worn, branch(seed, ~1U));
     return broken
         .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::displacement>(
-            with<&metal_surface_properties::opacity>(broken.surface, broken.surface.opacity * (1.0F - gash.share.value)), max(held.edge, -gash.outside), held.displacement - found.drawn)
-        .raised(found.height + (beside + fallen) * left - pressed);
+            with<&metal_surface_properties::opacity>(broken.surface, broken.surface.opacity * (1.0F - folded.open)), max(held.edge, -folded.outside), held.displacement - folded.drawn)
+        .raised(folded.rise);
 }
+
+inline auto material_folding::operator()(const Surface_state held) const -> Surface_state { return over(held, laid(held)); }
 
 // --- [TEARING]
 

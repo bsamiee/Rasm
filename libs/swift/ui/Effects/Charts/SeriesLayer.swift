@@ -14,7 +14,7 @@ public import VectorLayout
 @MemberwiseInit(.public) public struct SeriesLayer: ChartLayer {
     @MemberwiseInit(.public) public struct Halo: Equatable, Sendable {
         public var width: Float
-        public var color: LayerColor
+        public var color: EffectColor
     }
 
     @MemberwiseInit(.public) public struct Line: Equatable, Sendable {
@@ -23,7 +23,7 @@ public import VectorLayout
         public var width: Float = 2
         public var style: VectorStrokeStyle = .standard
         public var medium: vector_medium? = nil
-        public var color: LayerColor = .theme(\.primaryInk)
+        public var color: EffectColor = .theme(\.primaryInk)
         public var halo: Halo? = nil
     }
 
@@ -52,8 +52,8 @@ public import VectorLayout
     public var bar: Double = 3
     public var gap: Double = 1
     public var playhead: Float = 0
-    public var played: LayerColor
-    public var remaining: LayerColor
+    public var played: EffectColor
+    public var remaining: EffectColor
     public var contrast: Float = 0.35
 }
 
@@ -136,8 +136,8 @@ extension SeriesLayer {
 
     private func drawn(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         try RenderingError.require(bands.allSatisfy { band in lines.indices.contains(band.upper) && band.lower.map(lines.indices.contains) ?? true }, .parameters)
-        let inks = lines.map { line in line.color.linear(in: page.context) }
-        let halos = lines.map { line in line.halo?.color.linear(in: page.context) }
+        let inks = lines.map { line in line.color.sRGB(in: page.context) }
+        let halos = lines.map { line in line.halo?.color.sRGB(in: page.context) }
         let gathers = lines.contains { line in line.medium != nil } || (inks + halos.compactMap(\.self)).contains { ink in ink.w < 1 }
         let layers = (gathers ? 2 : 1) * (lines.contains { line in line.halo != nil } ? 2 : 1)
         let pieces = Int(vector_ribbon_group_limit) * Int(vector_ribbon_group_pieces) / layers
@@ -234,7 +234,7 @@ extension WaveformLayer {
         let scale = frame.across.scale
         func bucket(_ value: Float) -> Double { Double(scale.coordinate(of: value) / reduced.plan.size - reduced.plan.first) }
         let across = ChartAxis(from: bucket(scale.lowest), to: bucket(scale.highest))
-        let (past, ahead) = (played.linear(in: page.context), remaining.linear(in: page.context))
+        let (past, ahead) = (played.sRGB(in: page.context), remaining.sRGB(in: page.context))
         func layer(from low: ChartColumn, to high: ChartColumn, colored colors: (SIMD4<Float>) -> SIMD4<Float>) -> BarLayer {
             let stops = [(0, past), (playhead, past), (playhead, ahead), (1, ahead)].map { share, color in ColorScale.Stop(share: held(share, in: 0...1), color: .light(colors(color))) }
             let edge = chart_edge(corners: SIMD4(repeating: Float(bar) / 2), gap: SIMD2(Float(gap), 0), least: SIMD2(0, Float(page.pixel)))

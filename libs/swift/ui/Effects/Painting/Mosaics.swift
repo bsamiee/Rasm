@@ -20,15 +20,15 @@ internal import Synchronization
     public var block: EffectLength? = nil
     public var joint: EffectLength? = nil
     public var bevel: EffectLength? = nil
-    public var grout: Color? = nil
+    public var grout: EffectColor? = nil
     public var laid: [imaging_mosaic_role: any MTLTexture] = [:]
     public var guides: RowGuides = RowGuides()
 
     public var drivers: EffectDriver { guides.drivers }
 
-    private var joints: Color { grout ?? Color(light: work.setting.grout, opacity: work.setting.covering) }
+    private var joints: EffectColor { grout ?? .light(work.setting.grout, opacity: work.setting.covering) }
 
-    public var authoredColors: Set<Color> { [joints] }
+    public var authoredColors: [EffectColor] { [joints] }
 
     public static func == (left: Self, right: Self) -> Bool {
         identical(left.work, right.work) && (left.block, left.joint, left.bevel, left.grout, left.guides) == (right.block, right.joint, right.bevel, right.grout, right.guides)
@@ -44,7 +44,7 @@ internal import Synchronization
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let grout = frame.context.resolveRGBA(joints)
+        let grout = joints.displayP3(in: frame.context)
         let placed = placed(in: grout, over: frame)
         let isGrid = placed.arrangement == .lattice && laid.isEmpty && placed.cuts.scatter == 0 && placed.cuts.wander == 0
         return EffectDraw(
@@ -98,15 +98,15 @@ internal import Synchronization
     public var page: imaging_glyph_page = .terminal
     public var glyphs: Glyphs = .characters(" .:-=+*#%@")
     public var cell: EffectLength? = nil
-    public var text: Color? = nil
-    public var paper: Color? = nil
+    public var text: EffectColor? = nil
+    public var paper: EffectColor? = nil
     public var guides: RowGuides = RowGuides()
 
     public var drivers: EffectDriver { guides.drivers }
 
-    private var colors: [Color] { [text ?? Color(light: page.text, opacity: page.inking), paper ?? Color(light: page.paper, opacity: page.covering)] }
+    private var colors: [EffectColor] { [text ?? .light(page.text, opacity: page.inking), paper ?? .light(page.paper, opacity: page.covering)] }
 
-    public var authoredColors: Set<Color> { Set(colors) }
+    public var authoredColors: [EffectColor] { colors }
 
     private func size(over frame: EffectFrame) -> Float { max(frame.share(of: cell) ?? page.size, frame.pixelShare) }
 
@@ -125,7 +125,7 @@ internal import Synchronization
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (inks, sheet) = (colors.map(frame.context.resolveRGBA), sheet(over: frame))
+        let (inks, sheet) = (colors.map { color in color.displayP3(in: frame.context) }, sheet(over: frame))
         let placed = placed(in: inks, setting: sheet, over: frame)
         let isRanked = placed.course.following == 0 && placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .glyph_coloring_code_per_cell
         return EffectDraw(
@@ -166,10 +166,6 @@ internal import Synchronization
 
 extension GlyphMosaic.Glyphs {
     public static func characters(_ characters: String, font: String? = nil) -> Self { .text(characters.map { character in String(character) }, font: font) }
-}
-
-extension Color {
-    internal init(light: packed_float3, opacity: Float) { self.init(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z), opacity: Double(opacity)) }
 }
 
 extension EffectFrame {
@@ -249,5 +245,3 @@ extension GlyphMosaic.Sheet {
             bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big))
     }
 }
-
-extension imaging_glyph_page: NativeRecord {}

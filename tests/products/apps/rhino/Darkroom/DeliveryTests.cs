@@ -18,6 +18,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.UI.Notices;
@@ -73,7 +74,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
 
     [Fact]
     public async Task AnExrHoldsTheLightOfTheViewsOwnLookWithoutItsDisplayGradeAndTheCameraOfItsWindow() {
-        Look.Stack bright = new(Guid.NewGuid(), "Bright", LookPlace.Document, EffectCatalog.Standard.Initial.Applied(
+        Look.Stack bright = new(Guid.NewGuid(), "Bright", RenderSettingsSource.Stored, EffectCatalog.Standard.Initial.Applied(
             new EffectEdit.Insert(EffectSamples.Entry(new SceneExposure(1f))), new EffectEdit.Insert(EffectSamples.Entry(Posterize.Default))).ThrowIfFail());
         QueuedRender shot = Studio.Shot("Light") with { Look = Some(bright.Id) };
         (RhinoDoc doc, CameraView camera, Seq<KeptGeneration> kept) = await studio.PhotographAsync(shot);
@@ -84,7 +85,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from pixels in print.Read(Rhino.Render.RenderWindow.StandardChannels.RGBA, Some(print.Source.Window))
             from settings in PlugInSettings.Stored.Read
             from undenoised in PlugInSettings.Stored.Held(settings with { DenoiseCompleted = false })
-            from files in Written(doc, capture, new LookLibrary([bright], hasStudioFolder: false), EffectChain.Empty, shot)
+            from files in Written(doc, capture, new LookLibrary([bright], []), EffectChain.Empty, shot)
             select (pixels, Assert.Single(files))).OnMainThread);
 
         Assert.Equal(ExrResult.Success, Exr.LoadEXR(file.To(), out float[] rgba, out int width, out int height));
@@ -178,7 +179,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from moved in IO.lift(() => viewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
             from journal in atomIO(Seq<(int Done, int Total)>())
             from listed in ViewList.Of(doc).Write(new Commit<ViewList>("List both views", _ => queue))
-            from graded in StackEffect.Of<GradeEffect>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => grade))
+            from graded in EffectList.Source<GradeEffect, EffectChain>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => grade))
             from index in KeptFrames.ReadIndex([chosen.Id, other.Id])
             from planned in DeliveryPlan.Of(room with {
                 Stack = grade,

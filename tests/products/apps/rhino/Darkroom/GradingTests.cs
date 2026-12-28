@@ -30,7 +30,7 @@ public sealed class GradingTests(Fixtures fixtures) {
         Effect formation = EffectSamples.Entry(ImageFormation.Default);
         Effect print = EffectSamples.Entry(Posterize.Default);
         Workspace room = Studio.Room(doc) with { Stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail() };
-        Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(use(Rasm.Editing.Store.Open(StateSource.Held(room), new(CultureInfo.InvariantCulture)))
+        Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(use(StateSource.Held(room).Open(new(CultureInfo.InvariantCulture)))
             .Bind(static store => store.Now).Bracket());
         Property<Workspace, Seq<Effect>> films = EffectRows.Films(snapshot, new Arrangement.List()).Member;
 

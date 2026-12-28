@@ -1,0 +1,1 @@
+{ "Imaging_flow": { "footage": { "title": "Footage", "source": "Estimated", "contrast": 0.004, "outlier": 0.12, "reach": 0.12, "tolerance": 0.5, "relative": 0.02, "cut": 0.25, "steps": 3 } } }

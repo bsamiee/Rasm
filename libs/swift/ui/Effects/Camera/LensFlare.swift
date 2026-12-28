@@ -5,17 +5,18 @@ internal import Foundation
 public import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
-internal import Rendering
+@unsafe @preconcurrency internal import Metal
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LensFlare: DrawnEffect {
+@MemberwiseInit(.public) public struct LensFlare: RenderedEffect {
     @MemberwiseInit(.public) public struct Lamp: Equatable, Sendable {
         public var position: LayerPosition = .pointer(resting: UnitPoint(x: 0.3, y: 0.4))
         public var intensity: Float = 1
-        public var tint: Color = .white
+        public var tint: EffectColor = .white
         public var radius: Float = 0.0533
         public var measured: Float = 0
         public var look: ImageFlare? = nil
@@ -33,33 +34,56 @@ public import SwiftUI
         let moves = shimmersPerSecond != 0 || looks.contains { look in look.elements.contains { element in element.shimmer != 0 } }
         return lamps.reduce(moves ? .clock : []) { held, lamp in held.union(lamp.position.drivers) }
     }
-    public var authoredColors: Set<Color> { Set(lamps.map(\.tint)) }
+    public var authoredColors: [EffectColor] { lamps.map(\.tint) }
 
-    public func draw(in frame: EffectFrame) -> EffectDraw {
+    private func flares(in frame: EffectFrame, scale pixels: CGFloat = 1) -> [ImageFlare] {
         let size = frame.bounds.size
         let unit = Float(frame.points(scale)) / Float(max(1, min(size.width, size.height)))
-        let looks = self.looks
-        let firstRows = looks.map(\.elements.count).reductions(0, +)
-        let rows = looks.flatMap(\.elements).map { element in
-            var row = element.scaled(by: unit)
-            row.shimmer += Float(shimmersPerSecond)
-            row.seed &+= seed
-            return row
+        let shown = lamps.prefix(Int(imaging_lamp_limit))
+        let groups = [(look, shown.filter { lamp in lamp.look == nil })] + shown.compactMap { lamp in lamp.look.map { look in (look, [lamp]) } }
+        return groups.filter { _, lamps in !lamps.isEmpty }.map { look, lamps in
+            var drawn = look
+            (drawn.flare.lens.pupil, drawn.flare.seconds) = (look.flare.lens.pupil.closed(), Float(frame.context.time))
+            drawn.elements = look.elements.map { element in
+                var row = element.scaled(by: unit)
+                row.shimmer += Float(shimmersPerSecond)
+                row.seed &+= seed
+                return row
+            }
+            drawn.lamps = lamps.map { lamp in
+                let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), lamp.tint.sRGB(in: frame.context))
+                var source = imaging_lamp(
+                    at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: max(lamp.intensity, 0) * color.w * SIMD3(color.x, color.y, color.z), radius: max(unit * lamp.radius, 0))
+                source.measured = min(max(lamp.measured, 0), 1)
+                return source
+            }
+            drawn.shafts.lamp = drawn.lamps[0]
+            return drawn
         }
-        let owned = lamps.map { lamp in lamp.look == nil ? 0 : 1 }.reductions(0, +).dropFirst()
-        let seen = zip(lamps, owned).prefix(Int(imaging_lamp_limit)).map { lamp, own in
-            let place = lamp.look == nil ? 0 : own
-            let color = frame.context.resolveLinearSRGB(lamp.tint)
-            var flare = looks[place].flare
-            (flare.lens.pupil, flare.seconds, flare.elements) = (flare.lens.pupil.closed(), Float(frame.context.time), UInt32(looks[place].elements.count))
-            var source = imaging_lamp(
-                at: lamp.position.point(in: size, following: frame.context.interaction), light: max(lamp.intensity, 0) * color.w * SIMD3(color.x, color.y, color.z), radius: max(unit * lamp.radius, 0))
-            source.measured = min(max(lamp.measured, 0), 1)
-            return effect_flare_lamp(flare: flare, lamp: source, first: UInt32(firstRows[place]))
+    }
+
+    public func draw(in frame: EffectFrame) -> EffectDraw {
+        let flares = flares(in: frame)
+        let seen = zip(flares, flares.map(\.elements.count).reductions(0, +)).flatMap { look, first in
+            var flare = look.flare
+            flare.elements = UInt32(look.elements.count)
+            return look.lamps.map { lamp in effect_flare_lamp(flare: flare, lamp: lamp, first: UInt32(first)) }
         }
         return EffectDraw(
-            effect_flare(lamps: UInt32(seen.count)), payload: Data(elements: seen) + Data(elements: rows), reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? size : .zero, spread: .zero,
-            dithers: true, refusal: looks.contains(where: \.readsTextures) ? .textureInputs : nil)
+            effect_flare(lamps: UInt32(seen.count)), payload: Data(elements: seen) + Data(elements: flares.flatMap(\.elements)),
+            reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true, refusal: flares.contains(where: \.readsTextures) ? .textureInputs : nil)
+    }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let flares = flares(in: frame, scale: 1 / frame.context.pixelLength)
+        return try flares.contains(where: \.readsTextures)
+            ? EffectLibrary.filter(Self.self, source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, graph throws(RenderingError) in
+                let steps = try flares.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: input, label: "Effects.Flare") }
+                return zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in
+                    .plan(flare.plan(in: flare.lamps.contains { lamp in lamp.measured > 0 } ? input : nil, casting: input, over: ends.0, into: ends.1))
+                }
+            } : draw(in: frame).encode(textures, in: frame, into: &graph)
     }
 }
 

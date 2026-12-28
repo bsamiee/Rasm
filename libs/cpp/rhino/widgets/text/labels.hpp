@@ -7,13 +7,12 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <tuple>
 #include <vector>
 
 #include "lettering.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/rows.hpp"
 
 namespace rhino::widgets {
@@ -92,8 +91,6 @@ struct Caption {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline constexpr auto claim_of = [](const Candidate& held) static noexcept { return std::tuple{held.claim, held.part, held.primitive}; };
 
 constexpr auto candidate_key_of(const Candidate& held) noexcept -> Candidate_key { return {.claim = held.claim, .part = held.part, .primitive = held.primitive, .run = held.run}; }
 

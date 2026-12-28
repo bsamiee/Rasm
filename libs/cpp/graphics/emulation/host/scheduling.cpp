@@ -36,7 +36,7 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
-#include "graphics/shading/texture_memory.h"
+#include "graphics/shading/textures.h"
 
 #pragma clang assume_nonnull begin
 

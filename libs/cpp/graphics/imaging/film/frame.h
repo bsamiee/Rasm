@@ -13,7 +13,7 @@ typedef enum __attribute__((enum_extensibility(closed))) film_stage_code : uint3
 typedef struct SUBJECT(form) Film_gauge {
     packed_float2 picture PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Width and height of the picture on the film") LANES("width", "height") USUAL(1000.0F, 3.0e+5F);
     float pitch PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0e+5F, "Travel of the film from one picture to the next");
-    float travel PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction in the picture in which the next frame lies, 0 below it and a quarter turn beside it");
+    float travel PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction in the picture in which the next frame lies, 0 below it and a quarter turn beside it") USUAL(-3.1415927F, 3.1415927F);
     float rate PARAMETER(parameter_unit_hertz, -1000.0F, 1000.0F, "Frames shown each second, below 0 for film that runs backward") USUAL(12.0F, 60.0F);
 } Film_gauge;
 

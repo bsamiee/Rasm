@@ -83,8 +83,8 @@ public sealed partial record GlareScene : IEffect<GlareScene> {
     private Fin<Picture> Starred(Diffraction star, Picture light, Option<Picture> coverage, EffectContext context) {
         Picture bright = new Picture.Filtered(light, new ImageFilter.BrightPass(Glare.Threshold, Glare.Knee) { From = coverage });
         Vector3 gain = float.Exp2(Highlights) * context.Working.Linear(Glare.Tint).AsVector3();
-        return new PointSpread.Diffraction(star.Iris, star.Radius * context.Canvas.ShortSide, context.Working, star.Dispersion) { Glass = star.Glass }
-            .Convolved(new Picture.Point(bright, new ColorTransform.Affine(Matrix4x4.CreateScale(gain))), context.Extent, WrapMode.Black)
+        return new PointSpread.Diffraction(star, context.Working)
+            .Convolved(new Picture.Point(bright, new ColorTransform.Affine(Matrix4x4.CreateScale(gain))), context.Canvas, WrapMode.Black)
             .Map(Picture (spread) => new Picture.Filtered(light, new ImageFilter.Residual(bright, spread)));
     }
 

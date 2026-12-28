@@ -1,4 +1,5 @@
 #include "drops.h"
+#include "graphics/effects/scene.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -236,9 +237,7 @@ template <typename State, typename Step>
         const float2 texels = float2(texture_extent(light));
         const float density = texels.x / (seen.z * size.x);
         const float widest = 0.25F * metal::max(texels.x, texels.y);
-        const auto shown = [&](const float2 shift, const float across) {
-            return light.sample(smooth, ((at + shift) / size - seen.xy) / seen.zw, metal::level(metal::log2(metal::max(metal::min(across, widest), 1.0F))));
-        };
+        const auto shown = [&](const float2 shift, const float across) { return seen_wide(light, smooth, ((at + shift) / size - seen.xy) / seen.zw, metal::min(across, widest)); };
         const auto turned = [&](const uint2 pixel) {
             const float4 water = form.read(pixel);
             const float3 normal = metal::normalize(float3(-water.yz, 1.0F));

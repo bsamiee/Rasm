@@ -145,6 +145,43 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     output[index] = packed_float3(drawn.distance, drawn.width, shape_coverage(drawn, 0.0F, 1.0F));
 }
 
+struct Limb_picture {
+    uint side;
+    float width MEANING("Texels from one side of the limb to the other");
+
+    auto get_width(const uint level = 0U) const -> uint { return side >> level; }
+
+    auto get_height(const uint level = 0U) const -> uint { return side >> level; }
+
+    auto get_num_mip_levels() const -> uint { return metal::ctz(side) + 1U; }
+
+    auto read(const uint2 at, const uint level = 0U) const -> float4 {
+        const float texel = float(1U << level);
+        const float from = float(at.x) * texel - 0.5F * float(side);
+        const float to = from + texel;
+        return float4(0.5F * (to * metal::abs(to) - from * metal::abs(from)) / texel - 0.5F * width);
+    }
+};
+
+[[kernel]] void traced_probe(device packed_float2* output [[buffer(0)]],
+    const device metal_field_instruction_parameters* steps [[buffer(1)]],
+    const device packed_float2* rows [[buffer(2)]],
+    constant float& width [[buffer(3)]],
+    uint index [[thread_position_in_grid]]) {
+    const Limb_picture limb{256U, width};
+    const float2 row = float2(rows[index]) / float(limb.side);
+    const Dual<2> x(row.x, float2(row.y, 0.0F));
+    const Dual<2> y(0.0F, float2(0.0F, row.y));
+    const auto pictures = [&](const metal_field_instruction_parameters step, const Dual<2>& across, const Dual<2>& up) { return picture_distance(limb, step, across, up); };
+    const auto drawn = [&](const uint first, const uint last) {
+        const auto held = fold(Steps<3U>(last - first), Shape_stack<Dual<2>, metal::make_integer_sequence<ushort, 2>>{}, [&](const uint step, const auto stack) {
+            return stack.after(steps[first + step], x, y, pictures);
+        });
+        return Shape_contour::of(held.samples[0]).area();
+    };
+    output[index] = packed_float2(drawn(1U, 2U), drawn(0U, 3U));
+}
+
 [[kernel]] void outline_probe(
     device packed_float4* output [[buffer(0)]], constant packed_float4& rectangle [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const float4 held(rectangle);

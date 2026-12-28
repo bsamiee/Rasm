@@ -16,16 +16,18 @@
 #include <type_traits>
 #include <utility>
 
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "display_lists.h"
+#include "display_lists.hpp"
 #include "evaluations.hpp"
-#include "lists.h"
-#include "lists.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rows.hpp"
 
+using data::outcomes::all;
 using data::outcomes::each;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -245,7 +247,7 @@ auto words_of(const Rows& rows, const rhino_operation& operation) {
 }
 
 auto advance(const Rows& rows, const rhino_operation& operation, const Measurement& held) -> std::expected<Measurement, values::Rhino_error> {
-    return values::require(std::to_underlying(operation.kind) < steps.size(), values::Rhino_error::invalid).and_then([&] {
+    return require(std::to_underlying(operation.kind) < steps.size(), values::Rhino_error::invalid).and_then([&] {
         const Step& step = step_of(operation);
         const Operand operand = step.operand;
         const bool parted = addresses_part(operand);
@@ -258,9 +260,7 @@ auto advance(const Rows& rows, const rhino_operation& operation, const Measureme
         const bool offset = operation.kind != rhino_operation_kind_proximity || operation.second == 0U || operation.second == coordinates;
         const bool stated = (operation.kind != rhino_operation_kind_state || operation.second <= states) && (operation.kind != rhino_operation_kind_state_weight || (operation.second >> states) == 0U);
         const std::size_t inputs = operation.kind == rhino_operation_kind_proximity ? operation.second : operand == Operand::binary ? pair : 0U;
-        return values::all(values::require(valid && offset && stated, values::Rhino_error::invalid),
-            values::require(named, values::Rhino_error::out_of_range),
-            values::require(held.current >= inputs, values::Rhino_error::invalid))
+        return all(require(valid && offset && stated, values::Rhino_error::invalid), require(named, values::Rhino_error::out_of_range), require(held.current >= inputs, values::Rhino_error::invalid))
             .transform([&] {
                 const std::size_t current = held.current - inputs + 1U;
                 return Measurement{
@@ -292,34 +292,31 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
     return each(programs.reads, [&](auto& entry) {
         auto& [key, reads] = entry;
         const auto program = std::bit_cast<rhino_range>(key);
-        Measurement measurement{};
-        const auto step = [&](std::uint32_t at) {
-            return advance(rows, rows.operations[at], measurement).transform_error(refused_in(rhino_display_pool_operations, at)).transform([&measurement](const Measurement& next) {
-                measurement = next;
-            });
-        };
         const auto reason = refused_in(rhino_display_pool_operations, program.first);
-        return values::require(holds(rows.operations.size(), program), values::Rhino_error::out_of_range)
+        const auto step = [&rows](const Measurement& held, const rhino_operation& operation) { return advance(rows, operation, held); };
+        const auto accept = [&](const Measurement& measurement) {
+            const auto components = [operations = slice(rows.operations, program)](Operand operand) {
+                return operations
+                       | std::views::filter([operand](const rhino_operation& operation) { return step_of(operation).operand == operand; })
+                       | std::views::transform(&rhino_operation::component)
+                       | std::ranges::to<std::flat_set<std::uint32_t>>();
+            };
+            reads = Program_reads{
+                .parts = components(Operand::placed),
+                .components = components(Operand::component),
+                .digest = measurement.digest,
+                .sights = measurement.observation.sights,
+                .measures = measurement.observation.measures,
+                .varies = program.count != 0U
+            };
+            rows.stack = std::max(rows.stack, measurement.deepest);
+            rows.tracks_pointer = rows.tracks_pointer || measurement.observation.pointer;
+        };
+        return require(holds(rows.operations.size(), program), values::Rhino_error::out_of_range)
             .transform_error(reason)
-            .and_then([&] { return each(indices_of(program), step); })
-            .and_then([&] { return values::require(measurement.current == std::min(program.count, 1U), values::Rhino_error::invalid).transform_error(reason); })
-            .transform([&] {
-                const auto components = [operations = slice(rows.operations, program)](Operand operand) {
-                    return operations
-                           | std::views::filter([operand](const rhino_operation& operation) { return step_of(operation).operand == operand; })
-                           | std::views::transform(&rhino_operation::component)
-                           | std::ranges::to<std::flat_set<std::uint32_t>>();
-                };
-                reads = Program_reads{
-                    .parts = components(Operand::placed),
-                    .components = components(Operand::component),
-                    .digest = measurement.digest,
-                    .sights = measurement.observation.sights,
-                    .measures = measurement.observation.measures,
-                    .varies = program.count != 0U
-                };
-                rows.stack = std::max(rows.stack, measurement.deepest);
-                rows.tracks_pointer = rows.tracks_pointer || measurement.observation.pointer;
+            .and_then([&] { return data::outcomes::fold(slice(rows.operations, program), Measurement{}, step, reason); })
+            .and_then([&](const Measurement& measurement) {
+                return require(measurement.current == std::min(program.count, 1U), values::Rhino_error::invalid).transform_error(reason).transform([&] { accept(measurement); });
             });
     }).transform([&] {
         const auto operations_of = [&rows](std::uint64_t key) { return slice(rows.operations, std::bit_cast<rhino_range>(key)); };

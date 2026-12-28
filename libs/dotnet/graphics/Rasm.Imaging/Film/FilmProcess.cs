@@ -108,7 +108,7 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     [Description("How the film sticks, as its burn says where it has one")]
     public Option<FilmStop> Sticks => Burn.Map(static burn => burn.Stop) || Stop;
 
-    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Clock.Needs + new EffectNeeds { Images = Drawings, Time = Sticks.IsSome, Shot = Sticks.IsSome };
+    public EffectNeeds Needs => EffectNeeds.FromSettings(this) + Clock.Needs + new EffectNeeds { Images = Drawings, Time = Sticks.IsSome, Shot = Sticks.IsSome || Gauge.Runs };
 
     public Option<EffectReach> Reach(EffectContext context)
         => context.Reads.Filter(_ => Marked.Layers.IsEmpty).Bind(reads =>
@@ -117,8 +117,8 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         NodaTime.Duration time = Seen(context);
         return from process in Process.Admitted()
-               from scene in Sticks.Map(stop => stop.Scene(input, context, time)).IfNone((input, context))
-               from guide in Marked.Plane(input, context)
+               from scene in Gauge.Scene(input, context, Clock, Sticks)
+               from guide in Marked.Plane(scene.Input, scene.Context)
                from run in FilmRun.Of(context, time, context.Seeded(Seed), Drawings, guide)
                let film = new ImageFilter.Photographed(this, run, context.Working)
                let light = scene.Context.Decoded(scene.Input)

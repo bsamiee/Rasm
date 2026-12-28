@@ -34,7 +34,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(96, 64).ThrowIfFail();
 
     private static PixelFrame Painted(Vector4 color)
-        => new(default, s_extent, s_extent, FramePlanes.Light(Gamut.StandardRgb), PixelSamples.Fill(s_extent.Width, s_extent.Height, color));
+        => new(default, s_extent, s_extent, FrameImaging.Light(Gamut.StandardRgb), PixelSamples.Fill(s_extent.Width, s_extent.Height, color));
 
     [Fact]
     public void APaperFrameHasThePixelsItsSheetTakesAtTheStatedDensity() {

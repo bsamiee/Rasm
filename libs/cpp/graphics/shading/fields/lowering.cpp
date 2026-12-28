@@ -591,7 +591,15 @@ struct Lowering {
             chain.refused = chain.refused.or_else([&] { return absent ? std::optional{Refused{.cause = field_refusal_picture, .field = field + 1UZ}} : std::nullopt; });
             store(record,
                 at.offset,
-                field_picture_slot{.texture = nullptr, .path = nullptr, .content = slot.content, .form = slot.form, .slot = read && supplied ? chain.number(slot) : under ? slot.slot : 0U});
+                field_picture_slot{
+                    .texture = nullptr,
+                    .path = nullptr,
+                    .content = slot.content,
+                    .form = slot.form,
+                    .slot = read && supplied ? chain.number(slot)
+                            : under          ? slot.slot
+                                             : 0U
+                });
         });
         bytes.resize(held);
         bytes.append_range(record);

@@ -56,8 +56,6 @@ public struct SplatCloud: Sendable {
     }
 }
 
-extension effect_sprites: NativeRecord {}
-
 extension SplatCloud: Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.splats === rhs.splats && lhs.harmonics === rhs.harmonics && (lhs.count, lhs.degree, lhs.origin) == (rhs.count, rhs.degree, rhs.origin)

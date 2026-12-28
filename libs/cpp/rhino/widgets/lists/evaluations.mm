@@ -18,14 +18,14 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "lists.h"
-#include "lists.hpp"
+#include "display_lists.h"
+#include "display_lists.hpp"
 #include "motions.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rows.hpp"
@@ -76,14 +76,18 @@ auto crowd(const List& list, Evaluation& evaluation, const View& view, Clock::ti
     };
     standings.assign_range(rows.ranked | std::views::transform(standing) | std::views::join);
     std::ranges::sort(standings, {}, [&](const auto& held) { return std::tuple{held.waits, held.rank, held.depth, rows.parts[held.part].id, held.part}; });
+    ON_RTree stronger;
     std::ranges::for_each(std::views::indices(standings.size()), [&](std::size_t index) {
         const auto& held = standings[index];
-        const auto crosses = [&](const auto& stronger) {
-            const double distance = stronger.radius + held.radius;
-            return !evaluation.placements[stronger.part].crowded && stronger.at.DistanceToSquared(held.at) < distance * distance;
+        const ON_2dVector reach{held.radius, held.radius};
+        const ON_BoundingBox box{held.at - reach, held.at + reach};
+        const auto crosses = [&](std::size_t other) {
+            const double distance = standings[other].radius + held.radius;
+            return standings[other].at.DistanceToSquared(held.at) < distance * distance;
         };
-        evaluation.placements[held.part].crowded =
-            held.waits && (std::ranges::any_of(std::span{standings}.first(index), crosses) || (held.rank > 1U && faces_eye(Reader{list, evaluation, held.part})));
+        const bool crowded = held.waits && (any_overlap(stronger, box, crosses) || (held.rank > 1U && faces_eye(Reader{list, evaluation, held.part})));
+        evaluation.placements[held.part].crowded = crowded;
+        std::ranges::for_each(crowded ? std::nullopt : std::optional{box}, [&](const ON_BoundingBox& shown) { stronger.Insert2d(shown.m_min, shown.m_max, static_cast<int>(index)); });
     });
 }
 

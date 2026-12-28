@@ -101,7 +101,7 @@ internal static class ArchWidget {
             _ => [],
         };
         bool diagram = !field && !state.Held && targets.Exists(target => target.Owner == current.Owner && target.Thrust)
-            && current.Primary.ForAll(primary => primary.Owner == current.Owner);
+            && current.Leads;
         bool plotted = diagram && inspect && state.Inspecting && ThrustDrawing.SelectedBed(state.Hovered, current.Owner).IsSome;
         Option<CalloutPlacement> detail = inspect && !plotted ? view.Inspect(state) : None;
         ArchDetail remaining = detail.Map(view.Avoiding).IfNone(view);

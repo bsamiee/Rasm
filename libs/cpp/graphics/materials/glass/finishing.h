@@ -9,7 +9,7 @@
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "sheet.h"
+#include "pane.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
@@ -151,7 +151,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const float gone = lost.share.value;
         const float bitten = lost.beside(halo).value;
         const auto matter = [&](const material_constituent made) {
-            return with<&metal_surface_properties::fluorescence>(made.surface(beneath(held.surface, float3(1.0F))), held.surface.fluorescence * float4(float3(1.0F), depth));
+            return with<&metal_surface_properties::fluorescence>(made.surface(held.surface), held.surface.fluorescence * float4(float3(1.0F), depth));
         };
         const auto painted = [&] {
             const auto aged = spoiled.stated() ? phase_mixed(matter(body), matter(spoiled), bitten) : matter(body);
@@ -210,7 +210,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         };
         const Surface_state glass = held.raised(sag.active() && piece.shaped() ? leaned() : bulge);
         const Dual<2> brushed = smear > 0.0F ? shape_coverage(away - 0.5F * width - smear) : Dual<2>();
-        const Surface_state cemented = glass.replaced(cement.surface(beneath(held.surface, float3(1.0F))), brushed, material_glass_constituent_filler).raised(brushed * fillet);
+        const Surface_state cemented = glass.replaced(cement.surface(held.surface), brushed, material_glass_constituent_filler).raised(brushed * fillet);
 
         const Dual<2> top = held.bed + crowned(fullness, true)(away * (2.0F / width)) * crown + risen + bulge;
         const Surface_state cast = held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::part, &Surface_state::pieces>(held.site, 0U, 0U, Surface_pieces{});
@@ -232,9 +232,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const Dual<2> under_seal = unit_coverage(-from_bar) * unit_coverage(held.edge);
         const Dual<2> breathing =
             perforation > 0.0F && hole > 0.0F ? shape_coverage(length(from_bar + 0.5F * width, along - metal::rint(along.value / perforation) * perforation) - 0.5F * hole) : Dual<2>();
-        const auto host = beneath(held.surface, float3(1.0F));
-        const Surface_state sealed = behind_glass(held, depth, seal.surface(host), under_seal, material_glass_constituent_seal);
-        return behind_glass(sealed, depth, phase_mixed(bar.surface(host), beneath(host, float3(0.0F)), breathing.value), under_bar, material_glass_constituent_spacer)
+        const Surface_state sealed = behind_glass(held, depth, seal.surface(held.surface), under_seal, material_glass_constituent_seal);
+        return behind_glass(sealed, depth, phase_mixed(bar.surface(held.surface), beneath(held.surface, float3(0.0F)), breathing.value), under_bar, material_glass_constituent_spacer)
             .raised((under_bar + under_seal) * rise);
     };
     return width > 0.0F ? barred() : held;

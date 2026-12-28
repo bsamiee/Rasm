@@ -7,10 +7,10 @@
 #include <set>
 #include <vector>
 
-#include "hosts.h"
-#include "hosts.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
+#include "scenes.h"
+#include "scenes.hpp"
 
 namespace rhino::widgets {
 

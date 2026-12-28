@@ -16,7 +16,7 @@
 #include "graphics/emulation/kernel.hpp"
 #include "graphics/emulation/memory/bytes.hpp"
 #include "graphics/emulation/raster.hpp"
-#include "graphics/shading/texture_memory.h"
+#include "graphics/shading/textures.h"
 
 #undef __weak
 #undef __bridge

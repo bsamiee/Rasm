@@ -42,7 +42,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_rol
     imaging_measurement_role_followed MEANING("The same table, held steady over time"),
     imaging_measurement_role_ranks
     MEANING("A texel for each share: the value or the lanes found there, and the number of pixels ranked in alpha. A band takes its limits from it, found in the picture where the caller holds none"),
-    imaging_measurement_role_scores MEANING("For each pixel, the value of a normal distribution at the place it holds among all of them, for each lane of the first reading"),
+    imaging_measurement_role_scores
+    MEANING("For each pixel, the value of a normal distribution at the place it holds among all of them, for each lane of the first reading. Equals share the mean of the places they hold"),
     imaging_measurement_role_palette
     MEANING("Two rows with a texel for each color. The first holds the color and its share of the picture, the second the middle of its pixels across and down, in shares of the "
             "picture, and their weight in alpha"),
@@ -55,7 +56,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_rol
     imaging_measurement_role_sums MEANING("The picture as it is stored, added up along its lines"),
     imaging_measurement_role_digest MEANING("Buffer of four words that tell the texels of one picture from those of another, whatever its reading"),
     imaging_measurement_role_counts MEANING("The whole counts of a scope as a picture of its bins, a plane to a lane"),
-    imaging_measurement_role_cells MEANING("For each pixel the bin of a scope it falls in, a plane to a lane, below 0 where a plane does not count it")
+    imaging_measurement_role_cells MEANING("For each pixel the bin of a scope it falls in, a plane to a lane, below 0 where a plane does not count it"),
+    imaging_measurement_role_score_values MEANING("Values that 1024 even steps of a score from -4 to 4 stand for, in one row, which leads scores back to what was measured")
 } imaging_measurement_role;
 
 // --- [READINGS]

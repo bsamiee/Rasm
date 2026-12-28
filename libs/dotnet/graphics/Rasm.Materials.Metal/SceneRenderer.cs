@@ -113,8 +113,8 @@ public sealed class SceneRenderer : IDisposable {
             from frame in Apart(Library.Renderer.Bind(renderer => stream.Value.Follow(asked, renderer, scene, None, target, shown, pace ?? WorkPace.Shared)))
             select frame).Bracket();
 
-    [Description("Surroundings of a rig as a scene is lit by them, for kernels of the caller")]
-    public IO<(metal_environment Environment, IMTLTexture Radiance, IMTLTexture Filtered)> Surroundings(SceneLighting light)
+    [Description("Surroundings of a rig as a scene is lit by them, for kernels of the caller. The maps leave out the sun of a panorama, which comes beside them as a lamp, dark where none stands out")]
+    public IO<(metal_environment Environment, metal_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> Surroundings(SceneLighting light)
         => Apart(Lit(light, static (_, lighting) => IO.lift(() => lighting.Environment)));
 
     private static IO<T> Apart<T>(IO<T> body) => IO.liftAsync(environment => Task.Run(() => body.RunAsync(environment).AsTask(), environment.Token));

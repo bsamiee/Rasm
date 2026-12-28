@@ -2,7 +2,6 @@
     "material_constituent": { "oak_bark": { "source": "Mean of furrow and ridge, estimated", "color": [0.11, 0.085, 0.06], "roughness": 0.92, "ior": 1.5 }, "pine_bark": { "source": "Mean of furrow and ridge, estimated", "color": [0.1, 0.065, 0.04], "roughness": 0.92, "ior": 1.5 } },
     "material_log": {
         "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "bark": "oak_bark", "trees": 12 },
-        "knotty_oak": { "base": "oak", "stem": "limby" },
         "red_oak": { "base": "oak", "wood": "red_oak" },
         "walnut": { "base": "oak", "wood": "walnut" },
         "ash": { "base": "oak", "wood": "ash" },
@@ -25,27 +24,7 @@
         "spruce": { "base": "pine", "wood": "spruce" },
         "larch": { "base": "pine", "wood": "larch" },
         "cedar": { "base": "pine", "wood": "cedar" },
-        "figured_walnut": { "base": "walnut", "grain": "curly" },
-        "walnut_burl": { "base": "walnut", "stem": "burl", "grain": "burl" },
-        "walnut_crotch": { "base": "walnut", "stem": "forked", "grain": "curly" },
-        "curly_maple": { "base": "maple", "grain": "curly" },
-        "fiddleback_maple": { "base": "maple", "grain": "fiddleback" },
-        "quilted_maple": { "base": "maple", "grain": "quilted" },
-        "birdseye_maple": { "base": "maple", "grain": "birdseye" },
-        "blister_maple": { "base": "maple", "grain": "blister" },
-        "maple_burl": { "base": "maple", "stem": "burl", "grain": "burl" },
-        "striped_sapele": { "base": "sapele", "grain": "broken_stripe" },
-        "pommele_sapele": { "base": "sapele", "grain": "pommele" },
-        "sapele_burl": { "base": "sapele", "stem": { "base": "burl", "years": { "rhythm": { "gradation": 0.3 } } }, "grain": "burl" },
-        "mottled_mahogany": { "base": "mahogany", "grain": "bees_wing" },
-        "curly_mahogany": { "base": "mahogany", "grain": "curly" },
-        "spalted_beech": { "base": "beech", "defects": { "stain": "spalted" } },
-        "leaning_larch": { "wood": "larch", "stem": { "base": "conifer", "eccentricity": 0.35, "reaction": 0.4 }, "grain": "straight", "bark": "pine_bark", "trees": 12 },
-        "wormy_oak": { "base": "knotty_oak", "defects": { "borers": "furniture_beetle" } },
-        "shaken_oak": { "base": "oak", "defects": { "shakes": "heart" } },
-        "blue_pine": { "base": "pine", "defects": { "stain": "blue_stain" } },
-        "one_limb_oak": { "base": "oak", "stem": "one_limb" },
-        "oak_in_bark": { "base": "knotty_oak", "bark_thickness": 0.014 },
+        "oak_in_bark": { "base": "oak", "stem": "limby", "bark_thickness": 0.014 },
         "pine_in_bark": { "base": "pine", "bark_thickness": 0.008 }
     },
     "material_log_anatomy": {
@@ -666,6 +645,6 @@
             "radial": 5.0,
             "sapwood": 1.0
         },
-        "spalted": { "color": [0.86, 0.74, 0.56], "border": [0.02, 0.015, 0.012], "places": { "share": 0.45, "size": 0.035, "hurst": 1.0, "border": 0.0031, "stretch": 3.0 }, "strength": 0.55, "radial": 1.0, "line": 0.0009 }
+        "spalted": { "source": "Line: Morris and others 2021, treesearch 62076", "color": [0.86, 0.74, 0.56], "border": [0.02, 0.015, 0.012], "places": { "share": 0.45, "size": 0.035, "hurst": 1.0, "border": 0.0031, "stretch": 3.0 }, "strength": 0.55, "radial": 1.0, "line": 0.0002 }
     }
 }

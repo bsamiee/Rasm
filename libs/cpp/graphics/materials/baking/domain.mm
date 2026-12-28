@@ -219,12 +219,15 @@ auto lanes_of(std::span<const material_lane> lanes, std::uint32_t count, std::ui
 }
 
 auto states_supply(const Library& library, const material_supply& supply) -> bool {
-    const auto& first = std::span{supply.lanes}.front();
     const auto held = supply.lane_count <= material_plane_lanes ? lanes_of(supply.lanes, supply.lane_count, 1U) : std::vector<material_lane>{};
     const auto states = [&](const material_lane& lane) { return can_start(lane.property) && states_lane(library, lane); };
+    const auto as_stored = [&](const auto& entry) {
+        const auto& [channel, lane] = entry;
+        return lane.property == held.front().property && std::cmp_equal(lane.lane, channel) && std::is_eq(lane.least <=> lane.most);
+    };
     return !held.empty() && std::isfinite(supply.radius) && supply.radius >= 0.0F
            && library.accepts(borrowed(supply.texture), MTLTextureUsageShaderRead, holds(supply, material_property_region) ? MTLDataTypeUInt : MTLDataTypeFloat)
-           && (is_whole(supply) ? supply.lane_count == 0U && std::is_eq(first.least <=> first.most) : std::ranges::all_of(held, states));
+           && (is_whole(supply) ? std::ranges::all_of(std::views::enumerate(held), as_stored) : std::ranges::all_of(held, states));
 }
 
 Environment::Environment(const material_environment& stated)

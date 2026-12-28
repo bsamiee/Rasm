@@ -45,6 +45,13 @@ public struct Following: Equatable, Sendable {
 
     public var inverted: Self { scaled(from: 1, to: 0) }
 
+    fileprivate func held(to limits: ClosedRange<Double>) -> Self {
+        let (least, most) = (SIMD4(repeating: Float(limits.lowerBound)), SIMD4(repeating: Float(limits.upperBound)))
+        var copy = self
+        copy.response.knots = response.knots.map { knot in .init(knot.at, knot.value.clamped(lowerBound: least, upperBound: most)) }
+        return copy
+    }
+
     public func combined(_ operation: field_operation = .product, with other: Self) -> Self { Self(answered.combined(operation, with: other.answered)) }
 
     public init(_ field: Field, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value, lane: field_lane = .x, reach: field_reach = .texel) {
@@ -66,13 +73,13 @@ public struct FieldControl: Equatable, Sendable {
 
     public init<Record: BitwiseCopyable, Number: FieldNumber>(_ member: KeyPath<Record, Number>, following: Following) {
         (offset, lanes, scalar, row) = (MemoryLayout<Record>.place(of: member), Number.lanes, Number.scalar, nil)
-        self.following = following
+        self.following = following.held(to: RecordLayout(of: Record.self).limits(at: offset))
     }
 
     public init<Record: BitwiseCopyable, Rows: FieldRows, Number: FieldNumber>(_ member: KeyPath<Rows.Row, Number>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) {
         (offset, lanes, scalar) = (MemoryLayout<Rows.Row>.place(of: member), Number.lanes, Number.scalar)
         row = Row(list: MemoryLayout<Record>.place(of: rows), index: index)
-        self.following = following
+        self.following = following.held(to: RecordLayout(of: Rows.Row.self).limits(at: offset))
     }
 
     internal func moved(by start: Int) -> Self {

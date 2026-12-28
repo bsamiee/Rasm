@@ -31,6 +31,22 @@
                 { "stage": "material_composite", "base": "honeycomb_panel" }
             ]
         },
+        "coated_cloth": {
+            "synonyms": ["imitation leather", "leatherette", "vinyl upholstery"],
+            "source": "A film laid on a woven base and pressed with the grain of milled leather. Thickness, pressure and color estimated",
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_weave", "base": "coating_base" },
+                { "stage": "material_sheeting", "base": "upholstery_vinyl" },
+                { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell", "grain": "pebble" }] }
+            ]
+        },
+        "worn_coated_cloth": {
+            "synonyms": ["worn imitation leather", "peeling car seat"],
+            "source": "The film rubbed through to its cloth on 6% of the face, estimated",
+            "width": 0.3,
+            "stages": [{ "chain": "coated_cloth" }, { "stage": "material_abrasion", "base": "scuffed", "passes": [{ "base": "scuff", "tool": { "removal": 0.0007 } }] }]
+        },
         "crazed_hull": {
             "synonyms": ["cracked gelcoat", "fiberglass boat", "spider cracks"],
             "source": "Gelcoat cracked through where the hull flexed, over chopped mat. A gelcoat breaks at a stretch of 2.2 to 3.8 %, data sheets. Spacing and width of the cracks assumed",

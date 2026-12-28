@@ -15,6 +15,10 @@ constexpr constant uint noise_side = 32U;
 constexpr constant uint noise_cells = noise_side * noise_side;
 constexpr constant uint noise_window = 8U;
 constexpr constant int noise_spacing = 2;
+constexpr constant metal::float3x3 rgb_to_opponent(float3(1.0F / 3.0F, 0.5F, 0.25F), float3(1.0F / 3.0F, 0.0F, -0.5F), float3(1.0F / 3.0F, -0.5F, 0.25F));
+constexpr constant metal::float3x3 opponent_to_rgb(float3(1.0F), float3(1.0F, 0.0F, -1.0F), float3(2.0F / 3.0F, -4.0F / 3.0F, 2.0F / 3.0F));
+
+constexpr constant float3 opponent_variance(1.0F / 3.0F, 1.0F / 2.0F, 3.0F / 8.0F);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,6 +32,19 @@ auto profiled(const Noise_reduction settings, const metal::texture2d<float, meta
 auto window_texel(const uint2 cell, const uint tap, const uint2 extent) -> int2 {
     constexpr uint covered = noise_window + 2U * uint(noise_spacing);
     return int2(cell * metal::subsat(extent, uint2(covered)) / (noise_side - 1U) + uint2(tap % noise_window, tap / noise_window)) + noise_spacing;
+}
+
+auto stabilized(const float3 light, const Noise_profile noise) -> float3 { return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read)); }
+
+auto restored(const float3 level, const float kept, const Noise_profile noise) -> float3 {
+    constexpr float onset = 1.16F;
+    constexpr float excess = 1.53F;
+    constexpr float masking = 27.0F;
+    const float3 light = level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read));
+    const float3 signal = metal::max(light, 0.0F);
+    const float photon = noise.shot * noise.shot;
+    const float3 few = excess * photon / (photon + signal * signal + masking * noise.read);
+    return light + (1.0F - kept) * 0.25F * noise.shot * metal::precise::tanh(onset * signal / metal::sqrt(noise.shot * signal + noise.read)) * (1.0F + few);
 }
 
 template <typename Light>
@@ -92,20 +109,22 @@ auto curvature(const Light light) {
     constant Noise_reduction& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float4 color = unpremultiply(source.read(position));
-    output.write(float4(restoration::rgb_to_opponent * restoration::stabilized(color.rgb, profiled(parameters, measured)), 1.0F), position);
+    output.write(float4(rgb_to_opponent * stabilized(color.rgb, profiled(parameters, measured)), 1.0F), position);
 }
 
 [[kernel, required_threads_per_threadgroup(noise_side, noise_side, 1U)]] void imaging_noise_deviations(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     constant Noise_measurement& parameters [[buffer(0)]],
+    constant uint& grain [[buffer(1)]],
     const uint2 cell [[thread_position_in_threadgroup]],
     const uint index [[thread_index_in_threadgroup]]) {
     threadgroup float2 seen[noise_cells];
+    threadgroup float powers[2];
     const uint2 extent = texture_extent(source);
     const float2 own = fold(Steps<noise_window * noise_window>(), float2(0.0F), [&](const uint tap, const float2 held) {
         const int2 at = window_texel(cell, tap, extent);
         const float3 response = curvature([&](const int2 offset) { return clamped(source, at, offset).rgb; });
-        const float3 power = response * response / restoration::opponent_variance;
+        const float3 power = response * response / opponent_variance;
         return held + float2(power.x, 0.5F * (power.y + power.z)) / float(noise_window * noise_window);
     });
     seen[index] = own;
@@ -113,14 +132,17 @@ auto curvature(const Light light) {
     const auto preceding = [&](const uint other, const uint2 held) { return held + uint2(seen[other] < own || (seen[other] == own && other < index)); };
     const uint2 below = fold(Steps<noise_cells>(), uint2(0U), preceding);
     const uint wanted = uint(metal::saturate(parameters.share) * float(noise_cells - 1U));
-    each(Steps<1U>(uint(below.x == wanted)), [&](const uint) { output.write(float4(own.x), uint2(0U, 0U)); });
-    each(Steps<1U>(uint(below.y == wanted)), [&](const uint) { output.write(float4(own.y), uint2(1U, 0U)); });
+    each(Steps<1U>(uint(below.x == wanted)), [&](const uint) { powers[0] = own.x; });
+    each(Steps<1U>(uint(below.y == wanted)), [&](const uint) { powers[1] = own.y; });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(Steps<1U>(uint(index == 0U)), [&](const uint) { output.write(float4(powers[0], powers[1], 0.0F, 1.0F), uint2(1U + grain, 0U)); });
 }
 
 [[kernel, max_total_threads_per_threadgroup(512)]] void imaging_noise_filtered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> deviations [[texture(2)]],
+    metal::texture2d<float, metal::access::read> measured [[texture(2)]],
     constant Noise_reduction& parameters [[buffer(0)]],
+    constant uint& grain [[buffer(1)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     constexpr uint patch = 1U;
@@ -134,8 +156,8 @@ auto curvature(const Light light) {
     const uint2 position = grid_position();
     const Noise_reduction settings = parameters;
     const float2 strength(settings.luminance, settings.chroma);
-    const float2 power = strength * strength * float2(deviations.read(uint2(0U, 0U)).r, deviations.read(uint2(1U, 0U)).r);
-    const float3 closeness = 1.0F / (float(cells * cells) * metal::max(restoration::opponent_variance * power.xyy, FLT_MIN));
+    const float2 power = strength * strength * measured.read(uint2(1U + grain, 0U)).rg;
+    const float3 closeness = 1.0F / (float(cells * cells) * metal::max(opponent_variance * power.xyy, FLT_MIN));
     const bool3 wanted(settings.luminance > 0.0F, bool2(settings.chroma > 0.0F));
     const auto seen = [&](const uint2 origin) {
         return [&, first = int2(origin) - int(border)](const uint2 at) {
@@ -181,7 +203,7 @@ auto curvature(const Light light) {
     constant Noise_reduction& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float4 level = quiet.read(position);
-    output.write(associated(float4(restoration::restored(restoration::opponent_to_rgb * level.rgb, level.a, profiled(parameters, measured)), source.read(position).a)), position);
+    output.write(associated(float4(restored(opponent_to_rgb * level.rgb, level.a, profiled(parameters, measured)), source.read(position).a)), position);
 }
 
 // --- [DEFECTS]

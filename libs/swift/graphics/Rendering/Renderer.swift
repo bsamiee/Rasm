@@ -25,11 +25,9 @@ public final class Renderer: Sendable {
     private let libraries = Mutex<[ShaderBundle: (library: PipelineLibrary, archives: PipelineArchives?)]>([:])
     private let pipelineArchive: URL?
 
-    public convenience init(device: any MTLDevice, depth: RingDepth = .triple, pipelineArchive: URL? = nil) throws(RenderingError) {
-        try self.init(device: device, configuration: FrameRing.Configuration(depth: depth, label: "Rendering.Offscreen"), pipelineArchive: pipelineArchive)
-    }
-
-    public init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil) throws(RenderingError) {
+    public init(
+        device: any MTLDevice, configuration: FrameRing.Configuration = FrameRing.Configuration(label: "Rendering.Offscreen"), pipelineArchive: URL? = nil
+    ) throws(RenderingError) {
         device.shouldMaximizeConcurrentCompilation = true
         self.device = device
         self.pipelineArchive = pipelineArchive
@@ -37,7 +35,7 @@ public final class Renderer: Sendable {
         ring = Mutex(try FrameRing(device: device, configuration: configuration))
     }
 
-    package var offscreen: FrameRing {
+    public var offscreen: FrameRing {
         ring.withLock { held in
             held = held.needsReplacement ? (try? FrameRing(device: device, configuration: configuration)) ?? held : held
             return held
@@ -256,7 +254,7 @@ public final class Renderer: Sendable {
         let bindings: [any MTLBinding] =
             switch library.library.reflection(functionName: name) {
             case let reflection?: reflection.bindings
-            case nil: try await library.machineLearningPipeline(functionName: name, inputDimensions: dimensions).reflection.bindings(\.bindings)
+            case nil: try await library.pipeline(for: ModelRequest(name, inputDimensions: dimensions)).reflection.bindings(\.bindings)
             }
         let shapes = bindings.compactMap { binding -> (index: Int, actual: [Int], reflected: [Int]?)? in
             switch (binding as? any MTLTensorBinding, binding.access, arguments[binding]) {
@@ -267,7 +265,7 @@ public final class Renderer: Sendable {
         let actual = Dictionary(uniqueKeysWithValues: shapes.map { ($0.index, $0.actual) })
         try RenderingError.require(dimensions.allSatisfy { index, stated in actual[index] == stated }, .parameters)
         let specialized = Dictionary(uniqueKeysWithValues: shapes.filter { $0.reflected != $0.actual }.map { ($0.index, $0.actual) }).merging(dimensions) { _, stated in stated }
-        let pipeline = try await library.machineLearningPipeline(functionName: name, inputDimensions: specialized)
+        let pipeline = try await library.pipeline(for: ModelRequest(name, inputDimensions: specialized))
         let bound = try ReflectedArguments(pipeline.reflection.bindings(\.bindings), arguments: arguments, stages: .machineLearning, device: device)
         return PreparedPass(name) { graph throws(RenderingError) in
             let table = try bound.makeTable(in: &graph)

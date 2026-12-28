@@ -156,8 +156,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("How far the denoiser reads around a pixel, for cleaning a picture in windows that share one input scale")]
     public Fin<EffectReach> DenoiserReach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
-    [Description("How far a filter on film reads around a pixel, for drawing it in windows. Refused for one that reads the whole picture, and for any other filter")]
-    public static Fin<EffectReach> FilterReach(ImageFilter filter) => Films.Reach(filter);
+    [Description("How far a filter reads around a pixel, for drawing it in windows. Film, worn film and noise reduction by a known profile answer. One whose result the whole picture decides is refused, as is any other filter")]
+    public static Fin<EffectReach> FilterReach(ImageFilter filter) => Filtering.Reach(filter);
 
     private MetalRenderer(
         IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
@@ -214,21 +214,22 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public IO<Submission> Submit(KernelRun run, WorkPace? pace = null)
         => Submitted(pace ?? Pace, stream => Encoded(stream, None, run, None, None, [], nameof(KernelRun), static _ => IO.pure(unit), static _ => None));
 
-    [Description("Compiles and measures what a picture needs in a host's commands, and writes nothing. A live view calls it when its picture changes. What a host's commands cannot take is refused here first")]
+    [Description("Compiles and measures every step a picture needs in a host's commands, also those whose results are kept for now, and writes nothing. A live view calls it when its picture changes. What a host's commands cannot take is refused here first")]
     public IO<Unit> Prepare(Picture picture, FrameTextures frame)
         => (from stream in Streamed(frame.Pace, CommandPurpose.Rehearsal)
             from encoded in Encoded(stream, Some(frame with { History = None, Waits = [], Signals = [], Settled = false }), picture, None, None, [])
             from written in IO.lift(stream.Written)
             select unit).Bracket();
 
-    [Description("Records a picture into the command buffer of a host, after what it holds, and commits nothing. What the picture reads is held until the buffer ends. A step that needs a command of its own, or was never prepared, is refused by name, so the host never waits. Do not commit the buffer after a failure, as it can hold a part of the picture. A Metal 4 host submits instead, and orders the frame by its shared events")]
+    [Description("Records a picture into the command buffer of a host, after what it holds, and commits nothing. What the picture reads is held until the buffer ends, or until nobody holds a buffer that is never committed. State Reset for the frame after one whose buffer was dropped. A buffer already committed is refused, and so is a step that needs a command of its own or was never prepared, by name, so the host never waits. Do not commit the buffer after a failure, as it can hold a part of the picture. A Metal 4 host submits instead, and orders the frame by its shared events")]
     public Fin<Unit> Encode(Picture picture, FrameTextures frame, IMTLCommandBuffer commands)
         => (from ended in use(() => frame, static textures => IO.lift(textures.Raised))
             from matched in IO.lift(() => Fault.Unless(commands.Device.RegistryId == Device.RegistryId, MetalReason.Mismatch, commands.Device.Name))
-            from stream in Streamed(frame.Pace, CommandPurpose.Lent, Some(commands))
-            from encoded in Encoded(stream, Some(frame with { Settled = false }), picture, None, None, [])
-            from handed in IO.lift(stream.Handed)
-            from kept in IO.lift(() => new GpuCommands(commands).Keep(stream))
+            from open in IO.lift(() => Fault.Unless(commands.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued, MetalReason.Refused, commands.Status))
+            from recorded in (from stream in Streamed(frame.Pace, CommandPurpose.Lent, Some(commands))
+                              from encoded in Encoded(stream, Some(frame with { Settled = false }), picture, None, None, [])
+                              from handed in IO.lift(stream.Handed)
+                              select unit).Bracket()
             select unit).BracketFail().RunSafe();
 
     [Description("Copies a texture into another on this GPU, converted to that one's format and color")]
@@ -287,7 +288,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            let digests = toHashMap(hashed)
            let contents = toHashMap(bound.Choose(entry => (entry.Plane.Digest || digests.Find(entry.Plane.Texture.Handle)).Map(digest => (entry.Digest, digest))))
            from observed in IO.lift(() => buffer.Resources.Observe(contents))
-           let nodes = graph.Compiled(contents, key => own == Some(key) ? None : buffer.Resources.Found(key))
+           let nodes = graph.Compiled(contents, key => own == Some(key) || (buffer.Purpose is CommandPurpose.Rehearsal && !graph.Apart.Contains(key.Digest)) ? None : buffer.Resources.Found(key))
            let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(name)
            from scope in IO.lift(() => {
                buffer.Label = buffer.Purpose is CommandPurpose.Lent ? buffer.Label : operation;

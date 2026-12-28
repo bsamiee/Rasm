@@ -34,10 +34,13 @@ public class CageLatticeBenchmarks {
                 from leaning in CageLattice.Validated(rest.ToParameters, rest.Net.Transformed(lean))
                 select leaning),
             (lattice, cancellation) => {
-                Seq<Point3d> points = toSeq(new DeterministicLcg(325u).Generate(Points, static (rng, _) => rng.NextTriple(-1d, 1d, static (x, y, z) => new Point3d(x, y, z))).Items).Strict();
+                Random random = new(325);
+                Seq<Point3d> points = toSeq(Enumerable.Range(0, Points)).Map(_ => new Point3d(Drawn(), Drawn(), Drawn())).Strict();
                 _drag = IO.lift(() => lattice.Edited(((1, 1, 1), s_pull)).Bind(dragged => dragged.At(points)));
                 ulong expected = Digest(RhinoBenchHost.Run(_drag, cancellation), points);
                 _verify = _drag.Bind(moved => IO.lift(() => DigestValidator.RequireEqual(nameof(Drag), expected, Digest(moved, points))));
+
+                double Drawn() => double.Lerp(-1d, 1d, random.NextDouble());
             }, Cancellation).Scope;
 
     [Benchmark]

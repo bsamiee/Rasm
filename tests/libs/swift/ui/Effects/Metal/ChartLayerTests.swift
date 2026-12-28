@@ -111,7 +111,7 @@ private struct Sheet {
         #expect(simd_distance(mixed, SIMD4(0.75, 0, 0.25, 1)) < 0.01)
     }
 
-    @Test(arguments: [(LayerColor.stated(.primary), true), (.light(Sheet.red), false)]) func aBarFollowsItsAppearanceUnlessItsColorIsGivenInNumbers(color: LayerColor, follows: Bool) async throws {
+    @Test(arguments: [(EffectColor.stated(.primary), true), (.light(Sheet.red), false)]) func aBarFollowsItsAppearanceUnlessItsColorIsGivenInNumbers(color: EffectColor, follows: Bool) async throws {
         let sheet = try Sheet()
         let bar = BarLayer(BarLayer.Rows(across: (low: .number(0), high: .number(1)), up: (low: .number(0), high: .number(1)), color: .color(color)))
         let day = try await sheet.color([bar], at: 0.5, 0.5, in: EffectContext(colorScheme: .light, destination: .extendedLinearSRGB))

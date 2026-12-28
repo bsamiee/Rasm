@@ -146,7 +146,7 @@ inline auto material_shell::operator()(const Surface_state held) const -> Surfac
     };
     const Dual<2> hills = swell > 0.0F ? undulation(held.stock, float3(swelling), seed) * swell : Dual<2>();
     const Dual<2> rise = (ribs > 0U ? ribbed() : Dual<2>()) + hills + (strong.crest + fine.crest) * ridge;
-    const material_constituent matter = mixed<Mixing::intimate>(body, winter, 1.0F - (1.0F - strong.dark) * (1.0F - fine.dark));
+    const material_constituent matter = mixed(body, winter, 1.0F - (1.0F - strong.dark) * (1.0F - fine.dark));
     return held.raised(rise).with<&Surface_state::surface, &Surface_state::stock>(matter.filling(dielectric_surface(float3(1.0F), roughness), metal::max(thickness + rise.value, 0.0F)), at);
 }
 

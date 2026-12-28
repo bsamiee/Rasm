@@ -1,12 +1,14 @@
-using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry;
+using Rasm.Geometry.Statics;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Drawing;
 
 namespace Arches.Viewport.Inspection;
 
@@ -17,85 +19,29 @@ internal static class ThrustSolutions {
 
     private sealed class Computations<TKey, T>(SemaphoreSlim workers, Func<TKey, CancellationToken, T> calculate, Action updated)
         where TKey : notnull where T : notnull {
-        private sealed class Flight(Func<Flight, Task<T>> run) : IDisposable {
-            private readonly CancellationTokenSource _lifetime = new();
-            private int _readers;
-
-            internal CancellationToken Token => _lifetime.Token;
-            internal Task<T> Result => field ??= Task.Run(() => run(this));
-            internal void Join() => _readers++;
-            internal bool Leave() => --_readers is 0;
-            internal void Cancel() => _lifetime.Cancel();
-            public void Dispose() => _lifetime.Dispose();
-        }
-
-        private readonly Lock _gate = new();
-        private readonly Dictionary<TKey, Flight> _running = [];
         private readonly ICache<TKey, T> _recent = new ConcurrentLruBuilder<TKey, T>().WithCapacity(64).Build();
 
         internal Option<T> Known(TKey key) => _recent.TryGet(key, out T? result) ? Some(result) : None;
 
-        internal IO<T> Load(TKey key) => IO.liftAsync(env => ReadAsync(key, env.Token));
+        internal IO<T> Load(TKey key) => Known(key).Map(static held => IO.pure(held)).IfNone(() => IO.liftAsync(env => ComputedAsync(key, env.Token)));
 
         internal Widget Draw(TKey key, Func<T, Widget> draw, Func<Widget>? waiting = null)
             => Widget.Deferred(key, Load(key), draw, Known(key), waiting, requiredForPresentation: false);
 
-        private async Task<T> ReadAsync(TKey key, CancellationToken caller) {
-            caller.ThrowIfCancellationRequested();
-            (Task<T> work, Flight? flight) = Acquire(key);
+        private async Task<T> ComputedAsync(TKey key, CancellationToken token) {
+            await workers.WaitAsync(token).ConfigureAwait(false);
             try {
-                return await work.WaitAsync(caller).ConfigureAwait(false);
+                return await Known(key).Map(static held => Task.FromResult(held)).IfNone(() => Task.Run(() => Stored(key, calculate(key, token), token), token)).ConfigureAwait(false);
             } finally {
-                Release(key, flight);
+                workers.Release();
             }
         }
 
-        private (Task<T> Work, Flight? Flight) Acquire(TKey key) {
-            lock (_gate) {
-                return Known(key).Match(
-                    Some: static result => (Task.FromResult(result), (Flight?)null),
-                    None: () => {
-                        Flight running = _running.TryGetValue(key, out Flight? held) ? held : _running[key] = new Flight(flight => ComputeAsync(key, flight));
-                        running.Join();
-                        return (running.Result, running);
-                    });
-            }
-        }
-
-        private void Release(TKey key, Flight? flight) {
-            lock (_gate) {
-                if (flight?.Leave() is true && _running.TryGetValue(key, out Flight? current) && current == flight) {
-                    _running.Remove(key);
-                    flight.Cancel();
-                }
-            }
-        }
-
-        private async Task<T> ComputeAsync(TKey key, Flight flight) {
-            using Flight owned = flight;
-            CancellationToken token = owned.Token;
-            try {
-                await workers.WaitAsync(token).ConfigureAwait(false);
-                try {
-                    T result = Store(key, calculate(key, token), token);
-                    updated();
-                    return result;
-                } finally {
-                    workers.Release();
-                }
-            } finally {
-                lock (_gate) {
-                    if (_running.TryGetValue(key, out Flight? current) && current == owned)
-                        _running.Remove(key);
-                }
-            }
-        }
-
-        private T Store(TKey key, T result, CancellationToken token) {
-            lock (_gate) {
-                token.ThrowIfCancellationRequested();
-                return _recent.GetOrAdd(key, _ => result);
-            }
+        private T Stored(TKey key, T result, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            _recent.AddOrUpdate(key, result);
+            updated();
+            return result;
         }
     }
 
@@ -159,15 +105,79 @@ internal static class ThrustSolutions {
             : error.HasReason(MasonryReason.Unstable) ? "No compression-only line at the beds"
             : "Joint forces unavailable";
 
-    public static string Sentence(Arch arch, Option<RingStability> standing)
-        => standing.Map(static held => held.Limiting).IfNone(BedPressure.Departure) switch {
-            BedPressure.Central or BedPressure.Eccentric or BedPressure.Edge when HasOutOfPlaneGravity(arch) => "Compression in projection · Out-of-plane stability unchecked",
-            BedPressure.Central => "Stands, line in the middle third",
-            BedPressure.Eccentric => "Stands, line outside the middle third",
-            BedPressure.Edge => "Barely stands, line at its edge",
-            BedPressure.Departure when arch.Wall.IsSome => "No compression line in the loaded ring",
-            BedPressure.Departure => "Cannot stand alone",
+    public static string Status(RingStability standing, Arch arch)
+        => HasOutOfPlaneGravity(arch) && standing.Stands ? "Compression in projection" : standing.Limiting switch {
+            BedPressure.Central => "Compression in the middle third",
+            BedPressure.Eccentric => "Compression outside the middle third",
+            BedPressure.Edge => "Resultant near a bed edge",
+            BedPressure.Departure when standing.Beds.Exists(static bed => bed.Governing.Normal < 0d) => "Trial needs tension across a bed",
+            BedPressure.Departure when standing.Beds.Exists(static bed => bed.Governing.Normal is 0d) => "Trial has no compression across a bed",
+            BedPressure.Departure => "Trial crosses outside a bed",
         };
+
+    private static string Push(RingStability standing, QuantityFormat format, Arch bay) {
+        string criterion = standing.LeastWithin.Map(band => band == ThrustBand.MiddleThird ? "middle third"
+            : band == ThrustBand.Ring ? "full bed" : $"central {Percent((double)band, format)}").IfNone("trial");
+        return double.Abs(bay.Span.Frame.XAxis.Z) <= Rhino.RhinoMath.SqrtEpsilon ? $"Least span thrust {Percent(standing.Push, format)} ({criterion})"
+            : $"Least span thrust {Percent(standing.Push, format)} at the lower foot ({criterion})";
+    }
+
+    private static string Factor(RingStability standing, QuantityFormat format)
+        => standing.SafetyFactor is double.PositiveInfinity ? "∞" : standing.SafetyFactor.ToString("0.00", format.Culture);
+
+    public static string Sentence(RingStability standing, QuantityFormat format, Arch bay)
+        => $"{(standing.Stands ? $"{Status(standing, bay)} · {Push(standing, format, bay)}" : "No compression line fits the ring")} · Safety factor {Factor(standing, format)}";
+
+    private static string Percent(double share, QuantityFormat format) => format.Write(Scale.Percent.Notation, share);
+
+    public static Readout Contact(double normal, double clearance, double eccentricity) {
+        Readout distance = Readout.Length(double.Abs(clearance));
+        string edge = eccentricity < 0d ? "intrados" : "extrados";
+        return (normal, clearance) switch {
+            ( < 0d, _) => "Tension required across bed",
+            (0d, _) => "No compression across bed",
+            (_, < 0d) => Readout.Of($"{distance} beyond {edge}"),
+            _ => Readout.Of($"{distance} to {edge}"),
+        };
+    }
+
+    public static string Name(BedThrust bed, CultureInfo culture) => bed.Ordinal is 0 ? "Left bearing"
+        : bed.Ordinal == bed.Last ? "Right bearing" : string.Create(culture, $"Joint {bed.Ordinal}");
+
+    public static Readout Caption(BedThrust bed, RingStability standing, Arch arch, int bay, bool row, QuantityFormat format) {
+        JointThrust joint = bed.Governing;
+        string name = Name(bed, format.Culture);
+        string address = row ? string.Create(format.Culture, $"Bay {bay + 1} · {name}") : name;
+        Readout magnitude = Readout.Of(Complex.Abs(bed.Result.Force) / standing.Weight, Scale.Percent.Notation);
+        Readout contact = Contact(joint.Normal, joint.EdgeClearance * arch.Length, joint.Eccentricity);
+        string demand = bed.Result.Faces.IsEmpty ? "μ required" : "Max μ across faces";
+        string friction = double.IsFinite(bed.Result.RequiredFriction) ? $"{demand} {bed.Result.RequiredFriction.ToString("0.00", format.Culture)}" : "No finite μ";
+        Readout Offset(JointThrust at) => double.IsFinite(at.EccentricOffset) ? Readout.Length(at.EccentricOffset * arch.Length) : "—";
+        Readout basis = bed.Result.Faces.IsEmpty ? Readout.Of($"{contact} · {friction}")
+            : Readout.Of($"Offset · Center {Offset(bed.Result)} · Governing face {Offset(joint)}\nFace {contact} · {friction}");
+        return Readout.Of($"{address}  {magnitude} of weight\n{basis}");
+    }
+
+    public static Readout Summary(RingStability standing, QuantityFormat format, Arch bay, bool row, Option<RingStability> previous = default) {
+        string factor = Factor(standing, format);
+        string friction = standing.Line.RequiredFriction.ToString("0.00", format.Culture);
+        string scope = $"{(standing.Mortared ? "Weightless mortar" : "Dry beds")} · Fixed bearings";
+        string limitations = HasOutOfPlaneGravity(bay) ? "Sliding and out-of-plane stability unchecked" : "Sliding unchecked";
+        string loading = standing.Wall.Match(
+            Some: static fill => fill.Stations.Count is 1 ? "Uniform wall fill" : "Sampled wall fill",
+            None: static () => "Ring self-weight");
+        string status = Status(standing, bay);
+        string force = Push(standing, format, bay);
+        string chosen = previous.Filter(old => old.Stands && double.IsFinite(old.Push) && !string.Equals(Push(old, format, bay), force, StringComparison.Ordinal))
+            .Map(old => $"{force} · Was {Percent(old.Push, format)}").IfNone(force);
+        string range = standing.PushRange.Map(bounds => bounds.Greatest.Match(
+            Some: high => $"{Percent(bounds.Least, format)}–{Percent(high, format)}",
+            None: () => $"{Percent(bounds.Least, format)} and up")).IfNone("");
+        string basis = (standing.Wall.IsSome ? "ring and fill weight" : "ring weight") + (row ? " per bay" : "");
+        return standing.Stands
+            ? $"{status} · Geometric factor {factor}\n{chosen}\nFull-bed range {range} of {basis}\n{scope} · {loading}\nRequired μ {friction} · {limitations}"
+            : $"No compression line fits the ring\nGeometric factor {factor} · {status}\n{scope} · {loading}\n{limitations}";
+    }
 
     // --- [DETENTS]
 

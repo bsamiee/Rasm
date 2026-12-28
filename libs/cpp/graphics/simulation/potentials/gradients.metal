@@ -13,7 +13,7 @@ struct Border {
 };
 
 struct Masked {
-    potential_step step;
+    simulation_potential_channel step;
     metal::texture2d<float, metal::access::read> mask;
 
     auto placed(const int2 cell) const -> int2 {
@@ -39,7 +39,7 @@ struct Masked {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void potential_prepare(metal::texture2d<float, metal::access::write> wanted [[texture(0)]],
+[[kernel]] void simulation_potential_prepare(metal::texture2d<float, metal::access::write> wanted [[texture(0)]],
     metal::texture2d<float, metal::access::write> faces [[texture(1)]],
     metal::texture2d<float, metal::access::write> drains [[texture(2)]],
     metal::texture2d<float, metal::access::write> solution [[texture(3)]],
@@ -48,10 +48,10 @@ struct Masked {
     const metal::texture2d<float, metal::access::read> guide [[texture(6)]],
     const metal::texture2d<float, metal::access::read> mask [[texture(7)]],
     const metal::texture2d<float, metal::access::read> held [[texture(8)]],
-    constant potential_step& step [[buffer(0)]]) {
+    constant simulation_potential_channel& step [[buffer(0)]]) {
     constexpr float neighbors = 4.0F;
     constexpr float half_cell = 2.0F;
-    const potential_problem problem = step.problem;
+    const simulation_potential_problem problem = step.problem;
     const Masked masked{step, mask};
     const uint2 at = grid_position();
     const int2 cell = int2(at);
@@ -86,11 +86,11 @@ struct Masked {
     solution.write(float4(0.0F), at);
 }
 
-[[kernel]] void potential_compose(metal::texture2d<float, metal::access::write> result [[texture(0)]],
+[[kernel]] void simulation_potential_compose(metal::texture2d<float, metal::access::write> result [[texture(0)]],
     const metal::array<metal::texture2d<float, metal::access::read>, 4> channels [[texture(1)]],
     const metal::texture2d<float, metal::access::read> mask [[texture(5)]],
     const metal::texture2d<float, metal::access::read> held [[texture(6)]],
-    constant potential_step& step [[buffer(0)]]) {
+    constant simulation_potential_channel& step [[buffer(0)]]) {
     const uint2 at = grid_position();
     const auto found = [&](const uint channel, const float absent) { return metal::is_null_texture(channels[channel]) ? absent : channels[channel].read(at).r; };
     const auto kept = [&] { return metal::is_null_texture(held) ? float4(0.0F) : held.read(at); };

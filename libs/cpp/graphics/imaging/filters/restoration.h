@@ -56,7 +56,9 @@ typedef struct Defect_search {
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : uint32_t {
     imaging_noise_role_picture MEANING("Picture in linear light, premultiplied"),
-    imaging_noise_role_profile MEANING("One texel with the noise measured, shot in red and read in green"),
+    imaging_noise_role_profile MEANING("The noise as it was measured, in one row that serves any other picture or part with the same noise. Its first texel holds shot in red and read in green where "
+                                       "they were measured here, and one for each size after it, "
+                                       "finest first, the power left there in light in red and in color in green"),
     imaging_noise_role_quiet
 } imaging_noise_role;
 
@@ -266,27 +268,4 @@ static inline auto debanded(const Tap tap, const float2 position, const int2 pix
     return center.a > 0.0F && (smooth || record.dither != 0.0F) ? restored() : center;
 }
 
-// --- [NOISE]
-
-namespace restoration {
-
-constexpr constant metal::float3x3 rgb_to_opponent(float3(1.0F / 3.0F, 0.5F, 0.25F), float3(1.0F / 3.0F, 0.0F, -0.5F), float3(1.0F / 3.0F, -0.5F, 0.25F));
-constexpr constant metal::float3x3 opponent_to_rgb(float3(1.0F), float3(1.0F, 0.0F, -1.0F), float3(2.0F / 3.0F, -4.0F / 3.0F, 2.0F / 3.0F));
-
-constexpr constant float3 opponent_variance(1.0F / 3.0F, 1.0F / 2.0F, 3.0F / 8.0F);
-
-static inline auto stabilized(const float3 light, const Noise_profile noise) -> float3 { return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read)); }
-
-static inline auto restored(const float3 level, const float kept, const Noise_profile noise) -> float3 {
-    constexpr float onset = 1.16F;
-    constexpr float excess = 1.53F;
-    constexpr float masking = 27.0F;
-    const float3 light = level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read));
-    const float3 signal = metal::max(light, 0.0F);
-    const float photon = noise.shot * noise.shot;
-    const float3 few = excess * photon / (photon + signal * signal + masking * noise.read);
-    return light + (1.0F - kept) * 0.25F * noise.shot * metal::precise::tanh(onset * signal / metal::sqrt(noise.shot * signal + noise.read)) * (1.0F + few);
-}
-
-}
 #endif

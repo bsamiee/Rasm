@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Storage.Documents;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects;
@@ -23,7 +24,7 @@ internal static class ArchDocument {
     internal static RhinoObject Live(RhinoDoc doc, Guid id) => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false);
 
     internal static IO<Unit> Pulled(RhinoDoc doc, Guid touched, Property<ArchState, double> size, double start, double end)
-        => (from store in Scopes.Acquired(Rasm.Editing.Store.Open(ArchState.Selected(doc, Some(touched)), RhinoQuantities.Of(doc)))
+        => (from store in Scopes.Acquired(ArchState.Selected(doc, Some(touched)).Open(RhinoQuantities.Of(doc)))
             from opening in store.Now
             let held = size.In(opening)
             from begun in held.Write(EditPhase.Begin, start)

@@ -71,8 +71,6 @@ static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_fil
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-static inline uint32_t imaging_guided_reduction(const uint32_t radius) { return radius >= 16U ? 4U : radius >= 8U ? 2U : 1U; }
-
 [[gnu::nothrow]] size_t imaging_guided_filter_plan(
     const imaging_guided_filter* _Nonnull filter, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

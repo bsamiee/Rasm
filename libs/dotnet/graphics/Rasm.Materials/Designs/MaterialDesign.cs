@@ -235,6 +235,10 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     [Description("Name the design states at a place, as a word of a stage")]
     internal Option<string> Word(string place) => Stated(place).Bind(static node => node is JsonValue value && value.TryGetValue(out string? word) ? Optional(word) : None);
 
+    [Description("Names it gives its stages, parts, lots and kinds of unit, and those its fields look for, for a drawing that names its pieces after them")]
+    public Seq<string> Names
+        => toSeq((Steps + Fields).DistinctBy(static step => step.Place)).Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
+
     [Description("Texts of the entries of a list")]
     internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => row?.ToJsonString() ?? "").Strict();
 

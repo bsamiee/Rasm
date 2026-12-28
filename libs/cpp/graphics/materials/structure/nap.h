@@ -43,7 +43,7 @@ typedef struct SUBJECT(pattern) material_swaths {
 #endif
 } material_swaths;
 
-typedef struct SUBJECT(pattern) material_parting {
+typedef struct SUBJECT(pattern) material_nap_parting {
     material_guide line PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the lines a fold, a comb or a seam parts the fibers along. None where it follows no field");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from a line over which they turn back into the lie around it, about their own length where a fold pressed them")
         USUAL(0.0005F, 0.05F);
@@ -51,7 +51,7 @@ typedef struct SUBJECT(pattern) material_parting {
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return line.stated() && reach > 0.0F; }
 #endif
-} material_parting;
+} material_nap_parting;
 
 typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the fibers lean toward, on an animal from the way to its tail");
@@ -66,7 +66,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
     float stroke_length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of one stroke") USUAL(0.02F, 0.4F);
     float stroke_width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of one stroke") USUAL(0.01F, 0.1F);
     material_swaths swaths;
-    material_parting parting;
+    material_nap_parting parting;
     material_whorl_rows whorls MEANING("Places the fibers turn about, as at the crown, the shoulder and the flank of an animal");
     float length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of the raised fibers") USUAL(0.0002F, 0.1F);
     float clump PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Width of a tuft of fibers that lean together") USUAL(0.0001F, 0.003F);
@@ -209,7 +209,7 @@ struct Nap_lie {
         return distance < whorl.reach ? swirled() : *this;
     }
 
-    auto parted(const Dual<2> away, const material_parting parting) const -> Nap_lie {
+    auto parted(const Dual<2> away, const material_nap_parting parting) const -> Nap_lie {
         const float2 aside = away.slope * metal::copysign(metal::tan(parting.lean), away.value);
         const Dual<2> kept = -expm1(squared(away * (1.0F / parting.reach)) * -0.5F);
         return {metal::mix(aside, lean, kept.value), change * kept.value + Dual<2>::outer(lean - aside, kept.slope)};

@@ -37,7 +37,7 @@ internal static class Reliefs {
                .Bind(levels => Optional(levels.CreateTextureView(levels.PixelFormat, MTLTextureType.k2D, new NSRange(level, 1), new NSRange(0, 1))))
                .ToFin(Fault.Of(MetalReason.Refused, (nameof(imaging_relief), level)))))
            from image in target.Scope.Wrap(view)
-           from copied in target.Scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), target.Destination, [image])
+           from copied in target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), target.Destination, [image])
            select copied;
 
     // --- [RECORDS]

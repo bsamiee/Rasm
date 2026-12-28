@@ -1,7 +1,5 @@
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Runtime;
@@ -23,8 +21,6 @@ public closed record CagePlace {
 
     public sealed record Replacing(Guid Id) : CagePlace;
 }
-
-public sealed record CaptiveSet(Guid Control, Seq<Guid> Captives);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,43 +45,17 @@ public static unsafe class Cages {
 
     // --- [CAPTIVES]
 
-    public static IO<Option<CaptiveSet>> Captives(RhinoDoc doc, Guid id)
-        => Relationships(doc, id).Map(static found => found.Map(static read =>
-            new CaptiveSet(read.Control, read.Captives.Filter(static captive => captive.Live).Map(static captive => captive.Id).Strict())));
-
-    public static IO<Option<(Guid Control, Seq<(Guid Id, bool Live)> Captives)>> Relationships(RhinoDoc doc, Guid id)
+    public static IO<Option<(Guid Control, Seq<(Guid Id, bool Live)> Captives)>> Captives(RhinoDoc doc, Guid id)
         => IO.lift(() => Native.Rows<Guid, rhino_captive, (Guid Id, bool Live)>(id, static link => (link.id, link.live),
                 (control, rows) => DocumentNative.rhino_captives_read(Address(doc, id), control, rows))
             .Map(static read => (Control: read.Value, Captives: read.Rows)).Found).OnMainThread;
 
-    public static IO<Seq<Guid>> Edit(RhinoDoc doc, Guid control, Seq<Guid> objects, CaptiveChange change)
-        => (from valid in IO.lift(() => Conversions.Known(change))
-            from owner in IO.lift(() => Revision(doc, control))
-            let captives = objects.Strict()
-            let edit = IO.lift(() => Current(doc, owner).Bind(id => Apply(doc, id, captives, valid))).OnMainThread
-            from edited in valid is CaptiveChange.Capture
-                ? Commits.Write(doc, edit)
-                : edit
-            select edited).OnMainThread;
-
-    private static Fin<Seq<Guid>> Apply(RhinoDoc doc, Guid control, Seq<Guid> objects, CaptiveChange change)
-        => Native.Refusing(refused => Native.Pinned(objects, captives => Native.Rows<Guid, Guid>((change, control, objects), static changed => changed,
-            rows => DocumentNative.rhino_captives_change(Address(doc, control), (rhino_captive_change)change, captives, (nuint)objects.Count, *rows, refused))));
-
-    public static IO<Seq<Guid>> Capture(RhinoDoc doc, Guid control, Seq<Guid> objects) => Edit(doc, control, objects, CaptiveChange.Capture);
-
-    public static IO<Seq<Guid>> Release(RhinoDoc doc, Guid control, Seq<Guid> objects) => Edit(doc, control, objects, CaptiveChange.Release);
-
-    public static IO<Seq<Guid>> ShowCaptiveGrips(RhinoDoc doc, Guid control, Seq<Guid> objects) => Edit(doc, control, objects, CaptiveChange.ShowGrips);
-
-    private static Fin<ObjectRevision> Revision(RhinoDoc doc, Guid id)
-        => from named in Fault.Unless(id != Guid.Empty, RhinoReason.Invalid, id)
-           from owner in Conversions.Required(doc.Objects.FindId(id), subject: id)
-           select ObjectRevision.Of(owner);
-
-    private static Fin<Guid> Current(RhinoDoc doc, ObjectRevision revision)
-        => Fault.Unless(doc.Objects.FindId(revision.Id)?.RuntimeSerialNumber == revision.RuntimeSerialNumber, RhinoReason.Mismatched, revision)
-            .Map(_ => revision.Id);
+    public static IO<Seq<Guid>> Edit(RhinoDoc doc, Guid control, Seq<Guid> objects, CaptiveChange change) {
+        IO<Seq<Guid>> edited = IO.lift(() => Conversions.Known(change).Bind(valid => Native.Refusing(refused => Native.Pinned(objects.Strict(), captives =>
+            Native.Rows<Guid, Guid>((change, control, objects), static changed => changed, rows => DocumentNative.rhino_captives_change(
+                Address(doc, control), (rhino_captive_change)valid, captives, (nuint)objects.Count, *rows, refused))))));
+        return change is CaptiveChange.Capture ? Commits.Write(doc, edited) : edited.OnMainThread;
+    }
 
     private static rhino_object Address(RhinoDoc doc, Guid id) => new() { document = doc.RuntimeSerialNumber, id = id };
 }

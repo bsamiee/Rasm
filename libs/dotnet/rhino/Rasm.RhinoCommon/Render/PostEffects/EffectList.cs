@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -16,14 +18,9 @@ namespace Rasm.RhinoCommon.Render.PostEffects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record EffectListSource {
-    public sealed record Settings(RenderSettingsSource Source) : EffectListSource;
-    public sealed record Section(EtoPostEffectCollapsibleSection Host) : EffectListSource;
-    public sealed record File(FrameFile Value) : EffectListSource;
-
-    public static implicit operator EffectListSource(RenderSettingsSource source) => new Settings(source);
-
-    public static implicit operator EffectListSource(RhinoDoc document) => new Settings(document);
+[Description("Where the effects of a render are listed: settings of a document or a render, a section of the render window, or a saved frame, which takes no edit")]
+public readonly union EffectListSource(RenderSettingsSource, EtoPostEffectCollapsibleSection, FrameFile) {
+    public static implicit operator EffectListSource(RhinoDoc document) => (RenderSettingsSource)document;
 }
 
 public sealed record EffectEntry(Guid Id, string Name, PostEffectType Stage, bool On, bool Shown, bool Selected) {
@@ -34,26 +31,18 @@ public closed record ListEdit {
     public sealed record Switched(Guid Effect, bool On, bool Shown) : ListEdit;
     public sealed record Selected(Guid ToneMapper) : ListEdit;
     public sealed record Ordered(Seq<Guid> Effects) : ListEdit;
-    public sealed record Parameter(Guid Effect, string Name, object Value) : ListEdit;
     public sealed record CopiedFrom(RenderSettings Settings) : ListEdit;
 
-    public sealed record StateParameter : ListEdit {
-        internal StateParameter(Guid effect, PostEffectType stage, string name, PostEffectStyles styles, string encoded, Seq<RenderChannel> needs)
-            => (Effect, Stage, Name, Styles, Encoded, Needs) = (effect, stage, name, styles, encoded, needs);
-
-        public Guid Effect { get; }
-        public PostEffectType Stage { get; }
-        public string Name { get; }
-        public PostEffectStyles Styles { get; }
-        public string Encoded { get; }
-        public Seq<RenderChannel> Needs { get; }
+    public sealed record Parameter(Guid Effect, string Name, object Value) : ListEdit {
+        internal Option<(CustomPostEffectAttribute Effect, Seq<RenderChannel> Needs)> Declared { get; init; }
     }
 
+    [Description("The state of an effect of a plug-in, which also lists the effect where a document has not met it and asks for the channels it reads")]
     public static Fin<ListEdit> State<TEffect, TState>(TState state)
         where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => from effect in Conversions.Required(typeof(TEffect).GetCustomAttribute<CustomPostEffectAttribute>(), subject: typeof(TEffect))
            from definition in DefinedEffect<TEffect, TState>.PreparedDefinition()
-           from edit in Try.lift(() => new StateParameter(typeof(TEffect).GUID, effect.PostEffectType, effect.Name, effect.Styles, definition.Encoded(state), definition.Needs(state))).Run()
+           from edit in Try.lift(() => new Parameter(typeof(TEffect).GUID, EffectList.StateParameter, definition.Encoded(state)) { Declared = Some((effect, definition.Needs(state))) }).Run()
            select (ListEdit)edit;
 }
 
@@ -68,27 +57,27 @@ public static class EffectList {
 
     public static IO<Seq<EffectEntry>> Read(EffectListSource source)
         => source switch {
-            EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, static rendering => Collected(rendering, static effects =>
+            RenderSettingsSource settings => RenderSettingsSource.Read(settings, static rendering => Collected(rendering, static effects =>
                 from held in Rows(effects)
                 let selected = Selected(effects)
                 select held.Map(data => new EffectEntry(data.Id, data.LocalName, data.Type, data.On, data.Shown, data.Id == selected)).Strict())),
-            EffectListSource.Section { Host: var host } => IO.lift(() => Listed(host)
+            EtoPostEffectCollapsibleSection host => IO.lift(() => Listed(host)
                 .Map(static effect => new EffectEntry(effect.Id, effect.LocalName, effect.PostEffectType, effect.On, effect.Shown, effect.IsSelected)).Strict()).OnMainThread,
-            EffectListSource.File { Value: var file } => IO.pure(file.Effects),
+            FrameFile file => IO.pure(file.Effects),
         };
 
     public static IO<Option<object>> Parameter(EffectListSource source, Guid effect, string name)
         => source switch {
-            EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, rendering => Collected(rendering, effects => Parameter<object>(effects, effect, name))),
-            EffectListSource.Section { Host: var host } => Running(host, effect).Map(listed => Param(listed, name)).OnMainThread,
-            EffectListSource.File { Value: var file } => IO.pure(file.Parameters.Find(effect).Bind(fields => fields.Find(name)).Map(static object (text) => text)),
+            RenderSettingsSource settings => RenderSettingsSource.Read(settings, rendering => Collected(rendering, effects => Parameter<object>(effects, effect, name))),
+            EtoPostEffectCollapsibleSection host => Running(host, effect).Map(listed => Param(listed, name)).OnMainThread,
+            FrameFile file => IO.pure(file.Parameters.Find(effect).Bind(fields => fields.Find(name)).Map(static object (text) => text)),
         };
 
     public static IO<TState> State<TEffect, TState>(EffectListSource source)
         where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => from definition in IO.lift(DefinedEffect<TEffect, TState>.PreparedDefinition)
            from stored in Stored<TEffect, TState>(source)
-           select stored.IfNone(() => source is EffectListSource.File ? definition.Default : definition.Start);
+           select stored.IfNone(() => source is FrameFile ? definition.Default : definition.Start);
 
     public static IO<Option<TState>> Stored<TEffect, TState>(EffectListSource source)
         where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
@@ -107,17 +96,34 @@ public static class EffectList {
 
     // --- [EDITS]
 
+    [Description("The state of an effect in a document as something to read, follow and edit, one undo step for each edit")]
+    public static StateSource<TState> Source<TEffect, TState>(RhinoDoc doc) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
+        => StateSource.Of(
+            State<TEffect, TState>(doc),
+            Changed(doc).Feed,
+            commit => Commits.Commit(doc, commit.Name,
+                    from current in State<TEffect, TState>(doc)
+                    from next in IO.lift(commit.Change(current))
+                    from written in Write<TEffect, TState>(doc, next)
+                    select unit, echo: true)
+                .Map(unit));
+
+    [Description("Writes the state of an effect together with other settings of the render")]
+    public static IO<Unit> Write<TEffect, TState>(RenderSettingsSource target, TState state, params Seq<Step<RenderSettings>> steps)
+        where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
+        => IO.lift(ListEdit.State<TEffect, TState>(state)).Bind(edit => RenderSettingsSource.Edit(target, Staged(edit) + steps));
+
     public static IO<Unit> Edit(EffectListSource source, params Seq<ListEdit> edits)
         => source switch {
-            EffectListSource.Settings { Source: var settings } =>
+            RenderSettingsSource settings =>
                 RenderSettingsSource.Edit(settings, Staged(edits)),
-            EffectListSource.Section { Host: var host } =>
+            EtoPostEffectCollapsibleSection host =>
                 SectionModels.Write(host, Provider.PostEffects, _ => edits.IterM(edit => Written(source, host, edit))).OnMainThread,
-            EffectListSource.File => edits.IterM(edit => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit)))),
+            FrameFile => edits.IterM(edit => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit)))),
         };
 
     public static Seq<Step<RenderSettings>> Staged(params Seq<ListEdit> edits) {
-        Seq<RenderChannel> channels = edits.Bind(static edit => edit is ListEdit.StateParameter state ? state.Needs : []);
+        Seq<RenderChannel> channels = edits.Bind(static edit => edit is ListEdit.Parameter { Declared: var declared } ? declared.Map(static held => held.Needs).IfNone([]) : []);
         Step<RenderSettings> effects = RenderSettingsSource.Part(static held => held.PostEffects, edits.Map(Stepped));
         return channels.IsEmpty ? [effects] : [effects, ChannelRequest.Including(channels)];
     }
@@ -133,8 +139,9 @@ public static class EffectList {
                 from selected in IO.lift(() => effects.SetSelectedPostEffect(ToneMappingStage, id))
                 select unit,
             ListEdit.Ordered { Effects: var ids } => Ordered(effects, ids),
-            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Data(effects, id).Bind(data => data.WriteParameter(name, value)),
-            ListEdit.StateParameter state => Stated(effects, state),
+            ListEdit.Parameter { Declared: var declared } parameter => declared.Filter(static _ => Native.Available).Match(
+                Some: held => Listed(effects, parameter, held.Effect),
+                None: () => Data(effects, parameter.Effect).Bind(data => data.WriteParameter(parameter.Name, parameter.Value))),
             ListEdit.CopiedFrom { Settings: var other } => Collected(other, copied => Copied(effects, copied)),
         });
 
@@ -197,26 +204,24 @@ public static class EffectList {
     private static IO<Unit> Written(EffectListSource source, EtoPostEffectCollapsibleSection host, ListEdit edit)
         => edit switch {
             ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Running(host, id).Bind(listed => Calls.Accepted(() => listed.SetParam(name, value))),
-            ListEdit.StateParameter { Effect: var id, Encoded: var value } => Running(host, id).Bind(listed => Calls.Accepted(() => listed.SetParam(StateParameter, value))),
             ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } => Running(host, id).Bind(listed => IO.lift(() => ignore((listed.On, listed.Shown) = (on, shown)))),
             ListEdit.Selected or ListEdit.Ordered or ListEdit.CopiedFrom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit))),
         };
 
-    private static unsafe IO<Unit> Stated(PostEffectCollection effects, ListEdit.StateParameter state)
-        => iff(IO.lift(static () => Native.Available),
-            IO.lift(() => Native.Value<Unit>(state.Effect, _ => Native.Sent(state.Name, name => Native.Sent(StateParameter, key => Native.Sent(state.Encoded, value => {
+    private static unsafe IO<Unit> Listed(PostEffectCollection effects, ListEdit.Parameter parameter, CustomPostEffectAttribute effect)
+        => IO.lift(() => Conversions.Cast<string>(parameter.Value, parameter.Effect).Bind(text =>
+            Native.Value<Unit>(parameter.Effect, _ => Native.Sent(effect.Name, name => Native.Sent(parameter.Name, key => Native.Sent(text, value => {
                 rhino_post_effect_parameter written = new() {
-                    effect = state.Effect, effect_name = name, name = key, value = value,
-                    on = state.Styles.HasFlag(PostEffectStyles.DefaultOn), shown = state.Styles.HasFlag(PostEffectStyles.DefaultShown),
-                    stage = state.Stage switch {
+                    effect = parameter.Effect, effect_name = name, name = key, value = value,
+                    on = effect.Styles.HasFlag(PostEffectStyles.DefaultOn), shown = effect.Styles.HasFlag(PostEffectStyles.DefaultShown),
+                    stage = effect.PostEffectType switch {
                         PostEffectType.Early => rhino_post_effect_stage.early,
                         PostEffectType.ToneMapping => rhino_post_effect_stage.tone_mapping,
                         PostEffectType.Late => rhino_post_effect_stage.late,
                     },
                 };
                 return HostNative.rhino_post_effect_parameter_write((ON_PostEffects*)CollectionPointer(effects), &written);
-            }))), effects)),
-            Data(effects, state.Effect).Bind(data => data.WriteParameter(StateParameter, state.Encoded))).As();
+            }))), effects)));
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]
     private static extern nint CollectionPointer(DocumentOrFreeFloatingBase collection);

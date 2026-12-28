@@ -91,7 +91,7 @@ struct Transport {
     float interval;
     float diffusion;
 
-    [[gnu::always_inline]] static auto of(constant simulation_fluid_step& step,
+    [[gnu::always_inline]] static auto of(constant simulation_fluid_frame& step,
         const Grid fine,
         const metal::texture3d<float> velocity,
         const metal::texture3d<float> faces,
@@ -229,9 +229,9 @@ struct Standing {
 
 [[kernel]] void simulation_matter_part(const metal::texture3d<float, metal::access::read> matter [[texture(0)]],
     const metal::texture3d<float> faces [[texture(1)]],
-    constant simulation_fluid_step& step [[buffer(0)]],
-    const device uchar* const rows [[buffer(1)]],
-    device simulation_fluid_part* const parts [[buffer(2)]]) {
+    device simulation_fluid_part* const parts [[buffer(0)]],
+    constant simulation_fluid_frame& step [[buffer(1)]],
+    const device uchar* const rows [[buffer(2)]]) {
     const uint3 index = grid_index();
     const Grid fine = Grid::of(step.domain, matter);
     const float3 point = fine.center(int3(index));
@@ -260,9 +260,9 @@ struct Standing {
     const metal::texture3d<float> skins [[texture(8)]],
     const metal::texture3d<float> earlier [[texture(9)]],
     const metal::texture3d<float> velocity [[texture(10)]],
-    constant simulation_fluid_step& step [[buffer(0)]],
-    const device uchar* const rows [[buffer(1)]],
-    const device simulation_fluid_part* const parts [[buffer(2)]]) {
+    const device simulation_fluid_part* const parts [[buffer(0)]],
+    constant simulation_fluid_frame& step [[buffer(1)]],
+    const device uchar* const rows [[buffer(2)]]) {
     const uint3 index = grid_index();
     const Grid fine = Grid::of(step.domain, matter);
     const Gas gas = gas_of(step);
@@ -301,7 +301,7 @@ struct Standing {
 [[kernel]] void simulation_matter_weigh(metal::texture3d<float, metal::access::write> loads [[texture(0)]],
     const metal::texture3d<float, metal::access::read> matter [[texture(1)]],
     const metal::texture3d<float, metal::access::read> burning [[texture(2)]],
-    constant simulation_fluid_step& step [[buffer(0)]]) {
+    constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Gas gas = gas_of(step);
     const auto held = [&](const uint3 at) { return float2(gas.surplus(Matter::of(matter.read(at))), burning.read(at).r); };
@@ -316,7 +316,7 @@ struct Standing {
     const metal::texture3d<float, metal::access::read> provisional [[texture(3)]],
     const metal::texture3d<float, metal::access::read> pressure [[texture(4)]],
     const metal::texture3d<float, metal::access::read> loads [[texture(5)]],
-    constant simulation_fluid_step& step [[buffer(0)]]) {
+    constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Transport transport = Transport::of(step, Grid::of(step.domain, drained), velocity, faces, provisional, pressure, loads);
     drained.write(float4(transport.lost(int3(index))), index);
@@ -335,7 +335,7 @@ struct Standing {
     const metal::texture3d<float, metal::access::read> pressure [[texture(10)]],
     const metal::texture3d<float, metal::access::read> loads [[texture(11)]],
     const metal::texture3d<float, metal::access::read> burning [[texture(12)]],
-    constant simulation_fluid_step& step [[buffer(0)]]) {
+    constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const int3 cell = int3(index);
     const Gas gas = gas_of(step);

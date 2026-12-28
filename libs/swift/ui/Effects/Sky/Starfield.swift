@@ -1,6 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
-internal import Interface
+public import Interface
 internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
@@ -61,10 +61,10 @@ internal import simd
     public var view: Angle = .degrees(40)
     public var zenith: Angle = .zero
     public var airOpacity: SIMD3<Float> = .zero
-    public var palette: [Color] = [Color(red: 0.75, green: 0.86, blue: 1), Color(red: 1, green: 0.76, blue: 0.52)]
+    public var palette: [EffectColor] = [.stated(Color(red: 0.75, green: 0.86, blue: 1)), .stated(Color(red: 1, green: 0.76, blue: 0.52))]
     public var warmShare: Double = 0.25
     public var nebula: Double? = nil
-    public var nebulaColor: Color? = nil
+    public var nebulaColor: EffectColor = .theme(\.accent)
     public var nebulaPower: Double = 2
     public var nebulaAlignment: Double = 1
     public var cloudSize: CGFloat = 0.3
@@ -78,12 +78,12 @@ internal import simd
 
     public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle != 0 && twinklesPerSecond != 0) ? .clock : []) }
 
-    public var authoredColors: Set<Color> { Set(palette + [nebulaColor].compactMap(\.self)) }
+    public var authoredColors: [EffectColor] { palette + [nebulaColor] }
 
     // --- [DRAWING]
 
     private func colors(in context: EffectContext) -> [SIMD4<Float>] {
-        let stated = (palette.isEmpty ? [.white] : palette).map(context.resolveRGBA)
+        let stated = (palette.isEmpty ? [.white] : palette).map { color in color.displayP3(in: context) }
         let last = 32
         let warm = min(max(Float(warmShare), 0), 1)
         let ramp = (0...last).map { index in
@@ -92,7 +92,7 @@ internal import simd
             let lower = min(Int(place), stated.count - 1)
             return simd_mix(stated[lower], stated[min(lower + 1, stated.count - 1)], SIMD4(repeating: place - Float(lower)))
         }
-        return ramp + [context.resolveColor(nebulaColor, fallback: \.accent)]
+        return ramp + [nebulaColor.displayP3(in: context)]
     }
 
     private func record(in frame: EffectFrame, colors: Int) -> effect_star_field {
@@ -186,8 +186,6 @@ extension metal_cluster_parameters {
     public static let globular = Self(core: 0.08, falloff: 1.1, flattening: 0, segregation: 0.15, knots: 0, knot_radius: 0.2, edge: 0.35, knot_count: 0)
     public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knot_radius: 0.22, edge: 0.5, knot_count: 4)
 }
-
-extension metal_cluster_parameters: NativeRecord {}
 
 extension SurfaceEffect where Self == Starfield {
     public static var starCluster: Self {

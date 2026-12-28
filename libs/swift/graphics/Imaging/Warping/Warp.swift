@@ -119,7 +119,6 @@ extension ImageWarp.Map {
     }
 }
 
-extension motion_field: NativeRecord {}
 extension Warp_homography: WarpRecord { public static var kind: warp_map_code { .homography } }
 extension Warp_lens: WarpRecord { public static var kind: warp_map_code { .lens } }
 extension Warp_polar: WarpRecord { public static var kind: warp_map_code { .polar } }
@@ -199,7 +198,7 @@ extension ImageWarp {
         return Encoded(sampling: stated, moments: joined, bytes: Array(head.bytes), reads: head.reads + chains.flatMap(\.reads))
     }
 
-    private var constants: FunctionConstants {
+    private var constants: [Int: FunctionConstantValue] {
         let kinds = moments.joined().reduce(0 as UInt32) { kinds, map in kinds | 1 << map.kind.rawValue }
         let isFollowing = !members.isEmpty || moments.joined().contains(where: \.isFollowing)
         return [Int(warp_constant_kinds): .uint32(kinds), Int(warp_constant_followed): .bool(isFollowing)]
@@ -223,19 +222,14 @@ extension ImageWarp {
         _ = try targets.map { output throws(RenderingError) in try ImageGPU.match(Array(targets.prefix(1)).filter { $0 !== output }, output, sampling: encoded.reads + pictures) }
         let contents = planes.enumerated().reduce(0 as UInt32) { held, plane in held | plane.element.content.rawValue << UInt32(4 * plane.offset) }
         var constants = constants
-        constants.set(.uint32(contents), at: Int(warp_constant_contents))
+        constants[Int(warp_constant_contents)] = .uint32(contents)
         let bindings: [Pass.Binding: Pass.Argument] = [
             .texture(0): .textures(targets + repeatElement(nil, count: most - targets.count)), .buffer(0): encoded.argument,
             .buffer(1): .array(frames, accesses: pictures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) })
         ]
         let reads = Double(planes.count * max(1, Int(sampling.taps))) + 5 * Double(moments.joined().count)
-        let rows = Int(min(Double(target.height), max(1, Double(ImageGPU.dispatchWorkLimit) / (Double(target.width) * reads))))
-        return stride(from: 0, to: target.height, by: rows).map { top in
-            let origin = Pass.Argument.value(SIMD3<UInt32>(0, UInt32(top), 0))
-            return Pass(
-                "imaging_warp", bindings: bindings.merging([.buffer(Int(grid_origin_slot)): origin]) { bound, _ in bound }, library: .imaging, constants: constants,
-                grid: .threads(MTLSize(width: target.width, height: min(rows, target.height - top), depth: 1)))
-        }
+        let grid = Pass.Grid.threads(MTLSize(width: target.width, height: target.height, depth: 1))
+        return [Pass("imaging_warp", bindings: bindings, library: .imaging, constants: constants, grid: grid, cut: .y, weight: reads)]
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { try passes(of: [Plane(source)], into: [target]) }

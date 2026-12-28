@@ -25,7 +25,8 @@ enum { effect_drops_most = 16384, effect_drops_most_arrivals = 512, effect_drops
 typedef enum __attribute__((enum_extensibility(closed))) effect_drops_role : uint32_t {
     effect_drops_role_picture MEANING("The scene seen through the wet pane"),
     effect_drops_role_scene MEANING("Light of the scene behind what the picture shows of the pane, premultiplied, which the caller gives"),
-    effect_drops_role_whole MEANING("Light of the scene behind the whole pane at any size, with its smaller levels, which the caller gives for a tile. Without it drops show the tile alone"),
+    effect_drops_role_whole
+    MEANING("Light of the scene behind the whole pane at any size, which the caller gives for a tile. Smaller levels make it finer and cheaper. Without it drops show the tile alone"),
     effect_drops_role_form MEANING("Height of the water in millimeters, its slope to the right and down, and micrometers of fog. One the caller gives is drawn as it is, and the pane stands still"),
     effect_drops_role_drops MEANING("Drops on the pane as effect_drop, kept from frame to frame"),
     effect_drops_role_film MEANING("Micrometers of water left behind by running drops, and of fog, kept from frame to frame")

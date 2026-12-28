@@ -70,13 +70,10 @@ public closed record LampSpectrum {
 [Description("Power of the cosine off the axis of a face, 0 for an even softbox, or the measured intensity of a luminaire: the angle off its axis across from 0 to 180 degrees, the turn about it down")]
 public readonly union LampBeam(float, LightPicture);
 
-[Description("A window, blind or leaves a lamp shines through, in units of the rig. Its picture is the light each part lets pass, in color, and its rim goes on outside")]
-public sealed record LampMask(LightPicture Picture, float Width, float Height) {
-    private const int CardSide = 128;
-
-    private static readonly PixelFrame s_card = Card(PixelExtent.Validated(CardSide, CardSide).ThrowIfFail());
-
-    [Description("Where the middle of the picture stands")] public Vector3 Position { get; init; }
+[Description("A window, blind, leaves or card that hides what lies behind it, lamps and surroundings alike, in units of the rig. It is itself not in the picture")]
+public sealed record LampMask(float Width, float Height) {
+    [Description("Light each part lets pass, in color, and its rim goes on outside. None for a dark card, which passes nothing inside its rim")] public Option<LightPicture> Picture { get; init; }
+    [Description("Where its middle stands")] public Vector3 Position { get; init; }
     public Quaternion Turn { get; init; } = Quaternion.Identity;
     [Description("Goes on over the whole plane in place of its rim")] public bool Repeats { get; init; }
 
@@ -86,17 +83,16 @@ public sealed record LampMask(LightPicture Picture, float Width, float Height) {
     internal static LampMask Of(StudioCard card) {
         float distance = SceneLamp.Radius * card.Distance;
         float side = 2f * distance * float.Tan(0.5f * (float)card.Size.Radians);
-        return new LampMask(s_card, side, side) { Position = distance * SceneLamp.Around(card.Azimuth, card.Elevation) }.Aimed(Vector3.Zero, Vector3.UnitY);
+        return new LampMask(side, side / card.Aspect) { Position = distance * SceneLamp.Around(card.Azimuth, card.Elevation) }.Aimed(Vector3.Zero, Vector3.UnitY);
     }
 
-    private static PixelFrame Card(PixelExtent extent) => new(default, extent, extent, new PixelContent.Values(), static pixels => {
-        Span<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(pixels);
-        for (int at = 0; at < texels.Length; at++)
-            texels[at] = at % CardSide is 0 or CardSide - 1 || at / CardSide is 0 or CardSide - 1 ? Vector4.One : Vector4.UnitW;
-    });
+    internal static LampMask Of(light_mask mask) {
+        (float across, float up) = (mask.across.Length(), mask.up.Length());
+        return new(2f * across, 2f * up) { Position = mask.center, Turn = SceneLamp.Basis(mask.across / across, mask.up / up), Repeats = mask.repeats is not 0 };
+    }
 
     internal light_mask Parameters(Func<LightPicture, metal_filtered_texture> bound) => new() {
-        picture = bound(Picture),
+        picture = Picture.Map(bound).IfNone(default(metal_filtered_texture)),
         center = Position,
         repeats = Repeats ? 1u : 0u,
         across = 0.5f * Width * Vector3.Transform(Vector3.UnitX, Turn),
@@ -110,7 +106,8 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
     public Quaternion Turn { get; init; } = Quaternion.Identity;
     public LampBeam Beam { get; init; } = 0f;
     [Description("Light across the face, which multiplies the radiance")] public Option<LightPicture> Picture { get; init; }
-    [Description("What stands before the lamp, up to 8 in a row. All of them hide the same lamp, so a bar behind a leaf hides nothing twice")] public Seq<LampMask> Masks { get; init; }
+    [Description("Light at the rim of a face over that in its middle, less 1, at the same power: -0.6 as a softbox fades toward its rim, 0.3 as tubes around a frame")] public float Edge { get; init; }
+    [Description("How much the light of a face rises toward its right and falls toward its left, as a share of its mean, at the same power")] public float Fade { get; init; }
     [Description("Power at each wavelength, for bodies that fluoresce. Omit for daylight filtered to the color of the lamp")] public Option<LampSpectrum> Spectrum { get; init; }
 
     [Description("Turned from where it stands to shine at a point, upright under +z unless another direction is given")]
@@ -128,7 +125,9 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
     internal const float Radius = 0.5f;
     private const int ConeSteps = 1024;
 
-    private static readonly Func<StudioBeam, PixelFrame> s_cone = memoUnsafe<StudioBeam, PixelFrame>(Cone);
+    private static readonly Quaternion s_upright = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.5f * float.Pi);
+
+    private static readonly Func<(UnitsNet.Angle Beam, float Blend), PixelFrame> s_cone = memoUnsafe<(UnitsNet.Angle Beam, float Blend), PixelFrame>(Cone);
 
     internal static Vector3 Around(UnitsNet.Angle azimuth, UnitsNet.Angle elevation) {
         (float right, float back) = float.SinCos((float)azimuth.Radians);
@@ -136,34 +135,39 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
         return new(level * right, up, level * back);
     }
 
-    internal static SceneLamp Of(StudioLamp lamp, float distance, Seq<LampMask> masks) {
+    internal static SceneLamp Of(StudioLamp lamp, float distance) {
         float half = 0.5f * (float)lamp.Size.Radians;
-        (float sine, float side) = (float.Sin(half), 2f * distance * float.Tan(half));
-        float seen = lamp.Emitter is StudioEmitter.Square ? 4f / float.Pi * sine * float.Atan(sine) : sine * sine;
-        (Vector3 color, Option<LampSpectrum> spectrum) = lamp.Color switch {
-            UnitsNet.Temperature temperature => (Gamut.StandardRgb.Linear(new Wacton.Unicolour.Temperature((double)temperature.Kelvins).Emission(Gamut.StandardRgb)).AsVector3(),
-                Some<LampSpectrum>(new LampSpectrum.Thermal(temperature))),
-            Gel gel => (gel.Light, Option<LampSpectrum>.None),
-        };
-        return new SceneLamp(lamp.Emitter switch {
-            StudioEmitter.Disc => new LampShape.Ellipse(side, side),
-            StudioEmitter.Square => new LampShape.Rectangle(side, side),
+        (float sine, float wide) = (float.Sin(half), float.Tan(half));
+        float tall = lamp.Emitter is StudioEmitter.Bulb or StudioEmitter.Sun ? wide : wide / lamp.Aspect;
+        float seen = lamp.Emitter is StudioEmitter.Rectangle
+            ? 2f / float.Pi * (wide / Slant(wide) * float.Atan(tall / Slant(wide)) + tall / Slant(tall) * float.Atan(wide / Slant(tall)))
+            : wide * tall / (Slant(wide) * Slant(tall));
+        bool upright = lamp.Aspect <= 1f;
+        (float across, float up) = upright ? (2f * distance * tall, 2f * distance * wide) : (2f * distance * wide, 2f * distance * tall);
+        float fade = (lamp.Fade - 1f) / (lamp.Fade + 1f);
+        SceneLamp facing = new SceneLamp(lamp.Emitter switch {
+            StudioEmitter.Disc => new LampShape.Ellipse(across, up),
+            StudioEmitter.Rectangle => new LampShape.Rectangle(across, up),
             StudioEmitter.Bulb => new LampShape.Sphere(distance * sine),
             StudioEmitter.Sun => new LampShape.Distant(lamp.Size / 2),
-        }, Shining(color, lamp.Stops) / seen) {
+        }, Shining(lamp.Light, lamp.Stops) / seen) {
             Position = distance * Around(lamp.Azimuth, lamp.Elevation),
-            Beam = lamp.Beam.Map<LampBeam>(static beam => new LightPicture(s_cone(beam))).IfNone(static () => 0f),
-            Masks = masks,
-            Spectrum = spectrum,
+            Beam = lamp.Coned ? new LightPicture(s_cone((lamp.Beam, lamp.Blend))) : 0f,
+            Edge = float.Clamp(lamp.Edge - 1f, -1f, 0.5f),
+            Fade = upright ? fade : -fade,
+            Spectrum = lamp.Temperature.Kelvins > 0d && lamp.Gel.Light == Vector3.One ? Some<LampSpectrum>(new LampSpectrum.Thermal(lamp.Temperature)) : None,
         }.Aimed(Vector3.Zero, Vector3.UnitY);
+        return upright ? facing with { Turn = facing.Turn * s_upright } : facing;
+
+        static float Slant(float side) => float.Sqrt(1f + side * side);
     }
 
     internal static Vector3 Shining(Vector3 color, float stops)
         => Vector3.Dot(Gamut.StandardRgb.Luminance, color) switch { > 0f and var luminance => float.Exp2(stops) / luminance * color, _ => Vector3.Zero };
 
-    private static PixelFrame Cone(StudioBeam beam) {
-        float edge = float.Cos(0.5f * (float)beam.Angle.Radians);
-        float fade = float.Max((1f - edge) * (float)beam.Blend, float.Epsilon);
+    private static PixelFrame Cone((UnitsNet.Angle Beam, float Blend) cone) {
+        float edge = float.Cos(0.5f * (float)cone.Beam.Radians);
+        float fade = float.Max((1f - edge) * cone.Blend, float.Epsilon);
         return PixelFrame.Row([.. Enumerable.Range(0, ConeSteps).Select(at => {
             float share = float.Clamp((float.CosPi((at + 0.5f) / ConeSteps) - edge) / fade, 0f, 1f);
             return new Vector4(new Vector3(share * share * (3f - 2f * share)), 1f);
@@ -173,7 +177,7 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
     // --- [NATIVE]
 
     internal Seq<LightPicture> Pictures
-        => Picture.ToSeq() + Masks.Map(static mask => mask.Picture) + (Beam switch { LightPicture profile => Seq(profile), float => Seq<LightPicture>() });
+        => Picture.ToSeq() + (Beam switch { LightPicture profile => Seq(profile), float => Seq<LightPicture>() });
 
     internal static SceneLamp Of(metal_light light) {
         (float across, float up) = (light.across.Length(), light.up.Length());
@@ -185,19 +189,20 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
             metal_light_shape.distant => new SceneLamp(new LampShape.Distant(UnitsNet.Angle.FromRadians(light.angular_radius)), light.radiance) { Position = light.center }.Aimed(Vector3.Zero),
         };
 
-        SceneLamp Turned(LampShape shape) => new(shape, light.radiance) { Position = light.center, Turn = Basis(light.across / across, light.up / up), Beam = light.focus };
+        SceneLamp Turned(LampShape shape)
+            => new(shape, light.radiance) { Position = light.center, Turn = Basis(light.across / across, light.up / up), Beam = light.focus, Edge = light.edge, Fade = light.fade };
     }
 
-    internal metal_light Parameters(Func<LightPicture, metal_filtered_texture> bound, uint emitter, int masks) {
+    internal metal_light Parameters(Func<LightPicture, metal_filtered_texture> bound, uint emitter) {
         (Vector3 right, Vector3 up, Vector3 facing) = (Vector3.Transform(Vector3.UnitX, Turn), Vector3.Transform(Vector3.UnitY, Turn), Vector3.Transform(Vector3.UnitZ, Turn));
         metal_light shared = new() {
             picture = Picture.Map(bound).IfNone(default(metal_filtered_texture)),
             profile = Beam switch { LightPicture profile => bound(profile), float => default },
             focus = Beam switch { float power => power, LightPicture => 0f },
-            masks = (ulong)masks,
-            mask_count = (uint)Masks.Count,
             center = Position,
             radiance = Radiance,
+            edge = Edge,
+            fade = Fade,
             emitter = emitter,
         };
         return Shape switch {
@@ -209,7 +214,7 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
         };
     }
 
-    private static Quaternion Basis(Vector3 right, Vector3 up) {
+    internal static Quaternion Basis(Vector3 right, Vector3 up) {
         Vector3 facing = Vector3.Cross(right, up);
         return Quaternion.CreateFromRotationMatrix(new Matrix4x4(right.X, right.Y, right.Z, 0f, up.X, up.Y, up.Z, 0f, facing.X, facing.Y, facing.Z, 0f, 0f, 0f, 0f, 1f));
     }
@@ -248,6 +253,8 @@ public closed record SceneSurroundings {
     [Description("Photographed surroundings as an equirectangular map")]
     public sealed record Panorama(LightPicture Map) : SceneSurroundings {
         [Description("From the scene to the map")] public Quaternion Turn { get; init; } = Quaternion.Identity;
+        [Description("Factor on the sun of the map, which stands as a lamp of its own and casts shadows. 0 gives it the light of a clear sky at its height, for the many files that cut it off")]
+        public float Sun { get; init; } = 1f;
     }
 }
 
@@ -260,33 +267,30 @@ public sealed unsafe record SceneLighting(SceneSurroundings Surroundings, params
 
     private static SceneLighting Of(material_light_rig rig)
         => new(SceneSurroundings.Backdrop.Of(rig.backdrop), toSeq(new ReadOnlySpan<metal_light>(rig.lights.first, (int)rig.lights.count).ToArray()).Map(static light => SceneLamp.Of(light)).Strict()) {
+            Masks = toSeq(new ReadOnlySpan<light_mask>(rig.masks.first, (int)rig.masks.count).ToArray()).Map(static mask => LampMask.Of(mask)).Strict(),
             Gain = rig.gain,
         };
 
     [Description("A named studio setup around a subject one unit across, its front toward +z and its top toward +y, before the photographer's backdrop unless it states an even light of its own. A white card that faces the key sends back a radiance of 1. Cards of the setup hold light back, and what a pale one returns is left out")]
-    public static SceneLighting Of(StudioRig rig) {
-        Seq<LampMask> cards = rig.Cards.Map(LampMask.Of).Strict();
-        return new(rig.Ambient.Map(static sky => SceneSurroundings.Backdrop.Even(SceneLamp.Shining(sky.Gel.Light, sky.Stops))).IfNone(static () => new SceneSurroundings.Backdrop()),
-            rig.Lamps.Map(lamp => SceneLamp.Of(lamp, SceneLamp.Radius * rig.Distance, cards)).Strict());
-    }
+    public static SceneLighting Of(StudioRig rig)
+        => new(rig.Sky.Level > 0f ? SceneSurroundings.Backdrop.Even(SceneLamp.Shining(rig.Sky.Light, float.Log2(rig.Sky.Level))) : new SceneSurroundings.Backdrop(),
+            rig.Lamps.Map(lamp => SceneLamp.Of(lamp, SceneLamp.Radius * rig.Distance)).Strict()) { Masks = rig.Cards.Map(static card => LampMask.Of(card)).Strict() };
 
     [Description("Every lamp and mask turned about the middle, under surroundings that stand still. A quarter turn about +x brings the front of a setup from +z to -y and its top to +z")]
     public SceneLighting Turned(Quaternion turn)
         => this with {
-            Lamps = Lamps.Map(lamp => lamp with {
-                Position = Vector3.Transform(lamp.Position, turn),
-                Turn = turn * lamp.Turn,
-                Masks = lamp.Masks.Map(mask => mask with { Position = Vector3.Transform(mask.Position, turn), Turn = turn * mask.Turn }).Strict(),
-            }).Strict(),
+            Lamps = Lamps.Map(lamp => lamp with { Position = Vector3.Transform(lamp.Position, turn), Turn = turn * lamp.Turn }).Strict(),
+            Masks = Masks.Map(mask => mask with { Position = Vector3.Transform(mask.Position, turn), Turn = turn * mask.Turn }).Strict(),
         };
 
+    [Description("What stands before every lamp and the surroundings, up to 8. A bar behind a leaf hides nothing twice")] public Seq<LampMask> Masks { get; init; }
     [Description("Factor on the light of the surroundings")] public Vector3 Gain { get; init; } = Vector3.One;
     [Description("Length one unit of a lamp's position and size stands for. Omit to fit the rig to the scene it lights, around its middle")] public Option<UnitsNet.Length> Unit { get; init; }
     [Description("Texels along each edge of the map the surroundings are sampled from, a power of 2. Omit for 512")] public Option<uint> Side { get; init; }
     [Description("Texels along each edge of its sharpest filtered level, a power of 2 of at least 32. Omit for 128")] public Option<uint> FilteredSide { get; init; }
 
     internal Seq<LightPicture> Pictures
-        => (Lamps.Bind(static lamp => lamp.Pictures) + (Surroundings is SceneSurroundings.Panorama { Map: var map } ? Seq(map) : [])).Distinct().Strict();
+        => (Lamps.Bind(static lamp => lamp.Pictures) + Masks.Choose(static mask => mask.Picture) + (Surroundings is SceneSurroundings.Panorama { Map: var map } ? Seq(map) : [])).Distinct().Strict();
 }
 
 internal sealed unsafe class NativeLighting : IDisposable {
@@ -353,9 +357,8 @@ internal sealed unsafe class NativeLighting : IDisposable {
         using PinnedMemory pins = new();
         Seq<LampSpectrum> spectra = rig.Lamps.Choose(static lamp => lamp.Spectrum).Distinct().Strict();
         HashMap<LampSpectrum, uint> places = toHashMap(spectra.Map(static (spectrum, at) => (spectrum, (uint)at + 1u)));
-        metal_light[] lamps = [.. rig.Lamps.Zip(rig.Lamps.Map(static lamp => lamp.Masks.Count).Scan(0, static (first, count) => first + count),
-            (lamp, first) => lamp.Parameters(Bound, lamp.Spectrum.Bind(places.Find).IfNone(0u), first))];
-        light_mask[] masks = [.. rig.Lamps.Bind(static lamp => lamp.Masks).Map(mask => mask.Parameters(Bound))];
+        metal_light[] lamps = [.. rig.Lamps.Map(lamp => lamp.Parameters(Bound, lamp.Spectrum.Bind(places.Find).IfNone(0u)))];
+        light_mask[] masks = [.. rig.Masks.Map(mask => mask.Parameters(Bound))];
         lamp_emitter[] emitters = [.. spectra.Map(static spectrum => spectrum.Parameters)];
         material_light_rig shared = new() {
             lights = new() { first = pins.Of<metal_light>(lamps), count = (uint)lamps.Length },
@@ -366,7 +369,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
         return call(pins.Of<material_light_rig>(new[] {
             rig.Surroundings switch {
                 SceneSurroundings.Backdrop backdrop => shared with { backdrop = backdrop.Parameters },
-                SceneSurroundings.Panorama { Map: var map, Turn: var turn } => shared with { panorama = (void*)(nint)pictures[map].Texture.Handle, turn = turn },
+                SceneSurroundings.Panorama { Map: var map, Turn: var turn, Sun: var sun } => shared with { panorama = (void*)(nint)pictures[map].Texture.Handle, turn = turn, sun = sun },
             },
         }));
 
@@ -375,12 +378,13 @@ internal sealed unsafe class NativeLighting : IDisposable {
 
     // --- [READING]
 
-    internal (metal_environment Environment, IMTLTexture Radiance, IMTLTexture Filtered) Environment
+    internal (metal_environment Environment, metal_light Sun, IMTLTexture Radiance, IMTLTexture Filtered) Environment
         => Native.Retained(static address => {
             void* radiance = null;
             void* filtered = null;
-            metal_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered);
-            return (environment, Texture(radiance), Texture(filtered));
+            metal_light sun = default;
+            metal_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered, &sun);
+            return (environment, sun, Texture(radiance), Texture(filtered));
 
             static IMTLTexture Texture(void* native) => Runtime.GetINativeObject<IMTLTexture>((nint)native, owns: false)!;
         });

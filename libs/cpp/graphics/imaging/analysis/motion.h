@@ -88,10 +88,6 @@ static_assert(sizeof(Imaging_flow) == 32U && alignof(Imaging_flow) == 4U);
 static_assert(sizeof(Imaging_frame_between) == 104U && alignof(Imaging_frame_between) == 4U && __builtin_offsetof(Imaging_frame_between, interval) == 96U);
 static_assert(sizeof(imaging_motion_layer) == 56U && alignof(imaging_motion_layer) == 4U && __builtin_offsetof(imaging_motion_layer, share) == 48U);
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-PRESET Imaging_flow imaging_flow_footage = {.contrast = 0.004F, .outlier = 0.12F, .reach = 0.12F, .tolerance = 0.5F, .relative = 0.02F, .cut = 0.25F, .steps = 3U};
-
 #ifndef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

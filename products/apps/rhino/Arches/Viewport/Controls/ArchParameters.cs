@@ -53,10 +53,14 @@ internal static class ArchParameters {
     private static Property<ArchState, T> Stone<T>(Expression<Func<ArchRing, T>> member) where T : notnull {
         Property<ArchState, T> property = Property.Of(static (ArchState state) => state.Arch.Ring, member);
         return property with {
-            Write = property.Write.Map<Func<ArchState, T, Fin<ArchState>>>(static write =>
-            (state, value) => write(state, value).Bind(next => state.Fitted(next.Arch)))
+            Write = property.Write.Map<Func<ArchState, T, Fin<ArchState>>>(static write => (state, value) => write(state, value).Bind(next => state.Fitted(next.Arch))),
         };
     }
+
+    private static Property<ArchState, T> Stone<T>(Expression<Func<ArchRing, T>> member, Func<ArchRing, T, ArchRing> change) where T : notnull
+        => Stone(member) with {
+            Write = Some<Func<ArchState, T, Fin<ArchState>>>((state, value) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => change(ring, value)) })),
+        };
 
     private static Property<ArchState, T> Own<T>(Property<ArchState, T> value) where T : notnull
         => value.Under<ArchState>(static state => state.Touched ? Some(state) : None, static (_, next) => next) with {
@@ -109,15 +113,14 @@ internal static class ArchParameters {
         Rises);
 
     public static Option<Property<ArchState, double>> Radius(ArchState state, Scale rises, int index)
-        => state.Type.Own.Map(own => own.ToScale().Rescaled(state.Span)).Bind(own => RadiusOn(state, rises, own, index));
+        => state.Type.Own.Bind(own => RadiusOn(state, rises, own.ToScale().Rescaled(state.Span), index));
 
     private static Option<Property<ArchState, double>> RadiusOn(ArchState state, Scale rises, Scale own, int index) {
         ArchShape shape = state.Arch.Shape;
         double span = state.Span;
         double At(double height) {
             ArchProfile profile = shape.Taking(shape.Type, height / span).Profile;
-            return profile.Arcs.At(index).Map(static arc => arc.Radius)
-                .IfNone(() => profile.Line is ProfileLine.Struck { TangentEnd.IsSome: true } ? double.PositiveInfinity : profile.Arcs[^1].Radius) * span;
+            return profile.Arcs.At(index).Map(static arc => arc.Radius).IfNone(() => profile.Arcs[^1].Radius) * span;
         }
 
         Limit start = own.Low.At > rises.Low.At ? own.Low : rises.Low;
@@ -147,6 +150,8 @@ internal static class ArchParameters {
             held => held.Arch.Shape.Profile.Arcs.At(index).Map(arc => arc.Radius * held.Span)) { Write = Some(Risen) }, _ => radii))) : None;
     }
 
+    internal static Domain<ArchType>.Offered Types { get; } = new(toSeq(ArchType.Items));
+
     public static Property<ArchState, ArchType> Type { get; } =
         Property.Of(static (ArchState state) => state.Type, static (state, type) =>
             state.Shaped(state.Arch.Shape.Taking(type)).Map(next => next with {
@@ -155,16 +160,12 @@ internal static class ArchParameters {
             Domain = static state => new Domain<ArchType>.Offered(state.Family.Types),
         };
 
-    public static Property<ArchState, string> Name { get; } = Naming<ArchState>(static state => state.Title, static (state, named) =>
-        state.Shaped(state.Arch.Shape.Taking(named.Type, double.CopySign(named.Rise, state.Rise))));
-
-    internal static Property<TState, string> Naming<TState>(Func<TState, string> title, Func<TState, ArchShape, Fin<TState>> taking) where TState : notnull
-        => new(new Key.Named(nameof(Name)), nameof(Name), state => title(state)) {
-            Help = "Any name an arch goes by, in Persian or Latin letters. It sets the profile and the rise",
-            Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
-            Write = Some<Func<TState, string, Fin<TState>>>((state, text) => string.Equals(text, title(state), StringComparison.Ordinal) ? state
-                : ArchShape.Of(text).Bind(shape => taking(state, shape))),
-        };
+    public static Property<ArchState, string> Name { get; } = new(new Key.Named(nameof(Name)), nameof(Name), static state => state.Title) {
+        Help = "Any name an arch goes by, in Persian or Latin letters. It sets the profile and the rise",
+        Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
+        Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) => string.Equals(text, state.Title, StringComparison.Ordinal) ? state
+            : ArchShape.Of(text).Bind(named => state.Shaped(state.Arch.Shape.Taking(named.Type, double.CopySign(named.Rise, state.Rise))))),
+    };
 
     public static Property<ArchState, ArchFamily> Family { get; } =
         Property.Of(static (ArchState state) => state.Family, static (state, family) => state with {
@@ -176,13 +177,9 @@ internal static class ArchParameters {
             Domain = static state => new Domain<ArchCrown>.Offered(state.Type.Crowns),
         };
 
-    public static Domain<int>.Measured LobeCount { get; } = new(Scale.Count.Within(
-        Limit.Of(2d, MasonryReason.LobesFew), Limit.Of(ArchShape.MaximumLobes, MasonryReason.LobesMany)));
-
-    public static Property<ArchState, int> Lobes { get; } =
-        Property.Of(static (ArchState state) => state.Lobes, static (state, lobes) => state.Shaped(state.Arch.Shape.Lobed(lobes))) with {
-            Domain = static _ => LobeCount,
-        };
+    public static Property<ArchState, int> Lobes { get; } = Ruled(
+        Property.Of(static (ArchState state) => state.Lobes, static (state, lobes) => state.Shaped(state.Arch.Shape.Lobed(lobes))),
+        static _ => Scale.Count.Within(Limit.Of(2d, MasonryReason.LobesFew), Limit.Of(ArchShape.MaximumLobes, MasonryReason.LobesMany)));
 
     // --- [PLACE]
 
@@ -267,11 +264,7 @@ internal static class ArchParameters {
             with { Detents = new Detent(0d, "A line").Cons(ThrustSolutions.KnownPlaces(state)) });
 
     public static Property<ArchState, double> Foot { get; } = Length(
-        Stone(static ring => ring.Foot) with {
-            Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, foot) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with { Taper = foot / ring.Crown }),
-            })),
-        },
+        Stone(static ring => ring.Foot, static (ring, foot) => ring with { Taper = foot / ring.Crown }),
         static state => Scale.Length.Within(Limit.Of(state.Ring / 4d, MasonryReason.FootBreaks), Widest(state, 1d)) with {
             Detents = [new(state.Ring, "As at the crown"), new(1.5 * state.Ring, "Half as thick again")],
         });
@@ -376,15 +369,9 @@ internal static class ArchParameters {
                 : Seq(new Detent(-opposite, "Skew, jambs parallel"), new Detent(opposite, "Splay, jambs alike"))),
         };
 
-    public static (Property<ArchState, double> Single, Property<ArchState, double> Paired) Jamb(Expression<Func<ArchRing, double>> member, Func<ArchRing, double> opposite) {
-        Property<ArchState, double> single = Ruled(Stone(member), state => Jambs(state, 1d, opposite(state.Stone)));
-        Property<ArchState, double> paired = Beside(Ruled(single, static state => Jambs(state, 0.5)), 0.5) with {
-            Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, angle) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with { LeftJamb = angle, RightJamb = angle }),
-            })),
-        };
-        return (single, paired);
-    }
+    public static (Property<ArchState, double> Single, Property<ArchState, double> Paired) Jamb(Expression<Func<ArchRing, double>> member, Func<ArchRing, double> opposite)
+        => (Ruled(Stone(member), state => Jambs(state, 1d, opposite(state.Stone))),
+            Beside(Ruled(Stone(member, static (ring, angle) => ring with { LeftJamb = angle, RightJamb = angle }), static state => Jambs(state, 0.5)), 0.5));
 
     public static Property<ArchState, bool> Thrust { get; } = Property.Of(static (ArchState state) => state.Thrust);
 }

@@ -8,7 +8,7 @@
 #include <functional>
 #include <memory>
 
-#include "baking/bake.hpp"
+#include "bake.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "library.hpp"

@@ -32,19 +32,11 @@
 #include "weathering/exposure.h"
 
 using data::outcomes::each;
-using graphics::materials::answered;
-using graphics::materials::Built;
-using graphics::materials::Library;
-using graphics::materials::Node;
-using graphics::materials::Program;
-using graphics::materials::Refusal;
-using graphics::materials::weathering_stage;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
 using graphics::scheduling::Opening;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 
@@ -77,7 +69,7 @@ auto Library::spanned_by(const Node& node) const -> float {
                 const auto list = listed ? got<field_knot_rows>(own) : field_knot_rows{};
                 const void* const first = list.first;
                 const auto count = part == nullptr ? 0UZ : listed ? std::size_t{list.count} : parameter.kind == material_parameter_kind_part ? std::size_t{std::max(1U, parameter.count)} : 0UZ;
-                const auto rows = listed && count > 0U ? viewed(static_cast<const std::byte*>(first), count * part->size) : own;
+                const auto rows = listed && count > 0U ? data::outcomes::borrowed(static_cast<const std::byte*>(first), count * part->size) : own;
                 return std::ranges::fold_left(
                     std::views::indices(count), held, [&](float wide, std::size_t index) { return std::max(wide, self(*part, rows.subspan(index * part->size, part->size))); });
             });
@@ -102,7 +94,7 @@ auto library_of(const material_program& program) -> const Library& { return *pro
 auto compile_program(const Library& library, Built made, id<NSObject> _Nullable backing) -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
     const auto measured = [](std::shared_ptr<const Program> program) static {
         const auto& graph = program->surfaces.graph;
-        const auto fields = field_nodes(viewed(graph.fields, graph.field_count));
+        const auto fields = field_nodes(data::outcomes::borrowed(graph.fields, graph.field_count));
         const auto uneven = [&](const field_control& control) { return control.offset != offsetof(material_weathering, burnish) && varies(fields, control); };
         const auto even = [&](const Node& node) -> std::expected<void, Failure> {
             return node.stage == weathering_stage && std::ranges::any_of(node.made.controls, uneven)
@@ -188,7 +180,7 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, Fail
 
 auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {
     return scheduling::buffer(memory, record.laid_size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
-        const auto contents = scheduling::viewed(static_cast<std::byte*>(made.contents), made.length);
+        const auto contents = data::outcomes::borrowed(static_cast<std::byte*>(made.contents), made.length);
         record.lay(contents, made.gpuAddress);
         std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
             auto slot = got<field_picture_slot>(record.at(held.at));
@@ -208,20 +200,18 @@ auto Library::rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLText
                      && (texture.pixelFormat == MTLPixelFormatRGBA32Float || texture.pixelFormat == MTLPixelFormatRGBA16Float) && texture.arrayLength >= static_cast<std::size_t>(std::popcount(mask));
 }
 
-}
-
 // --- [INTERFACE]
 
-auto material_interface_verify(uint64_t digest) noexcept -> material_status { return digest == materials_interface_digest ? material_status_done : material_status_unsupported; }
+extern "C" auto material_interface_verify(uint64_t digest) noexcept -> material_status { return digest == materials_interface_digest ? material_status_done : material_status_unsupported; }
 
-auto material_interface_resolve(uint64_t expected_digest) noexcept -> const material_interface* _Nullable {
+extern "C" auto material_interface_resolve(uint64_t expected_digest) noexcept -> const material_interface* _Nullable {
 #define MATERIAL_ADDRESS(name, ...) .name = material_##name,
     static constexpr material_interface functions{MATERIAL_OPERATIONS(MATERIAL_ADDRESS)};
 #undef MATERIAL_ADDRESS
     return expected_digest == materials_interface_digest ? &functions : nullptr;
 }
 
-auto material_library_open(uint64_t interface_digest,
+extern "C" auto material_library_open(uint64_t interface_digest,
     void* _Nullable queue,
     const material_shaders* _Nullable shaders,
     size_t count,
@@ -233,19 +223,19 @@ auto material_library_open(uint64_t interface_digest,
         stated.kept = stated.kept.value_or(0U);
         return interface_digest != materials_interface_digest
                    ? failure(Cause::unsupported, "the caller was built against another version of the material headers")
-                   : graphics::materials::opened((__bridge id<MTL4CommandQueue>)queue, viewed(shaders, count), std::move(stated)).transform([&](std::unique_ptr<material_library> made) {
+                   : opened((__bridge id<MTL4CommandQueue>)queue, data::outcomes::borrowed(shaders, count), std::move(stated)).transform([&](std::unique_ptr<material_library> made) {
                          *library = made.release();
                      });
     }));
 }
 
-auto material_library_usage_read(const material_library* library) noexcept -> scheduling_usage { return library->state != nullptr ? library->state->queue->usage() : scheduling_usage{}; }
+extern "C" auto material_library_usage_read(const material_library* library) noexcept -> scheduling_usage { return library->state != nullptr ? library->state->queue->usage() : scheduling_usage{}; }
 
-auto material_library_destroy(material_library* _Nullable library) noexcept -> void { std::default_delete<material_library>{}(library); }
+extern "C" auto material_library_destroy(material_library* _Nullable library) noexcept -> void { std::default_delete<material_library>{}(library); }
 
 // --- [COMPILED_PROGRAMS]
 
-auto material_design_compile(const material_design* design,
+extern "C" auto material_design_compile(const material_design* design,
     void* _Nullable const* _Nullable textures,
     size_t texture_count,
     void* _Nullable backing,
@@ -254,15 +244,17 @@ auto material_design_compile(const material_design* design,
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto* const library = static_cast<const Library*>(design->host.get());
         const auto compile = [&](Built made) {
-            return graphics::materials::compile_program(*library, std::move(made), (__bridge id<NSObject>)backing)
-                .transform([&](auto compiled) { *program = compiled.release(); })
-                .transform_error([](Failure held) static { return Refusal{std::move(held)}; });
+            return compile_program(*library, std::move(made), (__bridge id<NSObject>)backing).transform([&](auto compiled) { *program = compiled.release(); }).transform_error([](Failure held) static {
+                return Refusal{std::move(held)};
+            });
         };
         return library == nullptr ? std::expected<void, Refusal>{failure(Cause::unsupported, "the library was opened without a device")}
-                                  : graphics::materials::bound(*design, viewed(textures, texture_count), texture_count).and_then(compile);
+                                  : bound(*design, data::outcomes::borrowed(textures, texture_count), texture_count).and_then(compile);
     }));
 }
 
-auto material_program_graph_read(const material_program* program) noexcept -> const material_graph* { return &program->state->surfaces.graph; }
+extern "C" auto material_program_graph_read(const material_program* program) noexcept -> const material_graph* { return &program->state->surfaces.graph; }
 
-auto material_program_destroy(material_program* _Nullable program) noexcept -> void { std::default_delete<material_program>{}(program); }
+extern "C" auto material_program_destroy(material_program* _Nullable program) noexcept -> void { std::default_delete<material_program>{}(program); }
+
+}

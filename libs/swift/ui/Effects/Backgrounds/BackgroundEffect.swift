@@ -12,7 +12,7 @@ private struct BackgroundSurface<Background: BackgroundEffect>: FiniteSurfaceEff
     let configuration: MetalSurfaceConfiguration
 
     var drivers: EffectDriver { effect.drivers }
-    var authoredColors: Set<Color> { effect.authoredColors }
+    var authoredColors: [EffectColor] { effect.authoredColors }
 
     func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { (effect as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
 
@@ -38,7 +38,5 @@ extension BackgroundEffect {
         Color.clear.surfaceEffect(BackgroundSurface(effect: self, configuration: configuration.with { $0.drawableAccess = .shaderReadWrite }))
     }
 }
-
-extension effect_background_grain: NativeRecord {}
 
 extension Float { internal var positive: Self { Swift.max(self, 0.0001) } }

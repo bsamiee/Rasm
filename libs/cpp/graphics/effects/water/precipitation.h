@@ -32,7 +32,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_precipitation_ro
     effect_precipitation_role_picture MEANING("The scene with what falls between it and the eye"),
     effect_precipitation_role_scene MEANING("Light of the scene, premultiplied, which the caller gives. Without it the rain is drawn alone over nothing"),
     effect_precipitation_role_depth MEANING("Depth of the scene, coded as the view states. Without it the scene is a flat backdrop at the farthest distance"),
-    effect_precipitation_role_whole MEANING("Light of the whole picture at any size, with its smaller levels, which the caller gives for a tile. Without it drops show the tile alone"),
+    effect_precipitation_role_whole
+    MEANING("Light of the whole picture at any size, which the caller gives for a tile. Smaller levels make it finer and cheaper. Without it drops show the tile alone"),
     effect_precipitation_role_cover MEANING("Share of the rain that shows at each place, in red, which the caller gives"),
     effect_precipitation_role_shelter MEANING("Depth seen along the fall from above, coded as the shelter view states. What lies behind it stays dry"),
     effect_precipitation_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it")

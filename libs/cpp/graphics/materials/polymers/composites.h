@@ -14,7 +14,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/impressions.h"
-#include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -318,7 +317,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
         const material_fiber fiber = !woven ? chopped.fiber : tows.weft_shows(cloth, site.point.xy) ? cloth.weft.yarn.fiber : cloth.warp.yarn.fiber;
         const auto bare = with<&metal_surface_properties::opacity, &metal_surface_properties::thin_wall>(fibers.state.surface, 1.0F, 0.0F);
         const auto wet = soaked(bare, fiber, fiber_volume * first.ply.depth(), 0.0F);
-        const auto drowned = submerged(phase_mixed(matrix, wet, share), resin, sanded > 0.0F ? layup.adhesive.roughness : roughness, metal::max(depth.value, 0.0F));
+        const auto drowned = resin.over(phase_mixed(matrix, wet, share), metal::max(depth.value, 0.0F), sanded > 0.0F ? layup.adhesive.roughness : roughness);
         const Dual<2> dimples = layup.holds(material_ply_body_core) ? core.dimpled(at, held.period) : Dual<2>();
         const float shadow = holes.pressed.value * fiber_horizon(holes.rise.value, pinholes.size);
         const Surface_state plate = fibers.state.with<&Surface_state::surface,

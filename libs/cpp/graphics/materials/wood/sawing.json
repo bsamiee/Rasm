@@ -66,7 +66,8 @@
             "depth": 0.05,
             "angle": 1.5708,
             "turns": 2,
-            "seed": 51
+            "seed": 51,
+            "breadth": 0.022
         },
         "panel": { "base": "plank_floor", "tolerance": { "reach": 1.0, "span": 10.0 }, "edge": "square", "size": [2.4, 0.12], "joint": [0.0, 0.0], "depth": 0.0002, "bond": { "base": "third", "divisions": { "stretchers": { "advance": [0.383, 0, 0] } } }, "turns": 1, "seed": 52 },
         "cladding_matched": { "base": "cladding", "turns": 1, "seed": 53 },

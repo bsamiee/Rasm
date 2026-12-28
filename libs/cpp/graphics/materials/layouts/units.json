@@ -6,7 +6,7 @@
         "ribbed": { "rise": [0.012, 0.0], "fullness": 2.5, "share": 0.2, "rolls": 4 },
         "combed": { "rise": [-0.0025, 0.0], "fullness": 2.0, "share": 0.3, "rolls": 20 }
     },
-    "material_arch": { "segmental": { "spring": [1.25, -1.57], "span": 1.58, "rise": 0.42, "kind": "voussoir" } },
+    "material_zone": { "segmental": { "curve": [{ "place": [-0.5, 0], "bulge": -0.5316456 }, { "place": [0.5, 0] }], "rings": [{ "kind": "voussoir" }], "place": [1.25, -1.57], "span": 1.58 } },
     "material_tolerance": {
         "machined": { "shift": [0.0012, 0.0006], "size": [0.0012, 0.0006], "tilt": [0.006, 0.016], "turn": 0.002, "thickness": 0.0008, "wander": 0.0003, "reach": 0.03, "raggedness": 0.5, "drift": 0.001, "span": 1.5 },
         "molded": { "shift": [0.002, 0.0012], "size": [0.003, 0.0013], "tilt": [0.018, 0.028], "turn": 0.006, "thickness": 0.0013, "wander": 0.0009, "reach": 0.045, "raggedness": 0.58, "drift": 0.002, "span": 1.0 },
@@ -47,7 +47,8 @@
             "depth": 0.015,
             "lap": [0.0, 0.055],
             "cut": [1.0, 1.0, 1.0],
-            "seed": 22
+            "seed": 22,
+            "breadth": 0.015
         },
         "pantiles": {
             "bond": "stack",
@@ -59,7 +60,8 @@
             "depth": 0.012,
             "lap": [0.0, 0.05],
             "cut": [1.0, 1.0, 1.0],
-            "seed": 23
+            "seed": 23,
+            "breadth": 0.012
         },
         "plain_tiles": {
             "bond": { "base": "stack", "divisions": { "stretchers": { "scatter": [0.03, 0, 0] } } },
@@ -70,7 +72,8 @@
             "depth": 0.01,
             "lap": [0.0, 0.045],
             "cut": [1.0, 1.0, 1.0],
-            "seed": 24
+            "seed": 24,
+            "breadth": 0.01
         },
         "slates": {
             "bond": { "base": "scale", "tiling": { "scatter": [0.03, 0.03] } },
@@ -81,7 +84,8 @@
             "depth": 0.006,
             "lap": [0.0, 0.035],
             "cut": [4.0, 4.0, 4.0],
-            "seed": 25
+            "seed": 25,
+            "breadth": 0.006
         },
         "hexagon_pavers": {
             "bond": "hexagon",

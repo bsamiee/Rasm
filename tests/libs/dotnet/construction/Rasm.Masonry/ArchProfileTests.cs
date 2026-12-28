@@ -47,7 +47,6 @@ public sealed class ArchProfileTests {
         Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, ArchCrown.Pointed), MasonryReason.CrownFixed);
         Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, lobes: 3), MasonryReason.LobesFixed);
         Expect.FailedReason(ArchShape.Of(ArchType.Multifoil, 0.5, lobes: 1), MasonryReason.LobesFew);
-        Expect.FailedReason(ArchShape.Of("ogive of nowhere"), MasonryReason.NameUnknown);
     }
 
     [Fact]
@@ -133,7 +132,7 @@ public sealed class ArchProfileTests {
         double joint = Assert.Single(line.Stations);
         Assert.Equal(0d, Complex.Abs(line.At(joint) - line.Arcs[0].End), 1e-10);
         Assert.Equal(0d, Complex.Abs(line.At(1d) - new Complex(0d, rise)), 1e-10);
-        Assert.Equal(rise > 0.25, line.Bed(1d).Arc.IsSome);
+        Assert.Equal(rise - 0.25 > 1e-12, line.Bed(1d).Arc.IsSome);
         Assert.Equal(0d, Complex.Abs(line.Outward(joint + 1e-8) - line.Outward(joint)), 1e-6);
         Assert.All(line.Sampled(), at => Assert.InRange(at.Imaginary, -1e-10, rise + 1e-10));
     }

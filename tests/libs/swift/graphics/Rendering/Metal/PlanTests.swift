@@ -296,11 +296,12 @@ extension Pass.Plan {
         arguments: [
             ("placed", [1_204, 301], .all, true), ("placed", [301, 1_204], .all, true), ("placed", [1_204, 301], .y, true), ("placed", [64, 64], .all, false), ("placed", [1_204, 301], [], false),
             ("unplaced", [1_204, 301], .all, false)
-        ] as [(StaticString, SIMD2<UInt32>, scheduling_axis_flags, Bool)]) func aLargeGridNobodyMeasuredIsCutWhereItsKernelReadsItsPartAndDrawsEachPlaceOnce(
-            function: StaticString, grid: SIMD2<UInt32>, cut: scheduling_axis_flags, isCut: Bool
+        ] as [(StaticString, SIMD2<UInt32>, scheduling_axis_flags, Bool)], [false, true]) func aLargeGridNobodyMeasuredIsCutWhereItsKernelReadsItsPartAndDrawsEachPlaceOnce(
+            _ kernel: (function: StaticString, grid: SIMD2<UInt32>, cut: scheduling_axis_flags, isCut: Bool), isPlanned: Bool
         ) async throws
     {
         let (device, library) = try await kernels()
+        let (function, grid, cut, isCut) = kernel
         let count = Int(grid.x * grid.y)
         let output = try device.buffer([UInt32](repeating: 0, count: count))
         let plan = Pass.Plan(reading: [.seed: .array([grid.x])], writing: [.digits: .buffer(output)], library: library) { _ in
@@ -308,7 +309,10 @@ extension Pass.Plan {
                 resources: [.init(source: .caller, content: .words(1)), .init(source: .caller, content: .words(count), role: .digits)],
                 steps: [.init(function: function, arguments: [.words(1, .updated), .words(0)], grid: grid, cut: cut)])
         }
-        let metrics = try await Renderer(device: device).run([.plan(plan)], measurePasses: true)
+        let pass = Pass(
+            function.description, bindings: [.buffer(0): .buffer(output), .buffer(1): .value(grid.x)], library: library, grid: .threads(MTLSize(width: Int(grid.x), height: Int(grid.y), depth: 1)),
+            cut: cut)
+        let metrics = try await Renderer(device: device).run([isPlanned ? .plan(plan) : pass], measurePasses: true)
         #expect((metrics.passTimings.count > 1) == isCut)
         #expect(Set(metrics.passTimings.map(\.label)) == [function.description])
         #expect(try Set(output.values(UInt32.self, count: count)) == [1])
@@ -449,8 +453,8 @@ extension Pass.Plan {
 
     @Test(
         arguments: [
-            ("stops", 3, .refused(.init(.outside(0...8), at: "stops[2]", stating: "9.0 lies outside 0.0 to 8.0"))),
-            ("reach", 0, .refused(.init(.outside(0...8), at: "reach", stating: "9.0 lies outside 0.0 to 8.0"))), (nil, 0, .unavailable(.plan))
+            ("stops", 3, .refused(.init(.outside(0...8), at: "stops[2]", stating: "stops is 9, and takes 0 to 8"))),
+            ("reach", 0, .refused(.init(.outside(0...8), at: "reach", stating: "reach is 9, and takes 0 to 8"))), (nil, 0, .unavailable(.plan))
         ] as [(StaticString?, UInt32, RenderingError)]) func aRefusedPlanNamesThePlaceAndItsLimits(control: StaticString?, row: UInt32, expected: RenderingError) async throws
     {
         let renderer = try Renderer(device: GPU.current.device)

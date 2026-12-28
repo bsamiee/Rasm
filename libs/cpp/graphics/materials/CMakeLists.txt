@@ -6,13 +6,12 @@ find_package(cavalier-contours CONFIG REQUIRED GLOBAL)
 find_package(glaze CONFIG REQUIRED GLOBAL)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
 find_package(utf8proc CONFIG REQUIRED GLOBAL)
-find_package(WebP CONFIG REQUIRED GLOBAL)
 include(listing.cmake)
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
 file(GLOB_RECURSE portable CONFIGURE_DEPENDS "*.cpp")
-list(FILTER portable EXCLUDE REGEX "/(looks[.]cpp$|processor/)")
+list(FILTER portable EXCLUDE REGEX "/(looks|processor)/")
 file(GLOB_RECURSE metal_host CONFIGURE_DEPENDS "*.mm")
 set(shared_host ${metal_host})
 list(FILTER shared_host EXCLUDE REGEX "/(opening|recording|scene)\\.mm$")
@@ -56,32 +55,6 @@ set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}-processor.json")
 material_listing("${listing}" "${interface_digest}" "${interface_digest}")
 set_source_files_properties(processor/opening.cpp PROPERTIES OBJECT_DEPENDS "${listing}" COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 set_source_files_properties(processor/refusals.cpp PROPERTIES SKIP_LINTING ON COMPILE_OPTIONS "-Wno-unused-parameter")
-
-# --- [LOOKS]
-
-add_executable(${PROJECT_NAME}-looks looks.cpp)
-set_target_properties(${PROJECT_NAME}-looks PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(
-    ${PROJECT_NAME}-looks
-    PRIVATE glaze::glaze magic_enum::magic_enum ${PROJECT_NAME}-processor rasm-imaging rasm-outcomes rasm-scheduling-abi WebP::webp
-)
-get_target_property(shaders ${PROJECT_NAME}-processor LOWERED_SHADERS)
-set(looks "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}-looks")
-add_custom_command(
-    OUTPUT "${looks}.json"
-    COMMAND "${CMAKE_COMMAND}" -E sha256sum ${shaders} "${CMAKE_CURRENT_SOURCE_DIR}/looks.cpp" > "${CMAKE_CURRENT_BINARY_DIR}/shaders.sha256"
-    COMMAND ${PROJECT_NAME}-looks "${looks}.json" "${CMAKE_CURRENT_BINARY_DIR}/shaders.sha256"
-    DEPENDS ${shaders} looks.cpp ${PROJECT_NAME}-looks
-    USES_TERMINAL
-    VERBATIM
-)
-set(shipped "")
-if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    set(shipped ALL)
-    install(FILES "${looks}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
-    install(DIRECTORY "${looks}" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
-endif()
-add_custom_target(${PROJECT_NAME}_looks ${shipped} DEPENDS "${looks}.json")
 
 # --- [METAL]
 

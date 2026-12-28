@@ -6,7 +6,6 @@ using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
@@ -35,8 +34,7 @@ namespace Darkroom.Queue;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ViewRows {
-    private sealed record Formats(Seq<FrameRatio> Ratios, Option<UnitRect> Subject);
-
+    private sealed record Formats(Seq<FrameRatio> Ratios, QueuedRender Entry);
 
     // --- [ENTRIES]
 
@@ -68,132 +66,74 @@ internal static class ViewRows {
     internal static Item<QueuedRender> Entry(Workspace workspace, QueuedRender entry)
         => Proof(workspace, entry) with {
             Actions = [
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Stand"), held => Stand(workspace, held)),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, entry.Active ? "Strip.Omit" : "Strip.Include"),
-                    held => Changed(workspace.Document, held.Id, Wording.Write(LocalText.Culture, held.Active ? "Strip.Omit" : "Strip.Include"),
-                        current => current with { Active = !current.Active })),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Size"), held => Asked(workspace, held, SizeField(workspace),
-                    next => Wording.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label),
-                        ("size", SizeOf(next.Size, CameraRows.PlannedCameras(workspace)(next)))))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.CustomSize"), held => (held.Size switch {
-                            RenderSize.Fixed { Pixels: var pixels } => IO.pure(pixels),
-                            RenderSize.Viewport => held.SourceCamera(workspace.Document).Map(static view => view.Pixels),
-                        }).Bind(initial => FinishingPanel.Interface.Ask(workspace.Document, new Question<Size>(Wording.Write(LocalText.Culture, "Views.CustomSize"), initial,
-                            new Group<Size>(
-                                Dimension(Wording.Write(LocalText.Culture, "Views.Width"), static size => size.Width, static (size, width) => size with { Width = width }),
-                                Dimension(Wording.Write(LocalText.Culture, "Views.Height"), static size => size.Height, static (size, height) => size with { Height = height }))) {
-                            Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")),
-                        }, pixels => {
+                Act("Views.Stand", held => Stand(workspace, held)),
+                Act(entry.Active ? "Strip.Omit" : "Strip.Include", held => Changed(workspace.Document, held.Id,
+                    Wording.Write(LocalText.Culture, held.Active ? "Strip.Omit" : "Strip.Include"), current => current with { Active = !current.Active })),
+                Act("Views.Size", held => Asked(workspace, held, SizeField(workspace), next => Sized(held, next.Size, CameraRows.PlannedCameras(workspace)(next)))),
+                Act("Views.CustomSize", held => ViewSettings.PixelsOf(held.Size, None).Match(Some: IO.pure, None: () => held.SourceCamera(workspace.Document).Map(static view => view.Pixels))
+                    .Bind(initial => FinishingPanel.Interface.Ask(workspace.Document, new Question<Size>(Wording.Write(LocalText.Culture, "Views.CustomSize"), initial,
+                        new Group<Size>(ViewSettings.Sides.Map(static Row<Size> (side) => side))) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) }, pixels => {
                             RenderSize size = new RenderSize.Fixed(pixels);
-                            return Changed(workspace.Document, held.Id, Wording.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label), ("size", SizeOf(size))),
-                                current => current with { Size = size });
+                            return Changed(workspace.Document, held.Id, Sized(held, size), current => current with { Size = size });
                         }))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Formats"), held => Formatted(workspace, held)),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Subject"), held => Subjects(workspace, held).Bind(subjects =>
-                    Chosen(workspace, "Views.Subject", held.Subject, subjects, area => Subject(held, area), area => Changed(workspace.Document, held.Id,
-                        Wording.Write(LocalText.Culture, "Undo.View.Subject", ("view", held.Label)), current => current with { Subject = area })))) with {
+                Act("Views.Formats", held => Formatted(workspace, held)),
+                Act("Views.Subject", held => Marked(workspace, held).Bind(marked => Asked(workspace, held, ViewSettings.Subject(marked),
+                    _ => Wording.Write(LocalText.Culture, "Undo.View.Subject", ("view", held.Label))))) with {
                     Shown = static held => held is { Size: RenderSize.Fixed, View: not RenderView.Snapshot },
                 },
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Clay"), held => Asked(workspace, held, "Views.Clay", static item => item.Clay, new Clay())) with {
-                    Help = Wording.Write(LocalText.Culture, "Views.ClayHint"),
-                },
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Quality"), held => RenderQuality.Of(workspace.Document)
-                    .Bind(quality => Asked(workspace, held, "Views.Quality", static item => item.Quality, quality))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Environment"), held => EnvironmentFor(workspace, held)),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Sun"), held => RenderSettingsSource
-                    .Read(workspace.Document, static settings => settings.Sun, static sun => Fin.Succ(SunSite.Moment(sun)))
+                Act("Views.Clay", held => Asked(workspace, held, "Views.Clay", static item => item.Clay, new Clay())) with { Help = Wording.Write(LocalText.Culture, "Views.ClayHint") },
+                Act("Views.Quality", held => RenderQuality.Of(workspace.Document).Bind(quality => Asked(workspace, held, "Views.Quality", static item => item.Quality, quality))),
+                Act("Views.Environment", held => Contents.Rows(workspace.Document, RenderContentKind.Environment)
+                    .Bind(environments => Asked(workspace, held, ViewSettings.Environment(environments), static _ => Wording.Write(LocalText.Culture, "Views.Environment")))),
+                Act("Views.Sun", held => RenderSettingsSource.Read(workspace.Document, static settings => settings.Sun, static sun => Fin.Succ(SunSite.Moment(sun)))
                     .Bind(moment => Asked(workspace, held, "Views.Sun", static item => item.Sun, moment))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Overscan"), held => Asked(workspace, held, Row.Of(static (QueuedRender item) => item.Overscan),
-                    static _ => Wording.Write(LocalText.Culture, "Views.Overscan"))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Series"), held => held.Series.Map(series => series.Moves ? CameraMotion.Timed(workspace, held, series)
-                               : FinishingPanel.Interface.Ask(workspace.Document, new Question<AnimationSeries>(Wording.Write(LocalText.Culture,
-                                   "Views.Series"), series, Group.Derived<AnimationSeries>()) {
-                                   Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")),
-                               }, next => Changed(workspace.Document, held.Id, Wording.Write(LocalText.Culture, "Views.Series"), current => current with { Series = Some(next) })))
-                           .IfNone(() => CameraMotion.Add(workspace, Some(held)))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Look"), held =>
-                    Chosen(workspace, "Views.Look", held.Look,
-                           [None, .. workspace.Looks.Stacks.Map(static look => Some(look.Id))],
-                           id => new Item<Option<Guid>>(id.Match(
-                               Some: key => workspace.Looks.FindStack(key).Map(static look => look.DisplayName(LocalText.Culture))
-                                   .IfNone(static () => Wording.Write(LocalText.Culture, "Views.UnavailableLook")),
-                               None: static () => Wording.Write(LocalText.Culture, "Views.DocumentLook"))),
-                           id => Changed(workspace.Document, held.Id,
-                               id.Bind(workspace.Looks.FindStack).Map(look => Wording.Write(LocalText.Culture, "Undo.View.Look",
-                                       ("view", held.Label), ("look", look.DisplayName(LocalText.Culture))))
-                                   .IfNone(Wording.Write(LocalText.Culture, "Undo.View.DocLook", ("view", held.Label))),
-                               current => current with { Look = id }))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Duplicate"), held =>
+                Act("Views.Overscan", held => Asked(workspace, held, Row.Of(static (QueuedRender item) => item.Overscan), static _ => Wording.Write(LocalText.Culture, "Views.Overscan"))),
+                Act("Views.Series", held => held.Series.Map(series => series.Moves ? CameraMotion.Timed(workspace, held, series)
+                    : FinishingPanel.Interface.Ask(workspace.Document, new Question<AnimationSeries>(Wording.Write(LocalText.Culture, "Views.Series"), series, Group.Derived<AnimationSeries>()) {
+                        Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")),
+                    }, next => Changed(workspace.Document, held.Id, Wording.Write(LocalText.Culture, "Views.Series"), current => current with { Series = Some(next) })))
+                    .IfNone(() => CameraMotion.Add(workspace, Some(held)))),
+                Act("Views.Look", held => Asked(workspace, held, ViewSettings.Look(workspace.Looks), next => next.Look.Bind(workspace.Looks.FindStack)
+                    .Map(look => Wording.Write(LocalText.Culture, "Undo.View.Look", ("view", held.Label), ("look", look.DisplayName(LocalText.Culture))))
+                    .IfNone(() => Wording.Write(LocalText.Culture, "Undo.View.DocLook", ("view", held.Label))))),
+                Act("Views.Duplicate", held =>
                     from added in Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))
                     from queue in ViewList.Read(workspace.Document)
                     from selected in queue.Entries.At(queue.Entries.TakeWhile(entry => entry.Id != held.Id).Count + 1).Map(copy => Select(workspace, copy)).IfNone(unitIO)
                     select unit),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Remove"),
-                    held => Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Removed", ("view", held.Label)), queue => queue.Removed(held.Id))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.RenderAgain"), held => QueueRun.Act(workspace.Document, new RunAct.RenderView(held))),
+                Act("Views.Remove", held => Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Removed", ("view", held.Label)), queue => queue.Removed(held.Id))),
+                Act("Views.RenderAgain", held => RenderPreview.Render(workspace.Document, held)),
             ],
         };
 
-    internal static Field<QueuedRender, RenderSize> SizeField(Workspace workspace) {
-        Func<QueuedRender, Option<CameraView>> camera = CameraRows.PlannedCameras(workspace);
-        Seq<(RenderSize Size, string Label)> papers = FrameRatio.Regional(FrameRatio.RegionOf(LocalText.Culture))
-            .Map(static paper => (Size: (RenderSize)paper.RenderSize, Label: Wording.Write(LocalText.Culture, "Views.PaperSize", ("sheet", paper.Size.Name)))).Strict();
-        return new Field<QueuedRender, RenderSize>(Property.Of(static (QueuedRender held) => held.Size) with {
-            Domain = entry => new Domain<RenderSize>.Offered(entry.Size.Cons(
-                PixelsOf(entry.Size, camera(entry)).Filter(static pixels => pixels.Width > 0 && pixels.Height > 0)
-                    .ToSeq().Bind(pixels => FrameRatio.Presets((double)pixels.Width / pixels.Height).Map<RenderSize>(static size => size))
-                    + workspace.Queue.Sizes + papers.Map(static paper => paper.Size)).Distinct()),
-        }) {
-            Face = (entry, value) => new Item<RenderSize>(papers.Find(paper => paper.Size == value).Map(static paper => paper.Label)
-                .IfNone(() => SizeOf(value, camera(entry)))),
-        }.Styled(control: ControlKind.Menu);
-    }
+    private static Command<QueuedRender>.Run Act(string key, Func<QueuedRender, IO<Unit>> run) => Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, key), held => run(held));
+
+    private static string Sized(QueuedRender entry, RenderSize size, Option<CameraView> camera = default)
+        => Wording.Write(LocalText.Culture, "Undo.View.Size", ("view", entry.Label), ("size", ViewSettings.Named(size, camera)));
+
+    internal static Field<QueuedRender, RenderSize> SizeField(Workspace workspace) => ViewSettings.Sizes(workspace.Queue.Sizes, CameraRows.PlannedCameras(workspace));
 
     // --- [FORMATS]
 
-    private static IO<Seq<Option<UnitRect>>> Subjects(Workspace workspace, QueuedRender entry)
-        => entry.View is RenderView.Snapshot ? IO.pure(Seq(Option<UnitRect>.None)) : workspace.View.Region.Filter(_ => workspace.View.Entry == Some(entry.Id))
-            .Traverse(area => entry.SourceArea(workspace.Document, area)).As()
-            .Map(marked => toSeq(Seq(marked, entry.Subject).Filter(static area => area.IsSome).Add(Some(UnitRect.Unit)).Add(None).Distinct()).Strict());
-
-    private static Item<Option<UnitRect>> Subject(QueuedRender entry, Option<UnitRect> area)
-        => new(Wording.Write(LocalText.Culture, area.IsNone ? "Views.SubjectNone" : area == Some(UnitRect.Unit) ? "Views.SubjectWhole"
-            : area == entry.Subject ? "Views.SubjectKept" : "Views.SubjectMarked"));
+    private static IO<Option<UnitRect>> Marked(Workspace workspace, QueuedRender entry)
+        => workspace.View.Region.Filter(_ => workspace.View.Entry == Some(entry.Id) && entry.View is not RenderView.Snapshot)
+            .Traverse(area => entry.SourceArea(workspace.Document, area)).As();
 
     private static IO<Unit> Formatted(Workspace workspace, QueuedRender entry)
         => from camera in entry.Camera(workspace.Document, 0)
-           from subjects in Subjects(workspace, entry)
-           let size = entry.Size is RenderSize.Fixed stated ? stated : new RenderSize.Fixed(camera.Pixels)
+           from marked in Marked(workspace, entry)
+           let subject = ViewSettings.Subject(marked)
            from asked in FinishingPanel.Interface.Ask(workspace.Document,
-               new Question<Formats>(Wording.Write(LocalText.Culture, "Views.Formats"), new Formats([], subjects[0]), new Group<Formats>([
+               new Question<Formats>(Wording.Write(LocalText.Culture, "Views.Formats"), new Formats([], entry with {
+                   Subject = entry.View is RenderView.Snapshot ? None : marked || entry.Subject || Some(UnitRect.Unit),
+               }), new Group<Formats>([
                    .. FrameRatio.Formats.Map<Row<Formats>>(static ratio => Row.Of<Formats, bool>(ratio.Title(LocalText.Culture), held => Some(held.Ratios.Exists(kept => kept == ratio)),
                        (held, taken) => held with { Ratios = taken ? held.Ratios.Add(ratio) : held.Ratios.Filter(kept => kept != ratio).Strict() })),
-                   PanelLayout.ChoiceField<Formats, Option<UnitRect>>("Views.Subject", static held => held.Subject, static (held, area) => held with { Subject = area }, subjects,
-                       area => Subject(entry, area)),
+                   subject.Under(StateScope.Of(Property.Of(static (Formats held) => held.Entry))),
                ])) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) },
                formats => when(!formats.Ratios.IsEmpty, Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Formats", ("view", entry.Label)),
-                   views => views.Inserted(entry.Id, formats.Ratios.Map(ratio => entry with {
-                       Name = Some(Wording.Write(LocalText.Culture, "Views.FormatOf", ("view", entry.Label), ("format", ratio.Title(LocalText.Culture)))),
-                       Size = size with { Pixels = FrameRatio.Within(int.Max(size.Pixels.Width, size.Pixels.Height), ratio.AspectAt(size.Pixels)) },
-                       Subject = formats.Subject,
-                   }).Strict()))).As())
+                   views => views.Inserted(entry.Id, formats.Entry.InFormats(camera.Pixels, formats.Ratios)))).As())
            select asked;
-
-    private static Field<Size, int> Dimension(string name, Func<Size, int> read, Func<Size, int, Size> write)
-        => new(new Property<Size, int>(new Key.Named(name), name, size => Some(read(size))) {
-            Write = Some<Func<Size, int, Fin<Size>>>((size, dimension) => write(size, dimension)),
-            Domain = static _ => new Domain<int>.Measured(Scale.Count.Within(1d, int.MaxValue)),
-        });
-
-    private static Option<Size> PixelsOf(RenderSize size, Option<CameraView> camera)
-        => size switch {
-            RenderSize.Viewport => camera.Map(static view => view.Pixels),
-            RenderSize.Fixed { Pixels: var pixels } => Some(pixels),
-        };
-
-    internal static string SizeOf(RenderSize size, Option<CameraView> camera = default)
-        => PixelsOf(size, camera).Map(pixels => Wording.Write(LocalText.Culture, "Views.PixelSize", ("w", pixels.Width), ("h",
-            pixels.Height))).IfNone(Wording.Write(LocalText.Culture, "Views.Viewport"));
 
     private static IO<Unit> Asked<T>(Workspace workspace, QueuedRender entry, Field<QueuedRender, T> field, Func<QueuedRender, string> commit) where T : notnull
         => FinishingPanel.Interface.Ask(workspace.Document,
@@ -212,16 +152,6 @@ internal static class ViewRows {
             Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")),
         }, next => Changed(workspace.Document, entry.Id, title, current => member.Written(current, member.Read(next).Flatten())));
     }
-
-    private static IO<Unit> EnvironmentFor(Workspace workspace, QueuedRender entry)
-        => from held in Contents.Rows(workspace.Document, RenderContentKind.Environment)
-           let names = toHashMap(held.Map(static content => (content.Id, content.Name)))
-           from chosen in Chosen(workspace, "Views.Environment", entry.Environment, [None, .. held.Map(static content => Some(content.Id))],
-               id => new Item<Option<Guid>>(id.Match(
-                   Some: key => names.Find(key).IfNone(static () => Wording.Write(LocalText.Culture, "Views.UnavailableEnvironment")),
-                   None: static () => Wording.Write(LocalText.Culture, "Views.DocumentEnvironment"))),
-               id => Changed(workspace.Document, entry.Id, Wording.Write(LocalText.Culture, "Views.Environment"), current => current with { Environment = id }))
-           select chosen;
 
     private static IO<Unit> Renamed(Workspace workspace, QueuedRender entry, Edit<string> edit)
         => when(edit.Phase == EditPhase.Commit, IO.lift(edit.From(Some(entry.Label)).Map(static name => name.Trim()))
@@ -398,7 +328,7 @@ internal static class ViewRows {
     // --- [PICTURES]
 
     internal static ItemPicture.Live Picture(Workspace workspace, QueuedRender entry)
-        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, workspace.Run.ProgressOf(entry.Id),
+        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry,
             Moment: workspace.View.Entry == Some(entry.Id) ? workspace.View.Moment : 0,
             Revision: workspace.Picture.SourceId == entry.Id ? workspace.Picture.Revision : 0L, Kept: KeptFrames.Revision(entry.Id)),
             size => RenderPicture.Entry(PictureCache.Of(workspace.Document), workspace, entry,

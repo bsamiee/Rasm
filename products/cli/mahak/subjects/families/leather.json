@@ -4,8 +4,8 @@
         "reference": "Brown Leather_Poly Haven",
         "width": 0.4,
         "formed": [
-            { "stage": "material_hide", "base": "cow", "anatomy": { "base": "side", "heading": 1.5708, "stretch": 0.5 }, "grain": { "rows": { "pitch": [0.0019, 0.0014] }, "steepness": 0.4, "patching": 0.2 }, "folds": { "base": "folded", "steepness": 0.25 } },
-            { "stage": "material_dye", "base": "logwood", "color": [0.0878, 0.0285, 0.00511], "depth": 1.0, "absorption": 0.25, "mottling": 0.08, "reach": 0.05 },
+            { "stage": "material_hide", "base": "cow", "anatomy": { "base": "side", "heading": 1.5708 }, "grain": "pulled", "folds": { "steepness": 0.0 } },
+            { "stage": "material_dye", "base": "logwood", "color": [0.0878, 0.0285, 0.00511], "depth": 1.0, "flexing": 0.68, "absorption": 0.25, "mottling": 0.08, "reach": 0.05 },
             { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.62 }, "seed": 1 }] }
         ]
     },

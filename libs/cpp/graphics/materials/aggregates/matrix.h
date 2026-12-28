@@ -40,6 +40,9 @@ struct Matrix_face {
     Dual<2> pressed MEANING("Share of its skin that the form, the blade or the hand closed here, 0 on a side that was cut") = 1.0F;
     Dual<2> openness MEANING("Share of its pores that pressing or tooling left open, with the tone between its grains") = 1.0F;
     Dual<2> standing MEANING("Share of its relief that tooling, water or a foot left standing") = 1.0F;
+    Dual<2> bubbles MEANING("Share of its face that bubbles leave open") = 0.0F;
+    Dual<2> sunk MEANING("Height of its face in them, below 0") = 0.0F;
+    Dual<2> clearance MEANING("Meters to a strip or a wall the bodies set in it stop at") = FLT_MAX;
 };
 #endif
 
@@ -223,8 +226,8 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
 
         const Surface_state filled = laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), laid.coat - laid.height) >> spots;
         return {
-            .state = filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat),
-            .grains = (bands.height - bands.support) * amplitude + filled.height,
+            .state = hollowed(filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat), face.bubbles, max(-face.sunk, 0.0F)),
+            .grains = (bands.height - bands.support) * amplitude + filled.height + face.sunk,
             .covered = covered,
             .host = host
         };

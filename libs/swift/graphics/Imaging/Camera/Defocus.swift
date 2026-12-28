@@ -5,9 +5,7 @@ public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension imaging_iris_closing: NativeRecord {}
-
-extension imaging_defocus: NativeRecord {
+extension imaging_defocus {
     public func plan(
         of scene: any MTLTexture, following fields: Data = Data(), over pictures: [any MTLTexture] = [], reading measures: [imaging_defocus_role: any MTLTexture] = [:], into picture: any MTLTexture
     ) -> Pass.Plan {

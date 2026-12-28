@@ -21,9 +21,8 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
-#include "hosts.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "overlay.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
@@ -37,17 +36,20 @@
 #include "rhino/widgets/interaction/guides.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
+#include "scenes.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::Overloaded;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -630,7 +632,7 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
         return std::move(pressed).and_then([&](Hold editing) {
             const auto made = std::make_shared<Entry>(overlay.weak_from_this(), row, std::move(editing), field, origin, drag);
             made->SetDisplayOrder(overlay.canvas->DisplayOrder() + 1);
-            return values::require(add_user_interface_object({.owner = overlay.binding.owner, .document = document_serial, .viewport = port}, made), values::Rhino_error::declined).transform([&] {
+            return require(add_user_interface_object({.owner = overlay.binding.owner, .document = document_serial, .viewport = port}, made), values::Rhino_error::declined).transform([&] {
                 overlay.entry = made;
                 overlay.focus_document = document_serial;
                 overlay.focus_viewport = port;
@@ -641,7 +643,7 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
     const auto current = overlay.part_of(part);
     const auto source = current.and_then([&](const Held_part& row) { return offered.or_else([&] { return first_field(overlay, row, port, Direction::forward); }); });
     const auto eligible = [&](const CRhinoViewport& view) { return view.DocumentRuntimeSerialNumber() == document_serial && overlay.shows(view); };
-    return values::require(source && target.transform(eligible).value_or(false) && overlay.gesture.stage() != Stage::commanded, values::Rhino_error::declined).and_then([&] {
+    return require(source && target.transform(eligible).value_or(false) && overlay.gesture.stage() != Stage::commanded, values::Rhino_error::declined).and_then([&] {
         const auto requested = current->reference();
         const auto dragging = overlay.gesture.held<Dragging>().transform(&Dragging::state).value_or(nullptr);
         const auto earlier = overlay.entry;
@@ -655,7 +657,7 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
         const auto resolved = (idle ? settled() : overlay.part_of(requested)).and_then([&](Held_part row) -> std::optional<Held_part> {
             return (!dragging && (row.list->pending || overlay.gesture.stage() != Stage::idle)) || overlay.entry ? std::nullopt : std::optional{std::move(row)};
         });
-        return values::present(resolved, values::Rhino_error::declined).and_then([&](const Held_part& row) {
+        return present(resolved, values::Rhino_error::declined).and_then([&](const Held_part& row) {
             const auto field = resolve_field(overlay, row, port, *current->rows, *source);
             const auto view = viewport::viewport_of(port);
             const auto visible = [&](const CRhinoViewport& at) { return eligible(at) && admits_entry(overlay, row, at); };
@@ -663,7 +665,7 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
             const bool compatible = !dragging
                                     || (held && held->state == dragging && dragging->held && dragging->held->authority->active() && !dragging->sampling && dragging->held->list == row.list
                                         && dragging->held->part() == row.index && dragging->down.viewport == port && field && dragging->held->increments.contains(field->component));
-            return values::require(field && compatible && view.transform(visible).value_or(false), values::Rhino_error::declined).and_then([&] { return open(row, *field, *view, dragging); });
+            return require(field && compatible && view.transform(visible).value_or(false), values::Rhino_error::declined).and_then([&] { return open(row, *field, *view, dragging); });
         });
     });
 }

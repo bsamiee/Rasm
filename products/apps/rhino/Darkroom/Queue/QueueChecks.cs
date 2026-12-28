@@ -99,7 +99,7 @@ internal static class QueueChecks {
                from drawn in QueuePlan.Recover(
                    from size in plan.Extent(row)
                    from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                   from run in GradeEffect.Definition.Run(Some(doc), row.Grade)
+                   from run in GradeEffect.Run(Some(doc), row.Grade)
                    from drawable in run.Drawable(extent)
                    select Seq<RenderFinding>(), Refused)
                from read in row.Grade.Needs.Shot && row.Entry.Series.IsSome ? QueuePlan.Recover(Unrendered(row), Refused) : IO.pure(Seq<RenderFinding>())

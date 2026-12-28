@@ -210,7 +210,7 @@ inline auto material_zoning::dispersed(const Surface_state held, const material_
     const float parted = piece != 0U ? apart : 0.0F;
     const auto within = with<&material_dispersion::clouds>(content, with<&material_cloud::contrast>(content.clouds, contrast * metal::sqrt(1.0F - parted)));
     const float amount = parted > 0.0F ? share * lognormal(contrast * metal::sqrt(parted), normal_quantile(unit_draws(piece, seed, 9U).x)) : share;
-    const auto laden = [&](const float load) { return mixed<Mixing::intimate>(first, second, -expm1(-amount * load)); };
+    const auto laden = [&](const float load) { return mixed(first, second, -expm1(-amount * load)); };
     const auto layered = [&](const float3 step, const float depth, const float width) {
         const float near = metal::min(depth, side);
         const float front = closing > 0.0F && closing < 1.0F ? metal::min(near, (thickness - depth) * closing / (1.0F - closing)) : near;
@@ -316,7 +316,7 @@ inline auto material_solid::formed(const Surface_state held, const Dual<2> relie
     const material_constituent stirred = matrix.pigmented(pigments);
     const material_constituent medium = zoning.active(whole) ? zoning.dispersed(held, stirred, whole) : stirred.solved();
     const auto through = [&] {
-        const float3 passed = metal::exp(-whole * medium.extinction());
+        const float3 passed = metal::exp(-whole * (float3(medium.absorption) + float3(medium.scattering)));
         const auto sheet = shading::Sheet::clear(float3(surface_index_reflect(medium.ior)), passed);
         const float returned = luminance(sheet.transmitted * passed);
         return returned / (1.0F + returned);

@@ -146,7 +146,7 @@ internal sealed record FieldControls {
 
     internal (View Control, Option<View> Link) Build<T>(Bound<T> source, Option<ControlKind> kind, Option<Arrangement> arrangement, Option<Func<T, Item<T>>> face = default,
         Option<Func<Bound<T>, View>> custom = default, Option<ValueSamples<T>> samples = default, Option<Func<Option<View>>> nested = default) where T : notnull {
-        Option<Numbers<T>> numeric = Numbers.Of<T>();
+        Option<Numbers<T>> numeric = Domain.Numbers<T>();
         Option<(Bound<bool> Held, Numbers<T> Numbers)> link =
             from layout in Layout
             from numbers in numeric

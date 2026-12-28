@@ -11,10 +11,11 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_source_side = 32, simulation_source_cells = simulation_source_side * simulation_source_side * simulation_source_side };
+enum { simulation_source_cells = 1 << 15 };
 
 #define SIMULATION_PARTICLE_SOURCES(APPLY) \
     APPLY(shape) \
+    APPLY(grid) \
     APPLY(child)
 
 #define SIMULATION_PARTICLE_ORIGIN(name) simulation_particle_origin_##name,
@@ -51,10 +52,36 @@ typedef struct SUBJECT(motion) simulation_particle_birth {
     float cone PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Angle around the direction they fill evenly, to each side of it. Half a turn for every direction") USUAL(0.0F, 1.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 6000.0F, "Temperature") USUAL(250.0F, 2500.0F);
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, INFINITY, "Mass over volume") USUAL(1.0F, 10000.0F);
+    packed_float4 color PARAMETER(parameter_unit_one,
+        0.0F,
+        INFINITY,
+        "Color it keeps for life, linear and premultiplied, which a look can follow. Following a picture, each takes that of its place. All zeros for the color of its parent") USUAL(0.0F, 1.0F);
 } simulation_particle_birth;
 
+typedef struct simulation_source_lattice {
+    uint32_t row MEANING("Bytes from the first row to that of the source");
+    uint32_t first MEANING("Place of its first cell among those of every source of its kind");
+    uint32_t cells MEANING("Cells along each axis of its box")[3];
+#ifdef __METAL_VERSION__
+    auto all() const -> uint { return cells[0] * cells[1] * cells[2]; }
+
+    auto corner(const uint cell) const -> float3 { return float3(cell_of(cell, uint3(cells[0], cells[1], cells[2]))); }
+
+    auto place(const simulation_shape shape, const float3 at) const -> float3 {
+        const float3 within = at / float3(cells[0], cells[1], cells[2]);
+        return float3(shape.center) + rotated(float4(shape.turn), (2.0F * within - 1.0F) * float3(shape.extent));
+    }
+
+    auto width(const simulation_shape shape) const -> float {
+        const float3 sides = 2.0F * float3(shape.extent) / float3(cells[0], cells[1], cells[2]);
+        return metal::max3(sides.x, sides.y, sides.z);
+    }
+#endif
+} simulation_source_lattice;
+
 typedef struct SUBJECT(motion) simulation_source_table {
-    uint32_t first MEANING("Place of the first cell of this source among those of all");
+    simulation_source_lattice lattice;
+    uint32_t source MEANING("Place of the source in the design");
     uint32_t whole MEANING("Weight of a cell that lies inside in full");
     float time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the field of the shape is read at");
 } simulation_source_table;
@@ -66,6 +93,18 @@ typedef struct simulation_particle_shape_source {
     uint32_t even MEANING("1 spreads births evenly over the shape, 0 draws each place by chance, which clumps");
     uint32_t seed SEED("Another set of births");
 } simulation_particle_shape_source;
+
+typedef struct SUBJECT(motion) simulation_particle_grid_source {
+    simulation_shape shape MEANING("Box divided into cells, and what lies in it. Each cell gives one birth from its middle, where the shape is");
+    float width PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width of a cell, which the box is divided evenly near") USUAL(1e-3F, 0.05F);
+    float moment PARAMETER(parameter_unit_second,
+        0.0F,
+        INFINITY,
+        "Time at which a cell gives its birth, infinite for never. Following a picture of arrival, a distance or a noise, pieces come loose as it "
+        "passes") USUAL(0.0F, 10.0F);
+    uint32_t seed SEED("Another set of births, and other cells where the shape covers them in part");
+    simulation_particle_birth birth;
+} simulation_particle_grid_source;
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_occasion : uint32_t {
     simulation_particle_occasion_death MEANING("As it ends, by its age or by a force. One that leaves the box gives none"),
@@ -82,8 +121,8 @@ typedef struct SUBJECT(motion) simulation_particle_child_source {
     simulation_particle_birth birth;
 } simulation_particle_child_source;
 
-static_assert(sizeof(simulation_particle_child_source) == 88U);
-static_assert(sizeof(simulation_particle_emission) == 28U && sizeof(simulation_particle_birth) == 64U && sizeof(simulation_particle_shape_source) == 156U);
+static_assert(sizeof(simulation_particle_child_source) == 104U && sizeof(simulation_particle_grid_source) == 148U && sizeof(simulation_source_table) == 32U);
+static_assert(sizeof(simulation_particle_emission) == 28U && sizeof(simulation_particle_birth) == 80U && sizeof(simulation_particle_shape_source) == 172U);
 
 // --- [PRESETS]
 
@@ -103,6 +142,10 @@ PRESET simulation_particle_birth simulation_particle_birth_dust = {
     .life = 12.0F, .life_spread = 0.5F, .radius = 1.0e-5F, .radius_spread = 0.8F, .scatter = 0.02F, .temperature = 293.0F, .density = 1500.0F
 };
 
+PRESET simulation_particle_grid_source simulation_particle_grid_source_coarse_sand = {.width = 2.2e-3F, .birth = {.life = INFINITY, .radius = 1.1e-3F, .temperature = 293.0F, .density = 2650.0F}};
+
+PRESET simulation_particle_grid_source simulation_particle_grid_source_dust = {.width = 1.7e-3F, .birth = {.life = INFINITY, .radius = 0.85e-3F, .temperature = 293.0F, .density = 2650.0F}};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -111,14 +154,13 @@ struct Particle_origin {
     float3 position;
     float3 outward;
     float3 carried;
+    float4 color;
     uint kin;
+
+    static auto within(const simulation_shape shape, const float3 position, const uint field) -> Particle_origin {
+        return {position, safe_normalize(position - float3(shape.center)), float3(0.0F), float4(0.0F), field & 0xFFFFU};
+    }
 };
-
-static inline auto source_cell(const simulation_shape shape, const float3 within) -> float3 {
-    return float3(shape.center) + rotated(float4(shape.turn), (2.0F * within - 1.0F) * float3(shape.extent));
-}
-
-static inline auto source_width(const simulation_shape shape) -> float { return 2.0F * metal::max3(shape.extent.x, shape.extent.y, shape.extent.z) / float(simulation_source_side); }
 
 struct Particle_births {
     simulation_particle_birth birth;
@@ -130,6 +172,11 @@ struct Particle_births {
     auto heading(const float3 axis, const float2 aim) const -> float3 {
         const float2 middle = metal::any(axis.xy != 0.0F) ? safe_normalize(axis.xy) : float2(1.0F, 0.0F);
         return flat ? float3(rotation(bearing(birth.cone * (2.0F * aim.x - 1.0F))) * middle, 0.0F) : shading::cone_sample(shading::basis(axis), metal::mix(1.0F, metal::cos(birth.cone), aim.x), aim.y);
+    }
+
+    auto home(const Particle_origin origin) const -> simulation_particle_home {
+        const float4 own(birth.color);
+        return {packed_float3(origin.position), packed_float4(metal::any(own != 0.0F) ? own : origin.color)};
     }
 
     auto born(const Particle_origin origin, const uint source) const -> simulation_particle {
@@ -158,14 +205,15 @@ struct Particle_births {
 
 template <typename Inside>
 [[gnu::always_inline]] static inline auto shape_origin(
-    const simulation_particle_shape_source source, const device uint* const sums, const uint first, const uint rank, const uint number, const Inside inside) -> Particle_origin {
+    const simulation_particle_shape_source source, const simulation_source_lattice lattice, const device uint* const sums, const uint rank, const uint number, const Inside inside) -> Particle_origin {
     constexpr uint attempts = 8U;
     constexpr uint golden = 2654435769U;
-    const uint last = first + uint(simulation_source_cells);
+    const uint first = lattice.first;
+    const uint last = first + lattice.all();
     const uint field = branch(source.seed, number);
     const uint share = sums[first] + metal::mulhi(source.even != 0U ? rank * golden : pcg(uint3(field, 4U, 0U)).x, sums[last] - sums[first]);
     const uint cell = partition_point(first, last, [&](const uint at) { return sums[at + 1U] <= share; }) - first;
-    const float3 corner(cell_of(cell, uint3(simulation_source_side)));
+    const float3 corner = lattice.corner(cell);
 
     struct Trial {
         float3 place;
@@ -175,15 +223,15 @@ template <typename Inside>
 
     const Trial trial = fold(
         Steps<attempts>(),
-        Trial{source_cell(source.shape, (corner + 0.5F) / float(simulation_source_side)), -1.0F, false},
+        Trial{lattice.place(source.shape, corner + 0.5F), -1.0F, false},
         [&](const uint attempt, const Trial best) {
             const float4 draw = unit_draws(int4(5, int(attempt), 0, 0), field);
-            const float3 place = source_cell(source.shape, (corner + draw.xyz) / float(simulation_source_side));
+            const float3 place = lattice.place(source.shape, corner + draw.xyz);
             const float found = inside(place);
             return found > draw.w ? Trial{place, 1.0F, true} : found > best.held ? Trial{place, found, false} : best;
         },
         [](const Trial best) { return !best.taken; });
-    return {trial.place, safe_normalize(trial.place - float3(source.shape.center)), float3(0.0F), field & 0xFFFFU};
+    return Particle_origin::within(source.shape, present(trial.place, sums[last] > sums[first]), field);
 }
 
 struct Occasions {
@@ -206,9 +254,9 @@ struct Occasions {
         return metal::clamp(source.occasion == simulation_particle_occasion_death ? left : flown, 0.0F, interval);
     }
 
-    auto origin(const simulation_particle then) const -> Particle_origin {
+    auto origin(const simulation_particle then, const float4 color) const -> Particle_origin {
         const float3 velocity(then.velocity);
-        return {float3(then.position), safe_normalize(velocity), source.inherited * velocity, parent.kin};
+        return {float3(then.position), safe_normalize(velocity), source.inherited * velocity, color, parent.kin};
     }
 };
 

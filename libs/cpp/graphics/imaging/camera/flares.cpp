@@ -111,8 +111,9 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto strip = as_role(imaging_flare_role_lamps, plane(scheduling_format_rgba32_float, count, 1U));
         const Record lamps{rows_of(scene.lamps)};
         const auto elements = drawn.empty() ? Record{imaging_flare_element{}} : Record{drawn};
-        const auto measured =
-            seen == Resource::none && depth == Resource::none ? Resource::none : plan.run({.function = "imaging_lamp_measure"}, strip, {.resources = {seen, depth}, .records = {lamps}});
+        const auto measured = plan.holds(imaging_flare_role_lamps) || (seen == Resource::none && depth == Resource::none)
+                                  ? plan.supplied(imaging_flare_role_lamps, strip)
+                                  : plan.run({.function = "imaging_lamp_measure"}, strip, {.resources = {seen, depth}, .records = {lamps}});
         const auto reflections = scene.glass.count > 0U ? reflections_of(plan, scene.glass) : Resource::none;
         const auto opening =
             scene.glass.count > 0U || !drawn.empty() ? prepared_opening(plan, flare.lens.pupil.iris, flare.lens.glass, imaging_flare_role_aperture, imaging_flare_role_opening) : Resource::none;

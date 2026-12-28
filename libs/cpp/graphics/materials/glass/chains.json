@@ -200,7 +200,7 @@
         },
         "black_lake_ice": {
             "synonyms": ["black ice", "congelation ice"],
-            "source": "Water below read from a photograph of Baikal ice. Bubbles of congelation ice, Paajarvi, The Cryosphere 17, 2045 (2023)",
+            "source": "Deep water color estimated. Bubbles of congelation ice, Paajarvi, The Cryosphere 17, 2045 (2023)",
             "width": 0.5,
             "stages": [
                 { "stage": "material_solid", "base": "black_ice" },
@@ -256,10 +256,10 @@
         },
         "sawn_lake_ice": {
             "synonyms": ["ice block", "ice harvest"],
-            "source": "Chosen from a photograph of a sawn block",
-            "width": 1.0,
+            "source": "Cyclic strengthening of lake ice, Svalbard blocks about 1.2 by 0.7 by 0.5 m, viewed along the 0.7 m side. White ice and bubble trains estimated",
+            "width": 1.2,
             "stages": [
-                { "stage": "material_units", "base": "sawn_ice", "size": [0.9, 0.42] },
+                { "stage": "material_units", "base": "sawn_ice", "size": [1.2, 0.5] },
                 { "stage": "material_solid", "base": "snow_ice" },
                 { "stage": "material_ice_bubbles", "base": "trains" },
                 { "stage": "material_ice_bubbles", "base": "top_grains" },
@@ -299,7 +299,7 @@
         },
         "ice_cubes": {
             "synonyms": ["cocktail ice", "freezer ice"],
-            "source": "Cube 39 mm wide with 5 to 9 mm of clear ice, read from a photograph. Water freezing at 0.5 mm/min kept 6 bubbles a cubic millimeter and at 5 mm/min 300, Carte, Proc. Phys. Soc. 77, 757 (1961)",
+            "source": "TABESON Monogram Ice Cube, 40 mm on a side. Bubble count from Carte (1961), diameter from Bari and Hallett (1974). Clear skin and fracture estimated",
             "width": 0.1,
             "stages": [
                 { "stage": "material_units", "base": "ice_cubes" },
@@ -350,7 +350,7 @@
         },
         "frosted_window": {
             "synonyms": ["ice ferns", "frost flowers"],
-            "source": "Chosen from photographs of a car window and an old house",
+            "source": "Estimated for frost growing in branches from a cold window edge",
             "width": 0.3,
             "stages": [
                 { "stage": "material_glass", "base": "float" },

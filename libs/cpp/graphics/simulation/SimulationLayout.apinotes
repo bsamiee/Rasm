@@ -3,8 +3,6 @@ Name: SimulationLayout
 Tags:
     - { Name: simulation_medium, SwiftConformsTo: Swift.Equatable }
 Globals:
-    - { Name: simulation_ocean_sea_breeze, SwiftName: simulation_ocean_sea.breeze }
-    - { Name: simulation_foam_whitecaps, SwiftName: simulation_foam.whitecaps }
     - { Name: simulation_reaction_parameters_maze, SwiftName: simulation_reaction_parameters.maze }
     - { Name: simulation_reaction_parameters_stripes, SwiftName: simulation_reaction_parameters.stripes }
     - { Name: simulation_reaction_parameters_spots, SwiftName: simulation_reaction_parameters.spots }
@@ -25,10 +23,16 @@ Globals:
     - { Name: simulation_particle_birth_spark, SwiftName: simulation_particle_birth.spark }
     - { Name: simulation_particle_birth_ember, SwiftName: simulation_particle_birth.ember }
     - { Name: simulation_particle_birth_dust, SwiftName: simulation_particle_birth.dust }
+    - { Name: simulation_particle_grid_source_coarse_sand, SwiftName: simulation_particle_grid_source.coarseSand }
+    - { Name: simulation_particle_grid_source_dust, SwiftName: simulation_particle_grid_source.dust }
     - { Name: simulation_medium_air, SwiftName: simulation_medium.air }
     - { Name: simulation_medium_water, SwiftName: simulation_medium.water }
     - { Name: simulation_particle_gravity_earth, SwiftName: simulation_particle_gravity.earth }
     - { Name: simulation_particle_air_still, SwiftName: simulation_particle_air.still }
+    - { Name: simulation_particle_air_coarse_sand, SwiftName: simulation_particle_air.coarseSand }
+    - { Name: simulation_particle_air_dust, SwiftName: simulation_particle_air.dust }
+    - { Name: simulation_particle_turbulence_coarse_sand, SwiftName: simulation_particle_turbulence.coarseSand }
+    - { Name: simulation_particle_turbulence_dust, SwiftName: simulation_particle_turbulence.dust }
     - { Name: simulation_particle_turbulence_breeze, SwiftName: simulation_particle_turbulence.breeze }
     - { Name: simulation_particle_burning_iron, SwiftName: simulation_particle_burning.iron }
     - { Name: simulation_particle_burning_char, SwiftName: simulation_particle_burning.char }

@@ -19,6 +19,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constant bool edge_down [[function_constant(edge_constant_down)]];
+
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr constant float line_deviation = 0.7F;
 constexpr constant float surround_deviation = 1.6F * line_deviation;
@@ -68,18 +70,6 @@ inline auto ended(const metal::texture2d<float, metal::access::read> surface, co
     };
 }
 
-template <typename Read>
-[[gnu::always_inline]] inline auto step_profile(const float deviation, const Read read) -> float2 {
-    const uint reach = uint(metal::ceil(3.0F * deviation));
-    const auto gathered = [&](const uint index, const float3 sum) {
-        const float offset = float(index) - float(reach);
-        const float2 value = read(int(index) - int(reach));
-        return metal::fma(gaussian_weight(offset * offset, deviation), float3(value.x, offset * value.y, 1.0F), sum);
-    };
-    const float3 sum = fold(Steps<uint(2 * edge_trace_reach + 1)>(2U * reach + 1U), float3(0.0F), gathered);
-    return float2(sum.x, sum.y * step_gain / deviation) / sum.z;
-}
-
 inline auto stroke_coverage(const float2 across, const float distance, const float width) -> float {
     const float length = metal::length(across);
     const float2 pixel = length > 0.0F ? metal::abs(across / length) : float2(1.0F, 0.0F);
@@ -104,21 +94,19 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     return float4(!present(level) ? float3(0.0F) : circular(source.measure) ? turned() : float3(level), color.a);
 }
 
-[[kernel]] void imaging_edge_rows(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant imaging_edge_trace& record [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float2 profile = step_profile(record.deviation, [&](const int offset) {
-        const float level = measured(record.source.measure, record.source.light, clamped(picture, int2(position) + int2(offset, 0)));
-        return float2(present(level) ? level : 0.0F);
-    });
-    output.write(float4(profile, 0.0F, 0.0F), position);
-}
-
-[[kernel]] void imaging_edge_columns(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> rows [[texture(1)]], constant imaging_edge_trace& record [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float2 steps = step_profile(record.deviation, [&](const int offset) { return clamped(rows, int2(position) + int2(0, offset)).yx; });
-    output.write(float4(steps, 0.0F, 0.0F), position);
+[[kernel]] void imaging_edge_steps(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> read [[texture(1)]], constant imaging_edge_trace& record [[buffer(0)]]) {
+    const int2 position = int2(grid_position());
+    const int reach = int(metal::ceil(3.0F * record.deviation));
+    const auto softened = [&](const uint index, const float3 sum) {
+        const int offset = int(index) - reach;
+        const float4 texel = clamped(read, position + (edge_down ? int2(0, offset) : int2(offset, 0)));
+        const float level = edge_down ? 0.0F : measured(record.source.measure, record.source.light, texel);
+        const float2 value = edge_down ? texel.yx : float2(present(level) ? level : 0.0F);
+        return metal::fma(gaussian_weight(float(offset * offset), record.deviation), float3(value.x, float(offset) * value.y, 1.0F), sum);
+    };
+    const float3 sum = fold(Steps<uint(2 * edge_trace_reach + 1)>(uint(2 * reach + 1)), float3(0.0F), softened);
+    output.write(float4(float2(sum.x, sum.y * step_gain / record.deviation) / sum.z, 0.0F, 0.0F), uint2(position));
 }
 
 [[kernel]] void imaging_edge_crests(

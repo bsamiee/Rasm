@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/coatings/flake_pigments.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
@@ -15,20 +16,13 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(light) material_flake {
-    packed_float3 color REFLECTANCE("Reflectance of a flake at normal incidence, linear Rec.709");
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face flakes cover where they lie flat, 0 for none") USUAL(0.0F, 0.4F);
-    float size PARAMETER(parameter_unit_meter, 0.000001F, 0.005F, "Breadth of a flake") USUAL(0.00001F, 0.0003F);
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a flake's face and of their lie") USUAL(0.15F, 0.5F);
-} material_flake;
-
 typedef struct ROLE(substance, 0.1F) SUBJECT(color) material_compound {
     material_constituent body MEANING("Resin or rubber with its fillers and pigment, its roughness what a polished mold leaves");
     metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reflection a wider lobe takes, as fillers and crystallites below the face scatter it");
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the body's falloff, as fillers at a matte face turn light back");
-    material_flake flake MEANING("Metal or pearl flakes stirred into the resin");
+    material_flakes flakes MEANING("Metal or pearl flakes stirred into the resin, seen through its face");
     STAGE
 } material_compound;
 
@@ -59,20 +53,13 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 
 [[gnu::always_inline]] inline auto material_compound::operator()(const Surface_state held) const -> Surface_state {
     const auto face = hazed(with<&metal_surface_properties::diffuse_roughness>(body.pigmented(pigments).surface(held.surface), diffuse_roughness), haze, haze_spread);
+    const Surface_state plain = held.with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::hardness>(face, Band_spectrum(), body.resistance(held.hardness));
     const auto flaked = [&] {
-        const auto bed = with<&metal_surface_properties::conductor,
-            &metal_surface_properties::edge,
-            &metal_surface_properties::conductor_weight,
-            &metal_surface_properties::roughness,
-            &metal_surface_properties::haze>(face, float4(float3(flake.color), flake.share), float3(1.0F), 1.0F, flake.roughness, metal_surface_properties_dielectric.haze);
-        const auto sealed = with<&metal_surface_properties::coat,
-            &metal_surface_properties::coat_ior,
-            &metal_surface_properties::coat_roughness,
-            &metal_surface_properties::coat_anisotropy,
-            &metal_surface_properties::coat_darkening>(bed, float4(1.0F), body.index(), body.roughness, float2(0.0F), 1.0F);
-        return held.with<&Surface_state::surface, &Surface_state::flakes>(sealed, shading::Flakes::of(flake.share / (flake.size * flake.size), flake.roughness));
+        const Surface_state laden = flakes.over(plain, held.stock, 1.0F);
+        return laden.with<&Surface_state::surface>(
+            with<&metal_surface_properties::haze>(overlaid(laden.surface, float3(1.0F), body.index(), body.roughness, 0.0F), metal_surface_properties_dielectric.haze));
     };
-    return (flake.share > 0.0F ? flaked() : held.with<&Surface_state::surface>(face)).with<&Surface_state::conductor, &Surface_state::hardness>(Band_spectrum(), body.resistance(held.hardness));
+    return flakes.cover > 0.0F ? flaked() : plain;
 }
 
 // --- [STRESS]
@@ -85,7 +72,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         const float spread = metal::length(float2(0.5F * (curvature[0][0] - curvature[1][1]), 0.5F * (curvature[0][1] + curvature[1][0])));
         const float strain = 0.5F * wall * (metal::abs(mean) + spread);
         const float voided = yield_strain > 0.0F ? smootherstep(yield_strain, 2.0F * yield_strain, strain) : float(strain > 0.0F);
-        return held.with<&Surface_state::surface>(turbid(held.surface, float3(0.0F), scattering * voided)).raised(bent);
+        return held.with<&Surface_state::surface>(turbid(held.surface, scattering * voided)).raised(bent);
     };
     return marks.active() ? pressed() : held;
 }

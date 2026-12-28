@@ -44,7 +44,7 @@ auto planned(const imaging_guided_filter& settings, const scheduling_request& re
         .transform([&] {
             Plan plan{request, imaging_guided_role_smoothed};
             const auto any = plan.picture(scheduling_format_any);
-            const auto reduction = settings.reduction != 0U ? settings.reduction : imaging_guided_reduction(settings.radius);
+            const auto reduction = settings.reduction != 0U ? settings.reduction : settings.radius >= 16U ? 4U : settings.radius >= 8U ? 2U : 1U;
             const bool scalar = settings.scalar != 0U;
             const bool colored = settings.guide.color > 0.0F;
             const Record record{Imaging_guided{.guide = settings.guide, .tolerance = variance, .radius = static_cast<float>(1U + (settings.radius - 1U) / reduction)}};

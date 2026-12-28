@@ -246,6 +246,6 @@ extension vector_change {
     }
 }
 
-extension VectorPath { var record: vector_path { vector_path(verb_count: UInt32(verbs.count), sample_count: 0, seed: seed, revision: 0) } }
+extension VectorPath { var record: vector_path { vector_path(verb_count: UInt32(verbs.count), sample_count: 0, seed: seed) } }
 
 extension vector_shape { static let absent = UInt32(absentIndex) }

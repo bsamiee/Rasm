@@ -137,9 +137,10 @@ struct Planner {
     }
 
     static auto operation(const Record& record, std::span<scheduling::Bound> resources, std::uint64_t wanted = 0U, scheduling::Stream* _Nullable stream = nullptr) -> scheduling::Operation {
-        const auto held = std::ranges::fold_left(std::views::enumerate(resources), std::uint64_t{}, [](std::uint64_t bits, const auto& row) static {
+        const auto held = std::ranges::fold_left(std::views::enumerate(resources), std::uint64_t{}, [wanted](std::uint64_t bits, const auto& row) {
             const auto& [role, bound] = row;
-            return bits | (bound.resource != nil ? std::uint64_t{1} << static_cast<unsigned>(role) : 0U);
+            const auto bit = std::uint64_t{1} << static_cast<unsigned>(role);
+            return bits | (bound.resource != nil ? bit & ~wanted : 0U);
         });
         return {.planner = answer, .record = &record, .request = {.held = held, .wanted = wanted}, .resources = resources, .stream = stream};
     }

@@ -102,33 +102,6 @@ public sealed partial class CellSymmetry {
     internal bool Squares => Tiles.Exists(static row => row.Exists(static tile => tile.Turns));
 }
 
-[Description("A part of a drawing that stands for the rest")]
-public sealed record CellRepeat(CellSpan Part) {
-    public CellSymmetry Symmetry { get; init; } = CellSymmetry.None;
-
-    [Description("Whether a mirrored repeat leaves out the line it shares with the one before, as in a point threading")]
-    public bool SharesLine { get; init; }
-
-    [Description("Squares each repeat below stands further to the right, as in a half drop or a diagonal")]
-    public int Step { get; init; }
-
-    [Description("The square of the part that any other one shows")]
-    public CellPlace Source(CellPlace at) {
-        CellSpan part = Symmetry.Squares ? Part with { Columns = int.Min(Part.Columns, Part.Rows), Rows = int.Min(Part.Columns, Part.Rows) } : Part;
-        bool shares = SharesLine && Symmetry.Mirrors;
-        CellPlace from = at - part.First;
-        (int down, int row, int course) = Placed(from.Row, part.Rows, Symmetry.Tiles.Count);
-        (int across, int column, _) = Placed(from.Column - course * Step, part.Columns, Symmetry.Tiles[0].Count);
-        return part.First + Symmetry.Tiles[down][across].Source(new(column, row), part);
-
-        (int Tile, int Place, int Course) Placed(int from, int length, int tiles) {
-            int period = tiles is 1 ? length : shares && length > 1 ? 2 * length - 2 : 2 * length;
-            int within = (from % period + period) % period;
-            return within < length ? (0, within, (from - within) / period) : (1, within - length + (shares && length > 1 ? 1 : 0), (from - within) / period);
-        }
-    }
-}
-
 [ImmutableObject(true)]
 [Description("A drawing on squares, row after row from its top left, each square naming a kind. Squares that fill no whole row are left out")]
 public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T : notnull {
@@ -170,9 +143,7 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
 
     // --- [ARRANGING]
 
-    [Description("Repeats a part over the whole drawing")]
-    public CellGrid<T> Repeated(CellRepeat repeat)
-        => Arranged(Columns, Rows, at => At(repeat.Source(at)).IfNone(Cells[Index(at)]));
+    internal CellGrid<T> Repeated(Func<CellPlace, CellPlace> source) => Arranged(Columns, Rows, at => At(source(at)).IfNone(Cells[Index(at)]));
 
     public CellGrid<T> Part(CellSpan span) {
         CellSpan part = span.Within(Whole);
@@ -276,7 +247,11 @@ public sealed record CellPen<T>(T Kind) where T : notnull {
     public Option<CellSpan> Part { get; init; }
 
     public CellSymmetry Symmetry { get; init; } = CellSymmetry.None;
+
+    [Description("Whether a mirrored repeat leaves out the line it shares with the one before, as in a point threading")]
     public bool SharesLine { get; init; }
+
+    [Description("Squares each repeat below stands further to the right, as in a half drop or a diagonal")]
     public int Step { get; init; }
 
     [Description("Whether a stroke shows in every repeat of the part at once")]
@@ -290,12 +265,12 @@ public sealed record CellPen<T>(T Kind) where T : notnull {
             T kind = EqualityComparer<T>.Default.Equals(first, Kind) ? ground : Kind;
             Seq<CellPlace> covered = Tool.Covered(stroke, grid.Region);
             Option<(CellLine, T)> lone = alone.Map(line => (line, ground));
-            CellRepeat repeat = Over(grid);
-            return Repeats ? grid.With(covered.Map(repeat.Source), kind, lone).Repeated(repeat) : grid.With(covered, kind, lone);
+            Func<CellPlace, CellPlace> source = Source(grid);
+            return Repeats ? grid.With(covered.Map(source), kind, lone).Repeated(source) : grid.With(covered, kind, lone);
         }).IfNone(grid);
 
     [Description("Repeats the part over the whole drawing")]
-    public CellGrid<T> Repeated(CellGrid<T> grid) => grid.Repeated(Over(grid));
+    public CellGrid<T> Repeated(CellGrid<T> grid) => grid.Repeated(Source(grid));
 
     [Description("Turns or mirrors the part where it stands")]
     public CellGrid<T> Transformed(CellGrid<T> grid, CellTransform transform) {
@@ -306,7 +281,25 @@ public sealed record CellPen<T>(T Kind) where T : notnull {
     [Description("Draws one kind over the part")]
     public CellGrid<T> Filled(CellGrid<T> grid, T kind) => grid.With(Chosen(grid).Places, kind);
 
-    private CellRepeat Over(CellGrid<T> grid) => new(Chosen(grid)) { Symmetry = Symmetry, SharesLine = SharesLine, Step = Step };
+    [Description("The square of the part that any other one shows")]
+    public Func<CellPlace, CellPlace> Source(CellGrid<T> grid) {
+        CellSpan chosen = Chosen(grid);
+        int side = int.Min(chosen.Columns, chosen.Rows);
+        CellSpan part = Symmetry.Squares ? chosen with { Columns = side, Rows = side } : chosen;
+        bool shares = SharesLine && Symmetry.Mirrors;
+        return at => {
+            CellPlace from = at - part.First;
+            (int down, int row, int course) = Placed(from.Row, part.Rows, Symmetry.Tiles.Count);
+            (int across, int column, _) = Placed(from.Column - course * Step, part.Columns, Symmetry.Tiles[0].Count);
+            return part.First + Symmetry.Tiles[down][across].Source(new(column, row), part);
+        };
+
+        (int Tile, int Place, int Course) Placed(int from, int length, int tiles) {
+            int period = tiles is 1 ? length : shares && length > 1 ? 2 * length - 2 : 2 * length;
+            int within = (from % period + period) % period;
+            return within < length ? (0, within, (from - within) / period) : (1, within - length + (shares && length > 1 ? 1 : 0), (from - within) / period);
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

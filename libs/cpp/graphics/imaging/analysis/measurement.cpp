@@ -14,12 +14,11 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "graphics/scheduling/ordering.h"
-#include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
 #include "measurement.h"
+#include "scores.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -87,25 +86,6 @@ auto rising(const imaging_ranks& ranks) -> std::vector<Ranked_share> {
                   | std::ranges::to<std::vector>();
     std::ranges::stable_sort(shares, {}, &Ranked_share::share);
     return shares;
-}
-
-auto scored(Plan& plan, const Measured_pictures& pictures, const Imaging_measured& pixels, const scheduling_resource& output) -> void {
-    constexpr auto lanes = 4U;
-    const auto [width, height, _] = output.extent;
-    const auto count = width * height;
-    const auto scores = plan.scratch(scheduling::buffer(std::uint64_t{count} * sizeof(packed_float4)));
-    std::ranges::for_each(std::views::indices(lanes), [&](std::uint32_t lane) {
-        const Record record{Scored_lane{.lane = lane, .count = count}};
-        const auto keys = plan.run({.function = "imaging_score_keys", .grid = {width, height, 1U}, .cut = scheduling_axis_flags_all},
-            scheduling::pairs(count),
-            {.resources = {pictures.picture, pictures.other}, .records = {Record{pixels}, record}});
-        const auto pairs = scheduling::sorted(plan, keys, {.capacity = count, .first = 0U, .last = 32U, .descending = 0U});
-        const auto starts = plan.run({.function = "imaging_score_runs", .grid = {count, 1U, 1U}}, scheduling::counts(count), {.resources = {pairs}});
-        const auto runs = scheduling::summed(plan, starts, count);
-        const auto firsts = scheduling::kept(plan, runs, count);
-        plan.update({.function = "imaging_score_ranks", .grid = {count, 1U, 1U}}, scores, {.resources = {pairs, runs, firsts}, .records = {record}});
-    });
-    plan.run({.function = "imaging_score_picture"}, output, {.resources = {scores}});
 }
 
 // --- [PALETTES]
@@ -242,8 +222,9 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
     const auto readings = plan.holds(imaging_measurement_role_readings) ? plan.supplied(imaging_measurement_role_readings, table)
                                                                         : measured_rows(plan, pictures, rows, as_role(imaging_measurement_role_readings, table));
     std::ranges::for_each(borrowed(measurement.followed, 1UZ), [&](const Imaging_followed& settings) { followed(plan, readings, as_role(imaging_measurement_role_followed, table), 0U, settings); });
-    std::ranges::for_each(rows.first(plan.wants(imaging_measurement_role_scores) ? 1UZ : 0UZ),
-        [&](const Imaging_measured& reading) { scored(plan, pictures, reading, as_role(imaging_measurement_role_scores, each_pixel)); });
+    const auto lanes =
+        plan.run({.function = "imaging_quantities"}, each_pixel, {.resources = read_by(pictures), .records = {Record{pixels}}, .constants = {scheduling::constant(quantities_constant_whole, true)}});
+    scored(plan, lanes, as_role(imaging_measurement_role_scores, each_pixel), as_role(imaging_measurement_role_score_values, score_table(each_pixel)));
 
     const auto source = source_of(pixels, pictures);
     const auto quantified = [&](const scheduling_resource& content) {

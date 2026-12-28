@@ -33,7 +33,7 @@ public sealed class TessellationTests {
         using WalledMeshes wall = await RhinoHost.RunAsync(new MeshThickening.Offset(2d) { Solid = true, Direction = Some(Vector3d.ZAxis) }.Run(ModelGrid.Model, sheet));
         using Mesh block = await RhinoHost.RunAsync(new Tessellation.Meshed { Join = true }.Single(ModelGrid.Model, quoin));
         Assert.True(block.IsClosed);
-        using MeshBooleanShapes joined = await RhinoHost.RunAsync(
+        using Shapes<Mesh> joined = await RhinoHost.RunAsync(
             new MeshBoolean(SetOperation.Union).Run(ModelGrid.Model, new Operands<Mesh>([Assert.Single(wall.Values), block])));
         Mesh whole = Assert.Single(joined.Values);
         Assert.True(whole.IsClosed);
