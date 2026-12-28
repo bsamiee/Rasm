@@ -92,11 +92,14 @@
             {
                 "stage": "material_bed",
                 "base": "sand",
-                "fines": { "moisture": 0.55, "body": { "color": [0.293, 0.182, 0.119] }, "pitch": 0.0016, "speckle": 0.37, "mottle": 0.11, "relief": 0.00022, "hurst": 0.54 },
+                "fines": { "moisture": 0.55, "body": { "color": [0.349, 0.221, 0.144] }, "pitch": 0.0016, "speckle": 0.51, "mottle": 0.11, "relief": 0.00022, "hurst": 0.54 },
                 "swell": { "amplitude": 0.00034, "wavelength": 0.14, "stretch": 2.3, "direction": 0.66, "hurst": 0.52 },
                 "stones": {
                     "exposure": { "recess": 0.00073 },
-                    "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.004, "passing": 1 }, { "opening": 0.0014, "passing": 0.97 }, { "opening": 0.00054, "passing": 0.74 }, { "opening": 0.00012 }] }, "volume": 0.12 }, "parts": { "quartz": { "kind": { "body": { "color": [0.213, 0.143, 0.091] } } } } }
+                    "aggregate": {
+                        "packing": { "grading": { "sieves": [{ "opening": 0.009, "passing": 1 }, { "opening": 0.0037, "passing": 0.98 }, { "opening": 0.0012, "passing": 0.67 }, { "opening": 0.00014 }] }, "volume": 0.33 },
+                        "parts": { "quartz": { "kind": { "body": { "color": [0.12, 0.073, 0.046] } } } }
+                    }
                 }
             }
         ]
