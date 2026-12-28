@@ -1,7 +1,7 @@
 #pragma once
 
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/parameter.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/signed_distance.h"
 #endif
@@ -34,7 +34,7 @@ struct Rounded_lens {
     float thickness;
     bool continuous;
 
-    auto contour(const float2 point) const -> Field_contour { return sdf_shape_contour(point, half_size, corner_radius, continuous); }
+    auto contour(const float2 point) const -> Shape_contour { return Shape_contour::of(Rounded_rectangle{half_size, float4(corner_radius), float(continuous)}, point); }
 };
 
 struct Lens_surface {
@@ -178,7 +178,7 @@ static inline auto relative_illumination(const float axial_squared, const float 
     return cosine_squared * cosine_squared;
 }
 
-static inline auto convex_lens_surface(const Rounded_lens lens, const Field_contour contour, const float pixel_width) -> Lens_surface {
+static inline auto convex_lens_surface(const Rounded_lens lens, const Shape_contour contour, const float pixel_width) -> Lens_surface {
     const float bezel = metal::max(lens.corner_radius, pixel_width);
     const float rise = metal::saturate(1.0F + contour.distance / bezel);
     const float edge = rise * rise * (3.0F - 2.0F * rise);

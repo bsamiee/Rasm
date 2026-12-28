@@ -35,7 +35,7 @@ struct Window_picture {
     const device overlay_window_proxy_uniforms& uniforms;
     const device overlay_window_proxy_instance& window;
 
-    auto contour(const float2 local) const -> Field_contour {
+    auto contour(const float2 local) const -> Shape_contour {
         return Overlay_box::of(window.bounds).contour(local, window.corner_radii, ((window.flags | uniforms.frame.flags) & overlay_flags_continuous_corners) != 0U);
     }
 

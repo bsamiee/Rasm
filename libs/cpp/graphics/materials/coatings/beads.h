@@ -6,7 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/discs.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -72,8 +72,8 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
         return Bead_sample{before.rise + drawn.rise * level.seen + far, before.cover + covered * (1.0F - before.cover), before.seen + level.share * level.seen};
     };
     const auto apply_beads = [&] {
-        const Bead_sample found =
-            boolean_fold<2>(Boolean_model{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Bead_sample{}, sample_bead, combine_bead_sizes);
+        const Bead_sample found = boolean_fold<2>(
+            Boolean_model{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Bead_sample{}, sample_bead, combine_bead_sizes);
         const auto returned = with<&metal_surface_properties::conductor,
             &metal_surface_properties::conductor_weight,
             &metal_surface_properties::edge,

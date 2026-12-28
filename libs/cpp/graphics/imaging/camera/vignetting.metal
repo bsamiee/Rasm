@@ -12,7 +12,7 @@
 [[stitchable]] auto shape_vignette(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const Shape_vignette vignette = parameters_of<Shape_vignette>(step);
     const auto darkened = [&] {
-        const float inside = shape_coverage(shape_sample(payload_after<Shape_vignette>(step), vignette.program, shading::sample_position(position)), 0.0F, vignette.falloff);
+        const float inside = shape_coverage(shape_sample(Shape_program{payload_after<Shape_vignette>(step), vignette.program}, shading::sample_position(position)), 0.0F, vignette.falloff);
         return vignetted(color, vignette.color.read(uint2(0U)).rgb, vignette.opacity * (1.0F - inside), vignette.highlights);
     };
     return vignette.opacity > 0.0F ? darkened() : color;

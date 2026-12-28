@@ -4,7 +4,7 @@
 #include "graphics/shading/primitives.h"
 #include "strokes.h"
 #ifdef __METAL_VERSION__
-#include "discs.h"
+#include "coverage.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "lines.h"
 #include "noise.h"

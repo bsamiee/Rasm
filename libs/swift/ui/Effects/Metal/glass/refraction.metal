@@ -4,10 +4,11 @@
 #include "graphics/effects/interface.h"
 #include "graphics/imaging/warping/displacements.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,7 +58,8 @@ struct Drop_hit {
     const float2 local = site.position - site.bounds.xy - float2(record.center) * site.bounds.zw;
     const float radius = corner_radius(float4(record.radii), local);
     const float bezel = metal::max(record.bezel.x, record.bezel.y * corner_extent(half_size, radius));
-    const Glass_form form = beveled(sdf_shape_contour(local, half_size, radius, record.continuous != 0U), bezel, record.glass.thickness, site.pixel, record.feather);
+    const Glass_form form =
+        beveled(Shape_contour::of(Rounded_rectangle{half_size, float4(record.radii), float(record.continuous != 0U)}, local), bezel, record.glass.thickness, site.pixel, record.feather);
     const float streak = record.band.y > 0.0F ? optical_diagonal_band(local, half_size, float3(float2(record.band), radius)) : 0.0F;
     return Glazing{form.joined(domed(local, half_size, record.dome)), frosted(at, record.glass.frost), 1.0F, streak};
 }
@@ -110,11 +112,10 @@ struct Drop_hit {
     const Site site = at;
     const float2 half_size = site.half_size();
     const float2 local = site.centered();
-    const auto shape = sdf_shape_contour(local, half_size * record.footprint, record.corner * metal::min(half_size.x, half_size.y), true);
-    const float2 radial = local - float2(record.center);
-    const auto [distance, share] = sdf_smin_cubic_blend(shape.distance, metal::length(radial) - record.droplet, record.smoothness);
-    const Field_contour merged{distance, safe_normalize(metal::mix(shape.slope, safe_normalize(radial), share))};
-    return Glazing{beveled(merged, record.droplet, record.glass.thickness, site.pixel), frosted(at, record.glass.frost)};
+    const Rounded_rectangle panel{half_size * record.footprint, float4(record.corner * metal::min(half_size.x, half_size.y)), 1.0F};
+    const Shape_contour droplet = Shape_contour::around(local - float2(record.center), record.droplet);
+    const Shape_contour merged = Shape_join<float>{record.smoothness, 0.0F}.joined(Shape_contour::of(panel, local), 0.0F).joined(droplet, 0.0F).contour();
+    return Glazing{beveled({merged.distance, safe_normalize(merged.slope)}, record.droplet, record.glass.thickness, site.pixel), frosted(at, record.glass.frost)};
 }
 
 [[gnu::always_inline]] static inline auto glazing(const shader_liquid_drops record, const Layer_site at) {
@@ -126,20 +127,19 @@ struct Drop_hit {
         const float draw = unit_draws(pcg(uint3(index, record.seed, 0U))).x;
         return draw < varied(record.density, with<&Site::position>(site, position), [&] { return at.clamped(position); });
     };
-    const auto merged = [&](const uint index, const metal::float2x3 state) {
-        const float3 held = state[0];
-        const float2 heading = state[1].xy;
-        const float2 center = heading * record.orbit;
-        const float2 delta = local - center;
-        const float distance = metal::length(delta) - record.radius;
-        const auto beaded = [&] {
-            const auto [nearest, share] = sdf_smin_cubic_blend(held.z, distance, record.smoothness);
-            return float3(metal::mix(held.xy, safe_normalize(delta), share), nearest);
-        };
-        return metal::float2x3(distance <= record.smoothness + site.pixel && kept(index, center) ? beaded() : held, float3(turn * heading, 0.0F));
+
+    struct Orbit {
+        Shape_join<float> drops;
+        float2 heading;
     };
-    const float3 drops = fold(Steps<shader_most_glass_drops>(record.count), metal::float2x3(float3(0.0F, 0.0F, FLT_MAX), float3(bearing(record.phase.y), 0.0F)), merged)[0];
-    return Glazing{beveled({drops.z, safe_normalize(drops.xy)}, record.radius, record.glass.thickness, site.pixel), frosted(at, record.glass.frost)};
+
+    const auto merged = [&](const uint index, const Orbit held) -> Orbit {
+        const float2 center = held.heading * record.orbit;
+        const Shape_contour drop = Shape_contour::around(local - center, record.radius);
+        return {drop.distance <= record.smoothness + site.pixel && kept(index, center) ? held.drops.joined(drop, 0.0F) : held.drops, turn * held.heading};
+    };
+    const Shape_contour drops = fold(Steps<shader_most_glass_drops>(record.count), Orbit{{record.smoothness, 0.0F, FLT_MAX}, bearing(record.phase.y)}, merged).drops.contour();
+    return Glazing{beveled({drops.distance, safe_normalize(drops.slope)}, record.radius, record.glass.thickness, site.pixel), frosted(at, record.glass.frost)};
 }
 
 [[gnu::always_inline]] static inline auto glazing(const shader_glass_drops record, const Layer_site at) {
@@ -167,7 +167,7 @@ struct Drop_hit {
     const float2 local = site.centered();
     const float2 extent = site.half_size() * record.footprint;
     const float reach = metal::min(extent.x, extent.y);
-    const Field_contour shape = sdf_shape_contour(local * inverse_stretch, extent, reach, true);
+    const Shape_contour shape = Shape_contour::of(Rounded_rectangle{extent, float4(reach), 1.0F}, local * inverse_stretch);
     const float2 slope = shape.slope * inverse_stretch;
     const float steepness = metal::max(metal::length(slope), FLT_EPSILON);
     const Glass_form form = beveled({shape.distance / steepness - record.edge, slope / steepness}, reach + record.edge, record.glass.thickness, site.pixel);
@@ -190,7 +190,7 @@ struct Glazed {
         const shader_glass held = record.glass;
         const auto pane = glazing(record, at);
         const float share = pane.form.coverage * held.opacity;
-        const float shadow = held.shadow > 0.0F ? held.opacity * sdf_analytic_shadow(pane.form.distance, held.shadow) * (1.0F - pane.form.coverage) : 0.0F;
+        const float shadow = held.shadow > 0.0F ? held.opacity * blurred_coverage(pane.form.distance, held.shadow) * (1.0F - pane.form.coverage) : 0.0F;
         const auto glazed = [&]() __attribute__((always_inline)) {
             const Glass glass{
                 held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, glass_ink_count>{})

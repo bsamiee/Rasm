@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "discs.h"
+#include "coverage.h"
 #include "gathering.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

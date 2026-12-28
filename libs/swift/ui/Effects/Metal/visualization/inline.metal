@@ -4,7 +4,6 @@
 
 #include "comparison.h"
 #include "effect.h"
-#include "graphics/effects/marks.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -16,19 +15,19 @@
 struct Gauge {
     shader_radial_gauge held;
 
-    auto arc(const float2 local, const float turn, const float radius, const float sweep) const -> Mark {
+    auto arc(const float2 local, const float turn, const float radius, const float sweep) const -> Shape_contour {
         const float distance = metal::length(local);
         const float2 start = local - radius * held.start_cap;
         const float2 end = local - radius * held.end_cap;
-        const auto capped = [&] { return Mark::around(metal::length_squared(start) < metal::length_squared(end) ? start : end, 0.5F * held.width); };
-        return turn <= sweep ? Mark{metal::abs(distance - radius) - 0.5F * held.width, held.width, safe_normalize(local)} : capped();
+        const auto capped = [&] { return Shape_contour::around(metal::length_squared(start) < metal::length_squared(end) ? start : end, 0.5F * held.width); };
+        return turn <= sweep ? Shape_contour{metal::abs(distance - radius) - 0.5F * held.width, safe_normalize(local), held.width} : capped();
     }
 
-    auto ticked(const float2 local, const float turn) const -> Mark {
+    auto ticked(const float2 local, const float turn) const -> Shape_contour {
         const float ticks = float(held.ticks);
         const auto frame = rotation(math_tau * (held.start + metal::round(turn * ticks) / ticks));
         const float2 point = local * frame - float2(held.radius + 0.5F * (held.width + held.tick_length), 0.0F);
-        return Mark::of(rounded_box(0.5F * float2(held.tick_length, held.tick_width), 0.0F), point).turned(frame);
+        return Shape_contour::of(rounded_box(0.5F * float2(held.tick_length, held.tick_width), 0.0F), point).turned(frame);
     }
 
     auto operator()(const Site at) const -> half4 {
@@ -37,11 +36,11 @@ struct Gauge {
         const float turn = metal::fract(metal::precise::atan2(local.y, local.x) / math_tau - held.start);
         const float2 sweep = metal::saturate(held.progress - float2(0.0F, 1.0F)) * float2(1.0F, held.inner_radius > 0.0F);
         const auto drawn = [&] {
-            const Mark none{INFINITY, 0.0F, float2(0.0F)};
-            const Mark outer = sweep.x > 0.0F ? arc(local, turn, held.radius, sweep.x) : none;
-            const Mark inner = sweep.y > 0.0F ? arc(local, turn, held.inner_radius, sweep.y) : none;
+            const Shape_contour none{INFINITY, float2(0.0F), 0.0F};
+            const Shape_contour outer = sweep.x > 0.0F ? arc(local, turn, held.radius, sweep.x) : none;
+            const Shape_contour inner = sweep.y > 0.0F ? arc(local, turn, held.inner_radius, sweep.y) : none;
             const bool second = inner.distance < outer.distance;
-            const Mark active = second ? inner : outer;
+            const Shape_contour active = second ? inner : outer;
             const float radius = second ? held.inner_radius : held.radius;
             const float turns = second ? sweep.y : sweep.x;
             const float seam = metal::min((0.5F * held.width + at.pixel) / metal::max(math_tau * radius, at.pixel), 0.5F);
@@ -49,9 +48,10 @@ struct Gauge {
             const float partly = metal::select(metal::min(turn, turns), 0.0F, turn > 0.5F * (1.0F + turns));
             const float place = float(second) + (turns >= 1.0F ? whole : partly);
             const float glow = held.glow_radius > 0.0F ? held.glow_opacity * metal::exp2(-held.glow_falloff * metal::max(active.distance, 0.0F) / held.glow_radius) : 0.0F;
-            const float4 lit = Color_ramp{at.colors + 2, held.colors}(place / metal::max(held.progress, 1.0F)) * metal::max(active.area(pixel), sweep.x > 0.0F ? glow : 0.0F);
+            const float4 lit = ramp_sample(at.colors, 2U, held.colors, 0.0F, place / metal::max(held.progress, 1.0F)) * metal::max(active.area(pixel), sweep.x > 0.0F ? glow : 0.0F);
             const float4 ticks = held.ticks > 0U ? float4(at.colors[1]) * ticked(local, turn).area(pixel) : float4(0.0F);
-            const float4 track = float4(at.colors[0]) * (held.track_opacity * Mark{metal::abs(metal::length(local) - held.radius) - 0.5F * held.width, held.width, safe_normalize(local)}.area(pixel));
+            const float4 track =
+                float4(at.colors[0]) * (held.track_opacity * Shape_contour{metal::abs(metal::length(local) - held.radius) - 0.5F * held.width, safe_normalize(local), held.width}.area(pixel));
             return half4(blend_normal_premul(blend_normal_premul(blend_normal_premul(float4(at.color), ticks), track), lit));
         };
         return held.width > 0.0F ? drawn() : at.color;
@@ -132,7 +132,7 @@ INSTANTIATE_IMAGE_EFFECT("radial_gauge", half4, Gauge);
                 const float2 texel = 1.0F / float2(texture_extent(candidate));
                 const auto first = [&](const float2 shift) { return oklab_premultiplied(float4(layer.sample(position + shift * pixel)), encoding); };
                 const auto second = [&](const float2 shift) { return oklab_premultiplied(float4(candidate.sample(lookup, other + shift * texel)), encoding); };
-                return half4(Color_ramp{palette + 2, held.colors}(comparison.level(first, second)));
+                return half4(ramp_sample(palette, 2U, held.colors, 0.0F, comparison.level(first, second)));
             };
             const auto divided = [&] { return metal::mix(layer.sample(position), candidate.sample(lookup, other), half(comparison.behind(at, pixel / bounds.zw))); };
             return held.mode == shader_comparison_mode_split ? divided() : compared();

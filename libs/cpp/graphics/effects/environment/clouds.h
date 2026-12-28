@@ -206,7 +206,7 @@ static inline auto cloud_reach(const metal_cloud_parameters cloud) -> float {
     constexpr Updraft_family family = cloud_updrafts;
     const float2 place = point.xz - float2(cloud.shear * (point.y - cloud.condensation), 0.0F);
     const int2 home = int2(metal::floor(place / cloud.spacing));
-    return fold(Steps<cloud_neighbors>(), Updraft{FLT_MAX, cloud.condensation, 0.0F}, [&](const uint index, const Updraft held) {
+    const auto risen_from = [&](const uint index, const Shape_join<float2> held) {
         const int2 cell = home + int2(int(index % 3U), int(index / 3U)) - 1;
         const float4 draw = unit_draws(int3(cell, 0), cloud.seed);
         const float2 site = (float2(cell) + family.least_place + family.place_range * draw.xy) * cloud.spacing;
@@ -223,11 +223,13 @@ static inline auto cloud_reach(const metal_cloud_parameters cloud) -> float {
             const float2 lean = cloud.wander * signed_draw(rise.yz) * metal::max(up, 0.0F);
             const float2 sway = cloud.drift * low * float2(metal::sin(turn.x) - metal::sin(phase.x), metal::cos(turn.y) - metal::cos(phase.y));
             const auto body = capsule(float2(0.0F), float2(0.0F, metal::max(top - high, family.shortest * low)), low, high)(metal::length(place - site - lean + sway), up);
-            const float2 joined = sdf_smin_cubic_blend(held.distance, body.distance - cloud.pulse * low * metal::cos(turn.z), family.joint * cloud.radius);
-            return Updraft{joined.x, metal::mix(held.base, level, joined.y), metal::mix(held.weakness, rise.x, joined.y)};
+            return held.joined({body.distance - cloud.pulse * low * metal::cos(turn.z), float2(0.0F)}, float2(level, rise.x));
         };
         return draw.z < cloud.coverage && share > family.least_group_share ? risen() : held;
-    });
+    };
+    const Shape_join<float2> group = fold(Steps<cloud_neighbors>(), Shape_join<float2>{family.joint * cloud.radius, float2(0.0F), FLT_MAX}, risen_from);
+    const float2 traits = group.mixed();
+    return group.weight > 0.0F ? Updraft{group.contour().distance, traits.x, traits.y} : Updraft{FLT_MAX, cloud.condensation, 0.0F};
 }
 
 // --- [BILLOWS]

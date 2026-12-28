@@ -13,6 +13,7 @@
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
@@ -134,11 +135,11 @@ struct Shape {
     auto operator()(const Site at) const -> half4 {
         const metal::float3x2 frame = transform(record.style.frame);
         const float2 point = frame * float3(at.texel(), 1.0F);
-        const float panel = rounded_rectangle(point.x, point.y, float2(record.half_size), record.corner, true);
+        const float panel = Rounded_rectangle{float2(record.half_size), float4(record.corner), 1.0F}(point.x, point.y).distance;
         const float disc = metal::length(point - float2(record.disc)) - record.disc_radius;
-        const float2 joined = sdf_smin_cubic_blend(panel, disc, record.melting);
-        const float4 ink = metal::mix(at.ink(0U), at.ink(1U), joined.y);
-        const float2 cover = shape_coverages(record.style, Shape_sample<float>{joined.x, INFINITY}, point, seeded(record.style.seed), noise_footprint(frame));
+        const Shape_join<float> joined = Shape_join<float>{record.melting, 0.0F}.joined({panel, float2(0.0F)}, 0.0F).joined({disc, float2(0.0F)}, 1.0F);
+        const float4 ink = metal::mix(at.ink(0U), at.ink(1U), joined.mixed());
+        const float2 cover = shape_coverages(record.style, Shape_sample<float>{joined.contour().distance, INFINITY}, point, seeded(record.style.seed), noise_footprint(frame));
         return at.shown(blend_normal_premul(at.linear(at.color), shape_paint(cover, float4(ink.rgb, ink.a * record.fill), ink)));
     }
 };

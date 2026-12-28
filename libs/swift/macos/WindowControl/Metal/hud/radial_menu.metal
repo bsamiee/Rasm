@@ -16,11 +16,11 @@ struct Radial_form {
         };
     }
 
-    auto contour(const float2 offset, const float outer, const float inner, const float corner) const -> Field_contour {
+    auto contour(const float2 offset, const float outer, const float inner, const float corner) const -> Shape_contour {
         const auto at = placed(offset).at;
         const auto edge = [&](const float radius) {
             const Dual<2> circle = length(at[0], at[1]) - radius;
-            return round < 1.0F ? mix(rounded_rectangle(at[0], at[1], float2(radius), corner * safe_div(radius, outer), true), circle, round) : circle;
+            return round < 1.0F ? mix(Rounded_rectangle{float2(radius), float4(corner * safe_div(radius, outer)), 1.0F}(at[0], at[1]).distance, circle, round) : circle;
         };
         const Dual<2> ring = open ? max(edge(outer), -edge(inner)) : edge(outer);
         return {ring.value, ring.slope};
@@ -51,7 +51,7 @@ struct Radial_form {
     const float pixel = menu.frame.pixel * shrunk;
     const float2 offset = (in.point - menu.center) * shrunk;
     const float radius = metal::length(offset);
-    const Field_contour ring = form.contour(offset, menu.outer_radius, menu.inner_radius, menu.corner_radius);
+    const Shape_contour ring = form.contour(offset, menu.outer_radius, menu.inner_radius, menu.corner_radius);
     const float band = overlay_band(ring, pixel);
     const float coverage = shape_coverage(ring.distance, band);
 

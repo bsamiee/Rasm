@@ -7,7 +7,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/distance_transform.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/filter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,7 +17,7 @@ constexpr constant float edt_unbounded = float(HALF_MAX);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto cast_share(const float distance, const float radius) -> float {
-    return radius > 0.0F ? sdf_analytic_shadow(distance, radius / shader_shadow_deviations) : metal::saturate(0.5F - distance);
+    return radius > 0.0F ? blurred_coverage(distance, radius / shader_shadow_deviations) : metal::saturate(0.5F - distance);
 }
 
 static inline auto glow_share(const float distance, const float radius) -> float {

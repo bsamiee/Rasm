@@ -1,9 +1,8 @@
 #include <metal_stdlib>
 
 #include "effects.hpp"
-#include "graphics/effects/marks.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/lines.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/primitives.h"
@@ -60,9 +59,9 @@ static inline auto stroke_coverage(const Stroke_fragment sample, constant Stroke
     const uint end = -local.x > end_local.x ? uint(stroke_ends_start) : uint(stroke_ends_finish);
     const bool flat = uniforms.cap == stroke_cap_flat && (sample.ends & end) != 0U;
     const float beyond = metal::max(-local.x, end_local.x);
-    const Mark side{metal::abs(local.y) - radius, 2.0F * radius, frame[1]};
-    const Mark body = flat || beyond <= 0.0F ? side : Mark::around(end == uint(stroke_ends_start) ? local : end_local, radius).turned(frame);
-    const auto cut = [&](const float reach) { return flat ? Mark{beyond - reach, INFINITY, frame[0]}.area() : 1.0F; };
+    const Shape_contour side{metal::abs(local.y) - radius, frame[1], 2.0F * radius};
+    const Shape_contour body = flat || beyond <= 0.0F ? side : Shape_contour::around(end == uint(stroke_ends_start) ? local : end_local, radius).turned(frame);
+    const auto cut = [&](const float reach) { return flat ? Shape_contour{beyond - reach, frame[0]}.area() : 1.0F; };
     const float2 areas(cut(0.0F) * body.area(), cut(uniforms.spread) * body.grown(uniforms.spread).area());
     const auto dashed = [&] {
         const float2 pad(0.0F, uniforms.spread);

@@ -5,11 +5,12 @@
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/varying.h"
 #include "surface.h"
 
@@ -102,7 +103,7 @@ template <typename Color>
     };
     const auto rounded = [&] {
         const float2 offset = local - field.shape.xy * at.bounds.zw;
-        const float distance = rounded_rectangle(offset.x, offset.y, field.shape.zw * at.bounds.zw, field.radius * side, true);
+        const float distance = Rounded_rectangle{field.shape.zw * at.bounds.zw, float4(field.radius * side), 1.0F}(offset.x, offset.y).distance;
         return 1.0F - metal::smoothstep(-0.5F, 0.5F, distance / metal::max(field.feather * side, 1e-4F));
     };
     const auto clouded = [&] {

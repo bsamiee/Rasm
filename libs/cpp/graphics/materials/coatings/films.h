@@ -10,6 +10,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/weathering/handling.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #endif
 

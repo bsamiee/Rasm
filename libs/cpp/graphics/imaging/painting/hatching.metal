@@ -2,7 +2,7 @@
 
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"

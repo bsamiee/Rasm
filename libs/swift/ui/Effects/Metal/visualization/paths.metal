@@ -1,11 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/marks.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/fields/lines.h"
 #include "pigment.h"
 #include "visualization.h"
 
@@ -65,7 +64,7 @@ struct Stroke_coverage {
         const float2 chord = input.end.xy - input.start.xy;
         const float share = metal::saturate(safe_div(metal::dot(at - input.start.xy, chord), metal::length_squared(chord)));
         const float2 reached = metal::mix(input.start.zw, input.end.zw, share);
-        const float area = Mark::of(capsule(input.start.xy, input.end.xy, input.start.z, input.end.z), at).area();
+        const float area = Shape_contour::of(capsule(input.start.xy, input.end.xy, input.start.z, input.end.z), at).area();
         const auto pigmented = [&] {
             const Dry_page page{track.medium, has_dry_substrate ? shader_dry_substrate(substrate) : shader_dry_substrate{}, has_dry_substrate ? height : metal::texture2d<float>()};
             return area * page.deposit(at, track.tilt, reached.x / track.pressure_radius);
@@ -88,7 +87,7 @@ struct Stroke_coverage {
             const float2 along = safe_normalize(end - vertices[span.y - 2U].at);
             const metal::float2x2 frame(float2(-along.y, along.x), along);
             const float2 local = (at - end) * frame + arrow * float2(track.arrow_apex, 1.0F);
-            return Mark::of(triangle(arrow, track.arrow_apex, 0.0F), local).turned(frame).area();
+            return Shape_contour::of(triangle(arrow, track.arrow_apex, 0.0F), local).turned(frame).area();
         };
         const float reach = metal::length(2.0F * arrow) + 1.0F;
         const float tip = pointed && metal::distance_squared(at, end) < reach * reach ? arrowed() : 0.0F;

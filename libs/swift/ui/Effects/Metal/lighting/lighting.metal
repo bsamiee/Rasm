@@ -6,10 +6,11 @@
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
-#include "graphics/imaging/camera/flares.h"
 #include "graphics/imaging/camera/aperture.h"
+#include "graphics/imaging/camera/flares.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
@@ -107,9 +108,10 @@ struct Backlit_tile {
     auto operator()(const Site at) const -> half4 {
         const float2 half_size = at.half_size();
         const float radius = metal::max(record.radius, metal::min(half_size.x, half_size.y) * record.rounding);
-        const auto [d, slope] = sdf_shape_contour(at.centered(), half_size * record.fill, radius, true);
+        const Shape_contour edge = Shape_contour::of(Rounded_rectangle{half_size * record.fill, float4(radius), 1.0F}, at.centered());
+        const float d = edge.distance;
         const float glow = gaussian_weight(metal::max(d, 0.0F) * metal::max(d, 0.0F), record.falloff) * record.strength;
-        const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(slope, record.facing));
+        const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(edge.slope, record.facing));
         const half4 tile = at.colors[1] * half(shape_coverage(d, at.pixel));
         const half4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + outline_coverage(d, at.pixel, at.pixel) * bevel)));
         return blend_normal_premul(lit, at.color);

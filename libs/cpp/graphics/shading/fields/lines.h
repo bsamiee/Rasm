@@ -6,11 +6,11 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
+#include "coverage.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/textures.h"
 #include "noise.h"
-#include "signed_distance.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,33 +52,6 @@ static_assert(sizeof(metal_isolines) == 48U && alignof(metal_isolines) == 4U);
 #ifdef __METAL_VERSION__
 namespace shading {
 
-// --- [COVERAGE]
-
-template <typename T>
-static inline auto periodic_distance(const T level) -> T {
-    return metal::abs(level - metal::round(level));
-}
-
-static inline auto line_coverage(const float distance, const float footprint, const float width) -> float {
-    const float scale = metal::max(footprint, FLT_MIN);
-    return outline_coverage(distance / scale, width, 1.0F);
-}
-
-template <typename T>
-static inline auto periodic_area(const T start, const T length, const float position, const float footprint) -> T {
-    const float at = metal::fract(position);
-    const auto before = [&](const float point) {
-        const T along = point - start;
-        return metal::floor(along) * length + metal::min(metal::fract(along), length);
-    };
-    return footprint > 0.0F ? metal::saturate((before(at + 0.5F * footprint) - before(at - 0.5F * footprint)) / footprint) : T(metal::fract(at - start) < length);
-}
-
-static inline auto strip_coverage(const float position, const float footprint, const float diameter) -> float {
-    const float duty = metal::saturate(diameter);
-    return periodic_area(-0.5F * duty, duty, position, footprint);
-}
-
 // --- [ISOLINES]
 
 static inline auto isoline(const float2 field, const float2 widths, const float index_step) -> float {
@@ -86,7 +59,7 @@ static inline auto isoline(const float2 field, const float2 widths, const float 
     const float2 steps(1.0F, index_step);
     const float2 distances = periodic_distance(field.x / steps) * steps;
     const float2 resolved = 1.0F - metal::smoothstep(crowded.x, crowded.y, field.y / steps);
-    const float2 ink = resolved * float2(line_coverage(distances.x, field.y, widths.x), line_coverage(distances.y, field.y, widths.y));
+    const float2 ink = resolved * float2(outline_coverage(distances.x, widths.x * field.y, field.y), outline_coverage(distances.y, widths.y * field.y, field.y));
     return metal::max(ink.x, ink.y) * float(field.y > 0.0F);
 }
 
@@ -158,7 +131,7 @@ static inline auto hatched(const float4 paper, const metal_surface_marks marks, 
     const auto plate = [=](const float2 point, const float2 footprint) {
         const auto wobble = [&](const float2 at, const uint seed) { return marks.wobble > 0.0F ? marks.wobble * gradient_noise(at, seed) : 0.0F; };
         const auto stroke = [](const float position, const float span, const float diameter) {
-            return Filter == metal_hatch_filter_code_area ? strip_coverage(position, span, diameter) : line_coverage(periodic_distance(position), span, diameter / metal::max(span, FLT_MIN));
+            return Filter == metal_hatch_filter_code_area ? strip_coverage(position, span, diameter) : outline_coverage(periodic_distance(position), diameter, span);
         };
         const float primary = stroke(point.y + wobble(float2(point.x * 0.5F, metal::floor(point.y + 0.5F)), 19U), footprint.y, 2.0F * width);
         const float secondary = second > 0.0F ? stroke(point.x + wobble(float2(metal::floor(point.x + 0.5F), point.y * 0.5F), 43U), footprint.x, 2.0F * width * second) : 0.0F;

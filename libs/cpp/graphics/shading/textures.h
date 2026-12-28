@@ -327,18 +327,27 @@ static inline auto sampled_associated(const Texture texture, const float2 point,
     return stored * (filter.sampling < metal_sampling_code_cubic ? 1.0F : safe_div(metal::saturate(stored.a), stored.a, 1.0F));
 }
 
-template <typename Texture>
-static inline auto ramp_sample(const Texture table, const uint first, const uint count, const float offset, const float position) -> float4 {
+template <typename Read>
+static inline auto ramp_value(const uint count, const float offset, const float position, const Read read) -> float4 {
     const auto interpolated = [&] {
         const float last = float(count - 1U);
         const float span = last + 2.0F * offset;
         const float index = metal::clamp(metal::fma(position, span, -offset), 0.0F, last);
         const float nearest = metal::round(index);
         const uint low = uint(index);
-        return nearest == index || position == (nearest + offset) / span ? table.read(uint2(first + uint(nearest), 0U))
-                                                                         : metal::mix(table.read(uint2(first + low, 0U)), table.read(uint2(first + low + 1U, 0U)), index - float(low));
+        return nearest == index || position == (nearest + offset) / span ? read(uint(nearest)) : metal::mix(read(low), read(low + 1U), index - float(low));
     };
-    return count == 0U ? float4(0.0F) : count == 1U ? table.read(uint2(first, 0U)) : interpolated();
+    return count == 0U ? float4(0.0F) : count == 1U ? read(0U) : interpolated();
+}
+
+template <typename Texture>
+static inline auto ramp_sample(const Texture table, const uint first, const uint count, const float offset, const float position) -> float4 {
+    return ramp_value(count, offset, position, [&](const uint at) { return table.read(uint2(first + at, 0U)); });
+}
+
+template <typename Color>
+static inline auto ramp_sample(const device Color* const colors, const uint first, const uint count, const float offset, const float position) -> float4 {
+    return ramp_value(count, offset, position, [&](const uint at) { return float4(colors[first + at]); });
 }
 
 template <typename Read>
