@@ -231,8 +231,8 @@ public static partial class ShaderTypes {
             Field.Offset(static (ref imaging_glitch_settings held) => ref held.blocks)).Lowered(record);
     }
 
-    private static imaging_glitch_settings Parameters(this DamagedSignal source)
-        => source.Settings switch {
+    private static imaging_glitch_settings Parameters(this DamagedSignal source) {
+        return source.Settings switch {
             var stated => new() {
                 blocks = source.Blocks.Parameters(static _ => default), shift = new Vector2(stated.BlockShift.Share, stated.BlockLift.Share), freeze = stated.Freeze,
                 heading = Turned(Vector2.UnitX, stated.Heading), split = Turned(new Vector2(-(float)stated.Split, 0f), -stated.SplitDirection), lean = new Vector3(stated.RedSplit, 0f, -stated.BlueSplit), follow = Vector3.One,
@@ -244,7 +244,8 @@ public static partial class ShaderTypes {
             },
         };
 
-    private static Vector2 Turned(Vector2 way, Angle turn) => Vector2.TransformNormal(way, Matrix3x2.CreateRotation((float)turn.Radians));
+        static Vector2 Turned(Vector2 way, Angle turn) => Vector2.TransformNormal(way, Matrix3x2.CreateRotation((float)turn.Radians));
+    }
 
     internal static effect_population_style Parameters(this ShapeStyle source, HashSeed seed, float band)
         => new() {
