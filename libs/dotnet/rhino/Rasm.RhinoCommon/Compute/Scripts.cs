@@ -18,7 +18,7 @@ public sealed partial class ScriptLanguage {
             new Request("script/evaluate", (version, _) => ComputeJson.Written(new {
                 Language = Key,
                 Script = script,
-                Inputs = inputs.Pairs.ToDictionary(static input => input.Key, static input => input.Value, StringComparer.Ordinal),
+                Inputs = inputs.Pairs.ToDictionary(StringComparer.Ordinal),
                 Outputs = outputs.ToArray(),
                 DataVersion = version,
             }, version).Map(json => (json, toSeq(inputs.Values).Fold(0, static (release, value) => int.Max(release, ComputeJson.Release(value)))))) {

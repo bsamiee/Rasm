@@ -58,8 +58,8 @@ public sealed record DefinitionInput(
             .Apply(static (least, most) => (Least: least, Most: most)).As()
             .Bind(bounds => values.Wire(Name, rhinoVersion, item => (bounds.Least || bounds.Most).IsNone
                 ? unit
-                : GrasshopperTree.Of(item).Values<double>().Bind(numbers => Fault.Unless(
-                    numbers.ForAll(number => bounds.Least.ForAll(least => number >= least) && bounds.Most.ForAll(most => number <= most)), RhinoReason.OutOfRange, (Name, numbers, bounds)))));
+                : ComputeJson.Read<double>(item).Bind(number => bounds.Least.ForAll(least => number >= least) && bounds.Most.ForAll(most => number <= most)
+                    ? Fin.Succ(unit) : Fault.Of(RhinoReason.OutOfRange, (Name, Seq(number), bounds)))));
 }
 
 public sealed record SolveContext(UnitSystem Units, Tolerances Tolerances) {
@@ -111,14 +111,17 @@ public sealed record GrasshopperDefinition {
 
     // --- [SOLVING]
 
-    public ComputeCall<DefinitionResult> Solve(SolveContext context, params Seq<(string Name, GrasshopperTree Values)> inputs)
-        => Solve(context, inputs.Fold(0, static (release, input) => int.Max(release, input.Values.Release)), version => (
+    public ComputeCall<DefinitionResult> Solve(SolveContext context, params Seq<(string Name, GrasshopperTree Values)> inputs) {
+        ILookup<string, DefinitionInput> ports = Inputs.ToLookup(static port => port.Name, StringComparer.Ordinal);
+        FrozenSet<string> supplied = inputs.Map(static input => input.Name).ToFrozenSet(StringComparer.Ordinal);
+        return Solve(context, inputs.Fold(0, static (release, input) => int.Max(release, input.Values.Release)), version => (
                 Conversions.Unique(inputs, static input => input.Name, StringComparer.Ordinal),
                 Calls.Each(Inputs.Filter(static port => port is { AtLeast: > 0, Default.IsNone: true }), (port, _) =>
-                    Fault.Unless(inputs.Exists(input => string.Equals(input.Name, port.Name, StringComparison.Ordinal)), RhinoReason.Missing, port.Name)),
-                Calls.Each(inputs, (input, _) => Inputs.Find(port => string.Equals(port.Name, input.Name, StringComparison.Ordinal)).ToFin(Fault.Of(RhinoReason.Unsupported, input.Name))
+                    Fault.Unless(supplied.Contains(port.Name), RhinoReason.Missing, port.Name)),
+                Calls.Each(inputs, (input, _) => Optional(ports[input.Name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Unsupported, input.Name))
                     .Bind(port => port.Wire(input.Values, version))))
             .Apply(static (_, _, trees) => new SolveWire(Values: [.. trees])).As());
+    }
 
     public ComputeCall<DefinitionResult> Solve(SolveContext context, ReadOnlyMemory<byte> archive)
         => Solve(context, 0, _ => Fault.Unless(TakesArchives, RhinoReason.Unsupported, _source.FileName)

@@ -17,7 +17,7 @@ namespace Rasm.RhinoCommon.Compute;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Reply(Uri Server, string Path, HttpStatusCode Status, bool Accepted, byte[] Body, Option<string> Timing) {
-    internal Fin<JsonElement> Json => Body.Length is 0 ? Fault.Of(RhinoReason.Unfinished, (Server, Path)) : ComputeJson.Parsed(Body);
+    internal Fin<JsonElement> Json => Body.Length is 0 ? Fault.Of(RhinoReason.Unfinished, (Server, Path)) : ComputeJson.Decoded(() => JsonElement.Parse(Body));
 
     internal Error Refusal
         => Fault.Of(
@@ -107,8 +107,8 @@ public sealed class ComputeServer(Uri endpoint) {
         Seq<ComputeCall<T>> asked = calls.Strict();
         return from valid in IO.lift(Fault.Unless(callsPerRequest > 0, RhinoReason.OutOfRange, callsPerRequest))
                let units = toSeq(asked.Map(static (call, index) => (Index: index, call.Asked))
-                   .GroupBy(static row => (row.Asked.Address(several: false), row.Asked.RhinoVersion, row.Asked.Needs, row.Asked.Metadata))
-                   .SelectMany(alike => alike.Chunk(alike.First().Asked.Joins ? callsPerRequest : 1))).Map(static unit => toSeq(unit)).Strict()
+                   .GroupBy(static row => (row.Asked.Address(several: false), row.Asked.RhinoVersion, row.Asked.Needs, row.Asked.Metadata, row.Asked.Joins))
+                   .SelectMany(alike => alike.Chunk(alike.Key.Joins ? callsPerRequest : 1))).Map(static unit => toSeq(unit)).Strict()
                from room in Requests.Match(
                    Some: static count => IO.pure(count),
                    None: () => units.Count > 1 ? ActiveChildren | @catch(RhinoResults.NotCancelled, static _ => IO.pure(1)) : IO.pure(1))
@@ -151,7 +151,7 @@ public sealed class ComputeServer(Uri endpoint) {
                   metadata.Count <= MostNames
                       && metadata.Pairs.All(static held => held.Key.Length is > 0 and <= LongestName && held.Value is string { Length: <= LongestText } or bool or int or long or double),
                   RhinoReason.Unsupported, metadata)
-              from json in ComputeJson.Written(metadata.Pairs.ToDictionary(static held => held.Key, static held => held.Value, StringComparer.Ordinal), ComputeJson.ServerVersion)
+              from json in ComputeJson.Written(metadata.Pairs.ToDictionary(StringComparer.Ordinal), ComputeJson.ServerVersion)
               from fits in Fault.Unless(json.Length <= LongestHeader, RhinoReason.OutOfRange, (json.Length, LongestHeader))
               select Some(Encoding.UTF8.GetString(json));
     }
@@ -235,8 +235,10 @@ public sealed class ComputeServer(Uri endpoint) {
         static IO<Unit> Checked<TFact>(bool asked, IO<TFact> fact, Func<TFact, Seq<Fin<Unit>>> checks)
             => asked ? fact.Bind(held => IO.lift(checks(held).Traverse(identity).As().Map(static _ => unit))) : unitIO;
 
-        Seq<Fin<Unit>> Installed(Seq<string> names, Map<string, string> held)
-            => names.Map(name => Fault.Unless(toSeq(held.Keys).Exists(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)), RhinoReason.Missing, (Endpoint, name)));
+        Seq<Fin<Unit>> Installed(Seq<string> names, Map<string, string> held) {
+            FrozenSet<string> installed = held.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+            return names.Map(name => Fault.Unless(installed.Contains(name), RhinoReason.Missing, (Endpoint, name)));
+        }
     }
 
     // --- [MANAGEMENT]

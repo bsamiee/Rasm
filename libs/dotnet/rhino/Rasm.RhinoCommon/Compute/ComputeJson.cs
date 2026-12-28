@@ -71,9 +71,9 @@ internal static class ComputeJson {
         })).Value;
 
     private static void KeepSettable(JsonTypeInfo info) {
+        string[]? stated = s_stated.GetValueOrDefault(info.Type);
         (Seq<JsonPropertyInfo> settable, Seq<JsonPropertyInfo> derived) = info.Type.IsValueType && string.Equals(info.Type.Namespace, typeof(Point3d).Namespace, StringComparison.Ordinal)
-            ? toSeq(info.Properties).Strict().Partition(part => part.Set is not null
-                && (!s_stated.TryGetValue(info.Type, out string[]? stated) || stated.Contains(part.Name, StringComparer.Ordinal)))
+            ? toSeq(info.Properties).Strict().Partition(part => part.Set is not null && (stated is null || stated.Contains(part.Name, StringComparer.Ordinal)))
             : default;
         _ = settable.Iter(static part => part.IsRequired = true);
         _ = (settable.IsEmpty ? [] : derived).Iter(part => info.Properties.Remove(part));
@@ -94,8 +94,7 @@ internal static class ComputeJson {
 
     // --- [READING]
 
-    internal static Fin<JsonElement> Parsed(ReadOnlyMemory<byte> json)
-        => Try.lift(() => JsonElement.Parse(json.Span)).Run().MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(JsonElement), inner: error));
+    internal static Fin<T> Read<T>(GrasshopperItem item) where T : notnull => Decoded(() => JsonElement.Parse(item.Data)).Bind(static json => Read<T>(json));
 
     internal static Fin<T> Read<T>(JsonElement answer) where T : notnull
         => typeof(T).IsValueType && typeof(T).IsAssignableTo(typeof(ITuple))
@@ -105,8 +104,8 @@ internal static class ComputeJson {
     internal static Fin<T> Read<T>(ConstructorInfo made, JsonElement answer) where T : notnull
         => Decoded(() => (T)made.Invoke([.. answer.EnumerateArray().Zip(made.GetParameters(), static (part, parameter) => part.Deserialize(parameter.ParameterType, Options(ServerVersion)))]));
 
-    private static Fin<T> Decoded<T>(Func<T?> read) where T : notnull
+    internal static Fin<T> Decoded<T>(Func<T?> read) where T : notnull
         => Try.lift(read).Run()
             .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
-            .Bind(static value => Optional(value).ToFin(Fault.Of(RhinoReason.Missing, typeof(T))));
+            .Bind(static value => value is { } held ? Fin.Succ(held) : Fault.Of(RhinoReason.Missing, typeof(T)));
 }

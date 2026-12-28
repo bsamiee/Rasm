@@ -26,7 +26,7 @@ public sealed record GrasshopperTree {
     public Fin<Seq<(Seq<int> Path, Seq<Option<T>> Items)>> Branches<T>() where T : notnull
         => Calls.Each(_branches, static (branch, _) => Calls.Each(branch.Items, (item, index) => item.Traverse(held => (held switch {
             T value => value,
-            GrasshopperItem { Data: var data } => ComputeJson.Parsed(Encoding.UTF8.GetBytes(data)).Bind(static json => ComputeJson.Read<T>(json)),
+            GrasshopperItem sent => ComputeJson.Read<T>(sent),
             _ => Fault.Of(RhinoReason.Mismatched, (held.GetType(), typeof(T))),
         }).MapFail(error => Fault.Of(RhinoReason.Mismatched, (Written(branch.Path), index, typeof(T)), inner: error))).As())
             .Map(items => (branch.Path, items.Strict())));

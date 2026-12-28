@@ -47,7 +47,10 @@ internal sealed record Request(string Path, Func<int, bool, Fin<(byte[] Json, in
 
     internal Request Returning(Seq<string> members)
         => Answer.Map(static type => s_answered.GetOrAdd(type, Projected)).Filter(static names => !names.IsEmpty).Match(
-            Some: names => this with { Answer = None, Parameters = Parameters + names.Map(name => (Key: name, Value: string.Join(',', members))).Strict() },
+            Some: names => {
+                string projection = string.Join(',', members);
+                return this with { Answer = None, Parameters = Parameters + names.Map(name => (Key: name, Value: projection)).Strict() };
+            },
             None: () => Refused(members));
 
     private static Seq<string> Projected(Type declared) {
