@@ -1,16 +1,18 @@
 """View layer selection, render use, and preset application."""
 
 from collections.abc import Callable
+from functools import partial
 
 import bpy
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
+from rasm.addons.addon import Addon
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.structs import context_member, owning_id
-from rasm.editors.layout.presets import Listing
+from rasm.editors.interface.presets import PresetList
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -62,20 +64,20 @@ def spread[T](
 
 
 def layer_listing[T: msgspec.Struct](
-    preset: Preset[T], captured: Callable[[bpy.types.ViewLayer], Outcome[T]], same: Callable[[T, T], bool], applied: Callable[[T, bpy.types.ViewLayer], Outcome[object]]
-) -> Listing[T]:
+    preset: Preset[T], captured: Callable[[bpy.types.ViewLayer], Outcome[T]], same: Callable[[T, T], bool], applied: Callable[[Addon, T, bpy.types.ViewLayer], Outcome[object]]
+) -> PresetList[T]:
     """Preset listing over the context layer's capture, a preset applied to every used layer of the context scene whose capture differs."""
 
-    def current(context: bpy.types.Context) -> Outcome[T]:
+    def current(_addon: Addon, context: bpy.types.Context) -> Outcome[T]:
         return context_member(context, bpy.types.ViewLayer).bind(captured)
 
-    return Listing(
+    return PresetList(
         preset=preset,
         current=current,
-        matches=lambda context, values: current(context).map(lambda held: tuple(same(held, value) for value in values)),
-        applied=lambda context, value: context_member(context, bpy.types.Scene).bind(
-            lambda scene: spread(value, used(scene), captured, same, applied, f"Used view layers of {scene.name} match preset")
+        apply=lambda addon, context, value: context_member(context, bpy.types.Scene).bind(
+            lambda scene: spread(value, used(scene), captured, same, partial(applied, addon), f"Used view layers of {scene.name} match preset")
         ),
+        matches=lambda addon, context, values: current(addon, context).map(lambda held: tuple(same(held, value) for value in values)),
     )
 
 

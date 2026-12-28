@@ -28,8 +28,8 @@ from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.editors.elements.menus import Append
-from rasm.editors.layout.text import Label
+from rasm.editors.interface.menus import Append
+from rasm.editors.interface.text import Label
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import Identifier
 from rasm.render.cameras.framing import widened
@@ -153,12 +153,12 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
         return (
             camera_border,
             selection_border,
-            Append(target=RENDER_PT_format, rows=(Label(text=lambda context: addon.log.to_option(self.bound(addon)).bind(lambda framed: framed.caption(context)).to_list()),)),
+            Append(target=RENDER_PT_format, items=(Label(lambda _addon, context: addon.log.to_option(self.bound(addon)).bind(lambda framed: framed.caption(context)).to_list()),)),
             Append(
                 target=RENDER_PT_frame_range,
-                rows=(
+                items=(
                     Label(
-                        text=lambda context: [
+                        lambda _addon, context: [
                             ", ".join(
                                 f"{label} {bpy.utils.smpte_from_frame(end - start + 1)}, {end - start + 1} frames"
                                 for label, start, end in (("Total", scene.frame_start, scene.frame_end), ("Preview", scene.frame_preview_start, scene.frame_preview_end))[: 1 + scene.use_preview_range]

@@ -27,11 +27,11 @@ from rasm.datablocks.rna.enums import enum_flag, enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.presets import Listing
-from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, Layout, realized, RowDraw
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.items import Content, Layout
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.presets import PresetList
 from rasm.nodes.expressions.lowering import lower_expressions
 from rasm.nodes.expressions.placement import group_input
 from rasm.nodes.expressions.terms import Expr
@@ -188,7 +188,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         groups = tuple((form, prop) for form in (self.routing.form, self.pathed.attached.form, self.layers.form) for prop in form.bl_rna.properties if prop.is_runtime)
         return tuple(Subscription(owner, (prop.identifier,), body) for owner, prop in (*((owner, flag.prop) for owner, flag in PassFlags.of().every), *WATCHED, *groups))
 
-    def listing(self) -> Listing[PassPreset]:
+    def listing(self) -> PresetList[PassPreset]:
         """Returns pass presets over layer flags and routing, applied to every used layer."""
         flags = PassFlags.of()
         families = flags.families
@@ -219,13 +219,13 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         def same(current: PassPreset, value: PassPreset) -> bool:
             return not current.flags.tree.updates_from(value.flags.tree) and not current.routing.tree.updates_from(value.routing.tree)
 
-        def applied(value: PassPreset, layer: bpy.types.ViewLayer) -> Outcome[object]:
+        def applied(_addon: Addon, value: PassPreset, layer: bpy.types.ViewLayer) -> Outcome[object]:
             return combined(value.flags.apply(layer).outcome, value.routing.apply(self.routing.struct(layer)).outcome).outcome
 
         return layer_listing(msgspec.structs.replace(RoutingRow.presets, stock={name: stock(enabled, totals, derived) for name, enabled, totals, derived in recipes}), captured, same, applied)
 
 
-class RoutingRow(ConditionalRow, frozen=True):
+class RoutingRow(msgspec.Struct, frozen=True):
     """Controls for authoring view layer pass files and presets."""
 
     key: ClassVar[Identifier] = ROUTING.key
@@ -257,14 +257,9 @@ class RoutingRow(ConditionalRow, frozen=True):
         """Returns the routing commands, the file row search listing the context layer's unlisted sources."""
         return (passes_update, ids_recolor, adding(addon.package))
 
-    def drawn(self, addon: Addon) -> Outcome[RowDraw]:
-        """Draws the routing commands over the preset rows."""
-        buttons = (
-            OperatorButton(target=passes_update),
-            OperatorButton(target=ids_recolor, function=FUNCTIONS["operator_enum"], keywords={"property": "mode"}),
-            OperatorButton(target=adding(addon.package)),
-        )
-        return self.bound(addon).bind(lambda routing: realized((Layout(rows=buttons, container=Some(lambda layout: layout.grid_flow(row_major=True, even_columns=True))), routing.listing()), addon))
+    def _controls(self, addon: Addon) -> Outcome[tuple[Content, ...]]:
+        commands = Layout.grid(Button(passes_update), Button(ids_recolor, enum="mode"), Button(adding(addon.package)))
+        return self.bound(addon).map(lambda routing: (commands, routing.listing()))
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
@@ -289,9 +284,9 @@ class RoutingRow(ConditionalRow, frozen=True):
             case Error(faults):
                 yield Error(faults)
 
-    def section(self, retention: Option[Callable[[Addon], Outcome[Retention]]] = NOTHING) -> Section:
-        """Returns File Output section over context layer routing store."""
-        return Section(key=self.key, title=Some("File Output"), rows=(self,), store=Some(Store(attachment=ROUTING, retention=retention)))
+    def panel(self, retention: Callable[[Addon], Outcome[Retention]] | None = None) -> Panel:
+        """Returns File Output panel over context layer routing store."""
+        return Panel(key=self.key, title="File Output", items=(Layout(build=self._controls, prerequisites=(self,)), Form(ROUTING, retention=retention)), default_closed=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

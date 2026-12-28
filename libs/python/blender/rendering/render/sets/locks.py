@@ -1,35 +1,31 @@
 """Setting and compositor entry locks on scenes, view layers, and effects."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from functools import cached_property, partial
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, Self
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
-from expression.collections import seq
+from expression import NOTHING, Option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
-from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.entries import COLOR_INPUT, Enabled
 from rasm.compositing.effects.inputs import input_sockets
 from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.editors.layout.buttons import operator_button
-from rasm.editors.layout.rows import ConditionalRow, Layout, RowContent, RowDraw
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.items import Content, Layout
+from rasm.editors.interface.panels import Panel
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Toggle = Callable[[RnaPath, bpy.types.UILayout, BpyStruct, bpy.types.Context], None]
 
 
 class LockRequest(bpy.types.PropertyGroup):
@@ -85,85 +81,20 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .map(lambda _: Finished())
         )
 
-    def toggles(self, addon: Addon) -> Toggle:
-        """Binds the lock store once into the draw of any key's locked or unlocked toggle on the drawn holder."""
-        name, store = addon.identifier(self.owner), self.stored(addon)
+    def draw_toggle(self, key: RnaPath, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
+        """Draws the button that locks or unlocks a key of the scene, view layer or compositor entry drawn over."""
+        for scene, holder in held_owner(data).to_list():
+            for locks in addon.log.to_option(self.read(addon, scene)).to_list():
+                layout.context_pointer_set(addon.identifier(self.owner), data)
+                Button(OperatorCall(self.operator, {"key": rna(key)}), text="", emboss=False, icon="LOCKED" if key in locks.of(holder) else "UNLOCKED").draw(layout, context, addon)
 
-        def toggle(key: RnaPath, layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
-            request = OperatorCall(self.operator, {"key": rna(key)})
-
-            def shown_button(scene: bpy.types.Scene, held: str) -> None:
-                addon.log.faults(
-                    locked_store(store, scene).bind(lambda locks: operator_button(layout, addon, request, {"text": "", "emboss": False, "icon": "LOCKED" if key in locks.of(held) else "UNLOCKED"}))
-                )
-
-            layout.context_pointer_set(name, holder)
-            seq.iter(lambda draw: draw())(partial(shown_button, *found) for found in held_owner(holder).to_list())
-
-        return toggle
-
-    def drawn(self, key: RnaPath, addon: Addon) -> Outcome[RowDraw]:
-        """Draws the toggle of a key's lock on the drawn holder."""
-        return Ok(partial(self.toggles(addon), key))
-
-    def row(self, key: RnaPath) -> RowContent:
+    def row(self, key: RnaPath) -> Content:
         """Lock toggle of a key on the drawn holder with its command."""
-        return Layout(builder=Some(lambda addon: self.drawn(key, addon).map(lambda draw: (draw,))), prerequisites=(self.operator,))
+        return Layout(partial(self.draw_toggle, key), prerequisites=(self.operator,))
 
 
 SETTING_LOCKS: Final = Locking(key="render_setup_locks")
 ENTRY_LOCKS: Final = Locking(key="entry_locks")
-
-
-class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
-    """Closed panel over a drawn compositor entry listing its enable flags and visible inputs, each beside the toggle of its entry lock."""
-
-    @staticmethod
-    def declarations(_addon: Addon, /) -> Declarations:
-        """Acquires the entry lock command."""
-        return (ENTRY_LOCKS.operator,)
-
-    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
-        """Binds the entry lock store once into the panel draw."""
-        return Ok(self.conditioned(partial(self.shown, addon, ENTRY_LOCKS.toggles(addon))))
-
-    @staticmethod
-    def shown(addon: Addon, toggle: Toggle, layout: bpy.types.UILayout, holder: object, context: bpy.types.Context) -> None:
-        """Draws one line per lockable key of the entry, inputs named under their panel."""
-
-        def named(item: bpy.types.NodeTreeInterfaceSocket) -> str:
-            match item.parent:
-                case bpy.types.NodeTreeInterfacePanel(name=str(panel)) if panel:
-                    return f"{panel} > {item.name}"
-                case _:
-                    return item.name
-
-        def listed(entry: bpy.types.SceneCompositorEffect, sockets: Mapping[Identifier, bpy.types.NodeTreeInterfaceSocket]) -> None:
-            lockable = (
-                *((descriptor.prop.name, descriptor.path) for enabled in Enabled for descriptor in (enabled.descriptor,)),
-                *((named(item), (key,)) for key, item in sockets.items() if key != COLOR_INPUT.key and not item.hide_in_modifier),
-            )
-            header, body = layout.panel(f"{entry.name}_{ENTRY_LOCKS.key}", default_closed=True)
-            header.label(text=label(ENTRY_LOCKS.key))
-
-            def row(panel: bpy.types.UILayout, item: tuple[str, RnaPath]) -> None:
-                name, key = item
-                line = panel.row(align=True)
-                line.label(text=name)
-                toggle(key, line, entry, context)
-
-            match body:
-                case bpy.types.UILayout() as panel:
-                    seq.iter(partial(row, panel))(lockable)
-                case None:
-                    pass
-
-        match holder:
-            case bpy.types.SceneCompositorEffect() as entry:
-                addon.log.faults(InterfaceKeys.of_owner(entry, addon.manifest.id).map(input_sockets).map(partial(listed, entry)))
-            case _:
-                pass
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -184,6 +115,34 @@ def held_owner(holder: object) -> Option[tuple[bpy.types.Scene, str]]:
             return NOTHING
 
 
+def draw_entry_locks(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
+    """Draws the lock of each enable flag and visible input of a compositor entry, inputs named under their panel."""
+
+    def named(item: bpy.types.NodeTreeInterfaceSocket) -> str:
+        match item.parent:
+            case bpy.types.NodeTreeInterfacePanel(name=str(panel)) if panel:
+                return f"{panel} > {item.name}"
+            case _:
+                return item.name
+
+    match data:
+        case bpy.types.SceneCompositorEffect() as entry:
+            for sockets in addon.log.to_option(InterfaceKeys.of_owner(entry, addon.manifest.id).map(input_sockets)).to_list():
+                for name, key in (
+                    *((descriptor.prop.name, descriptor.path) for enabled in Enabled for descriptor in (enabled.descriptor,)),
+                    *((named(item), (key,)) for key, item in sockets.items() if key != COLOR_INPUT.key and not item.hide_in_modifier),
+                ):
+                    line = layout.row(align=True)
+                    line.label(text=name)
+                    ENTRY_LOCKS.draw_toggle(key, line, context, entry, addon)
+        case _:
+            pass
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+ENTRY_LOCK_PANEL: Final = Panel(key=ENTRY_LOCKS.key, items=(Layout(draw_entry_locks, prerequisites=(ENTRY_LOCKS.operator,)),), default_closed=True)
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ENTRY_LOCKS", "SETTING_LOCKS", "EntryLocks", "LockRequest", "Locking", "Locks", "Toggle"]
+__all__ = ["ENTRY_LOCKS", "ENTRY_LOCK_PANEL", "SETTING_LOCKS", "LockRequest", "Locking", "Locks"]

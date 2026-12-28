@@ -25,13 +25,12 @@ from rasm.addons.operators.results import Finished
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.text import TextRecord
-from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import assigned
-from rasm.editors.elements.preferences import Preference
-from rasm.editors.layout import buttons, containers, rows
-from rasm.editors.layout.rows import FUNCTIONS
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.text import Label
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.items import Layout
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.preferences import Preference
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.files import RecordFile
@@ -65,7 +64,7 @@ from rasm.render_jobs.workers.targets import JobFile, Renderon
 
 
 class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Render queue commands, status timer, section with its progress row, and the preference its setup commands sit beside, each frame running through `render` and each plan revised through `planning`."""
+    """Render queue commands, status timer, panel with its progress row, and the preference its setup commands sit beside, each frame running through `render` and each plan revised through `planning`."""
 
     sets: RenderSet[C]
     render: Renderer = NativeRenderer()
@@ -102,7 +101,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     @cached_property
     def controls(self) -> tuple[Operator, ...]:
-        """Run control and packing commands in section order."""
+        """Run control and packing commands in panel order."""
         steps: tuple[tuple[Callable[[Dispatcher, Call], Outcome[Finished]], rna_enums.IconItems], ...] = (
             (resume, "PLAY"),
             (stop, "CANCEL"),
@@ -139,8 +138,8 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     # --- [SECTIONS]
 
-    def progressed(self, addon: Addon, _context: bpy.types.Context) -> tuple[rows.Keywords, ...]:
-        """Progress bar keywords per run from the extension's cached observation alone, its text and fraction of items done."""
+    def draw_progress(self, layout: bpy.types.UILayout, _context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+        """Draws a progress bar per run from the extension's cached observation alone, its text and fraction of items done."""
         now = datetime.datetime.now(datetime.UTC)
 
         def local(sent: Sent, progress: Progress, *, alive: bool) -> tuple[str, float]:
@@ -164,24 +163,22 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
                     return bpy.app.translations.pgettext_iface("Preparing"), 0.0
 
         runs = addon.log.to_option(self.preference.read(addon)).map(lambda preferences: tuple(work(held, preferences.stale) for held in QUEUES[addon].observed.to_list())).default_value(())
-        return tuple({"text": text, "factor": done} for text, done in runs)
+        for text, done in runs:
+            layout.progress(text=text, translate=False, factor=done)
 
     @property
-    def section(self) -> Section:
-        """Queue section: dispatch, run progress read from session state at draw, and run controls, the queue registering what the progress reads."""
-        return Section(
+    def panel(self) -> Panel:
+        """Queue panel: dispatch, run progress read from session state at draw, and run controls, the queue registering what the progress reads."""
+        return Panel(
             key=self.key,
-            rows=(
-                buttons.OperatorButton(target=self.dispatching),
-                rows.Layout(builder=Some(lambda addon: Ok((Label(text=partial(self.progressed, addon), function=FUNCTIONS["progress"]),))), prerequisites=(self,)),
-                rows.Layout(rows=tuple(buttons.OperatorButton(target=command, keywords={"text": ""}) for command in self.controls), container=Some(containers.aligned)),
-            ),
+            items=(Button(self.dispatching), Layout(self.draw_progress, prerequisites=(self,)), Layout.row(*(Button(command, text="") for command in self.controls), align=True)),
+            default_closed=True,
         )
 
     @cached_property
     def preference(self) -> Preference[QueuePreferences]:
         """Queue preferences with a notice test after the fields."""
-        return Preference(key=self.key, form=QueuePreferences, rows=(buttons.OperatorButton(target=self.notice_test),))
+        return Preference(key=self.key, form=QueuePreferences, items=(Button(self.notice_test),))
 
     # --- [REGISTRATION]
 

@@ -7,7 +7,7 @@ from itertools import chain
 from typing import Annotated
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -17,8 +17,8 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.panels import Panel
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -54,9 +54,9 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
         return Attachment(key=self.key, form=self.form, owner=bpy.types.Scene)
 
     @cached_property
-    def section(self) -> Section:
+    def panel(self) -> Panel:
         """Scene settings and presets."""
-        return Section(key=self.key, store=Some(Store(attachment=self.settings, presets=Some(Preset(key=self.key, decoder=msgspec.json.Decoder(Snapshot))))))
+        return Panel(key=self.key, items=(Form(self.settings, presets=Preset(key=self.key, decoder=msgspec.json.Decoder(Snapshot))),), default_closed=True)
 
     def blended_frame(self, addon: Addon, scene: bpy.types.Scene, center: TemporalFrame, previous: TemporalFrame | None, following: TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
         """Reconstructs the current layer and view from the available neighbors."""

@@ -17,7 +17,6 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Startup
-from rasm.addons.operators.calls import PopupTarget
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator, with_service
 from rasm.addons.operators.results import Finished
@@ -36,13 +35,13 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
-from rasm.editors.elements.menus import PresetMenu
-from rasm.editors.elements.preferences import Preference
-from rasm.editors.layout.buttons import Opens, OperatorButton
-from rasm.editors.layout.presets import Captured, menu_key
-from rasm.editors.layout.rows import Layout
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.items import Layout
+from rasm.editors.interface.menus import Menu
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.preferences import Preference
+from rasm.editors.interface.presets import PresetList
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
@@ -121,7 +120,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     override: ClassVar[Attachment[RenderOverride]] = Attachment(key="render_override", form=RenderOverride, owner=bpy.types.Scene)
     presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=msgspec.json.Decoder(Snapshot))
     bakes: ClassVar[Preset[Snapshot]] = Preset(key="bake", decoder=msgspec.json.Decoder(Snapshot))
-    bake_presets: ClassVar[Opens] = Opens(target=PopupTarget.menu(menu_key(bakes)))
+    bake_presets: ClassVar[Menu] = PresetList.settings(bakes, Scenes(), ("render.bake",)).menu()
     prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDER_ORIGINS, FrameSize.attachment, *RoutingRow.prerequisites)
 
     # --- [COMMANDS]
@@ -246,26 +245,16 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def loaded() -> Outcome[None]:
                 return accumulated(map(partial(bound.restored, today()), bpy.data.scenes)).map(lambda _: None)
 
-            return Ok((
-                PresetMenu(source=Captured(preset=self.presets, scope=Scenes(), selection=(("render",), ("cycles",), ("eevee",)))),
-                PresetMenu(source=Captured(preset=self.bakes, scope=Scenes(), selection=(("render", "bake"),))),
-                self.rendering,
-                self.viewporting,
-                Startup(loaded),
-            ))
+            return Ok((PresetList.settings(self.presets, Scenes(), ("render", "cycles", "eevee")).menu(), self.bake_presets, self.rendering, self.viewporting, Startup(loaded)))
 
         return self.bound(addon).bind(built)
 
     # --- [SECTIONS]
 
     @cached_property
-    def section(self) -> Section:
+    def panel(self) -> Panel:
         """Render buttons and override settings, their stored values kept under the render history retention, the slots registering what the buttons bind."""
-        return Section(
-            key="render",
-            rows=(Layout(rows=(OperatorButton(target=self.rendering), OperatorButton(target=self.viewporting)), prerequisites=(self,)),),
-            store=Some(Store(attachment=RenderSlots.override, retention=Some(self.retained))),
-        )
+        return Panel(key="render", items=(Layout(Button(self.rendering), Button(self.viewporting), prerequisites=(self,)), Form(RenderSlots.override, retention=self.retained)), default_closed=True)
 
     @staticmethod
     def retained(addon: Addon) -> Outcome[Retention]:

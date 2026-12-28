@@ -18,9 +18,8 @@ from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.layout.galleries import PresetGallery
-from rasm.editors.layout.presets import Listing
-from rasm.editors.layout.rows import RowContent
+from rasm.editors.interface.items import Content
+from rasm.editors.interface.presets import PresetList
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.hashes import content_hash
@@ -51,7 +50,7 @@ class Capture[C: msgspec.Struct](Protocol):
         """Writes sparse values to a member scene."""
         ...
 
-    def rows(self, members: "Members", scope: "SetupScope[C]", /) -> tuple[RowContent, ...]:
+    def rows(self, members: "Members", scope: "SetupScope[C]", /) -> tuple[Content, ...]:
         """Rows drawn above the member lists."""
         ...
 
@@ -119,9 +118,9 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ENTRY_LOCKS.read(members.addon, scene).bind(lambda locks: applied(self.effects, members.addon, scene, sparse.effects, locks=locks.held)),
         ).map(lambda *_: None)
 
-    def rows(self, _members: Members, scope: "SetupScope[EffectSetup]", /) -> tuple[RowContent, ...]:
+    def rows(self, _members: Members, scope: "SetupScope[EffectSetup]", /) -> tuple[Content, ...]:
         """Draws setup presets as tiles above the member lists while a tile source is given."""
-        return tuple(PresetGallery(listing=scope.listing, tile=partial(self.tiled, tile)) for tile in self.tile.to_list())
+        return tuple(scope.listing.gallery(partial(self.tiled, tile)) for tile in self.tile.to_list())
 
     def tiled(self, tile: Callable[[Addon, bpy.types.Scene, Identifier, tuple[Valued[Entry], ...]], Option[int]], addon: Addon, context: bpy.types.Context | None, setup: EffectSetup) -> Option[int]:
         """Returns the icon of the preview-enabled entries a setup projects over the context scene's entries, locks kept."""
@@ -145,15 +144,15 @@ class SetupScope[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
     capture: Capture[C]
 
     @property
-    def listing(self) -> Listing[C]:
+    def listing(self) -> PresetList[C]:
         """Setup preset actions with matches against the active scene."""
-        return Listing(preset=self.capture.preset, current=self.current, matches=self.matched, applied=self.applied)
+        return PresetList(preset=self.capture.preset, current=self.current, apply=self.applied, matches=self.matched)
 
-    def current(self, context: bpy.types.Context) -> Outcome[C]:
+    def current(self, _addon: Addon, context: bpy.types.Context) -> Outcome[C]:
         """Captures active scene, substituting no source."""
         return context_member(context, bpy.types.Scene).bind(lambda scene: self.capture.captured(self.members, scene))
 
-    def matched(self, context: bpy.types.Context, recipes: tuple[C, ...]) -> Outcome[tuple[bool, ...]]:
+    def matched(self, _addon: Addon, context: bpy.types.Context, recipes: tuple[C, ...]) -> Outcome[tuple[bool, ...]]:
         """Answers per recipe whether projecting it leaves the active scene unchanged."""
         return context_member(context, bpy.types.Scene).bind(
             lambda scene: self.capture.captured(self.members, scene).bind(
@@ -161,7 +160,7 @@ class SetupScope[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
             )
         )
 
-    def applied(self, context: bpy.types.Context, recipe: C) -> Outcome[OperatorResult]:
+    def applied(self, _addon: Addon, context: bpy.types.Context, recipe: C) -> Outcome[OperatorResult]:
         """Applies recipe to each unlocked member scene it changes."""
 
         def planned(scene: bpy.types.Scene) -> Outcome[Option[tuple[bpy.types.Scene, C]]]:

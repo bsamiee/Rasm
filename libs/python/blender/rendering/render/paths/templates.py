@@ -31,9 +31,9 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import assigned, edited
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.panels import Panel
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import nearest_folder, remove_file
@@ -277,7 +277,7 @@ def output_folder(call: Call) -> Outcome[OperatorResult]:
 
 
 class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
-    """Scene grammar attachment with replace, version, take, and folder commands, and the section of take and folder over the grammar store and its presets."""
+    """Scene grammar attachment with replace, version, take, and folder commands, and the panel of take and folder over the grammar store and its presets."""
 
     key: ClassVar[Identifier] = "output_paths"
 
@@ -292,11 +292,7 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
 
     attachment: ClassVar[Attachment[Outputs]] = Attachment(key="outputs", form=Outputs, owner=bpy.types.Scene, update=changed)
     prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
-    section: ClassVar[Section] = Section(
-        key=key,
-        rows=(OperatorButton(target=output_take), OperatorButton(target=output_folder)),
-        store=Some(Store(attachment=attachment, presets=Some(Preset(key=key, decoder=msgspec.json.Decoder(Snapshot))))),
-    )
+    panel: ClassVar[Panel] = Panel(key=key, items=(Button(output_take), Button(output_folder), Form(attachment, presets=Preset(key=key, decoder=msgspec.json.Decoder(Snapshot)))), default_closed=True)
 
     def bound(self, addon: Addon) -> Outcome[Pathed]:
         """Binds registered scene settings."""

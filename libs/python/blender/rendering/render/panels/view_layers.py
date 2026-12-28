@@ -6,7 +6,7 @@ from itertools import count
 from typing import Annotated, Final
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
@@ -15,13 +15,13 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import WriteReport, written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.lists.items import ItemList
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import FUNCTIONS, Layout
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.tables import SettingsTable
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.items import Layout, separator
+from rasm.editors.interface.lists import UIList
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import properties, Property
+from rasm.editors.interface.tables import SettingsTable
 from rasm.materials.overrides import Clay, material, Utility
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.view_layers.collections import view_layer_split
@@ -206,56 +206,49 @@ def view_layer_override(call: Call[Overriding]) -> Outcome[OperatorResult]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-LAYERS: Final = Section(
+LAYERS: Final = Panel(
     key="layers",
-    title=Some("View Layers"),
-    rows=(
+    title="View Layers",
+    items=(
         Layout(
-            rows=(
-                ItemList(
-                    key="layers",
-                    collection=Member(root=bpy.types.Scene, path=("view_layers",)),
-                    active=Some(Member(root=bpy.types.Window, path=("view_layer",))),
-                    attachment=Some(LAYER_TAG),
-                    cells=(Property(target=Member(root=bpy.types.ViewLayer, path=("use",)), keywords={"text": ""}),),
-                    move=Some(moved_layer),
-                ),
+            UIList(
+                key="layers",
+                collection=DataPath(bpy.types.Scene, "view_layers"),
+                active=DataPath(bpy.types.Window, "view_layer"),
+                cells=(*properties(LAYER_TAG, text=""), Property(DataPath(bpy.types.ViewLayer, "use"), text="")),
+                move=lambda _addon, context, start, target: moved_layer(context, start, target),
             ),
             prerequisites=(LAYER_TAG,),
         ),
-        lambda layout, _holder, _context: layout.separator(type="LINE"),
-        Layout(
-            rows=(
-                *(OperatorButton(target=command) for command in (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
-                *(
-                    OperatorButton(target=command, function=FUNCTIONS["operator_enum"], keywords={"property": member})
-                    for command, member in ((view_layer_override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))
-                ),
-            ),
-            container=Some(lambda layout: layout.grid_flow(row_major=True, even_columns=True)),
+        separator("LINE"),
+        Layout.grid(
+            *(Button(command) for command in (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
+            *(Button(command, enum=member) for command, member in ((view_layer_override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))),
         ),
     ),
+    default_closed=True,
 )
-OVERRIDES: Final = Section(
+OVERRIDES: Final = Panel(
     key="layer_overrides",
-    rows=(
+    items=(
         SettingsTable(
             scope=ViewLayers(),
             settings=(
-                ("use",),
-                ("material_override",),
-                ("world_override",),
-                ("samples",),
+                "use",
+                "material_override",
+                "world_override",
+                "samples",
                 *(
-                    (prop.identifier,)
+                    prop.identifier
                     for prop in bpy.types.ViewLayer.bl_rna.properties
                     if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly and prop.identifier.startswith("use_") and not prop.identifier.startswith("use_pass_")
                 ),
-                ("cycles", "use_denoising"),
+                "cycles.use_denoising",
             ),
         ),
-        SettingsTable(scope=Scenes(), settings=(("cycles", "samples"),)),
+        SettingsTable(scope=Scenes(), settings=("cycles.samples",)),
     ),
+    default_closed=True,
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

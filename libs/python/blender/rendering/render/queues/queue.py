@@ -13,7 +13,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
-from rasm.editors.elements.preferences import Preference
+from rasm.editors.interface.preferences import Preference
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.render.execution.render import Renderer

@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from functools import partial
 import itertools
 import operator
-from typing import ClassVar, Final
+from typing import Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -15,7 +15,6 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import OperatorResult
-from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -23,10 +22,9 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import WriteReport, written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.presets import Listing
-from rasm.editors.layout.rows import ConditionalRow, realized, RowDraw
-from rasm.editors.layout.sections import Section
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.items import Layout
+from rasm.editors.interface.panels import Panel
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.records.transactions import commit, remove_on_exit
@@ -38,6 +36,7 @@ SETTINGS, LINESET = (
     Descriptor.saved(kind, lambda prop: not prop.is_readonly and not (isinstance(prop, bpy.types.PointerProperty) and isinstance(prop.fixed_type, bpy.types.FreestyleLineStyle)))
     for kind in (bpy.types.FreestyleSettings, bpy.types.FreestyleLineSet)
 )
+LINE_STYLES: Final = Ownership(kind=bpy.types.FreestyleLineStyle, key="linestyle", persistence=Persistence.USED, single=False)
 STACKS: Final = tuple(
     prop.identifier for prop in bpy.types.FreestyleLineStyle.bl_rna.properties if isinstance(prop, bpy.types.CollectionProperty) and isinstance(prop.fixed_type, bpy.types.LineStyleModifier)
 )
@@ -68,25 +67,6 @@ class Freestyle(msgspec.Struct, frozen=True, kw_only=True):
     linesets: tuple[LineSet, ...] = ()
 
 
-class FreestyleRow(ConditionalRow, frozen=True):
-    """Row of Freestyle presets and copy button."""
-
-    preset: ClassVar[Preset[Freestyle]] = Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle))
-    ownership: ClassVar[Ownership[bpy.types.FreestyleLineStyle]] = Ownership(kind=bpy.types.FreestyleLineStyle, key="linestyle", persistence=Persistence.USED, single=False)
-
-    def listing(self, addon: Addon) -> Listing[Freestyle]:
-        """Returns Freestyle presets over the context layer, applied to every used layer."""
-        return layer_listing(self.preset, captured, operator.eq, partial(applied, addon))
-
-    def drawn(self, addon: Addon) -> Outcome[RowDraw]:
-        """Draws preset listing and copy button."""
-        return realized((self.listing(addon), OperatorButton(target=freestyle_copy)), addon)
-
-    def declarations(self, addon: Addon) -> Declarations:
-        """Returns preset listing, copy operator, and line style ownership."""
-        return self.listing(addon), freestyle_copy, self.ownership
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -111,7 +91,7 @@ def applied(addon: Addon, freestyle: Freestyle, layer: bpy.types.ViewLayer) -> O
     """Writes Freestyle settings onto layer, then reconciles line sets by name in order, each line style's modifier stacks by name and type."""
     settings = layer.freestyle_settings
     linesets = settings.linesets
-    ownership = FreestyleRow.ownership
+    ownership = LINE_STYLES
 
     def stacked(style: bpy.types.FreestyleLineStyle, identifier: str, wanted: tuple[StyleModifier, ...]) -> Outcome[None]:
         held = getattr(style, identifier)
@@ -202,8 +182,12 @@ def freestyle_copy(call: Call) -> Outcome[OperatorResult]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-FREESTYLE: Final = Section(key="freestyle", rows=(FreestyleRow(),))
+FREESTYLE: Final = Panel(
+    key="freestyle",
+    items=(Layout(layer_listing(Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle)), captured, operator.eq, applied), Button(freestyle_copy), prerequisites=(LINE_STYLES,)),),
+    default_closed=True,
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FREESTYLE", "Freestyle", "FreestyleRow", "LineSet", "StyleModifier", "applied", "captured", "freestyle_copy"]
+__all__ = ["FREESTYLE", "Freestyle", "LineSet", "StyleModifier", "applied", "captured", "freestyle_copy"]

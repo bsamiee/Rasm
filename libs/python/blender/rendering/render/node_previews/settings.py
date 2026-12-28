@@ -10,7 +10,7 @@ import msgspec
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.editors.elements.preferences import Preference
+from rasm.editors.interface.preferences import Preference
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics, Spacing

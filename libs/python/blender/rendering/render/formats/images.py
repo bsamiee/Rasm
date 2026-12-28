@@ -19,7 +19,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, values_of
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.layout.presets import Listing
+from rasm.editors.interface.presets import PresetList
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import Fault, Outcome, Reason
@@ -249,11 +249,11 @@ def captured_format(context: bpy.types.Context) -> Outcome[Snapshot]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-format_listing: Final = Listing(
+format_listing: Final = PresetList(
     preset=Preset(key="image_formats", decoder=msgspec.json.Decoder(Snapshot)),
-    current=captured_format,
-    matches=lambda context, values: captured_format(context).map(lambda held: tuple(not held.tree.updates_from(value.tree) for value in values)),
-    applied=lambda context, value: context_member(context, bpy.types.Scene).bind(lambda scene: Finished.of(value.apply(scene.render.image_settings), unchanged="Output format holds preset")),
+    current=lambda _addon, context: captured_format(context),
+    apply=lambda _addon, context, value: context_member(context, bpy.types.Scene).bind(lambda scene: Finished.of(value.apply(scene.render.image_settings), unchanged="Output format holds preset")),
+    matches=lambda _addon, context, values: captured_format(context).map(lambda held: tuple(not held.tree.updates_from(value.tree) for value in values)),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

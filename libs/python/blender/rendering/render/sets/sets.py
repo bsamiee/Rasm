@@ -7,14 +7,13 @@ from types import MappingProxyType
 from typing import ClassVar, TYPE_CHECKING
 
 import bpy
-from expression import fst, Ok, Some
+from expression import fst, Ok
 from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.operators.calls import PopupTarget
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator, with_service
 from rasm.addons.operators.results import OperatorResult
@@ -23,19 +22,19 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.text import TextRecord
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import parsed_path, RnaPath
+from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.recovery import Recovery
-from rasm.editors.elements.menus import Dropdown, Menu, PresetMenu
-from rasm.editors.layout.buttons import Opens, OperatorButton
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.lists.items import ItemList
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.presets import Captured, menu_key
-from rasm.editors.layout.rows import Layout, RowContent
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.tables import SettingsTable
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.items import Content, Layout
+from rasm.editors.interface.lists import UIList
+from rasm.editors.interface.menus import Menu
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.presets import PresetList
+from rasm.editors.interface.properties import properties, Property
+from rasm.editors.interface.tables import SettingsTable
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.trees import Changed
@@ -137,58 +136,69 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     # --- [SECTIONS]
 
-    def rows(self, members: Members) -> tuple[RowContent, ...]:
+    @staticmethod
+    def _presets(members: Members, category: Category) -> Menu:
+        paths = tuple(rna(descriptor.path) for descriptor in members.categories[category])
+        return PresetList.settings(category.preset, MemberScope(members=members, owner_type=category.root, unlocked=True), paths).menu()
+
+    def rows(self, members: Members) -> tuple[Content, ...]:
         """Capture rows, member lists, and one settings matrix per category with its setting locks."""
         scope = SetupScope(members=members, capture=self.capture)
         return (
             *self.capture.rows(members, scope),
-            Property(target=Member(root=bpy.types.WindowManager, path=(members.sets.name, "across"))),
-            ItemList[SceneMembership, bpy.types.Scene](
+            Property(DataPath(bpy.types.WindowManager, f"{members.sets.name}.across")),
+            UIList(
                 key="render_set_scenes",
-                collection=Member(root=bpy.types.BlendData, path=("scenes",)),
-                active=Some(Member(root=bpy.types.Window, path=("scene",))),
-                attachment=Some(self.scenes),
-                where=Some(lambda context, _ui, item: members.form(context).bind(lambda form: members.copies(context).map(lambda scenes: item in scenes) if form is Form.COPIES else Ok(False))),
-                side=tuple(OperatorButton(target=self.commands[step], keywords={"text": ""}) for step in (render_set_add, render_set_remove, render_set_lock)),
+                collection=DataPath(bpy.types.BlendData, "scenes"),
+                active=DataPath(bpy.types.Window, "scene"),
+                cells=properties(self.scenes, text=""),
+                side=tuple(Button(self.commands[step], text="") for step in (render_set_add, render_set_remove, render_set_lock)),
+                where=lambda _addon, context, _ui, item: members.form(context).bind(lambda form: members.copies(context).map(lambda scenes: item in scenes) if form is Form.COPIES else Ok(False)),
             ),
-            ItemList[Membership, bpy.types.ViewLayer](
+            UIList(
                 key="render_set_layers",
-                collection=Member(root=bpy.types.Scene, path=("view_layers",)),
-                active=Some(Member(root=bpy.types.Window, path=("view_layer",))),
-                attachment=Some(self.layers),
-                cells=(Property(target=Member(root=bpy.types.ViewLayer, path=("use",)), keywords={"text": ""}),),
-                where=Some(lambda context, _ui, _item: members.form(context).map(lambda form: form is Form.LAYERS)),
+                collection=DataPath(bpy.types.Scene, "view_layers"),
+                active=DataPath(bpy.types.Window, "view_layer"),
+                cells=(*properties(self.layers, text=""), Property(DataPath(bpy.types.ViewLayer, "use"), text="")),
+                where=lambda _addon, context, _ui, _item: members.form(context).map(lambda form: form is Form.LAYERS),
             ),
             *(
-                Section(
+                Panel(
                     key=category.key,
-                    header=(Opens(target=PopupTarget.menu(menu_key(category.preset)), keywords={"text": ""}, icon=Some("PRESET")), OperatorButton(target=sync, keywords={"text": ""})),
-                    rows=(
+                    items=(
                         SettingsTable(
                             scope=MemberScope(members=members, owner_type=category.root, unlocked=False),
-                            settings=tuple(descriptor.path for descriptor in members.categories[category]),
-                            compound=((bpy.types.CurveMapping, lambda layout, owner, key: layout.template_curve_mapping(owner, key)),),
-                            action=Some(lambda addon, setting: SETTING_LOCKS.drawn(setting.path, addon)),
+                            settings=tuple(rna(descriptor.path) for descriptor in members.categories[category]),
+                            compound=((bpy.types.CurveMapping, lambda layout, owner, key, _addon: layout.template_curve_mapping(owner, key)),),
+                            beside=lambda setting: SETTING_LOCKS.row(setting.path),
                         ),
                     ),
+                    header=(Button(self._presets(members, category), text="", icon="PRESET"), Button(sync, text="")),
+                    default_closed=True,
                 )
                 for category, sync in zip(self.categories, self.syncs)
             ),
         )
 
     @property
-    def section(self) -> Section:
-        """Render set section: setup presets in its header, then rows over the members the drawing identity binds, the set registering what they read."""
-        return Section(
+    def panel(self) -> Panel:
+        """Render set panel: setup presets in its header, then rows over the members the drawing identity binds, the set registering what they read."""
+        return Panel(
             key=self.key,
-            header=(Opens(target=PopupTarget.menu(menu_key(self.capture.preset)), keywords={"text": ""}, icon=Some("PRESET")),),
-            rows=(Layout(builder=Some(lambda addon: self.controls[addon].map(lambda built: built[1])), prerequisites=(self,)),),
+            items=(Layout(build=lambda addon: self.controls[addon].map(lambda built: built[1]), prerequisites=(self,)),),
+            header=(
+                Layout(
+                    build=lambda addon: self.controls[addon].map(lambda built: (Button(SetupScope(members=built[0], capture=self.capture).listing.menu(), text="", icon="PRESET"),)),
+                    prerequisites=(self,),
+                ),
+            ),
+            default_closed=True,
         )
 
     # --- [REGISTRATION]
 
     @cached_property
-    def controls(self) -> Resource[Outcome[tuple[Members, tuple[RowContent, ...]]]]:
+    def controls(self) -> Resource[Outcome[tuple[Members, tuple[Content, ...]]]]:
         """Holds the same bound controls during registration and drawing."""
         return Resource(made=lambda addon: nullcontext(self._resolve(addon).map(lambda members: (members, self.rows(members)))), prerequisites=(self.record, self.scenes, self.layers))
 
@@ -199,10 +209,10 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
-        """Holds deferred edit transfer while registered, with the commands, the rows the section draws, and the preset menus over the extension's members."""
+        """Holds deferred edit transfer while registered, with the commands, the rows the panel draws, and the preset menus over the extension's members."""
         with ExitStack() as stack:
 
-            def acquired(members: Members, rows: tuple[RowContent, ...]) -> Declarations:
+            def acquired(members: Members, rows: tuple[Content, ...]) -> Declarations:
                 deferred = stack.enter_context(addon.scheduler.deferred(partial(propagated, members)))
 
                 def edited(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
@@ -222,29 +232,12 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     SETTING_LOCKS.operator,
                     *self.commands.values(),
                     *self.syncs,
-                    Layout(rows=rows),
-                    PresetMenu(source=listing),
+                    Layout(*rows),
                     Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Scene,), edited)),
                     Menu(
                         key=self.key,
                         description="Create, sync, restore, and convert render sets",
-                        body=Dropdown(
-                            entries=(
-                                *(OperatorButton(target=placed) for placed in self.listed),
-                                Opens(target=PopupTarget.menu(listing.key)),
-                                *(Opens(target=PopupTarget.menu(menu_key(category.preset))) for category in self.categories),
-                            )
-                        ),
-                    ),
-                    *(
-                        PresetMenu(
-                            source=Captured(
-                                preset=category.preset,
-                                scope=MemberScope(members=members, owner_type=category.root, unlocked=True),
-                                selection=tuple(descriptor.path for descriptor in members.categories[category]),
-                            )
-                        )
-                        for category in self.categories
+                        items=(*(Button(placed) for placed in self.listed), Button(listing.menu()), *(Button(self._presets(members, category)) for category in self.categories)),
                     ),
                 )
 

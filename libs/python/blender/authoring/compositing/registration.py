@@ -29,7 +29,7 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Outcome
 from rasm.render.files.routing import RoutingRow
 from rasm.render.previews.scene import PreviewScene
-from rasm.render.sets.locks import ENTRY_LOCKS, EntryLocks
+from rasm.render.sets.locks import ENTRY_LOCK_PANEL, ENTRY_LOCKS
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def editor(self) -> EntryEditor:
         """Editor of the scene's active effect."""
-        return EntryEditor(rows=self.rows, header=(ENTRY_LOCKS.row(()),), leading=(self.tiles,), trailing=(EntryLocks(),))
+        return EntryEditor(rows=self.rows, header=(ENTRY_LOCKS.row(()),), leading=(self.tiles,), trailing=(ENTRY_LOCK_PANEL,))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

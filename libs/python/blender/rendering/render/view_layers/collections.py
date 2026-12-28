@@ -3,11 +3,12 @@
 from collections.abc import Mapping
 from contextlib import ExitStack
 from enum import auto, Enum
+from functools import partial
 from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
-from expression import Ok, Option, option, Some
+from expression import Ok, Option, option
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -18,12 +19,12 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.editors.layout.buttons import operator_button
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout, RowContent
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.tables import TreeTable
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.items import Layout
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import Property
+from rasm.editors.interface.tables import Table, TableRow
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.view_layers.selection import layer_of
@@ -159,28 +160,34 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[OperatorResult]:
     return context_member(call.context, bpy.types.Scene).bind(split)
 
 
-def restriction_rows(addon: Addon) -> Outcome[tuple[RowContent, ...]]:
-    """Builds the restriction grid, each cell pressing the restriction command of its layer and collection."""
+def read_restrictions(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[tuple[str, ...], tuple[TableRow, ...]]]:
+    """Reads a row per collection and a cell per view layer, each cell pressing the restriction command of its layer and collection."""
+    layers, branches = collection_grid(context)
 
-    def toggled(line: bpy.types.UILayout, layer: str, cell: bpy.types.LayerCollection, collection: bpy.types.Collection) -> Outcome[None]:
+    def toggles(layer: str, collection: bpy.types.Collection, cell: bpy.types.LayerCollection, line: bpy.types.UILayout) -> None:
         line.active = cell.is_visible
-        return accumulated(
-            operator_button(
-                line,
-                addon,
-                OperatorCall(collection_state, {"layer": layer, "collection": collection.session_uid, "flag": member.prop.identifier, "value": not on}),
-                {"text": "", "icon": member.prop.icon, "depress": on},
-            )
-            for member in RESTRICTIONS.values()
-            for on in (bool(member.read(cell)),)
-        ).map(lambda _: None)
+        for member in RESTRICTIONS.values():
+            on = bool(member.read(cell))
+            call = OperatorCall(collection_state, {"layer": layer, "collection": collection.session_uid, "flag": member.prop.identifier, "value": not on})
+            Button(call, text="", icon=member.prop.icon, depress=on).draw(line, context, addon)
 
-    return Ok((TreeTable(tree=collection_grid, cell=toggled, marks=(Property(target=Member(root=bpy.types.Collection, path=("hide_render",)), keywords={"text": "", "icon_only": True}),)),))
+    return Ok((
+        layers,
+        tuple(
+            TableRow(label=collection, depth=depth, cells=tuple(held.map(partial(partial, toggles, layer, collection)).to_optional() for layer, held in zip(layers, cells)))
+            for depth, collection, cells in branches
+        ),
+    ))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-COLLECTIONS: Final = Section(key="collection_states", title=Some("Collections"), rows=(Layout(builder=Some(restriction_rows), prerequisites=(collection_state,)),))
+COLLECTIONS: Final = Panel(
+    key="collection_states",
+    title="Collections",
+    items=(Layout(Table(read=read_restrictions, marks=(Property(DataPath(bpy.types.Collection, "hide_render"), text="", icon_only=True),)), prerequisites=(collection_state,)),),
+    default_closed=True,
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
@@ -194,8 +201,8 @@ __all__ = [
     "applied_restriction",
     "collection_grid",
     "collection_state",
+    "read_restrictions",
     "restricted",
-    "restriction_rows",
     "seeded_extent",
     "view_layer_split",
 ]

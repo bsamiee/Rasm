@@ -27,13 +27,13 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
 from rasm.editors.drawing.overlays import Overlay, RedrawSignal
-from rasm.editors.elements.menus import Append
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout, Row
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.items import Content
+from rasm.editors.interface.menus import Append
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import Property
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile
@@ -54,7 +54,7 @@ from rasm.render.previews.scene import PreviewScene
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-ACTIVE_NODE: Final = Member(root=bpy.types.SpaceNodeEditor, path=("edit_tree", "nodes", "active"))
+ACTIVE_NODE: Final = DataPath(bpy.types.SpaceNodeEditor, "edit_tree.nodes.active")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -69,7 +69,7 @@ class ThumbnailExport(bpy.types.PropertyGroup):
 class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Per-node preview controls and drawing for Geometry Nodes editors."""
 
-    retention: Option[Callable[[Addon], Outcome[Retention]]] = NOTHING
+    retention: Callable[[Addon], Outcome[Retention]] | None = None
     preview: PreviewScene = PreviewScene()
     signal: RedrawSignal = msgspec.field(default_factory=RedrawSignal)
     key: ClassVar[Identifier] = NODE_PREVIEWS.key
@@ -185,29 +185,22 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SECTIONS]
 
-    def section(self, header: tuple[Row, ...] = ()) -> Section:
-        """Returns node previews section: the commands and the active node settings."""
-
-        def enabled(addon: Addon) -> Outcome[tuple[Property, ...]]:
-            member = Member(root=NodePreviews, path=("enabled",), reach=Some(lambda _context: NODE_PREVIEWS.read(addon).to_option()))
-            return Ok((Property(target=member),))
-
-        return Section(
+    def panel(self, header: tuple[Content, ...] = ()) -> Panel:
+        """Returns node previews panel: the commands and the active node settings."""
+        return Panel(
             key=self.key,
-            header=header,
-            opened=True,
-            rows=(
-                Layout(builder=Some(enabled)),
-                *(OperatorButton(target=row) for row in (self.refresh, self.clear, self.export)),
-                Section(
+            items=(
+                Property(NODE_PREVIEWS.path("enabled")),
+                *(Button(row) for row in (self.refresh, self.clear, self.export)),
+                Panel(
                     key=f"{self.key}_active",
-                    title=Some("Active Node"),
-                    holder=Some(ACTIVE_NODE),
-                    store=Some(
-                        Store(attachment=SETTING, retention=self.retention, fields={"output": lambda member: Property(target=member, search=Some(Member(root=bpy.types.Node, path=("outputs",))))})
-                    ),
+                    title="Active Node",
+                    items=(Form(SETTING, retention=self.retention, controls={"output": lambda member: Property(member, search=DataPath(bpy.types.Node, "outputs"))}),),
+                    data=ACTIVE_NODE,
+                    default_closed=True,
                 ),
             ),
+            header=header,
         )
 
     # --- [REGISTRATION]
@@ -244,9 +237,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.clear,
             mark_node_previews,
             self.export,
-            Append(
-                target=NODE_MT_context_menu, rows=(OperatorButton(target=mark_node_previews), OperatorButton(target=self.export), OperatorButton(target=self.refresh)), condition=Some(self.condition)
-            ),
+            Append(target=NODE_MT_context_menu, items=(Button(mark_node_previews), Button(self.export), Button(self.refresh)), condition=self.condition),
             overlay,
             Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), changed)),
             *(Handler(handlers, edited) for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),

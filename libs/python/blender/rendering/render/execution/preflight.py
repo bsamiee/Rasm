@@ -22,8 +22,8 @@ from rasm.datablocks.ids.references import node_trees
 from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.sections import Section
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.panels import Panel
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.formats.video import validate_hdr_video
@@ -58,7 +58,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def operators(self) -> tuple[Operator | Operator[ShaderChoice], ...]:
-        """Audit operators in section order."""
+        """Audit operators in panel order."""
         return (
             Operator.of(icon="CHECKMARK", options=frozenset())(self.audit_file),
             Operator.of(options=frozenset())(self.list_users),
@@ -137,9 +137,9 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.operators
 
     @cached_property
-    def section(self) -> Section:
+    def panel(self) -> Panel:
         """Audit buttons and Find Missing Files."""
-        return Section(key="preflight", rows=(*(OperatorButton(target=row) for row in self.operators), OperatorButton(target=OperatorCall(bpy.ops.file.find_missing_files))))
+        return Panel(key="preflight", items=(*(Button(row) for row in self.operators), Button(OperatorCall(bpy.ops.file.find_missing_files))), default_closed=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

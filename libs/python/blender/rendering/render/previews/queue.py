@@ -15,7 +15,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.datablocks.evaluation.updates import when_updated
-from rasm.editors.elements.preferences import Preference
+from rasm.editors.interface.preferences import Preference
 from rasm.records.faults import Outcome
 from rasm.render.capture.results import INTERMEDIATES
 from rasm.render.previews.pending import Feed, PENDING, PendingPreviews, PreviewJob
