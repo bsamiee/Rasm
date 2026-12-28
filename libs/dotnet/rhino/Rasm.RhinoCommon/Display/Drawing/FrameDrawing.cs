@@ -1,3 +1,4 @@
+using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -23,6 +24,24 @@ public static class FrameDrawing {
 
                 return pipeline.IsPrinting || pipeline.IsInViewCapture;
             }
+        }
+
+        public Fin<Unit> DrawPattern(Seq<Mesh> meshes, GrasshopperDisplayMaterial material, Option<Color> fill = default) {
+            Color diffuse = fill.IfNone(material.Diffuse);
+            GrasshopperDisplayMaterial shaded = diffuse.ToArgb() == material.Diffuse.ToArgb() ? material : new GrasshopperDisplayMaterial(diffuse) {
+                Striping = material.Striping,
+                StripeWidth = material.StripeWidth,
+                StripeContrast = material.StripeContrast,
+                Stippling = material.Stippling,
+                StipplingAmount = material.StipplingAmount,
+                Desaturation = material.Desaturation,
+                ShadeFalseColor = material.ShadeFalseColor,
+            };
+            return diffuse.A is 0 ? unit
+                : new DrawState { DepthWriting = Conversions.Present(diffuse.A < byte.MaxValue, value: false) }.Around(active => {
+                    active.DrawMeshesShaded(meshes, shaded);
+                    return unit;
+                })(pipeline);
         }
 
         public unsafe Fin<Unit> DrawNestedFrame(DrawFrameStages stages, Option<Guid> mode = default, int level = 1, bool active = false)

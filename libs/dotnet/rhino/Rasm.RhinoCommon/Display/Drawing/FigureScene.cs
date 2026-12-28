@@ -75,7 +75,7 @@ internal sealed class FigureScene : IDisposable {
             Figure.Picture picture => Seq(picture.Image),
             Figure.Held held => Pictures(held.Figures),
             Figure.Shaded or Figure.Wires or Figure.Points or Figure.Arrows or Figure.Annotation or Figure.Words or Figure.Dot or Figure.Panel
-                or Figure.Sprites or Figure.Object or Figure.Block or Figure.Analyzed or Figure.Outlined or Figure.Directions or Figure.Custom => Seq<DisplayImage>(),
+                or Figure.Sprites or Figure.Object or Figure.Block or Figure.Outlined or Figure.Directions or Figure.Custom => Seq<DisplayImage>(),
         });
         IEqualityComparer<DisplayImage> identity = ReferenceEqualityComparer.Instance;
         IO<(DisplayImage Source, Image Image)> PrepareImage(DisplayImage source)

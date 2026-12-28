@@ -10,33 +10,15 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record TextSpot {
-    public sealed record Screen(Point2d At, float Height) : TextSpot;
-    public sealed record World(Point3d At, float Height) : TextSpot;
-    public sealed record Lying(Plane Plane, double Height) : TextSpot;
-}
+public readonly union TextSpot(Point2d, Point3d, Plane);
 
-public closed record ArrowHead {
-    public sealed record Pixels(double Size) : ArrowHead;
-    public sealed record OfLength(double Share) : ArrowHead;
-
-    internal (double Screen, double Relative) Sizes
-        => this switch {
-            Pixels { Size: var size } => (size, 0d),
-            OfLength { Share: var share } => (0d, share),
-        };
-}
-
-public closed record Finish {
-    public sealed record Material(DisplayMaterial Value) : Finish {
-        public Option<Seq<int>> Faces { get; init; }
-    }
-    public sealed record Pattern(GrasshopperDisplayMaterial Value) : Finish;
-    public sealed record Gradient(ColorGradient Value) : Finish {
+public readonly union Finish(DisplayMaterial, GrasshopperDisplayMaterial, Finish.Gradient, Finish.VertexColors, Finish.Analysis) {
+    public sealed record Gradient(ColorGradient Value) {
         public Option<DisplayPen> Boundary { get; init; }
         public Color Background { get; init; }
     }
-    public sealed record VertexColors : Finish;
+    public sealed record VertexColors;
+    public sealed record Analysis(SurfaceAnalysis Value, Color Color);
 }
 
 public closed record ObjectOutline {
@@ -53,7 +35,10 @@ public closed record ObjectOutline {
 }
 
 public closed record Figure {
-    public sealed record Shaded(Seq<GeometryBase> Geometry, Finish Finish) : Figure;
+    public sealed record Shaded(Seq<GeometryBase> Geometry, Finish Finish) : Figure {
+        public Seq<ComponentIndex> Faces { get; init; }
+        public Option<MeshingParameters> Meshing { get; init; }
+    }
     public sealed record Wires(Seq<GeometryBase> Geometry, DisplayPen Pen) : Figure {
         public Option<(DisplayPen Smooth, DisplayPen Crease, DisplayPen Nonmanifold)> Interior { get; init; }
         public int WireDensity { get; init; } = 1;
@@ -62,9 +47,11 @@ public closed record Figure {
     public sealed record Points(Seq<Point3d> At, DisplayPointAttributes Mark) : Figure {
         public DisplayPointAttributes Overrides { get; init; } = new();
     }
-    public sealed record Arrows(Seq<Line> Along, DisplayPen Pen, ArrowHead Head) : Figure;
+    public sealed record Arrows(Seq<Line> Along, DisplayPen Pen, double HeadSize) : Figure {
+        public bool HeadPerLength { get; init; }
+    }
     public sealed record Annotation(AnnotationBase Text, Color Color, Option<RhinoObject> Parent = default) : Figure;
-    public sealed record Words(string Text, TextSpot At, Color Color) : Figure {
+    public sealed record Words(string Text, TextSpot At, double Height, Color Color) : Figure {
         public bool Strikethrough { get; init; }
         public bool Kerning { get; init; } = true;
         public string Face { get; init; } = "";
@@ -87,9 +74,6 @@ public closed record Figure {
     }
     public sealed record Object(RhinoObject Value) : Figure;
     public sealed record Block(InstanceDefinition Value, Option<DisplayMaterial> Material = default) : Figure;
-    public sealed record Analyzed(Seq<GeometryBase> Geometry, SurfaceAnalysis Analysis, Color Color) : Figure {
-        public Option<MeshingParameters> Meshing { get; init; }
-    }
     public sealed record Outlined(RhinoObject Subject, ObjectOutline Outline, Color Color) : Figure;
     public sealed record Directions(SurfaceDirectionIndicators Value) : Figure;
     public sealed record Held(DrawState State, Seq<Figure> Figures) : Figure;
@@ -105,8 +89,8 @@ public closed record Figure {
     private BoundingBox In(Transform pose) {
         BoundingBox Moved(BoundingBox box) => box.IsValid && (pose.IsIdentity || box.Transform(pose)) ? box : BoundingBox.Empty;
         BoundingBox Spanned(Seq<GeometryBase> geometry) => geometry.Fold(BoundingBox.Empty, (box, piece) => BoundingBox.Union(box, piece.GetBoundingBox(pose)));
-        BoundingBox Label(Words words, TextSpot.Lying at) {
-            using Text3d text = new(words.Text, at.Plane, at.Height) {
+        BoundingBox Label(Words words, Plane plane) {
+            using Text3d text = new(words.Text, plane, words.Height) {
                 FontFace = words.Face, Bold = words.Style.Bold, Italic = words.Style.Italic,
                 HorizontalAlignment = words.Align.Across, VerticalAlignment = words.Align.Down,
             };
@@ -116,13 +100,15 @@ public closed record Figure {
         return this switch {
             Shaded shaded => Spanned(shaded.Geometry),
             Wires wires => Spanned(wires.Geometry),
-            Analyzed analyzed => Spanned(analyzed.Geometry),
             Points points => new BoundingBox(points.At.Map(point => pose * point)),
             Arrows arrows => new BoundingBox(arrows.Along.Bind(line => Seq(pose * line.From, pose * line.To))),
             Annotation label => label.Text.GetBoundingBox(pose),
-            Words { At: TextSpot.World { At: var at } } => new BoundingBox(pose * at, pose * at),
-            Words { At: TextSpot.Lying at } words => Label(words, at),
-            Words { At: TextSpot.Screen } or Panel or Picture or Directions => BoundingBox.Empty,
+            Words words => words.At switch {
+                Point2d => BoundingBox.Empty,
+                Point3d at => new BoundingBox(pose * at, pose * at),
+                Plane plane => Label(words, plane),
+            },
+            Panel or Picture or Directions => BoundingBox.Empty,
             Dot dot => dot.Value.GetBoundingBox(pose),
             Sprites sprites => Moved(sprites.Extent),
             Object obj => obj.Value.Geometry.GetBoundingBox(pose),

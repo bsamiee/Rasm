@@ -429,7 +429,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Primitive.Built or Primitive.Painting or Primitive.Burst or Primitive.Field or Primitive.Inset or CameraPicture => unit,
             Primitive.Geometry { Display: rhino_geometry_display.faces, Value: Mesh mesh, Pattern: { IsSome: true } pattern } =>
                 focused ? unit : pattern.Iter(material => ignore(new DrawState { DepthTesting = style.Depth != Some(WidgetDepth.Overlay), ModelTransform = moved }.Around(
-                    FigureDrawing.Shade(Seq(mesh), material, Some(appearance.Fill.IfNone(() => WidgetAppearance.Faded(material.Diffuse, appearance.Opacity)))))
+                    active => active.DrawPattern(Seq(mesh), material, appearance.Fill.IfNone(() => WidgetAppearance.Faded(material.Diffuse, appearance.Opacity))))
                     (pipeline).ThrowIfFail())),
             Primitive.Geometry { Display: rhino_geometry_display.faces } geometry => appearance.Fill
                 .Filter(static color => color.A > 0).Iter(color => DrawFaces(pipeline, moved, geometry, color, style)),

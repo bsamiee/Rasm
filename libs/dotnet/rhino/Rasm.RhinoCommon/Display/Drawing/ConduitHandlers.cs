@@ -1,8 +1,6 @@
-using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -115,20 +113,13 @@ internal sealed class ConduitHandlers(ViewConduit owner, Func<Guid, uint, Active
         });
 
     private static unsafe void Read(FrameBufferReading reading, PostProcessFrameBufferEventArgs args) {
-        if (args.Viewport is not { } viewport) return;
-        Size size = args.FrameBufferSize;
-        _ = PixelExtent.Validated(size.Width, size.Height).Bind(Fin<Unit> (extent) => {
-            DisplayPixelFormat format = DisplayPixelFormat.Bgra8;
-            int stride = extent.Width * format.Bytes;
-            using MemoryOwner<byte> buffer = MemoryOwner<byte>.Allocate(stride * extent.Height);
-            fixed (byte* data = buffer.Span) {
-                if (!args.TryCopyFrameBuffer((nint)data, reading.BottomUp ? -stride : stride, buffer.Length, reading.Alpha))
-                    return Fault.Of(RhinoReason.Declined, extent);
-            }
-
-            reading.Read(viewport, new PixelView(extent, stride, format, buffer.Span, reading.BottomUp));
-            return unit;
-        }).ThrowIfFail();
+        if (args.Viewport is not { } viewport || args.FrameBufferSize is not { Width: > 0, Height: > 0 } size) return;
+        DisplayPixelFormat format = DisplayPixelFormat.Bgra8;
+        int stride = size.Width * format.Bytes;
+        using MemoryOwner<byte> buffer = MemoryOwner<byte>.Allocate(stride * size.Height);
+        fixed (byte* data = buffer.Span)
+            _ = Fault.Unless(args.TryCopyFrameBuffer((nint)data, reading.BottomUp ? -stride : stride, buffer.Length, reading.Alpha), RhinoReason.Declined, size).ThrowIfFail();
+        reading.Read(viewport, new PixelView(size, stride, format, buffer.Span, reading.BottomUp));
     }
 
     // --- [CONDUITS]

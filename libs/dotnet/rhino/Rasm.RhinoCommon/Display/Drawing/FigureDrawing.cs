@@ -51,15 +51,15 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
                 Some: parent => Paint(pipeline => pipeline.DrawAnnotation(label.Text, parent, label.Color)),
                 None: () => Paint(pipeline => pipeline.DrawAnnotation(label.Text, label.Color))),
             Figure.Words words => words.At switch {
-                TextSpot.Screen screen => Paint(pipeline => pipeline.Draw2dText(
-                    words.Text, words.Color, screen.At, words.Align.Across, words.Align.Down, screen.Height, words.Face,
+                Point2d at => Paint(pipeline => pipeline.Draw2dText(
+                    words.Text, words.Color, at, words.Align.Across, words.Align.Down, (float)words.Height, words.Face,
                     words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
-                TextSpot.World world => Paint(pipeline => pipeline.Draw2dText(
-                    words.Text, words.Color, world.At, words.Align.Across, words.Align.Down, world.Height, words.Face,
+                Point3d at => Paint(pipeline => pipeline.Draw2dText(
+                    words.Text, words.Color, at, words.Align.Across, words.Align.Down, (float)words.Height, words.Face,
                     words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
-                TextSpot.Lying when words.Style.Underlined || words.Strikethrough || !words.Kerning => Unsupported(typeof(TextSpot.Lying)),
-                TextSpot.Lying lying => Paint(pipeline => pipeline.Draw3dText(
-                    words.Text, words.Color, lying.Plane, lying.Height, words.Face, words.Style.Bold, words.Style.Italic, words.Align.Across, words.Align.Down)),
+                Plane plane when words.Style.Underlined || words.Strikethrough || !words.Kerning => Unsupported(plane),
+                Plane plane => Paint(pipeline => pipeline.Draw3dText(
+                    words.Text, words.Color, plane, words.Height, words.Face, words.Style.Bold, words.Style.Italic, words.Align.Across, words.Align.Down)),
             },
             Figure.Dot dot => Paint(pipeline => pipeline.DrawDot(dot.Value, dot.Fill, dot.Text, dot.Border)),
             Figure.Panel panel => Paint(pipeline => pipeline.DrawRoundedRectangle(
@@ -71,7 +71,6 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
             Figure.Block block => block.Material.Match(
                 Some: material => Paint(pipeline => pipeline.DrawInstanceDefinitionShaded(block.Value, material)),
                 None: () => Paint(pipeline => pipeline.DrawInstanceDefinition(block.Value))),
-            Figure.Analyzed analyzed => Analyze(analyzed),
             Figure.Outlined outline => Preview(None, None, new() {
                 document = Conversions.Unset(Conversions.Serial(outline.Subject.Document)), id = outline.Subject.Id,
             }, outline.Color, outline.Outline.Row),
@@ -88,46 +87,28 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Shade(Figure.Shaded shaded)
         => shaded.Finish switch {
-            Finish.Material material => Batch(shaded.Geometry, piece => Material(piece, material)),
-            Finish.Pattern pattern => shaded.Geometry.MapM(static piece => Meshes(piece, None))
-                .Map(parts => Shade(parts.Flatten().Strict(), pattern.Value)),
-            Finish.Gradient fill => Batch(shaded.Geometry, piece => Gradient(piece, fill)),
-            Finish.VertexColors => Batch(shaded.Geometry, static piece => piece is Mesh mesh
-                ? Paint(pipeline => pipeline.DrawMeshFalseColors(mesh)) : Unsupported(piece.GetType())),
+            DisplayMaterial material => Batch(shaded.Geometry, piece => piece is Mesh mesh && !shaded.Faces.IsEmpty
+                ? IO.lift(shaded.Faces.Traverse(face => Conversions.Within(face.Index, mesh.Faces.Count)).As()).Bind(_ => {
+                    int[] faces = [.. shaded.Faces.Map(static face => face.Index)];
+                    return Paint(pipeline => pipeline.DrawMeshShaded(mesh, material, faces));
+                })
+                : piece.DuplicateFaces(shaded.Faces).Bind(part => Material(part, material))),
+            GrasshopperDisplayMaterial pattern => shaded.Geometry.MapM(piece => piece.DuplicateFaces(shaded.Faces).Bind(part => Meshes(part, shaded.Meshing)))
+                .Map(static parts => parts.Flatten().Strict())
+                .Map<Func<DisplayPipeline, Fin<Unit>>>(meshes => pipeline => pipeline.DrawPattern(meshes, pattern)),
+            Finish.Gradient fill => Batch(shaded.Geometry, piece => piece.DuplicateFaces(shaded.Faces).Bind(part => Gradient(part, fill))),
+            Finish.VertexColors => Batch(shaded.Geometry, piece => piece.DuplicateFaces(shaded.Faces).Bind(static part => part is Mesh mesh
+                ? Paint(pipeline => pipeline.DrawMeshFalseColors(mesh)) : Unsupported(part.GetType()))),
+            Finish.Analysis analysis => Batch(shaded.Geometry, piece => piece.DuplicateFaces(shaded.Faces).Bind(part => Analyze(part, analysis, shaded.Meshing))),
         };
 
-    internal static Func<DisplayPipeline, Fin<Unit>> Shade(Seq<Mesh> meshes, GrasshopperDisplayMaterial material, Option<Color> fill = default) {
-        Color diffuse = fill.IfNone(material.Diffuse);
-        GrasshopperDisplayMaterial shaded = diffuse.ToArgb() == material.Diffuse.ToArgb() ? material : new GrasshopperDisplayMaterial(diffuse) {
-            Striping = material.Striping,
-            StripeWidth = material.StripeWidth,
-            StripeContrast = material.StripeContrast,
-            Stippling = material.Stippling,
-            StipplingAmount = material.StipplingAmount,
-            Desaturation = material.Desaturation,
-            ShadeFalseColor = material.ShadeFalseColor,
-        };
-        return diffuse.A is 0 ? static _ => unit
-            : new DrawState { DepthWriting = Conversions.Present(diffuse.A < byte.MaxValue, value: false) }.Around(pipeline => {
-                pipeline.DrawMeshesShaded(meshes, shaded);
-                return unit;
-            });
-    }
-
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Material(GeometryBase piece, Finish.Material material)
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Material(GeometryBase piece, DisplayMaterial material)
         => piece switch {
-            Mesh mesh => material.Faces.Match(
-                Some: indices => IO.lift(indices.Traverse(index => Conversions.Within(index, mesh.Faces.Count)).As()).Bind(_ => {
-                    int[] faces = [.. indices];
-                    return faces.Length is 0 ? IO.pure<Func<DisplayPipeline, Fin<Unit>>>(static _ => unit)
-                        : Paint(pipeline => pipeline.DrawMeshShaded(mesh, material.Value, faces));
-                }),
-                None: () => Paint(pipeline => pipeline.DrawMeshShaded(mesh, material.Value))),
-            _ when material.Faces.IsSome => Unsupported(piece.GetType()),
-            Brep brep => Paint(pipeline => pipeline.DrawBrepShaded(brep, material.Value)),
-            SubD subd => Paint(pipeline => pipeline.DrawSubDShaded(subd, material.Value)),
-            Surface => Scopes.Acquired(Calls.Of(() => Brep.TryConvertBrep(piece))).Bind(brep => Paint(pipeline => pipeline.DrawBrepShaded(brep, material.Value))),
-            Hatch hatch => Paint(pipeline => pipeline.DrawHatch(hatch, material.Value.Diffuse, material.Value.Diffuse)),
+            Mesh mesh => Paint(pipeline => pipeline.DrawMeshShaded(mesh, material)),
+            Brep brep => Paint(pipeline => pipeline.DrawBrepShaded(brep, material)),
+            SubD subd => Paint(pipeline => pipeline.DrawSubDShaded(subd, material)),
+            Surface => Scopes.Acquired(Calls.Of(() => Brep.TryConvertBrep(piece))).Bind(brep => Paint(pipeline => pipeline.DrawBrepShaded(brep, material))),
+            Hatch hatch => Paint(pipeline => pipeline.DrawHatch(hatch, material.Diffuse, material.Diffuse)),
             _ => Unsupported(piece.GetType()),
         };
 
@@ -177,7 +158,7 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Arrows(Figure.Arrows arrows) {
         Line[] lines = [.. arrows.Along];
-        (double pixels, double share) = arrows.Head.Sizes;
+        (double pixels, double share) = arrows.HeadPerLength ? (0d, arrows.HeadSize) : (arrows.HeadSize, 0d);
         return Paint(pipeline => {
             pipeline.DrawLines(lines, arrows.Pen);
             foreach (Line line in lines)
@@ -193,23 +174,19 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
 
     // --- [ANALYSIS]
 
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Analyze(Figure.Analyzed analyzed) {
-        IO<Func<DisplayPipeline, Fin<Unit>>> PaintMeshes(GeometryBase piece, Action<DisplayPipeline, Mesh> draw)
-            => Meshes(piece, analyzed.Meshing).Bind(meshes => Paint(pipeline => {
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Analyze(GeometryBase piece, Finish.Analysis analysis, Option<MeshingParameters> meshing) {
+        IO<Func<DisplayPipeline, Fin<Unit>>> PaintMeshes(Action<DisplayPipeline, Mesh> draw)
+            => Meshes(piece, meshing).Bind(meshes => Paint(pipeline => {
                 foreach (Mesh part in meshes.AsSpan())
                     draw(pipeline, part);
             }));
 
-        return analyzed.Analysis.Preview(
-            environment: settings => Batch(analyzed.Geometry, piece => piece is Brep brep && analyzed.Meshing.IsNone
-                ? Paint(pipeline => pipeline.DrawEmapPreview(brep, analyzed.Color, settings))
-                : PaintMeshes(piece, (pipeline, mesh) => pipeline.DrawEmapPreview(mesh, analyzed.Color, settings))),
-            contours: effect => Batch(analyzed.Geometry, piece =>
-                PaintMeshes(piece, (pipeline, mesh) => pipeline.DrawMeshShaded(mesh, analyzed.Color, effect))),
-            native: row => {
-                Option<rhino_mesh_parameters> parameters = analyzed.Meshing.Map(Native.Meshing);
-                return Batch(analyzed.Geometry, piece => Preview(Some(piece), parameters, default, analyzed.Color, row));
-            });
+        return analysis.Value.Preview(
+            environment: settings => piece is Brep brep && meshing.IsNone
+                ? Paint(pipeline => pipeline.DrawEmapPreview(brep, analysis.Color, settings))
+                : PaintMeshes((pipeline, mesh) => pipeline.DrawEmapPreview(mesh, analysis.Color, settings)),
+            contours: effect => PaintMeshes((pipeline, mesh) => pipeline.DrawMeshShaded(mesh, analysis.Color, effect)),
+            native: row => Preview(Some(piece), meshing.Map(Native.Meshing), default, analysis.Color, row));
     }
 
     private static unsafe IO<Func<DisplayPipeline, Fin<Unit>>> Preview(Option<GeometryBase> geometry, Option<rhino_mesh_parameters> meshing,

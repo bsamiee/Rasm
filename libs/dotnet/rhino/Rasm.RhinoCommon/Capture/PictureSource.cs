@@ -1,5 +1,4 @@
 using System.Drawing;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -49,7 +48,7 @@ public closed record PictureSource {
             Posed { Viewport: var viewport, Poses: var poses, Pixels: var pixels } =>
                 from row in Viewports.Resolve(doc, viewport)
                 let size = pixels.IfNone(() => row.Viewport.Size)
-                from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+                from sized in IO.lift(Fault.Unless(size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, size))
                 select poses.Map(pose => Captured(CameraView.Within(row, pose.Write, Calls.Of(() => row.View.CaptureToBitmap(size)).OnMainThread))),
             Depth { Source: var source } => IO.pure(Seq(Captured(DepthReading.Read(doc, source, static reading => reading.Grayscale)))),
             Made { Pictures: var pictures } => IO.pure(pictures.Map(static picture => Captured(picture))),
@@ -101,10 +100,9 @@ public closed record VideoSource {
 
         private Fin<(VideoWriter Writer, SKImageInfo Input, SKImageInfo Output, byte[] Capture, byte[] Frame)> Allocate(Size size) {
             Size output = VideoSize(settings, size);
-            return (from source in PixelExtent.Validated(size.Width, size.Height)
-                    from target in PixelExtent.Validated(output.Width, output.Height)
-                    let input = new SKImageInfo(source.Width, source.Height, SKColorType.Bgra8888, SKAlphaType.Opaque)
-                    let surface = input.WithSize(target.Width, target.Height)
+            return (from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && output is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, (size, output))
+                    let input = new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Opaque)
+                    let surface = input.WithSize(output.Width, output.Height)
                     let capture = GC.AllocateUninitializedArray<byte>(input.BytesSize)
                     let frame = size == output ? capture : GC.AllocateUninitializedArray<byte>(surface.BytesSize)
                     from writer in Open((Writer(staged, settings, output, out string message), message))

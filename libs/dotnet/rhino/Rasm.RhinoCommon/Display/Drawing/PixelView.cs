@@ -1,9 +1,5 @@
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Runtime.Versioning;
-using Metal;
-using Rasm.Imaging.Pixels;
-using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using SkiaSharp;
 
@@ -12,8 +8,7 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly ref struct PixelView {
-    public PixelExtent Extent { get; }
-    public Size Size => new(Extent.Width, Extent.Height);
+    public Size Size { get; }
     public System.Drawing.Point Origin { get; }
     public Rectangle Region => new(Origin, Size);
     public int Stride { get; }
@@ -21,8 +16,8 @@ public readonly ref struct PixelView {
     public DisplayPixelFormat Format { get; }
     public ReadOnlySpan<byte> Bytes { get; }
 
-    internal PixelView(PixelExtent extent, int stride, DisplayPixelFormat format, ReadOnlySpan<byte> bytes, bool bottomUp = false, System.Drawing.Point origin = default) {
-        Extent = extent;
+    internal PixelView(Size size, int stride, DisplayPixelFormat format, ReadOnlySpan<byte> bytes, bool bottomUp = false, System.Drawing.Point origin = default) {
+        Size = size;
         Origin = origin;
         Stride = stride;
         Format = format;
@@ -31,15 +26,9 @@ public readonly ref struct PixelView {
     }
 
     public ReadOnlySpan<byte> Row(int index)
-        => index >= 0 && index < Extent.Height
-            ? Bytes.Slice((BottomUp ? Extent.Height - 1 - index : index) * Stride, Extent.Width * Format.Bytes)
+        => index >= 0 && index < Size.Height
+            ? Bytes.Slice((BottomUp ? Size.Height - 1 - index : index) * Stride, Size.Width * Format.Bytes)
             : throw new ArgumentOutOfRangeException(nameof(index));
-
-    [SupportedOSPlatform("macos")]
-    public Fin<TextureLease> Upload(TexturePool textures)
-        => textures.Leased(new TextureShape(Extent, Format.Map(
-            rgba32f: MTLPixelFormat.RGBA32Float, rgba16f: MTLPixelFormat.RGBA16Float,
-            rgba8: MTLPixelFormat.RGBA8Unorm, bgra8: MTLPixelFormat.BGRA8Unorm), MTLTextureUsage.ShaderRead), Bytes, BottomUp ? -Stride : Stride);
 
     public DisplayImage.Pixels Copy()
         => new(Bytes.ToArray(), Size) { Format = Format, RowBytes = Stride, BottomUp = BottomUp };
@@ -76,9 +65,9 @@ public readonly ref struct PixelView {
 
     internal static unsafe Fin<T> Read<T>(rhino_pixels pixels, Func<PixelView, T> read)
         => DisplayPixelFormat.TryGet((uint)pixels.format, out DisplayPixelFormat? format) && pixels.pixel_size == format.Bytes
-            ? format.Storage(pixels.region.Size, pixels.stride, pixels.length).Bind(storage => pixels.data is null
+            ? format.Stride(pixels.region.Size, pixels.stride, pixels.length).Bind(stride => pixels.data is null
                 ? Fault.Of(RhinoReason.Missing, pixels.region)
-                : Try.lift(() => read(new PixelView(storage.Extent, storage.Stride, format,
+                : Try.lift(() => read(new PixelView(pixels.region.Size, stride, format,
                     new ReadOnlySpan<byte>(pixels.data, (int)pixels.length), pixels.bottom_up, pixels.region.Location))).Run())
             : Fault.Of(RhinoReason.Mismatched, (pixels.format, pixels.pixel_size));
 }

@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Metal;
 using Rasm.Editing.Properties;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -308,7 +307,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             Primitive.Inset.Texture texture => frame with {
                 texture = (void*)(nint)texture.Surface.Handle,
                 sample = new Vector2d(texture.Sample.Vector.X, texture.Sample.Vector.Y),
-                flags = texture.Alpha == AlphaConvention.Associated ? rhino_inset_flags.associated_alpha : default,
+                flags = texture.Alpha is SKAlphaType.Premul ? rhino_inset_flags.associated_alpha : default,
             },
         };
     }

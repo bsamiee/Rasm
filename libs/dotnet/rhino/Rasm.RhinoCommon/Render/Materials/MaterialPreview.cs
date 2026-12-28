@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon.Display.Drawing;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -99,33 +98,10 @@ public sealed class MaterialPreview {
            select toHashSet(reached.Bind(static row => row.Object.Id.Cons(row.Within.Map(static held => held.Instance.Id).ToSeq())));
 
     private static IO<Figure> Shaded(ReachedSurface reached, DisplayMaterial shading, Option<TexturePlacement> mapping)
-        => from shape in Patch(reached.Object.Geometry, reached.Faces)
-           from geometry in mapping.Match(
-               Some: projection => projection.Projected(reached.Object, shape).Map(static meshes => meshes.Map<GeometryBase>(static mesh => mesh).Strict()),
-               None: () => IO.pure(Seq(shape)))
-           let figure = new Figure.Shaded(geometry, new Finish.Material(shading) {
-               Faces = Conversions.Present(shape is Mesh && !reached.Faces.IsEmpty, reached.Faces.Map(static face => face.Index).Strict()),
-           })
+        => from geometry in mapping.Match(
+               Some: projection => reached.Object.Geometry.DuplicateFaces(reached.Object.Geometry is Mesh ? [] : reached.Faces)
+                   .Bind(shape => projection.Projected(reached.Object, shape)).Map(static meshes => meshes.Map<GeometryBase>(static mesh => mesh).Strict()),
+               None: () => IO.pure(Seq(reached.Object.Geometry)))
+           let figure = new Figure.Shaded(geometry, shading) { Faces = mapping.IsNone || reached.Object.Geometry is Mesh ? reached.Faces : [] }
            select reached.Within.Map<Figure>(held => new Figure.Held(new DrawState { ModelTransform = held.Motion }, [figure])).IfNone(figure);
-
-    private static IO<GeometryBase> Patch(GeometryBase geometry, Seq<ComponentIndex> faces) {
-        return geometry switch {
-            _ when faces.IsEmpty => IO.pure(geometry),
-            Mesh => IO.pure(geometry),
-            Brep brep => Cut(brep, faces),
-            Extrusion extrusion => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: false)))
-                .Bind(brep => Cut(brep, faces.Map(extrusion.GetBrepFormComponentIndex))),
-            SubD subd => use(static () => SubDToBrepOptions.DefaultUnpacked).Bind(options => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))))
-                .Bind(brep => Cut(brep, toSeq(brep.Faces).Filter(face => face.ProxyBrepSubDFaceId switch {
-                    0 => subd.ClosestPoint(face.PointAt(face.Domain(0).Mid, face.Domain(1).Mid), out Point3d _, out SubDComponentParameter parameter)
-                        && faces.Exists(part => part.Index == parameter.ActiveFaceId),
-                    var id => faces.Exists(part => part.Index == id),
-                }).Map(static face => face.ComponentIndex()).Strict())),
-            _ => IO.fail<GeometryBase>(Fault.Of(RhinoReason.Unsupported, geometry.ObjectType)),
-        };
-
-        static IO<GeometryBase> Cut(Brep source, Seq<ComponentIndex> indices)
-            => Scopes.Acquired(Calls.Of(() => source.DuplicateSubBrep(indices.Map(static part => part.Index))))
-                .Map<GeometryBase>(static brep => brep);
-    }
 }

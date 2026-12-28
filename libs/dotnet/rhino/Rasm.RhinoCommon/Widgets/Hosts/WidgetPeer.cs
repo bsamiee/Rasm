@@ -281,7 +281,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal override rhino_status Patterned(ulong definition, uint part, uint primitive, uint fill, DisplayPipeline pipeline)
         => !Volatile.Read(ref _closing) && _nativeDefinition == definition
             && _mount.Value.Shown.Bind(frame => frame.List.Pattern(part, primitive))
-                .Exists(pattern => FigureDrawing.Shade(Seq(pattern.Mesh), pattern.Material, Some(Native.Argb(new rhino_color { argb = fill })))(pipeline).IsSucc)
+                .Exists(pattern => pipeline.DrawPattern(Seq(pattern.Mesh), pattern.Material, Native.Argb(new rhino_color { argb = fill })).IsSucc)
             ? rhino_status.done : rhino_status.declined;
 
     private rhino_status PublishedApertures(rhino_session* session, DisplayList list, DisplayPipeline pipeline, DrawFrameStages stage, Seq<CameraAperture> apertures) {
