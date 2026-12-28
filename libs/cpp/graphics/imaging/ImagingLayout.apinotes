@@ -16,7 +16,6 @@ Tags:
     - { Name: Tearing_limit, EnumKind: CFClosedEnum }
     - { Name: Fastener_kind, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
-    - { Name: Reduction, EnumKind: CFClosedEnum }
     - { Name: Measured_band, EnumKind: CFClosedEnum }
     - { Name: Measured_column, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
