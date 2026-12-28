@@ -462,7 +462,7 @@ struct Surface_state {
     }
 
     MEANING("What this surface shows soaked under a porous film, by the light the ground sends into it dry. Pores of the film and of the surface leave that share of the face open") auto soaked_under(
-        const Band_spectrum ground, const Pigment film, const float index, const float porosity, const float open) const -> graphics::shading::Soaked_face {
+        const Band_spectrum ground, const Pigment film, const float index, const float porosity, const float face_index, const float open) const -> graphics::shading::Soaked_face {
         const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
         const auto left = [&](const float matter, const float filled) { return graphics::shading::imbibed_scattering(matter, filled, moisture_ior); };
         const auto cleared = [](const Pigment body, const float scattered) { return Pigment{body.absorption, body.scattering * scattered}; };
@@ -480,7 +480,7 @@ struct Surface_state {
             const float shown = passed(wet);
             const Band_spectrum crossed = wet.absorption.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); });
             return {
-                safe_div(wet.over(beneath).color(), wetted(film.over(ground), index, open), float3(1.0F)),
+                safe_div(wet.over(beneath).color(), wetted(film.over(ground), face_index, open), float3(1.0F)),
                 soaked.view * shown + metal::max(surface.conductor.a, surface.transmission.a) * metal::max(shown - passed(film), 0.0F),
                 soaked.view > 0.0F ? soaked.roughness : surface.roughness,
                 half3(float3(soaked.bend) * shown),
@@ -497,7 +497,7 @@ struct Surface_state {
             const graphics::shading::Sheet under = wetted(bare, surface.ior, pores.value);
             const graphics::shading::Sheet seen =
                 laid_over(graphics::shading::layer_light(wet), graphics::shading::Sheet{under.reflected * soaked.tint, metal::max(under.transmitted + soaked.view, 0.0F)});
-            const graphics::shading::Sheet alike = wetted(laid_over(graphics::shading::layer_light(film), bare), index, open);
+            const graphics::shading::Sheet alike = wetted(laid_over(graphics::shading::layer_light(film), bare), face_index, open);
             return {safe_div(seen.reflected, alike.reflected, float3(1.0F)), strength(seen.transmitted - alike.transmitted), surface.roughness};
         };
         return surface.thin_wall > 0.0F ? wall() : body();

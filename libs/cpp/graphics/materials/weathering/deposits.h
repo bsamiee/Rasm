@@ -220,7 +220,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
         const Dual<2> lying = depth * mean;
         const Dual<2> hides = -expm1(depth * -matter.scattering);
         const Dual<2> open = mix(held.pores, matter.porosity, hides);
-        const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
+        const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, cover.ior, open.value); };
         const auto veiled = [&]() -> graphics::shading::Soaked_face {
             return {
                 metal::mix(held.soaked.tint, float3(1.0F), hides.value),
