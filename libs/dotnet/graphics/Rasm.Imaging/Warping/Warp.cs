@@ -153,14 +153,14 @@ public sealed record Warp {
     internal (Warp First, Warp Then) Parted(int maps)
         => (new(this, Moments.Map(held => held.Skip(maps))), new(this with { Earlier = [], Fringe = None, Seam = 0f }, Moments.Map(held => held.Take(maps))));
 
-    private bool Joins => Share.Whole && Softened.IsNone && Dispersion is 0f && Sides is WarpSides.Both && Sampler.Sampling != Sampling.Nearest;
+    private bool Joins => Share.Whole && Softened.IsNone && Dispersion is 0f && Sides is WarpSides.Both && Sampler.Sampling is not Sampling.Nearest;
 
     private Seq<WarpMap> Bounded(Seq<WarpMap> maps, Sampler before)
         => (Sampler.Across, Sampler.Down) == (before.Across, before.Down)
             ? maps
             : maps.Init + maps.Last.Map(last => last with { Border = last.Border || Some((Sampler.Across, Sampler.Down)) }).ToSeq();
 
-    private static bool Continues(WrapMode later, WrapMode earlier) => later != WrapMode.Periodic || earlier == WrapMode.Periodic;
+    private static bool Continues(WrapMode later, WrapMode earlier) => later is not WrapMode.Periodic || earlier is WrapMode.Periodic;
 }
 
 public sealed record STMap(Warp Warp, PixelExtent Source) : PictureGenerator;
