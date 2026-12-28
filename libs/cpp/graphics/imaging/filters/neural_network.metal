@@ -1,7 +1,9 @@
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+
 #include <metal_stdlib>
+#include <metal_tensor>
 
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/neural_network.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -24,8 +26,53 @@ inline auto narrowed(const float4 value, const float gain) -> float4 {
 inline auto widened(const float4 value, const float gain) -> float4 { return gain > 0.0F ? metal::copysign((metal::exp2(metal::abs(value)) - 1.0F) / gain, value) : value; }
 
 template <int Width>
-inline auto evaluated(const metal_neural_network network, device half* const weights, threadgroup half4* const features, threadgroup half4* const results) -> void {
-    shading::Neural_network<Width>{{network, weights}}(reinterpret_cast<threadgroup half*>(features), reinterpret_cast<threadgroup half*>(results));
+inline auto evaluated(const imaging_neural_network network, device half* const weights, threadgroup half4* const features, threadgroup half4* const results) -> void {
+    constexpr int rows = neural_rows;
+    constexpr auto layout = mpp::tensor_ops::matmul2d_descriptor(rows, Width, Width, false, true, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+    const mpp::tensor_ops::matmul2d<layout, metal::execution_simdgroup> operation;
+    const int inputs = int(network.inputs);
+    const int columns = int(neural_row_weights(network));
+    const auto matrix = metal::tensor<device half, metal::dextents<int, 2>, metal::tensor_inline>(weights, metal::dextents<int, 2>(columns, int(network.width)), metal::array<int, 2>{{1, columns}});
+    const auto input = metal::tensor<threadgroup half, metal::dextents<int, 2>, metal::tensor_inline>(
+        reinterpret_cast<threadgroup half*>(features), metal::dextents<int, 2>(inputs, rows), metal::array<int, 2>{{1, inputs}});
+    const auto output = metal::tensor<threadgroup half, metal::extents<int, Width, rows>, metal::tensor_inline>(reinterpret_cast<threadgroup half*>(results), metal::extents<int, Width, rows>());
+
+    const auto product = [&](const uint index, const auto accumulate) {
+        const half slope = index < network.hidden ? half(network.slope) : 1.0H;
+        auto sums = operation.template get_destination_cooperative_tensor<decltype(input), decltype(matrix), half>();
+        sums.load(metal::tensor<device half, metal::extents<int, Width>, metal::tensor_inline>(weights + (uint(columns) + index) * network.width, metal::extents<int, Width>()));
+        accumulate(sums);
+        each(Steps<uint(Width * rows)>(slope == 1.0H ? 0U : uint(sums.get_capacity())), [&](const uint lane) {
+            const half sum = sums.get(short(lane));
+            sums.set(short(lane), metal::select(sum, slope == 0.0H ? 0.0H : sum * slope, sum < 0.0H));
+        });
+        return sums;
+    };
+    const auto handed = [&](const thread auto& sums) {
+        const auto reloaded = [&] {
+            auto next = operation.template get_left_input_cooperative_tensor<half, half, half>();
+            sums.store(output);
+            metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
+            next.load(output);
+            metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
+            return next;
+        };
+        return operation.template is_compatible_as_left_input<half, half, half>(sums) ? operation.template get_left_input_cooperative_tensor<half, half, half>(sums) : reloaded();
+    };
+    const auto first = product(0U, [&](thread auto& sums) {
+        each(Steps<neural_inputs / uint(Width)>(network.inputs / uint(Width)), [&](const uint bank) {
+            auto left = input.template slice<Width, rows>(int(bank) * Width, 0);
+            auto right = matrix.template slice<Width, Width>(int(bank) * Width, 0);
+            operation.run(left, right, sums);
+        });
+    });
+    const auto last = fold(Steps<neural_products - 1U>(network.hidden), first, [&](const uint index, const thread auto& held) {
+        auto left = handed(held);
+        auto right = matrix.template slice<Width, Width>(inputs + int(index) * Width, 0);
+        return product(index + 1U, [&](thread auto& sums) { operation.run(left, right, sums); });
+    });
+    last.store(output);
+    metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
 }
 
 }
@@ -33,8 +80,11 @@ inline auto evaluated(const metal_neural_network network, device half* const wei
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void imaging_neural_weights(
-    const device float* source [[buffer(0)]], device half* stored [[buffer(1)]], constant metal_neural_network& network [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
-    shading::Neural_weights{network, stored}.store(source, index);
+    const device float* source [[buffer(0)]], device half* stored [[buffer(1)]], constant imaging_neural_network& network [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
+    const uint columns = neural_columns(network);
+    const uint padded = neural_row_weights(network);
+    const uint row = index / columns;
+    stored[row < network.width ? row * padded + index % columns : (padded - columns) * network.width + index] = half(source[index]);
 }
 
 [[kernel, required_threads_per_threadgroup(neural_group_width, neural_group_height, 1)]] void imaging_neural_pass(metal::array<metal::texture2d<float, metal::access::write>, neural_pictures> targets
@@ -44,7 +94,7 @@ inline auto evaluated(const metal_neural_network network, device half* const wei
     device half* weights [[buffer(1)]],
     threadgroup half4* scratch [[threadgroup(0)]],
     const uint row [[thread_index_in_threadgroup]]) {
-    const metal_neural_network network = settings.network;
+    const imaging_neural_network network = settings.network;
     const uint2 at = grid_position();
     const uint2 extent = texture_extent(targets[0]);
     const uint taps = settings.side * settings.side;
