@@ -14,7 +14,9 @@ let disabledClangWarnings = [
     "objc-missing-property-synthesis", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "shadow-header", "switch-default", "thread-safety-negative",
     "undefined-func-template"
 ]
-let cSettings: [CSetting] = [.unsafeFlags([cDialect]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
+let cSettings: [CSetting] =
+    [.unsafeFlags([cDialect]), .treatAllWarnings(as: .error), .enableWarning("everything")]
+    + (disabledClangWarnings + ["c99-extensions", "declaration-after-statement"]).map { .disableWarning($0) }
 let cxxSettings: [CXXSetting] = [.unsafeFlags(["-std=c++2d"]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
 let libcxx = Context.environment["LIBCXX_HEADERS"].map { headers in
     ["-nostdinc++", "-fexperimental-library", "-isystem", headers, "-imacros", "c++/v1/__config_site", "-D_LIBCPP_ASSERTION_SEMANTIC=_LIBCPP_ASSERTION_SEMANTIC_ENFORCE"]
@@ -74,6 +76,10 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
     // --- [DISTRIBUTION]
 
     (.package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.1"), ["Sparkle"]),
+
+    // --- [ENCODING]
+
+    (.package(url: "https://github.com/schwa/SwiftPLY", from: "0.0.2"), ["SwiftPLY"]),
 
     // --- [LANGUAGE]
 
@@ -419,7 +425,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Viewport", "libs/swift/ui/Viewport",
             [
                 "Concurrency", "Effects", "EffectsLayout", "Imaging", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "ReconstructionLayout", "Rendering", "ShadingLayout", "Vector",
-                "VectorLayout", "ViewportLayout", "Algorithms", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections"
+                "VectorLayout", "ViewportLayout", "Algorithms", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "SwiftPLY"
             ], swift: resourceSwiftSettings), nil
     )
 ]
