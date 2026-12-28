@@ -102,6 +102,7 @@ internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, d
 
 internal static class SampleSheet {
     private const int Finest = 4_096;
+    private const int Widest = 6_144;
 
     private static readonly Seq<UnitsNet.Length> s_metric = toSeq([10, 50, 100, 500, 1_000, 5_000]).Map(static step => UnitsNet.Length.FromMillimeters(step)).Strict();
     private static readonly Seq<UnitsNet.Length> s_imperial = toSeq([1, 6, 12, 60, 120]).Map(static step => UnitsNet.Length.FromInches(step)).Strict();
@@ -194,6 +195,7 @@ internal static class SampleSheet {
 
     private static IO<PageMark> Picture(MaterialFinish finish, MaterialDesign design, DeliverySettings asked, SheetBounds at) {
         UnitsNet.Length side = UnitsNet.UnitMath.Max(at.Width, at.Height);
+        double density = double.Min(asked.Density, Widest / side.Inches.ToDouble());
         int pixels = Dots(side);
         uint texels = (uint)int.Min(3 * pixels / 2, Finest);
         return from library in IO.lift(design.Library)
@@ -210,7 +212,7 @@ internal static class SampleSheet {
                from bitmap in use(() => new Bitmap(new MemoryStream(stream.ToArray())))
                select (PageMark)new PageMark.Image(bitmap, (at.Left, at.Bottom), (at.Width, at.Height));
 
-        int Dots(UnitsNet.Length length) => int.Max(1, (int)double.Round(length.Inches.ToDouble() * asked.Density));
+        int Dots(UnitsNet.Length length) => int.Max(1, (int)double.Round(length.Inches.ToDouble() * density));
     }
 
     private static Fin<PixelFrame> Cropped(PixelFrame whole, int width, int height)

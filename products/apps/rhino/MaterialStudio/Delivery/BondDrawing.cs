@@ -16,6 +16,7 @@ using Rasm.RhinoCommon.UI.Notices;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
+using SuperLinq;
 
 namespace MaterialStudio.Delivery;
 
@@ -23,6 +24,7 @@ namespace MaterialStudio.Delivery;
 
 internal sealed record HatchRow(double Angle, Vector2d Base, Vector2d Offset, Seq<double> Dashes) {
     private const int Steepest = 4;
+    private const double Smallest = 1e-9;
 
     private static readonly Seq<Direction> s_directions = [
         .. from up in Enumerable.Range(0, Steepest + 1)
@@ -49,25 +51,36 @@ internal sealed record HatchRow(double Angle, Vector2d Base, Vector2d Offset, Se
         }
     }
 
-    internal static Fin<Seq<HatchRow>> Of(Seq<LineString> lines, double tolerance)
-        => lines.Bind(static line => toSeq(line.Coordinates.Zip(line.Coordinates.Skip(1)))).Filter(pair => pair.First.Distance(pair.Second) > 4d * tolerance)
-            .Traverse(pair => Lying(pair.First, pair.Second, tolerance)).As()
-            .Map(rows => toSeq(rows.GroupBy(static row => (row.Direction, row.Row))).Map(same => Of(same.Key.Direction, same.Key.Row * Pitch(same.Key.Direction, tolerance),
-                Merged(toSeq(same).Map(static row => (row.From, row.To)), same.Key.Direction.Period, 4d * tolerance))).Strict());
+    private sealed record Stroke(Direction Direction, double Across, double From, double To) {
+        internal double Length => To - From;
 
-    private static double Pitch(Direction direction, double tolerance) => direction.Spacing / double.Max(1d, double.Round(direction.Spacing / (4d * tolerance)));
+        internal Stroke Lowered(int courses) => this with { Across = Across - courses * Direction.Spacing, From = From - courses * Direction.Shift, To = To - courses * Direction.Shift };
 
-    private static Fin<(Direction Direction, int Row, double From, double To)> Lying(Coordinate from, Coordinate to, double tolerance) {
-        Direction direction = s_directions.Fold(s_directions[0], (nearest, held) => Leaning(held) < Leaning(nearest) ? held : nearest);
-        double pitch = Pitch(direction, tolerance);
-        int rows = (int)double.Round(direction.Spacing / pitch);
-        int place = (int)double.Round((direction.Across(from) + direction.Across(to)) / 2d / pitch);
-        int course = (int)double.Floor((double)place / rows);
-        (double first, double last) = (direction.Station(from) - course * direction.Shift, direction.Station(to) - course * direction.Shift);
-        return Fault.Unless(Leaning(direction) <= 4d * tolerance, RhinoReason.Unsupported, nameof(HatchPattern))
-            .Map(_ => (direction, place - course * rows, double.Min(first, last), double.Max(first, last)));
+        internal static Fin<Stroke> Of(Coordinate from, Coordinate to, double slack) {
+            Direction direction = s_directions.Fold(s_directions[0], (nearest, held) => Leaning(held) < Leaning(nearest) ? held : nearest);
+            (double first, double last) = (direction.Station(from), direction.Station(to));
+            double across = (direction.Across(from) + direction.Across(to)) / 2d;
+            return Fault.Unless(Leaning(direction) <= slack, RhinoReason.Unsupported, nameof(HatchPattern))
+                .Map(_ => new Stroke(direction, across, double.Min(first, last), double.Max(first, last)).Lowered((int)double.Floor(across / direction.Spacing)));
 
-        double Leaning(Direction held) => double.Abs(held.Across(to) - held.Across(from));
+            double Leaning(Direction held) => double.Abs(held.Across(to) - held.Across(from));
+        }
+    }
+
+    internal static Fin<Seq<HatchRow>> Of(Seq<LineString> lines, double tolerance) {
+        double slack = 4d * tolerance;
+        return lines.Bind(static line => toSeq(line.Coordinates.Zip(line.Coordinates.Skip(1)))).Filter(pair => pair.First.Distance(pair.Second) > slack)
+            .Traverse(pair => Stroke.Of(pair.First, pair.Second, slack)).As()
+            .Map(strokes => toSeq(strokes.GroupBy(static stroke => stroke.Direction)).Bind(same => Courses(same.Key, toSeq(same.OrderBy(static stroke => stroke.Across)).Strict(), slack))
+                .Map(course => Of(course[0].Direction, course.Sum(static stroke => stroke.Across * stroke.Length) / course.Sum(static stroke => stroke.Length),
+                    Merged(course.Map(static stroke => (stroke.From, stroke.To)), course[0].Direction.Period, slack))).Strict());
+    }
+
+    private static Seq<Seq<Stroke>> Courses(Direction direction, Seq<Stroke> strokes, double slack) {
+        Seq<Seq<Stroke>> courses = toSeq(strokes.Segment((stroke, before, _) => stroke.Across - before.Across > slack)).Map(static course => toSeq(course).Strict()).Strict();
+        return courses.Count > 1 && courses[^1][^1].Across - direction.Spacing + slack >= courses[0][0].Across
+            ? (courses[^1].Map(static stroke => stroke.Lowered(1)) + courses[0]).Strict().Cons(courses.Skip(1).Take(courses.Count - 2)).Strict()
+            : courses;
     }
 
     private static Seq<(double From, double To)> Merged(Seq<(double From, double To)> spans, double period, double gap) {
@@ -86,7 +99,7 @@ internal sealed record HatchRow(double Angle, Vector2d Base, Vector2d Offset, Se
         double start = spans[0].From;
         Seq<double> dashes = spans.Zip(spans.Tail.Add((start + direction.Period, 0d)), static (span, next) => Seq(span.To - span.From, span.To - next.From)).Flatten().Strict();
         return new HatchRow(double.Atan2(direction.Along.Y, direction.Along.X), new Vector2d(start * direction.Along.X - across * direction.Along.Y, start * direction.Along.Y + across * direction.Along.X),
-            new Vector2d(direction.Shift, direction.Spacing), dashes.Exists(static dash => dash < 0d) ? dashes : []);
+            new Vector2d(direction.Shift, direction.Spacing), dashes.Exists(static dash => dash < -Smallest) ? dashes : []);
     }
 
     internal IO<HatchLine> Line(double width)
