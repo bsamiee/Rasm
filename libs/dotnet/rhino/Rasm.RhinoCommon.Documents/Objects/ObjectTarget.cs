@@ -42,6 +42,14 @@ public closed record ObjectTarget {
         public static All InSpace(ActiveSpace space, ObjectType types = ObjectType.AnyObject)
             => new(Matching(types, space: space));
 
+        public static All Shaped
+            => new(new ObjectEnumeratorSettings {
+                NormalObjects = true,
+                LockedObjects = true,
+                ReferenceObjects = true,
+                ObjectTypeFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD | ObjectType.InstanceReference,
+            });
+
         public static All OfMarkup(Guid markupId) => new(Matching(ObjectType.None, markup: markupId));
     }
 

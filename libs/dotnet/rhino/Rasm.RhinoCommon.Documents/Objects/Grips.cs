@@ -115,9 +115,6 @@ public closed record GripControlPoint {
 
 public sealed record GripPublication(
     uint DocumentSerial, Seq<(ObjectRevision Owner, Option<ObjectRevision> Installed)> Revisions, Seq<ObjectRevision> PendingRevisions, Option<Error> Refusal) {
-    public Seq<(Guid Owner, Option<Guid> Installed)> Processed
-        => Revisions.Map(static row => (row.Owner.Id, row.Installed.Map(static installed => installed.Id))).Strict();
-
     public Seq<Guid> Pending => PendingRevisions.Map(static revision => revision.Id).Strict();
 
     public Seq<Guid> Updated => Revisions.Choose(static row => row.Installed.Map(static installed => installed.Id)).Strict();
