@@ -1,5 +1,7 @@
 #include "appearance.hpp"
 
+#include <Accelerate/Accelerate.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -9,11 +11,12 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <utility>
+#include <type_traits>
 #include <vector>
 
 namespace test::appearance {
@@ -183,43 +186,21 @@ auto axes(const Plane& band) -> std::array<std::complex<double>, 2> {
     return {energy > 0.0 ? moments[0] / energy : 0.0, energy > 0.0 ? moments[1] / energy : 0.0};
 }
 
-auto transformed(std::vector<std::complex<float>> grid, std::size_t side) -> std::vector<std::complex<float>> {
-    const auto turned = [side](const std::vector<std::complex<float>>& source) {
-        return std::views::indices(source.size()) | std::views::transform([&](std::size_t at) { return source[at % side * side + at / side]; }) | std::ranges::to<std::vector>();
-    };
-    const auto rows = [side](std::vector<std::complex<float>> lines) {
-        std::vector<std::complex<float>> next(lines.size());
-        std::ranges::for_each(std::views::indices(static_cast<unsigned>(std::bit_width(side)) - 1U), [&](unsigned pass) {
-            const std::size_t span = side >> (pass + 1U);
-            const std::size_t stride = 1UZ << pass;
-            std::ranges::for_each(std::views::indices(span), [&](std::size_t wave) {
-                const auto turn = std::polar(1.0F, -std::numbers::pi_v<float> * static_cast<float>(wave) / static_cast<float>(span));
-                std::ranges::for_each(std::views::indices(side), [&](std::size_t line) {
-                    std::ranges::for_each(std::views::indices(stride), [&](std::size_t at) {
-                        const auto even = lines[line * side + at + stride * wave];
-                        const auto odd = lines[line * side + at + stride * (wave + span)];
-                        next[line * side + at + stride * 2U * wave] = even + odd;
-                        next[line * side + at + stride * (2U * wave + 1U)] = (even - odd) * turn;
-                    });
-                });
-            });
-            std::swap(lines, next);
-        });
-        return lines;
-    };
-    return turned(rows(turned(rows(std::move(grid)))));
-}
-
 auto repetition(const Plane& band) -> float {
     constexpr std::size_t near = 16U;
-    const auto spectrum = transformed(band.values | std::ranges::to<std::vector<std::complex<float>>>(), band.side);
-    const auto echoes = transformed(spectrum | std::views::transform([](std::complex<float> wave) static { return std::complex<float>{std::norm(wave)}; }) | std::ranges::to<std::vector>(), band.side);
-    const auto apart = [&](std::size_t at) {
-        const auto wrapped = [&](std::size_t lag) { return std::min(lag, band.side - lag); };
-        return wrapped(at % band.side) > near || wrapped(at / band.side) > near;
-    };
-    const float loudest = std::ranges::fold_left(std::views::indices(echoes.size()), 0.0F, [&](float peak, std::size_t at) { return apart(at) ? std::max(peak, echoes[at].real()) : peak; });
-    return loudest / std::max(echoes.front().real(), std::numeric_limits<float>::min());
+    const auto order = static_cast<vDSP_Length>(std::bit_width(band.side)) - 1U;
+    const std::unique_ptr<std::remove_pointer_t<FFTSetup>, std::constant_wrapper<vDSP_destroy_fftsetup>> setup{vDSP_create_fftsetup(order, kFFTRadix2)};
+    std::vector<float> echoes(band.values);
+    std::vector<float> imaginary(echoes.size());
+    const DSPSplitComplex grid{.realp = echoes.data(), .imagp = imaginary.data()};
+    vDSP_fft2d_zip(setup.get(), &grid, 1, 0, order, order, kFFTDirection_Forward);
+    vDSP_zvmags(&grid, 1, echoes.data(), 1, echoes.size());
+    std::ranges::fill(imaginary, 0.0F);
+    vDSP_fft2d_zip(setup.get(), &grid, 1, 0, order, order, kFFTDirection_Inverse);
+    const auto wrapped = [&](std::size_t lag) { return std::min(lag, band.side - lag); };
+    const auto apart = [&](std::size_t at) { return wrapped(at % band.side) > near || wrapped(at / band.side) > near; };
+    const float loudest = std::ranges::fold_left(std::views::indices(echoes.size()), 0.0F, [&](float peak, std::size_t at) { return apart(at) ? std::max(peak, echoes[at]) : peak; });
+    return loudest / std::max(echoes.front(), std::numeric_limits<float>::min());
 }
 
 auto quantiles(std::vector<float> values) -> std::array<float, levels> {
@@ -317,7 +298,7 @@ auto trusted(const Appearance& look, std::optional<const Appearance&> shine) -> 
     return found;
 }
 
-auto differences(const Appearance& reference, const Appearance& made) -> std::array<float, 11> {
+auto differences(const Appearance& reference, const Appearance& made) -> Differences {
     const auto both = std::views::zip(reference.octave, made.octave);
     const auto over = [&](std::invocable<const Octave&, const Octave&, Weighted> auto part) {
         return std::ranges::fold_left(both, Weighted{}, [&](Weighted held, const auto& pair) { return part(std::get<0>(pair), std::get<1>(pair), held); }).mean();
@@ -371,8 +352,8 @@ auto differences(const Appearance& reference, const Appearance& made) -> std::ar
     };
 }
 
-auto distance(const std::array<float, 11>& found) -> float {
-    return std::ranges::fold_left(found, Weighted{}, [](Weighted held, float value) static { return held.with(value, 1.0F); }).mean();
+auto Differences::distance() const -> float {
+    return std::ranges::fold_left(*this, Weighted{}, [](Weighted held, float value) static { return held.with(value, 1.0F); }).mean();
 }
 
 }

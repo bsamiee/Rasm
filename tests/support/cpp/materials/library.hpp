@@ -44,7 +44,7 @@ struct Region {
     scheduling_pace pace{};
 };
 
-struct Formed {
+struct Node {
     std::string stage;
     std::vector<std::byte> record;
     std::uint32_t before{};
@@ -69,20 +69,20 @@ struct Answer {
     std::string message;
 };
 
-class Bakery {
+class Library {
 public:
-    static auto open(std::span<const std::filesystem::path> beside = {}) -> std::expected<Bakery, metal::Compute_error>;
+    static auto open(std::span<const std::filesystem::path> beside = {}) -> std::expected<Library, metal::Compute_error>;
 
-    auto library() const [[clang::lifetimebound]] -> material_library&;
+    auto handle() const [[clang::lifetimebound]] -> material_library&;
     auto stages() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel>;
     auto usage() const -> material_usage;
-    auto chain(std::string_view name) const -> std::expected<std::vector<Formed>, metal::Compute_error>;
-    auto program(std::span<const Formed> chain) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
-    auto appearance(std::span<const Formed> chain) const -> std::expected<appearance::Appearance, metal::Compute_error>;
+    auto chain(std::string_view name) const -> std::expected<std::vector<Node>, metal::Compute_error>;
+    auto program(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
+    auto appearance(std::span<const Node> chain) const -> std::expected<appearance::Appearance, metal::Compute_error>;
 
 private:
-    explicit Bakery(std::shared_ptr<material_library> library) noexcept
+    explicit Library(std::shared_ptr<material_library> library) noexcept
         : library_{std::move(library)} {}
 
     std::shared_ptr<material_library> library_;
@@ -91,7 +91,7 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Item>
-auto viewed(const Item* _Nullable first, std::size_t count) -> std::span<const Item> {
+auto span_of(const Item* _Nullable first, std::size_t count) -> std::span<const Item> {
 #pragma clang unsafe_buffer_usage begin
     return {first, count};
 #pragma clang unsafe_buffer_usage end
@@ -104,11 +104,11 @@ auto answer(std::invocable<const material_error* _Nullable* _Nonnull> auto call)
     return {.status = status, .message = material_error_message_read(held.get())};
 }
 
-auto stall(std::string_view message) -> void;
+auto note_stall(std::string_view message) -> void;
 
-auto formed(const material_stage& stage, const material_preset& preset) -> Formed;
+auto node_of(const material_stage& stage, const material_preset& preset) -> Node;
 
-auto output(Region region) -> std::expected<id<MTLTexture>, metal::Compute_error>;
+auto target_for(Region region) -> std::expected<id<MTLTexture>, metal::Compute_error>;
 
 auto bake(material_program& program, Region region, id<MTLTexture> _Nonnull output, const material_environment& environment = {}) -> std::expected<void, metal::Compute_error>;
 
@@ -116,8 +116,8 @@ auto bake(material_program& program, Region region, const material_environment& 
 
 auto sample(material_program& program, std::size_t count) -> std::expected<std::vector<packed_float4>, metal::Compute_error>;
 
-auto nodes_of(std::span<const Formed> chain [[clang::lifetimebound]]) -> std::vector<material_node>;
+auto native_nodes(std::span<const Node> chain [[clang::lifetimebound]]) -> std::vector<material_node>;
 
-auto seen(const Baked& baked, std::size_t x, std::size_t y) -> std::array<float, 4>;
+auto color_and_roughness(const Baked& baked, std::size_t x, std::size_t y) -> std::array<float, 4>;
 
 }

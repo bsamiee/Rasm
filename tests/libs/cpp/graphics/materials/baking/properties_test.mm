@@ -31,7 +31,7 @@
 
 #include "graphics/materials/interface_digest.h"
 #include "graphics/scheduling/pace.h"
-#include "materials/bakery.hpp"
+#include "materials/library.hpp"
 #include "metal/compute_harness.hpp"
 
 namespace material {
@@ -40,11 +40,11 @@ namespace {
 
 using test::material::answer;
 using test::material::Baked;
-using test::material::Bakery;
-using test::material::Formed;
+using test::material::color_and_roughness;
+using test::material::Library;
+using test::material::Node;
 using test::material::Region;
-using test::material::seen;
-using test::material::viewed;
+using test::material::span_of;
 using test::metal::checked;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -66,7 +66,7 @@ constexpr material_environment weather{.passes = {.exposure = &sky, .weathering 
 
 struct Case {
     std::string name;
-    std::vector<Formed> chain;
+    std::vector<Node> chain;
 };
 
 struct Moments {
@@ -76,14 +76,14 @@ struct Moments {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto bakery() -> const Bakery& {
-    [[clang::no_destroy]] static const Bakery opened = checked(Bakery::open(std::array{test::metal::companion_library()}));
+auto library() -> const Library& {
+    [[clang::no_destroy]] static const Library opened = checked(Library::open(std::array{test::metal::companion_library()}));
     return opened;
 }
 
-auto chained(const material_stage& stage, Formed formed) -> std::vector<Formed> {
+auto chained(const material_stage& stage, Node formed) -> std::vector<Node> {
     auto chain = std::array{"specimen_ground/mineral", "specimen_ground/iron"} | std::views::take(stage.surfaces) | std::views::transform([](const char* name) static {
-        return checked(bakery().chain(name)).front();
+        return checked(library().chain(name)).front();
     }) | std::ranges::to<std::vector>();
     formed.before = 1U;
     formed.second = stage.surfaces == 2U ? 2U : 0U;
@@ -92,8 +92,8 @@ auto chained(const material_stage& stage, Formed formed) -> std::vector<Formed> 
 }
 
 auto cases_of(const material_stage& stage) -> std::vector<Case> {
-    return viewed(stage.presets, stage.preset_count) | std::views::transform([&](const material_preset& preset) {
-        return Case{.name = std::format("{}/{}", stage.name, preset.name), .chain = chained(stage, test::material::formed(stage, preset))};
+    return span_of(stage.presets, stage.preset_count) | std::views::transform([&](const material_preset& preset) {
+        return Case{.name = std::format("{}/{}", stage.name, preset.name), .chain = chained(stage, test::material::node_of(stage, preset))};
     }) | std::ranges::to<std::vector>();
 }
 
@@ -106,13 +106,13 @@ auto specimens() {
     const auto observe = [](NSDictionary<NSString*, id>* settings, float texel, std::array<float, 2> origin = {}, std::string_view ground = "specimen_ground/mineral") static {
         NSData* const text = [NSJSONSerialization dataWithJSONObject:@{@"formed" : @[ settings ]} options:0U error:nil];
         material_design* made = nullptr;
-        const auto read = answer([&](const material_error** error) { return material_design_read(&bakery().library(), static_cast<const char*>(text.bytes), text.length, &made, error); });
+        const auto read = answer([&](const material_error** error) { return material_design_read(&library().handle(), static_cast<const char*>(text.bytes), text.length, &made, error); });
         const std::unique_ptr<material_design, std::constant_wrapper<material_design_destroy>> design{made};
         INFO(read.message);
         REQUIRE(read.status == material_status_done);
         const auto& node = *material_design_graph_read(design.get())->nodes;
-        auto chain = checked(bakery().chain(ground));
-        chain.push_back({.stage = node.stage, .record = viewed(static_cast<const std::byte*>(node.record), node.size) | std::ranges::to<std::vector>(), .before = 1U});
+        auto chain = checked(library().chain(ground));
+        chain.push_back({.stage = node.stage, .record = span_of(static_cast<const std::byte*>(node.record), node.size) | std::ranges::to<std::vector>(), .before = 1U});
         return Specimen{
             .preset = {.name = std::format("{}/{}", node.stage, node.base), .chain = std::move(chain)},
             .region = {.origin = origin, .texel = texel, .width = first_square.width, .height = first_square.height, .pace = scheduling_pace_frame}
@@ -211,12 +211,12 @@ auto specimens() {
     };
 }
 
-auto cases() -> std::vector<Case> { return bakery().stages() | std::views::transform(cases_of) | std::views::join | std::ranges::to<std::vector>(); }
+auto cases() -> std::vector<Case> { return library().stages() | std::views::transform(cases_of) | std::views::join | std::ranges::to<std::vector>(); }
 
 auto each_case(std::invocable<const Case&, material_program&> auto check) -> void {
-    std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
+    std::ranges::for_each(library().stages(), [&](const material_stage& stage) {
         DYNAMIC_SECTION(stage.name) {
-            std::ranges::for_each(cases_of(stage), [&](const Case& tried) { check(tried, *checked(bakery().program(tried.chain))); });
+            std::ranges::for_each(cases_of(stage), [&](const Case& tried) { check(tried, *checked(library().program(tried.chain))); });
         }
     });
 }
@@ -224,9 +224,9 @@ auto each_case(std::invocable<const Case&, material_program&> auto check) -> voi
 auto baked(material_program& program, Region region) -> Baked { return checked(test::material::bake(program, region)); }
 
 auto spent(const auto& work) -> material_usage {
-    const double before = bakery().usage().seconds;
+    const double before = library().usage().seconds;
     checked(work().transform([](const auto&) static {}));
-    const auto after = bakery().usage();
+    const auto after = library().usage();
     return {.longest = after.longest, .seconds = after.seconds - before, .peak = after.peak};
 }
 
@@ -254,7 +254,7 @@ auto first_run_failure() -> std::string {
         };
         const auto [said, ready] = listened({});
         const auto silenced = [&] {
-            const auto report = said.ends_with(running) ? test::material::stall : test::metal::report;
+            const auto report = said.ends_with(running) ? test::material::note_stall : test::metal::report;
             report(std::format("silent since {}", said));
             kill(task.processIdentifier, SIGKILL);
             return EXIT_FAILURE;
@@ -281,7 +281,7 @@ auto limits_of(const material_parameter& control) -> std::vector<std::optional<d
     const std::array bounds{control.least, control.usual_least, control.usual_most, control.most};
     const auto values =
         control.case_count > 0U
-            ? viewed(control.cases, control.case_count) | std::views::transform([](const material_case& choice) static { return double(choice.value); }) | std::ranges::to<std::set<double>>()
+            ? span_of(control.cases, control.case_count) | std::views::transform([](const material_case& choice) static { return double(choice.value); }) | std::ranges::to<std::set<double>>()
             : bounds | std::views::filter([](double value) static { return std::isfinite(value); }) | std::ranges::to<std::set<double>>();
     return values.empty() ? std::vector{std::optional<double>{}} : values | std::ranges::to<std::vector<std::optional<double>>>();
 }
@@ -297,7 +297,7 @@ auto beyond(const material_parameter& control) -> std::vector<double> {
     return wrong | std::views::filter(stored) | std::ranges::to<std::vector>();
 }
 
-auto rewritten(std::vector<Formed> chain, const material_parameter& control, std::optional<double> value) -> std::vector<Formed> {
+auto rewritten(std::vector<Node> chain, const material_parameter& control, std::optional<double> value) -> std::vector<Node> {
     const bool real = control.scalar == material_scalar_float32;
     const std::size_t width = material_scalar_size(control.scalar);
     const auto stated = [&](double number) {
@@ -333,7 +333,7 @@ struct Examples {
         const auto present = [&](const material_parameter& field) {
             return std::ranges::any_of(record.subspan(field.offset, std::size_t{field.lanes} * material_scalar_size(field.scalar)), [](std::byte byte) static { return byte != std::byte{}; });
         };
-        const auto parameters = viewed(type->parameters, type->parameter_count);
+        const auto parameters = span_of(type->parameters, type->parameter_count);
         const auto count = std::ranges::count_if(parameters, present);
         const Example candidate{.count = count, .record = record};
         std::ranges::for_each(parameters | std::views::filter(present), [&](const material_parameter& field) {
@@ -356,16 +356,16 @@ auto examples_of(auto& index, std::string_view name) -> auto& {
 
 auto examples() {
     const material_stage* parts = nullptr;
-    const auto count = material_library_parts_read(&bakery().library(), &parts);
-    const auto definitions = std::views::concat(bakery().stages(), viewed(parts, count));
+    const auto count = material_library_parts_read(&library().handle(), &parts);
+    const auto definitions = std::views::concat(library().stages(), span_of(parts, count));
     auto index =
         definitions | std::views::transform([](const material_stage& stage) static { return std::pair{std::string_view{stage.name}, Examples{.type = &stage}}; }) | std::ranges::to<std::map>();
     std::ranges::for_each(index | std::views::values, [&](Examples& available) {
         const auto& stage = *available.type;
-        std::ranges::for_each(viewed(stage.presets, stage.preset_count), [&](const material_preset& preset) {
-            const auto record = viewed(static_cast<const std::byte*>(preset.record), stage.size);
+        std::ranges::for_each(span_of(stage.presets, stage.preset_count), [&](const material_preset& preset) {
+            const auto record = span_of(static_cast<const std::byte*>(preset.record), stage.size);
             available.include(record);
-            std::ranges::for_each(viewed(stage.members, stage.member_count), [&](const material_member& member) {
+            std::ranges::for_each(span_of(stage.members, stage.member_count), [&](const material_member& member) {
                 auto& part = examples_of(index, member.part);
                 part.include(record.subspan(member.offset, part.type->size));
             });
@@ -374,27 +374,27 @@ auto examples() {
     return index;
 }
 
-auto formed_part(std::vector<Formed> chain, const material_stage& stage, const material_parameter& requested, std::size_t variation = 0U) -> std::vector<Formed> {
+auto formed_part(std::vector<Node> chain, const material_stage& stage, const material_parameter& requested, std::size_t variation = 0U) -> std::vector<Node> {
     const std::string_view path{requested.path};
     [[clang::no_destroy]] static const auto index = examples();
     const auto contains = [&](const material_member& member) {
         const std::string_view name{member.path};
         return path.starts_with(name) && path.substr(name.size()).starts_with('.');
     };
-    const auto populate = [&](std::vector<Formed> made, const material_member& member) {
+    const auto populate = [&](std::vector<Node> made, const material_member& member) {
         const auto& available = examples_of(index, member.part);
         const auto& part = *available.type;
         const auto bytes = std::span{made.back().record}.subspan(member.offset, part.size);
         const bool present = std::ranges::any_of(bytes, [](std::byte held) static { return held != std::byte{}; });
         const auto sample = variation >= 2U ? available.containing(requested.offset - member.offset) : std::span<const std::byte>{};
         const auto preset = [&] {
-            const auto& choice = viewed(part.presets, part.preset_count)[variation % part.preset_count];
-            return viewed(static_cast<const std::byte*>(choice.record), part.size);
+            const auto& choice = span_of(part.presets, part.preset_count)[variation % part.preset_count];
+            return span_of(static_cast<const std::byte*>(choice.record), part.size);
         };
         const auto record = sample.empty() && part.preset_count > 0U && (!present || variation == 1U) ? preset() : sample;
         std::ranges::copy(record, bytes.begin());
         const auto initialize = [&] {
-            return std::ranges::fold_left(viewed(part.parameters, part.parameter_count), std::move(made), [&](std::vector<Formed> next, material_parameter control) {
+            return std::ranges::fold_left(span_of(part.parameters, part.parameter_count), std::move(made), [&](std::vector<Node> next, material_parameter control) {
                 control.offset += member.offset;
                 const double value = control.case_count > 0U ? double(control.cases->value) : std::clamp(0.0, control.least, control.most);
                 return rewritten(std::move(next), control, value);
@@ -404,7 +404,7 @@ auto formed_part(std::vector<Formed> chain, const material_stage& stage, const m
     };
     const auto whole = variation == 3U ? examples_of(index, stage.name).containing(requested.offset) : std::span<const std::byte>{};
     std::ranges::copy(whole, chain.back().record.begin());
-    auto formed = !whole.empty() ? std::move(chain) : std::ranges::fold_left(viewed(stage.members, stage.member_count) | std::views::filter(contains), std::move(chain), populate);
+    auto formed = !whole.empty() ? std::move(chain) : std::ranges::fold_left(span_of(stage.members, stage.member_count) | std::views::filter(contains), std::move(chain), populate);
     const auto adjacent = [&](const material_parameter& control) {
         const std::string_view field{control.path};
         const auto parent = field.substr(0U, field.rfind('.') + 1U);
@@ -412,7 +412,7 @@ auto formed_part(std::vector<Formed> chain, const material_stage& stage, const m
         const bool setting = control.scalar == material_scalar_float32 || (control.least == 0.0 && control.most == 1.0);
         return scalar && setting && path.starts_with(parent) && control.usual_least < control.usual_most;
     };
-    const auto activate = [&](std::vector<Formed> next, const material_parameter& control) {
+    const auto activate = [&](std::vector<Node> next, const material_parameter& control) {
         const auto bytes = std::span{next.back().record}.subspan(control.offset, material_scalar_size(control.scalar));
         const bool idle = std::ranges::all_of(bytes, [](std::byte value) static { return value == std::byte{}; });
         const bool real = control.scalar == material_scalar_float32;
@@ -422,7 +422,8 @@ auto formed_part(std::vector<Formed> chain, const material_stage& stage, const m
         const auto value = real ? std::lerp(low, high, variation == 1U ? 0.25 : 0.75) : 1.0;
         return idle ? rewritten(std::move(next), control, value) : std::move(next);
     };
-    return variation == 0U || variation == 3U ? std::move(formed) : std::ranges::fold_left(viewed(stage.parameters, stage.parameter_count) | std::views::filter(adjacent), std::move(formed), activate);
+    return variation == 0U || variation == 3U ? std::move(formed)
+                                              : std::ranges::fold_left(span_of(stage.parameters, stage.parameter_count) | std::views::filter(adjacent), std::move(formed), activate);
 }
 
 // --- [PICTURES]
@@ -452,7 +453,7 @@ auto violation(const Baked& picture) -> std::string {
         const auto found = std::ranges::find_if(spots, [&](std::size_t at) { return value(at) < channel.least - rounding || value(at) > channel.most + rounding || !std::isfinite(value(at)); });
         return found == spots.end() ? std::string{} : std::format("{} is {} beyond {} to {}; ", channel.name, value(*found), channel.least, channel.most);
     };
-    return bakery().channels()
+    return library().channels()
            | std::views::filter([](const material_channel& channel) static { return channel.property < Baked::lanes; })
            | std::views::transform(broken)
            | std::views::join
@@ -493,9 +494,9 @@ auto moments(const std::vector<double>& values) -> Moments {
     return {.mean = mean, .deviation = std::sqrt(std::ranges::fold_left(values, 0.0, [mean](double sum, double value) { return sum + (value - mean) * (value - mean); }) / count)};
 }
 
-auto reflectance(const Baked& picture, std::size_t x, std::size_t y) -> float { return seen(picture, x, y)[1]; }
+auto reflectance(const Baked& picture, std::size_t x, std::size_t y) -> float { return color_and_roughness(picture, x, y)[1]; }
 
-auto gloss(const Baked& picture, std::size_t x, std::size_t y) -> float { return seen(picture, x, y)[3]; }
+auto gloss(const Baked& picture, std::size_t x, std::size_t y) -> float { return color_and_roughness(picture, x, y)[3]; }
 
 auto level(const Baked& picture, std::size_t x, std::size_t y) -> float { return picture.at(material_property_height, x, y); }
 
@@ -512,13 +513,13 @@ TEST_CASE("the first small squares of a material end, bare, weathered and sample
             CHECK(spent(work).seconds > 0.0);
         };
         test::metal::report(std::format("{} forms\n", tried.name));
-        const auto program = checked(bakery().program(tried.chain));
+        const auto program = checked(library().program(tried.chain));
         runs([&] { return test::material::bake(*program, first_square); });
         runs([&] { return test::material::bake(*program, first_tile, weather); });
         test::metal::report(std::format("{}{}", tried.name, running));
-        const double before = bakery().usage().seconds;
+        const double before = library().usage().seconds;
         const auto samples = test::material::sample(*program, std::size_t{first_square.width} * first_square.height);
-        CHECK((tried.chain.back().stage == "material_weathering" ? !samples && samples.error().kind == test::metal::Compute_failure::feature : samples && bakery().usage().seconds > before));
+        CHECK((tried.chain.back().stage == "material_weathering" ? !samples && samples.error().kind == test::metal::Compute_failure::feature : samples && library().usage().seconds > before));
     });
 }
 
@@ -537,10 +538,10 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
     };
     const auto tried = cases();
     const auto costs = tried
-                       | std::views::transform([&](const Case& small) { return cost(small, [&] { return test::material::bake(*checked(bakery().program(small.chain)), first_square); }); })
+                       | std::views::transform([&](const Case& small) { return cost(small, [&] { return test::material::bake(*checked(library().program(small.chain)), first_square); }); })
                        | std::ranges::to<std::vector>();
     const Case& costliest = tried[static_cast<std::size_t>(std::ranges::max_element(costs) - costs.begin())];
-    const auto program = checked(bakery().program(costliest.chain));
+    const auto program = checked(library().program(costliest.chain));
     const auto grows = [&](const auto& work) {
         const double seconds = cost(costliest, work);
         CHECK(seconds > std::ranges::max(costs));
@@ -582,7 +583,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
 }
 
 TEST_CASE("every stage is listed once", "[refusals][materials]") {
-    const auto listed = bakery().stages();
+    const auto listed = library().stages();
     std::ranges::for_each(listed, [&](const material_stage& stage) {
         CAPTURE(stage.name);
         CHECK(std::ranges::count(listed, std::string_view{stage.name}, [](const material_stage& other) static { return std::string_view{other.name}; }) == 1);
@@ -591,20 +592,20 @@ TEST_CASE("every stage is listed once", "[refusals][materials]") {
 
 TEST_CASE("a control outside its limits forms no program", "[refusals][materials]") {
     std::size_t octaves = 0U;
-    std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
-        const auto controls = viewed(stage.parameters, stage.parameter_count);
+    std::ranges::for_each(library().stages(), [&](const material_stage& stage) {
+        const auto controls = span_of(stage.parameters, stage.parameter_count);
         REQUIRE(stage.preset_count > 0U);
-        const auto example = chained(stage, test::material::formed(stage, *stage.presets));
+        const auto example = chained(stage, test::material::node_of(stage, *stage.presets));
         std::ranges::for_each(controls, [&](const material_parameter& control) {
             const auto outside = beyond(control);
             const auto neutral = formed_part(example, stage, control);
             octaves += std::string_view{control.path}.ends_with("octaves") && !outside.empty() ? 1U : 0U;
             std::ranges::for_each(outside, [&](double value) {
                 const auto chain = rewritten(neutral, control, value);
-                const auto nodes = test::material::nodes_of(chain);
+                const auto nodes = test::material::native_nodes(chain);
                 const material_graph graph{.nodes = nodes.data(), .count = nodes.size(), .formed = 0U};
                 material_program* made = nullptr;
-                const auto given = answer([&](const material_error** error) { return material_program_create(&bakery().library(), &graph, &made, error); });
+                const auto given = answer([&](const material_error** error) { return material_program_create(&library().handle(), &graph, &made, error); });
                 const bool formed = made != nullptr;
                 material_program_destroy(made);
                 CAPTURE(stage.name, control.path, value, given.message);
@@ -621,17 +622,17 @@ TEST_CASE("a control outside its limits forms no program", "[refusals][materials
 
 TEST_CASE("two threads of one library bake what one thread bakes alone", "[native][gpu][materials]") {
     constexpr std::size_t stages = 8U;
-    const auto tried = bakery().stages()
+    const auto tried = library().stages()
                        | std::views::filter([](const material_stage& stage) static { return stage.preset_count > 0U; })
                        | std::views::take(stages)
                        | std::views::transform([](const material_stage& stage) static { return cases_of(stage).front(); })
                        | std::ranges::to<std::vector>();
-    const auto work = [&](const Bakery& from) {
+    const auto work = [&](const Library& from) {
         return tried
                | std::views::transform([&](const Case& each) { return from.program(each.chain).and_then([](const auto& program) static { return test::material::bake(*program, first_square); }); })
                | std::ranges::to<std::vector>();
     };
-    const auto shared = checked(Bakery::open(std::array{test::metal::companion_library()}));
+    const auto shared = checked(Library::open(std::array{test::metal::companion_library()}));
     std::array<std::vector<std::expected<Baked, test::metal::Compute_error>>, 2> together;
     {
         std::latch start{std::ssize(together)};
@@ -643,7 +644,7 @@ TEST_CASE("two threads of one library bake what one thread bakes alone", "[nativ
             }};
         });
     }
-    const auto alone = work(bakery());
+    const auto alone = work(library());
     REQUIRE(tried.size() == stages);
     std::ranges::for_each(std::views::indices(stages), [&](std::size_t at) {
         CAPTURE(tried[at].name);
@@ -705,7 +706,7 @@ TEST_CASE("the first column of a tile with the widest feather is the ground that
     constexpr std::uint32_t side = 256U;
     constexpr Region tile{.texel = 0x1p-8F, .width = side, .height = side, .overlap = 1.0F, .tiles = true};
     constexpr Region beyond{.origin = {side * tile.texel, 0.0F}, .texel = tile.texel, .width = side, .height = side, .tiles = true};
-    const auto program = checked(bakery().program(checked(bakery().chain("specimen_ground/mineral"))));
+    const auto program = checked(library().program(checked(library().chain("specimen_ground/mineral"))));
     const auto closed = baked(*program, tile);
     const auto following = baked(*program, beyond);
     const auto differs = [&](std::size_t property) {
@@ -719,7 +720,7 @@ TEST_CASE("the first column of a tile with the widest feather is the ground that
 
 TEST_CASE("closing a ground that already repeats changes nothing", "[native][gpu][materials]") {
     constexpr std::size_t side = 256U;
-    const auto program = checked(bakery().program(checked(bakery().chain("specimen_ground/mineral+material_weathering/wall_rain"))));
+    const auto program = checked(library().program(checked(library().chain("specimen_ground/mineral+material_weathering/wall_rain"))));
     const auto wall = [&](float overlap) { return baked(*program, {.texel = 0x1p-8F, .width = side, .height = side, .overlap = overlap, .tiles = true}); };
     const auto open = wall(0.0F);
     const auto closed = wall(0.125F);
@@ -806,8 +807,8 @@ TEST_CASE("slopes are the change of the height", "[native][gpu][materials]") {
 
 TEST_CASE("every control stays physical to its limits and changes the picture", "[native][gpu][sweep][materials]") {
     constexpr std::array texels{0x1p-9F, 0x1p-6F, 0x1p-12F, 0x1p-4F};
-    const auto worn = checked(bakery().chain("specimen_ground/abraded"));
-    std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
+    const auto worn = checked(library().chain("specimen_ground/abraded"));
+    std::ranges::for_each(library().stages(), [&](const material_stage& stage) {
         DYNAMIC_SECTION(stage.name) {
             const auto tried = cases_of(stage);
             REQUIRE_FALSE(tried.empty());
@@ -826,13 +827,13 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                                             : name == "material_flow" || name == "material_slabs"    ? "material_ground/carrara"
                                             : mill                                                   ? "material_metal/satin_copper"
                                                                                                      : "";
-            const auto under = support.empty() ? std::vector<Formed>{} : checked(bakery().chain(support));
-            const auto over = finish.empty() ? std::vector<Formed>{} : checked(bakery().chain(finish));
+            const auto under = support.empty() ? std::vector<Node>{} : checked(library().chain(support));
+            const auto over = finish.empty() ? std::vector<Node>{} : checked(library().chain(finish));
             struct View {
                 std::reference_wrapper<const Case> preset;
                 Region region;
-                std::span<const Formed> ground{};
-                std::span<const Formed> finish{};
+                std::span<const Node> ground{};
+                std::span<const Node> finish{};
                 std::size_t variation{};
             };
             const auto detail = [&](const Case& preset, float texel, float inset, std::size_t variation, bool edge, bool finished) {
@@ -841,8 +842,8 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                 return View{
                     .preset = preset,
                     .region = area,
-                    .ground = !panel || edge ? std::span{ground} : std::span<const Formed>{},
-                    .finish = !mill || finished ? std::span{over} : std::span<const Formed>{},
+                    .ground = !panel || edge ? std::span{ground} : std::span<const Node>{},
+                    .finish = !mill || finished ? std::span{over} : std::span<const Node>{},
                     .variation = variation
                 };
             };
@@ -861,13 +862,13 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                                   | std::views::filter([&](const auto& sample) { return sample.preset.chain.back().stage == name; })
                                   | std::views::transform([](const auto& sample) static { return View{.preset = sample.preset, .region = sample.region}; });
             const auto views = std::views::concat(scales, close, composed) | std::ranges::to<std::vector>();
-            const auto picture = [](const View& view, std::vector<Formed> chain) static {
+            const auto picture = [](const View& view, std::vector<Node> chain) static {
                 std::ranges::copy(view.ground, chain.begin());
-                std::ranges::for_each(view.finish, [&](Formed top) {
+                std::ranges::for_each(view.finish, [&](Node top) {
                     top.before = static_cast<std::uint32_t>(chain.size());
                     chain.push_back(std::move(top));
                 });
-                return baked(*checked(bakery().program(chain)), view.region);
+                return baked(*checked(library().program(chain)), view.region);
             };
             const auto plain =
                 views | std::views::take(std::ranges::ssize(scales)) | std::views::transform([&](const View& view) { return picture(view, view.preset.get().chain); }) | std::ranges::to<std::vector>();
@@ -880,7 +881,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                 Baked picture;
             };
             std::vector<Baseline> active(views.size());
-            const auto original = [&](std::size_t index, const std::vector<Formed>& chain) -> const Baked& {
+            const auto original = [&](std::size_t index, const std::vector<Node>& chain) -> const Baked& {
                 const auto& view = views[index];
                 const auto& record = chain.back().record;
                 auto& part = active[index];
@@ -893,7 +894,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                 return index < plain.size() && record == view.preset.get().chain.back().record ? plain[index] : record == part.record ? part.picture : formed();
             };
             std::map<std::string, bool> changed;
-            std::ranges::for_each(viewed(stage.parameters, stage.parameter_count), [&](const material_parameter& control) {
+            std::ranges::for_each(span_of(stage.parameters, stage.parameter_count), [&](const material_parameter& control) {
                 const std::string_view path{control.path};
                 bool& known = changed[unindexed(path)];
                 const auto limits = limits_of(control);
@@ -924,16 +925,16 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
 
 TEST_CASE("no two units share an identity", "[native][gpu][materials]") {
     constexpr std::size_t side = 512U;
-    const auto units = [](std::span<const Formed> chain, float texel) static {
+    const auto units = [](std::span<const Node> chain, float texel) static {
         const float middle = -0.5F * side * texel;
         const auto picture =
-            baked(*checked(bakery().program(chain)), {.origin = {middle, middle}, .texel = texel, .width = side, .height = side, .row_mask = material_stored_rows(material_property_element)});
+            baked(*checked(library().program(chain)), {.origin = {middle, middle}, .texel = texel, .width = side, .height = side, .row_mask = material_stored_rows(material_property_element)});
         return std::views::indices(side * side) | std::views::transform([&](std::size_t at) {
             const auto half = [&](std::size_t lane) { return static_cast<std::uint32_t>(picture.at(material_property_element + lane, at % side, at / side)); };
             return half(0U) | half(1U) << 16U;
         }) | std::ranges::to<std::vector>();
     };
-    const auto grid = [&](std::string_view name, float texel) { return units(checked(bakery().chain(name)), texel); };
+    const auto grid = [&](std::string_view name, float texel) { return units(checked(library().chain(name)), texel); };
     const auto tiled = [&](std::span<const std::uint32_t> keys, std::size_t pitch) {
         CAPTURE(pitch);
         const auto span = side / pitch;
@@ -952,8 +953,8 @@ TEST_CASE("no two units share an identity", "[native][gpu][materials]") {
     const auto iron = grid("specimen_ground/iron", step);
     tiled(mineral, 16U);
     tiled(iron, 8U);
-    const auto mixture = std::ranges::find(bakery().stages(), std::string_view{"material_mixture"}, &material_stage::name);
-    REQUIRE(mixture != bakery().stages().end());
+    const auto mixture = std::ranges::find(library().stages(), std::string_view{"material_mixture"}, &material_stage::name);
+    REQUIRE(mixture != library().stages().end());
     std::ranges::for_each(cases_of(*mixture), [&](const Case& tried) {
         CAPTURE(tried.name);
         const auto mixed = units(tried.chain, step);

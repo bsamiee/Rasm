@@ -1,4 +1,4 @@
-#include "bakery.hpp"
+#include "library.hpp"
 
 #import <Foundation/Foundation.h>
 
@@ -22,13 +22,13 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::string_view stalled = "/tmp/metal-command-stalled";
+constexpr std::string_view stall_note = "/tmp/metal-command-stalled";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
     const auto end = [&] -> std::expected<void, Compute_error> {
-        stall(given.message);
+        note_stall(given.message);
         std::_Exit(EXIT_FAILURE);
     };
     return given.status == material_status_stalled ? end()
@@ -46,9 +46,9 @@ auto named(auto listed, std::string_view name) -> std::optional<typename decltyp
 
 // --- [LIBRARY]
 
-auto Bakery::open(std::span<const std::filesystem::path> beside) -> std::expected<Bakery, Compute_error> {
+auto Library::open(std::span<const std::filesystem::path> beside) -> std::expected<Library, Compute_error> {
     const auto idle = metal::require(
-        !std::filesystem::exists(stalled), Compute_failure::command, std::format("a command that never ended is noted in {} and may still hold the GPU, so restart this Mac first", stalled));
+        !std::filesystem::exists(stall_note), Compute_failure::command, std::format("a command that never ended is noted in {} and may still hold the GPU, so restart this Mac first", stall_note));
     return idle.and_then(metal::default_device).and_then([&](id<MTLDevice> device) {
         std::vector<std::filesystem::path> paths{MATERIAL_SHADERS};
         paths.append_range(beside);
@@ -56,56 +56,56 @@ auto Bakery::open(std::span<const std::filesystem::path> beside) -> std::expecte
         material_library* made = nullptr;
         return accepted(answer([&](const material_error** error) {
             return material_library_open(materials_interface_digest, (__bridge void*)device, shaders.data(), shaders.size(), nullptr, &made, error);
-        })).transform([&] { return Bakery{std::shared_ptr<material_library>{made, material_library_destroy}}; });
+        })).transform([&] { return Library{std::shared_ptr<material_library>{made, material_library_destroy}}; });
     });
 }
 
-auto Bakery::library() const -> material_library& { return *library_; }
+auto Library::handle() const -> material_library& { return *library_; }
 
-auto Bakery::stages() const -> std::span<const material_stage> {
+auto Library::stages() const -> std::span<const material_stage> {
     const material_stage* listed = nullptr;
-    const std::size_t count = material_library_stages_read(&library(), &listed);
-    return viewed(listed, count);
+    const std::size_t count = material_library_stages_read(&handle(), &listed);
+    return span_of(listed, count);
 }
 
-auto Bakery::channels() const -> std::span<const material_channel> {
+auto Library::channels() const -> std::span<const material_channel> {
     const material_channel* listed = nullptr;
-    const std::size_t count = material_library_channels_read(&library(), &listed);
-    return viewed(listed, count);
+    const std::size_t count = material_library_channels_read(&handle(), &listed);
+    return span_of(listed, count);
 }
 
-auto Bakery::usage() const -> material_usage { return material_library_usage_read(&library()); }
+auto Library::usage() const -> material_usage { return material_library_usage_read(&handle()); }
 
 // --- [PROGRAMS]
 
-auto Bakery::chain(std::string_view name) const -> std::expected<std::vector<Formed>, Compute_error> {
+auto Library::chain(std::string_view name) const -> std::expected<std::vector<Node>, Compute_error> {
     const auto links = std::views::split(name, '+') | std::views::transform([](auto&& part) static { return std::string_view{part}; }) | std::ranges::to<std::vector>();
-    return data::outcomes::traverse(std::views::indices(links.size()), [&](std::size_t at) -> std::expected<Formed, Compute_error> {
+    return data::outcomes::traverse(std::views::indices(links.size()), [&](std::size_t at) -> std::expected<Node, Compute_error> {
         const auto link = links[at];
         const auto cut = std::min(link.find('/'), link.size());
         auto placed = named(stages(), link.substr(0U, cut)).and_then([&](const material_stage& stage) {
-            return named(viewed(stage.presets, stage.preset_count), link.substr(std::min(cut + 1U, link.size()))).transform([&](const material_preset& preset) {
-                auto next = formed(stage, preset);
+            return named(span_of(stage.presets, stage.preset_count), link.substr(std::min(cut + 1U, link.size()))).transform([&](const material_preset& preset) {
+                auto next = node_of(stage, preset);
                 next.before = static_cast<std::uint32_t>(at);
                 return next;
             });
         });
-        return placed ? std::expected<Formed, Compute_error>{*std::move(placed)} : metal::failure(Compute_failure::function, std::format("{} names no preset", link));
+        return placed ? std::expected<Node, Compute_error>{*std::move(placed)} : metal::failure(Compute_failure::function, std::format("{} names no preset", link));
     });
 }
 
-auto Bakery::program(std::span<const Formed> chain) const -> std::expected<std::shared_ptr<material_program>, Compute_error> {
-    const auto nodes = nodes_of(chain);
+auto Library::program(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_program>, Compute_error> {
+    const auto nodes = native_nodes(chain);
     const material_graph graph{.nodes = nodes.data(), .count = nodes.size(), .formed = 0U};
     material_program* made = nullptr;
-    return accepted(answer([&](const material_error** error) { return material_program_create(&library(), &graph, &made, error); })).transform([&] {
+    return accepted(answer([&](const material_error** error) { return material_program_create(&handle(), &graph, &made, error); })).transform([&] {
         return std::shared_ptr<material_program>{made, material_program_destroy};
     });
 }
 
 // --- [BAKING]
 
-auto output(Region region) -> std::expected<id<MTLTexture>, Compute_error> {
+auto target_for(Region region) -> std::expected<id<MTLTexture>, Compute_error> {
     MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:region.width height:region.height mipmapped:NO];
     descriptor.textureType = MTLTextureType2DArray;
     descriptor.arrayLength = static_cast<NSUInteger>(std::popcount(region.row_mask));
@@ -138,7 +138,7 @@ auto bake(material_program& program, Region region, id<MTLTexture> output, const
 
 auto bake(material_program& program, Region region, const material_environment& environment) -> std::expected<Baked, Compute_error> {
     @autoreleasepool {
-        return output(region).and_then([&](id<MTLTexture> texture) {
+        return target_for(region).and_then([&](id<MTLTexture> texture) {
             return bake(program, region, texture, environment).transform([&] {
                 const std::size_t line = region.width * Baked::row;
                 Baked baked{.region = region, .values = std::vector<float>(line * region.height * texture.arrayLength)};
@@ -171,7 +171,7 @@ auto sample(material_program& program, std::size_t count) -> std::expected<std::
     }
 }
 
-auto Bakery::appearance(std::span<const Formed> chain) const -> std::expected<appearance::Appearance, Compute_error> {
+auto Library::appearance(std::span<const Node> chain) const -> std::expected<appearance::Appearance, Compute_error> {
     constexpr std::uint32_t side = 1024U;
     constexpr auto rows = material_stored_rows(material_property_base,
         material_property_conductor,
@@ -190,7 +190,7 @@ auto Bakery::appearance(std::span<const Formed> chain) const -> std::expected<ap
                 };
                 const auto level = [](const Baked& from, std::size_t x, std::size_t y) static { return from.at(material_property_coat_height, x, y); };
                 constexpr auto sound = [](float value) static { return std::isfinite(value); };
-                appearance::Window made{.texel = texel, .side = side, .color = over(seen), .height = over(level)};
+                appearance::Window made{.texel = texel, .side = side, .color = over(color_and_roughness), .height = over(level)};
                 const auto pixels = std::views::indices(made.height.size());
                 const auto bad = std::ranges::find_if_not(pixels, [&](std::size_t at) { return sound(made.height[at]) && std::ranges::all_of(made.color[at], sound); });
                 return bad == pixels.end()
@@ -208,23 +208,23 @@ auto Bakery::appearance(std::span<const Formed> chain) const -> std::expected<ap
 
 // --- [READING]
 
-auto stall(std::string_view message) -> void {
+auto note_stall(std::string_view message) -> void {
     const auto line = std::format("{}\n", message);
     metal::report(line);
-    [metal::ns_string(line) writeToFile:metal::ns_string(stalled) atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    [metal::ns_string(line) writeToFile:metal::ns_string(stall_note) atomically:NO encoding:NSUTF8StringEncoding error:nil];
 }
 
-auto formed(const material_stage& stage, const material_preset& preset) -> Formed {
-    return {.stage = stage.name, .record = viewed(static_cast<const std::byte*>(preset.record), stage.size) | std::ranges::to<std::vector>()};
+auto node_of(const material_stage& stage, const material_preset& preset) -> Node {
+    return {.stage = stage.name, .record = span_of(static_cast<const std::byte*>(preset.record), stage.size) | std::ranges::to<std::vector>()};
 }
 
-auto nodes_of(std::span<const Formed> chain) -> std::vector<material_node> {
-    return chain | std::views::transform([](const Formed& link) static {
+auto native_nodes(std::span<const Node> chain) -> std::vector<material_node> {
+    return chain | std::views::transform([](const Node& link) static {
         return material_node{.stage = link.stage.c_str(), .record = link.record.data(), .size = link.record.size(), .before = link.before, .second = link.second};
     }) | std::ranges::to<std::vector>();
 }
 
-auto seen(const Baked& baked, std::size_t x, std::size_t y) -> std::array<float, 4> {
+auto color_and_roughness(const Baked& baked, std::size_t x, std::size_t y) -> std::array<float, 4> {
     const auto lane = [&](std::size_t property) { return baked.at(property, x, y); };
     const auto color = [&](std::size_t band) {
         const float body = lane(material_property_base + band) * lane(material_property_base + 3U);
