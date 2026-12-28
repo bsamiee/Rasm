@@ -9,7 +9,7 @@ find_package(Eigen3 CONFIG REQUIRED GLOBAL)
 add_library(${PROJECT_NAME} SHARED curvature.cpp)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_26)
 target_compile_options(${PROJECT_NAME} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>")
-target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES curvature.h INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap)
+target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PRIVATE Eigen3::Eigen)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
