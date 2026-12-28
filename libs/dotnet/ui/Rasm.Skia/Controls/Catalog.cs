@@ -76,9 +76,9 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     Empty with { BoxSizing = sticky },
                     .. states.Map((held, col) => Cell(Label(held.Name, StyleRole.Header, TypeRole.Label), held.Key, held.Name, PhysicalAxis.Horizontal, col + 1)),
                 ])) : None;
-            return new Scroll(PhysicalAxis.Horizontal, new PanelPage(heading, tiers.Map(TierRow)) {
-                StickyHeading = true,
-                HeaderExtras = Headers ? [Divider(PhysicalAxis.Vertical)] : [],
+            return new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical, [
+                .. heading.ToSeq(), .. Headers ? Seq<View>(Divider(PhysicalAxis.Vertical)) : [], new PanelPage(tiers.Map(TierRow)).Grown(),
+            ]) {
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Grid,
                     Label = Spoken.Label.IfNone(nameof(Catalog)),

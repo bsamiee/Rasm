@@ -72,8 +72,8 @@ internal static class MaterialBar {
 
     internal static Group<StudioState> Material { get; } = new([.. s_actions, s_stored]) { Name = "Material", Key = new Key.Named(nameof(Subject)) };
 
-    internal static Pane<StudioState> Overlay { get; } = Pane.Overlay<StudioState>("Material Studio",
-        new Place.Floating(UnitPoint.Bottom, UnitPoint.BottomTrailing, UnitPoint.BottomLeading) { Region = Region.Active, Movable = true }, Drawn) with {
+    internal static Pane<StudioState> Overlay { get; } = new("Material Studio",
+        new Place.Floating(UnitPoint.Bottom, UnitPoint.BottomTrailing, UnitPoint.BottomLeading) { Region = Region.Active, Movable = true }, Drawn) {
         Tier = Tier.Strip,
         Style = StyleRole.Flex,
         Focus = Material.Key,

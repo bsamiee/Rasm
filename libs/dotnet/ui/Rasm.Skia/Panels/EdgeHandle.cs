@@ -14,7 +14,7 @@ namespace Rasm.Skia.Panels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record EdgeHandle : View.Component {
+internal sealed record EdgeHandle : View.Component {
     public Bound<PanelState> Panel { get; init; }
     public Side Side { get; init; }
 
