@@ -13,8 +13,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint boolean_visits = 512U;
-constexpr constant uint boolean_members = 16U;
-constexpr constant uint boolean_layer_visits = 3U * 3U * boolean_members + 2U;
+constexpr constant uint boolean_members = 4U;
+constexpr constant uint boolean_layer_visits = 6U * 6U * boolean_members + 2U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,15 +52,12 @@ struct Boolean_model {
         return float2(metal::sqrt(M_PI_4_F * moment.x), metal::powr(moment.y * moment.y / (moment.x * moment.x * moment.x), 1.5F) / metal::max(kept, FLT_EPSILON) - float(staggered));
     }
 
-    auto within(const uint visits, const Surface_location at) const -> Boolean_model {
-        const float area = moments().x;
-        const float3 margin = at.span();
-        const float2 pitch = Lattice_repeat::fitted(float2(metal::length(float3(at.sides[0])), metal::length(float3(at.sides[1]))), float2(cell_width * size)).pitch;
-        const uint side = 1U + Steps<boolean_visits>(metal::ceil((size * (1.0F + stray) + metal::max(margin.x, margin.y)) / metal::min3(pitch.x, pitch.y, cell_width * size))).count;
-        const uint cells = side * side;
-        const uint layers = metal::clamp(Steps<most_levels>(metal::ceil(share / area)).count, 1U, metal::max(visits / (2U * cells + 2U), 1U));
-        const uint members = metal::min(boolean_members, (visits / layers - 2U) / cells);
-        return with<&Boolean_model::share, &Boolean_model::ratio, &Boolean_model::levels>(*this, metal::min(share, float(members * layers) * disc * area), 1.0F, layers);
+    MEANING("The model with no more over a point than a search of so many visits finds all of") auto within(const uint visits, const Surface_location at) const -> Boolean_model {
+        constexpr float spare = 3.0F;
+        const float3 pixel = at.span();
+        const float side = metal::sqrt(float(visits - 2U) / float(boolean_members)) - spare;
+        const float crowding = cell_width * side / (1.0F + stray + metal::max(pixel.x, pixel.y) / size);
+        return with<&Boolean_model::share>(*this, metal::min(share, float(boolean_members) * disc * moments().x * crowding * crowding));
     }
 };
 
