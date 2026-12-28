@@ -84,11 +84,11 @@ internal static class Streams {
                from image in scope.Produced(node, extent, shown => scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), shown, [last]))
                select new Made(image);
 
-        IO<Unit> Taken(GraphicsStream stream, int behind, int way, double interval, Seq<PlannedSource> into) {
+        IO<Unit> Taken(GraphicsStream stream, int behind, int way, double interval, Seq<PlannedSource> outputs) {
             PixelExtent size = behind is 0 ? extent : frame.Passing.IfNone(extent);
             return from at in IO.lift(behind is 0 ? frame : frame.Earlier(frame.Number - way * behind))
                    from operation in IO.lift(() => Stated(at, size, scope.Stands, interval))
-                   from recorded in scope.Record(operation.Following(follows: true, stream), size, into)
+                   from recorded in scope.Record(operation.Following(follows: true, stream), size, outputs)
                    select unit;
         }
     }

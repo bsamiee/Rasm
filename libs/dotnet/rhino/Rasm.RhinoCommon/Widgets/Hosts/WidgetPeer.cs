@@ -194,7 +194,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         => (IO.lift(() => {
             Volatile.Write(ref _closing, true);
             _ = (_focus.Release(), _field.Release(), Pointed(None));
-        }) >> cameras.Adopt([]).Bind(_ => _captures.ValueIO.Bind(held => held.Keys.IterM(hold => Interrupted(hold).Map(unit).Ensuring(Canceled(hold).Map(unit))))).OnMainThread;
+        }) >> cameras.Adopt([]).Bind(_ => _captures.ValueIO.Bind(held => held.Keys.IterM(hold => Interrupted(hold).Map(unit).Ensuring(Canceled(hold).Map(unit)))))).OnMainThread;
 
     private IO<Unit> Add((Widget Widget, WidgetState<TState> State) initial)
         => from first in Lower(initial, _requested)
