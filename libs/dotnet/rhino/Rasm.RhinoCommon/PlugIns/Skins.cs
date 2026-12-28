@@ -146,7 +146,7 @@ public sealed class SkinBody {
     public void ShowSplash()
         => ignore(Application.Instance is null || _splash.Value.IsSome || (Skin.HasBootSplash && !_definition.ReplaceBootSplash)
             ? unit
-            : Run((Scopes.Replace(_splash, Splashed).Scoped() >> IO.lift(Skin.DismissBootSplash)).OnMainThread));
+            : Run(Scopes.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(Skin.DismissBootSplash)).OnMainThread));
 
     public void HideSplash() => ignore(Run(Scopes.Clear(_splash).Scoped().OnMainThread));
 
