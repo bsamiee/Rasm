@@ -218,7 +218,7 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
                 const auto resolved = [&] {
                     const float2 offset(repeat * (metal::fract((distance - beginning) / repeat + 0.5F) - 0.5F), beside);
                     const float scale = 2.0F / round;
-                    return disc_moments(scale * offset, scale * float2(place.distance.x, place.across.x), scale * float2(place.distance.y, place.across.y)).covered().value;
+                    return disc_moments(scale * offset, scale * float2(place.along.x, place.across.x), scale * float2(place.along.y, place.across.y)).covered().value;
                 };
                 return crowded < 1.0F && round > 0.0F ? resolved() : 0.0F;
             };
