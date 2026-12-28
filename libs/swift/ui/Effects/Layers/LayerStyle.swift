@@ -133,9 +133,10 @@ public import SwiftUI
             (row.first_knot, row.knot_count, row.line) = (UInt32(held.knots.count), UInt32(curve.count), drawn == nil ? 0 : UInt32(held.lines.count + 1))
             (row.ink, row.first_color, row.pull) = (own.ink, UInt32(tones.count), Float(own.pull))
         }
-        return StyleRows(
-            styles: held.styles + [row], lines: held.lines + [drawn?.line].compactMap(\.self), knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) },
-            colors: tones + (own.ink == effect_layer_ink_regions ? own.colors : []).map { color in color.displayP3(in: context) })
+        let strokes: [effect_layer_line] = drawn.map { drawn in [drawn.line] } ?? []
+        let knots: [field_knot] = curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) }
+        let regions: [SIMD4<Float>] = own.ink == effect_layer_ink_regions ? own.colors.map { color in color.displayP3(in: context) } : []
+        return StyleRows(styles: held.styles + [row], lines: held.lines + strokes, knots: held.knots + knots, colors: tones + regions)
     }
 }
 

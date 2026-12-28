@@ -50,13 +50,13 @@ internal import ShadingLayout
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let arena = RecordArena()
-        let lowered = unsafe lowered(in: frame, by: arena)
-        let (body, rows, reach) = unsafe withExtendedLifetime(arena) { unsafe lowered.layer.laid(in: frame.bounds.size) }
+        let (layer, colors, refusals) = unsafe lowered(in: frame, by: arena)
+        let (body, rows, reach) = unsafe withExtendedLifetime(arena) { unsafe layer.laid(in: frame.bounds.size) }
         let (beside, pixel) = (beside, Float(frame.context.pixelLength))
         func drawn<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = [], refusal: RenderingError? = nil) -> EffectDraw {
             EffectDraw(
-                record, members: members, payload: RecordRows(bytes: rows), colors: lowered.colors, picture: beside.picture, reach: .square(max(reach.read, pixel)),
-                spread: .square(max(reach.thrown, pixel)), refusal: beside.refusal ?? refusal, refusals: lowered.refusals)
+                record, members: members, payload: RecordRows(bytes: rows), colors: colors, picture: beside.picture, reach: .square(max(reach.read, pixel)),
+                spread: .square(max(reach.thrown, pixel)), refusal: beside.refusal ?? refusal, refusals: refusals)
         }
         var draw =
             switch unsafe (finish(over: body, in: frame), surface) {

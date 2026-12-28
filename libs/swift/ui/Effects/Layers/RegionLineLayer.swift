@@ -147,11 +147,13 @@ private struct RegionStrand: Equatable, Sendable {
             let (waves, heading) = (abs(wave.turns.z), CGVector(dx: CGFloat(wave.heading.x), dy: CGFloat(wave.heading.y)))
             let side = max(region.width, region.height, 1)
             let beyond = max(bounds.width / max(region.width, 1), bounds.height / max(region.height, 1))
-            let count = (Float(beyond * (abs(heading.dx) + abs(heading.dy))) * waves + 2 * abs(wave.drift)).rounded(.up)
+            let shown = Float(beyond * (abs(heading.dx) + abs(heading.dy)))
+            let count = (shown * waves + 2 * abs(wave.drift)).rounded(.up)
             let (length, turned) = (side * CGFloat(count / waves), wave.turns.z < 0 ? -count : count)
             let (sheet, stretched) = (CAGradientLayer(), CALayer())
             sheet.colors = colors(from: start - turned / 2, by: turned, steps: Int(count) * Self.steps)
-            (sheet.startPoint, sheet.endPoint) = (CGPoint(x: 0.5 - heading.dx / 2, y: 0.5 - heading.dy / 2), CGPoint(x: 0.5 + heading.dx / 2, y: 0.5 + heading.dy / 2))
+            sheet.startPoint = CGPoint(x: 0.5 - heading.dx / 2, y: 0.5 - heading.dy / 2)
+            sheet.endPoint = CGPoint(x: 0.5 + heading.dx / 2, y: 0.5 + heading.dy / 2)
             (sheet.bounds, sheet.position) = (CGRect(x: 0, y: 0, width: length, height: length), CGPoint(x: side / 2, y: side / 2))
             let shift = -side * CGFloat(way / wave.turns.z)
             play(#keyPath(CALayer.position), NSValue(point: CGPoint(x: heading.dx * shift, y: heading.dy * shift)), sheet)
@@ -169,7 +171,8 @@ private struct RegionStrand: Equatable, Sendable {
             let from = Double(wave.drift * line.phase) * (wave.period > 0 ? count : 1) - Double(wave.offset)
             lit.sublayers = (length > 0 ? line.stretches : []).map { stretch in
                 let (band, isDashed) = (stroke(wider: shed, opacity: stretch.opacity, in: bounds, scale: drawing.scale), stretch.length < 1)
-                band.lineDashPattern = isDashed ? [NSNumber(value: stretch.length * turn), NSNumber(value: (1 - stretch.length) * turn)] : nil
+                let dashes: [Double] = [stretch.length * turn, (1 - stretch.length) * turn]
+                band.lineDashPattern = isDashed ? dashes.map { length in NSNumber(value: length) } : nil
                 band.lineDashPhase = CGFloat((from - stretch.start) * turn)
                 play(#keyPath(CAShapeLayer.lineDashPhase), isDashed ? laps * length : nil, band)
                 return band

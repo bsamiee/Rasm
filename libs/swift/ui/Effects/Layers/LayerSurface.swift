@@ -44,7 +44,8 @@ internal import SwiftUI
     fileprivate func slope(in frame: EffectFrame) -> SIMD2<Float> {
         let share = toward?.share(in: frame) ?? SIMD2(repeating: 0.5)
         let swing = Angle(degrees: 360 * frame.context.cycle(cyclesPerSecond)).direction * Float(rocking)
-        return SIMD2(Float(lean.dx), Float(lean.dy)) + Float(reach) * (1 - 2 * share) + swing
+        let (still, turned): (SIMD2<Float>, SIMD2<Float>) = (SIMD2(Float(lean.dx), Float(lean.dy)), 1 - 2 * share)
+        return still + Float(reach) * turned + swing
     }
 }
 
