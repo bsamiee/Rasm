@@ -23,7 +23,7 @@ public readonly record struct RoughnessLobe(float Roughness, float Anisotropy, O
 internal sealed record Derivation(Func<material_texel, Vector4> Value, Seq<(material_property Property, Func<material_texel, Vector4, Vector4> Value)> Inverse) {
     internal static Derivation Color { get; } = new(
         static texel => new Vector4(texel.surface.WeightedBase, texel.surface.opacity), [
-            (material_property.@base, static (_, color) => color with { W = 1f }),
+            (material_property.@base, static (texel, color) => new Vector4(color.AsVector3() / Vector3.Max(texel.surface.Returned, new Vector3(1e-3f)), 1f)),
             (material_property.conductor, static (texel, color) => color with { W = texel.surface.conductor[3] }),
             (material_property.geometry_opacity, static (_, color) => new Vector4(color.W, 0f, 0f, 0f)),
         ]);
@@ -102,7 +102,11 @@ public static class MaterialTexels {
     }
 
     extension(metal_surface_properties surface) {
-        public Vector3 WeightedBase => surface_color(surface.@base.AsVector4(), surface.conductor.AsVector4(), surface.conductor_weight);
+        public Vector3 WeightedBase
+            => surface_color(surface.@base.AsVector4(), surface.conductor.AsVector4(), surface.conductor_weight, surface.haze.AsVector4(), surface.haze_within);
+
+        [Description("Share of its base color a body shows with the haze from inside it, 1 where that haze is white or absent")]
+        public Vector3 Returned => surface_color(Vector4.One, Vector4.Zero, 0f, surface.haze.AsVector4(), surface.haze_within);
 
         public material_highlight Core => Stated(surface.roughness, surface.anisotropy);
 
@@ -110,7 +114,13 @@ public static class MaterialTexels {
 
         public material_highlight Coat => Stated(surface.coat_roughness, surface.coat_anisotropy);
 
-        public material_highlight Highlight => material_highlight_joined(surface.Core, surface.Haze, (surface.haze[0] + surface.haze[1] + surface.haze[2]) / 3f * surface.haze[3]);
+        public material_highlight Highlight {
+            get {
+                float haze = (surface.haze[0] + surface.haze[1] + surface.haze[2]) / 3f * surface.haze[3];
+                float within = haze * surface.haze_within;
+                return material_highlight_joined(surface.Core, surface.Haze, within < 1f ? (haze - within) / (1f - within) : 0f);
+            }
+        }
 
         public RoughnessLobe SpecularLobe => RoughnessLobe.Of(surface.Highlight);
 

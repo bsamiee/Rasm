@@ -38,6 +38,18 @@ public sealed class MaterialMapsTests {
         lobe.Tangent.Iter(tangent => Assert.Equal(degrees, tangent.Degrees, 1e-3));
     }
 
+    [Theory]
+    [InlineData(0f, 0.2f, 0.2f, 0.506088f)]
+    [InlineData(0.5f, 0.15f, 0.1f, 0.458690f)]
+    [InlineData(1f, 0.1f, 0f, 0.2f)]
+    public void HazeFromInsideTheBodyTintsTheColorAndLeavesTheJoinedHighlight(float within, float green, float blue, float roughness) {
+        material_texel texel = material_texel.Unformed.With(material_property.@base, [0.2f, 0.2f, 0.2f, 1f]).With(material_property.specular_roughness, [0.2f])
+            .With(material_property.haze, [1f, 0.5f, 0f, 1f]).With(material_property.haze_roughness, [0.6f]).With(material_property.haze_within, [within]);
+
+        Expect.Close(new(0.2f, green, blue, 1f), texel.Values(material_property.color), 1e-5f);
+        Expect.Close([roughness], [texel.Values(material_property.joined_roughness).X], 1e-5f);
+    }
+
     [Fact]
     public void PicturesOfAColorBecomeLinearWhereMeasuredPropertiesKeepTheirSamples() {
         MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty, [
