@@ -218,6 +218,7 @@ Metal compilation:
 - `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
 - `MetalShaderPlugin` excludes native kernels already compiled into a Swift dependency's metallib. It knows such a dependency by its `Metal/` folder or its use of `shaderInterfaceDigest`
 - `MetalShaderPlugin` digests imported native module headers, stamps `layout_<digest>` into the metallib, and writes `shaderInterfaceDigest`
+- Shaders of another package that uses `MetalShaderPlugin` include `graphics/...` and `view.h` as ours do, and compile with our `metal.cfg` unless that package holds `.config/metal.cfg`
 - Pass `ShaderBundle(.module, digest: shaderInterfaceDigest)` as `bundle:`. `PipelineLibrary` refuses a metallib built from other headers
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
@@ -362,6 +363,12 @@ Add shaders to a target:
 2. Add `exclude: ["Metal"]` and `plugins: ["MetalShaderPlugin"]` to its `library(...)` call
 3. Scope math or debug rows to it in `xcode.xcconfig` as `MTL_<SETTING>[target=*_<Module>]` where it departs from `UseLanguageDefault`
 4. Run `nx sync`
+
+Add an effect from another package:
+1. Give the target `Effects` as a dependency, `exclude: ["Metal"]` and `plugins: [.plugin(name: "MetalShaderPlugin", package: "Rasm")]`
+2. Write the effect in one file of `Metal/`: `#include "view.h"`, a record, its function `drawn(record, site)`, `INSTANTIATE_EFFECT(record)` for textures and `INSTANTIATE_VIEW(record)` for views
+3. State the record as a Swift struct of the same name and layout, and return `EffectDraw(record, in: ShaderBundle(.module, digest: shaderInterfaceDigest))` from a `DrawnEffect`
+4. Take a `Varying` where a field may drive a number, and pass its `members(at:)` as `members:`
 
 Add a C module:
 1. For a compiled `.target`, use `include/` or set `publicHeadersPath` to the public header root. Give a `.systemLibrary` the directory that contains its map

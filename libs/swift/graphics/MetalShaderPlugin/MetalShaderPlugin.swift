@@ -177,7 +177,8 @@ extension URL {
                 return clang.headerSearchPaths.map { path in URL(filePath: path, directoryHint: .isDirectory, relativeTo: base).absoluteURL }
             }
             let directory = context.package.directoryURL.canonical
-            let includeRoot = directory.appending(path: "libs/cpp", directoryHint: .isDirectory).canonical
+            let tools = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../..", directoryHint: .isDirectory).canonical
+            let includeRoot = tools.appending(path: "libs/cpp", directoryHint: .isDirectory).canonical
             let search = clangSearch + inputs.flatMap(\.search) + [includeRoot].filter(\.isDirectory)
             let inputDirectories = localDirectories + (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
             let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory).filter(\.isDirectory)
@@ -191,10 +192,9 @@ extension URL {
                 directory throws(ShaderPluginError) in try directory.regularFiles()
             }.flatMap(\.self)
 
-            let tools = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../..", directoryHint: .isDirectory).canonical
             let textures = [tools.appending(path: ".config/metal-textures/module.modulemap"), tools.appending(path: ".config/metal-textures/textures.h")]
             let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
-            let metalConfiguration = [directory.appending(path: ".config/metal.cfg")].filter(\.exists)
+            let metalConfiguration = [[directory, tools].map { root in root.appending(path: ".config/metal.cfg") }.first(where: \.exists)].compactMap(\.self)
             let buildConfiguration =
                 [directory.appending(path: ".config/xcode/xcode.xcconfig"), tools.appending(path: "libs/swift/graphics/MetalCompiler/MetalCompiler.swift")] + roots.map(\.cmakeManifest)
             let configuration = (metalConfiguration + buildConfiguration.filter(\.exists)).map(\.canonical).uniqued(on: \.filePath)
