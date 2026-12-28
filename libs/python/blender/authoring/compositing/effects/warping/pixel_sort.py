@@ -15,7 +15,7 @@ from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.textures import MapRange, Noise, WhiteNoise
-from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
@@ -86,7 +86,7 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
             socket="Image",
             socket_type=bpy.types.NodeSocketColor,
         )
-        return Ok(set_alpha(mix(weight, source, drawn), weight))
+        return Ok(mix(weight, source, drawn))
 
     requested = PassRequest(precise=True)
 

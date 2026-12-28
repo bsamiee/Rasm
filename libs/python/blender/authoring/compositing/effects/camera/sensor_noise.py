@@ -2,7 +2,6 @@
 
 from typing import Annotated, Final, override
 
-import bpy
 import msgspec
 
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
@@ -11,7 +10,6 @@ from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.nodes.expressions import array_api
-from rasm.nodes.expressions.conditions import compare, where
 from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, positive, vector_math
 from rasm.rasters.arithmetic import gaussian
@@ -49,7 +47,7 @@ class SensorNoise(CompositorRecord, frozen=True, kw_only=True):
             channels = vector_math("POWER", vector_math("MULTIPLY_ADD", vector_math("MAXIMUM", source, (0.0, 0.0, 0.0)), gain, floor), (0.5, 0.5, 0.5))
             brightness = math("SQRT", math("MULTIPLY_ADD", positive(level), gain, floor))
             scatter = vector_math("SCALE", combine_xyz(red, green, blue), own) * channels + common * shared * brightness
-            return where(compare("EQUAL", source["Alpha"], 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), source, vector_math("ADD", source, scatter))
+            return vector_math("ADD", source, scatter)
 
         return luminance(inputs.config, source).map(noisy)
 

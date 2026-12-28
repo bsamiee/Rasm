@@ -18,7 +18,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
@@ -113,7 +113,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
             socket_type=bpy.types.NodeSocketColor,
         )
         color = menu_switch(self.coloring, {CharacterColoring.PICTURE: middle, CharacterColoring.INK: self.ink, CharacterColoring.RANDOM: hue})
-        return Ok(set_alpha(mix(covered, self.paper, color), covered))
+        return Ok(mix(covered, self.paper, color))
 
     requested = PassRequest(precise=True)
 

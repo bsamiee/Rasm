@@ -93,11 +93,10 @@ def pointwise_color(key: Identifier, entering: Expr, operation: Callable[[Expr],
     return operation(straight(entering)).map(lambda adjusted: associated_color(key, adjusted, entering["Alpha"]))
 
 
-def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, /) -> Expr:
-    """Associates RGB with alpha while keeping transformed RGB at zero alpha."""
-    restored = set_alpha(adjusted, alpha)
-    associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", restored),), socket="Image", socket_type=bpy.types.NodeSocketColor)
-    return where(compare("EQUAL", alpha, 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), restored, associated).keyed(key)
+def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, /, *, black: Input = 0.0) -> Expr:
+    """Associates RGB with alpha. Light at zero alpha keeps its transformed RGB less what black comes to, so an empty pixel stays empty."""
+    associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", set_alpha(adjusted, alpha)),), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    return where(compare("EQUAL", alpha, 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), set_alpha(adjusted - black, alpha), associated).keyed(key)
 
 
 def straight(image: Input) -> Expr:

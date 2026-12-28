@@ -90,8 +90,9 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(extension: Ext
 def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
-    """Non-default grades preserve the result of their OCIO transforms."""
-    plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.25, 0.7, 1.0), (0.0, 0.0, 0.0, 0.0)), dtype=numpy.float32), (4, 1, 1))
+    """Non-default grades preserve the result of their OCIO transforms, light at zero alpha less what black comes to."""
+    rows = ((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.25, 0.7, 1.0), (0.0, 0.0, 0.0, 0.0), (0.3, 0.1, 0.2, 0.0))
+    plane = numpy.tile(numpy.asarray(rows, dtype=numpy.float32), (4, 1, 1))
 
     primary_entry = place_effect(
         camera_scene,
@@ -106,7 +107,8 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     gp.contrast = PyOpenColorIO.GradingRGBM(1.25, 1.25, 1.25, 1.0)
     gp.pivot = 0.5
     ocio_primary.setValue(gp)
-    expected_primary = ocio_rgb(ocio_config, ocio_primary, plane[0, :, :3])
+    graded = ocio_rgb(ocio_config, ocio_primary, plane[0, :, :3])
+    expected_primary = graded - (plane[0, :, 3:] == 0.0) * graded[3]
     assert_pixels_close(primary_out[0, :, :3], expected_primary, rtol=1e-3, atol=2e-3, label="primary-vs-ocio")
     assert_pixels_close(primary_out[0, :, 3], plane[0, :, 3], rtol=0.0, atol=1e-6, label="primary-alpha")
 
