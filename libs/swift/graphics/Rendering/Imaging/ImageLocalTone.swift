@@ -135,8 +135,7 @@ internal import MemberwiseInit
     public var averagesRedAlone: Bool = false
     public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
 
-    public func passes(from source: any MTLTexture, guide: (any MTLTexture)? = nil, into target: any MTLTexture, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) throws(RenderingError) -> [Pass]
-    {
+    public func passes(from source: any MTLTexture, guide: (any MTLTexture)? = nil, weights: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let variance = tolerance * tolerance
         let reduction = downsample ?? Int(imaging_guided_reduction(UInt32(clamping: radius)))
         try RenderingError.require(
