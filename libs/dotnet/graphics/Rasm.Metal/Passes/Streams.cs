@@ -143,7 +143,7 @@ internal static class Streams {
 
     [Description("The same over one stream, with the answers of settings that stand still kept, as a jump can ask back to the first picture")]
     internal static Func<StreamFrame, Fin<PlannedWindow>> Counting(PixelExtent extent) {
-        ConcurrentDictionary<object, Fin<PlannedWindow>> answers = [];
+        ConcurrentDictionary<object, Lazy<Fin<PlannedWindow>>> answers = [];
         return frame => answers.GetOrAdd(frame switch {
             CodedFrame coded => coded.Number,
             PlayedFrame played => (played.Settings, played.Interval),
@@ -152,6 +152,6 @@ internal static class Streams {
             SlitFrame scan => (scan.Settings, scan.Interval),
             EchoFrame echo => echo.Settings,
             PartedFrame parted => (parted.Settings.Edge, parted.Interval),
-        }, static (_, asked) => Counted(asked.Frame, asked.Extent), (Frame: frame, Extent: extent));
+        }, static (_, asked) => new Lazy<Fin<PlannedWindow>>(() => Counted(asked.Frame, asked.Extent)), (Frame: frame, Extent: extent)).Value;
     }
 }
