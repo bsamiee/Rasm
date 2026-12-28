@@ -73,10 +73,8 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
     [Description("A picture whose first region reads all of it, kept for the regions after")]
     internal static PixelReader Whole(PixelExtent extent, Rectangle window, PixelContent content, IO<PixelFrame> read) {
         Atom<Option<PixelFrame>> kept = Atom(Option<PixelFrame>.None);
-        return new(extent, window, content, _ => IO.lift(() => kept.Value).Bind(held => held.Match(Some: IO.pure, None: () => read.Map(frame => {
-            _ = kept.Swap(_ => Some(frame));
-            return frame;
-        }))));
+        return new(extent, window, content, _ => kept.ValueIO.Bind(held => held.Match(
+            Some: IO.pure, None: () => read.Bind(frame => kept.SwapIO(_ => Some(frame)).Map(_ => frame)))));
     }
 
     [Description("The picture upright, from the orientation its file states. One stored turned is read whole")]
