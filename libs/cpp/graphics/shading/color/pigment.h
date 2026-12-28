@@ -1,69 +1,58 @@
 #pragma once
 
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_pigment {
-    packed_float3 color COLOR("Color of an opaque film of this substance alone, linear Rec.709");
-    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 2.0e+6F, "Light turned back per meter of the undiluted substance") USUAL(5.0e+3F, 1.5e+6F);
+    packed_float3 color COLOR("Color of an opaque film of this substance alone in a binder of index 1.5, linear Rec.709. Used where no band is measured");
+    float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 2.0e+6F, "Light turned back per meter of the undiluted substance, in green light and a binder of index 1.5") USUAL(5.0e+3F, 1.5e+6F);
+    float index PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Refractive index of its grains, which decides how much a binder hides them, 0 where unknown") USUAL(1.4F, 3.0F);
+    float grain PARAMETER(parameter_unit_micrometer, 0.0F, 200.0F, "Diameter of the grains that were measured, 0 where unknown") USUAL(0.1F, 50.0F);
+    float packing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume share of all grains in the film whose scattering was measured, 0 where unknown") USUAL(0.05F, 0.6F);
+    float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Reflectance measured on that opaque film in each band, shortest first, 0 throughout for a color alone")[metal_spectral_bands];
 } metal_pigment;
 
 typedef struct metal_colorant {
     metal_pigment pigment;
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume of the substance in a volume of dry film");
+    float grind PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Doublings of its grains from the size that was measured, finer below 0") USUAL(-3.0F, 5.0F);
 } metal_colorant;
 
-static_assert(sizeof(metal_pigment) == 16U && sizeof(metal_colorant) == 20U && alignof(metal_colorant) == 4U);
+ROWS(metal_colorant);
+
+typedef struct metal_dissolved_colorant {
+    float oxidized PARAMETER(
+        parameter_unit_per_meter, 0.0F, 1.0e+7F, "Light absorbed per meter of melt in each band, shortest first, at a share of 1 with its ion fully oxidized")[metal_spectral_bands];
+    float reduced PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "The same with its ion fully reduced")[metal_spectral_bands];
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the substance in a weight of melt") USUAL(0.0F, 0.1F);
+} metal_dissolved_colorant;
+
+ROWS(metal_dissolved_colorant);
+
+static_assert(sizeof(metal_pigment) == 60U && sizeof(metal_colorant) == 68U && alignof(metal_colorant) == 4U);
+static_assert(sizeof(metal_dissolved_colorant) == 68U && alignof(metal_dissolved_colorant) == 4U);
 
 #ifdef __METAL_VERSION__
-
-struct Band_spectrum {
-    float4 shorter;
-    float4 longer;
-
-    Band_spectrum(const float level = 0.0F)
-        : shorter(level), longer(level) {}
-
-    Band_spectrum(const float4 first, const float4 second)
-        : shorter(first), longer(second) {}
-
-    static auto reflecting(const float3 color) -> Band_spectrum;
-
-    template <typename Response>
-    static auto sampled(const Response response) -> Band_spectrum {
-        return {response(Wavelengths{.length = float4(0.430F, 0.455F, 0.485F, 0.515F)}), response(Wavelengths{.length = float4(0.545F, 0.575F, 0.605F, 0.640F)})};
-    }
-
-    auto color(const Band_spectrum light = 1.0F) const -> float3;
-
-    auto emerging(const float index) const -> Band_spectrum;
-
-    template <typename Curve>
-    auto mapped(const Curve curve) const -> Band_spectrum {
-        return {curve(shorter), curve(longer)};
-    }
-
-    template <typename Curve>
-    auto mapped(const Band_spectrum other, const Curve curve) const -> Band_spectrum {
-        return {curve(shorter, other.shorter), curve(longer, other.longer)};
-    }
-
-    friend auto operator+(const Band_spectrum a, const Band_spectrum b) -> Band_spectrum { return {a.shorter + b.shorter, a.longer + b.longer}; }
-
-    friend auto operator*(const Band_spectrum a, const float amount) -> Band_spectrum { return {a.shorter * amount, a.longer * amount}; }
-};
 
 struct Pigment {
     Band_spectrum absorption;
     Band_spectrum scattering;
 
-    static auto from(const metal_colorant colorant, const float binder) -> Pigment;
+    static auto from(const float3 color, const float scattering = 1.0F) -> Pigment;
+
+    static auto from(const metal_colorant colorant, const float binder, const float solids) -> Pigment;
+
+    static auto dissolved(const metal_dissolved_colorant colorant, const float reduction) -> Pigment;
 
     auto over(const Band_spectrum ground) const -> Band_spectrum;
 
@@ -76,39 +65,25 @@ struct Pigment {
     friend auto operator+(const Pigment a, const Pigment b) -> Pigment { return {a.absorption + b.absorption, a.scattering + b.scattering}; }
 
     friend auto operator*(const Pigment a, const float amount) -> Pigment { return {a.absorption * amount, a.scattering * amount}; }
+
+    friend auto mix(const Pigment a, const Pigment b, const float share) -> Pigment { return a * (1.0F - share) + b * share; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [BANDS]
-
-inline auto Band_spectrum::reflecting(const float3 color) -> Band_spectrum {
-    constexpr metal::float3x4 shorter(float4(0.02075F, 0.024677F, 0.0F, 0.0F), float4(0.0F, 0.0F, 0.330869F, 0.980899F), float4(0.97925F, 0.975323F, 0.669131F, 0.019101F));
-    constexpr metal::float3x4 longer(float4(0.0F, 0.070863F, 0.865028F, 1.0F), float4(1.0F, 0.878856F, 0.132101F, 0.0F), float4(0.0F, 0.050281F, 0.002871F, 0.0F));
-    return {shorter * color, longer * color};
-}
-
-inline auto Band_spectrum::color(const Band_spectrum light) const -> float3 {
-    constexpr metal::float4x3 blue(
-        float3(0.041344F, -0.03828F, 0.290212F), float3(0.02459F, -0.043047F, 0.580764F), float3(-0.117598F, 0.090849F, 0.225916F), float3(-0.251463F, 0.325657F, 0.006806F));
-    constexpr metal::float4x3 red(
-        float3(-0.096711F, 0.430726F, -0.046617F), float3(0.343593F, 0.246425F, -0.037313F), float3(0.60796F, 0.024263F, -0.01525F), float3(0.448285F, -0.036594F, -0.004517F));
-    const float3 received = blue * (shorter * light.shorter) + red * (longer * light.longer);
-    const float3 white = blue * light.shorter + red * light.longer;
-    return metal::saturate(safe_div(received, white));
-}
-
 // --- [INTERFACE]
 
-inline auto Band_spectrum::emerging(const float index) const -> Band_spectrum {
-    const float returned = mean_dielectric_fresnel(1.0F / index);
-    return mapped([&](const float4 within) { return (1.0F - returned) * within / (1.0F - returned * within); });
+template <typename T>
+static inline auto emerging(const T within, const float index, const float outer = 0.0F, const float highlight = 0.0F) -> T {
+    const float inner = mean_dielectric_fresnel(1.0F / index);
+    return highlight * outer + (1.0F - outer) * (1.0F - inner) * within / (1.0F - inner * within);
 }
 
 template <typename T>
-static inline auto beneath(const T seen, const float index) -> T {
-    const float returned = mean_dielectric_fresnel(1.0F / index);
-    return seen / (1.0F - returned + returned * seen);
+static inline auto beneath(const T seen, const float index, const float outer = 0.0F, const float highlight = 0.0F) -> T {
+    const float inner = mean_dielectric_fresnel(1.0F / index);
+    const T reached = metal::max(seen - highlight * outer, T(0.0F));
+    return reached / ((1.0F - outer) * (1.0F - inner) + inner * reached);
 }
 
 // --- [TWO_FLUX]
@@ -126,17 +101,82 @@ static inline auto deep_reflectance(const T absorption, const T scattering) -> T
 
 template <typename T>
 static inline auto layer_reflectance(const T absorption, const T scattering, const T ground) -> T {
-    const T extinction = absorption + scattering;
-    const T depth = metal::sqrt(absorption * (absorption + 2.0F * scattering));
-    const T crossing = metal::exp(-2.0F * depth);
-    const T decay = metal::max(depth * (1.0F + crossing) / metal::max(1.0F - crossing, T(FLT_MIN)), 1.0F);
-    return (scattering + ground * (decay - extinction)) / (extinction + decay - scattering * ground);
+    const T depth = 2.0F * metal::sqrt(absorption * (absorption + 2.0F * scattering));
+    const T passed = metal::exp(-depth);
+    const T rate = 1.0F / exprel(-depth, passed);
+    const T turned = scattering * deep_reflectance(absorption, scattering);
+    return (scattering + ground * (rate * passed - turned)) / (rate + turned - scattering * ground);
 }
 
-inline auto Pigment::from(const metal_colorant colorant, const float binder) -> Pigment {
-    const Band_spectrum body =
-        Band_spectrum::reflecting(float3(colorant.pigment.color)).mapped([&](const float4 seen) { return absorption_ratio(beneath(seen, binder)) * colorant.pigment.scattering; });
-    return Pigment{body, colorant.pigment.scattering} * colorant.share;
+template <typename T>
+static inline auto layer_transmittance(const T absorption, const T scattering) -> T {
+    const T depth = metal::sqrt(absorption * (absorption + 2.0F * scattering));
+    const T passed = metal::exp(-depth);
+    const T rate = 1.0F / exprel(-2.0F * depth, passed * passed);
+    return rate * passed / (rate + scattering * deep_reflectance(absorption, scattering));
+}
+
+template <typename T>
+static inline auto reflectance_scaled(const T color, const T absorption, const T scattering = T(1.0F)) -> T {
+    return metal::select(deep_reflectance(absorption_ratio(color) * absorption, scattering), color, absorption == scattering);
+}
+
+static inline auto pigment_mix(const float3 from, const float3 to, const float share) -> float3 {
+    const auto mixed = [&] { return mix(Pigment::from(from), Pigment::from(to), share).opaque().color(); };
+    return share <= 0.0F ? from : share >= 1.0F ? to : mixed();
+}
+
+// --- [GRAINS]
+
+static inline auto grain_contrast(const float index, const float surrounding) -> float {
+    const float ratio = index / surrounding;
+    const float amplitude = (ratio * ratio - 1.0F) / (ratio * ratio + 2.0F);
+    return amplitude * amplitude;
+}
+
+static inline auto grain_scattering(const float index, const float surrounding, const float grain, const float4 wavelength) -> float4 {
+    constexpr float3 regimes(4.0F, 5.5F, 3.2F);
+    constexpr float flawed = 0x1p-10F;
+    const float contrast = grain_contrast(index, surrounding) + flawed;
+    const float4 size = M_PI_F * grain * surrounding / wavelength;
+    return metal::min3(regimes.x * contrast * (size * size) * (size * size), regimes.y * contrast * metal::sqrt(size), float4(regimes.z * metal::sqrt(contrast))) / grain;
+}
+
+static inline auto crowding(const float solids) -> float {
+    constexpr float densest = 0.64F;
+    return 1.0F - metal::powr(metal::min(solids, densest), 1.0F / 3.0F);
+}
+
+// --- [PIGMENTS]
+
+inline auto Pigment::from(const float3 color, const float scattering) -> Pigment {
+    return {Band_spectrum::reflecting(color).mapped([&](const float4 seen) { return absorption_ratio(seen) * scattering; }), scattering};
+}
+
+inline auto Pigment::from(const metal_colorant colorant, const float binder, const float solids) -> Pigment {
+    constexpr float reference = 1.5F;
+    const thread metal_pigment& body = colorant.pigment;
+    const Band_spectrum measured = Band_spectrum::loaded(&body.reflectance[0]);
+    const Band_spectrum seen = measured.total() > 0.0F ? measured : Band_spectrum::reflecting(float3(body.color));
+    const Band_spectrum ratio = seen.mapped([&](const float4 band) { return absorption_ratio(beneath(band, reference)); });
+    const float coarser = metal::exp2(colorant.grind);
+    const bool resolved = body.index * body.grain > 0.0F;
+    const auto turned = [&](const float surrounding, const float grain) {
+        const float standard = grain_scattering(body.index, reference, body.grain, float4(photopic_wavelength)).x;
+        return Band_spectrum::sampled([&](const Wavelengths at) { return grain_scattering(body.index, surrounding, grain, at.length) / standard; });
+    };
+    const Band_spectrum absorption = ratio * (resolved ? turned(reference, body.grain) : Band_spectrum(1.0F)) * body.scattering;
+    const Band_spectrum scattering = (resolved ? turned(binder, body.grain * coarser) : Band_spectrum(1.0F / coarser)) * body.scattering;
+    const float packed = body.packing > 0.0F ? crowding(solids) / crowding(body.packing) : 1.0F;
+    const auto shadowed = [&](const float4 absorbed) {
+        constexpr float meters = 1.0e-6F;
+        return absorbed / (1.0F + metal::min(absorbed * (body.grain * meters / 3.0F), 1.0F) * (coarser - 1.0F));
+    };
+    return {absorption.mapped(shadowed) * colorant.share, scattering * (packed * colorant.share)};
+}
+
+inline auto Pigment::dissolved(const metal_dissolved_colorant colorant, const float reduction) -> Pigment {
+    return {mix(Band_spectrum::loaded(&colorant.oxidized[0]), Band_spectrum::loaded(&colorant.reduced[0]), reduction) * colorant.share, 0.0F};
 }
 
 inline auto Pigment::over(const Band_spectrum ground) const -> Band_spectrum {
@@ -151,15 +191,11 @@ inline auto Pigment::direct() const -> Band_spectrum {
     return (absorption + scattering).mapped([](const float4 depth) { return metal::exp(-2.0F * depth); });
 }
 
-inline auto Pigment::hiding() const -> float { return safe_div(over(0.0F).color().y, over(1.0F).color().y, 1.0F); }
+inline auto Pigment::hiding() const -> float { return safe_div(rec709_luma(over(0.0F).color()), rec709_luma(over(1.0F).color()), 1.0F); }
 
 // --- [MOISTURE]
 
-static inline auto scattering_ratio(const float grain, const float before, const float after) -> float {
-    const float2 relative = grain / float2(before, after);
-    const float2 contrast = (relative * relative - 1.0F) / (relative * relative + 2.0F);
-    return safe_div(contrast.y * contrast.y, contrast.x * contrast.x, 1.0F);
-}
+static inline auto scattering_ratio(const float grain, const float before, const float after) -> float { return safe_div(grain_contrast(grain, after), grain_contrast(grain, before), 1.0F); }
 
 [[gnu::always_inline]] static inline auto wetted(const thread metal_surface_properties& surface, const float open, const float moisture, const float liquid) -> metal_surface_properties {
     constexpr float clearest = 1.0F / 256.0F;
