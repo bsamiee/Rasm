@@ -10,6 +10,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -19,6 +20,7 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -89,7 +91,7 @@ typedef struct SUBJECT(color) material_dyeing {
         return {down ? along.yx : along, down ? beside.yx : beside, angle};
     }
 
-    auto operator()(float3 own, float turns, const thread Surface_location& cloth, float2 place, metal::float2x2 way, float number, float span, uint seed) const -> float3;
+    auto operator()(float3 own, float turns, const Surface_location& cloth, float2 place, metal::float2x2 way, float number, float span, uint seed) const -> float3;
 #endif
 } material_dyeing;
 
@@ -318,7 +320,7 @@ struct Strand_state {
     Dual<2> limit MEANING("Height it was rubbed down to") = 0x1p20F;
 
     MEANING("Section of a strand along a path, worn, frayed and sprung as it is there, or its mean over a strip this wide across it") [[gnu::always_inline]] auto section(
-        const material_yarn yarn, const Yarn_path path, const float thickness, const metal::float2x2 footprint, const float strip = 0.0F) const -> Yarn_section;
+        const material_yarn& yarn, const Yarn_path& path, const float thickness, const metal::float2x2 footprint, const float strip = 0.0F) const -> Yarn_section;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -337,17 +339,16 @@ static inline auto sequence_length(const uint steps, const Measure measure) -> f
 }
 
 template <typename State, typename Measure, typename Step>
-[[gnu::always_inline]] static inline auto sequence_fold(const uint steps, const float2 ends, const State start, const Measure measure, const Step step) -> State {
+[[gnu::always_inline]] static inline auto sequence_fold(const uint steps, const float period, const float2 ends, const State start, const Measure measure, const Step step) -> State {
     return by_reference([&]() __attribute__((always_inline)) -> State {
         struct Passed {
             State state;
             float before;
         };
 
-        const float period = sequence_length(steps, measure);
-        const float2 turns = metal::floor(ends / period);
+        const float2 turns = metal::floor(safe_div(ends, float2(period)));
         const float2 inside = ends - period * turns;
-        return fold(Steps<2U * field_rows_limit>(steps), Passed{start, 0.0F}, [&](const uint index, const Passed held) {
+        return fold(Steps<2U * field_rows_limit>(period > 0.0F && ends.y > ends.x ? steps : 0U), Passed{start, 0.0F}, [&](const uint index, const Passed& held) __attribute__((always_inline)) {
             const float breadth = measure(index);
             const float2 part = metal::clamp(inside - held.before, 0.0F, breadth);
             return Passed{step(held.state, index, (breadth * (turns.y - turns.x) + part.y - part.x) / (ends.y - ends.x)), held.before + breadth};
@@ -364,22 +365,24 @@ static inline auto order_run(const material_yarn_order& order, const uint step) 
 }
 
 static inline auto order_count(const material_yarn_order& order) -> float {
-    return metal::max(sequence_length(order_runs(order), [&](const uint index) { return float(order_run(order, index).count); }), 1.0F);
+    return sequence_length(order_runs(order), [&](const uint index) { return float(order_run(order, index).count); });
 }
 
 template <typename Pitch>
 static inline auto order_extent(const material_yarn_order& order, const Pitch pitch) -> Order_extent {
-    const auto wide = [&](const uint index) {
+    const float2 total = fold(Steps<2U * field_rows_limit>(order_runs(order)), float2(0.0F), [&](const uint index, const float2 sum) {
         const material_yarn_run run = order_run(order, index);
-        return float(metal::max(run.count, 1U)) * pitch(run);
-    };
-    return {order_count(order), sequence_length(order_runs(order), wide)};
+        return sum + float2(float(run.count), float(metal::max(run.count, 1U)) * pitch(run));
+    });
+    return {metal::max(total.x, 1.0F), total.y};
 }
 
 MEANING("Folds the runs between two places of an order, each with the share of those yarns it holds") template <typename State, typename Step>
 [[gnu::always_inline]] static inline auto order_fold(const material_yarn_order& order, const float2 ends, const State start, const Step step) -> State {
     const auto counted = [&](const uint index) { return float(order_run(order, index).count); };
-    return sequence_fold(order_runs(order), ends, start, counted, [&](const State held, const uint index, const float share) { return step(held, order_run(order, index), share); });
+    return sequence_fold(order_runs(order), order_count(order), ends, start, counted, [&](const State& held, const uint index, const float share) __attribute__((always_inline)) {
+        return step(held, order_run(order, index), share);
+    });
 }
 
 MEANING("Yarn of an order at a number or at a place. Round counts the yarns after which a tile holds the same ones again, 0 where it never does") template <typename Pitch>
@@ -427,8 +430,8 @@ static inline auto wound_yarn(const material_yarn_order& order, const Order_exte
 static inline auto dyed_yarn(const material_yarn_dye_rows& dyes, const uint dye, const float3 own) -> float3 { return dye > 0U && dye <= dyes.count ? float3(dyes.first[dye - 1U].color) : own; }
 
 static inline auto order_color(const material_yarn_order& order, const float3 own, const material_yarn_dye_rows& dyes, const float2 ends) -> float3 {
-    const auto summed = [&](const float3 sum, const material_yarn_run run, const float share) { return sum + share * dyed_yarn(dyes, run.dye, own); };
-    return order.runs.count > 0U ? order_fold(order, ends, float3(0.0F), summed) : own;
+    const auto summed = [&](const float3 sum, const material_yarn_run run, const float share) { return sum + share * (dyed_yarn(dyes, run.dye, own) - own); };
+    return order.runs.count > 0U ? order_fold(order, ends, own, summed) : own;
 }
 
 MEANING("Yarns after which two repeats side by side come round together, the first alone where that is too far off") static inline auto yarn_repeat(const uint first, const uint second) -> uint {
@@ -502,7 +505,7 @@ inline auto material_strand_skin::at(const Dual<2> along, const uint key, const 
 static inline auto whole_turns(const float twist, const float round) -> float { return round > 0.0F ? metal::rint(twist * round) / round : twist; }
 
 MEANING("Section of a yarn at the place its path is measured from, or its mean over a strip this wide across it") [[gnu::always_inline]] static inline auto yarn_section(
-    const material_yarn yarn, const Yarn_path path, const metal::float2x2 footprint, const float strip = 0.0F) -> Yarn_section {
+    const material_yarn& yarn, const Yarn_path& path, const metal::float2x2 footprint, const float strip = 0.0F) -> Yarn_section {
     return by_reference([&]() __attribute__((always_inline)) -> Yarn_section {
         const Dual<2> distance = path.along / path.fineness;
         const float round = path.round / path.fineness;
@@ -528,11 +531,7 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
             const Dual<2> spanned = squared(u) + squared(v);
             const bool flat = yarn.fullness > 2.0F;
             const Dual<2> dome = sqrt(1.0F - (flat ? powr(spanned, 0.5F * yarn.fullness) : spanned));
-            const auto angle_of = [](const Dual<2> sine) {
-                const float value = metal::clamp(sine.value, -1.0F, 1.0F);
-                const float rate = metal::abs(value) < 1.0F ? metal::rsqrt(1.0F - value * value) : 0.0F;
-                return sine.mapped(metal::asin(value), rate, value * rate * rate * rate);
-            };
+            const auto angle_of = [](const Dual<2> sine) { return metal::abs(sine.value) < 1.0F ? asin(sine) : Dual<2>(metal::copysign(M_PI_2_F, sine.value)); };
             struct Ply {
                 Dual<2> arc;
                 Dual<2> outline;
@@ -580,7 +579,7 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
             const Dual<2> parted = yarn.looseness * tuft.x > 0.0F ? yarn.fiber.clumping * frequency_clamp(pixel / tuft.x) * ply.coherence * smoothstep(-1.0F, -0.5F, gap) : Dual<2>();
             const auto strayed = [&]() __attribute__((always_inline)) {
                 const Fiber_cells cells = fibers.cells(tuft.x, tuft.y);
-                const auto at = placed(float2(0.0F), footprint).moved({{{cells.across, cells.along}}}).tiled(cells.count);
+                const auto at = placed(Dual_vector<2, 2>{{{cells.across, cells.along}}}, footprint).tiled(cells.count);
                 return (parted * metal::rsqrt(20.0F)) * gradient_noise(key)(at).without_unresolved_variance();
             };
             const Dual<2> stray = parted.value > 0.0F ? strayed() : Dual<2>();
@@ -672,10 +671,10 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
     const float torn = 0.5F * fray * unit_draws(key, as_type<uint>(int(metal::floor(splinters * across))), uint(way > 0.0F), 13U).x;
     const Dual<2> loose = fray > 0.0F ? 1.0F - smoothstep(0.0F, fray, apart) : Dual<2>();
     const Dual<2> stood = spring * squared(loose);
-    return {smoothstep(-0.5F * pixel, 0.5F * pixel, apart - torn), loose, stood, way * stood};
+    return {pixel > 0.0F ? smoothstep(-0.5F * pixel, 0.5F * pixel, apart - torn) : Dual<2>(float(apart.value >= torn)), loose, stood, way * stood};
 }
 
-[[gnu::always_inline]] inline auto Strand_state::section(const material_yarn yarn, const Yarn_path path, const float thickness, const metal::float2x2 footprint, const float strip) const
+[[gnu::always_inline]] inline auto Strand_state::section(const material_yarn& yarn, const Yarn_path& path, const float thickness, const metal::float2x2 footprint, const float strip) const
     -> Yarn_section {
     return by_reference([&]() __attribute__((always_inline)) -> Yarn_section {
         constexpr float thinnest = 0.1F;
@@ -698,7 +697,7 @@ template <uint Count, typename Curve>
     return by_reference([&]() __attribute__((always_inline)) -> Yarn_path {
         const float step = span / float(Count);
         const float stop = start + span;
-        const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
+        const float pixel = footprint_width(footprint);
         const auto point = [&](const float t) {
             const Yarn_crest at = curve(Dual<2>(t));
             return float4(at.x.value - x.value, at.y.value - y.value, at.lift.value, at.radius.value);
@@ -797,7 +796,7 @@ static inline auto worn_color(const material_yarn& yarn, const float3 dyed, cons
         const float3 load = metal::mix(kubelka_munk_ratio(dyed), kubelka_munk_ratio(float3(yarn.core)), yarn.dye_fade * metal::saturate(worn / yarn.dye_depth));
         return kubelka_munk_reflectance(load, float3(1.0F));
     };
-    const float bared = yarn.dye_depth > 0.0F ? metal::smoothstep(yarn.dye_depth, yarn.dye_depth + yarn.fiber.diameter, worn) : 0.0F;
+    const float bared = yarn.dye_depth <= 0.0F ? 0.0F : yarn.fiber.diameter > 0.0F ? metal::smoothstep(0.0F, yarn.fiber.diameter, worn - yarn.dye_depth) : float(worn >= yarn.dye_depth);
     return metal::mix(yarn.dye_depth * yarn.dye_fade * worn > 0.0F ? thinned() : dyed, float3(yarn.core), gathered(metal::mix(yarn.core_share * crest, 1.0F, bared)));
 }
 
@@ -867,7 +866,7 @@ static inline auto average_yarn_appearance(const material_yarn& yarn, const floa
     const float3 color = metal::mix(average_yarn_color(yarn, dyed), float3(yarn.core), yarn.skin.bared());
     const float scaled = yarn.skin.spacing > 0.0F ? yarn.skin.tilt * yarn.skin.tilt : 0.0F;
     const Cloth_sample level =
-        Cloth_sample::lying(yarn.fiber, color, metal::normalize(float3(heading + lay * aside, 0.0F)), float3(0.0F, 0.0F, 1.0F), height, 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U);
+        Cloth_sample::lying(yarn.fiber, color, safe_normalize(float3(heading + lay * aside, 0.0F)), float3(0.0F, 0.0F, 1.0F), height, 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U);
     return with<&Cloth_sample::power>(level, level.power + rounded * float3(aside * aside, aside.x * aside.y) + scaled * float3(heading * heading, heading.x * heading.y));
 }
 
@@ -927,12 +926,12 @@ static inline auto shade_yarn_section(const material_yarn& yarn, const Yarn_sect
 inline auto material_dyeing::stretch(const uint index) const -> material_dye_stretch { return stretches.first[sequence_entry(index, stretches.count)]; }
 
 inline auto material_dyeing::length() const -> float {
-    return sequence_length(sequence_steps(stretches.count, mirrored), [&](const uint index) { return metal::max(stretch(index).length, FLT_MIN); });
+    return sequence_length(sequence_steps(stretches.count, mirrored), [&](const uint index) { return stretch(index).length; });
 }
 
 MEANING("Color of a yarn out of its dyes at a place. Turns says how often its stretches came round there, way where the cloth goes in a meter of yarn and to the next one") inline auto
 material_dyeing::operator()(
-    const float3 own, const float turns, const thread Surface_location& cloth, const float2 place, const metal::float2x2 way, const float number, const float span, const uint seed) const -> float3 {
+    const float3 own, const float turns, const Surface_location& cloth, const float2 place, const metal::float2x2 way, const float number, const float span, const uint seed) const -> float3 {
     struct Mixture {
         float3 load;
         float3 light;
@@ -946,18 +945,19 @@ material_dyeing::operator()(
         const uint2 drawn = as_type<uint2>(int2(float2(row, number)));
         return metal::dot(normal_quantile(float2(unit_draws(drawn.x, seed, 8U).x, unit_draws(drawn.y, seed, 9U).x)), float2(slip, stray));
     };
+    const float period = length();
     const auto stretched = [&] {
-        const float middle = length() * turns - step * ((number + 0.5F) / tied - row) + fallen();
-        const float width = metal::max(metal::length(float2(span, bleed)), FLT_EPSILON * metal::max(metal::abs(middle), 1.0F));
+        const float middle = period * turns - step * ((number + 0.5F) / tied - row) + fallen();
+        const float width = metal::max(metal::length(float2(span, bleed)), 2.0F * FLT_EPSILON * metal::max(metal::abs(middle), 1.0F));
         const auto passed = [&](const Mixture sum, const uint index, const float share) -> Mixture {
             const material_dye_stretch dyed = stretch(index);
             const float3 load = metal::mix(kubelka_munk_ratio(own), kubelka_munk_ratio(float3(dyed.color)), dyed.share);
             return {sum.load + share * load, sum.light + share * reflected(load)};
         };
-        const auto measured = [&](const uint index) { return metal::max(stretch(index).length, FLT_MIN); };
-        return met(sequence_fold(sequence_steps(stretches.count, mirrored), middle + 0.5F * width * float2(-1.0F, 1.0F), Mixture{}, measured, passed));
+        const auto measured = [&](const uint index) { return stretch(index).length; };
+        return met(sequence_fold(sequence_steps(stretches.count, mirrored), period, middle + 0.5F * width * float2(-1.0F, 1.0F), Mixture{}, measured, passed));
     };
-    const float3 spun = stretches.count > 0U ? stretched() : own;
+    const float3 spun = period > 0.0F ? stretched() : own;
     const auto dipped = [&] {
         const float width = metal::max(span, FLT_EPSILON);
         const Surface_location at = with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(
@@ -980,7 +980,7 @@ material_dyeing::operator()(
 // --- [VISIBILITY]
 
 MEANING("What shows of sections that cross in rows, each row so many strands side by side") template <uint Row = 1U, size_t Count, typename Shade>
-[[gnu::always_inline]] static inline auto composite_yarn_sections(const metal::array<Yarn_section, Count> sections, const Shade shade, const metal::float2x2 footprint, const Dual<2> mask = 1.0F)
+[[gnu::always_inline]] static inline auto composite_yarn_sections(const metal::array<Yarn_section, Count>& sections, const Shade shade, const metal::float2x2 footprint, const Dual<2> mask = 1.0F)
     -> decltype(shade(0U)) {
     return by_reference([&]() __attribute__((always_inline)) -> decltype(shade(0U)) {
         struct Stack {
@@ -998,7 +998,7 @@ MEANING("What shows of sections that cross in rows, each row so many strands sid
                 return held * (1.0F - min(hidden, 1.0F));
             });
         };
-        const Stack visible = fold(Steps<uint(Count)>(), Stack{}, [&](const uint index, const Stack sum) __attribute__((always_inline)) {
+        const Stack visible = fold(Steps<uint(Count)>(), Stack{}, [&](const uint index, const Stack& sum) __attribute__((always_inline)) {
             const auto above = [&](const uint other) { return other != index ? sections[other].above(sections[index], footprint) : Dual<2>(); };
             const Dual<2> light = sections[index].cover > 0.0F ? area(index) * left_by(above) : Dual<2>();
             return light.value > 0.0F ? Stack{sum.sample + shade(index) * light, sum.weight + light} : sum;

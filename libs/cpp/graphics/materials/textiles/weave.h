@@ -11,6 +11,7 @@
 #include "graphics/materials/fibers/interlacing.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -72,7 +73,8 @@ typedef struct SUBJECT(pattern) material_draft {
 
     auto repeat() const -> uint2 { return metal::select(extent(), uint2(threading.count, treadling.count), uint2(threading.count, treadling.count) > 0U); }
 
-    auto lifted(const uint2 place) const -> bool {
+    auto operator()(const float2 cell) const -> bool {
+        const uint2 place = uint2(wrapped_cell<true>(int2(cell), int2(repeat())));
         const uint2 whole = extent();
         const uint shaft = threading.count > 0U ? threading.first[place.x].shaft - 1U : place.x;
         const uint row = treadling.count > 0U ? treadling.first[place.y].treadle - 1U : place.y;
@@ -82,11 +84,6 @@ typedef struct SUBJECT(pattern) material_draft {
             return letter < letters.count && letters.first[letter].raised != 0U;
         };
         return shaft < whole.x && square < squares.count && marked();
-    }
-
-    auto operator()(const float2 cell) const -> bool {
-        const float2 size = float2(repeat());
-        return lifted(uint2(cell - size * metal::floor(cell / size)));
     }
 #endif
 } material_draft;
@@ -165,25 +162,26 @@ typedef struct ROLE(substance, 0.02F) SUBJECT(pattern) material_weave {
         parameter_unit_meter, 0.0F, 10.0F, "Distance over which they stray, along them and from one to the next, a few yarns where age let them slide over each other") USUAL(0.002F, 0.2F);
     uint32_t reverse PARAMETER(parameter_unit_one, 0, 1, "1 shows the back");
     uint32_t seed SEED("Draw of the cloth");
+    STAGE
 #ifdef __METAL_VERSION__
     template <bool Embedded>
-    auto woven(const Surface_state held) const -> Cloth_layer;
+    auto woven(const Surface_state& held) const -> Cloth_layer;
 
+    auto spacings() const -> metal::array<shading_pattern_steps, 3>;
+
+private:
     auto order(const uint side) const -> const material_yarn_order& { return side == 0U ? ends : picks; }
 
     auto yarns_of(const uint side, const uint yarn) const -> const material_yarns* {
         const material_yarns* const usual = side == 0U ? &warp : &weft;
-        const material_yarns* const wound = creel.first + (yarn > 0U ? yarn - 1U : 0U);
-        return yarn > 0U && yarn <= creel.count ? wound : usual;
+        const material_yarns* const first = creel.first;
+        return yarn - 1U < creel.count ? first + (yarn - 1U) : usual;
     }
 
     MEANING("Meters from a yarn of a run to the next in the finished cloth") auto spaced(const uint side) const {
         return [this, side](const material_yarn_run run) { return (run.pitch > 0.0F ? run.pitch : yarns_of(side, run.yarn)->pitch) * (1.0F - float2(shrinkage)[1U - side]); };
     }
-
-    auto spacings() const -> metal::array<shading_pattern_steps, 3>;
 #endif
-    STAGE
 } material_weave;
 
 #ifdef __METAL_VERSION__
@@ -260,13 +258,13 @@ inline auto material_weave::spacings() const -> metal::array<shading_pattern_ste
 }
 
 template <bool Embedded>
-[[gnu::always_inline]] inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer {
+[[gnu::always_inline]] inline auto material_weave::woven(const Surface_state& held) const -> Cloth_layer {
     return by_reference([&]() __attribute__((always_inline)) -> Cloth_layer {
         constexpr uint middle = 2U;
         constexpr uint window = 2U * middle + 1U;
         constexpr uint neighbors = 3U;
         const bool back = reverse != 0U;
-        const bool drawn = figure.field != 0U;
+        const bool drawn = figure.stated();
         const bool edged = selvage.width > 0.0F;
 
         // --- [LOOM_WIDTH]
@@ -295,7 +293,7 @@ template <bool Embedded>
         const float wide = 2.0F * rim.length + inner_ends * pitch.x;
         const auto inward = [&](const float end) { return metal::min(end, every_end - 1.0F - end); };
         const auto figured = [&](const float2 at, const float width) -> Dual_vector<2, 2> {
-            const Surface_location there = held.stock.shifted(float3(frame.laid * at - held.stock.point.xy, 0.0F)).widened(width / held.stock.footprint());
+            const Surface_location there = held.stock.shifted(float3(frame.laid * at - held.stock.point.xy, 0.0F)).widened(safe_div(width, held.stock.footprint(), 1.0F));
             const Dual<2> edge = figure.edge(there);
             return Dual_vector<2, 2>::made([&](const int lane) __attribute__((always_inline)) { return plane_field(there, lane == 0 ? edge : shape_coverage(edge)).pulled_back(frame.laid); });
         };
@@ -325,7 +323,7 @@ template <bool Embedded>
             const float2 home = laps[side].homed(number);
             const uint key = pcg(uint4(as_type<uint2>(side == 0U ? int2(int(home.x), 0) : int2(0, int(home.x))), seed, side)).x;
             const float fineness = yarns->count_spread > 0.0F ? lognormal(yarns->count_spread, normal_quantile(unit_draws(key, 0U, 7U).x)) : 1.0F;
-            const bool present = !edged || side == 1U || inward(number) >= 0.0F;
+            const bool present = own.count > 0.0F && (!edged || side == 1U || inward(number) >= 0.0F);
             return {own, yarns, present ? yarns->yarn.diameter * metal::rsqrt(fineness) : 0.0F, fineness, home.y, key};
         };
 
@@ -336,11 +334,11 @@ template <bool Embedded>
             const bool bound = selvage.draft.squares.count > 0U && outermost >= 0.0F && outermost < rim.yarns;
             return (bound ? selvage.draft(float2(outermost, numbers.y)) : inside ? pattern(numbers) : ground(numbers)) != back;
         };
-        const auto kinds = [&](const auto step) {
-            return fold(Steps<field_rows_limit>(creel.count), metal::max(step(warp), step(weft)), [&](const uint index, const float most) { return metal::max(most, step(creel.first[index])); });
-        };
-        const float cloths = kinds([](const auto& yarns) { return float(yarns.layer); });
-        const bool puckered = kinds([](const auto& yarns) { return yarns.slack * yarns.pucker; }) > 0.0F;
+        const auto extent = [](const material_yarns& yarns) { return float3(float(yarns.layer), yarns.slack * yarns.pucker, yarns.singed); };
+        const float3 limits =
+            fold(Steps<field_rows_limit>(creel.count), metal::max(extent(warp), extent(weft)), [&](const uint index, const float3 most) { return metal::max(most, extent(creel.first[index])); });
+        const float cloths = limits.x;
+        const bool puckered = limits.y > 0.0F;
 
         // --- [MEAN_YARNS]
 
@@ -363,11 +361,11 @@ template <bool Embedded>
         const float2 off_fold = metal::copysign(1.0F, crease.value) * safe_normalize(crease.slope);
 
         const Dual<2> worn = plane_field(held.stock, max(held.surroundings.worn, 0.0F));
-        const auto rubbed = [&](const material_yarn yarn, const float2 at) __attribute__((always_inline)) {
+        const auto rubbed = [&](const material_yarn& yarn, const float2 at) __attribute__((always_inline)) {
             return with<&material_yarn::abrasion>(yarn, yarn.abrasion + metal::max(worn.value + metal::dot(worn.slope, at - held.stock.point.xy), 0.0F));
         };
-        const auto dyed_at = [&](const uint side, const thread Loom_yarn& strand, const float along, const float span, const float inside) {
-            const thread Wound_yarn& own = strand.wound;
+        const auto dyed_at = [&](const uint side, const Loom_yarn& strand, const float along, const float span, const float inside) {
+            const auto& own = strand.wound;
             const material_dyeing dyeing = strand.yarns->yarn.dyeing;
             const float3 regular = dyed_yarn(dyes, own.dye, float3(strand.yarns->yarn.color));
             const float3 plain = inside > 0.0F ? metal::mix(regular, order_color(side == 0U ? figure_ends : figure_picks, regular, dyes, own.number + float2(0.0F, 1.0F)), inside) : regular;
@@ -385,7 +383,7 @@ template <bool Embedded>
         const auto strained = [&](const float2 point) {
             const auto place = taken * Dual_vector<2, 2>::variables(point);
             const auto strayed = [&] {
-                const auto at = placed(float2(0.0F), pixel).moved(place);
+                const auto at = placed(place, pixel);
                 return Dual_vector<2, 2>::made([&](const int axis) __attribute__((always_inline)) {
                     const float2 reach = axis == 0 ? float2(distortion_reach).yx : float2(distortion_reach);
                     const auto wave = gradient_noise(branch(seed, uint(axis) + 1U)).repeating(tile, reach)(at);
@@ -403,7 +401,7 @@ template <bool Embedded>
                 const Dual<2> place = (own.place + 0.5F) * own.pitch + own.side * (point[0] - own.center);
                 const Dual<2> border = min(place, own.count * own.pitch - place);
                 const Dual<2> free = ends.runs.count > 1U ? smoothstep(0.0F, 0.3F * reach, border) : Dual<2>(1.0F);
-                const auto at = placed(float2(0.0F), pixel).moved(point);
+                const auto at = placed(point, pixel);
                 const auto wave = gradient_noise(branch(seed, 3U)).repeating(tile, float2(reach))(at);
                 return free * wave * (reach * metal::sqrt(0.5F * yarns->slack) / M_PI_F);
             };
@@ -416,7 +414,7 @@ template <bool Embedded>
             return by_reference([&]() __attribute__((always_inline)) -> Crossed_sample {
                 const auto point = strained(straight);
                 const float2 place = point.value();
-                const float width = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
+                const float width = footprint_width(footprint);
                 const auto traced = drawn ? figured(place, width) : Dual_vector<2, 2>{{{1.0F, 0.0F}}};
                 const auto inside = [&](const float2 at) { return traced[0].value + metal::dot(traced[0].slope, at - place) < 0.0F; };
                 const auto beside = [&](const uint side) __attribute__((always_inline)) {
@@ -507,10 +505,10 @@ template <bool Embedded>
                     const auto above = room(own + 1U);
                     const Dual<2> wanted = 0.5F * strand.diameter / thinness * (1.0F + 0.5F * yarns.bloom * (below[0] + above[0])) * (1.0F - 0.5F * yarns.squeeze * (1.0F - standing));
                     const Dual<2> half_room = 0.5F * (below[1] + above[1]);
-                    const float soft = 0.1F * strand.wound.pitch;
+                    const float soft = metal::min(0.1F * strand.wound.pitch, metal::min(wanted.value, half_room.value));
                     const float partner = side == 0U ? strand.partner() : 0.0F;
                     const auto crowded = [&] { return 0.5F * (wanted + half_room - sqrt(squared(wanted - half_room) + soft * soft)); };
-                    const Dual<2> half_width = partner == 0.0F ? crowded() : wanted;
+                    const Dual<2> half_width = partner == 0.0F ? max(crowded(), 0.0F) : wanted;
                     const auto pushed = [&](const Dual<2> room_left) {
                         const Dual<2> excess = half_width - room_left;
                         return 0.5F * (excess + sqrt(squared(excess) + 0.5F * soft * soft));
@@ -522,7 +520,7 @@ template <bool Embedded>
                         const float along = before.wound.center + (cell - before.wound.number) * pitch[1U - side];
                         return lifted(numbers, inside(side == 0U ? float2(strand.wound.center, along) : float2(along, strand.wound.center))) == (side == 0U) ? 1.0F : -1.0F;
                     };
-                    const bool rubbing = yarn.abrasion * yarn.breaking.strength > 0.0F;
+                    const bool rubbing = yarn.abrasion * yarn.breaking.strength * strand.diameter > 0.0F;
                     const Thread_float run = rise > 0.0F || rubbing ? thread_float(before.wound.number, span.share, crossing) : Thread_float{};
                     const float outward = back && yarn.abrasion > 0.0F ? -1.0F : 1.0F;
                     const Dual<2> aside = point[int(side)] - strand.wound.center;
@@ -533,7 +531,7 @@ template <bool Embedded>
                         const float gone = yarn.abrasion / (yarn.breaking.strength * strand.thickness() * lognormal(yarn.unevenness, normal_quantile(draw.x)));
                         const Dual<2> beyond = (run.middle - 0.5F) * reach;
                         const Dual<2> apart = abs(beyond) - yarn.breaking.recoil * (0.5F + draw.y) - 0.5F * reach * metal::smoothstep(1.0F, 2.0F, gone);
-                        return gone > 1.0F ? yarn.breaking.ended(apart, aside.value / half_width.value, key, metal::sign(beyond.value), width) : Strand_state{};
+                        return gone > 1.0F ? yarn.breaking.ended(apart, safe_div(aside.value, half_width.value), key, metal::sign(beyond.value), width) : Strand_state{};
                     };
 
                     const float2 forward = safe_normalize(axes * turned(float2(1.0F, 0.0F)));
@@ -541,23 +539,24 @@ template <bool Embedded>
                     const float climbing = metal::dot(past.slope, forward);
                     const bool outside = edged && side == 1U && (place.x < -0.5F * pitch.x || place.x > wide + 0.5F * pitch.x);
                     const float onward = metal::copysign(1.0F, outside ? place.x : climbing);
-                    const bool ending = bounded && !outside && unit_draws(strand.key, 14U).x >= raw_edge.crossing[side];
                     const bool leads = (strand.wound.number - 2.0F * metal::floor(0.5F * strand.wound.number) < 0.5F) == (onward > 0.0F);
                     const thread Loom_yarn& mate = loom[side][leads ? own + 1U : own - 1U];
-                    const bool turning_back = mate.diameter > 0.0F && (outside ? selvage.fringe <= 0.0F : ending && raw_edge.looped != 0U);
+                    const bool paired = mate.diameter > 0.0F && (outside ? selvage.fringe <= 0.0F : raw_edge.looped != 0U);
+                    const float2 ends_draw = unit_draws(paired && !leads ? mate.key : strand.key, 14U).xy;
+                    const bool ending = bounded && !outside && ends_draw.x >= raw_edge.crossing[side];
+                    const bool turning_back = paired && (outside || ending);
                     const float axis = turning_back ? 0.5F * (strand.wound.center + mate.wound.center) : strand.wound.center;
-                    const float stands_out =
-                        ending ? raw_edge.length[side] * metal::max(1.0F + raw_edge.spread * normal_quantile(unit_draws(turning_back && !leads ? mate.key : strand.key, 14U).y), 0.0F) : 0.0F;
+                    const float stands_out = ending ? raw_edge.length[side] * metal::max(1.0F + raw_edge.spread * normal_quantile(ends_draw.y), 0.0F) : 0.0F;
                     const Dual<2> beyond_end = outside ? (onward < 0.0F ? -point[0] : point[0] - wide) - 0.5F * pitch.x
                                                        : (past + metal::dot(past.slope, sideways) * (axis - point[int(side)].value)) * (1.0F / metal::max(metal::abs(climbing), 0.2F)) - stands_out;
                     const bool loosened = ending && !turning_back && beyond_end.value > -(yarn.breaking.fray + width);
-                    const Strand_state state = loosened                         ? yarn.breaking.ended(-beyond_end, aside.value / half_width.value, strand.key, -onward, width)
+                    const Strand_state state = loosened                         ? yarn.breaking.ended(-beyond_end, safe_div(aside.value, half_width.value), strand.key, -onward, width)
                                                : rubbing && run.side == outward ? parted()
                                                                                 : Strand_state{};
                     const Dual<2> blown = leaned * (squared(state.loose) * (yarn.breaking.fray * metal::dot(off_fold, float2(-forward.y, forward.x))));
 
                     const Dual<2> contact = mix(before.thickness(), after.thickness(), weight);
-                    const auto firm = [&](const thread Loom_yarn& crossed) { return rubbed(crossed.yarns->yarn, straight).left(0.0F, crossed.thickness()).value; };
+                    const auto firm = [&](const Loom_yarn& crossed) { return rubbed(crossed.yarns->yarn, straight).left(0.0F, crossed.thickness()).value; };
                     const Dual<2> bend = 0.5F * crimps[side] * (strand.thickness() + contact) * mix(firm(before), firm(after), weight) * mix(raw_edge.crossing[1U - side], 1.0F, laid_there);
                     const Dual<2> storeys = cloths > 0.0F ? storey * mix(float(yarns.layer), cloths - float(yarns.layer), composed<2>(traced[1], point)) : Dual<2>();
                     const Dual<2> plane = gathers - (back ? cloths * storey - storeys : storeys);
@@ -657,14 +656,13 @@ template <bool Embedded>
                 raised_lie * (safe_normalize(inverted(taken) * bearing(raising)) * raster_plane(held.stock)));
             return cloth.with<&Surface_state::surface>(surface);
         };
-        const float most_singed = kinds([](const auto& yarns) { return yarns.singed; });
-        const float told_apart = most_singed > 0.0F ? frequency_clamp(held.stock.footprint() / metal::min(pitch.x, pitch.y)) : 0.0F;
+        const float told_apart = limits.z > 0.0F ? frequency_clamp(held.stock.footprint() / metal::min(pitch.x, pitch.y)) : 0.0F;
         const auto hairy = [&](const uint side) {
             return order_fold(order(side), float2(0.0F, orders[side].yarns), 0.0F, [&](const float sum, const material_yarn_run run, const float share) {
                 return sum + share * (1.0F - yarns_of(side, run.yarn)->singed);
             });
         };
-        const float share = most_singed > 0.0F ? metal::mix(0.5F * (hairy(0U) + hairy(1U)), 1.0F, told_apart) : 1.0F;
+        const float share = limits.z > 0.0F ? 0.5F * (hairy(0U) + hairy(1U)) : 1.0F;
         const auto rooted = [&](const float2 at) -> float {
             const auto found = [&] {
                 const float2 place = strained(at).value();
@@ -672,11 +670,11 @@ template <bool Embedded>
                 const Wound_yarn pick = wound(1U, place.y, false);
                 const bool inside = drawn && figured(place, held.stock.footprint())[0].value < 0.0F;
                 const uint side = lifted(float2(end.number, pick.number), inside) ? 0U : 1U;
-                return metal::mix(1.0F, 1.0F - yarns_of(side, side == 0U ? end.yarn : pick.yarn)->singed, told_apart);
+                return metal::mix(share, 1.0F - yarns_of(side, side == 0U ? end.yarn : pick.yarn)->singed, told_apart);
             };
-            return told_apart > 0.0F ? found() : 1.0F;
+            return told_apart > 0.0F ? found() : share;
         };
-        return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(drawn_out.x + drawn_out.y > 0.0F ? by_reference(teaseled) : cloth, opacity, rooted, share);
+        return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(drawn_out.x + drawn_out.y > 0.0F ? by_reference(teaseled) : cloth, opacity, rooted);
     });
 }
 

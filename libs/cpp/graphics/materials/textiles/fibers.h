@@ -7,6 +7,7 @@
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
@@ -199,9 +200,9 @@ struct Cloth_sample {
         return with<&Cloth_sample::normal, &Cloth_sample::power>(*this, turned.normal * cover, turned.power * cover);
     }
 
-    [[gnu::always_inline]] auto lit(const shading_surface_properties beneath) const -> shading_surface_properties { return lit(beneath, lean()); }
+    [[gnu::always_inline]] auto lit(const shading_surface_properties& beneath) const -> shading_surface_properties { return lit(beneath, lean()); }
 
-    [[gnu::always_inline]] auto lit(const shading_surface_properties beneath, const float2 shared) const -> shading_surface_properties {
+    [[gnu::always_inline]] auto lit(const shading_surface_properties& beneath, const float2 shared) const -> shading_surface_properties {
         return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
             const Cloth_sample mean = resolved();
             const float2 own = lean();
@@ -254,7 +255,7 @@ struct Cloth_sample {
 
     MEANING("Lays the cloth down with its back at a depth below the plane its heights are taken from. Its caliper is one number everywhere, so a hole, a fold and a moth find the same sheet")
     [[gnu::always_inline]] auto
-    over(const Surface_state held, const float depth, const float caliper, const shading_surface_properties surface) const -> Surface_state {
+    over(const Surface_state& held, const float depth, const float caliper, const shading_surface_properties& surface) const -> Surface_state {
         return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
             const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
             const float open_share = 1.0F - layer.cover;
@@ -266,9 +267,9 @@ struct Cloth_sample {
         });
     }
 
-    [[gnu::always_inline]] auto over(const Surface_state held, const float depth) const -> Surface_state { return over(held, depth, depth, warped(raster_plane(held.stock)).lit(held.surface)); }
+    [[gnu::always_inline]] auto over(const Surface_state& held, const float depth) const -> Surface_state { return over(held, depth, depth, warped(raster_plane(held.stock)).lit(held.surface)); }
 
-    auto bedded(const Surface_state ground) const -> Surface_state;
+    auto bedded(const Surface_state& ground) const -> Surface_state;
 };
 
 struct Crossed_sample {
@@ -276,7 +277,7 @@ struct Crossed_sample {
     Cloth_sample second;
 
     MEANING("The flash of one system as the color of its shine, as a surface holds two highlights in all and crossed systems take one each") [[gnu::always_inline]] static auto shining(
-        const shading_surface_properties surface) -> shading_surface_properties {
+        const shading_surface_properties& surface) -> shading_surface_properties {
         return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
             const float3 flash = surface.base.rgb * (surface.base.a * surface.haze.a);
             const float3 shine = surface.specular.rgb * (surface.specular.a * shading_surface_index_reflect(surface.ior)) + flash;
@@ -295,14 +296,14 @@ struct Crossed_sample {
         });
     }
 
-    [[gnu::always_inline]] friend auto operator+(const Crossed_sample a, const Crossed_sample b) -> Crossed_sample { return {a.first + b.first, a.second + b.second}; }
+    [[gnu::always_inline]] friend auto operator+(const Crossed_sample& a, const Crossed_sample& b) -> Crossed_sample { return {a.first + b.first, a.second + b.second}; }
 
-    [[gnu::always_inline]] friend auto operator*(const Crossed_sample a, const Dual<2> weight) -> Crossed_sample { return {a.first * weight, a.second * weight}; }
+    [[gnu::always_inline]] friend auto operator*(const Crossed_sample& a, const Dual<2> weight) -> Crossed_sample { return {a.first * weight, a.second * weight}; }
 
     [[gnu::always_inline]] auto tilted() const -> Crossed_sample { return {first.tilted(), second.tilted()}; }
 
     MEANING("As one system lies down. A caliper of 0 is a cloth bound in resin, which has no openings") [[gnu::always_inline]] auto over(
-        const Surface_state held, const float depth, const float caliper) const -> Surface_state {
+        const Surface_state& held, const float depth, const float caliper) const -> Surface_state {
         return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
             const Cloth_sample whole = first + second;
             const metal::float2x2 plane = raster_plane(held.stock);
@@ -388,7 +389,7 @@ static inline auto sample_fiber_bundles(const material_fiber fiber, const Fiber_
 // --- [COURSES]
 
 [[gnu::always_inline]] static inline auto sample_fiber_course(
-    const material_fiber fiber, const Fiber_path fibers, const Dual<2> breadth, const Dual<2> tuft, const Dual<2> squeezed, const metal::float2x2 footprint, const float end_face) -> Fiber_course {
+    const material_fiber fiber, const Fiber_path& fibers, const Dual<2> breadth, const Dual<2> tuft, const Dual<2> squeezed, const metal::float2x2 footprint, const float end_face) -> Fiber_course {
     return by_reference([&]() __attribute__((always_inline)) -> Fiber_course {
         constexpr uint most = 4U;
         constexpr float growth = 4.0F;
@@ -405,7 +406,7 @@ static inline auto sample_fiber_bundles(const material_fiber fiber, const Fiber_
                 const float lean = fiber.disorder * (1.0F - 2.0F * float(octave & 1U));
                 const float size = wide * fiber.diameter;
                 const Fiber_cells cells = fibers.cells(size, fiber.run * size, lean);
-                const auto at = placed(float2(0.0F), footprint).moved({{{cells.across, cells.along}}}).tiled(cells.count);
+                const auto at = placed(Dual_vector<2, 2>{{{cells.across, cells.along}}}, footprint).tiled(cells.count);
                 const Dual<2> noise = gradient_noise(fibers.key + octave)(at);
                 const Dual<2> weight = saturate(octaves - float(octave)) * frequency_clamp(squeezed / (2.0F * wide));
                 return {
@@ -455,7 +456,7 @@ inline auto material_fiber::operator()(const Dual<2>& across, const Dual<2> alon
 
 static inline auto plane_field(const Surface_location& at, const Dual<2> field) -> Dual<2> { return {field.value, raster_plane(at) * metric_relief(at, field).slope}; }
 
-[[gnu::always_inline]] inline auto Cloth_sample::bedded(const Surface_state ground) const -> Surface_state {
+[[gnu::always_inline]] inline auto Cloth_sample::bedded(const Surface_state& ground) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float share = metal::saturate(cover);
         const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
@@ -485,9 +486,9 @@ template <uint Finest, typename Near, typename Far>
         const uint count = sides.x * sides.y;
         const float filtered = feature > 0.0F ? metal::smoothstep(0.7F, 1.0F, metal::max(wanted.x, wanted.y) / float(Finest)) : 1.0F;
         const Dual<2> distance = mix(filtered, 1.0F, unresolved);
-        const auto close = [&] {
+        const auto close = [&]() __attribute__((always_inline)) {
             const metal::float2x2 footprint(at.dx.xy / float(sides.x), at.dy.xy / float(sides.y));
-            return fold(Steps<Finest * Finest>(count), decltype(far(0.0F)){}, [&](const uint tap, const decltype(far(0.0F)) sum) {
+            return fold(Steps<Finest * Finest>(count), decltype(far(0.0F)){}, [&](const uint tap, const decltype(far(0.0F))& sum) __attribute__((always_inline)) {
                 const float2 shift = (float2(tap % sides.x, tap / sides.x) + 0.5F) / float2(sides) - 0.5F;
                 return sum + near(at.point.xy + at.dx.xy * shift.x + at.dy.xy * shift.y, footprint);
             }) * ((1.0F - distance) / float(count));
@@ -501,24 +502,24 @@ MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread 
         "that middle in the frame of the repeat, 0 along an axis without one") template <uint Taps, typename Tap>
 [[gnu::always_inline]] static inline auto sample_repeating_cloth(const Dual_vector<2, 2> point, const float2 repeats, const metal::float2x2 pixel, const Tap tap) {
     const metal::float2x2 change = metal::transpose(metal::float2x2(point[0].slope, point[1].slope));
-    const metal::float2x2 inverse = inverted(change);
+    const metal::float2x2 inverse = metal::abs(metal::determinant(change)) > FLT_MIN ? inverted(change) : metal::float2x2(0.0F);
     const metal::float2x2 reach = change * pixel;
     const float2 span = metal::abs(reach[0]) + metal::abs(reach[1]);
     const float2 center = point.value();
-    return fold(Steps<Taps>(), decltype(tap(center)){}, [&](const uint index, const auto sum) {
+    return fold(Steps<Taps>(), decltype(tap(center)){}, [&](const uint index, const auto& sum) __attribute__((always_inline)) {
         const float turn = float(index) + 0.5F;
         const float2 share(turn / float(Taps), metal::fract(0.61803399F * turn));
         const float2 phase = repeats * share;
         const float2 whole = phase + repeats * metal::rint(safe_div(center + span * (share.yx - 0.5F) - phase, repeats));
         const float2 step = metal::select(span * (share - 0.5F), whole - center, repeats > 0.0F && span >= repeats);
-        return sum + tap(inverse * step) * Dual<2>(1.0F / float(Taps), (12.0F / float(Taps)) * (step / (span * span)) * change);
+        return sum + tap(inverse * step) * Dual<2>(1.0F / float(Taps), (12.0F / float(Taps)) * safe_div(step, span * span) * change);
     }).tilted();
 }
 
 // --- [LOOSE_FIBERS]
 
 [[gnu::always_inline]] static inline auto laid_fibers(
-    const Surface_state held, const Strand_sample sample, const material_fiber fiber, const float3 color, const float2 tangent, const float open, const float2 inclination = 0.0F) -> Surface_state {
+    const Surface_state& held, const Strand_sample& sample, const material_fiber fiber, const float3 color, const float2 tangent, const float open, const float2 inclination = 0.0F) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float cover = sample.coverage();
         const Strand_texture detail = sample.texture;

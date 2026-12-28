@@ -72,7 +72,6 @@ typedef struct SUBJECT(form) material_cord {
     float compression PARAMETER(parameter_unit_one, 0.0F, 0.99F, "Thickness a strand loses to its width where others bear on it") USUAL(0.0F, 0.6F);
 #ifdef __METAL_VERSION__
     auto formed() const -> struct Cord_form;
-    auto dyed(float2 range) const -> float3;
     auto whole(struct Cord_form form) const -> material_yarn;
     auto repeat() const -> float;
     auto strand_at(struct Cord_form form, float2 place) const -> float;
@@ -82,14 +81,17 @@ typedef struct SUBJECT(form) material_cord {
 private:
     auto laid() const -> bool { return turn != 0.0F && (strands > 1U || core.diameter > 0.0F); }
 
-    auto wound() const -> bool { return laid() && strands < 2U; }
+    auto wound() const -> bool { return strands < 2U; }
+
+    auto winding() const -> material_cord_lay { return wound() ? material_cord_lay_twisted : lay; }
 
     auto count() const -> float { return float(metal::max(strands, 1U)); }
 
-    auto circuit() const -> float { return lay == material_cord_lay_braided ? 0.5F * count() : count(); }
+    auto circuit() const -> float { return winding() == material_cord_lay_braided ? 0.5F * count() : count(); }
 
     MEANING("Share of the core its strands hide") auto hiding(struct Cord_form form) const -> float;
     auto inner() const -> material_yarn;
+    auto dyed(const float2 range) const -> float3 { return order_color(order, float3(strand.color), dyes, range); }
 
     auto level(float crossing, float number, float side) const -> float;
     auto phase(struct Cord_form form, float across) const -> float;
@@ -280,7 +282,7 @@ struct Cordage {
     uint seed;
 
     [[gnu::always_inline]] static auto of(
-        const material_cord_rows cords, const material_cord_run_rows turns, const material_strand_wear wear, const Surface_state held, const float2 crown, const uint seed) -> Cordage {
+        const material_cord_rows cords, const material_cord_run_rows turns, const material_strand_wear& wear, const Surface_state& held, const float2 crown, const uint seed) -> Cordage {
         const Surface_location at = held.stock;
         const Dual<2> depth = max(held.surroundings.worn, 0.0F) + wear.depth(at);
         return {cords, turns, wear, at, held.period.on(at).length, crown, plane_field(at, depth), depth.value > 0.0F || wear.depth.stated() || wear.breaks.stated(), seed};
@@ -371,7 +373,7 @@ struct Cordage {
     }
 
     MEANING("Lays the finished work on the surface, or stands it alone with its openings") template <bool Open, typename Near, typename Far>
-    [[gnu::always_inline]] auto laid(const Surface_state held, const float finest, const Near near, const Far far) const -> Surface_state {
+    [[gnu::always_inline]] auto laid(const Surface_state& held, const float finest, const Near near, const Far far) const -> Surface_state {
         const Cloth_sample sample = sample_filtered_cloth<3U>(at, finest, near, far);
         const float softness = 0.2F * finest;
         const float level = sample.resolved().height;
@@ -468,8 +470,8 @@ static inline auto stacked(const Cloth_sample& first, const Cloth_sample& second
 }
 
 inline auto Cordage::missing(const material_strand_break breaking, const float thickness, const float spacing) const -> float {
-    const float reserve = metal::log(breaking.strength * thickness / rubbed.value);
-    const float through = breaking.strength * rubbed.value > 0.0F ? (wear.spread > 0.0F ? normal_survival(reserve / wear.spread + 0.5F * wear.spread) : float(reserve < 0.0F)) : 0.0F;
+    const float reserve = breaking.strength * rubbed.value > 0.0F ? metal::log(breaking.strength * thickness / rubbed.value) : INFINITY;
+    const float through = wear.spread > 0.0F ? normal_survival(reserve / wear.spread + 0.5F * wear.spread) : float(reserve < 0.0F);
     const auto gone = [&] { return (1.0F - (1.0F - through) * metal::exp(-wear.breaks(at).value * spacing)) * metal::saturate(2.0F * breaking.recoil / spacing); };
     return worn && spacing > 0.0F ? gone() : 0.0F;
 }
@@ -477,10 +479,9 @@ inline auto Cordage::missing(const material_strand_break breaking, const float t
 // --- [DYES]
 
 inline auto Cordage::dyed(const material_yarn& yarn, const float3 own, const Cord_path& path, const Dual<2> along, const float2 heading, const float2 point, const float span) const -> float3 {
-    const Surface_location cloth = at;
     const float2 aside(-path.heading.y, path.heading.x);
     const auto counted = [&] { return (repeating(yarn.dyeing.steps(1.0F), Pattern_period(float2(path.round, 0.0F))).inverse * float2(along.value, path.number + 0.5F)).x; };
-    return yarn.dyeing(own, yarn.dyeing.stretches.count > 0U ? counted() : 0.0F, cloth, point - aside * path.across.value, metal::float2x2(heading, aside * path.pitch), path.number, span, seed);
+    return yarn.dyeing(own, yarn.dyeing.stretches.count > 0U ? counted() : 0.0F, at, point - aside * path.across.value, metal::float2x2(heading, aside * path.pitch), path.number, span, seed);
 }
 
 // --- [CORDS]
@@ -502,30 +503,30 @@ inline auto material_cord::formed() const -> Cord_form {
             const float lean = metal::tan(0.5F * (step - held));
             return metal::clamp(held - (held * (held + 2.0F * lean) - tight) / (2.0F * (held + lean) - held * (1.0F + lean * lean)), 0.0F, step);
         });
-        const float leaning = length / math_tau * metal::sqrt(tight - gap * gap) / (2.0F * metal::sin(0.5F * (step - gap)));
+        const float leaning = length / math_tau * metal::sqrt(metal::max(tight - gap * gap, 0.0F)) / (2.0F * metal::sin(0.5F * (step - gap)));
         const float radius = metal::max(wound() ? 0.0F : leaning, 0.5F * (core.diameter + thickness));
         const float depth = metal::max(radius, 0.5F * (clasp + thickness));
         const float outer = 0.5F * (wound() ? thickness : strand.diameter);
         const float hollowed = wound() ? 1.0F : 2.0F * metal::sin(0.5F * step) / step;
         return {radius, depth, radius + outer, depth + outer, metal::length(float2(1.0F, math_tau * radius / length)), radius * hollowed + outer};
     };
-    const auto crossed = [&](const float filled) { return filled * length / metal::sqrt(metal::max(length * length - filled * filled, 0.01F * length * length)); };
-    const auto braided = [&]() -> Cord_form {
-        const float radius = metal::max(crossed(circuit() * width) / math_tau, core.diameter > 0.0F ? 0.5F * core.diameter + thickness : 0.0F);
-        return {radius, radius, radius + thickness, radius + thickness, metal::length(float2(1.0F, math_tau * radius / length)), radius + thickness};
-    };
-    const auto plaited = [&]() -> Cord_form {
-        const float path = crossed(circuit() * width);
-        return {0.25F * path, 0.5F * thickness, 0.25F * path + 0.5F * width, thickness, metal::length(float2(1.0F, path / length)), 0.25F * path + 0.5F * width};
-    };
     const auto crossing = [&]() -> Cord_form {
-        switch (lay) {
+        const auto crossed = [&] {
+            const float filled = circuit() * width;
+            return filled * length / metal::sqrt(metal::max(length * length - filled * filled, 0.01F * length * length));
+        };
+        switch (winding()) {
         case material_cord_lay_twisted:
             return twisted();
-        case material_cord_lay_braided:
-            return braided();
-        case material_cord_lay_plaited:
-            return plaited();
+        case material_cord_lay_braided: {
+            const float radius = metal::max(crossed() / math_tau, core.diameter > 0.0F ? 0.5F * core.diameter + thickness : 0.0F);
+            return {radius, radius, radius + thickness, radius + thickness, metal::length(float2(1.0F, math_tau * radius / length)), radius + thickness};
+        }
+        case material_cord_lay_plaited: {
+            const float path = crossed();
+            const float breadth = 0.25F * path + 0.5F * width;
+            return {0.25F * path, 0.5F * thickness, breadth, thickness, metal::length(float2(1.0F, path / length)), breadth};
+        }
         }
     };
     return laid() ? crossing() : Cord_form{0.0F, 0.0F, 0.5F * width, 0.5F * thickness, 1.0F, 0.5F * width};
@@ -533,15 +534,13 @@ inline auto material_cord::formed() const -> Cord_form {
 
 inline auto material_cord::hiding(const Cord_form form) const -> float {
     const float width = strand.diameter * (wound() ? metal::rsqrt(1.0F - compression) : 1.0F);
-    return laid() && lay == material_cord_lay_twisted && core.diameter > 0.0F ? metal::min(count() * width * form.slant / (math_tau * form.radius), 1.0F) : 1.0F;
+    return laid() && winding() == material_cord_lay_twisted && core.diameter > 0.0F ? metal::min(count() * width * form.slant / (math_tau * form.radius), 1.0F) : 1.0F;
 }
 
 [[gnu::always_inline]] inline auto material_cord::inner() const -> material_yarn {
     return with<&material_yarn::color, &material_yarn::fiber, &material_yarn::diameter, &material_yarn::reach, &material_yarn::drift>(
         material_yarn{}, core.color, core.fiber, core.diameter, 1.0F, 1.0F);
 }
-
-inline auto material_cord::dyed(const float2 range) const -> float3 { return order_color(order, float3(strand.color), dyes, range); }
 
 [[gnu::always_inline]] inline auto material_cord::whole(const Cord_form form) const -> material_yarn {
     const float whole_diameter = 2.0F * form.rise;
@@ -563,7 +562,7 @@ inline auto material_cord::level(const float crossing, const float number, const
         const float rank = (forward ? place : 2.0F * whole - place) - 1.0F;
         return place == 0.0F || place == whole ? 0.0F : (wrapped(rank, 2.0F * run) < run) == forward ? 1.0F : -1.0F;
     };
-    switch (lay) {
+    switch (winding()) {
     case material_cord_lay_twisted:
         return 0.0F;
     case material_cord_lay_braided:
@@ -577,12 +576,14 @@ inline auto material_cord::phase(const Cord_form form, const float across) const
     const float lateral = metal::clamp(across / form.radius, -1.0F, 1.0F);
     const float sharpness = 1.0F - 1.0F / count();
     const auto banded = [&] { return metal::acos(metal::clamp(-metal::sin(lateral * metal::asin(sharpness)) / sharpness, -1.0F, 1.0F)); };
-    return (lay == material_cord_lay_plaited ? banded() : metal::asin(lateral)) / math_tau;
+    return (winding() == material_cord_lay_plaited ? banded() : metal::asin(lateral)) / math_tau;
 }
 
 inline auto material_cord::numbered(const Cord_form form, const float2 place, const float side) const -> float { return metal::rint((side * phase(form, place.y) - place.x / turn) * circuit()); }
 
-inline auto material_cord::strand_of(const float number, const float side) const -> float { return wrapped(number, circuit()) + (lay == material_cord_lay_braided && side < 0.0F ? circuit() : 0.0F); }
+inline auto material_cord::strand_of(const float number, const float side) const -> float {
+    return wrapped(number, circuit()) + (winding() == material_cord_lay_braided && side < 0.0F ? circuit() : 0.0F);
+}
 
 inline auto material_cord::strand_at(const Cord_form form, const float2 place) const -> float {
     const auto raised = [&](const float side) {
@@ -590,7 +591,7 @@ inline auto material_cord::strand_at(const Cord_form form, const float2 place) c
         return level(metal::rint(2.0F * (place.x / turn * circuit() + number)), number, side);
     };
     const auto found = [&] {
-        const float side = lay != material_cord_lay_twisted && raised(-1.0F) > raised(1.0F) ? -1.0F : 1.0F;
+        const float side = winding() != material_cord_lay_twisted && raised(-1.0F) > raised(1.0F) ? -1.0F : 1.0F;
         return strand_of(numbered(form, place, side), side);
     };
     return laid() ? found() : 0.0F;
@@ -601,7 +602,7 @@ inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, c
     const Cord_form form = formed();
     const float flatness = 1.0F - compression;
     const float half_width = 0.5F * strand.diameter * metal::rsqrt(flatness);
-    const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
+    const float pixel = footprint_width(footprint);
     const float first = cut.strands > 0U ? strand_at(form, cut.place) : 0.0F;
     const auto concerned = [&](const float number) { return cut.strands == 0U || (number >= 0.0F && wrapped(number - first, count()) < float(cut.strands)); };
     const auto dyed_at = [&](const material_yarn& yarn, const float3 own, const float2 heading) {
@@ -620,8 +621,8 @@ inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, c
     };
 
     const auto crossed = [&] {
-        const bool flat = lay == material_cord_lay_plaited;
-        const bool both = lay != material_cord_lay_twisted;
+        const bool flat = winding() == material_cord_lay_plaited;
+        const bool both = winding() != material_cord_lay_twisted;
         const float whole_circuit = circuit();
         const float squash = both || wound() ? flatness : 1.0F;
         const float thickness = strand.diameter * metal::sqrt(squash);
@@ -641,9 +642,9 @@ inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, c
                 const Dual<2> raised = bearing_height * levels.x + change * (0.5F - 0.5F * cospi(part));
                 const Dual<2> climb = (change * M_PI_F * whole_circuit / turn) * cospi(part - 0.5F);
                 const float spin = flat ? math_tau : side * math_tau;
-                const float2 swing = bearing(spin * phase.value);
-                const Dual<2> cosine = phase.mapped(swing.x, -spin * swing.y, -spin * spin * swing.x);
-                const Dual<2> sine = phase.mapped(swing.y, spin * swing.x, -spin * spin * swing.y);
+                const auto swing = bearing(spin * phase);
+                const Dual<2> cosine = swing[0];
+                const Dual<2> sine = swing[1];
                 const auto banded = [&]() __attribute__((always_inline)) -> Yarn_crest {
                     const Dual<2> bend = sharpness * cosine;
                     const float reach = form.radius / sharpest;
@@ -715,7 +716,7 @@ inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, c
             sections,
             [&](const uint index) {
                 const float place = strand_of(number_of(index), side_of(index));
-                const auto own = sections[index];
+                const auto& own = sections[index];
                 const float3 color = dyed_at(strand, dyed(float2(place, place + 1.0F)), own.heading);
                 const Cloth_sample seen = shade_yarn_section(strand, own, color, footprint);
                 return with<&Cloth_sample::open>(seen, 1.0F - fiber_horizon(metal::max(crest - own.height.value, 0.0F), 2.0F * half_width));
@@ -733,8 +734,8 @@ inline auto material_cord::averaged(const Cordage& work, const Cord_path& path, 
     constexpr float flank = 0.95F;
     const Cord_form form = formed();
     const float rubbed = work.worn ? work.rubbed.value : 0.0F;
-    const bool laid_round = laid() && lay != material_cord_lay_plaited;
-    const bool both = laid() && lay != material_cord_lay_twisted;
+    const bool laid_round = laid() && winding() != material_cord_lay_plaited;
+    const bool both = laid() && winding() != material_cord_lay_twisted;
     const auto worn = with<&material_yarn::abrasion>(strand, strand.abrasion + rubbed);
     const float3 color = work.dyed(strand, laid() ? dyed(float2(0.0F, count())) : float3(strand.color), path, path.along, path.heading, work.at.point.xy, span);
     const float steepness = metal::copysign(metal::sqrt(form.slant * form.slant - 1.0F), turn) * (laid_round ? M_2_PI_F : 1.0F);
@@ -755,7 +756,7 @@ inline auto material_cord::averaged(const Cordage& work, const Cord_path& path, 
 // --- [STRINGING]
 
 inline auto Cordage::strung(const Cloth_sample& below, const uint named, const Cut_stretch cut, const Cord_path& path, const float2 point, const metal::float2x2 footprint) const -> Cloth_sample {
-    const float edge = 0.5F * metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
+    const float edge = 0.5F * footprint_width(footprint);
     const uint entry = (cut.mended() ? cut.cord : named) - 1U;
     const auto seen = [&] {
         const Cloth_sample cord = cords.first[entry].sampled(*this, path, cut, point, footprint);
@@ -799,7 +800,7 @@ static inline auto course_mean(const float2 box, const Met met, const Dimensions
     const float4 part = fold_share<Places>(Places, worker, float4(0.0F), [&](const uint index, const float4 held) {
         const float turn = float(index) + 0.5F;
         const Course_view own = met(box * (float2(turn / float(Places), metal::fract(0.61803399F * turn)) - 0.5F));
-        const float2 doubled(own.way.x * own.way.x - own.way.y * own.way.y, 2.0F * own.way.x * own.way.y);
+        const float2 doubled = rotation(own.way) * own.way;
         return held + own.cover * float4(1.0F, own.height, doubled);
     });
     const float4 sum = together ? metal::simd_sum(part) : part;
@@ -824,7 +825,7 @@ template <typename Placed>
             const material_yarn yarn = cord.whole(form);
             const float flatness = 1.0F - cord.compression;
             const float thickness = 2.0F * form.rise;
-            const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
+            const float pixel = footprint_width(footprint);
             const float reach = 0.5F * yarn.diameter * (1.0F + yarn.looseness) * metal::rsqrt(flatness) + pixel;
             const auto drawn = [&](const uint index, const Cloth_sample stack) {
                 const uint start = index * window;
@@ -896,7 +897,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
     const Cordage work = Cordage::of(cords, {}, wear, held, highest, seed);
 
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {
-        const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
+        const float pixel = footprint_width(footprint);
         const auto reach = [&](const uint way) { return loosest * form(way).breadth + Cordage::gaping(ways.first[way].stretches) + pixel; };
         const auto laid = [&](const Cloth_sample below, const Crossing_strand& strand) {
             const Strand_way own = weave.way_of(strand.way);
@@ -964,7 +965,8 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
         const metal::float2x2 mesh = lattice.cell;
         const float middle = 0.5F * half_way.z / (half_way.y + half_way.z);
         const uint lanes = metal::clamp(doubled, 1U, uint(material_bar_cords));
-        const bool torn = tears.field != 0U;
+        const bool torn = tears.stated();
+        const float2 clearance = knot.count > 0U ? exit * thickness : float2(0.0F);
         const float highest = fold(Steps<field_rows_limit>(knot.count), form.rise, [&](const uint index, const float most) { return metal::max(most, knot.first[index].crown(1.0F, thickness).top); });
         const Cordage work = Cordage::of(cords, {}, wear, held, float2(highest, 1.5F * cords.first[0].strand.unevenness * thickness), seed);
 
@@ -981,7 +983,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
 
         const auto near = [&](const float2 point, const metal::float2x2 footprint) {
             const float2 place = lattice.inverse * point;
-            const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
+            const float pixel = footprint_width(footprint);
 
             const auto stretched = [&](const uint index, const Cloth_sample below) {
                 const uint kind = index % kinds;
@@ -997,7 +999,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
                 const bool shown = from.clear > 0.0F && (to.clear > 0.0F) == whole_bar && !again && (kind < 2U || upright > 0.0F);
                 const float whole = metal::distance(to.place, from.place);
                 const float2 way = whole_bar ? to.place - from.place : turn * bearing(M_PI_2_F + swing * normal_quantile(unit_draws(to.key).z)) * whole;
-                const float2 left = turn * (exit * thickness * metal::sign(way * turn));
+                const float2 left = turn * (clearance * metal::sign(way * turn));
                 const float2 span = way - left * (whole_bar ? 2.0F : 1.0F);
                 const float length = metal::length(span);
                 const auto axes = rotation(safe_normalize(span));
@@ -1040,7 +1042,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
             return knot.count > 0U ? fold(Steps<2U>(upright > 0.0F ? 2U : 1U), bars, tied_in) : bars;
         };
         const auto far = [&](const float) __attribute__((always_inline)) {
-            const float2 knots = knot.count > 0U ? 2.0F * exit * thickness : float2(0.0F);
+            const float2 knots = 2.0F * clearance;
             const float2 box = knots + 2.0F * margin * thickness;
             const float2 slanting = half_way.xy - knots;
             const float standing = metal::max(half_way.z - knots.y, 0.0F);
@@ -1066,7 +1068,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
             const float strands = metal::min(2.0F * form.mean * float(lanes), 2.0F * form.mean + last * step);
             const float knotted_over = tying.cover * box.x * box.y * (upright > 0.0F ? 2.0F : 1.0F);
             const float covered = strands * (2.0F * metal::length(slanting) + standing) + knotted_over;
-            const float shown = metal::min(1.0F / metal::abs(metal::determinant(mesh)), 1.0F / covered);
+            const float shown = safe_div(1.0F, metal::max(metal::abs(metal::determinant(mesh)), covered));
             const auto mean = [&](const float2 axis, const float length) {
                 return work.averaged(1U, {.along = 0.0F, .heading = turn * axis, .key = seed}, bar, float(field_rows_limit) * bar) * (strands * length * shown);
             };
