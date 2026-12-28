@@ -1,8 +1,10 @@
+#include "graphics/materials/baking/region.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/preparation.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/kernel.h"
 #include "types.h"
 
@@ -11,6 +13,7 @@
 struct Plane_host {
     Field_textures textures;
     Field_site at;
+    Pattern_period period;
 
     auto extent() const -> float2 { return textures.extent(); }
 
@@ -18,7 +21,12 @@ struct Plane_host {
 
     auto placed(const Field_site there, const field_basis basis) const -> Field_site { return textures.placed(there, basis); }
 
-    [[gnu::always_inline]] auto surface(const uint) const -> Surface_state { return unformed(at.location()); }
+    [[gnu::always_inline]] auto surface(const uint) const -> Surface_state {
+        Surface_state bare = unformed(at.location());
+        bare.period = period;
+        bare.unit.period = period.length;
+        return bare;
+    }
 
     auto measured(const metal_table_texture, const float4 otherwise) const -> Field_sample { return Field_sample(otherwise); }
 };
@@ -30,11 +38,12 @@ INSTANTIATE("material_fields", kernel, material_fields, void FIELD_KINDS(FIELD_T
 [[kernel]] void material_guide_drawn(metal::texture2d<float, metal::access::write> map [[texture(0)]],
     const device uchar* chain [[buffer(0)]],
     const constant field_grid& grid [[buffer(1)]],
+    constant Material_region& region [[buffer(2)]],
     const device Texture_picture* pictures [[buffer(5)]],
     const constant field_lane& lane [[buffer(6)]]) {
     const uint2 cell = grid_position();
     const Field_site at = grid_site(grid, uint3(cell, 0U));
-    const Plane_host host{{pictures, float2(grid.extent)}, at};
+    const Plane_host host{{pictures, float2(grid.extent)}, at, period_of(region)};
     fields_read(chain, surface_fields(), at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
         read.step().result != 0U ? map.write(prepared_texel(field_texel_moments, lane, found), cell) : void();
         return count + 1U;

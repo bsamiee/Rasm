@@ -164,6 +164,8 @@ auto Evaluations::plane_over(packed_float2 extent, bool reduced) -> std::expecte
     const simd_float2 size = most - least;
     const auto side = [&](float length) { return static_cast<std::size_t>(std::bit_ceil(static_cast<std::uint32_t>(std::clamp(std::ceil(length / texel), 1.0F, longest)))); };
     const bool spans = own || turned;
+    auto region = recorder.domain.region({}, 1U);
+    region.domain = own ? Relief_domain{.texel_size = region.domain.texel_size, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp} : region.domain;
     const auto draw_on = [&] {
         const auto columns = side(size.x);
         const auto rows = side(size.y);
@@ -172,6 +174,7 @@ auto Evaluations::plane_over(packed_float2 extent, bool reduced) -> std::expecte
         return scheduling::texture(recorder.storing.device, {.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(columns, rows, 1U), .levels = levels}).transform([&](id<MTLTexture> texture) {
             return Plane{
                 .grid = {.origin = {least.x + 0.5F * pitch.x, least.y + 0.5F * pitch.y, origin.z}, .across = {pitch.x, 0.0F, 0.0F}, .down = {0.0F, pitch.y, 0.0F}, .extent = {size.x, size.y}},
+                .region = region,
                 .map =
                     {.texture = std::bit_cast<void*>(texture.gpuResourceID),
                         .domain = {.texel_size = {pitch.x, pitch.y}, .across = spans ? metal_wrap_mode_code_clamp : bounds.across, .down = spans ? metal_wrap_mode_code_clamp : bounds.down},
@@ -196,6 +199,7 @@ auto Evaluations::draw(const Plane& plane, std::uint32_t field, field_lane lane)
         .arguments = {
             {.slot = 0U, .value = Range{.buffer = storing.copy(made.bytes)}},
             {.slot = 1U, .value = bytes(plane.grid)},
+            {.slot = 2U, .value = bytes(plane.region)},
             {.slot = 5U, .value = Range{.buffer = storing.copy(handles_of(made.pictures))}},
             {.slot = 6U, .value = bytes(lane)}
         },
