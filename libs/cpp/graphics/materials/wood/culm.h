@@ -211,18 +211,21 @@ struct Culm_node {
     // --- [SURFACE]
 
     const float mouth = lumen_mouth(metal::length(normal.yz), 1.0F);
-    const auto face = with<&metal_surface_properties::base, &metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(held.surface,
-        float4(metal::mix(metal::mix(metal::mix(tissue, vascular, share.value), bare, covered.value), float3(nodes.bloom), waxed), 1.0F),
-        cellulose_index,
-        mixed_roughness(mixed_roughness(fibers.roughness, skin_roughness, covered.value), 1.0F, waxed),
-        metal::mix(fibers.diffuse_roughness, 1.0F, waxed));
-    const auto finished = with_lumens(face, lumen_light(vascular, mouth), mouth, pore.share.value);
     const Dual<2> ridges = node.ridge + node.rim * nodes.lip + node.bud * (0.25F * nodes.bud) - node.channel * (nodes.groove * radius);
-    const Dual<2> relief = ridges * outer + sealed * max(-stem[2], 0.0F) + bundle * (fibers.swelling * (1.0F - share)) - pore.depth;
-    const Dual<2> walls = mix(fibers.spread(at, heading, (1.0F - share.value) * (1.0F - covered.value)), Dual<2>(), pore.share);
     const uint kind = sealed.value > 0.5F || (lined.value < 0.5F && node.swell.value > 0.5F) ? material_stalk_node : lined.value > 0.5F ? material_stalk_hollow : material_stalk_internode;
-    const Surface_state cut_open = Wood_sample::celled(held.with<&Surface_state::surface, &Surface_state::constituent>(finished, kind), solid, pore).raised(relief + walls);
-    const Surface_state grown = fibers.flashed(cut_open, at, heading, (1.0F - pore.share.value) * (1.0F - covered.value));
+    const auto worn = with<&material_fibers::roughness, &material_fibers::diffuse_roughness>(
+        fibers, mixed_roughness(mixed_roughness(fibers.roughness, skin_roughness, covered.value), 1.0F, waxed), metal::mix(fibers.diffuse_roughness, 1.0F, waxed));
+    const Surface_state grown = worn.faced(held,
+        at,
+        heading,
+        {kind,
+            metal::mix(metal::mix(metal::mix(tissue, vascular, share.value), bare, covered.value), float3(nodes.bloom), waxed),
+            lumen_light(vascular, mouth),
+            mouth,
+            solid,
+            pore,
+            ridges * outer + sealed * max(-stem[2], 0.0F) + bundle * (fibers.swelling * (1.0F - share)),
+            1.0F - covered.value});
 
     // --- [AGE]
 

@@ -316,6 +316,7 @@
         "bark_fern": { "source": "Cyathea arborea, iNaturalist photo 354543542 (CC0). Median linear RGB on the shaded trunk, 4 by 35 pixels at (239, 315) in the 375 by 500 image", "base": "bark_cork", "body": { "color": [0.0513, 0.043, 0.0482] }, "relief": 0.0022, "seed": 69 },
         "bark_tropical": { "source": "Median of the Poly Haven eucalyptus_bark diffuse map, CC0, 1K JPEG in linear RGB", "base": "bark_oak", "body": { "color": [0.0887, 0.0595, 0.0296] }, "seed": 70 },
         "cork_oak": { "source": "Color: darkest tenth of 20 stems of Quercus robur, Juola 2022", "body": { "color": [0.164, 0.122, 0.078], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.001, "pitch": 0.008, "hurst": 0.62, "mottle": 0.18, "patch": 0.02, "mottle_hurst": 0.51, "seed": 81 },
+        "cork_walnut": { "base": "cork_oak", "source": "Color estimated", "body": { "color": [0.075, 0.046, 0.03] }, "seed": 101 },
         "cork_pine": { "source": "Color: lowest tenth of Poly Haven pine_bark", "body": { "color": [0.125, 0.087, 0.051], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0009, "pitch": 0.012, "hurst": 0.69, "mottle": 0.14, "patch": 0.03, "mottle_hurst": 0.42, "seed": 82 },
         "cork_birch": { "source": "Color: darkest of 20 stems of Betula pendula, Juola 2022", "body": { "color": [0.101, 0.082, 0.054], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0012, "pitch": 0.01, "hurst": 0.62, "mottle": 0.3, "patch": 0.02, "mottle_hurst": 0.51, "seed": 83 },
         "cork_beech": { "body": { "color": [0.12, 0.1, 0.075], "roughness": 0.9, "ior": 1.5 }, "porosity": 0.5, "relief": 0.0004, "pitch": 0.006, "hurst": 0.74, "mottle": 0.2, "patch": 0.02, "mottle_hurst": 0.51, "seed": 84 },
@@ -361,7 +362,7 @@
     },
     "material_girth": {
         "oak": {
-            "source": "Ring: Wood Research 57(4) 2012. Cork laid within the 0.4 to 1.6 mm a year of Quercus robur phloem, Whitmore 1963. Closing: pin oak, Neely 1988, J. Arboric. 14(10). Splitting: furrows from 2 to 5 cm across, Forests 16(10) 1586",
+            "source": "Ring: Wood Research 57(4) 2012. Cork laid within the 0.4 to 1.6 mm a year of Quercus robur phloem, Whitmore 1963. Closing: pin oak, Neely 1988, J. Arboric. 14(10). Splitting: furrows from 2 to 5 cm across, Forests 16(10) 1586. Living bark: Quercus petraea, New Phytologist 2010, 10.1111/j.1469-8137.2010.03599.x",
             "radius": 0.3,
             "ring": 0.0021,
             "years": 31.0,
@@ -370,14 +371,26 @@
             "splitting": 0.0175,
             "unevenness": 0.15,
             "closing": 0.68,
-            "sealing": 0.01215
+            "sealing": 0.01215,
+            "inner": 0.0049
         },
         "red_oak": { "base": "oak", "source": "Splitting: furrows from 10 to 20 cm across, Forests 16(10) 1586. The rest is that of the oaks of Europe", "splitting": 0.075 },
         "ash": { "base": "oak", "source": "Ring: Annals of Forest Science 2010, f09221. Closing: Neely 1988, J. Arboric. 14(10). Splitting: furrows from 25 to 30 cm across, Forests 16(10) 1586", "radius": 0.2, "ring": 0.00297, "years": 16.0, "laid": 0.0009, "splitting": 0.1375, "closing": 0.33, "sealing": 0.0086 },
-        "pine": { "source": "Ring: Forests 2020, f11111200. Splitting: plates from 20 to 30 cm across, Forests 16(10) 1586", "radius": 0.22, "ring": 0.00184, "years": 28.5, "laid": 0.00083, "stretch": 0.05, "splitting": 0.12, "unevenness": 0.2, "closing": 1.0 },
-        "spruce": { "source": "Ring: PMC9024210. Splitting: thick scales from 20 to 30 cm across, Forests 16(10) 1586", "radius": 0.18, "ring": 0.00178, "years": 8.0, "laid": 0.0005, "stretch": 0.12, "splitting": 0.125, "unevenness": 0.15, "closing": 1.0 },
+        "pine": {
+            "source": "Ring: Forests 2020, f11111200. Splitting: plates from 20 to 30 cm across, Forests 16(10) 1586. Living bark: Pinus pinaster, as cited for oak",
+            "radius": 0.22,
+            "ring": 0.00184,
+            "years": 28.5,
+            "laid": 0.00083,
+            "stretch": 0.05,
+            "splitting": 0.12,
+            "unevenness": 0.2,
+            "closing": 1.0,
+            "inner": 0.0029
+        },
+        "spruce": { "source": "Ring: PMC9024210. Splitting: thick scales from 20 to 30 cm across, Forests 16(10) 1586. Living bark of pine", "radius": 0.18, "ring": 0.00178, "years": 8.0, "laid": 0.0005, "stretch": 0.12, "splitting": 0.125, "unevenness": 0.15, "closing": 1.0, "inner": 0.0029 },
         "birch": {
-            "source": "Ring: mean of sites, GenTree, PMC6940356. Closing: white birch, Neely 1988, J. Arboric. 14(10). Splitting: furrows from 5 to 15 cm across, Forests 16(10) 1586. Dilatation, bark laid and its age fitted so that slits stay 2 to 8 mm wide under the white and 13 mm deep at the foot of an old stem",
+            "source": "Ring: mean of sites, GenTree, PMC6940356. Closing: white birch, Neely 1988, J. Arboric. 14(10). Splitting: furrows from 5 to 15 cm across, Forests 16(10) 1586. Dilatation, bark laid and its age fitted so that slits stay 2 to 8 mm wide under the white and 13 mm deep at the foot of an old stem. Living bark estimated",
             "radius": 0.138,
             "ring": 0.0026,
             "laid": 0.0005,
@@ -387,11 +400,25 @@
             "dilatation": 0.71,
             "unevenness": 0.12,
             "closing": 0.79,
-            "sealing": 0.00065
+            "sealing": 0.00065,
+            "inner": 0.003
         },
-        "beech": { "source": "Ring: PMC9024210. One periderm serves the life of the tree, ModelBark 2024. Closing: median of ten broadleaves, Neely 1988, J. Arboric. 14(10)", "radius": 0.2, "ring": 0.0018, "closing": 0.77, "sealing": 0.006 },
+        "beech": { "source": "Ring: PMC9024210. One periderm serves the life of the tree, ModelBark 2024. Closing: median of ten broadleaves, Neely 1988, J. Arboric. 14(10). Living bark: as cited for oak", "radius": 0.2, "ring": 0.0018, "closing": 0.77, "sealing": 0.006, "inner": 0.002 },
+        "walnut": { "base": "oak", "source": "Ring: PMC10926496. The age at which it furrows is estimated, and the rest is that of oak", "ring": 0.0025, "splitting": 0.04 },
         "zelkova": { "base": "beech", "source": "Ring estimated", "radius": 0.25, "ring": 0.003 },
-        "cherry": { "source": "Ring: canopy trees, University of New Hampshire Rep9890. Closing: median of ten broadleaves, Neely 1988, J. Arboric. 14(10)", "radius": 0.16, "ring": 0.0013, "years": 61.0, "laid": 0.0009, "stretch": 0.68, "splitting": 0.09, "unevenness": 0.2, "closing": 0.77, "sealing": 0.006 },
+        "cherry": {
+            "source": "Ring: canopy trees, University of New Hampshire Rep9890. Closing: median of ten broadleaves, Neely 1988, J. Arboric. 14(10). Living bark estimated",
+            "radius": 0.16,
+            "ring": 0.0013,
+            "years": 61.0,
+            "laid": 0.0009,
+            "stretch": 0.68,
+            "splitting": 0.09,
+            "unevenness": 0.2,
+            "closing": 0.77,
+            "sealing": 0.006,
+            "inner": 0.003
+        },
         "plane": {
             "radius": 0.3,
             "ring": 0.0025,
@@ -402,12 +429,25 @@
             "stretch": 0.15,
             "closing": 0.75,
             "sealing": 0.00455,
-            "source": "Ring: street trees of Mainz, Arboric. Urban For. 49(6). Closing: American sycamore, Platanus occidentalis, standing in for the London plane, Neely 1988, J. Arboric. 14(10). Splitting estimated"
+            "inner": 0.003,
+            "source": "Ring: street trees of Mainz, Arboric. Urban For. 49(6). Closing: American sycamore, Platanus occidentalis, standing in for the London plane, Neely 1988, J. Arboric. 14(10). Splitting and living bark estimated"
         },
-        "cork_oak": { "source": "Cork laid: years of 1 to 3 mm, PMC11396231. Closing: pin oak of Neely 1988, J. Arboric. 14(10)", "radius": 0.2, "ring": 0.003, "years": 17.7, "laid": 0.0022, "stretch": 0.03, "splitting": 0.04, "unevenness": 0.15, "closing": 0.68, "sealing": 0.01215 },
-        "redwood": { "source": "Depth: mean bark of 36 mm over 571 trees, Sequoia sempervirens, UC eScholarship qt9kk176tx", "radius": 0.6, "ring": 0.003, "years": 57.0, "laid": 0.00074, "stretch": 0.05, "splitting": 0.05, "unevenness": 0.15, "closing": 1.0 },
-        "gum": { "source": "Closing: median of ten broadleaves, Neely 1988, J. Arboric. 14(10)", "radius": 0.3, "ring": 0.005, "closing": 0.77, "sealing": 0.006 },
-        "tropical": { "source": "Closing: median of ten broadleaves, Neely 1988, J. Arboric. 14(10)", "radius": 0.2, "ring": 0.004, "years": 10.9, "laid": 0.0014, "stretch": 0.05, "splitting": 0.03, "unevenness": 0.15, "closing": 0.77, "sealing": 0.006 },
+        "cork_oak": {
+            "source": "Cork laid: years of 1 to 3 mm, PMC11396231. Closing: pin oak of Neely 1988, J. Arboric. 14(10). Living bark of oak",
+            "radius": 0.2,
+            "ring": 0.003,
+            "years": 17.7,
+            "laid": 0.0022,
+            "stretch": 0.03,
+            "splitting": 0.04,
+            "unevenness": 0.15,
+            "closing": 0.68,
+            "sealing": 0.01215,
+            "inner": 0.0049
+        },
+        "redwood": { "source": "Depth: mean bark of 36 mm over 571 trees, Sequoia sempervirens, UC eScholarship qt9kk176tx. Living bark estimated", "radius": 0.6, "ring": 0.003, "years": 57.0, "laid": 0.00074, "stretch": 0.05, "splitting": 0.05, "unevenness": 0.15, "closing": 1.0, "inner": 0.005 },
+        "gum": { "source": "Closing: median of ten broadleaves, Neely 1988, J. Arboric. 14(10). Living bark estimated", "radius": 0.3, "ring": 0.005, "closing": 0.77, "sealing": 0.006, "inner": 0.005 },
+        "tropical": { "source": "Closing: median of ten broadleaves, Neely 1988, J. Arboric. 14(10). Living bark estimated", "radius": 0.2, "ring": 0.004, "years": 10.9, "laid": 0.0014, "stretch": 0.05, "splitting": 0.03, "unevenness": 0.15, "closing": 0.77, "sealing": 0.006, "inner": 0.004 },
         "palm": { "radius": 0.15 }
     },
     "material_bark_scales": {
@@ -495,6 +535,7 @@
             "turning": 2.0,
             "scales": "oak"
         },
+        "walnut": { "base": "oak", "source": "Chocolate brown wherever a ridge breaks or is cut. Colors estimated", "fresh": { "color": [0.085, 0.052, 0.034], "roughness": 0.9 }, "turned": { "color": [0.13, 0.098, 0.07], "roughness": 0.91 } },
         "ash": { "base": "oak", "source": "Fresh color: mean of Fraxinus excelsior, Juola 2022", "radius": 0.155, "changing": 2.0, "skin": "bark_ash", "fresh": { "color": [0.281, 0.221, 0.156], "roughness": 0.9 }, "turned": { "color": [0.32, 0.26, 0.187], "roughness": 0.9 } },
         "pine": {
             "source": "Relief 19 mm and fresh color: Poly Haven pine_bark, its reddest hundredth",
@@ -625,21 +666,18 @@
         "frost_rib": { "source": "Authored: a split that opened each winter and healed each summer", "size": [2.4, 0.02], "years": 25.0, "depth": 0.02, "bared": 1.0, "lip": 1.6, "crust": 0.6 }
     },
     "material_bark_stripping": { "two_years": { "source": "New cork: mean of the 8 full years after stripping, the first of them laying more. Cut and years authored", "mother": "cork_mother", "height": 1.9, "years": 2.0, "laid": 0.0041, "wander": 0.015 } },
-    "material_bark_peeling": {
+    "material_detachment": {
         "dead_trunk": {
             "source": "Estimated for an oak shedding dry outer bark. The loose edge lifts by one sheet thickness and each tread spans twice that thickness",
-            "loss": {
-                "fronts": { "preference": { "seam": 0.6, "moisture": 0.5, "reach": 0.03, "clustering": 0.6, "cluster": 0.5 }, "sites": { "spacing": 0.6, "delay": 5.0, "speed": 0.03, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "grain": 0.1, "wander": 0.01, "seed": 114 },
-                "age": 9.0,
-                "edge": 0.6,
-                "crumbling": 0.003,
-                "sheet": 0.01,
-                "tread": 0.02,
-                "crazing": 0.06,
-                "lift": 0.01,
-                "seed": 115
-            },
-            "inner": 0.008
+            "fronts": { "preference": { "seam": 0.6, "moisture": 0.5, "reach": 0.03, "clustering": 0.6, "cluster": 0.5 }, "sites": { "spacing": 0.6, "delay": 5.0, "speed": 0.03, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "grain": 0.1, "wander": 0.01, "seed": 114 },
+            "age": 9.0,
+            "edge": 0.6,
+            "crumbling": 0.003,
+            "sheet": 0.01,
+            "tread": 0.02,
+            "crazing": 0.06,
+            "lift": 0.01,
+            "seed": 115
         }
     },
     "material_bark_damp": { "north_side": { "source": "Authored. Height and north side together explain a third of where Trentepohlia grows, Plant Ecology and Evolution 146(3)", "share": 0.6, "pull": 0.6, "height": 3.0 } },
@@ -648,6 +686,7 @@
     },
     "material_bark": {
         "oak": { "source": "Relief 26.5 mm and furrows 3 to 7 mm wide: Poly Haven bark_brown_02", "girth": "oak", "faces": ["grey", "oak"], "cork": "cork_oak", "wood": "dead_wood", "furrows": "ridged", "furrow": "furrow_ridged", "wounds": ["eyes"], "heading": 1.5708, "reach": 0.009, "variety": 0.1, "seed": 71 },
+        "walnut": { "base": "oak", "source": "Ridges that run into each other in long diamonds. Nothing of it was measured", "girth": "walnut", "faces": ["grey", "walnut"], "cork": "cork_walnut", "furrows": { "base": "ridged", "turn": 0.3, "seed": 87 }, "seed": 100 },
         "red_oak": { "base": "oak", "source": "Colors of the oaks of Europe, none measured", "girth": "red_oak", "faces": ["grey", { "base": "oak", "radius": 0.09 }], "seed": 99 },
         "ash": { "base": "oak", "girth": "ash", "faces": ["grey", "ash"], "cork": "cork_ash", "furrows": { "base": "ridged", "spacing": 0.035, "length": 0.13, "turn": 0.22, "seed": 60 }, "reach": 0.007, "seed": 79 },
         "pine": { "source": "Relief 19 mm: Poly Haven pine_bark", "girth": "pine", "faces": ["pine_crown", "pine"], "cork": "cork_pine", "wood": "dead_wood", "furrows": "plated", "furrow": "furrow_plated", "heading": 1.5708, "reach": 0.03, "variety": 0.12, "seed": 72 },
@@ -672,7 +711,7 @@
         "plane": { "girth": "plane", "faces": ["grey", { "name": "falling", "base": "plane" }, { "name": "staying", "base": "plane_trunk" }], "cork": "cork_plane", "wood": "dead_wood", "furrows": "flakes", "furrow": "furrow_shallow", "wounds": ["eyes"], "heading": 1.5708, "variety": 0.1, "seed": 83 },
         "plane_shed": { "base": "plane", "source": "A month after a dry summer that left 20 to 60 % of the bark on the trunk, single trees 0 to 100 %: Mainz 2018, Arboric. Urban For. 49(6)", "faces": { "falling": { "plates": { "since": 0.083, "interval": 1.1 } } }, "seed": 93 },
         "plane_trunk": { "base": "plane", "source": "Blocks of old bark that stay on a veteran trunk, with no diameter stated: here from 24 cm across", "girth": { "splitting": 0.12 }, "faces": { "staying": { "radius": 0.1275 } }, "seed": 84 },
-        "oak_dead": { "base": "oak", "source": "A dead oak whose bark leaves in ledges", "fibers": "inner_bark", "peeling": "dead_trunk", "seed": 98 },
+        "oak_dead": { "base": "oak", "girth": { "base": "oak", "inner": 0.008 }, "source": "A dead oak whose bark leaves in ledges", "fibers": "inner_bark", "peeling": "dead_trunk", "seed": 98 },
         "cork_oak": {
             "source": "Relief: cork of 6 to 46 mm, Forest Ecology and Management 2018, S0378112718310181",
             "girth": "cork_oak",
