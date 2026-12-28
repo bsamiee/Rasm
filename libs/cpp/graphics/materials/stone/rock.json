@@ -1437,10 +1437,10 @@
         }
     },
     "material_bond": {
-        "broken_courses": {"tiling": {"scatter": [0.3, 0.46], "coursing": 0.32, "stray": 0.5}, "pinnings": 0.49, "source": "IS 1597-1. Rubble brought to courses, intervening bands filled with small stones. Estimated proportion of bands."},
-        "crazy_paving": {"tiling": {"scatter": [0.46, 0.49], "coursing": 0, "stray": 0}, "pinnings": 0.44, "source": "studies/evidence/masonry/ground.md [03]. Cobbles packed with smaller stones. Estimated sizes and frequency of infill."},
-        "fitted_blocks": {"tiling": {"scatter": [0.24, 0.33], "coursing": 0.66, "stray": 0.14}, "pinnings": 0.22, "source": "IS 1597-1. Squared stones in short courses with broken joints. Scatter and proportion of smaller stones estimated."},
-        "fitted_setts": {"tiling": {"scatter": [0.34, 0.3], "coursing": 0.58, "stray": 0}, "pinnings": 0, "source": "studies/evidence/masonry/ground.md [03]. Granite setts. Estimated variation of size and bedding beneath traffic."},
+        "broken_courses": { "tiling": { "scatter": [0.3, 0.46], "coursing": 0.32, "stray": 0.5 }, "pinnings": 0.49, "source": "IS 1597-1. Rubble brought to courses, intervening bands filled with small stones. Estimated proportion of bands." },
+        "crazy_paving": { "tiling": { "scatter": [0.46, 0.49], "coursing": 0, "stray": 0 }, "pinnings": 0.44, "source": "studies/evidence/masonry/ground.md [03]. Cobbles packed with smaller stones. Estimated sizes and frequency of infill." },
+        "fitted_blocks": { "tiling": { "scatter": [0.24, 0.33], "coursing": 0.66, "stray": 0.14 }, "pinnings": 0.22, "source": "IS 1597-1. Squared stones in short courses with broken joints. Scatter and proportion of smaller stones estimated." },
+        "fitted_setts": { "tiling": { "scatter": [0.34, 0.3], "coursing": 0.58, "stray": 0 }, "pinnings": 0, "source": "studies/evidence/masonry/ground.md [03]. Granite setts. Estimated variation of size and bedding beneath traffic." },
         "snecked": {
             "tiling": {
                 "outlines": [
@@ -1505,8 +1505,8 @@
                 "up": [7, 0, 0, 8]
             }
         },
-        "random_rubble": {"tiling": {"scatter": [0.335, 0.45], "coursing": 0.46, "stray": 0.22}, "pinnings": 0.42, "source": "IS 1597-1. Random rubble brought to local beds. Bed drift, number of snecks and division into two or three lifts are estimated."},
-        "polygonal": {"source": "IS 1597-1, polygonal rubble. Irregular hammer-pitched joints without continuous courses. Estimated scatter and share of pinnings.", "tiling": {"scatter": [0.418, 0.47]}, "pinnings": 0.07},
+        "random_rubble": { "tiling": { "scatter": [0.335, 0.45], "coursing": 0.46, "stray": 0.22 }, "pinnings": 0.42, "source": "IS 1597-1. Random rubble brought to local beds. Bed drift, number of snecks and division into two or three lifts are estimated." },
+        "polygonal": { "source": "IS 1597-1, polygonal rubble. Irregular hammer-pitched joints without continuous courses. Estimated scatter and share of pinnings.", "tiling": { "scatter": [0.418, 0.47] }, "pinnings": 0.07 },
         "cyclopean": {
             "tiling": {
                 "outlines": [
@@ -1617,9 +1617,18 @@
     },
     "material_units": {
         "broken_courses": { "base": "random_rubble", "bond": "broken_courses" },
-        "fitted_setts": {"base": "cobbles", "bond": "fitted_setts", "tolerance": "squared"},
-        "fitted_blocks": {"base": "random_rubble", "bond": "fitted_blocks"},
-        "cobble_pitching": {"base": "cobbles", "bond": "crazy_paving", "size": [0.112, 0.096], "joint": [0.034, 0.033], "tolerance": {"base": "squared", "thickness": 0.0012}, "edge": {"width": 0.015, "depth": 0.006, "corner": 0.037}, "source": "studies/evidence/masonry/ground.md [03]. Rounded river stones set on end. Size, pinning and wear estimated.", "crown": {"rise": [0.009, 0.007]}},
+        "fitted_setts": { "base": "cobbles", "bond": "fitted_setts", "tolerance": "squared" },
+        "fitted_blocks": { "base": "random_rubble", "bond": "fitted_blocks" },
+        "cobble_pitching": {
+            "base": "cobbles",
+            "bond": "crazy_paving",
+            "size": [0.112, 0.096],
+            "joint": [0.034, 0.033],
+            "tolerance": { "base": "squared", "thickness": 0.0012 },
+            "edge": { "width": 0.015, "depth": 0.006, "corner": 0.037 },
+            "source": "studies/evidence/masonry/ground.md [03]. Rounded river stones set on end. Size, pinning and wear estimated.",
+            "crown": { "rise": [0.009, 0.007] }
+        },
         "ashlar": { "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf", "bond": "running", "tolerance": "ashlar", "edge": "arrised", "size": [0.897, 0.297], "joint": [0.003, 0.003], "depth": 0.02, "cut": [4.0, 4.0, 4.0], "turns": 2, "seed": 17 },
         "chamfered_ashlar": { "base": "ashlar", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf", "edge": { "width": 0.025, "depth": 0.025, "fullness": 1.0 }, "depth": 0.03 },
         "paving": { "base": "ashlar", "size": [0.463, 0.368], "joint": [0.002, 0.002], "depth": 0.004, "bond": "uneven" },
@@ -1659,7 +1668,16 @@
         "snecked": { "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "snecked", "tolerance": "squared", "edge": "hammer_dressed", "size": [0.09, 0.09], "joint": [0.01, 0.01], "depth": 0.03, "cut": [4.0, 4.0, 4.0], "turns": 2, "seed": 31 },
         "coursed_rubble": { "base": "snecked", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "coursed_rubble", "size": [0.39, 0.19], "seed": 37 },
         "rubble_to_courses": { "base": "snecked", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "rubble_to_courses", "tolerance": "rubble", "size": [0.057, 0.057], "joint": [0.018, 0.018], "depth": 0.05, "seed": 41 },
-        "random_rubble": {"base": "rubble_to_courses", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "random_rubble", "size": [0.32, 0.21], "joint": [0.02, 0.02], "seed": 43, "edge": {"base": "hammer_dressed", "corner": 0.019, "width": 0.022, "depth": 0.014}, "tolerance": {"base": "rubble", "shift": [0, 0], "size": [0, 0], "end_rise": 0, "bow": 0, "drift": 0}},
+        "random_rubble": {
+            "base": "rubble_to_courses",
+            "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
+            "bond": "random_rubble",
+            "size": [0.32, 0.21],
+            "joint": [0.02, 0.02],
+            "seed": 43,
+            "edge": { "base": "hammer_dressed", "corner": 0.019, "width": 0.022, "depth": 0.014 },
+            "tolerance": { "base": "rubble", "shift": [0, 0], "size": [0, 0], "end_rise": 0, "bow": 0, "drift": 0 }
+        },
         "slipformed_rubble": {
             "base": "random_rubble",
             "source": "HABS SC-597-17, public domain, 29 stones read against its rod, studies/evidence/references/stone-and-tile.md [09]: long side 150, 200 and 274 mm and short side 102, 119 and 170 at the 10th, 50th and 90th percentile, 30 to 120 mm of mortar between them",
@@ -1744,7 +1762,17 @@
         }
     },
     "chains": {
-        "cobble_pitching": {"width": 2, "source": "studies/evidence/masonry/ground.md [03]. Sandstone cobbles on end, their faces worn by foot traffic. Wear and joint depth estimated.", "stages": [{"stage": "material_units", "base": "cobble_pitching"}, {"stage": "material_rock", "base": "sandstone"}, {"stage": "material_shade_variation", "base": "iron_stained", "shades": {"pieces": {"spread": [0.49, 0.43, 0.38], "tint": [0.31, 0.34, 0.42], "stain": [0.64, 0.54, 0.46]}}, "reach": 0.024}, {"stage": "material_pointing", "base": "sanded", "mortar": {"matrix": {"body": {"color": [0.136, 0.112, 0.081]}, "mottle": 0.12, "pitch": 0.027}}, "joint": {"recess": 0.001, "hollow": 0}, "smear": 0.26, "reach": 0.012}, {"stage": "material_abrasion", "base": "trodden", "years": 4}]},
+        "cobble_pitching": {
+            "width": 2,
+            "source": "studies/evidence/masonry/ground.md [03]. Sandstone cobbles on end, their faces worn by foot traffic. Wear and joint depth estimated.",
+            "stages": [
+                { "stage": "material_units", "base": "cobble_pitching" },
+                { "stage": "material_rock", "base": "sandstone" },
+                { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.49, 0.43, 0.38], "tint": [0.31, 0.34, 0.42], "stain": [0.64, 0.54, 0.46] } }, "reach": 0.024 },
+                { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.136, 0.112, 0.081] }, "mottle": 0.12, "pitch": 0.027 } }, "joint": { "recess": 0.001, "hollow": 0 }, "smear": 0.26, "reach": 0.012 },
+                { "stage": "material_abrasion", "base": "trodden", "years": 4 }
+            ]
+        },
         "ashlar_wall": {
             "width": 2.7,
             "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf",

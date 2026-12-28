@@ -106,7 +106,16 @@
             { "stage": "material_pointing", "base": "grey_grout", "mortar": { "matrix": { "body": { "color": [0.023, 0.022, 0.021] } } }, "joint": { "recess": 0.00082 } }
         ]
     },
-    {"name": "polyhaven-terrazzo-tiles", "reference": "Terrazzo Tiles_Poly Haven", "width": 2.0, "formed": [{"stage": "material_terrazzo", "base": "terrazzo_tile", "mixes": {"floor": {"base": "red_graniglia"}}, "panels": {"size": [0.499, 0.499], "joint": [0.001, 0.001]}}, {"stage": "material_abrasion", "base": "terrazzo_honed"}, {"stage": "material_pointing", "base": "grey_grout", "joint": {"recess": 0.0001, "hollow": 0}, "mortar": {"matrix": {"body": {"color": [0.256, 0.139, 0.08]}}}}]},
+    {
+        "name": "polyhaven-terrazzo-tiles",
+        "reference": "Terrazzo Tiles_Poly Haven",
+        "width": 2.0,
+        "formed": [
+            { "stage": "material_terrazzo", "base": "terrazzo_tile", "mixes": { "floor": { "base": "red_graniglia" } }, "panels": { "size": [0.499, 0.499], "joint": [0.001, 0.001] } },
+            { "stage": "material_abrasion", "base": "terrazzo_honed" },
+            { "stage": "material_pointing", "base": "grey_grout", "joint": { "recess": 0.0001, "hollow": 0 }, "mortar": { "matrix": { "body": { "color": [0.256, 0.139, 0.08] } } } }
+        ]
+    },
     {
         "name": "ambientcg-terrazzo-005",
         "reference": "Terrazzo 005_ambientCG#procedural",

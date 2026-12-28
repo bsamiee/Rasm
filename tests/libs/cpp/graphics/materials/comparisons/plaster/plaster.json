@@ -1,5 +1,16 @@
 [
-    {"name": "polyhaven-beige-wall-001", "reference": "Beige Wall 001_Poly Haven", "width": 3.0, "formed": [{"stage": "material_plaster", "base": "gypsum_skim", "coats": {"undercoat": {"mix": {"matrix": {"relief": 0.00035, "pitch": 0.007, "hurst": 0.7, "mottle": 0.004, "patch": 0.34, "skin": {"leveling": 0.18}, "body": {"color": [0.346, 0.262, 0.196]}, "spots": {"opacity": 0.05}, "speckle": 0.023}}}}}]},
+    {
+        "name": "polyhaven-beige-wall-001",
+        "reference": "Beige Wall 001_Poly Haven",
+        "width": 3.0,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": { "undercoat": { "mix": { "matrix": { "relief": 0.00035, "pitch": 0.007, "hurst": 0.7, "mottle": 0.004, "patch": 0.34, "skin": { "leveling": 0.18 }, "body": { "color": [0.346, 0.262, 0.196] }, "spots": { "opacity": 0.05 }, "speckle": 0.023 } } } }
+            }
+        ]
+    },
     {
         "name": "troweled-yellow",
         "reference": "Painted Troweled Plaster Wall, Yellow_12521_Poliigon",
@@ -49,7 +60,27 @@
         ]
     },
     { "name": "peeling-paint", "reference": "Peeling Painted Plaster, White_12243_Poliigon", "width": 2.5, "formed": [{ "chain": "flaking_emulsion" }] },
-    {"name": "ambientcg-painted-plaster-017", "reference": "Painted Plaster 017_ambientCG#scan", "width": 2, "source": "Width estimated for a two-to-one patch a meter tall", "formed": [{"stage": "material_plaster", "base": "gypsum_skim", "coats": {"undercoat": {"mix": {"matrix": {"relief": 0.001, "pitch": 0.014, "hurst": 0.7, "mottle": 0.005, "patch": 0.34, "skin": {"leveling": 0.18}, "body": {"color": [0.555, 0.552, 0.526]}, "spots": {"opacity": 0}}}, "tool": {"stipple": [0.012, 0.012], "relief": 0.00072}, "struck": 0.7, "thickness": 0.005}}}, {"stage": "material_fractures", "base": "hairlines", "network": {"share": 0.22, "length": 0.52, "spacing": 0.85, "aperture": 0.0011}}]},
+    {
+        "name": "ambientcg-painted-plaster-017",
+        "reference": "Painted Plaster 017_ambientCG#scan",
+        "width": 2,
+        "source": "Width estimated for a two-to-one patch a meter tall",
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "relief": 0.001, "pitch": 0.014, "hurst": 0.7, "mottle": 0.005, "patch": 0.34, "skin": { "leveling": 0.18 }, "body": { "color": [0.555, 0.552, 0.526] }, "spots": { "opacity": 0 } } },
+                        "tool": { "stipple": [0.012, 0.012], "relief": 0.00072 },
+                        "struck": 0.7,
+                        "thickness": 0.005
+                    }
+                }
+            },
+            { "stage": "material_fractures", "base": "hairlines", "network": { "share": 0.22, "length": 0.52, "spacing": 0.85, "aperture": 0.0011 } }
+        ]
+    },
     {
         "name": "polyhaven-painted-plaster-wall",
         "reference": "Painted Plaster Wall_Poly Haven",
@@ -86,7 +117,41 @@
             }
         ]
     },
-    {"name": "dragged-stucco", "reference": "Dragged Stucco Plaster Wall, Sage Green_12872_Poliigon", "width": 2.5, "formed": [{"stage": "material_plaster", "base": "dragged_stucco", "coats": {"undercoat": {"mix": {"matrix": {"body": {"color": [0.1442, 0.1318, 0.0999]}}}}, "finish": {"mix": {"matrix": {"body": {"color": [0.1627, 0.1493, 0.1133]}, "relief": 0.00063, "pitch": 0.011, "hurst": 0.7, "mottle": 0.095, "patch": 0.34, "skin": {"leveling": 0.18}}, "aggregate": {"base": "plaster_sand", "packing": {"grading": {"sieves": [{"opening": 0.0015, "passing": 1}, {"opening": 0.000188, "passing": 0}]}, "volume": 0.6}}, "exposure": {"recess": 0.00015}}, "struck": 0.56, "thickness": 0.0025, "tool": {"marks": {"base": "dragged_stones", "length": 0.032, "width": 0.003, "depth": -0.0028, "density": 0.6, "orientation_spread": 0.058}, "relief": 0.00075, "darkening": 0.14, "load": 0.19, "stipple": [0.006, 0.003]}}}}]},
+    {
+        "name": "dragged-stucco",
+        "reference": "Dragged Stucco Plaster Wall, Sage Green_12872_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "dragged_stucco",
+                "coats": {
+                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.1442, 0.1318, 0.0999] } } } },
+                    "finish": {
+                        "mix": {
+                            "matrix": { "body": { "color": [0.1627, 0.1493, 0.1133] }, "relief": 0.00063, "pitch": 0.011, "hurst": 0.7, "mottle": 0.095, "patch": 0.34, "skin": { "leveling": 0.18 } },
+                            "aggregate": {
+                                "base": "plaster_sand",
+                                "packing": {
+                                    "grading": {
+                                        "sieves": [
+                                            { "opening": 0.0015, "passing": 1 },
+                                            { "opening": 0.000188, "passing": 0 }
+                                        ]
+                                    },
+                                    "volume": 0.6
+                                }
+                            },
+                            "exposure": { "recess": 0.00015 }
+                        },
+                        "struck": 0.56,
+                        "thickness": 0.0025,
+                        "tool": { "marks": { "base": "dragged_stones", "length": 0.032, "width": 0.003, "depth": -0.0028, "density": 0.6, "orientation_spread": 0.058 }, "relief": 0.00075, "darkening": 0.14, "load": 0.19, "stipple": [0.006, 0.003] }
+                    }
+                }
+            }
+        ]
+    },
     {
         "name": "rough-cast",
         "reference": "Rough Cast Plaster, Off White_12514_Poliigon",
@@ -145,7 +210,23 @@
     { "name": "lime-wash-orange", "reference": "Lime Wash Plaster Wall, Orange_14109_Poliigon", "width": 2.5, "formed": [{ "chain": "ochre_limewash" }] },
     { "name": "wall-7", "reference": "Plaster Wall 7_Textures", "width": 2.1, "formed": [{ "chain": "peeling_wall" }] },
     { "name": "wall-8", "reference": "Plaster Wall 8_Textures", "width": 3.34, "formed": [{ "chain": "stained_plaster" }] },
-    {"name": "fine", "reference": "Fine Plaster_Flying Arch", "width": 2, "formed": [{"stage": "material_plaster", "base": "gypsum_skim", "coats": {"undercoat": {"mix": {"matrix": {"body": {"color": [0.166, 0.162, 0.16], "roughness": 0.42}, "relief": 0.00035, "pitch": 0.007, "hurst": 0.7, "mottle": 0.003, "patch": 0.34, "skin": {"leveling": 0.18}, "spots": {"opacity": 0.05}, "speckle": 0.023}}, "tool": {"stipple": [0.003, 0.003], "relief": 0.00012}}}}]},
+    {
+        "name": "fine",
+        "reference": "Fine Plaster_Flying Arch",
+        "width": 2,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": {
+                    "undercoat": {
+                        "mix": { "matrix": { "body": { "color": [0.166, 0.162, 0.16], "roughness": 0.42 }, "relief": 0.00035, "pitch": 0.007, "hurst": 0.7, "mottle": 0.003, "patch": 0.34, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.05 }, "speckle": 0.023 } },
+                        "tool": { "stipple": [0.003, 0.003], "relief": 0.00012 }
+                    }
+                }
+            }
+        ]
+    },
     {
         "name": "stucco-1",
         "reference": "Stucco 1_Textures",
@@ -198,7 +279,40 @@
             }
         ]
     },
-    {"name": "lime-09", "reference": "Plaste 09_Flying Arch/8K", "width": 2, "source": "Width estimated in the reference study", "formed": [{"stage": "material_plaster", "base": "gypsum_skim", "coats": {"undercoat": {"mix": {"matrix": {"body": {"color": [0.326, 0.046, 0.02], "roughness": 0.61}, "mottle": 0.007, "patch": 0.115, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": {"leveling": 0.18}, "spots": {"opacity": 0.025}}}}}}]},
-    {"name": "painted-10", "reference": "Plaster 10_Flying Arch/8K", "width": 2, "source": "Width estimated in the reference study", "formed": [{"stage": "material_plaster", "base": "gypsum_skim", "coats": {"undercoat": {"mix": {"matrix": {"body": {"color": [0.399, 0.349, 0.261], "roughness": 0.46}, "mottle": 0.007, "patch": 0.115, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": {"leveling": 0.18}, "spots": {"opacity": 0.025}}}}}}]},
-    {"name": "painted-11", "reference": "Plaster 11_Flying Arch/8K", "width": 2, "source": "Width estimated in the reference study", "formed": [{"stage": "material_plaster", "base": "gypsum_skim", "coats": {"undercoat": {"mix": {"matrix": {"body": {"color": [0.49, 0.483, 0.469], "roughness": 0.29}, "mottle": 0.025, "patch": 0.34, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": {"leveling": 0.18}}}}}}, {"stage": "material_oiling", "base": "soap"}]}
+    {
+        "name": "lime-09",
+        "reference": "Plaste 09_Flying Arch/8K",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.326, 0.046, 0.02], "roughness": 0.61 }, "mottle": 0.007, "patch": 0.115, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.025 } } } } }
+            }
+        ]
+    },
+    {
+        "name": "painted-10",
+        "reference": "Plaster 10_Flying Arch/8K",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.399, 0.349, 0.261], "roughness": 0.46 }, "mottle": 0.007, "patch": 0.115, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.025 } } } } }
+            }
+        ]
+    },
+    {
+        "name": "painted-11",
+        "reference": "Plaster 11_Flying Arch/8K",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.49, 0.483, 0.469], "roughness": 0.29 }, "mottle": 0.025, "patch": 0.34, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 } } } } } },
+            { "stage": "material_oiling", "base": "soap" }
+        ]
+    }
 ]

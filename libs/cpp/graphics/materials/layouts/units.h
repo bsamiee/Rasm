@@ -411,9 +411,8 @@ struct Fitted_stone {
     auto corner(const uint index) const -> float3 { return float3(points[index % sides], 0.0F); }
 
     auto frame(const float2 gap, const uint kind) const -> Unit_frame {
-        const float4 box = fold(Steps<8U>(sides), float4(points[0], points[0]), [&](const uint index, const float4 held) {
-            return float4(metal::min(held.xy, points[index]), metal::max(held.zw, points[index]));
-        });
+        const float4 box =
+            fold(Steps<8U>(sides), float4(points[0], points[0]), [&](const uint index, const float4 held) { return float4(metal::min(held.xy, points[index]), metal::max(held.zw, points[index])); });
         return {0.5F * (box.xy + box.zw), metal::max(0.5F * (box.zw - box.xy - gap), finest_relief), float2(1.0F, 0.0F), gap, kind};
     }
 
@@ -451,17 +450,15 @@ struct Stone_bed {
             const float2 level = float2(mark(site - int2(1, 0)).y, mark(site + int2(1, 0)).y);
             const float rise = metal::mix(above.y, 0.25F * (level.x + level.y + 2.0F * above.y), tiling.coursing);
             const float2 heads = metal::mix(float2(above.x, below.x), float2(above.z, below.w), (1.0F - tiling.coursing) * 0.5F);
-            return float3((float(site.x) + (2.0F * heads - 1.0F) * tiling.scatter.x) * grid.pitch.x,
-                          (float(site.y) + (2.0F * rise - 1.0F) * tiling.scatter.y * (1.0F - tiling.coursing)) * grid.pitch.y);
+            return float3(
+                (float(site.x) + (2.0F * heads - 1.0F) * tiling.scatter.x) * grid.pitch.x, (float(site.y) + (2.0F * rise - 1.0F) * tiling.scatter.y * (1.0F - tiling.coursing)) * grid.pitch.y);
         };
         const float3 a = end(cell);
         const float3 b = end(cell + int2(1, 0));
         return {float2(upper ? a.y : a.x, a.z), float2(upper ? b.y : b.x, b.z), float2(metal::max(a.x, a.y), metal::min(b.x, b.y))};
     }
 
-    auto at(const float x) const -> float2 {
-        return float2(x, metal::mix(left.y, right.y, metal::saturate(safe_div(x - meeting.x, meeting.y - meeting.x))));
-    }
+    auto at(const float x) const -> float2 { return float2(x, metal::mix(left.y, right.y, metal::saturate(safe_div(x - meeting.x, meeting.y - meeting.x)))); }
 };
 
 struct Stone_stack {
@@ -1132,14 +1129,15 @@ public:
                            : with<&Tiling::tiles>(before,
                                  occupied && laid.outline.row.ring > 0.0F ? rounds(held, laid, max(trim, inset(edge(), 1.0F))) : held.met(kind.vacancy, whole, [&] { return inset(edge(), -1.0F); }));
             };
-            const auto fitted_piece = [&](const Laid_units& before, const Unit_place& unit, const Unit_frame frame, const Fitted_stone& stone, const material_vacancy vacancy) __attribute__((always_inline)) {
-                const auto corner = [&](const uint index) { return stone.corner(index); };
-                const auto opened = [&] {
-                    const Dual<2> rim = Closed_outline::traced(Steps<8U>(stone.sides), corner, at.point.xy).distance(at);
-                    return rim - 0.5F * length(border_normal(at, rim) * units.joint);
-                };
-                return before.met(vacancy, [&]() __attribute__((always_inline)) { return contact(unit, frame, trim, stone.sides, corner); }, opened);
-            };
+            const auto fitted_piece = [&](const Laid_units& before, const Unit_place& unit, const Unit_frame frame, const Fitted_stone& stone, const material_vacancy vacancy)
+                                          __attribute__((always_inline)) {
+                                              const auto corner = [&](const uint index) { return stone.corner(index); };
+                                              const auto opened = [&] {
+                                                  const Dual<2> rim = Closed_outline::traced(Steps<8U>(stone.sides), corner, at.point.xy).distance(at);
+                                                  return rim - 0.5F * length(border_normal(at, rim) * units.joint);
+                                              };
+                                              return before.met(vacancy, [&]() __attribute__((always_inline)) { return contact(unit, frame, trim, stone.sides, corner); }, opened);
+                                          };
             return material_interlocking(units.bond.tiling) ? Tiling{.tiles = stones(float2(margin), Laid_units{}, fitted_piece)} : outlines(grid.tile.laid * at.point.xy, margin, Tiling{}, met);
         });
     }
@@ -1217,7 +1215,9 @@ inline auto material_units::steps() const -> shading_pattern_steps {
         return grid_steps(repeats, angle);
     };
     const Tile_outline scale{{}, pitch()};
-    return coursed() ? lifted() : material_interlocking(bond.tiling) ? grid_steps(pitch(), angle) : shading_pattern_steps{scale.place(float4(bond.tiling.along)), scale.place(float4(bond.tiling.up)), angle};
+    return coursed()                            ? lifted()
+           : material_interlocking(bond.tiling) ? grid_steps(pitch(), angle)
+                                                : shading_pattern_steps{scale.place(float4(bond.tiling.along)), scale.place(float4(bond.tiling.up)), angle};
 }
 
 inline auto material_units::fitted(const Pattern_period period) const -> material_bond_fit {
@@ -1627,7 +1627,8 @@ template <typename Distort>
             const float3 footprints = unit.laid.within.span() * 0.5F / float3(unit.laid.half_extent);
             const float seen = pair.first.distance < FLT_MAX ? frequency_clamp(metal::max3(footprints.x, footprints.y, footprints.z)) : 1.0F;
             const auto merged = [&] {
-                const float open = coursed() || material_interlocking(bond.tiling) || arches.pair.first.distance < FLT_MAX ? unit.open : 1.0F - (1.0F - base.openness()) * (filled ? 1.0F - unit.open : 1.0F);
+                const float open =
+                    coursed() || material_interlocking(bond.tiling) || arches.pair.first.distance < FLT_MAX ? unit.open : 1.0F - (1.0F - base.openness()) * (filled ? 1.0F - unit.open : 1.0F);
                 const Dual<2> mean = -sqrt(unit.edge.slope_energy().without_unresolved_variance()) * metal::sin(metal::asin(1.0F - 2.0F * open) / 3.0F);
                 return mix(mean, unit.edge, seen) + unresolved_slopes(unit.edge, 1.0F, seen);
             };

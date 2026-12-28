@@ -195,7 +195,22 @@
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.42, 0.42, 0.4] } } } }
         ]
     },
-    {"name": "polyhaven-worn-tile-floor", "reference": "Worn Tile Floor_Poly Haven", "width": 2.0, "formed": [{"stage": "material_units", "base": "large_tile", "turns": 4, "size": [0.4883, 0.4883], "joint": [0.0117, 0.0117], "depth": 0.003, "bond": "stack", "tolerance": "molded", "edge": {"base": "worn", "depth": 0.002}, "cut": [4, 4, 4]}, {"stage": "material_concrete", "base": "poured", "matrix": {"body": {"color": [0.105, 0.089, 0.061]}, "mottle": 0.25, "patch": 0.11}}, {"stage": "material_paint", "base": "rolled", "coats": {"color": {"film": {"roughness": 0.5}, "pigments": {"colorants": [{"pigment": {"color": [0.045, 0.042, 0.039], "scattering": 30000}, "share": 0.65}]}}}, "loss": {"base": "trafficked", "age": 8.5, "fronts": {"preference": {"edge": -1.0}, "sites": {"sizes": {"least": 0.0004, "most": 0.048, "reach": 0.144, "exponent": 1.45, "contrast": 0.5, "bare": 0.08}, "speed": 0.005}}, "clinging": 0.34}}, {"stage": "material_pointing", "base": "lime", "mortar": {"matrix": {"body": {"color": [0.03, 0.026, 0.02]}}}, "joint": {"recess": 0.001}}]},
+    {
+        "name": "polyhaven-worn-tile-floor",
+        "reference": "Worn Tile Floor_Poly Haven",
+        "width": 2.0,
+        "formed": [
+            { "stage": "material_units", "base": "large_tile", "turns": 4, "size": [0.4883, 0.4883], "joint": [0.0117, 0.0117], "depth": 0.003, "bond": "stack", "tolerance": "molded", "edge": { "base": "worn", "depth": 0.002 }, "cut": [4, 4, 4] },
+            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.105, 0.089, 0.061] }, "mottle": 0.25, "patch": 0.11 } },
+            {
+                "stage": "material_paint",
+                "base": "rolled",
+                "coats": { "color": { "film": { "roughness": 0.5 }, "pigments": { "colorants": [{ "pigment": { "color": [0.045, 0.042, 0.039], "scattering": 30000 }, "share": 0.65 }] } } },
+                "loss": { "base": "trafficked", "age": 8.5, "fronts": { "preference": { "edge": -1.0 }, "sites": { "sizes": { "least": 0.0004, "most": 0.048, "reach": 0.144, "exponent": 1.45, "contrast": 0.5, "bare": 0.08 }, "speed": 0.005 } }, "clinging": 0.34 }
+            },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.03, 0.026, 0.02] } } }, "joint": { "recess": 0.001 } }
+        ]
+    },
     {
         "name": "glazed-terracotta-circular",
         "reference": "Circular Glazed Terracotta Tile, White_13797_Poliigon",

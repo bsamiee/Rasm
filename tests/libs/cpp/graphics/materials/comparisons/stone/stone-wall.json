@@ -65,10 +65,7 @@
                 "base": "lichen",
                 "cover": {
                     "thickness": 0.00046,
-                    "fronts": {
-                        "preference": { "least": 0.57, "seam": 0.58, "moisture": 0.67, "edge": 0.56, "pit": 0.45, "reach": 0.009 },
-                        "sites": { "sizes": { "least": 0.0013, "most": 0.038, "exponent": 1.86, "reach": 0.068, "contrast": 0.32, "bare": 0.062 }, "delay": 64, "speed": 0.00073 }
-                    },
+                    "fronts": { "preference": { "least": 0.57, "seam": 0.58, "moisture": 0.67, "edge": 0.56, "pit": 0.45, "reach": 0.009 }, "sites": { "sizes": { "least": 0.0013, "most": 0.038, "exponent": 1.86, "reach": 0.068, "contrast": 0.32, "bare": 0.062 }, "delay": 64, "speed": 0.00073 } },
                     "matter": { "fresh": { "color": [0.276, 0.261, 0.226] }, "aged": { "color": [0.122, 0.12, 0.094] } }
                 },
                 "years": { "age": 32 }
@@ -219,17 +216,7 @@
             },
             { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0015, "wavelength": 0.19, "hurst": 0.74 }, "splitting": 0.064, "bruising": 0.077 },
             { "stage": "material_shade_variation", "base": "iron_stained", "shades": { "pieces": { "spread": [0.32, 0.29, 0.27], "stain": [0.61, 0.53, 0.47] } }, "reach": 0.052 },
-            {
-                "stage": "material_pointing",
-                "base": "rubble_lime",
-                "mortar": { "matrix": { "body": { "color": [0.075, 0.056, 0.042] }, "speckle": 0.22, "relief": 0.00029, "pitch": 0.006 } },
-                "joint": { "recess": 0.0013 },
-                "smear": 0.67,
-                "missing": 0.046,
-                "crumble": 0.04,
-                "cavity": 0.009,
-                "reach": 0.033
-            }
+            { "stage": "material_pointing", "base": "rubble_lime", "mortar": { "matrix": { "body": { "color": [0.075, 0.056, 0.042] }, "speckle": 0.22, "relief": 0.00029, "pitch": 0.006 } }, "joint": { "recess": 0.0013 }, "smear": 0.67, "missing": 0.046, "crumble": 0.04, "cavity": 0.009, "reach": 0.033 }
         ]
     }
 ]

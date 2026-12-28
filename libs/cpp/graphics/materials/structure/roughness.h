@@ -104,8 +104,8 @@ static inline auto uneven(const Surface_location& at, const float patch, const f
     return deviation * patch > 0.0F ? uneven(rough(at, patch_wavelength * patch, brownian, seed), deviation) : Dual<2>(1.0F);
 }
 
-MEANING("Exposure of a surface from -1 in a hollow to 1 on an arris. Reach in meters, local relief and independent variation in point standard deviations") static inline auto
-surface_exposure(const Surface_state& held, const float reach, const float relief, const float variation = 0.0F) -> float {
+MEANING("Exposure of a surface from -1 in a hollow to 1 on an arris. Reach in meters, local relief and independent variation in point standard deviations") static inline auto surface_exposure(
+    const Surface_state& held, const float reach, const float relief, const float variation = 0.0F) -> float {
     const auto& around = held.surroundings;
     const float radius = metal::max(reach, finest_relief);
     const auto bend = [&] {
