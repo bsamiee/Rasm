@@ -1,0 +1,137 @@
+#pragma once
+
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/parameter.h"
+#include "luminance.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/primitives.h"
+#include "luts.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_measure : uint32_t {
+    imaging_measure_light MEANING("Light by the shares of its channels, or the place of a stored point along an axis given as those shares"),
+    imaging_measure_red MEANING("First channel, as a matte or a drawn stroke holds its value"),
+    imaging_measure_green,
+    imaging_measure_blue,
+    imaging_measure_peak MEANING("Greatest channel"),
+    imaging_measure_least MEANING("Least channel"),
+    imaging_measure_spread MEANING("Greatest channel less the least"),
+    imaging_measure_power MEANING("Root mean square of the channels"),
+    imaging_measure_coverage MEANING("Alpha"),
+    imaging_measure_hue MEANING("Place on the hexagon of red, green and blue in turns, 0 at magenta and 1/6 at red. A gray has none"),
+    imaging_measure_saturation MEANING("Distance of the least channel below the greatest, as a share of the greatest"),
+    imaging_measure_colorfulness MEANING("Distance of the three channels from light, summed"),
+    imaging_measure_relative_colorfulness MEANING("That distance against the light it lies in"),
+    imaging_measure_perceived_lightness MEANING("Oklab lightness"),
+    imaging_measure_perceived_chroma MEANING("Oklab chroma"),
+    imaging_measure_perceived_hue MEANING("Oklab hue in turns, which stays itself as chroma rises. A gray has none"),
+    imaging_measure_facing MEANING("Cosine between a stored normal and an axis given as the shares of the channels"),
+    imaging_measure_distance MEANING("First channel as a distance, which the background does not have")
+} imaging_measure;
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [COLOR]
+
+static inline auto straight_color(const float4 texel, const metal_pixel_alpha alpha) -> float4 {
+    switch (alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return unpremultiply_translucent(texel);
+    case metal_pixel_alpha_straight:
+        return texel;
+    case metal_pixel_alpha_opaque:
+        return float4(texel.rgb, 1.0F);
+    }
+}
+
+// --- [HUE]
+
+inline auto hexcone_hue(const float3 rgb) -> float {
+    const uint3 order = channel_order(rgb);
+    const uint peak = order.x;
+    const float low = rgb[order.z], high = rgb[peak];
+    const float3 value = channel_fraction(rgb, float3(low), float3(high));
+    return high > low ? metal::fract((1.0F + 2.0F * float(peak) + (value.gbr - value.brg)[peak]) / 6.0F) : 0.0F;
+}
+
+static inline auto circular(const imaging_measure measure) -> bool { return measure == imaging_measure_hue || measure == imaging_measure_perceived_hue; }
+
+// --- [COLORFULNESS]
+
+static inline auto colorfulness(const float3 chroma) -> float {
+    const float3 magnitude = metal::abs(chroma);
+    return magnitude.r + magnitude.g + magnitude.b;
+}
+
+struct Relative_colorfulness {
+    static constexpr constant float knee = 0.15F;
+    static constexpr constant float low_gain = 5.0F;
+    static constexpr constant float chroma_floor = 0.07F;
+    static constexpr constant float least_divisor = 1e-6F;
+
+    static auto brightness(const float luma) -> float { return metal::saturate((luma - 0.001F) / 0.009F); }
+
+    static auto of(const float3 rgb, const float luma) -> float {
+        const float distance = colorfulness(rgb - luma);
+        const float bright = distance / metal::max(least_divisor + chroma_floor * distance, knee + rgb.r + rgb.g + rgb.b);
+        return metal::mix(distance * low_gain, bright, brightness(luma));
+    }
+};
+
+// --- [MEASURES]
+
+[[gnu::always_inline]] static inline auto measured(const imaging_measure measure, const Light_weights light, const float4 color) -> float {
+    constexpr float least_chroma = 1e-4F;
+    const float3 rgb = color.rgb;
+    const float2 range = channel_range(rgb);
+    switch (measure) {
+    case imaging_measure_light:
+        return light(rgb);
+    case imaging_measure_red:
+        return rgb.r;
+    case imaging_measure_green:
+        return rgb.g;
+    case imaging_measure_blue:
+        return rgb.b;
+    case imaging_measure_peak:
+        return range.y;
+    case imaging_measure_least:
+        return range.x;
+    case imaging_measure_spread:
+        return range.y - range.x;
+    case imaging_measure_power:
+        return metal::length(rgb) * metal::rsqrt(3.0F);
+    case imaging_measure_coverage:
+        return color.a;
+    case imaging_measure_hue:
+        return present(hexcone_hue(rgb), range.y > range.x);
+    case imaging_measure_saturation:
+        return range.y > 0.0F ? 1.0F - metal::max(range.x, 0.0F) / range.y : 0.0F;
+    case imaging_measure_colorfulness:
+        return colorfulness(rgb - light(rgb));
+    case imaging_measure_relative_colorfulness:
+        return Relative_colorfulness::of(rgb, light(rgb));
+    case imaging_measure_perceived_lightness:
+        return rgb_to_oklab(rgb).x;
+    case imaging_measure_perceived_chroma:
+        return metal::length(rgb_to_oklab(rgb).yz);
+    case imaging_measure_perceived_hue: {
+        const float2 plane = rgb_to_oklab(rgb).yz;
+        return present(metal::precise::atan2(plane.y, plane.x) / math_tau, metal::length(plane) > least_chroma);
+    }
+    case imaging_measure_facing:
+        return present(light(safe_normalize(rgb)), metal::any(rgb != 0.0F));
+    case imaging_measure_distance:
+        return present(rgb.r, surface_depth(rgb.r));
+    }
+}
+
+#endif
