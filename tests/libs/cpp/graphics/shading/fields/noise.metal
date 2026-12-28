@@ -234,12 +234,13 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     const device packed_float2* points [[buffer(1)]],
     constant float& share [[buffer(2)]],
     constant float& pixel [[buffer(3)]],
+    constant uint& staggered [[buffer(4)]],
     uint index [[thread_position_in_grid]]) {
     constexpr uint visits = 64U;
-    const Surface_location at{float3(float2(points[index]), 0.0F), float3(pixel, 0.0F, 0.0F), float3(0.0F, pixel, 0.0F)};
+    const Boolean_model law{.share = share, .size = 1.0F, .least = 0.5F, .ratio = 1.0F, .levels = staggered != 0U ? 1U : 16U, .staggered = staggered != 0U, .scatter = 0.25F};
     const auto beside = [](const Dual<2> held, const Dual<2> drawn) { return held + (1.0F - held) * drawn; };
     const auto painted = [&](const Dual<2> held, const Boolean_element<2> disc) { return beside(held, coverage(length(disc.local) - 1.0F)); };
     const auto merged = [&](const Dual<2> held, const Dual<2> drawn, const Boolean_level level) { return beside(held, drawn * level.seen + level.covered()); };
-    output[index] = boolean_fold<2, visits>(Boolean_model{.share = share, .size = 1.0F, .least = 0.5F, .ratio = 1.0F, .levels = 16U}, at, 0x9E3779B9U, Dual<2>(0.0F), painted, merged).value;
+    output[index] = boolean_fold<2, visits>(law, float2(points[index]), metal::float2x2(pixel), 0x9E3779B9U, Dual<2>(0.0F), painted, merged).value;
 }
 #endif

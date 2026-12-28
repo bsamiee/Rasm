@@ -349,16 +349,16 @@ TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged b
 }
 
 TEST_CASE_METHOD(shading::Probes, "A Boolean model covers the share its law states, drawn or past the budget of visits", "[gpu][shading][noise]") {
-    const auto share = GENERATE(0.2F, 0.8F, 2.0F);
+    const auto [staggered, share] = GENERATE(table<std::uint32_t, float>({{0U, 0.2F}, {0U, 0.8F}, {0U, 2.0F}, {1U, 0.3F}}));
     const auto pixel = GENERATE(0.0F, 0.125F, 2.0F);
-    CAPTURE(share, pixel);
+    CAPTURE(staggered, share, pixel);
     const auto points = std::views::indices(16'384U) | std::views::transform([](unsigned index) static {
         const auto row = index / 128U;
         return std::array{(float(index % 128U) * 2.37F) - 150.0F, (float(row) * 2.41F) - 154.0F};
     }) | std::ranges::to<std::vector>();
-    const auto covered = probe<float>("boolean_probe", points.size(), points, std::array{share}, std::array{pixel});
+    const auto covered = probe<float>("boolean_probe", points.size(), points, std::array{share}, std::array{pixel}, std::array{staggered});
     const auto mean = std::ranges::fold_left(covered, 0.0, std::plus{}) / double(covered.size());
-    CHECK_THAT(mean, WithinAbs(-std::expm1(-double(share)), 0.02));
+    CHECK_THAT(mean, WithinAbs(staggered != 0U ? double(share) : -std::expm1(-double(share)), 0.02));
 }
 
 TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[native][gpu][shading][noise]") {
