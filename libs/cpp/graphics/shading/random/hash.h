@@ -2,6 +2,9 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/dual.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,6 +17,17 @@ typedef struct metal_seed_parameters {
 static_assert(sizeof(metal_seed_parameters) == 12U && alignof(metal_seed_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
+
+static inline uint32_t mixed_word(const uint32_t word) {
+    const uint32_t first = (uint32_t)((uint64_t)(word ^ (word >> 16U)) * 0x21F0AAADU & 0xFFFFFFFFU);
+    const uint32_t second = (uint32_t)((uint64_t)(first ^ (first >> 15U)) * 0x735A2D97U & 0xFFFFFFFFU);
+    return second ^ (second >> 15U);
+}
+
+#pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__
 
@@ -55,11 +69,9 @@ static inline auto wrap_hash_cell(const Coordinate whole) -> Words {
     return metal::select(residue, Words(0U) - residue, finite < 0.0F);
 }
 
-template <typename Words>
-static inline auto mixed_word(const Words word) -> Words {
-    const Words first = (word ^ (word >> 16U)) * 0x21F0AAADU;
-    const Words second = (first ^ (first >> 15U)) * 0x735A2D97U;
-    return second ^ (second >> 15U);
+template <int Lanes>
+static inline auto mixed_word(const metal::vec<uint, Lanes> words) -> metal::vec<uint, Lanes> {
+    return lanes_of<Lanes, uint>([&](const int lane) { return mixed_word(words[lane]); });
 }
 
 template <int Axis = 0, int L>

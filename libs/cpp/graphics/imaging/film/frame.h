@@ -3,7 +3,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/drift.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,6 +38,7 @@ typedef struct Film_frame {
     auto strip(float2 point, float period) const -> Film_place;
     auto after(uint first, float2 point) const -> float2;
     auto draws(uint stream) const -> uint;
+    auto drift(uint stream, float pace) const -> float;
 #endif
 } Film_frame;
 
@@ -71,12 +72,9 @@ PRESET Film_gauge film_gauge_medium645 = {.picture = {56000.0F, 41500.0F}, .pitc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#ifndef __METAL_VERSION__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wold-style-cast"
-
-// --- [PLACES]
-
-#ifndef __METAL_VERSION__
 
 static inline uint32_t film_frame_index(const Film_gauge gauge, const double seconds) {
     const double frames = seconds * gauge.rate + 0.00390625;
@@ -98,6 +96,7 @@ static inline Film_frame film_frame_shown(const Film_gauge gauge, const uint32_t
     return shown;
 }
 
+#pragma clang diagnostic pop
 #else
 
 inline auto Film_frame::gate(const float2 place) const -> float2 { return (place + float2(float(origin.x), float(origin.y))) * pixel - 0.5F * float2(gauge.picture); }
@@ -114,6 +113,8 @@ inline auto Film_frame::after(const uint first, const float2 point) const -> flo
 
 inline auto Film_frame::draws(const uint stream) const -> uint { return pcg(uint3(reel, uint(stage), stream)).x; }
 
+inline auto Film_frame::drift(const uint stream, const float pace) const -> float { return drift_at(draws(stream), index, gauge.rate, pace); }
+
 inline auto Film_span::level(const float frames) const -> float {
     const float since = frames - float(first) + 0.5F;
     const float inside = count > 0U ? metal::min(since, float(count) - since) : since;
@@ -121,29 +122,3 @@ inline auto Film_span::level(const float frames) const -> float {
 }
 
 #endif
-
-// --- [MOTION]
-
-static inline uint32_t film_mixed(const uint32_t word) {
-    const uint32_t first = (uint32_t)((uint64_t)(word ^ (word >> 16U)) * 0x21F0AAADU & 0xFFFFFFFFU);
-    const uint32_t second = (uint32_t)((uint64_t)(first ^ (first >> 15U)) * 0x735A2D97U & 0xFFFFFFFFU);
-    return second ^ (second >> 15U);
-}
-
-static inline float film_draw(const uint32_t field, const uint32_t knot) {
-    const uint32_t word = film_mixed(field ^ knot);
-    const uint32_t sum = (word & 0xFFU) + (word >> 8U & 0xFFU) + (word >> 16U & 0xFFU) + (word >> 24U);
-    return ((float)sum - 510.0F) / 147.8F;
-}
-
-static inline float film_drift(const Film_frame frame, const uint32_t stream, const float pace) {
-    const uint32_t field = film_mixed(film_mixed(film_mixed(frame.reel ^ 0x9E3779B9U) ^ (uint32_t)frame.stage) ^ stream);
-    const float place = (float)frame.index * (pace < frame.gauge.rate ? pace / frame.gauge.rate : 1.0F);
-    const uint32_t knot = (uint32_t)place;
-    const float past = place - (float)knot;
-    const float share = past * past * (3.0F - 2.0F * past);
-    const float before = 1.0F - share;
-    return (before * film_draw(field, knot) + share * film_draw(field, knot + 1U)) / __builtin_sqrtf(before * before + share * share);
-}
-
-#pragma clang diagnostic pop
