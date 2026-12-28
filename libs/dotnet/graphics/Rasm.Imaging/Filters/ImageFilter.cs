@@ -4,8 +4,10 @@ using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
@@ -18,6 +20,19 @@ using UnitsNet;
 namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public closed record PointSpread {
+    public sealed record Veiling(double DegreesPerPixel) : PointSpread;
+    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread;
+    public sealed record Bokeh(Iris Iris, double Fringe, Vector4 Radii) : PointSpread;
+
+    public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border)
+        => (this switch {
+            Veiling or Diffraction => PixelExtent.Validated(2 * frame.Width - 1, 2 * frame.Height - 1),
+            Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(TensorPrimitives.MaxMagnitude([bokeh.Radii.X, bokeh.Radii.Y, bokeh.Radii.Z, bokeh.Radii.W])) * bokeh.Iris.Reach)
+                .Bind(static side => PixelExtent.Validated(side, side)),
+        }).Map(Picture (spread) => new Picture.Convolved(light, new Picture.Generated(spread, new ProceduralField.Spread(this)), border));
+}
 
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
@@ -263,4 +278,32 @@ public sealed partial class ExtremumShape {
     public static readonly ExtremumShape Column = new();
     public static readonly ExtremumShape Square = new();
     public static readonly ExtremumShape Octagon = new();
+}
+
+public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter> {
+    public static GuidedFilter Default { get; } = new();
+    public static Seq<DomainRule<GuidedFilter>> Domains { get; } = [DomainRule.Of(static (GuidedFilter state) => state.Guide, static _ => EffectFiles.Picture)];
+
+    [Description("Reference for edges. Uses this picture when empty.")]
+    public Option<string> Guide { get; init; }
+
+    public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(16d));
+
+    [Description("Pixels a side that share one average. Follows the radius when empty")]
+    public Option<int> Downsample { get; init; }
+    [Range(float.Epsilon, 1f)] public float EdgeTolerance { get; init; } = 0.04f;
+    [Description("Weight of a step in color beside a step in light. At 0 two colors of equal light run together")]
+    [Range(0f, 4f)] public float Color { get; init; } = 1f;
+
+    public EffectNeeds Needs => new() { Images = Guide.ToSeq() };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Radius.Pixels(context.Canvas) switch {
+            < 0.5d => Option<EffectResult>.None,
+            var pixels =>
+                from imported in Guide.Traverse(context.Image).As()
+                let guide = imported.Map(frame => Picture.Of(frame, context.Encoding)).IfNone(input)
+                let radius = int.CreateSaturating(double.Round(pixels, MidpointRounding.AwayFromZero))
+                select Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Guided(guide, radius, EdgeTolerance, context.Working) { Downsample = Downsample, Color = Color })),
+        };
 }
