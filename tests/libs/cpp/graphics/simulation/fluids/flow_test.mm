@@ -270,6 +270,29 @@ TEST_CASE_METHOD(Library, "a wall thinner than a cell keeps what is on one side 
     CHECK(std::ranges::fold_left(beyond, 0.0, std::plus{}) / summed(smoke) < 1e-6);
 }
 
+TEST_CASE_METHOD(Library, "a warm wall warms what stands beside it and nothing at the far side of a closed box", "[native][gpu][simulation]") {
+    constexpr auto cell = 0.02F;
+    constexpr auto across = 32UZ;
+    constexpr auto up = 16UZ;
+    simulation_body wall{};
+    wall.shape = {.center = {.x = cell, .y = 0.08F, .z = 0.5F * cell}, .extent = {.x = cell, .y = 0.08F, .z = 0.5F * cell}};
+    wall.temperature = 900.0F;
+    wall.warming = 20.0F;
+    simulation_fluid_scene scene{};
+    scene.air = air;
+    scene.bodies = &wall;
+    scene.body_count = 1U;
+    const simulation_domain sealed{.size = {.x = 0.32F, .y = 0.16F, .z = cell}, .lower = {}, .upper = {}};
+    const simulation_resolution resolution{.cell = cell, .refinement = 2U, .courant = 2.0F, .steps = 4U, .cycles = 4U, .solver = simulation_solver_multigrid};
+    const Fluid fluid{*this, {.frame = 1.0 / 60.0, .history = 0U}, sealed, resolution, scene};
+    fluid.world.reach(0.1);
+    const auto temperature = fluid.values(simulation_quantity_temperature);
+    REQUIRE(temperature.size() == across * up);
+    const auto column = [&](std::size_t place) { return std::views::indices(up) | std::views::transform([&, place](std::size_t row) { return temperature[place + across * row] - air.temperature; }); };
+    CHECK(std::ranges::min(column(4U)) > 50.0F);
+    CHECK_THAT(std::ranges::max(column(across - 1U)), WithinAbs(0.0, 1.0));
+}
+
 TEST_CASE_METHOD(Library, "a body that moves through smoke in a closed box takes none of it away", "[native][gpu][simulation]") {
     constexpr auto speed = 0.3F;
     Chamber chamber{24U, 0.02F, simulation_side_closed, Chamber::frame};

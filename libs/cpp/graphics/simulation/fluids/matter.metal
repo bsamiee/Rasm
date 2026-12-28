@@ -153,7 +153,7 @@ struct Standing {
     Grid_field earlier;
     float rebased;
 
-    auto open(const Grid_field field, const int3 cell) const -> bool { return metal::is_null_texture(field) || field.sample(grid_linear, fine.coordinate(float3(cell) + 0.5F)).w > 0.0F; }
+    auto open(const Grid_field field, const int3 cell) const -> bool { return pictured(field, fine, float3(cell) + 0.5F, float4(1.0F)).w > 0.0F; }
 
     auto stored(const int3 cell) const -> Stained {
         const Matter held = Matter::of(matter.read(uint3(cell)));
@@ -234,7 +234,6 @@ struct Standing {
     const float interval = step.interval;
     const int3 cell = int3(index);
     const float3 point = fine.center(cell);
-    const float3 across = fine.coordinate(float3(index) + 0.5F);
     const Standing standing{fine, gas, matter, {color, age}, faces, earlier, step.rebased};
     const Stained stood = standing(cell);
     const Matter before = stood.matter;
@@ -245,7 +244,7 @@ struct Standing {
     const Stained left{faded, float4(metal::mix(worn.rgb, float3(faded.smoke), -expm1(-interval * fading.color)), worn.a)};
     const Stained given = fold_feeds(
         step, rows, fine, point, matter_followed != 0U, left, [&](const simulation_fluid_feed feed, const float share, const Stained held) { return fed(feed.source, held, gas, share, feed.active); });
-    const float3 skin = metal::is_null_texture(skins) ? float3(0.0F) : skins.sample(grid_linear, across).xyz;
+    const float3 skin = pictured(skins, fine, float3(index) + 0.5F, float4(0.0F)).xyz;
     const float touched = -expm1(-skin.z * interval);
     const Matter warmed = with<&Matter::excess>(given.matter, metal::mix(given.matter.excess, safe_div(skin.x, skin.y) - step.air.temperature, touched));
     const simulation_fuel fuel = numbers.fuel;
