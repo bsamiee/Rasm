@@ -4,7 +4,6 @@ using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using QuikGraph;
 using Rasm.Editing;
-using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Traversals;
@@ -39,16 +38,15 @@ internal static class Flows {
 
     // --- [SANKEY]
 
-    internal static Fin<Seq<Observation>> Sankey(PlotFrame frame, Seq<Flow> flows, Fraction width, Fraction gap) {
+    internal static Fin<Marks> Sankey(PlotFrame frame, Seq<Flow> flows, float width, float gap) {
         BidirectionalGraph<Key, TaggedEdge<Key, Flow>> graph = flows.Map(static flow =>
             new TaggedEdge<Key, Flow>(flow.Source, flow.Target, flow)).ToBidirectionalGraph<Key, TaggedEdge<Key, Flow>>();
         return flows.IsEmpty
-            ? Seq<Observation>()
+            ? (Marks)Seq<Observation>()
             : from distinct in Fault.Unless(!(flows.Map(static flow => flow.Key) + toSeq(graph.Vertices)).HasDuplicates(), ChartReason.Repeated, flows.Count)
               from layers in graph.Layers(static cycle => Fault.Of(ChartReason.Cyclic, cycle))
               let ranks = toHashMap(layers.Map(static (layer, rank) => layer.Map(key => (key, rank))).Flatten())
-              select Ranked(frame, flows, graph, [.. graph.Vertices.GroupBy(key => ranks[key]).OrderBy(static rank => rank.Key).Select(static rank => rank.ToArray())],
-                  (float)width, (float)gap);
+              select (Marks)Ranked(frame, flows, graph, [.. graph.Vertices.GroupBy(key => ranks[key]).OrderBy(static rank => rank.Key).Select(static rank => rank.ToArray())], width, gap);
     }
 
     private static Seq<Observation> Ranked(PlotFrame frame, Seq<Flow> flows, BidirectionalGraph<Key, TaggedEdge<Key, Flow>> graph, Key[][] ranks, float width, float gap) {
@@ -101,11 +99,11 @@ internal static class Flows {
 
     // --- [CHORD]
 
-    internal static Fin<Seq<Observation>> Chord(PlotPlane plane, Seq<Flow> flows, Option<Seq<Key>> groups, Fraction gap, Fraction inner) {
+    internal static Fin<Marks> Chord(PlotPlane plane, Seq<Flow> flows, Option<Seq<Key>> groups, float gap, float inner) {
         Seq<Key> keys = groups.IfNone(() => flows.Bind(static flow => Seq(flow.Source, flow.Target)).Distinct()).Strict();
         HashMap<Key, int> places = toHashMap(keys.Map(static (key, at) => (Key: key, At: at)).DistinctBy(static held => held.Key));
         return keys.IsEmpty
-            ? Seq<Observation>()
+            ? (Marks)Seq<Observation>()
             : from unique in Fault.Unless(!keys.HasDuplicates(), ChartReason.Repeated, keys)
               from edges in flows.Traverse(flow => (places.Find(flow.Source), places.Find(flow.Target))
                   .Apply((row, column) => (Row: row, Column: column, flow.Weight)).As().ToFin(Fault.Of(ChartReason.Missing, flow.Key.Identifier))).As()
@@ -115,9 +113,9 @@ internal static class Flows {
                   .ToLookup(static cells => cells.Key.Row, static cells => (cells.Key.Column, Weight: cells.Sum(static cell => (double)cell.Weight)))
               let totals = keys.Map((_, row) => rows[row].Sum(static cell => cell.Weight)).Strict()
               let total = totals.Sum(static row => row)
-              let space = 1d - keys.Count * (double)(float)gap
+              let space = 1d - keys.Count * (double)gap
               from spaced in Fault.Unless(space > 0d && total is > 0d and <= float.MaxValue, ChartReason.Range, (keys.Count, gap, total))
-              select Ringed(plane, keys, rows, totals, space / total, (float)gap, (float)inner);
+              select (Marks)Ringed(plane, keys, rows, totals, space / total, gap, inner);
     }
 
     private static Seq<Observation> Ringed(PlotPlane plane, Seq<Key> groups, ILookup<int, (int Column, double Weight)> rows, Seq<double> totals, double share, float gap, float radius) {

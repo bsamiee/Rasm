@@ -2,9 +2,9 @@ using System.Numerics;
 using CsCheck;
 using MathNet.Numerics.LinearAlgebra;
 using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
-using Rasm.Skia.Layout;
 using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
@@ -43,10 +43,10 @@ public sealed class SeriesLayoutTests {
 
     [Fact]
     public void ATreeConnectsAnUnbalancedBranchToItsActualParent() {
-        Hierarchy lone = Hierarchy.Leaf("Lone", 1f).ThrowIfFail();
-        Hierarchy deep = Hierarchy.Leaf("Deep", 1f).ThrowIfFail();
-        Hierarchy branch = Hierarchy.Group("Branch", deep);
-        Hierarchy root = Hierarchy.Group("Root", lone, branch);
+        Hierarchy leaf = Hierarchy.Leaf("Leaf", 1f).ThrowIfFail();
+        Hierarchy root = Hierarchy.Group("Root", leaf, Hierarchy.Group("Branch", leaf));
+        (Hierarchy lone, Hierarchy branch) = (root.Members[0], root.Members[1]);
+        Hierarchy deep = branch.Members[0];
 
         (Seq<Observation> links, Seq<Observation> placed) = Series.Tree("Family", root).Observations(s_frame).ThrowIfFail().Partition(static item => item.Joins.IsSome);
         HashMap<Key, Vector2> nodes = toHashMap(placed.Map(static item => (item.Key, Assert.Single(item.At.ToSeq()))));
@@ -179,7 +179,7 @@ public sealed class SeriesLayoutTests {
     [Fact]
     public void DodgingPreservesAlongAxisPositionsAndSeparatesCoincidentMarks() {
         const float Diameter = 12f;
-        Axis cross = Axis.Log.Validated(AxisRange.Validated(1f, 16f).ThrowIfFail(), 2f).ThrowIfFail();
+        Axis cross = Axis.Continuous.Validated(AxisRange.Validated(1f, 16f).ThrowIfFail(), Scale.Free with { Curve = new ScaleCurve.Log(2d) }).ThrowIfFail();
         PlotPlane plane = PlotPlane.Mapped.Validated(PlotPlane.Cartesian.Unit.X, cross,
             static point => new Vector2(point.X + 0.75f * float.Log2(point.Y), float.Log2(point.Y)),
             static point => new Vector2(point.X - 0.75f * point.Y, float.Exp2(point.Y)),
@@ -246,10 +246,10 @@ public sealed class SeriesLayoutTests {
 
     // --- [READINGS]
 
-    private static T Plotted<T>(Observation observation) where T : Figure => Assert.IsType<T>(Assert.Single(observation.Plotted.ToSeq()));
+    private static T Plotted<T>(Observation observation) where T : Figure => Assert.IsType<T>(observation.Face.Value);
 
     private static Seq<SKPoint> Dotted(Series series, PlotFrame frame)
-        => frame.Points(Assert.Single(series.In(frame).ThrowIfFail().Bind(static marks => marks is Figure.Points points ? Some(points) : None).ToSeq()).At);
+        => frame.Points(Assert.IsType<Figure.Points>(series.In(frame).ThrowIfFail().Value).At);
 
     private static Fin<Seq<Observation>> Chorded(Seq<Key> groups, float[] first, float[] second, float gap)
         => Flow.Between(groups, Matrix<float>.Build.DenseOfRowArrays(first, second))

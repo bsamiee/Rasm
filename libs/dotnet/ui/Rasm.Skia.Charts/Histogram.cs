@@ -40,7 +40,7 @@ public sealed record Histogram {
         double start = scale.Curve.Warped(scale.Origin) is var warped && double.IsFinite(warped) ? warped : 0d;
         float[] places = [.. values.Items.Select(value => (float)(scale.Curve.Warped(value) - start)).Where(float.IsFinite)];
         return Fault.Unless(places.Length > 0, ChartReason.Empty, values.Items.Length)
-            .Map(_ => Reach.Of(places).Cuts(1f / (float)(Math.Log2(places.Length) + 1d)).Map(place => (float)scale.Curve.Unwarped(place + start) + 0f).Strict());
+            .Map(_ => DataExtent.Of(places).Breaks(1f / (float)(Math.Log2(places.Length) + 1d)).Map(place => (float)scale.Curve.Unwarped(place + start) + 0f).Strict());
     }
 
     private static (double Weight, int Count)[] Counted(Samples values, Option<Samples> weights, float[] edges, ScaleCurve curve) {
