@@ -238,7 +238,10 @@ internal static class Placement {
         Plane at = held.Starting.Frame with { Origin = held.Point(held.Up) };
         Ray3d rise = new(held.Point(0d), at.YAxis);
         Handle along = Handles.Of(new Motion.Along(state.Of(s_along.Member), new Rail(held.Course(held.Up), 0d, held.Reach)) { FollowsTangent = true })
-            .Arrowed(new Plane(Point3d.Origin, Vector3d.XAxis), 20d);
+            .Arrowed(new Plane(Point3d.Origin, Vector3d.XAxis), 20d).Gripped(grip => grip with {
+                Readout = Bond(studio, held).Filter(_ => Repeats(studio)).Map(held.Least).Filter(double.IsFinite)
+                    .Map(least => grip.Readout.IfNone(new Readout()) + $"  ·  narrowest cut {studio.Units.Format(least)}") || grip.Readout,
+            });
         Handle up = Handles.Along(state.Of(s_up.Member), rise).Arrowed(new Plane(rise.Position, rise.Direction), 20d);
         Seq<Widget> parts = [
             along, up,
