@@ -73,7 +73,7 @@ typedef struct LANES("length", "share") field_ramp {
 #endif
 } field_ramp;
 
-static_assert(sizeof(field_ramp) == 36U && alignof(field_ramp) == 4U;
+static_assert(sizeof(field_ramp) == 36U && alignof(field_ramp) == 4U);
 
 // --- [COMBINATIONS]
 

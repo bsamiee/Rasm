@@ -350,7 +350,7 @@ MEANING("Gate while film stands in it. The film creeps on and the lamp flickers 
 static inline Film_gate imaging_film_gate_stopped(const Film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
     Film_gate stopped = gate;
     stopped.shift.y -= imaging_film_crawled(stop, seconds);
-    stopped.stood += (int32_t)__builtin_lround(imaging_film_stood(stop, seconds) * (double)rate);
+    stopped.stood += (int32_t)(imaging_film_stood(stop, seconds) * (double)rate + 0.5);
     return stopped;
 }
 

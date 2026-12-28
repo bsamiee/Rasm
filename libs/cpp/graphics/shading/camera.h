@@ -381,9 +381,9 @@ static inline bool shading_camera_exists(const shading_camera_lens lens) {
     const float half = 0.5F * lens.sweep;
     const bool window = lens.width > 0U && lens.height > 0U && lens.size.x > 0.0F && lens.size.y > 0.0F && lens.size.x - lens.size.x == 0.0F && lens.size.y - lens.size.y == 0.0F;
     const bool centered = lens.center.x - lens.center.x == 0.0F && lens.center.y - lens.center.y == 0.0F && lens.sweep >= 0.0F;
-    const bool round = lens.factor > 0.0F ? lens.factor * half < 1.5707963F : lens.factor * half >= -1.5707964F;
+    const bool round = (lens.factor > 0.0F && lens.factor * half < 1.5707963F) || (lens.factor <= 0.0F && lens.factor * half >= -1.5707964F);
     const bool wide = lens.panini.x >= 0.0F && shading_camera_panini_sees(lens, __builtin_cosf(half));
-    return window && centered && (lens.kind == shading_camera_projection_fisheye ? round : lens.kind != shading_camera_projection_panini || wide);
+    return window && centered && (lens.kind != shading_camera_projection_fisheye || round) && (lens.kind != shading_camera_projection_panini || wide);
 }
 
 MEANING("The same lens with a window in which this many pixels span an angle, centered on the axis")
