@@ -1558,7 +1558,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
     const auto controls = borrowed(node.controls, node.control_count);
     const auto rested = borrowed(node.held, node.held_count);
     const auto state = [&](Record& held) {
-        return node.stated != nullptr    ? state_only(held, listed_names(borrowed(node.stated, node.stated_count), [](const char* name) static { return text_of(name); }))
+        return node.stated != nullptr    ? state_only(held, listed_names(borrowed(node.stated, node.stated_count), [](const char* name [[clang::lifetimebound]]) static { return text_of(name); }))
                : stands_on_presets(held) ? state_differences(held, laid_on(catalog, held, std::nullopt, false))
                                          : state_only(held, {});
     };
