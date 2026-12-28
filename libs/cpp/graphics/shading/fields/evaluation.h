@@ -233,7 +233,7 @@ template <typename Record, typename Host, typename... Type>
             const device field_follower& row = following[index];
             const uint place = row.offset - first;
             const auto stored = [&] { with<&field_control::offset>(row.control(), place).store(answer(row), bytes); };
-            field_reach(row.reach) == reach&& place < sizeof(Record) ? stored() : void();
+            (field_reach(row.reach) == reach && place < sizeof(Record)) ? stored() : void();
         });
     };
     const device field_chain_header* const head = static_cast<const device field_chain_header*>(chain);
