@@ -9,6 +9,7 @@ using Rasm.Masonry;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -450,6 +451,33 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Equal((false, true), (Filled(doc, wall, first), Filled(doc, wall, second)));
             })
             select returned));
+    }
+
+    [Fact]
+    public async Task ACutWallStatesItsStonesInMetersAndForgetsThemWithTheOpening() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            from solid in use(() => Brep.CreateFromBox(new BoundingBox(-10d * metre, -metre, -2d * metre, 10d * metre, 10d * metre, 0d)))
+            let wall = doc.Objects.AddBrep(solid)
+            from span in IO.lift(ArchSpan.Validated(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis))
+            from arch in ArchObjects.Definition.Add(doc, new Arch(ArchShape.First(ArchType.Semicircular), span) {
+                Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, Rings = 2, Step = metre / 10d }),
+            })
+            from opened in WallOpening.Open(doc, wall, [arch])
+            from stated in IO.lift(() => {
+                Placed<MasonryOpening> opening = Assert.Single(Stated());
+                Assert.Equal(18d * double.Pi, opening.Value.Outline.Area, 1e-6);
+                Assert.Equal(0.5, opening.Value.Depth, 1e-9);
+                Assert.Equal(-0.1, opening.Value.Units[0].Kind.Projection, 1e-9);
+                Assert.Equal(ArchObjects.Definition.ObjectIds(Live(doc, arch)).Count, opening.Value.Units.Map(static unit => unit.Element).Distinct().Count);
+                RhinoHost.PointsClose(new(metre, 6d * metre, -metre / 2d), opening.ToModel * new Point3d(1d, 6d, 0.5), doc.ModelAbsoluteTolerance);
+            })
+            from restored in WallOpening.For(doc, arch, restore: true)
+            from forgotten in IO.lift(() => Assert.Empty(Stated()))
+            select forgotten));
+
+        Seq<Placed<MasonryOpening>> Stated() => CutWall.Openings.Read(Live(doc, doc.Objects.GetObjectList(ObjectType.Brep).First(static found => found is not ArchBrepObject).Id)).ThrowIfFail().IfNone([]);
     }
 
     [Fact]

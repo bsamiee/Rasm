@@ -4,6 +4,7 @@ using System.Formats.Cbor;
 using System.Globalization;
 using System.IO.Hashing;
 using System.IO.Pipelines;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -230,6 +231,15 @@ public closed record StoreCodec<T> {
             : Fault.Of(reason, (Codec: Kind, Value: typeof(T)), inner: error);
 }
 
+file sealed class ComplexJson : JsonConverter<Complex> {
+    public override Complex Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => JsonSerializer.Deserialize<double[]>(ref reader, options) is [double real, double imaginary]
+            ? new(real, imaginary) : throw new JsonException($"{nameof(Complex)} expects its real and its imaginary part");
+
+    public override void Write(Utf8JsonWriter writer, Complex value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize<double[]>(writer, [value.Real, value.Imaginary], options);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StoreCodec {
@@ -249,7 +259,7 @@ public static class StoreCodec {
                 .Iter(property => info.Properties.Remove(property))),
             IncludeFields = true,
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
-            Converters = { new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()) },
+            Converters = { new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new ComplexJson() },
         }.ConfigureForNodaTime(DateTimeZoneProviders.Tzdb);
 
     public static MessagePackSerializer MessagePack(params ReadOnlySpan<IMessagePackConverterFactory> extra)

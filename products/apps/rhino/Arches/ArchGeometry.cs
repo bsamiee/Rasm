@@ -173,17 +173,28 @@ internal static class ArchGeometry {
         => from bays in IO.lift(() => Bays(arch))
            from voids in Scopes.Transfer(through.Map(cut =>
                from bay in IO.lift(() => bays.At(cut.Bay).ToFin(Fault.Of(ArchReason.NoArch, cut.Bay)))
-               from face in IO.lift(() => Opening(conditions.Tolerances.Absolute / bay.Length, bay))
+               from face in IO.lift(() => Opening(conditions.Tolerances.Absolute / bay.Length, bay, bay.Floor - 2d * conditions.Tolerances.Absolute / bay.Length))
                from solid in Solid(conditions, bay, face, cut.Depth)
                select solid))
            select new Shapes<Brep>(voids);
 
-    private static Fin<ArcPolygon> Opening(double tolerance, Arch bay) {
-        double floor = bay.Floor - 2d * tolerance;
-        return bay.Section.Match(
+    [Description("What the arch leaves on a wall for whoever lays its bricks. The axes take meters into the model, z into the wall")]
+    public static Fin<Placed<MasonryOpening>> Lining(Conditions conditions, Arch bay, uint work, double metres) {
+        (double tolerance, double scale) = (conditions.Tolerances.Absolute, bay.Length * metres);
+        double depth = bay.Ring.Map(static ring => ring.Depth).IfNone(0d);
+        return from face in Opening(tolerance / bay.Length, bay, bay.Floor)
+               from stones in bay.Ring.IsSome ? ArchStone.Of(bay, tolerance) : Seq<ArchStone>()
+               select new Placed<MasonryOpening>(bay.Facing.Origin, bay.Facing.XAxis / metres, bay.Up / metres, bay.Inward / metres, new MasonryOpening(face.Placed(0d, scale)) {
+                   Back = Conversions.Present(!bay.Ring.ForAll(static ring => ring.Square), bay.Splayed(face, depth).Placed(0d, scale)),
+                   Depth = depth * metres,
+                   Units = stones.Map(stone => stone.Unit.Placed(0d, scale) with { Work = work }).Strict(),
+               });
+    }
+
+    private static Fin<ArcPolygon> Opening(double tolerance, Arch bay, double floor)
+        => bay.Section.Match(
             Some: section => Fault.Unless(section.JointsFit, MasonryReason.JointsWide, section.Ring.Joint).Map(_ => section.Opening(0d, tolerance, floor)),
             None: () => bay.Shape.Profile.Line.Opening(tolerance, floor));
-    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

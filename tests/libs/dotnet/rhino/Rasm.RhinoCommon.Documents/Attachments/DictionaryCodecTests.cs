@@ -60,6 +60,25 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task AValueInAxesOfItsOwnStaysWhereItLiesOnAnObjectScaledUnevenlyAndMirrored() {
+        DictionaryCodec<Seq<Placed<int>>> codec = DictionaryCodec.Placed<int>("Course", 1);
+        Placed<int> laid = new(new Point3d(2, 3, 5), new Vector3d(0, 2, 0), new Vector3d(0, 0, 2), new Vector3d(2, 0, 0), 17);
+        Transform motion = Transform.Mirror(Plane.WorldYZ) * Transform.Scale(Plane.WorldXY, 2, 4, 8);
+        Fin<Seq<Placed<int>>> read = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from id in IO.lift(() => Placed(doc))
+            let wall = new ObjectTarget.Ids([id])
+            from saved in codec.Save(doc, wall, [laid])
+            from moved in ObjectEdits.Transform(doc, wall, motion)
+            from found in codec.Read(doc, wall)
+            select Assert.Single(found).Value));
+
+        Placed<int> held = Assert.Single(read.ThrowIfFail());
+        Point3d corner = new(1, 2, 3);
+        Assert.Equal(17, held.Value);
+        RhinoHost.PointsClose(motion * new Point3d(8, 5, 9), held.ToModel * corner, RhinoMath.SqrtEpsilon);
+    }
+
+    [Fact]
     public async Task ACopyKeepsItsOwnRecordAndUndoRestoresTheOneItReplaced() {
         Brick revised = s_painted with { Identity = "W-18" };
         (Fin<Brick> original, Fin<Brick> edited, Fin<Brick> undone) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
