@@ -174,10 +174,9 @@ def rig_store(addon: Addon) -> RecordProperty[RigState]:
     return RecordProperty.of(addon.manifest.id, "rig_state", msgspec.msgpack.Decoder(RigState))
 
 
-def rig_state(addon: Addon, holder: bpy.types.Object) -> Outcome[tuple[RecordProperty[RigState], RigState]]:
-    """Read the rig's settings or initialize its defaults."""
-    store = rig_store(addon)
-    return store.read(holder).map(lambda found: (store, found.default_with(RigState)))
+def rig_state(addon: Addon, holder: bpy.types.Object) -> Outcome[RigState]:
+    """Reads the settings a rig keeps, the default ones where it keeps none."""
+    return rig_store(addon).read(holder).map(lambda found: found.default_with(RigState))
 
 
 def stated_rig(state: RigState, reference: bpy.types.Image | None) -> Outcome[Rig]:
@@ -198,8 +197,7 @@ def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Obj
     """Places the rig a target's settings state, or changes an existing one, and takes it all back on failure."""
     source, namespace = existing.default_value(target), addon.manifest.id
 
-    def place(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, attached: Attached[RigSetup], held: tuple[RecordProperty[RigState], RigState], /) -> Outcome[tuple[bpy.types.Object, ...]]:
-        store, state = held
+    def place(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, attached: Attached[RigSetup], state: RigState, /) -> Outcome[tuple[bpy.types.Object, ...]]:
         setup, region = attached.struct(source), context.region_data if context.view_layer == layer else None
         members = (target, *descendants(target, layer))
         view = region.view_rotation if isinstance(region, bpy.types.RegionView3D) else None
@@ -214,9 +212,8 @@ def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Obj
         def keep(standing: StandingRig) -> Outcome[tuple[bpy.types.Object, ...]]:
             if existing.is_some():
                 return Ok(standing.lights)
-            return (
-                Snapshot.capture(setup).bind(lambda values: values.apply(attached.struct(standing.center)).outcome).bind(lambda _: store.write(standing.center, state)).map(lambda _: standing.lights)
-            )
+            copied = Snapshot.capture(setup).bind(lambda values: values.apply(attached.struct(standing.center)).outcome)
+            return copied.bind(lambda _: rig_store(addon).write(standing.center, state)).map(lambda _: standing.lights)
 
         return combined(stated_rig(state, setup.reference), evaluated_depsgraph(layer).bind(frame)).bind(stand).bind(keep)
 
@@ -250,7 +247,7 @@ def change_rig(addon: Addon, context: bpy.types.Context, change: Callable[[bpy.t
     return (
         context_member(context, bpy.types.ViewLayer)
         .bind(lambda layer: active_rig(layer, addon))
-        .bind(lambda rig: combined(RIG_SETTINGS.read(addon, rig), rig_state(addon, rig)).bind(lambda setup, held: change(rig, setup, held[1]).bind(lambda state: held[0].write(rig, state))))
+        .bind(lambda rig: combined(RIG_SETTINGS.read(addon, rig), rig_state(addon, rig)).bind(partial(change, rig)).bind(lambda state: rig_store(addon).write(rig, state)))
         .map(lambda _: Finished())
     )
 
@@ -293,7 +290,7 @@ def read_photograph(image: bpy.types.Image | None, lamps: int) -> Outcome[Refere
 
 def active_reference(addon: Addon, context: bpy.types.Context) -> Outcome[ReferenceLighting]:
     """Reads the setup of the resolved rig."""
-    return context_member(context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, addon)).bind(lambda rig: rig_state(addon, rig)).map(lambda held: held[1].reference)
+    return context_member(context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, addon)).bind(lambda rig: rig_state(addon, rig)).map(lambda state: state.reference)
 
 
 # --- [COMMANDS]
