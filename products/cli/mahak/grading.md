@@ -695,7 +695,7 @@ Both keys sit beside `name`, `medium`, `provenance` and `captures`. Run `mahak c
 - Every study beside a photograph hides a real picture, and every study asks one question twice. A judge that grades the photograph outside its settled range, or moves by over a point on the same pictures, is named and keeps the grade provisional
 - Scales belong to one judge on one model, and to one wording. A new model, or any change to the text judges read, starts again. Someone who answers in a folder sees the pictures through their own tool, so `reader:gpt-6.3-astra` does not take the scale of `gpt-6.3-astra`. Keep one name for each judge from calibration into the rounds
 - Studies of an original count once their judge has answered every question. The same `--study` asks for the rest
-- Pictures a judge was settled on never count for a study that shows them
+- Pictures a judge was settled on never count for a study that shows any part of the same piece. A piece is known by the address of its page or file, or by its number in a collection (`1944.473`), so state one in `specimen` or `input`
 - Untouched scans are no originals, as scans fall short of photographs in gloss, relief and detail
 - Calibration can follow the first round. Answers are kept, so the same `--study` settles its grade later without asking anyone twice
 

@@ -283,15 +283,17 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def scales(self) -> Mapping[str, Calibration]:
-        """The scale of each judge that has one, read from studies of originals that show nothing this one does, or else as this study was graded by it on another machine."""
+        """The scale of each judge that has one, read from every step of an original this study shows no piece of, or else as this study was graded by it on another machine, where it holds none of those either."""
 
-        def traces(samples: Iterable[str], origins: Mapping[Side, Provenance], /) -> frozenset[str]:
-            return frozenset((*samples, *(text.strip().casefold() for origin in origins.values() for text in (origin.specimen, origin.input) if text.strip())))
+        def traces(sources: Iterable[str], origins: Mapping[Side, Provenance], /, *names: str) -> frozenset[str]:
+            return frozenset(sources) | _pieces(*names, *(text for origin in origins.values() for text in (origin.specimen, origin.input, origin.settings.get("file", ""))))
 
-        own, shown = self.comparison, traces((frame.source for frame in self.comparison.frames), self.comparison.origins)
-        earlier = (old.calibrations.values() for old in self.history if (old.study, old.digest, old.rubric) == (own.study, own.digest, rubric(own.medium)))
+        own = self.comparison
+        shown = traces((frame.source for frame in own.frames), own.origins, *dict.fromkeys(frame.specimen for frame in own.frames))
+        again = (old.calibrations.values() for old in self.history if (old.study, old.digest, old.rubric) == (own.study, own.digest, rubric(own.medium)))
+        earlier = (scale for scale in chain.from_iterable(again) if shown.isdisjoint(_pieces(*scale.originals)))
         apart = scales(old for old in self.history if old.study != own.study and shown.isdisjoint(traces(old.samples, old.origins)))
-        held = {(scale.medium, scale.judge, scale.model): scale for scale in (*chain.from_iterable(earlier), *apart) if own.anchor is None}
+        held = {(scale.medium, scale.judge, scale.model): scale for scale in (*earlier, *apart) if own.anchor is None}
         return {judge: held[key] for judge, judgment in self.judges.items() if (key := (own.medium, judge, judgment.model)) in held}
 
     @cached_property
@@ -511,6 +513,15 @@ def _contest(thing: Compared, wanted: Mapping[Side, Share], /) -> str:
     own, other = (wanted.get(side, Share()) for side in Side)
     beside = "one" if thing.origins.get(Side.REFERENCE, Provenance()).route.recorded else "made thing"
     return f"the {beside} beside it in {other.held:.3g} and neither in {max(0.0, round(own.of - own.held - other.held, 6)):.3g}"
+
+
+def _pieces(*texts: str) -> frozenset[str]:
+    """What a piece is known by, however its title is spelled: each text whole, the address of its page or file, and its number in a collection, a word of five digits or more. Of an address the last part alone tells a number, and dates and measures (`3840x2160`) tell none."""
+    link, said = r"\w+://[^\s,]+", tuple(text.strip().casefold() for text in texts if text.strip())
+    addresses = tuple(address.rstrip("/") for text in said for address in re.findall(link, text))
+    parts = (*(re.sub(link, " ", text) for text in said), *(address.rpartition("/")[2] for address in addresses))
+    words = (word for part in parts for word in re.findall(r"[^\W_]+(?:[.-][^\W_]+)*", part) if re.search(r"\d[^\W\d_]|^\d{4}(?:-\d{2,4})+$", word) is None)
+    return frozenset((*said, *addresses, *(word for word in words if sum(map(str.isdecimal, word)) > 4)))
 
 
 def recorded(*paths: Path) -> Outcome[tuple[Grade, ...]]:
