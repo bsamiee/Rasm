@@ -34,7 +34,7 @@ Run `gh workflow run release.yml` to start [Release](../.github/workflows/releas
 5. `attach` uploads archives to GitHub. Projects without archives keep their release notes
 6. `nx-release-publish` sends the selected packages to their registries and store listings. Each channel can finish independently
 
-Rerun a failed delivery job to keep its commit and versions. Before uploading any signed packages, the job saves them as an artifact of that run. A retry restores the original signatures and timestamps. GitHub and Sparkle receive the same disk images. Matching GitHub assets and published files are skipped. A different digest under an existing asset name stops attachment, so NuGet, CPack and Blender archives hold fixed dates. If `main` moves before Nx pushes, dispatch again from the new tip.
+Rerun a failed delivery job to keep its commit and versions. Before uploading any signed packages, the job saves them as an artifact of that run. A retry restores the original signatures and timestamps. GitHub and Sparkle receive the same disk images. Matching GitHub assets and published files are skipped. A different digest under an existing asset name stops attachment, so NuGet, CPack, Blender and Yak archives hold fixed dates. If `main` moves before Nx pushes, dispatch again from the new tip.
 
 Projects release independently, except packages that hold parts of one interface. Only `feat`, `fix` and breaking commits raise a version, so members released apart could meet with different headers. A fixed group of `.config/nx.json` therefore releases them together:
 - C++ packages install the headers they take from others, so two of them in one prefix write the same files. `@rasm/nx-cpp` tags each release project with the names of the shared packages at the base of its dependencies. Group `rasm-shading` selects both `rasm-outcomes` and `rasm-parameters`
@@ -55,6 +55,7 @@ GitHub environment `release` accepts `main`. Configure each publisher for the re
 - Trusted publishers of npm enable direct publishing, which pnpm uses. PyPI accepts a pending publisher for a new project
 - New crates need a first `cargo publish` before their trusted publisher on crates.io can push updates
 - Chrome takes a Google access token. Use `nx deploy <project>` to create a store listing and commit its item ID before release
+- A Rhino plug-in lists the native libraries it ships through its project references in `packs`. For a plug-in that supports both systems, Windows builds the DLLs for each processor before the Mac packs both Yak archives
 - Blender Extensions and Yak read tokens from Doppler through GitHub
 - Runners on macOS import Apple Development and Developer ID certificates, notarize releases and publish configured Sparkle feeds
 - Unreal plug-ins need an installed engine and a host project. Nx packs a Fab archive per engine on that host

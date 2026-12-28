@@ -37,8 +37,9 @@ const plugin = Plugin({
             const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
             const source = options.source === undefined ? {} : { source: context.resolveOutput(options.source, root, name) };
             const hosts = YAK_HOSTS.filter((host) => platforms.length === 0 || platforms.includes(host));
-            const closure = publishable && platform === 'darwin' && hosts.includes('darwin') ? Traversal.from([node], (project) => project.references.filter(Struct.get('copied')).flatMap((reference) => Array.fromNullishOr(projects.get(reference.root)))) : [];
-            const archives = Array.dedupe(closure.filter((project) => project.nativeRuntimes.includes('darwin')).flatMap((project) => project.implicit.map(Struct.get('name'))));
+            const closure = publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase()) ? Traversal.from([node], (project) => project.references.filter(({ linked, copied }) => linked && copied).flatMap((reference) => Array.fromNullishOr(projects.get(reference.root)))) : [];
+            const libraries = (systems: typeof hosts) => Array.dedupe(closure.filter((project) => systems.some((system) => project.nativeRuntimes.includes(system))).flatMap((project) => project.implicit.map(Struct.get('name'))));
+            const archives = platform === 'darwin' && hosts.includes('darwin') ? libraries(['darwin']) : [];
             const target = { dependsOn: [context.targetName('build')], inputs: [{ dependentTasksOutputFiles: '**/*' }], configurations: Record.fromIterableWith(declared, ({ configuration }) => [configuration.toLowerCase(), {}] as const) };
             const pack = {
                 verb: 'pack',
@@ -77,10 +78,10 @@ const plugin = Plugin({
             const project = {
                 name,
                 metadata: { technologies: ['rhino', 'yak'] },
-                ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
+                ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], packs: libraries(hosts), ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
                 targets: [pack, ...(hosts.length > 0 ? rhinoTargets : []), ...(released ? [publish] : [])],
             };
-            return [file, { ...(publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase()) && { projects: { [root]: project } }), ...stamp(node, file, { files: closure.flatMap((member) => [member.file, ...member.imports]) }) }] as const;
+            return [file, { ...(closure.length > 0 && { projects: { [root]: project } }), ...stamp(node, file, { files: closure.flatMap((member) => [member.file, ...member.imports]) }) }] as const;
         });
         return (file: string) => results[file] ?? refuse(file);
     }),
