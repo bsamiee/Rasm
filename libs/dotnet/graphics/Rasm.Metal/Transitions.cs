@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.IO.Hashing;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
@@ -28,7 +27,7 @@ public static class Transitions {
             float seconds = (float)transition.Scene.Timing.Seconds.TotalSeconds;
             effect_transition stated = transition.Parameters(
                 light, light, light, moment.Frame, moment.Progress, moment.Rate.IfNone(seconds > 0f ? 1f / seconds : 0f), transition.Scene.Camera.Iris.Circumradius,
-                moment.Motion.Map(static held => held.Field).IfNone(default(motion_field)), moment.Returning.Map(static held => held.Field).IfNone(default(motion_field)), Vector2.Zero);
+                moment.Motion.Map(static held => held.Field).IfNone(default(motion_field)), moment.Returning.Map(static held => held.Field).IfNone(default(motion_field)));
             Seq<TransitionGuide> missing = transition.Missing(moment);
             return from timed in Fault.Unless(moment.Progress is >= 0f and <= 1f, ImagingReason.Range, moment.Progress)
                    from guided in Fault.Unless(missing.IsEmpty, ImagingReason.Missing, missing)
