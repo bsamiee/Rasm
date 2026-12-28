@@ -381,6 +381,8 @@ struct Base_lobes {
 
     auto flashed() const -> float3 { return hazing * entered * substance.hazed; }
 
+    auto turned_flash(const float cosine) const -> float3 { return Conductor{float3(1.0F), substance.conductor.edge}(cosine); }
+
     auto faced() const -> float3 { return metal::fdim(outgoing.mirrored, flashed()); }
 
     auto respread(const float3 light) const -> float3 {
@@ -409,7 +411,8 @@ struct Base_lobes {
 
     auto flashed(const float3 inside, const float3 light, const float radius) const -> Scattered {
         const float3 color = entered * substance.hazed * substance.interface.entered(substance.facets.visible(light));
-        const Scattered seen = substance.facets.broad.mirrored(substance.bent(view), inside, radius, [&](const float) { return color; });
+        const Scattered seen =
+            substance.facets.broad.mirrored(substance.bent(view), inside, radius, [&](const float cosine) { return color * turned_flash(refraction_cosine(cosine, 1.0F / substance.index)); });
         return {seen.value, luminance(flashed()) * seen.density};
     }
 
@@ -485,7 +488,7 @@ struct Base_lobes {
             const float3 seen = substance.bent(view);
             const Microfacets facets = substance.facets.broad;
             const Mirror_lobe lobe = Mirror_lobe::about(frame * float3(-seen.xy, seen.z), normal(), facets.tensor(frame), facets.alpha(seen));
-            const auto response = responding<4U>(flashed(), metamerism, Steady{}, [&](const Incidence at) {
+            const auto response = responding<4U>(flashed() * turned_flash(view.z), metamerism, Steady{}, [&](const Incidence at) {
                 const float3 inside = at.inside * frame;
                 return flashed(inside, refracted(inside, float3(0.0F, 0.0F, 1.0F), 1.0F / substance.index), at.radius).value;
             });
