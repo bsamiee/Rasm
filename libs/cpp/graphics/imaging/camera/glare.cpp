@@ -77,7 +77,7 @@ auto spread_by(const imaging_glare_scene& scene, float side) -> imaging_glare {
 
 // --- [REFUSALS]
 
-auto accepted(const imaging_glare_scene& scene, const scheduling_request& request, float side, bool spreads, bool afar) -> std::expected<void, scheduling_refusal> {
+auto accepted(const imaging_glare_scene& scene, const scheduling_request& request, float side, bool asked, bool afar) -> std::expected<void, scheduling_refusal> {
     const auto causes = causes_of(scene);
     const auto scattered = [&](const imaging_glare_cause& cause, std::uint32_t row) {
         const auto own = caused(scene, cause, side);
@@ -87,7 +87,7 @@ auto accepted(const imaging_glare_scene& scene, const scheduling_request& reques
     };
     const auto turned = scatters_in_air(scene.glare) || std::ranges::contains(causes, imaging_glare_kind_eye, &imaging_glare_cause::kind);
     const auto held = std::ranges::fold_left(causes, 0U, [&](std::uint32_t count, const imaging_glare_cause& cause) { return count + caused(scene, cause, side).count; });
-    return every(within("causes.count", causes.size(), !spreads || scatters_in_air(scene.glare) ? 0.0 : 1.0, imaging_glare_cause_limit),
+    return every(within("causes.count", causes.size(), !asked || scatters_in_air(scene.glare) ? 0.0 : 1.0, imaging_glare_cause_limit),
         within("causes.lobes", held, 0.0, imaging_glare_lobe_limit),
         within_limits(scene, scene.strength, scene.size),
         within("halvings", scene.halvings, afar ? 1.0 : 0.0, imaging_glare_halving_limit),
@@ -138,10 +138,12 @@ auto gathered(Plan& plan, const Gathering& way, Resource finer, const scheduling
 auto planned(const imaging_glare_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, imaging_glare_role_picture};
     const auto afar = plan.wants(imaging_glare_role_far);
-    const auto spreads = afar || (!plan.holds(imaging_glare_role_spread) && (plan.wants(imaging_glare_role_spread) || plan.wants(imaging_glare_role_picture)));
+    const auto held = plan.holds(imaging_glare_role_spread);
+    const auto asked = afar || (!held && plan.wants(imaging_glare_role_spread));
+    const auto spreads = asked || (!held && plan.wants(imaging_glare_role_picture) && (scene.causes.count > 0U || scatters_in_air(scene.glare)));
     const auto whole = whole_of(scene, request);
     const auto side = static_cast<float>(std::min(whole.x, whole.y));
-    return accepted(scene, request, side, spreads, afar).transform([&] {
+    return accepted(scene, request, side, asked, afar).transform([&] {
         const auto glare = spread_by(scene, side);
         const auto light = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.supplied(imaging_glare_role_scene);
