@@ -9,10 +9,9 @@ from typing import Final, overload
 import bpy
 from expression import Error, Ok, Option, Some
 from expression.collections import seq
-from expression.extra.result import catch
 
 from rasm.datablocks.animation import copy_animation
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.ids.references import embedded_ids
 from rasm.datablocks.rna.structs import owning_id, rna_definition, struct_at
@@ -67,13 +66,12 @@ def new_node[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outc
                 tree.nodes.remove(built)
                 return Error(Fault.of(Reason.OUTSIDE, tree.nodes, replaced, member=identifier))
 
-    return catch(tree.nodes.new, exception=RuntimeError)(identifier).map_error(partial(Fault.of, BlenderReason.REFUSED, tree.nodes)).bind(narrowed)
+    return bpy_call(tree.nodes, tree.nodes.new, identifier).bind(narrowed)
 
 
 def remove_item(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeLink, /) -> Outcome[None]:
     """Removes a node or link through its owning collection."""
-    remove = partial(tree.links.remove, item) if isinstance(item, bpy.types.NodeLink) else partial(tree.nodes.remove, item)
-    return catch(remove, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, tree))
+    return bpy_call(tree, tree.links.remove, item) if isinstance(item, bpy.types.NodeLink) else bpy_call(tree, tree.nodes.remove, item)
 
 
 def new_group_node(tree: bpy.types.NodeTree, group: bpy.types.NodeTree, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Node]:
@@ -149,8 +147,8 @@ def emptied[T: bpy.types.ID](holder: T) -> Outcome[T]:
 
 def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
     """Creates an empty node group of a built-in or registered tree class, `refused` fault for a class Blender does not know."""
-    made = catch(bpy.data.node_groups.new, exception=TypeError)(name, rna_definition(kind).identifier)  # ty: ignore[invalid-argument-type]
-    return made.map_error(partial(Fault.of, BlenderReason.REFUSED, bpy.data.node_groups)).bind(partial(typed, kind, name))
+    made = bpy_call(bpy.data.node_groups, bpy.data.node_groups.new, name, rna_definition(kind).identifier)  # ty: ignore[invalid-argument-type]
+    return made.bind(partial(typed, kind, name))
 
 
 def copy_tree[T: bpy.types.NodeTree](tree: T, /, *, scope: ExitStack | None = None) -> Outcome[T]:

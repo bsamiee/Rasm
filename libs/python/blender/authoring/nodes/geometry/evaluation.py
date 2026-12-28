@@ -10,12 +10,11 @@ from typing import Final, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok, option
-from expression.extra.result import catch
 import msgspec.structs
 import numpy
 from numpy.typing import ArrayLike, NDArray
 
-from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import Geometry
 from rasm.datablocks.ids.ownership import Persistence
@@ -84,9 +83,7 @@ def evaluate_fields(
         def attributed(name: str, socket: type[bpy.types.NodeSocket], buffer: Samples, /) -> Outcome[None]:
             kind, member, _, _ = STORED_ATTRIBUTES[socket]
             found = option.of_optional(attributes.get(name)).default_with(lambda: attributes.new(name, kind, "POINT"))
-            return present(found, "data", struct_at(found, "data", bpy.types.bpy_prop_collection)).bind(
-                lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, BlenderReason.REFUSED, found))
-            )
+            return present(found, "data", struct_at(found, "data", bpy.types.bpy_prop_collection)).bind(lambda data: bpy_call(found, data.foreach_set, member, buffer))
 
         def read(found: Geometry, /) -> Outcome[tuple[Samples, ...]]:
             held = {} if (cloud := found.components.get("POINTCLOUD")) is None else cloud.attributes
@@ -150,16 +147,13 @@ def run_node_tool(
 ) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
     """Executes a native Geometry Nodes tool using its declared or native input identifiers."""
     identifier = tree.node_tool_idname
-    register = catch(bpy.types.WindowManager.register_node_group_operators, exception=RuntimeError)
     return (
         KeyedTree
         .of(tree, namespace)
         .inputs(inputs)
         .bind(
-            lambda values: (
-                register()
-                .map_error(partial(Fault.of, BlenderReason.REFUSED, tree, member=identifier))
-                .bind(lambda _: call_operator(identifier, {"inputs": {key: {"value": value.name if isinstance(value, bpy.types.ID) else value} for key, value in values}}, override=override))
+            lambda values: bpy_call(tree, bpy.types.WindowManager.register_node_group_operators).bind(
+                lambda _: call_operator(identifier, {"inputs": {key: {"value": value.name if isinstance(value, bpy.types.ID) else value} for key, value in values}}, override=override)
             )
         )
     )

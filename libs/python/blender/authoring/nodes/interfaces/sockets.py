@@ -13,7 +13,7 @@ from expression.extra.result import catch
 import msgspec.structs
 import numpy
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import bpy_type
 from rasm.datablocks.rna.values import Value
@@ -264,11 +264,8 @@ def _declared(source: NodeInput, /) -> Socket:
     """Reads the interface socket Blender makes for a link into the input, in a scratch group removed at once, raising `LookupError` when refused so a later call reads it again."""
 
     def linked(tree: bpy.types.NodeTree, inlet: bpy.types.NodeGroupInput, target: bpy.types.NodeSocket, /) -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
-        return (
-            catch(tree.links.new, exception=RuntimeError)(inlet.outputs[-1], target, handle_dynamic_sockets=True)
-            .map_error(partial(Fault.of, BlenderReason.REFUSED, source.node))
-            .bind(lambda _: present(source.node, source.input, next(interface_sockets(tree), None)))
-        )
+        made = bpy_call(source.node, tree.links.new, inlet.outputs[-1], target, handle_dynamic_sockets=True)
+        return made.bind(lambda _: present(source.node, source.input, next(interface_sockets(tree), None)))
 
     with ExitStack() as scratch:
 

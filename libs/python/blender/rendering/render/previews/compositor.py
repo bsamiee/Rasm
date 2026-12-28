@@ -2,19 +2,18 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from functools import cache, partial
+from functools import cache
 from itertools import chain
 from typing import Final, Self
 
 import bpy
 from expression import Ok, option
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -33,7 +32,7 @@ from rasm.nodes.trees.editing import set_group_tree
 from rasm.nodes.trees.keys import KeyedTree, runtime_properties
 from rasm.nodes.trees.links import nested
 from rasm.rasters.frames import Raster, Rectangle
-from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
 from rasm.render.compositor_effects import add_effect, Enabled
@@ -154,15 +153,13 @@ def build_preview_input(addon: Addon, pixels: NDArray[numpy.float32], /) -> Outc
     settings = ImageSettings(colorspace=bpy.data.colorspace.working_space, alpha_mode="PREMUL")
 
     def new_image() -> Outcome[bpy.types.Image]:
-        return catch(bpy.data.images.new, exception=RuntimeError)("Preview Input", width=width, height=height, alpha=True, float_buffer=True).map_error(
-            partial(Fault.of, BlenderReason.REFUSED, INPUT_IMAGE.key)
-        )
+        return bpy_call(INPUT_IMAGE.key, bpy.data.images.new, "Preview Input", width=width, height=height, alpha=True, float_buffer=True)
 
     def graphed(image: bpy.types.Image) -> Outcome[bpy.types.NodeTree]:
         source = Expr(kind=bpy.types.CompositorNodeImage, members={"image": IdName.of(image)}, socket="Image", socket_type=bpy.types.NodeSocketColor)
         face = Interface(outputs=(Socket(key="image", name="Image", kind=bpy.types.NodeSocketColor),))
         return (
-            (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, BlenderReason.REFUSED, INPUT_IMAGE.key)))
+            (Ok(None) if tuple(image.size) == (width, height) else bpy_call(INPUT_IMAGE.key, image.scale, width, height))
             .bind(lambda _: write_pixels(image, pixels))
             .bind(lambda _: NodeGroup.of(INPUT_GROUP.key, face, {"image": source}, bpy.types.CompositorNodeTree, name="Preview Input"))
             .bind(lambda group: msgspec.structs.replace(group, saved=Persistence.RUNTIME).install(addon.manifest.id))

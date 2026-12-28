@@ -13,7 +13,7 @@ from mathutils import Matrix, Vector
 import msgspec
 
 from rasm.addons.rectangles import Rect
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Fault, Outcome, present, Reason
 
@@ -56,7 +56,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
             case bpy.types.Camera() if engine is not None and engine.use_spherical_stereo(evaluated):
                 return Error(Fault.of(Reason.OUTSIDE, camera, member="linear render-view projection"))
             case bpy.types.Camera(type=("PERSP" | "ORTHO") as kind) as lens if min(width, height) > 0 and all(math.isfinite(value) and value > 0.0 for value in (scale_x, scale_y)):
-                projected = catch(source.calc_matrix_camera, exception=RuntimeError)(depsgraph, x=width, y=height, scale_x=scale_x, scale_y=scale_y)
+                projected = bpy_call(camera, source.calc_matrix_camera, depsgraph, x=width, y=height, scale_x=scale_x, scale_y=scale_y)
             case bpy.types.Camera(type="PERSP" | "ORTHO"):
                 return Error(Fault.of(Reason.OUTSIDE, camera, (width, height, scale_x, scale_y), member="positive raster size and pixel aspect"))
             case _:
@@ -71,12 +71,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
             matrix[0] -= (2.0 * shift * view_factor) * matrix[3]
             return engine.camera_model_matrix(evaluated), matrix
 
-        return (
-            projected
-            .bind(catch(posed, exception=RuntimeError))
-            .map_error(partial(Fault.of, BlenderReason.REFUSED, camera, member="calc_matrix_camera"))
-            .map(lambda matrices: cls.from_matrices(*matrices, perspective=kind == "PERSP"))
-        )
+        return projected.bind(lambda matrix: bpy_call(camera, posed, matrix)).map(lambda matrices: cls.from_matrices(*matrices, perspective=kind == "PERSP"))
 
     @classmethod
     def for_render(cls, engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, /) -> Outcome[Self]:

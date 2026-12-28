@@ -11,10 +11,9 @@ from typing import Final
 
 import bpy
 from expression import Error, Ok, option
-from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -653,8 +652,7 @@ def _pair(keyed: KeyedTree, rollback: ExitStack, entry: Identifier, output: Iden
             return Ok(False)
         if isinstance(prior, bpy.types.NodeInternal):
             rollback.callback(source.pair_with_output, prior)
-        refused = partial(Fault.of, BlenderReason.REFUSED, source.name)
-        return catch(source.pair_with_output, exception=RuntimeError)(target).map_error(refused).filter_with(bool, lambda _: Fault.of(Reason.INVALID, source.name, target.name, member="paired output"))
+        return bpy_call(source.name, source.pair_with_output, target).filter_with(bool, lambda _: Fault.of(Reason.INVALID, source.name, target.name, member="paired output"))
 
     return combined(keyed.node(entry), keyed.node(output)).bind(connect)
 
