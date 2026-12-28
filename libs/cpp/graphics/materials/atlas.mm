@@ -132,8 +132,8 @@ auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& ra
                             std::move(rows),
                             material_domain{
                                 .placement = {.texel = flat.pitch, .turn = {0.0F, 0.0F, 0.0F, 1.0F}},
-                                .positions = (__bridge void*)positions,
-                                .charts = (__bridge void*)charts,
+                                .positions = static_cast<decltype(material_domain::positions)>(positions),
+                                .charts = static_cast<decltype(material_domain::charts)>(charts),
                                 .width = raster.width,
                                 .height = raster.height,
                                 .across = shading_texture_wrap_clamp,
@@ -152,8 +152,7 @@ auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& ra
 }
 
 extern "C" auto material_atlas_create(
-    const material_library* library, const mesh_body* mesh, const mesh_raster* raster, material_atlas* _Nullable* _Nonnull atlas, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+    const material_library* library, const mesh_body* mesh, const mesh_raster* raster, material_atlas* _Nullable* _Nonnull atlas, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&]() -> std::expected<void, Failure> {
         return on_device(*library).and_then([&](const Library& held) { return opened(held, *mesh, *raster); }).transform([&](std::unique_ptr<material_atlas> made) { *atlas = made.release(); });
     }));

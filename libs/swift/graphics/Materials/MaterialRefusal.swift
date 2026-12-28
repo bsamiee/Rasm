@@ -9,7 +9,7 @@ internal import SchedulingLayout
 // --- [ERRORS]
 
 extension RenderingError {
-    @unsafe init(_ status: scheduling_status, _ error: material_error) {
+    @unsafe init(_ status: scheduling_status, _ error: material_diagnostic) {
         let (message, place) = unsafe (String(cString: error.message), String(cString: error.place))
         let reason: Refusal.Reason? =
             switch unsafe error.refusal {
@@ -32,23 +32,6 @@ extension RenderingError {
         case (.refused(let refusal), let place?) where refusal.place == nil: .refused(Refusal(refusal.reason, at: place, stating: "\(place): \(refusal.description)"))
         default: self
         }
-    }
-}
-
-extension scheduling_status {
-    init(_ status: material_status) {
-        self =
-            switch status {
-            case .done: .done
-            case .failed: .failed
-            case .invalid: .invalid
-            case .unsupported: .unsupported
-            case .missing: .missing
-            case .out_of_memory: .out_of_memory
-            case .stalled: .timed_out
-            case .cancelled: .cancelled
-            case .interrupted: .interrupted
-            }
     }
 }
 

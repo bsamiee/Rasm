@@ -397,8 +397,7 @@ auto material_spacing_value_read(shading_pattern_steps steps, material_spacing_n
     return {.value = found.value, .change = found.change};
 }
 
-auto material_program_spacings_read(material_program* program, const material_spacing* _Nullable* _Nonnull spacings, size_t* count, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+auto material_program_spacings_read(material_program* program, const material_spacing* _Nullable* _Nonnull spacings, size_t* count, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return graphics::materials::answered(data::outcomes::borrowed(error), contain([&]() -> std::expected<void, Failure> {
         const auto& state = *program->state;
         const std::scoped_lock held{state.spacings_guard};

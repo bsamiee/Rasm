@@ -112,7 +112,7 @@ auto owner_of(std::optional<const material_instance&> instance) -> Host_object {
 }
 
 auto instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<std::shared_ptr<const Program>, Failure> {
-    const auto textures = instance ? data::outcomes::borrowed(instance->textures, instance->texture_count) : std::span<void* _Nullable const>{};
+    const auto textures = instance ? instance->texture_count : 0UZ;
     const auto given = instance ? data::outcomes::borrowed(instance->given, instance->given_count) : std::span<const material_node>{};
     const auto& library = *program->library;
     const auto& surfaces = program->surfaces;
@@ -125,12 +125,12 @@ auto instanced(const std::shared_ptr<const Program>& program, std::optional<cons
     const auto made = [&] {
         return composed(*library.catalog, surfaces, given)
             .transform_error([](Failure held) static { return held; })
-            .transform([&](Built built) { return textured(std::move(built), textures); })
+            .transform([&](Built built) { return textured(std::move(built), *instance); })
             .and_then(read);
     };
-    return textures.empty() && given.empty() ? std::expected<std::shared_ptr<const Program>, Failure>{program}
-           : !textures.empty() && textures.size() != surfaces.images.size()
-               ? failure(Cause::invalid, std::format("the instance gives {} textures for {} images", textures.size(), surfaces.images.size()))
+    return textures == 0U && given.empty() ? std::expected<std::shared_ptr<const Program>, Failure>{program}
+           : textures != 0U && (instance->textures == nullptr || textures != surfaces.images.size())
+               ? failure(Cause::invalid, std::format("the instance gives {} textures for {} images", textures, surfaces.images.size()))
                : made();
 }
 
@@ -153,8 +153,8 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
     const auto& passes = environment.passes;
     const auto* const outline = passes.outline;
     const auto supplies = data::outcomes::borrowed(environment.supplies, environment.supply_count);
-    const std::array surfaces{borrowed(domain.positions), borrowed(outline != nullptr ? outline->mask : nullptr)};
-    const std::array labels{borrowed(domain.charts), borrowed(domain.slots)};
+    const std::array surfaces{id<MTLTexture>{domain.positions}, id<MTLTexture>{outline != nullptr ? outline->mask : nullptr}};
+    const std::array labels{id<MTLTexture>{domain.charts}, id<MTLTexture>{domain.slots}};
     const auto absent = [](const auto& images) static { return std::ranges::all_of(images, [](id<MTLTexture> _Nullable image) static { return image == nil; }); };
     const auto readable = [&](const auto& images, MTLDataType kind) {
         return std::ranges::all_of(images, [&](id<MTLTexture> _Nullable image) { return image == nil || library.accepts(image, MTLTextureUsageShaderRead, kind); });
@@ -215,8 +215,8 @@ auto Formation::open(std::shared_ptr<const Program> stated) -> void {
 
 auto Formation::inputs() const -> std::vector<id<MTLTexture>> {
     const auto& bounds = domain.bounds;
-    return std::views::concat(
-               environment.maps(), std::array{borrowed(bounds.positions), borrowed(bounds.charts), borrowed(bounds.slots), borrowed(environment.outline ? environment.outline->mask : nullptr)})
+    return std::views::concat(environment.maps(),
+               std::array{id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.charts}, id<MTLTexture>{bounds.slots}, id<MTLTexture>{environment.outline ? environment.outline->mask : nullptr}})
            | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; })
            | std::ranges::to<std::vector<id<MTLTexture>>>();
 }
@@ -617,8 +617,11 @@ auto Bake::compare(const material_program& program, std::optional<const material
             other.stages.follow(stages, unchanged);
             const id<MTLBuffer> moved = other.seams.form(tile, other.count());
             stages.keeping = other.stages.keeping = false;
-            auto pass = Recorder::pass(
-                {.name = "material_compared"}, tile, {difference, borrowed(bounds.positions), borrowed(bounds.slots)}, {{0U, found}, {3U, own}, {4U, moved}}, domain.region(tile, stages.side));
+            auto pass = Recorder::pass({.name = "material_compared"},
+                tile,
+                {difference, id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}},
+                {{0U, found}, {3U, own}, {4U, moved}},
+                domain.region(tile, stages.side));
             pass.arguments.append_range(std::array<Argument, 2U>{{{.slot = 1U, .value = scheduling::bytes(limit)}, {.slot = 5U, .value = scheduling::bytes(other.stages.side)}}});
             recorder->enqueue(pass);
         };
@@ -737,7 +740,7 @@ extern "C" auto material_bake_create(material_program* program,
     float memory,
     scheduling_pace pace,
     material_bake* _Nullable* _Nonnull bake,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         return Bake::create(*program, data::outcomes::borrowed(instance), *domain, data::outcomes::borrowed(environment), memory, pace).transform([&](auto made) { *bake = made.release(); });
     }));
@@ -745,21 +748,15 @@ extern "C" auto material_bake_create(material_program* program,
 
 extern "C" auto material_bake_cost_read(const material_bake* bake) noexcept -> material_cost { return bake->cost(); }
 
-extern "C" auto material_bake_edit(material_bake* bake,
-    material_program* program,
-    const material_instance* _Nullable instance,
-    const material_environment* _Nullable environment,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+extern "C" auto material_bake_edit(
+    material_bake* bake, material_program* program, const material_instance* _Nullable instance, const material_environment* _Nullable environment, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] { return bake->edit(*program, data::outcomes::borrowed(instance), data::outcomes::borrowed(environment)); }));
 }
 
-extern "C" auto material_bake_measure(material_bake* bake,
-    uint64_t row_mask,
-    uint32_t parts,
-    const uint32_t* _Nullable cancelled,
-    double* _Nullable share,
-    material_measure* measure,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+extern "C" auto material_bake_measure(
+    material_bake* bake, uint64_t row_mask, uint32_t parts, const uint32_t* _Nullable cancelled, double* _Nullable share, material_measure* measure, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         return bake->measure(row_mask, {.parts = parts, .cancelled = cancelled, .share = share}).transform([&](const std::optional<material_measure>& found) {
             std::ranges::for_each(found, [&](const material_measure& held) { *measure = held; });
@@ -769,14 +766,14 @@ extern "C" auto material_bake_measure(material_bake* bake,
 
 extern "C" auto material_bake_write(material_bake* bake,
     const material_window* window,
-    void* _Nullable commands,
+    METAL_OBJECT(MTLCommandBuffer) _Nullable commands,
     uint32_t parts,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         const auto whole = [&] { std::ranges::for_each(data::outcomes::borrowed(share), [](double& into) static { into = 1.0; }); };
-        return commands != nullptr ? bake->record(*window, (__bridge id<NSObject>)commands).transform(whole) : bake->write(*window, {.parts = parts, .cancelled = cancelled, .share = share});
+        return commands != nullptr ? bake->record(*window, id<NSObject>{commands}).transform(whole) : bake->write(*window, {.parts = parts, .cancelled = cancelled, .share = share});
     }));
 }
 
@@ -784,13 +781,13 @@ extern "C" auto material_bake_compare(material_bake* bake,
     material_program* other,
     const material_instance* _Nullable instance,
     const material_threshold* _Nullable least,
-    void* difference,
+    METAL_OBJECT(MTLTexture) difference,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
     material_difference* found,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
-        return bake->compare(*other, data::outcomes::borrowed(instance), least != nullptr ? *least : material_threshold{}, borrowed(difference), {.cancelled = cancelled, .share = share})
+        return bake->compare(*other, data::outcomes::borrowed(instance), least != nullptr ? *least : material_threshold{}, id<MTLTexture>{difference}, {.cancelled = cancelled, .share = share})
             .transform([&](const material_difference& held) { *found = held; });
     }));
 }

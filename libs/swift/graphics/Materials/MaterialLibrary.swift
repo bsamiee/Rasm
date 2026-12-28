@@ -113,16 +113,16 @@ internal import Synchronization
         binary: URL, shaders: [(library: URL, listing: URL)], queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil,
         memory: scheduling_memory = unsafe scheduling_memory()
     ) throws(RenderingError) {
-        let (module, resolve) =
-            switch unsafe NativeLibrary.resolve("material_interface_resolve", as: material_interface_resolver.self, in: binary.path(percentEncoded: false), keepLoaded: true) {
+        let (module, verify) =
+            switch unsafe NativeLibrary.resolve("material_interface_verify", as: material_interface_verifier.self, in: binary.path(percentEncoded: false), keepLoaded: true) {
             case let resolved?: unsafe resolved
             case nil: throw RenderingError.unavailable(.materials)
             }
         let arena = RecordArena()
         defer { withExtendedLifetime((arena, queue, module)) {} }
         let runtime =
-            switch unsafe resolve(interfaceDigestForMaterialsLayout) {
-            case let table?: unsafe table.pointee
+            switch unsafe verify(interfaceDigestForMaterialsLayout) == .done ? module.function("material_interface_read", as: material_interface_reader.self) : nil {
+            case let read?: unsafe read().pointee
             case nil: throw RenderingError.unavailable(.materials)
             }
         let listings = try shaders.map { source throws(RenderingError) in
@@ -132,8 +132,8 @@ internal import Synchronization
             }
         }
         let sources = unsafe zip(shaders, listings).map { source, listing in
-            unsafe material_shaders(
-                path: arena.text(source.library.path(percentEncoded: false)), bytes: nil, size: 0,
+            unsafe material_source(
+                shaders: scheduling_shaders(path: arena.text(source.library.path(percentEncoded: false)), bytes: nil, size: 0),
                 listing: UnsafeRawPointer(arena.copy(listing.text)).bindMemory(to: CChar.self, capacity: listing.text.count), listing_size: listing.text.count)
         }
         let path = { (file: URL) in unsafe arena.text(file.path(percentEncoded: false)) }
@@ -141,7 +141,7 @@ internal import Synchronization
         imaging = try Renderer.shared(for: queue.device).imageContext(color: PixelContract(prefersDisplayP3: false, isDeep: true))
         let handle = try unsafe runtime.made { library, error in
             unsafe runtime.library_open(
-                interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), arena.copy(sources), sources.count, arena.copy([opening]), library, error)
+                queue, arena.copy(sources), sources.count, arena.copy([opening]), library, error)
         }
         self.binary = module
         self.runtime = runtime
@@ -265,9 +265,9 @@ protocol LibraryRecord {
 }
 
 extension MaterialLibrary {
-    @unsafe func opaque(_ resource: any MTLResource) throws(RenderingError) -> UnsafeMutableRawPointer {
+    @unsafe func unretained(_ resource: any MTLTexture) throws(RenderingError) -> Unmanaged<any MTLTexture> {
         try RenderingError.require(resource.device === device, .sameDevice)
-        return unsafe Unmanaged.passUnretained(resource as AnyObject).toOpaque()
+        return unsafe .passUnretained(resource)
     }
 }
 
@@ -315,14 +315,14 @@ extension RecordArena {
 }
 
 extension material_interface {
-    @unsafe func settled(_ call: (UnsafeMutablePointer<UnsafePointer<material_error>?>) -> material_status) throws(RenderingError) {
-        try unsafe RenderingError.settling({ (error: UnsafeMutablePointer<UnsafePointer<material_error>?>) in unsafe scheduling_status(call(error)) }) { status, error in
+    @unsafe func settled(_ call: (UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status) throws(RenderingError) {
+        try unsafe RenderingError.settling(call) { status, error in
             defer { unsafe error_destroy(error) }
-            return unsafe RenderingError(status, error.pointee)
+            return unsafe RenderingError(status, error_read(error))
         }
     }
 
-    @unsafe func made<Handle>(_ call: (UnsafeMutablePointer<Handle?>, UnsafeMutablePointer<UnsafePointer<material_error>?>) -> material_status) throws(RenderingError) -> Handle {
+    @unsafe func made<Handle>(_ call: (UnsafeMutablePointer<Handle?>, UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status) throws(RenderingError) -> Handle {
         try unsafe RenderingError.made(.materials) { made throws(RenderingError) in try unsafe settled { error in unsafe call(made, error) } }
     }
 }

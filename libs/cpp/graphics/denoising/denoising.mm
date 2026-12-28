@@ -657,11 +657,13 @@ auto denoising_filter_destroy(denoising_filter* _Nullable filter) noexcept -> vo
     dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0U), filter, release);
 }
 
-auto denoising_interface_resolve(std::uint64_t expected_digest) noexcept -> const denoising_interface* _Nullable {
-#define DENOISING_ADDRESS(name, ...) .name = denoising_##name,
+auto denoising_interface_verify(std::uint64_t digest) noexcept -> scheduling_status { return digest == denoising_interface_digest ? scheduling_status_done : scheduling_status_unsupported; }
+
+auto denoising_interface_read() noexcept -> const denoising_interface* {
+#define DENOISING_ADDRESS(name) .name = denoising_##name,
     static constexpr denoising_interface functions{DENOISING_OPERATIONS(DENOISING_ADDRESS)};
 #undef DENOISING_ADDRESS
-    return expected_digest == denoising_interface_digest ? &functions : nullptr;
+    return &functions;
 }
 
 #pragma clang assume_nonnull end

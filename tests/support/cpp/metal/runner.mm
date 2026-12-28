@@ -283,7 +283,7 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
         const id<MTL4CommandQueue> commands = [device newMTL4CommandQueue];
         NSString* const script = test::metal::pipeline_script();
         const scheduling_opening opening{.script = script.fileSystemRepresentation, .kept = work.renewed ? 1U : 0U};
-        std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
+        std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_destroy>> session{};
         const auto opened =
             commands != nil ? call<graphics_session_open>(commands, &opening, std::out_ptr(session)) : std::expected<void, std::string>{std::unexpect, "Cannot create a Metal command queue"};
         const auto measured = opened.and_then([&] {

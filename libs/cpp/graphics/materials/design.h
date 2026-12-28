@@ -69,7 +69,7 @@ typedef struct material_graph {
 // --- [INSTANCES]
 
 typedef struct material_instance {
-    void* _Nullable const* _Nullable textures MEANING("One texture for each image of the program's graph in order, null for the one it holds");
+    METAL_OBJECT(MTLTexture) _Nullable const* _Nullable textures MEANING("One texture for each image of the program's graph in order, null for the one it holds");
     size_t texture_count MEANING("0 to keep every picture of the program");
     const material_node* _Nullable given
         MEANING("What belongs to this surface and not to its design. A record at the place of a field stands for that field, as the strokes painted on one panel. "
@@ -114,55 +114,46 @@ typedef struct material_edit {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define MATERIAL_DESIGN_OPERATIONS(OPERATION) \
-    OPERATION(design_read, \
-        material_status, \
-        (const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error), \
-        MEANING("Reads an immutable design from JSON, or from a Weaving Information File, which makes one of cotton cloth. It retains its library")) \
-    OPERATION(design_edit, \
-        material_status, \
-        (const material_design* design, const material_edit* edits, size_t count, material_design* _Nullable* _Nonnull changed, const material_error* _Nullable* _Nullable error), \
-        MEANING("Applies the edits in order as one change, or none of them. Changing a name changes every reference to it")) \
-    OPERATION(design_lift, \
-        material_status, \
-        (const material_design* design, const char* place MEANING("As an edit takes it"), material_design* _Nullable* _Nonnull part, const material_error* _Nullable* _Nullable error), \
-        MEANING("Makes a design of the stage or list at a place with the fields and chains it uses")) \
-    OPERATION(design_graph_read, const material_graph* _Nonnull, (const material_design* design __attribute__((lifetimebound))), MEANING("Graph of the design, which lives as long as it")) \
-    OPERATION(design_text_read, \
-        const char* _Nonnull, \
-        (const material_design* design __attribute__((lifetimebound))), \
-        MEANING("Text stating every value. Reading it and writing it again gives the same bytes")) \
-    OPERATION(design_weave_read, \
-        material_status, \
-        (const material_design* design, const char* place MEANING("Weave, as an edit takes it"), const char* _Nullable* _Nonnull text, const material_error* _Nullable* _Nullable error), \
-        MEANING("Weave as a Weaving Information File, which weaving programs and looms open: threading, tie-up, treadling, and the color, spacing and thickness of each end and pick over one " \
-                "repeat. " \
-                "Fades, a figure and dyes along a yarn stay out of it. The text lives as long as the library")) \
-    OPERATION(design_changes_read, \
-        size_t, \
-        (const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity), \
-        MEANING("Places where two designs of one library differ, up to capacity. Returns their count. The text lives as long as the library")) \
-    OPERATION(design_compile, \
-        material_status, \
-        (const material_design* design, \
-            void* _Nullable const* _Nullable textures, \
-            size_t texture_count, \
-            void* _Nullable backing, \
-            material_program* _Nullable* _Nonnull program, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("One texture for each image of the graph in order. A null one, or none at all, takes the texture its slot holds. The program retains the library, textures and optional Objective-C " \
-                "backing object. Submitted work retains the backing until completion")) \
-    OPERATION(design_destroy, void, (material_design* _Nullable design)) \
-    OPERATION(program_graph_read, const material_graph* _Nonnull, (const material_program* program)) \
-    OPERATION(program_sample, \
-        material_status, \
-        (material_program * program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error), \
-        MEANING("Forms points in meters, each over a square of the footprint. Relief, weather and a picture without an extent of its own span the width the program shows itself at, from the origin " \
-                "on. A " \
-                "material_sampler does the same on a surface of your own")) \
-    OPERATION(program_destroy, void, (material_program* _Nullable program))
+[[gnu::nothrow]] MEANING("Reads an immutable design from JSON, or from a Weaving Information File, which makes one of cotton cloth. It retains its library") scheduling_status material_design_read(
+    const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, void* _Nullable* _Nullable error);
 
-MATERIAL_DESIGN_OPERATIONS(MATERIAL_DECLARATION)
+[[gnu::nothrow]] MEANING("Applies the edits in order as one change, or none of them. Changing a name changes every reference to it") scheduling_status material_design_edit(
+    const material_design* design, const material_edit* edits, size_t count, material_design* _Nullable* _Nonnull changed, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Makes a design of the stage or list at a place with the fields and chains it uses") scheduling_status material_design_lift(
+    const material_design* design, const char* place MEANING("As an edit takes it"), material_design* _Nullable* _Nonnull part, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Graph of the design, which lives as long as it") const material_graph* _Nonnull material_design_graph_read(const material_design* design __attribute__((lifetimebound)));
+
+[[gnu::nothrow]] MEANING("Text stating every value. Reading it and writing it again gives the same bytes")
+const char* _Nonnull material_design_text_read(const material_design* design __attribute__((lifetimebound)));
+
+[[gnu::nothrow]] MEANING("Weave as a Weaving Information File, which weaving programs and looms open: threading, tie-up, treadling, and the color, spacing and thickness of each end and pick over one "
+                         "repeat. Fades, a figure and dyes along a yarn stay out of it. The text lives as long as the library") scheduling_status
+material_design_weave_read(const material_design* design, const char* place MEANING("Weave, as an edit takes it"), const char* _Nullable* _Nonnull text, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Places where two designs of one library differ, up to capacity. Returns their count. The text lives as long as the library") size_t material_design_changes_read(
+    const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity);
+
+[[gnu::nothrow]] MEANING("One texture for each image of the graph in order. A null one, or none at all, takes the texture its slot holds. The program retains the library, textures and optional "
+                         "Objective-C backing object. Submitted work retains the backing until completion") scheduling_status
+material_design_compile(const material_design* design,
+    METAL_OBJECT(MTLTexture) _Nullable const* _Nullable textures,
+    size_t texture_count,
+    void* _Nullable backing,
+    material_program* _Nullable* _Nonnull program,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Releases the design and its graph and text") void material_design_destroy(material_design* _Nullable design);
+
+[[gnu::nothrow]] MEANING("Graph of the compiled program, borrowed for its lifetime")
+const material_graph* _Nonnull material_program_graph_read(const material_program* program __attribute__((lifetimebound)));
+
+[[gnu::nothrow]] MEANING("Forms points in meters, each over a square of the footprint. Relief, weather and a picture without an extent of its own span the width the program shows itself at, from the "
+                         "origin on. A material_sampler does the same on a surface of your own") scheduling_status
+material_program_sample(material_program* program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Releases the compiled program and its own references to the textures") void material_program_destroy(material_program* _Nullable program);
 
 #pragma clang assume_nonnull end
 

@@ -44,25 +44,25 @@ auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, cons
 
 // --- [LIBRARY]
 
-auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
+auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_source> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
     const auto catalog = std::make_shared<Catalog>();
     const auto described = [&] { return catalog->describe(); };
     const auto portable = [&] {
-        return each(sources, [&](const material_shaders& source) { return catalog->read(source).transform([](const Listed&) static {}); }).and_then(described).transform([&] {
+        return each(sources, [&](const material_source& source) { return catalog->read(source).transform([](const Listed&) static {}); }).and_then(described).transform([&] {
             return std::make_unique<material_library>(catalog, nullptr);
         });
     };
     const auto native = [&](id<MTL4CommandQueue> through) {
         const id<MTLDevice> device = through.device;
         std::vector<id<MTLLibrary>> holders{};
-        const auto add = [&](const material_shaders& source) {
-            return scheduling::library_of(device, {.path = source.path, .bytes = source.bytes, .size = source.size}).and_then([&](id<MTLLibrary> holder) {
+        const auto add = [&](const material_source& source) {
+            return scheduling::library_of(device, source.shaders).and_then([&](id<MTLLibrary> holder) {
                 return catalog->read(source).and_then([&](const Listed& held) { return matched(holders, holder, held); }).transform([&] { holders.push_back(holder); });
             });
         };
         const auto open = [&] {
             const auto paths = sources
-                               | std::views::transform([](const material_shaders& source) static { return std::filesystem::path{source.path != nullptr ? source.path : ""}; })
+                               | std::views::transform([](const material_source& source) static { return std::filesystem::path{source.shaders.path != nullptr ? source.shaders.path : ""}; })
                                | std::ranges::to<std::vector>();
             opening.libraries = holders;
             opening.library_paths = paths;

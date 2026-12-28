@@ -335,14 +335,14 @@ auto Definition::index(std::string_view wanted) const -> std::optional<std::size
     return found != parameters.end() ? std::optional{static_cast<std::size_t>(found - parameters.begin())} : std::nullopt;
 }
 
-auto Catalog::read(const material_shaders& source) -> std::expected<Listed, Failure> {
+auto Catalog::read(const material_source& source) -> std::expected<Listed, Failure> {
     const auto stated = data::outcomes::borrowed(source.listing, source.listing_size);
     const auto beside = [&](std::string_view path) -> std::expected<Listed, Failure> {
         std::string text{};
         const auto fault = glz::file_to_buffer(text, std::filesystem::path{std::u8string{std::from_range, path}}.replace_extension(".json").string());
         return fault == glz::error_code::none ? read(std::string_view{text}) : failure(Cause::missing, std::format("no listing beside {}", path));
     };
-    return !stated.empty() ? read(std::string_view{stated}) : source.path != nullptr ? beside(text_of(source.path)) : failure(Cause::missing, "a shader library needs a listing");
+    return !stated.empty() ? read(std::string_view{stated}) : source.shaders.path != nullptr ? beside(text_of(source.shaders.path)) : failure(Cause::missing, "a shader library needs a listing");
 }
 
 auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {

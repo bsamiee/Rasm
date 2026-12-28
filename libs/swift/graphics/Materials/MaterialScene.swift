@@ -33,7 +33,7 @@ public enum MaterialSurface: Sendable {
         case .uniform(let texel): unsafe surface.texel = texel
         case .baked(let maps):
             unsafe surface.texel = maps.uniform
-            unsafe surface.rows = try maps.rows.map(library.opaque)
+            unsafe surface.rows = try maps.rows.map(library.unretained)
             unsafe surface.row_mask = maps.rowMask
             unsafe surface.extent = maps.extent
         case .program(let program, let extent, let corner, let texels, let environment, let instance):
@@ -111,7 +111,7 @@ extension MaterialSurface: Equatable {
             let handle = try picture.map { picture throws(RenderingError) in
                 let texture = try picture.texture(on: library.device)
                 arena.keep(texture)
-                return try unsafe UInt64(UInt(bitPattern: library.opaque(texture)))
+                return try unsafe UInt64(UInt(bitPattern: library.unretained(texture).toOpaque()))
             }
             return shading_texture_picture(handle: handle ?? 0)
         }
@@ -129,8 +129,8 @@ extension MaterialSurface: Equatable {
         }
         func stated(_ map: Map) throws(RenderingError) -> material_surroundings {
             var scene = unsafe material_surroundings()
-            unsafe scene.panorama = try map.panorama.map(library.opaque)
-            unsafe scene.radiance = try map.radiance.map(library.opaque)
+            unsafe scene.panorama = try map.panorama.map(library.unretained)
+            unsafe scene.radiance = try map.radiance.map(library.unretained)
             unsafe (scene.backdrop, scene.turn, scene.gain, scene.enabled) = (map.backdrop, map.turn, packed_float3(map.gain), 1)
             return unsafe scene
         }
@@ -140,8 +140,8 @@ extension MaterialSurface: Equatable {
         unsafe (rig.lights.first, rig.lights.count) = (arena.buffer(records), UInt32(records.count))
         unsafe (rig.masks.first, rig.masks.count) = (arena.buffer(masks), UInt32(masks.count))
         unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
-        unsafe rig.panorama = try surroundings.panorama.map(library.opaque)
-        unsafe rig.radiance = try surroundings.radiance.map(library.opaque)
+        unsafe rig.panorama = try surroundings.panorama.map(library.unretained)
+        unsafe rig.radiance = try surroundings.radiance.map(library.unretained)
         unsafe (rig.backdrop, rig.turn, rig.gain) = (surroundings.backdrop, surroundings.turn, packed_float3(surroundings.gain))
         unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
         return unsafe arena.stored(rig)
@@ -197,13 +197,13 @@ extension MaterialSurface: Equatable {
 
     public var environment: Environment {
         edits.withLock { _ in
-            var radiance: UnsafeMutableRawPointer?
-            var filtered: UnsafeMutableRawPointer?
+            var radiance: Unmanaged<any MTLTexture>?
+            var filtered: Unmanaged<any MTLTexture>?
             var sun = shading_light()
             let record = unsafe library.runtime.lighting_environment_read(handle, &radiance, &filtered, &sun)
-            func map(_ held: UnsafeMutableRawPointer?) -> any MTLTexture {
+            func map(_ held: Unmanaged<any MTLTexture>?) -> any MTLTexture {
                 switch unsafe held {
-                case let held?: unsafe Unmanaged<any MTLTexture>.fromOpaque(held).takeUnretainedValue()
+                case let held?: unsafe held.takeUnretainedValue()
                 case nil: preconditionFailure("A lighting holds both of its maps")
                 }
             }
@@ -301,7 +301,7 @@ extension MaterialSurface: Equatable {
             case .cube: unsafe shape.form = .cube
             case .positions(let positions):
                 unsafe shape.form = .positions
-                unsafe shape.positions = try library.opaque(positions)
+                unsafe shape.positions = try library.unretained(positions)
             case .mesh(let mesh):
                 unsafe shape.form = .mesh
                 unsafe shape.mesh = arena.stored(mesh.record(in: arena))
@@ -334,9 +334,9 @@ extension MaterialSurface: Equatable {
 
         @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_picture {
             try unsafe material_picture(
-                radiance: library.opaque(radiance), reflected: reflected.map(library.opaque), normals: normals.map(library.opaque), diffuse: diffuse.map(library.opaque),
-                specular: specular.map(library.opaque), depths: depths.map(library.opaque), motions: motions.map(library.opaque), roughness: roughness.map(library.opaque),
-                reflections: reflections.map(library.opaque), changes: changes.map(library.opaque), identities: identities.map(library.opaque), follows: follows.map(library.opaque))
+                radiance: library.unretained(radiance), reflected: reflected.map(library.unretained), normals: normals.map(library.unretained), diffuse: diffuse.map(library.unretained),
+                specular: specular.map(library.unretained), depths: depths.map(library.unretained), motions: motions.map(library.unretained), roughness: roughness.map(library.unretained),
+                reflections: reflections.map(library.unretained), changes: changes.map(library.unretained), identities: identities.map(library.unretained), follows: follows.map(library.unretained))
         }
     }
 
@@ -380,7 +380,7 @@ extension MaterialSurface: Equatable {
     public func shot(_ view: material_view, aspect: Float = 1) -> material_shot { withExtendedLifetime(self) { unsafe library.runtime.scene_shot_read(handle, view, aspect) } }
 
     public func samples(in radiance: any MTLTexture) -> UInt32 {
-        withExtendedLifetime((self, radiance)) { unsafe library.runtime.scene_samples_read(handle, Unmanaged.passUnretained(radiance as AnyObject).toOpaque()) }
+        withExtendedLifetime((self, radiance)) { unsafe library.runtime.scene_samples_read(handle, radiance) }
     }
 
     @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {

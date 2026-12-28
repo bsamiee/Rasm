@@ -133,30 +133,24 @@ static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define MATERIAL_UNIT_OPERATIONS(OPERATION) \
-    OPERATION(design_units_read, \
-        material_status, \
-        (const material_design* design, \
-            const material_instance* _Nullable instance MEANING("What belongs to the wall, as a bake takes it: its material_unit_object rows, given at the objects of the layout, and its number"), \
-            const material_unit_request* request, \
-            material_unit_list* list, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Lists the units a stage lays on the faces of a wall, by region, course and place along it. The design needs no program. Counts are always written and rows up to each capacity, so " \
-                "a " \
-                "caller keeps room from the last answer and asks again only where a count passed it")) \
-    OPERATION(design_starts_read, \
-        material_status, \
-        (const material_design* design, \
-            const material_instance* _Nullable instance, \
-            const material_unit_request* request, \
-            material_unit_start* _Nullable starts, \
-            size_t capacity, \
-            size_t* count, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Every way the rows of a wall can start, with the cuts it makes on the first region and the units to buy for all of them. A start is taken by writing its two landings to the " \
-                "object"))
+[[gnu::nothrow]] MEANING("Lists the units a stage lays on the faces of a wall, by region, course and place along it. The design needs no program. Counts are always written and rows up to each "
+                         "capacity, so a caller keeps room from the last answer and asks again only where a count passed it") scheduling_status
+material_design_units_read(const material_design* design,
+    const material_instance* _Nullable instance MEANING("What belongs to the wall, as a bake takes it: its material_unit_object rows, given at the objects of the layout, and its number"),
+    const material_unit_request* request,
+    material_unit_list* list,
+    void* _Nullable* _Nullable error);
 
-MATERIAL_UNIT_OPERATIONS(MATERIAL_DECLARATION)
+[[gnu::nothrow]]
+MEANING("Every way the rows of a wall can start, with the cuts it makes on the first region and the units to buy for all of them. A start is taken by writing its two landings to the object")
+scheduling_status
+material_design_starts_read(const material_design* design,
+    const material_instance* _Nullable instance,
+    const material_unit_request* request,
+    material_unit_start* _Nullable starts,
+    size_t capacity,
+    size_t* count,
+    void* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

@@ -199,7 +199,7 @@ struct Catalog {
     mutable std::mutex guard{};
     mutable std::set<std::string, std::less<>> places{};
 
-    auto read(const material_shaders& source) -> std::expected<Listed, scheduling::Failure>;
+    auto read(const material_source& source) -> std::expected<Listed, scheduling::Failure>;
 
     auto read(std::string_view listing) -> std::expected<Listed, scheduling::Failure>;
 

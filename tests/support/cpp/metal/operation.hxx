@@ -44,7 +44,7 @@ struct Operation_stage {
     Picture_size size;
     id<MTLDevice> _Nullable device = MTLCreateSystemDefaultDevice();
     id<MTL4CommandQueue> _Nullable queue = [device newMTL4CommandQueue];
-    std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
+    std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_destroy>> session{};
     std::unique_ptr<graphics_shaders, std::constant_wrapper<graphics_shaders_destroy>> shaders{};
     std::unique_ptr<graphics_stream, std::constant_wrapper<graphics_stream_destroy>> stream{};
 

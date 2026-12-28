@@ -69,7 +69,6 @@ interface_digest(${PROJECT_NAME}-processor)
 set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}-processor.json")
 package_listing("${listing}" INTERFACE_DIGEST "${interface_digest}" DIGEST "${interface_digest}" PACKAGES "${CMAKE_CURRENT_SOURCE_DIR}" FROM graphics/shading)
 set_source_files_properties(processor/opening.cpp PROPERTIES OBJECT_DEPENDS "${listing}" COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
-set_source_files_properties(processor/refusals.cpp PROPERTIES SKIP_LINTING ON COMPILE_OPTIONS "-Wno-unused-parameter")
 
 # --- [METAL]
 

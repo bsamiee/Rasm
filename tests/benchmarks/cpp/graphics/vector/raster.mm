@@ -190,7 +190,7 @@ auto picked(test::metal::Picture_run& picture, id<MTLTexture> /*target*/, const 
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         const id<MTLTexture> target = picture_of(device, extent);
         const auto artwork = stated.made(extent, static_cast<std::uint32_t>(state.range(2)));
-        std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
+        std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_destroy>> session{};
         const auto measured = call<graphics_session_open>([device newMTL4CommandQueue], nullptr, std::out_ptr(session))
                                   .and_then([&] { return test::metal::block_of(artwork.stated()); })
                                   .and_then([&](const std::vector<std::byte>& block) {

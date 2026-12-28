@@ -65,23 +65,20 @@ typedef struct material_spacing_value {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define MATERIAL_SPACINGS_OPERATIONS(OPERATION) \
-    OPERATION(program_spacings_read, \
-        material_status, \
-        (material_program * program, const material_spacing* _Nullable* _Nonnull spacings, size_t* count, const material_error* _Nullable* _Nullable error), \
-        MEANING("Every regular pattern the stages lay, measured on the first call and kept with the program. It depends on no tile, so the operations below read it as often as a slider moves")) \
-    OPERATION(spacing_fit_read, material_spacing_fit, (shading_pattern_steps steps, material_tile tile), MEANING("What a bake of that tile does to the pattern")) \
-    OPERATION(spacings_across_read, \
-        material_tile_sizes, \
-        (const shading_pattern_steps* _Nullable patterns, size_t count, material_tile tile), \
-        MEANING("Widths near the one asked for that every pattern closes. A stretch of 0 gives those where nothing changes")) \
-    OPERATION(spacings_down_read, material_tile_sizes, (const shading_pattern_steps* _Nullable patterns, size_t count, material_tile tile), MEANING("Heights, as spacings_across_read")) \
-    OPERATION(spacing_value_read, \
-        material_spacing_value, \
-        (shading_pattern_steps steps, material_spacing_number number, material_tile tile), \
-        MEANING("Number nearest the stated one, within the limits of its control, that leaves the pattern the least to change. A tile of one side leaves the other out"))
+[[gnu::nothrow]]
+MEANING("Every regular pattern the stages lay, measured on the first call and kept with the program. It depends on no tile, so the operations below read it as often as a slider moves")
+scheduling_status
+material_program_spacings_read(material_program* program, const material_spacing* _Nullable* _Nonnull spacings, size_t* count, void* _Nullable* _Nullable error);
 
-MATERIAL_SPACINGS_OPERATIONS(MATERIAL_DECLARATION)
+[[gnu::nothrow]] MEANING("What a bake of that tile does to the pattern") material_spacing_fit material_spacing_fit_read(shading_pattern_steps steps, material_tile tile);
+
+[[gnu::nothrow]] MEANING("Widths near the one asked for that every pattern closes. A stretch of 0 gives those where nothing changes") material_tile_sizes material_spacings_across_read(
+    const shading_pattern_steps* _Nullable patterns, size_t count, material_tile tile);
+
+[[gnu::nothrow]] MEANING("Heights, as spacings_across_read") material_tile_sizes material_spacings_down_read(const shading_pattern_steps* _Nullable patterns, size_t count, material_tile tile);
+
+[[gnu::nothrow]] MEANING("Number nearest the stated one, within the limits of its control, that leaves the pattern the least to change. A tile of one side leaves the other out") material_spacing_value
+material_spacing_value_read(shading_pattern_steps steps, material_spacing_number number, material_tile tile);
 
 #pragma clang assume_nonnull end
 

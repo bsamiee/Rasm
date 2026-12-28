@@ -71,9 +71,9 @@ struct Bench {
     auto lit(const material_shape& shape, const material_lighting& room, const material_shot& shot) const -> std::vector<std::array<float, 4>> {
         const auto gathered = texture(side);
         const auto standing = scene(std::span{&shape, 1U});
-        const material_picture picture{.radiance = (__bridge void*)gathered};
-        checked(test::material::accepted(
-            test::material::answer([&](const material_error** error) { return material_scene_render(standing.get(), &room, &shot, 1U, &picture, scheduling_pace_shared, nullptr, error); })));
+        const material_picture picture{.radiance = gathered};
+        checked(
+            test::material::accepted(test::material::answer([&](void** error) { return material_scene_render(standing.get(), &room, &shot, 1U, &picture, scheduling_pace_shared, nullptr, error); })));
         return checked(gpu.read_texture<std::array<float, 4>>(gathered));
     }
 };
@@ -219,7 +219,7 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     const auto lit = [&](float most, float sun) {
         const auto pixels = sky(most);
         const auto panorama = checked(bench.gpu.texture(MTLSizeMake(2 * height, height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
-        const auto room = bench.lighting({.panorama = (__bridge void*)panorama, .sun = sun});
+        const auto room = bench.lighting({.panorama = panorama, .sun = sun});
         shading_light lamp{};
         material_lighting_environment_read(room.get(), nullptr, nullptr, &lamp);
         const auto matte = surface_of(changed([](auto& surface) { surface.specular.w = 0; }));
@@ -253,9 +253,8 @@ TEST_CASE("Every view shows a formed material, traced or shaded, and a picture i
             shot.sampling.samples = 8;
             return shot;
         }) | std::ranges::to<std::vector>();
-        const material_picture picture{.radiance = (__bridge void*)radiance};
-        return test::material::answer(
-            [&](const material_error** error) { return material_scene_render(scene.get(), nullptr, shots.data(), shots.size(), &picture, scheduling_pace_shared, nullptr, error); });
+        const material_picture picture{.radiance = radiance};
+        return test::material::answer([&](void** error) { return material_scene_render(scene.get(), nullptr, shots.data(), shots.size(), &picture, scheduling_pace_shared, nullptr, error); });
     };
     const auto picture = bench.texture(views.size() * Bench::side);
     checked(test::material::accepted(render(picture)));
@@ -266,7 +265,7 @@ TEST_CASE("Every view shows a formed material, traced or shaded, and a picture i
         const auto covered = std::ranges::count_if(std::views::indices(seen.size()), [&](std::size_t at) { return at % (views.size() * Bench::side) / Bench::side == view && seen[at][3] > 0.5F; });
         CHECK(covered > std::ptrdiff_t{Bench::side * Bench::side / 8});
     });
-    CHECK(render(bench.texture(views.size() * Bench::side + 1U)).status == material_status_invalid);
+    CHECK(render(bench.texture(views.size() * Bench::side + 1U)).status == scheduling_status_invalid);
 }
 
 }

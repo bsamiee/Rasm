@@ -122,7 +122,7 @@ auto points_of(const material_points& stated, Host_object owner, id<MTLTexture> 
     objects.resize(named ? objects.size() : 1U, material_sampled_object{.slot = 0U, .object = owner.object, .instance = owner.instance, .face = owner.face});
     std::ranges::sort(objects, {}, &material_sampled_object::slot);
     return {
-        .textures = {borrowed(stated.places), borrowed(stated.steps), named ? borrowed(stated.slots) : nil},
+        .textures = {id<MTLTexture>{stated.places}, id<MTLTexture>{stated.steps}, named ? id<MTLTexture>{stated.slots} : nil},
         .objects = std::move(objects),
         .spacing = stated.spacing > 0.0F ? stated.spacing : 1.0F,
         .contents = stated.contents,
@@ -743,7 +743,7 @@ extern "C" auto material_sampler_create(material_program* program,
     uint64_t memory,
     scheduling_pace pace,
     material_sampler* _Nullable* _Nonnull sampler,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         const auto around = environment != nullptr ? *environment : material_environment{};
         const auto numbers = data::outcomes::borrowed(instance);
@@ -756,11 +756,9 @@ extern "C" auto material_sampler_create(material_program* program,
     }));
 }
 
-extern "C" auto material_sampler_edit(material_sampler* sampler,
-    material_program* program,
-    const material_instance* _Nullable instance,
-    const material_environment* _Nullable environment,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+extern "C" auto material_sampler_edit(
+    material_sampler* sampler, material_program* program, const material_instance* _Nullable instance, const material_environment* _Nullable environment, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         const auto around = data::outcomes::borrowed(environment);
         const auto numbers = data::outcomes::borrowed(instance);
@@ -776,14 +774,14 @@ extern "C" auto material_sampler_write(material_sampler* sampler,
     const material_points* points,
     const material_plane* _Nullable planes,
     size_t plane_count,
-    void* _Nullable rows,
+    METAL_OBJECT(MTLTexture) _Nullable rows,
     uint64_t row_mask,
     uint32_t parts,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
     material_measure* _Nullable measure,
     material_texel* _Nullable mean,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         const auto stated = data::outcomes::borrowed(planes, plane_count);
         Request wanted{
@@ -805,8 +803,8 @@ extern "C" auto material_sampler_write(material_sampler* sampler,
 }
 
 extern "C" auto material_program_sample(
-    material_program* program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+    material_program* program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         constexpr auto side = 512UZ;
         const auto& library = *program->state->library;
@@ -819,8 +817,8 @@ extern "C" auto material_program_sample(
             const auto asked = data::outcomes::borrowed(points, count);
             void* const destination = values;
             const auto result = data::outcomes::borrowed(static_cast<std::byte*>(destination), count * sizeof(packed_float4));
-            const material_plane plane{.texture = (__bridge void*)output, .lanes = {{.property = property}}};
-            const material_points seen{.places = (__bridge void*)places, .steps = (__bridge void*)steps};
+            const material_plane plane{.texture = static_cast<decltype(material_plane::texture)>(output), .lanes = {{.property = property}}};
+            const material_points seen{.places = static_cast<decltype(material_points::places)>(places), .steps = static_cast<decltype(material_points::steps)>(steps)};
             const Request wanted{.points = points_of(seen, {}), .output = Output::over(library, {.planes = &plane, .plane_count = 1U}), .identifying = property == material_property_stage};
             std::vector<simd_float4> held(size.width * size.height, simd_float4{footprint, 0.0F, 0.0F, footprint});
             fill(steps, std::as_bytes(std::span{held}));

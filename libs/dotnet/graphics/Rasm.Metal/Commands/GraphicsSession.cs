@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -20,7 +19,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     internal NativeResource Native { get; }
 
     private GraphicsSession(graphics_session* session)
-        => Native = new NativeResource((nint)session, static address => NativeMethods.graphics_session_close((graphics_session*)address));
+        => Native = new NativeResource((nint)session, static address => NativeMethods.graphics_session_destroy((graphics_session*)address));
 
     internal scheduling_usage Usage => Native.Retained(static session => NativeMethods.graphics_session_usage_read((graphics_session*)session));
 
@@ -51,7 +50,6 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     // --- [RECORDING]
 
-    [Description("Records an operation over resources into the commands of a stream, with what its plan goes on from. Answers all it wrote, held until the GPU ends")]
     internal static Fin<HashMap<uint, IMTLResource>> Record(MetalRenderer renderer, CommandStream commands, PlannedOperation operation, PixelExtent size, Seq<PlannedResource> resources,
         Seq<IMTLResource> reached = default, Option<GraphicsStream> kept = default)
         => Of(renderer).Bind(session => Shaders(renderer, operation.Library).Bind(shaders => {
@@ -70,14 +68,12 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         => Written(stream, subject, (commands, retained, error) => Native.Retained(session =>
             NativeMethods.graphics_session_record((graphics_session*)session, call.Stated(), 1u, commands, retained, error)));
 
-    [Description("Compiles and measures an operation on blank pictures of its own")]
     private Fin<Unit> Prepared(PlannedCall call, object subject)
         => Try.lift(() => Native.Retained(session => {
             void* error = null;
             return NativeMethods.graphics_session_prepare((graphics_session*)session, call.Stated(dated: false), 1u, seconds: null, &error).Answered(error, subject);
         })).Run();
 
-    [Description("Lets native code write into the commands of a stream, which holds what the call retains and opens further buffers as the work outgrows one")]
     internal static Fin<Unit> Written(CommandStream stream, object subject, StreamCall native) {
         Continuation continued = new(stream);
         using GCHandle<Continuation> context = new(continued);
@@ -102,7 +98,6 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void* Next(void* context, double seconds) => (void*)GCHandle<Continuation>.FromIntPtr((nint)context).Target.Next(seconds);
 
-    [Description("Opens the buffers native code goes on in. What kept one from opening is held, as native code learns no more than that it is to stop")]
     private sealed class Continuation(CommandStream stream) {
         internal Option<Error> Stopped { get; private set; }
 
@@ -115,7 +110,6 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     // --- [PARTS]
 
-    [Description("Shaders of another library, read once for this GPU. None for those of this one")]
     internal static Fin<Option<GraphicsShaders>> Shaders(MetalRenderer renderer, Assembly library)
         => library == typeof(GraphicsSession).Assembly ? Option<GraphicsShaders>.None
             : Of(renderer).Bind(session => renderer.Opened((renderer.Pipelines, library), _ => session.Shaders(library))).Map(static shaders => Some(shaders));

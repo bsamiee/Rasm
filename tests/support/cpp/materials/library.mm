@@ -34,10 +34,10 @@ auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
         [metal::ns_string(line) writeToFile:metal::ns_string(stall_note) atomically:NO encoding:NSUTF8StringEncoding error:nil];
         std::_Exit(EXIT_FAILURE);
     };
-    return given.status == material_status_stalled ? end()
-                                                   : metal::require(given.status == material_status_done,
-                                                         given.status == material_status_unsupported ? Compute_failure::feature : Compute_failure::pipeline,
-                                                         std::format("material status {}: {}", std::to_underlying(given.status), given.message));
+    return given.status == scheduling_status_timed_out ? end()
+                                                       : metal::require(given.status == scheduling_status_done,
+                                                             given.status == scheduling_status_unsupported ? Compute_failure::feature : Compute_failure::pipeline,
+                                                             std::format("material status {}: {}", std::to_underlying(given.status), given.message));
 }
 
 // --- [LIBRARY]
@@ -48,10 +48,12 @@ auto Library::open(std::span<const std::filesystem::path> beside) -> std::expect
     return idle.and_then(metal::default_device).and_then([&](id<MTLDevice> device) {
         std::vector<std::filesystem::path> paths{MATERIAL_SHADERS};
         paths.append_range(beside);
-        const auto shaders = paths | std::views::transform([](const std::filesystem::path& path) static { return material_shaders{.path = path.c_str()}; }) | std::ranges::to<std::vector>();
+        const auto shaders =
+            paths | std::views::transform([](const std::filesystem::path& path) static { return material_source{.shaders = {.path = path.c_str()}}; }) | std::ranges::to<std::vector>();
         return metal::present([device newMTL4CommandQueue], Compute_failure::queue, "Cannot create MTL4CommandQueue").and_then([&](id<MTL4CommandQueue> queue) {
             return made<material_library, material_library_destroy>([&](auto into, auto error) {
-                return material_library_open(materials_interface_digest, (__bridge void*)queue, shaders.data(), shaders.size(), nullptr, into, error);
+                const auto status = material_interface_verify(materials_interface_digest);
+                return status == scheduling_status_done ? material_library_open(queue, shaders.data(), shaders.size(), nullptr, into, error) : status;
             }).transform([](std::shared_ptr<material_library> library) static { return Library{std::move(library)}; });
         });
     });
@@ -124,11 +126,11 @@ auto bake(material_program& program, Region region, id<MTLTexture> output, const
         .feather = 0.25F * region.overlap,
         .stretch = 1.0F
     };
-    const material_window window{.rows = (__bridge void*)output, .row_mask = region.row_mask, .first = region.first, .reduction = region.reduction};
+    const material_window window{.rows = output, .row_mask = region.row_mask, .first = region.first, .reduction = region.reduction};
     return made<material_bake, material_bake_destroy>([&](auto into, auto error) {
         return material_bake_create(&program, nullptr, &domain, &environment, 0.0F, region.pace, into, error);
     }).and_then([&](const std::shared_ptr<material_bake>& planned) {
-        return accepted(answer([&](const material_error** error) { return material_bake_write(planned.get(), &window, nullptr, 0U, nullptr, nullptr, error); }));
+        return accepted(answer([&](void** error) { return material_bake_write(planned.get(), &window, nullptr, 0U, nullptr, nullptr, error); }));
     });
 }
 
@@ -161,9 +163,9 @@ auto sample(material_program& program, std::size_t count) -> std::expected<std::
             return packed_float3{.x = static_cast<float>(at % side) * step, .y = static_cast<float>(row) * step, .z = 0.0F};
         }) | std::ranges::to<std::vector>();
         std::vector<packed_float4> values(count);
-        return accepted(answer([&](const material_error** error) {
-            return material_program_sample(&program, points.data(), count, step, material_property_color, values.data(), error);
-        })).transform([&] { return std::move(values); });
+        return accepted(answer([&](void** error) { return material_program_sample(&program, points.data(), count, step, material_property_color, values.data(), error); })).transform([&] {
+            return std::move(values);
+        });
     }
 }
 

@@ -2,6 +2,10 @@
 
 #include <stddef.h>
 
+#ifdef __OBJC__
+#import <Metal/Metal.h>
+#endif
+
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/queue.h"
@@ -23,18 +27,6 @@ typedef struct material_node material_node;
 
 // --- [ERRORS]
 
-typedef enum __attribute__((enum_extensibility(closed))) material_status : uint32_t {
-    material_status_done,
-    material_status_failed,
-    material_status_invalid,
-    material_status_unsupported,
-    material_status_missing,
-    material_status_out_of_memory,
-    material_status_stalled MEANING("GPU work may still be using the supplied resources. Reuse must wait for completion. A queue that refuses new submissions remains unavailable"),
-    material_status_cancelled MEANING("The caller stopped the work. Nothing it supplied is in use any longer"),
-    material_status_interrupted MEANING("Other work held the GPU past the wait, or stopped it with this work on it. Nothing the caller supplied is in use any longer, and the work can run again")
-} material_status;
-
 typedef enum __attribute__((enum_extensibility(closed))) material_refusal : uint32_t {
     material_refusal_none,
     material_refusal_malformed MEANING("The text or the graph cannot be read"),
@@ -47,14 +39,15 @@ typedef enum __attribute__((enum_extensibility(closed))) material_refusal : uint
     material_refusal_approved MEANING("A variant no edit changes while it is approved")
 } material_refusal;
 
-typedef struct material_error {
-    material_status status;
+typedef struct material_diagnostic {
     material_refusal refusal MEANING("What an edit or a design got wrong, none for any other failure");
+    uint32_t row MEANING("Row of the offending value, counted from one. Zero for a scalar");
     const char* message MEANING("What stands there and what fits");
     const char* place MEANING("Place in the design, empty where the error speaks of none");
     double least MEANING("Least value that fits, for a number outside its limits");
     double most;
-} material_error;
+    double value MEANING("Number outside the limits");
+} material_diagnostic;
 
 // --- [LISTING]
 
@@ -179,44 +172,43 @@ typedef struct material_channel {
     packed_float4 unformed MEANING("Value where no stage touched the surface");
 } material_channel;
 
-typedef struct material_shaders {
-    const char* _Nullable path;
-    const void* _Nullable bytes;
-    size_t size;
-    const char* _Nullable listing;
+typedef struct material_source {
+    scheduling_shaders shaders;
+    const char* _Nullable listing MEANING("Listing of the stages in these shaders, null to read the file beside them");
     size_t listing_size;
-} material_shaders;
+} material_source;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") material_status material_interface_verify(uint64_t digest);
+[[gnu::nothrow]] MEANING("Verify the digest once before using this library. On failure a call can give its caller an owned error. Read and release it through this same library") scheduling_status
+material_interface_verify(uint64_t digest);
 
-#define MATERIAL_LIBRARY_OPERATIONS(OPERATION) \
-    OPERATION(error_destroy, void, (const material_error* _Nullable error)) \
-    OPERATION(library_open, \
-        material_status, \
-        (uint64_t interface_digest, \
-            void* _Nullable queue MEANING("MTL4CommandQueue of the caller, whose order and share of the GPU every library on it keeps to. Null to read and edit designs without compiling them"), \
-            const material_shaders* _Nullable shaders MEANING("Shader libraries with their listings. One that forms on the processor reads each listing and opens the native library beside it, " \
-                                                              "plaster.so or libplaster.so for plaster.metallib, and refuses a stage none of them holds where a design is compiled"), \
-            size_t count, \
-            const scheduling_opening* _Nullable opening MEANING("Null for no folder of pipelines and the memory the device recommends. It usually keeps nothing between calls"), \
-            material_library* _Nullable* _Nonnull library, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Opens shader libraries built from this package with their listings")) \
-    OPERATION(library_stages_read, \
-        size_t, \
-        (const material_library* library, const material_stage* _Nullable* _Nonnull stages), \
-        MEANING("Every listed record: stages, fields and joins, and the parts they are made of")) \
-    OPERATION( \
-        library_chains_read, size_t, (const material_library* library, const material_chain* _Nullable* _Nonnull chains), MEANING("Materials and histories of several stages the listings ship")) \
-    OPERATION(library_channels_read, size_t, (const material_library* library, const material_channel* _Nullable* _Nonnull channels)) \
-    OPERATION(library_usage_read, scheduling_usage, (const material_library* library)) \
-    OPERATION(library_destroy, void, (material_library* _Nullable library))
+[[gnu::nothrow]] MEANING("Reads a failure from this library. The texts last until material_error_destroy. On Metal the error is a retained NSError") material_diagnostic material_error_read(
+    const void* error);
 
-#define MATERIAL_DECLARATION(name, result, parameters, ...) [[gnu::nothrow]] __VA_ARGS__ result material_##name parameters;
+[[gnu::nothrow]] MEANING("Releases the error returned to the caller by any failed operation of this library. Null does nothing") void material_error_destroy(void* _Nullable error);
 
-MATERIAL_LIBRARY_OPERATIONS(MATERIAL_DECLARATION)
+[[gnu::nothrow]] MEANING("Opens shader libraries built from this package with their listings") scheduling_status material_library_open(METAL_OBJECT(MTL4CommandQueue) _Nullable queue
+    MEANING("MTL4CommandQueue of the caller, whose order and share of the GPU every library on it keeps to. Null to read and edit designs without compiling them"),
+    const material_source* _Nullable shaders MEANING("Shader libraries with their listings. One that forms on the processor reads each listing and opens the native library beside it, plaster.so or "
+                                                     "libplaster.so for plaster.metallib, and refuses a stage none of them holds where a design is compiled"),
+    size_t count,
+    const scheduling_opening* _Nullable opening MEANING("Null for no folder of pipelines and the memory the device recommends. It usually keeps nothing between calls"),
+    material_library* _Nullable* _Nonnull library,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Every listed record: stages, fields and joins, and the parts they are made of") size_t material_library_stages_read(
+    const material_library* library, const material_stage* _Nullable* _Nonnull stages);
+
+[[gnu::nothrow]] MEANING("Materials and histories of several stages the listings ship") size_t material_library_chains_read(
+    const material_library* library, const material_chain* _Nullable* _Nonnull chains);
+
+[[gnu::nothrow]] MEANING("Channels of the listed materials, borrowed until the library is destroyed") size_t material_library_channels_read(
+    const material_library* library, const material_channel* _Nullable* _Nonnull channels);
+
+[[gnu::nothrow]] MEANING("Time and peak memory recorded on the queue, zero for a library opened without one") scheduling_usage material_library_usage_read(const material_library* library);
+
+[[gnu::nothrow]] MEANING("Releases the library. Designs and programs keep the resources they use") void material_library_destroy(material_library* _Nullable library);
 
 #pragma clang assume_nonnull end
 

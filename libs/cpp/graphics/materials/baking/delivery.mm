@@ -68,7 +68,7 @@ Plane::Plane(const Library& library, id<MTLTexture> into, std::span<const materi
 }
 
 auto Plane::of(const Library& library, const material_plane& stated) -> Plane {
-    const id<MTLTexture> into = borrowed(stated.texture);
+    const id<MTLTexture> into = id<MTLTexture>{stated.texture};
     const auto property = std::span{stated.lanes}.front().property;
     const bool joined = material_property_is_split(property) && pixel_type(into.pixelFormat) != MTLDataTypeFloat;
     return {library, into, lanes_of(stated.lanes, stated.lane_count, joined ? 1U : library.catalog->lanes(property)), data::outcomes::borrowed(stated.light)};
@@ -97,7 +97,7 @@ auto Output::over(const Library& library, const material_window& stated) -> Outp
             return Plane::of(library, plane);
         }) | std::ranges::to<std::vector>(),
         .base = {.x = stated.first.x, .y = stated.first.y},
-        .rows = borrowed(stated.rows),
+        .rows = id<MTLTexture>{stated.rows},
         .row_mask = stated.row_mask,
         .reduction = std::max(1U, stated.reduction)
     };
@@ -151,8 +151,11 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
         const id<MTLBuffer> partials = samples > material_reduction_texels ? stages.scratch_buffer("reduced area " + std::to_string(reduction), sizeof(Reduced_area) * step * step) : nil;
         std::ranges::for_each(std::views::indices((samples + material_reduction_texels - 1U) / material_reduction_texels), [&](std::uint32_t index) {
             settings.word = index * material_reduction_texels;
-            auto writing = stored.placed(Recorder::pass(
-                {.name = reduction > 1U ? "material_reduce" : "material_rows"}, stored, {into, borrowed(bounds.positions), borrowed(bounds.slots)}, {{3U, state}, {4U, partials}}, settings));
+            auto writing = stored.placed(Recorder::pass({.name = reduction > 1U ? "material_reduce" : "material_rows"},
+                stored,
+                {into, id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}},
+                {{3U, state}, {4U, partials}},
+                settings));
             writing.weight = static_cast<double>(std::min<std::uint32_t>(material_reduction_texels, samples - settings.word));
             recorder.enqueue(writing);
         });
@@ -172,8 +175,8 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
     std::ranges::for_each(filled(output.rows), [&](id<MTLTexture> into) { write_rows(placed(output.window.first), into, output.row_mask, true); });
     std::ranges::for_each(std::views::indices(mask != 0U ? 1 : 0), [&](int) { write_planes(row_tile(mask, step), mask); });
     std::ranges::for_each(std::views::indices(output.ranged ? 1 : 0), [&](int) {
-        recorder.enqueue(tile.placed(
-            Recorder::pass({.name = "material_rows_measured"}, tile, {borrowed(bounds.positions), borrowed(bounds.slots)}, {{0U, range}, {3U, state}}, stages.domain.region(tile, stages.side))));
+        recorder.enqueue(tile.placed(Recorder::pass(
+            {.name = "material_rows_measured"}, tile, {id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.slots}}, {{0U, range}, {3U, state}}, stages.domain.region(tile, stages.side))));
     });
 }
 

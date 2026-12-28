@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -22,22 +21,17 @@ namespace Rasm.Materials.Designs;
 
 // --- [LISTS]
 
-[Description("List of a design that stages are laid in, one after another")]
 public sealed record StageList {
-    [Description("Stages that form the surface")]
     public static StageList Formed { get; } = new("formed");
 
-    [Description("Stages that change the formed surface as use and weather do")]
     public static StageList Weathered { get; } = new("weathered");
 
     public string Place { get; }
 
     private StageList(string place) => Place = place;
 
-    [Description("Stages that make the surface a stage starts from, in place of the one before it")]
     public static StageList On(string stage) => new($"{stage}.on");
 
-    [Description("Stages that make the surface a join adds")]
     public static StageList With(string stage) => new($"{stage}.with");
 }
 
@@ -132,7 +126,6 @@ internal closed record Change(string Place) {
     }
 }
 
-[Description("What a stage starts from: a preset by its name, which the design keeps, or a record of its own")]
 internal closed record StageStart {
     internal sealed record Listed(string Stage, Option<string> Preset) : StageStart;
 
@@ -146,7 +139,6 @@ internal closed record StageStart {
     internal static StageStart Of(MaterialRecord record, Option<MaterialPreset> preset)
         => new Listed(record.Name, (preset || record.Presets.Head).Map(static held => held.Name));
 
-    [Description("As an entry of a list, whose record the list states")]
     internal MaterialEdit Entered(string place, Option<string> name)
         => this switch {
             Listed { Preset: var preset } => MaterialEdit.Stated(place, ("base", MaterialEdit.Text(preset)), ("name", MaterialEdit.Text(name))),
@@ -164,17 +156,11 @@ internal closed record StageStart {
 
 // --- [EDITS]
 
-[Description("""
-    Change to a design, a value of its own. Several join with + and apply in order as one, or not at all.
-    A place is written as formed[1].kiln.heat, or from the name of a stage or field, as wall.kiln.heat. [] writes past the end of a list
-    """)]
 public sealed class MaterialEdit {
     public static MaterialEdit Empty { get; } = Of();
 
-    [Description("Changes in the order they apply, or everything that keeps them from it")]
     internal Fin<Seq<Change>> Changes { get; }
 
-    [Description("Held in memory, by the paths the changes name them with")]
     internal HashMap<string, PixelFrame> Pictures { get; private init; }
 
     private MaterialEdit(Fin<Seq<Change>> changes) => Changes = changes;
@@ -184,7 +170,6 @@ public sealed class MaterialEdit {
 
     // --- [STAGES]
 
-    [Description("Adds a stage at the end of a list. It takes the surface before it unless on names another")]
     public static MaterialEdit Add(string name, MaterialPreset preset, StageList? list = null, Option<string> on = default, Option<string> with = default)
         => Added(name, StageStart.Of(preset), list, on, with);
 
@@ -194,10 +179,6 @@ public sealed class MaterialEdit {
     internal static MaterialEdit Add(Option<string> name, MaterialRecord record, Option<MaterialPreset> preset = default, StageList? list = null, Option<string> on = default, Option<string> with = default)
         => Added(name, StageStart.Of(record, preset), list, on, with);
 
-    [Description("""
-        Adds a finished print as the thin sheet it is, at its own size and free of what it lay on: all of it, or the part its window shows. Folds, tears, stains, fading and mounting
-        added after it act on paper and ink, and wear goes through the ink to the bare sheet
-        """)]
     public static IO<MaterialEdit> Add(string name, PrintedSheet print, IRenderer renderer, StageList? list = null, Option<string> on = default, Option<string> with = default) {
         PrintProof proof = print.Print;
         return from view in IO.lift(print.Window.Match(Some: Fin.Succ, None: () => print.Whole))
@@ -212,7 +193,6 @@ public sealed class MaterialEdit {
                select Printed(name, proof, view, planes, list, @on, with);
     }
 
-    [Description("Prints a picture on the processor with a named press, at the stated picture and paper sizes in meters")]
     public static unsafe IO<MaterialEdit> Add(string name, PixelFrame picture, Preset<PrintProof> press, Vector2 size, Vector2 paper, SheetView view,
         Vector2 place = default, uint impression = 0, StageList? list = null, Option<string> on = default, Option<string> with = default)
         => MaterialLibrary.Default.Bind(library => MaterialLibrary.Apart(_ => picture.Read(AlphaConvention.Associated, pixels => {
@@ -238,7 +218,7 @@ public sealed class MaterialEdit {
                 reflectance = Plane(nameof(material_printed_sheet.color)), stock = Plane(nameof(material_printed_sheet.paper)), relief = Plane(nameof(material_printed_sheet.height)),
                 specular = Plane(nameof(material_printed_sheet.mirrored)), transmission = Plane(nameof(material_printed_sheet.passed)), emission = Plane(nameof(material_printed_sheet.emission)),
             };
-            material_status status = NativeMethods.material_print_sheet(&job, error);
+            scheduling_status status = NativeMethods.material_print_sheet(&job, error);
             return (status, toSeq(planes).Map(plane => (plane.Control, new PixelFrame(default, view.Extent, view.Extent, new PixelContent.Values(), block => plane.Values.AsSpan().CopyTo(block)))));
         }, press);
     }
@@ -262,23 +242,18 @@ public sealed class MaterialEdit {
     private static MaterialEdit Added(Option<string> name, StageStart start, StageList? list, Option<string> on, Option<string> with)
         => start.At($"{(list ?? StageList.Formed).Place}[]", name, on, with);
 
-    [Description("Adds or replaces a field that any control can follow by its name")]
     public static MaterialEdit Field(string name, MaterialPreset preset) => StageStart.Of(preset).At($"fields.{name}", None, None, None);
 
-    [Description("Adds a field with all the fields it reads. Give files for pictures without pixels of their own. The design saves pixels it holds beside it")]
     public static MaterialEdit Field(string name, Field field, HashMap<Picture, string> files = default) => Field(name, _ => field, files);
 
-    [Description("Joins fields by name with one another and with fields of pictures. The field a name stands for reads its first number unless a lane is chosen")]
     public static MaterialEdit Field(string name, Func<Func<string, Field>, Field> joined, HashMap<Picture, string> files = default) => Of(Change.Pattern.Joined(name, joined, files));
 
     public static MaterialEdit Field<TRecord>(string name, TRecord record) where TRecord : unmanaged => StageStart.Of(record).At($"fields.{name}", None, None, None);
 
     internal static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
 
-    [Description("Lays the stages of another design at the end of a list, or in front of the stage at a place, with the fields and chains they use")]
     public static MaterialEdit Lay(MaterialDesign part, StageList? list = null, Option<string> place = default) => Of(new Change.Laid(place.IfNone(() => (list ?? StageList.Formed).Place), part));
 
-    [Description("Lays a listed chain, or one of the design, a number of times. Fields of the design can take the place of its own, and one can count the passes")]
     public static MaterialEdit Chain(string chain, Option<string> name = default, StageList? list = null, Option<string> on = default,
         HashMap<string, string> fields = default, uint times = 1u, Option<string> counted = default)
         => Stated($"{(list ?? StageList.Formed).Place}[]", ("chain", Text(chain)), ("name", Text(name)), ("on", Text(on)),
@@ -288,31 +263,23 @@ public sealed class MaterialEdit {
 
     // --- [PLACES]
 
-    [Description("Gives a stage, field, chain, entry or named state another name, everywhere it is used")]
     public static MaterialEdit Rename(string place, string name)
         => place.StartsWith("variants.", StringComparison.Ordinal) ? Copy(place, $"variants.{name}") + Remove(place) : Set($"{place}.name", name);
 
-    [Description("Starts a stage, field, part or entry from a preset")]
     public static MaterialEdit Preset(string place, string preset) => Set($"{place}.base", preset);
 
-    [Description("Moves a stage, field or entry in front of the one at the place")]
     public static MaterialEdit Move(string from, string to) => Of(new Change.Named(to, material_edit_kind.move, from));
 
-    [Description("Copies a stage, field or entry in front of the one at the place, without its name")]
     public static MaterialEdit Copy(string from, string to) => Of(new Change.Named(to, material_edit_kind.copy, from));
 
-    [Description("Removes a stage, field, chain or entry. A control, part or list goes back to its preset")]
     public static MaterialEdit Remove(string place) => Of(new Change.Bare(place, material_edit_kind.restore));
 
     // --- [VALUES]
 
-    [Description("Sets the numbers of a control in the unit of its record. A field it followed is kept for later")]
     public static MaterialEdit Set(string place, params Seq<double> lanes) => Of(new Change.Lanes(place, lanes.Strict()));
 
-    [Description("Sets what a control names: a case, an entry of a list, a surface, a field, a word, or the file of a picture, whose path may be relative to the design")]
     public static MaterialEdit Set(string place, string name) => Json(place, () => JsonValue.Create(name));
 
-    [Description("Shows a picture held in memory. Saving the design writes it beside")]
     public static MaterialEdit Set(string place, PixelFrame picture) {
         UInt128 content = new XxHash128().Integer(picture.Extent.Width).Integer(picture.Extent.Height)
             .Text($"{picture.Content}").Bytes(MemoryMarshal.AsBytes(picture.Block)).GetCurrentHashAsUInt128();
@@ -320,10 +287,6 @@ public sealed class MaterialEdit {
         return Set(place, name) + Holding(HashMap((name, picture)));
     }
 
-    [Description("""
-        Lays a path as a drawing has it, at the size it states: along its strokes, each as wide as it is drawn, or around what its fills cover, which is then cleared.
-        A tool, a cut or a coat follows the path of its lay, as engraving.lay.path. The path keeps the source, for an editor to name the file and read it again
-        """)]
     public static MaterialEdit Follow(string path, VectorDrawing drawing, UnitsNet.Length tolerance, bool fills = false, Option<string> source = default)
         => drawing.Waypoints(tolerance, fills).Match(
             Succ: places => Json($"{path}.{nameof(field_stroke.waypoints)}", () => new JsonArray([.. places.Map(static JsonNode (place) => new JsonObject {
@@ -334,32 +297,25 @@ public sealed class MaterialEdit {
                 + Set($"{path}.source", MaterialLibrary.Text(source)),
             Fail: Failed);
 
-    [Description("Weaves a cloth as the text of a Weaving Information File states it, and keeps the yarns it has")]
     public static MaterialEdit Weave(string place, string file) => Of(new Change.Text(place, file));
 
     // --- [STATES]
 
-    [Description("Makes these edits part of a named state of the design, as after 30 years, and leaves the design as it is")]
     public MaterialEdit In(string state) => Arranged(held => held.Map(change => change with { Place = $"variants.{state}.{change.Place}" }));
 
-    [Description("Protects a named state as of a moment after the Unix epoch. None lets it take edits and creates it where absent")]
     public static MaterialEdit Approve(string state, Option<DateTimeOffset> approved)
         => approved.Exists(static moment => moment <= DateTimeOffset.UnixEpoch)
             ? Failed(Fault.Of(MaterialReason.Unfit, new MaterialRefusal($"variants.{state}.approved")))
             : Stated($"variants.{state}", ("approved", JsonValue.Create(approved.Map(static moment => (moment - DateTimeOffset.UnixEpoch).TotalSeconds).IfNone(0d))));
 
-    [Description("Makes the design what a named state is")]
     public static MaterialEdit Apply(string state) => Of(new Change.Named("", material_edit_kind.variant, state));
 
-    [Description("Lets a field carry the surface from the design, where it gives 0, to a named state, where it gives 1")]
     public static MaterialEdit Carry(string field, string state) => Of(new Change.Named($"fields.{field}", material_edit_kind.variant, state));
 
     // --- [PRESETS]
 
-    [Description("Takes what the presets give today at a stage or field, or everywhere, and keeps what the author set")]
     public static MaterialEdit Update(string place = "") => Of(new Change.Bare(place, material_edit_kind.update));
 
-    [Description("Keeps the material as it is, by making every value the presets have moved the author's own")]
     public static MaterialEdit Keep(string place = "") => Of(new Change.Bare(place, material_edit_kind.keep));
 
     // --- [CHANGES]
@@ -378,10 +334,8 @@ public sealed class MaterialEdit {
 
     private static bool Takes(Change change, string key) => change.Place.EndsWith($".{key}", StringComparison.Ordinal);
 
-    [Description("An edit at a place that may not be there")]
     internal static MaterialEdit At(Fin<string> place, Func<string, MaterialEdit> edit) => place.Match(Succ: edit, Fail: Failed);
 
-    [Description("Removals last and from the end, so that none moves the place of another")]
     internal MaterialEdit Settled()
         => Arranged(static held => held.Partition(static change => change is Change.Bare { Kind: material_edit_kind.restore }) switch { var (removed, kept) => kept + removed.Rev() });
 

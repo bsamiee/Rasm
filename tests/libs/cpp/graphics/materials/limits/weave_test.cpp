@@ -26,7 +26,7 @@ constexpr std::size_t stripe = 50U;
 
 auto written(const material_design& design) -> std::string {
     const char* text{};
-    finished([&](const material_error** error) { return material_design_weave_read(&design, "formed[0]", &text, error); });
+    finished([&](void** error) { return material_design_weave_read(&design, "formed[0]", &text, error); });
     return text;
 }
 
@@ -60,8 +60,8 @@ TEST_CASE("a draft of a weaving file changes in one stripe and leaves as a file 
     const auto cloth = design_of(undulating_twill());
     constexpr std::array red{1.0, 0.0, 0.0};
     const std::array edits{material_edit{.place = "formed[0].dyes.color_2.color", .value = red.data(), .count = red.size(), .kind = material_edit_kind_lanes}};
-    const auto changed = made_by<material_design, material_design_destroy>(
-        [&](material_design** made, const material_error** error) { return material_design_edit(cloth.get(), edits.data(), edits.size(), made, error); });
+    const auto changed =
+        made_by<material_design, material_design_destroy>([&](material_design** made, void** error) { return material_design_edit(cloth.get(), edits.data(), edits.size(), made, error); });
     const auto file = written(*changed);
 
     CHECK(file.contains("Shafts=8\nTreadles=8\nRising Shed=yes\n"));

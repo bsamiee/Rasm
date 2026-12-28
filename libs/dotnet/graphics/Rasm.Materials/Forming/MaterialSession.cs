@@ -1,6 +1,6 @@
-using System.ComponentModel;
 using Microsoft.VisualStudio.Threading;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 
@@ -8,19 +8,18 @@ namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What a raster and a sampler share: turns, edits, cancelling, and a share of every texture they were planned from")]
 internal sealed unsafe class MaterialSession : IDisposable {
-    internal delegate (material_status Status, nint Made) CreateCall(
-        material_program* program, material_instance* instance, material_domain* domain, material_environment* environment, material_error** error);
+    internal delegate (scheduling_status Status, nint Made) CreateCall(
+        material_program* program, material_instance* instance, material_domain* domain, material_environment* environment, void** error);
 
-    internal delegate material_status DesignCall(nint address, material_program* program, material_instance* instance, material_error** error);
+    internal delegate scheduling_status DesignCall(nint address, material_program* program, material_instance* instance, void** error);
 
-    internal delegate material_status SessionCall(nint address, material_error** error);
+    internal delegate scheduling_status SessionCall(nint address, void** error);
 
-    internal delegate (material_status Status, T Value) WatchedCall<T>(nint address, uint* cancelled, double* share, material_error** error);
+    internal delegate (scheduling_status Status, T Value) WatchedCall<T>(nint address, uint* cancelled, double* share, void** error);
 
-    internal delegate (material_status Status, T Value) SecondCall<T>(
-        nint address, material_program* second, material_instance* instance, uint* cancelled, double* share, material_error** error);
+    internal delegate (scheduling_status Status, T Value) SecondCall<T>(
+        nint address, material_program* second, material_instance* instance, uint* cancelled, double* share, void** error);
 
     private delegate T InstanceCall<T>(material_program* program, material_instance* instance);
 
@@ -44,7 +43,6 @@ internal sealed unsafe class MaterialSession : IDisposable {
         }, program.Native);
     }
 
-    [Description("Plans a domain and forms nothing yet, and answers the domain as it was planned")]
     internal static Fin<(MaterialSession Session, material_domain Domain)> Of(MaterialProgram program, MaterialDomain domain, CreateCall create, Action<nint> destroy) {
         using PinnedMemory pins = new();
         material_domain planned = domain.Parameters(program, pins);
@@ -94,7 +92,6 @@ internal sealed unsafe class MaterialSession : IDisposable {
         }) | @catch(static error => error.HasReason(MaterialReason.Stalled), error => IO.lift(() =>
             (Program.Cons(second.ToSeq()).Iter(static held => held.Pictures.Detached()), targets.Iter(static texture => ignore(texture.Detached())))).Bind(_ => IO.fail<T>(error)));
 
-    [Description("Compiles another design for one call beside the one that is formed, which stays")]
     internal IO<T> Beside<T>(MaterialDesign other, SecondCall<T> call, Seq<SurfaceTexture> targets)
         => (from second in use(IO.lift(() => Program).Bind(shown => shown.With(other)))
             from design in IO.lift(second.Design.Bound)
@@ -104,7 +101,6 @@ internal sealed unsafe class MaterialSession : IDisposable {
 
     // --- [EDITING]
 
-    [Description("Goes on with another design, with other things of the surface's own or with other surroundings, and says whether that changed anything")]
     internal IO<bool> Edited(MaterialDesign design, Option<MaterialInstance> instance, DesignCall edit, Option<MaterialSurroundings> surroundings = default)
         => IO.lift(() => (Program, Owner: instance.IfNone(Instance))).Bind(shown =>
             surroundings.IsNone && shown.Owner == Instance && shown.Program.Shows(design) ? IO.pure(value: false) : Taken(shown.Program, design, shown.Owner, edit, surroundings));

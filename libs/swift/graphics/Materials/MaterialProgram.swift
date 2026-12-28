@@ -33,9 +33,9 @@ public import VectorLayout
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_domain {
             var domain = unsafe material_domain()
             unsafe domain.placement = placement
-            unsafe domain.positions = try positions.map(library.opaque)
-            unsafe domain.charts = try charts.map(library.opaque)
-            unsafe domain.slots = try slots.map(library.opaque)
+            unsafe domain.positions = try positions.map(library.unretained)
+            unsafe domain.charts = try charts.map(library.unretained)
+            unsafe domain.slots = try slots.map(library.unretained)
             unsafe (domain.continuations, domain.continuation_count) = (UnsafePointer(arena.list(continuations)), continuations.count)
             unsafe (domain.width, domain.height, domain.across, domain.down) = (UInt32(clamping: width), UInt32(clamping: height), across, down)
             unsafe (domain.overlap, domain.feather, domain.stretch) = (overlap, feather, stretch)
@@ -52,7 +52,7 @@ public import VectorLayout
 
         @unsafe func record(in library: MaterialLibrary, arena _: RecordArena) throws(RenderingError) -> material_supply {
             let stated = try lanes.record
-            return try unsafe material_supply(texture: library.opaque(texture), lanes: stated.lanes, lane_count: stated.count, radius: radius, basis: basis, reserved: 0)
+            return try unsafe material_supply(texture: library.unretained(texture), lanes: stated.lanes, lane_count: stated.count, radius: radius, basis: basis, reserved: 0)
         }
     }
 
@@ -88,7 +88,7 @@ public import VectorLayout
             unsafe outline.stock = stock
             switch source {
             case .mask(let mask):
-                unsafe outline.mask = try library.opaque(mask.picture)
+                unsafe outline.mask = try library.unretained(mask.picture)
                 unsafe (outline.channel, outline.level, outline.diagonal, outline.capacity) = (mask.channel, mask.level, mask.joinsCorners ? 1 : 0, mask.capacity)
             case .drawing(let drawing):
                 try RenderingError.require(drawing.units.isEmpty || drawing.units.count == drawing.paths.count, .parameters)
@@ -157,7 +157,7 @@ public import VectorLayout
         let owners = images.compactMap { $0?.owner }
         let backing = owners.isEmpty ? nil : NSArray(array: owners)
         defer { withExtendedLifetime((design, images, backing)) {} }
-        let textures = try unsafe images.map { binding throws(RenderingError) in try unsafe (binding?.texture).map(library.opaque) }
+        let textures = try unsafe images.map { binding throws(RenderingError) in try unsafe (binding?.texture).map(library.unretained) }
         let handle = try unsafe library.runtime.made { program, error in
             textures.withUnsafeBufferPointer { held in
                 unsafe library.runtime.design_compile(design.handle, held.baseAddress, held.count, backing.map { unsafe Unmanaged.passUnretained($0).toOpaque() }, program, error)

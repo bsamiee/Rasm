@@ -84,7 +84,7 @@ Declaration rules:
 - Products derive from rows: `exported` and `nativeTargets` targets become `.library` and plugins `.plugin`
 - App library targets pass `packageAccess: false`
 - Shader targets take `plugins: ["MetalShaderPlugin"]`. A target with shaders of its own holds them in `Metal/` and excludes `Metal`
-- `InterfaceDigestPlugin` hashes each dynamic library’s public headers and their local includes. Give the resolver this digest before reading the function table
+- `InterfaceDigestPlugin` hashes each dynamic library’s public headers and their local includes. Call the library’s `_interface_verify` with this digest, then load `_interface_read` from the same image for its function table
 - Both digest plugins find our headers and `digest.cmake` from their own source, so a package outside this one applies them alike
 - `PresetsPlugin` generates `limits.cpp` for compiled Clang targets from the same header annotations as [CMake](Cpp.md#03-manifests)
 - For a Swift target, the plugin generates extensions for its direct Clang dependencies, skipping modules already reached through a Swift dependency. Fixed looks from JSON become `<record>.<look>` and `<record>.presets`

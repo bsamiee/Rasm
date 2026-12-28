@@ -38,11 +38,11 @@ auto open_filter(const denoising_interface& api, id<MTLCommandQueue> queue) -> i
 
 auto main() -> int {
     @autoreleasepool {
-        const auto* api = denoising_interface_resolve(denoising_interface_digest);
+        const auto status = denoising_interface_verify(denoising_interface_digest);
         const id<MTLCommandQueue> queue = [MTLCreateSystemDefaultDevice() newCommandQueue];
-        return api == nullptr                                                              ? fail("Installed library rejected the imported definition {:#x}", denoising_interface_digest)
-               : denoising_interface_resolve(denoising_interface_digest ^ 1ULL) != nullptr ? fail("Installed library accepted a definition of other headers")
-               : queue == nil                                                              ? fail("No Metal command queue")
-                                                                                           : open_filter(*api, queue);
+        return status != scheduling_status_done ? fail("Installed library rejected the imported definition {:#x}", denoising_interface_digest)
+               : denoising_interface_verify(denoising_interface_digest ^ 1ULL) != scheduling_status_unsupported ? fail("Installed library accepted a definition of other headers")
+               : queue == nil                                                                                   ? fail("No Metal command queue")
+                                                                                                                : open_filter(*denoising_interface_read(), queue);
     }
 }

@@ -305,7 +305,7 @@ auto lit(const Stand& stand, NSDictionary* light) -> std::expected<std::shared_p
     const auto distant = shading_light_facing(shading_light_shape_distant, toward, 0.5F * degree * number(lamp, @"width"), {facing, facing, facing});
     return panorama(stand.device, stand.folder / "block" / text(light[@"panorama"])).and_then([&](id<MTLTexture> surroundings) {
         const material_light_sources rig{
-            .lights = {.first = &distant, .count = lamp != nil ? 1U : 0U}, .panorama = (__bridge void*)surroundings, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .size = 1.0F, .side = surrounding_side
+            .lights = {.first = &distant, .count = lamp != nil ? 1U : 0U}, .panorama = surroundings, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .size = 1.0F, .side = surrounding_side
         };
         return made<material_lighting, material_lighting_destroy>([&](auto into, auto error) { return material_lighting_create(&stand.library.handle(), &rig, into, error); });
     });
@@ -335,13 +335,12 @@ auto drawings(const Stand& stand, const Shown_design& design) -> std::vector<Dra
 }
 
 auto gathered(const Stand& stand, material_scene& scene, const material_lighting& lighting, const material_shot& shot, id<MTLTexture> radiance) -> std::expected<void, Compute_error> {
-    const material_picture picture{.radiance = (__bridge void*)radiance};
+    const material_picture picture{.radiance = radiance};
     const auto passes = (stand.samples + samples_at_once - 1U) / samples_at_once;
     return each(std::views::indices(passes), [&](std::uint32_t pass) {
         auto next = shot;
         next.sampling.samples = std::min(samples_at_once, stand.samples - pass * samples_at_once);
-        return test::material::accepted(
-            test::material::answer([&](const material_error** error) { return material_scene_render(&scene, &lighting, &next, 1U, &picture, scheduling_pace_shared, nullptr, error); }));
+        return test::material::accepted(test::material::answer([&](void** error) { return material_scene_render(&scene, &lighting, &next, 1U, &picture, scheduling_pace_shared, nullptr, error); }));
     });
 }
 

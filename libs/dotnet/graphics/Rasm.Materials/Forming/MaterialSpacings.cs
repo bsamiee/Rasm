@@ -1,5 +1,5 @@
-using System.ComponentModel;
 using System.Numerics;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
@@ -9,47 +9,37 @@ namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Length or angle that moves a pattern")]
-public sealed record SpacingControl([property: Description("As an edit takes it: formed[0].boards.size[1]")] string Place) {
-    [Description("An angle in radians, in place of a length in meters")]
+public sealed record SpacingControl(string Place) {
     public bool IsAngle { get; init; }
 
     internal material_spacing_number Number { get; init; }
 }
 
-[Description("Value of a control that closes a pattern")]
-public sealed record SpacingValue(string Place, double Value, [property: Description("Share the pattern then still changes by, 0 where it closes as designed")] double Change) {
-    [Description("Gives the control this value")]
+public sealed record SpacingValue(string Place, double Value, double Change) {
     public MaterialEdit Edit => MaterialEdit.Set(Place, Value);
 }
 
-[Description("Steps after which a pattern comes round again, to the right and down in its own upright frame")]
 public sealed record SpacingSteps(
-    [property: Description("0 where nothing repeats")] Vector2 AlongMeters,
-    [property: Description("A step in another direction, 0 for lines that stand one step apart and never end")] Vector2 UpMeters,
-    [property: Description("Turn of that frame from right and down")] Angle Turn);
+    Vector2 AlongMeters,
+    Vector2 UpMeters,
+    Angle Turn);
 
-[Description("What a tile does to a pattern")]
 public sealed record SpacingFit(
-    [property: Description("Share the distances between its lines change by to close the tile, across and along them, below 0 for closer")] (double Across, double Along) Spacing,
-    [property: Description("How far those lines turn")] (Angle Across, Angle Along) Turn,
-    [property: Description("Both as the one share a stretch is compared with, under 0.0001 where the pattern closes as designed")] double Change,
-    [property: Description("Sides where the tile cuts it, as no change within the stretch brings it round there")] (bool Across, bool Down) Cuts);
+    (double Across, double Along) Spacing,
+    (Angle Across, Angle Along) Turn,
+    double Change,
+    (bool Across, bool Down) Cuts);
 
-[Description("Regular pattern a stage lays, as the courses of a wall or the threads of a cloth")]
 public sealed unsafe class MaterialSpacing {
     private readonly MaterialSpacings _all;
     private readonly shading_pattern_steps _steps;
 
     public MaterialStep Step { get; }
 
-    [Description("Record that lays it: formed[0].boards")]
     public string Place { get; }
 
-    [Description("Which of the patterns of that record, from 0. With the place it names the same pattern after an edit")]
     public int Pattern { get; }
 
-    [Description("As the design states them")]
     public SpacingSteps Steps => new(_steps.along, _steps.up, Angle.FromRadians(_steps.angle));
 
     public Seq<SpacingControl> Controls { get; }
@@ -66,7 +56,6 @@ public sealed unsafe class MaterialSpacing {
             (fit.cuts.HasFlag(shading_pattern_side_flags.across), fit.cuts.HasFlag(shading_pattern_side_flags.down)));
     }
 
-    [Description("For each control, the value nearest its own that leaves this pattern the least to change")]
     public Seq<SpacingValue> Closing(MaterialDomain.Tile tile)
         => Controls.Map(control => {
             material_spacing_value found = _all.Library.Table->spacing_value_read(_steps, control.Number, _all.Sides(tile));
@@ -74,7 +63,6 @@ public sealed unsafe class MaterialSpacing {
         }).Strict();
 }
 
-[Description("Every regular pattern a design lays, and the tiles that close them. They are measured once, so it answers as often as a slider moves")]
 public sealed unsafe class MaterialSpacings {
     private readonly material_domain _usual;
     private readonly shading_pattern_steps[] _steps;
@@ -92,19 +80,17 @@ public sealed unsafe class MaterialSpacings {
         => MaterialLibrary.Apart(_ => program.Native.Retained(address => program.Library.Called((_, error) => {
             material_spacing* rows = null;
             nuint count = 0;
-            material_status status = program.Library.Table->program_spacings_read((material_program*)address, &rows, &count, error);
+            scheduling_status status = program.Library.Table->program_spacings_read((material_program*)address, &rows, &count, error);
             return (status, toSeq(new ReadOnlySpan<material_spacing>(rows, checked((int)count)).ToArray()));
         }, nameof(MaterialSpacings)).Map(rows => new MaterialSpacings(program, rows))));
 
     // --- [SIZES]
 
-    [Description("Widths nearest that of the tile at which every pattern closes. With a stretch of 0 none of them changes")]
     public (Option<UnitsNet.Length> Shorter, Option<UnitsNet.Length> Longer) Widths(MaterialDomain.Tile tile) {
         fixed (shading_pattern_steps* first = _steps)
             return Sizes(Library.Table->spacings_across_read(first, (nuint)_steps.Length, Sides(tile)));
     }
 
-    [Description("Heights, as the widths")]
     public (Option<UnitsNet.Length> Shorter, Option<UnitsNet.Length> Longer) Heights(MaterialDomain.Tile tile) {
         fixed (shading_pattern_steps* first = _steps)
             return Sizes(Library.Table->spacings_down_read(first, (nuint)_steps.Length, Sides(tile)));

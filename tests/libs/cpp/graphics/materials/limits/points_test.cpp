@@ -25,8 +25,7 @@ using material::made_by;
 
 auto program_of(std::string_view text) -> std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>> {
     const auto design = design_of(text);
-    return made_by<material_program, material_program_destroy>(
-        [&](material_program** made, const material_error** error) { return material_design_compile(design.get(), nullptr, 0U, nullptr, made, error); });
+    return made_by<material_program, material_program_destroy>([&](material_program** made, void** error) { return material_design_compile(design.get(), nullptr, 0U, nullptr, made, error); });
 }
 
 auto heights(material_program& program, const material_domain& domain, std::vector<packed_float4> places) -> std::vector<float> {
@@ -42,8 +41,8 @@ auto heights(material_program& program, const material_domain& domain, std::vect
     const material_plane plane{.texture = &memory, .lanes = {{.property = material_property_coat_height}}, .lane_count = 1U};
     const material_points points{.places = &place_memory, .steps = &step_memory};
     const auto sampler = made_by<material_sampler, material_sampler_destroy>(
-        [&](material_sampler** made, const material_error** error) { return material_sampler_create(&program, nullptr, &domain, nullptr, 0U, alone, made, error); });
-    finished([&](const material_error** error) { return material_sampler_write(sampler.get(), &points, &plane, 1U, nullptr, 0U, 0U, nullptr, nullptr, nullptr, nullptr, error); });
+        [&](material_sampler** made, void** error) { return material_sampler_create(&program, nullptr, &domain, nullptr, 0U, alone, made, error); });
+    finished([&](void** error) { return material_sampler_write(sampler.get(), &points, &plane, 1U, nullptr, 0U, 0U, nullptr, nullptr, nullptr, nullptr, error); });
     return texels | std::views::transform([](const packed_float4& texel) static { return texel.x; }) | std::ranges::to<std::vector>();
 }
 

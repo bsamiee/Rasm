@@ -1093,11 +1093,9 @@ auto alike(const material_matches& matches, std::span<const imaging_appearance_m
 
 // --- [INTERFACE]
 
-extern "C" auto material_search_create(const material_library* library,
-    const material_search_entry* _Nullable entries,
-    size_t count,
-    material_search* _Nullable* _Nonnull search,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+extern "C" auto material_search_create(
+    const material_library* library, const material_search_entry* _Nullable entries, size_t count, material_search* _Nullable* _Nonnull search, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         *search = std::make_unique<material_search>(index_of(catalog_of(*library), borrowed(entries, count))).release();
         return {};
@@ -1105,8 +1103,7 @@ extern "C" auto material_search_create(const material_library* library,
 }
 
 extern "C" auto material_search_find(
-    const material_search* search, const char* text, size_t size, float least, material_matches* _Nullable* _Nonnull matches, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+    const material_search* search, const char* text, size_t size, float least, material_matches* _Nullable* _Nonnull matches, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto held = borrowed(text, size);
         return letters_of({held.data(), held.size()}).transform([&](std::vector<utf8proc_int32_t> letters) {
@@ -1120,7 +1117,7 @@ extern "C" auto material_matches_rank(const material_matches* matches,
     const material_likeness* likeness,
     float least,
     material_matches* _Nullable* _Nonnull ranked,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const bool compares = likeness->picture.color_count > 0U && likeness->color + (likeness->picture.octave_count > 0U ? likeness->texture : 0.0F) > 0.0F;
         const auto rank = [&] { *ranked = alike(*matches, borrowed(looks, matches->results.size()), *likeness, std::clamp(least, 0.0F, 1.0F)).release(); };
@@ -1137,7 +1134,7 @@ extern "C" auto material_matches_destroy(material_matches* _Nullable matches) no
 extern "C" auto material_search_destroy(material_search* _Nullable search) noexcept -> void { const std::unique_ptr<material_search> held{search}; }
 
 extern "C" auto material_appearance_measure(
-    const packed_float4* pixels, uint32_t columns, uint32_t rows, float width, imaging_appearance_measurement* measured, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    const packed_float4* pixels, uint32_t columns, uint32_t rows, float width, imaging_appearance_measurement* measured, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto count = std::uint64_t{columns} * rows;
         const bool held = count > 0U && count <= std::numeric_limits<std::int32_t>::max() / 4U;

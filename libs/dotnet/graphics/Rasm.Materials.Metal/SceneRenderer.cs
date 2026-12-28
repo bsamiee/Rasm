@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -28,25 +27,17 @@ namespace Rasm.Materials.Metal;
 
 // --- [PICTURES]
 
-[Description("Textures of one size a scene draws into, one camera beside another from the left")]
-public sealed record ScenePicture([property: Description("Linear light with coverage in alpha")] IMTLTexture Radiance) {
-    [Description("""
-        Planes a scene draws beside its light, each showing the first surface that is no clear pane: the shading normal in the scene, the shares of light it scatters and mirrors straight on, its roughness and its distance along the view.
-        Motion is in pixels right and down from this picture to the one before, with two more lanes for the share of its history a pixel keeps and the meters the surface stood farther away then.
-        The hit distance is in meters from the surface to what a mirror there would show, and the reactive plane is 1 where the shape seen changed its material or form since the picture before.
-        Two 32-bit unsigned channels name the object with its part, and the material with its cut
-        """)]
+public sealed record ScenePicture(IMTLTexture Radiance) {
     public static Seq<PlaneRole> Drawn { get; } = [
         PlaneRole.Normal, PlaneRole.DiffuseAlbedo, PlaneRole.SpecularAlbedo, PlaneRole.Roughness, PlaneRole.Depth, PlaneRole.Motion, PlaneRole.SpecularHitDistance, PlaneRole.Reactive, PlaneRole.ObjectId,
     ];
 
-    [Description("Textures for any of the planes a scene draws. The same dictionary guides the frame an effect draws over the light")] public FrozenDictionary<PlaneRole, FrameTexture> Planes { get; init; } = FrozenDictionary<PlaneRole, FrameTexture>.Empty;
-    [Description("What the depth plane stores. Omit for a range that holds the whole scene")] public Option<DepthRange> Depth { get; init; }
-    [Description("Part of the light that the surface shown or a pane before it mirrors, which moves with its image. Gathered as the light is, in a texture of the same kind. A denoised picture has none")] public Option<IMTLTexture> Reflected { get; init; }
-    [Description("Texture this view was drawn into before, for one that goes through a ring of them. Omit for the same texture. Motion counts from there and a denoised picture keeps its frames, while other light starts anew")] public Option<IMTLTexture> Follows { get; init; }
-    [Description("Forgets the samples the light holds, as for a texture whose pixels came from elsewhere")] public bool Restarts { get; init; }
+    public FrozenDictionary<PlaneRole, FrameTexture> Planes { get; init; } = FrozenDictionary<PlaneRole, FrameTexture>.Empty;
+    public Option<DepthRange> Depth { get; init; }
+    public Option<IMTLTexture> Reflected { get; init; }
+    public Option<IMTLTexture> Follows { get; init; }
+    public bool Restarts { get; init; }
 
-    [Description("Its light as a view of any other camera lays it over the same surfaces, for a scene of one camera drawn with its depths. The frame is the one that drew it")]
     public Fin<SurfaceLight> From(SceneFrame frame) {
         return from view in frame.Views is [var only] ? Fin.Succ(only) : Fault.Of(MetalReason.Unsupported, frame.Views.Count)
                from depths in Plane(PlaneRole.Depth).ToFin(Fault.Of(MetalReason.Missing, PlaneRole.Depth))
@@ -72,17 +63,15 @@ public sealed record ScenePicture([property: Description("Linear light with cove
     }
 }
 
-[Description("Size of the picture each camera takes, or textures of the caller")]
 public readonly union SceneTarget(PixelExtent, ScenePicture);
 
-[Description("A picture of a scene, which stays as it is while the scene is drawn on")]
 public sealed class SceneFrame : IDisposable {
     private readonly MetalRenderer _renderer;
 
-    [Description("Linear light with coverage in alpha, one camera beside another from the left")] public TextureLease Picture { get; }
-    [Description("Samples every pixel holds. A denoised picture counts those it gathered at rest")] public uint Samples { get; }
-    [Description("Where each camera stood, to hold a framing while the scene moves, and what its depth plane stores")] public Seq<(Camera Camera, DepthRange Depth)> Views { get; }
-    [Description("Least and most corner of the scene in meters")] public (Vector3 Least, Vector3 Most) Bounds { get; }
+    public TextureLease Picture { get; }
+    public uint Samples { get; }
+    public Seq<(Camera Camera, DepthRange Depth)> Views { get; }
+    public (Vector3 Least, Vector3 Most) Bounds { get; }
 
     internal SceneFrame(MetalRenderer renderer, TextureLease picture, uint samples, Seq<(Camera Camera, DepthRange Depth)> views, (Vector3 Least, Vector3 Most) bounds)
         => (_renderer, Picture, Samples, Views, Bounds) = (renderer, picture, samples, views, bounds);
@@ -90,7 +79,6 @@ public sealed class SceneFrame : IDisposable {
     public IO<PixelFrame> Pixels
         => Read(held => new PixelFrame(default, held.Shape.Extent, held.Shape.Extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb), pixels => held.Texels<float>().CopyTo(pixels)));
 
-    [Description("Writes its pixels, four numbers each from the top left, into memory of the caller, so whoever shows every frame keeps one buffer")]
     public IO<Unit> CopyTo(Memory<float> pixels) => Read(held => fun(() => held.Texels<float>().CopyTo(pixels.Span))());
 
     private IO<T> Read<T>(Func<TextureLease, T> read)
@@ -104,7 +92,6 @@ public sealed class SceneFrame : IDisposable {
 
 // --- [RENDERING]
 
-[Description("Draws scenes on the device of a library, off the calling thread. A design is compiled once and a light made once for as long as a scene uses them")]
 public sealed class SceneRenderer : IDisposable {
     private const int LeastKept = 3;
     private const int Lightings = 4;
@@ -116,31 +103,26 @@ public sealed class SceneRenderer : IDisposable {
 
     public MetalMaterials Library { get; }
 
-    [Description("A renderer apart from the one its library shares, for more subjects or another reader. Of the subjects followed, the ones used last keep what they formed, and another forms again when it returns. Pictures designs name are read from their files unless a reader is given")]
     public SceneRenderer(MetalMaterials library, int subjects = 8, Func<MaterialImage, IO<PixelFrame>>? opened = null) {
         (Library, _opened) = (library, opened ?? (static image => image.Open()));
         _streams = new ConcurrentLruBuilder<object, SceneStream>().WithCapacity(int.Max(subjects, LeastKept)).AsScopedCache().WithAtomicGetOrAdd().Build();
     }
 
-    [Description("Whether this device draws every shape by every method. One shaded plane is drawn on all of them")]
     public unsafe bool Supported => Library.Native.Retained(static address => MetalMaterials.Interface->scene_supported((material_library*)address));
 
     // --- [DRAWING]
 
-    [Description("One finished picture, for which nothing is kept. A still unless its sampling is stated")]
     public IO<SceneFrame> Draw(MaterialScene scene, SceneTarget target, SceneSampling? sampling = null, WorkPace? pace = null, Func<SceneFrame, IO<Unit>>? shown = null)
         => Apart(Lit(scene.Light, (renderer, lighting) => use(() => new SceneStream(Library, _opened))
             .Bind(stream => stream.Follow(new(renderer, scene, target, sampling ?? new(), pace ?? WorkPace.Shared) { Lighting = Some(lighting), Shown = shown }, stream.Ask())).Bracket()))
             .Bind(static frame => IO.lift(frame.ToFin(Errors.Cancelled)));
 
-    [Description("The picture of a subject that is turned, edited or refined, as a moving one unless its sampling is stated. A subject is one picture on screen, so a material shown in two places or sizes is two. It goes on from what the subject already holds, so samples gather until the scene changes, an edit forms again only what it reached, and a lamp that moves leaves the surroundings as they are. A newer call ends this one after the sample under way with the picture it made, and answers none where this one still waited. Each earlier picture goes to `shown`, which keeps it by retaining its lease. A host with a loop of its own states how many pictures a call draws before it answers, and calls again for the next")]
     public IO<Option<SceneFrame>> Follow(object subject, MaterialScene scene, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown = null, SceneSampling? sampling = null, WorkPace? pace = null, int steps = int.MaxValue)
         => (from stream in use(IO.lift(() => Kept(_streams, subject, _ => new SceneStream(Library, _opened))))
             from asked in IO.lift(() => stream.Value.Ask())
             from frame in Apart(Library.Renderer.Bind(renderer => stream.Value.Follow(new(renderer, scene, target, sampling ?? SceneSampling.Moving, pace ?? WorkPace.Shared) { Shown = shown, Steps = steps }, asked)))
             select frame).Bracket();
 
-    [Description("Surroundings of a rig as a scene is lit by them, for kernels of the caller. The maps leave out the sun of a panorama, which comes beside them as a lamp, dark where none stands out")]
     public IO<(shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> Surroundings(SceneLighting light)
         => Apart(Lit(light, static (_, lighting) => IO.lift(() => lighting.Environment)));
 
@@ -161,7 +143,6 @@ public sealed class SceneRenderer : IDisposable {
                 return held;
             });
 
-    [Description("Lets go of every subject. A picture under way still ends")]
     public void Dispose() {
         _closed = true;
         _streams.Clear();
@@ -170,7 +151,6 @@ public sealed class SceneRenderer : IDisposable {
 }
 
 internal sealed record SceneRequest(MetalRenderer Renderer, MaterialScene Scene, SceneTarget Target, SceneSampling Sampling, WorkPace Pace) {
-    [Description("Lighting shared with other pictures. None for one of the stream, which follows a lamp that moves")]
     internal Option<NativeLighting> Lighting { get; init; }
 
     internal Func<SceneFrame, IO<Unit>>? Shown { get; init; }
@@ -205,7 +185,6 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
     private Option<(MaterialScene Scene, SceneSampling Sampling, NativeHandle Texture)> _drawn;
     private CancellationTokenSource _latest = new();
 
-    [Description("Token of a new call, which ends when a newer one asks")]
     internal CancellationToken Ask() {
         CancellationTokenSource asked = new();
         CancellationToken token = asked.Token;
@@ -396,17 +375,16 @@ internal sealed unsafe class NativeScene : IDisposable {
 
     internal uint Samples(IMTLTexture radiance) => _native.Retained(address => MetalMaterials.Interface->scene_samples_read((material_scene*)address, (void*)(nint)radiance.Handle));
 
-    [Description("Samples the picture holds afterwards, whole ones also where the call was stopped")]
     internal Fin<uint> Render(ScenePicture picture, material_shot[] shots, NativeLighting lighting, WorkPace pace, CancellationToken stop)
         => picture.Parameters.Bind(stated => NativeCall.Watched(progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
             material_picture planes = stated;
             fixed (material_shot* first = shots) {
-                material_status status = MetalMaterials.Interface->scene_render(
+                scheduling_status status = MetalMaterials.Interface->scene_render(
                     (material_scene*)address, (material_lighting*)light, first, (nuint)shots.Length, &planes, pace.Parameters, cancelled, error);
-                bool holds = status is material_status.done or material_status.cancelled;
+                bool holds = status is scheduling_status.done or scheduling_status.cancelled;
                 uint samples = holds ? MetalMaterials.Interface->scene_samples_read((material_scene*)address, planes.radiance) : 0u;
                 GC.KeepAlive(picture);
-                return (holds ? material_status.done : status, samples);
+                return (holds ? scheduling_status.done : status, samples);
             }
         }, nameof(ScenePicture)))), stop));
 }

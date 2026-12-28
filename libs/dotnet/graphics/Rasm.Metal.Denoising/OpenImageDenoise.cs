@@ -1,5 +1,6 @@
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Commands;
@@ -10,10 +11,10 @@ namespace Rasm.Metal.Denoising;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class OpenImageDenoise : IDenoiser {
-    private static readonly Lazy<nint> s_interface = new(static () => {
-        denoising_interface* functions = NativeMethods.denoising_interface_resolve(NativeMethods.InterfaceDigest);
-        return functions is null ? throw new InvalidOperationException($"{nameof(denoising_interface)} rejected headers 0x{NativeMethods.InterfaceDigest:X16}") : (nint)functions;
-    });
+    private static readonly Lazy<nint> s_interface = new(static () =>
+        NativeMethods.denoising_interface_verify(NativeMethods.InterfaceDigest) is scheduling_status.done
+            ? (nint)NativeMethods.denoising_interface_read()
+            : throw new InvalidOperationException($"{nameof(denoising_interface)} rejected headers 0x{NativeMethods.InterfaceDigest:X16}"));
 
     private readonly NativeResource _filter;
 

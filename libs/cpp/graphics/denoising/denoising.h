@@ -77,39 +77,32 @@ typedef struct REFERENCE SENDABLE denoising_filter denoising_filter;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define DENOISING_OPERATIONS(OPERATION) \
-    OPERATION(filter_create, \
-        scheduling_status, \
-        (METAL_OBJECT(MTLCommandQueue) queue MEANING("Queue every request runs on, in order with the work the caller commits there. Frames on it wait behind a large picture, so a view that goes on " \
-                                                     "drawing keeps another. A picture drawn on another " \
-                                                     "queue, Metal 4 included, is awaited by a buffer committed here first that waits for its event"), \
-            denoising_filter* _Nullable* _Nonnull filter, \
-            void* _Nullable* _Nullable error)) \
-    OPERATION(filter_execute, \
-        scheduling_status, \
-        (denoising_filter * filter, const denoising_request* request, void* _Nullable* _Nullable error), \
-        MEANING("Puts the request on the queue behind the ones before it, so what the caller commits next sees the finished picture. Any thread may call. The first request of a kind with another " \
-                "size, " \
-                "format, quality or memory waits for the ones before it. An answer other than done leaves nothing in use, names the field at fault under SCHEDULING_ERROR_CONTROL_KEY, and finished " \
-                "is " \
-                "not called")) \
-    OPERATION(filter_reach_read, \
-        scheduling_status, \
-        (denoising_filter * filter, denoising_guides guides MEANING("How requests take their guides, as filtered ones read twice as far"), denoising_reach * reach, void* _Nullable* _Nullable error), \
-        MEANING("Answers how to clean a picture in windows, for the network that reads farthest. A window starts on the grid and goes on for the reach past the part kept of it, or to the edge of " \
-                "the " \
-                "picture. With one input_scale for all windows, the kept parts join as if the whole picture were cleaned. The call waits for the requests before it and builds a small network, so " \
-                "one " \
-                "answer serves every picture")) \
-    OPERATION(filter_destroy, void, (denoising_filter* _Nullable filter), MEANING("Returns at once and frees the filter when its requests have ended. The library has to stay loaded"))
+[[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") scheduling_status denoising_interface_verify(uint64_t digest);
 
-#define DENOISING_DECLARATION(name, result, parameters, ...) [[gnu::nothrow]] __VA_ARGS__ result denoising_##name parameters;
+[[gnu::nothrow]] MEANING("Creates a filter that submits each request to the supplied queue") scheduling_status denoising_filter_create(METAL_OBJECT(MTLCommandQueue) queue
+    MEANING("Queue every request runs on, in order with the work the caller commits there. Frames on it wait behind a large picture, so a view that goes on drawing keeps another. A picture drawn on "
+            "another queue, Metal 4 included, is awaited by a buffer committed here first that waits for its event"),
+    denoising_filter* _Nullable* _Nonnull filter,
+    void* _Nullable* _Nullable error);
 
-DENOISING_OPERATIONS(DENOISING_DECLARATION)
+[[gnu::nothrow]] MEANING("Puts the request on the queue behind the ones before it, so what the caller commits next sees the finished picture. Any thread may call. The first request of a kind with "
+                         "another size, format, quality or memory waits for the ones before it. An answer other than done leaves nothing in use, names the field at fault under "
+                         "SCHEDULING_ERROR_CONTROL_KEY, and finished is not called") scheduling_status
+denoising_filter_execute(denoising_filter* filter, const denoising_request* request, void* _Nullable* _Nullable error);
 
-#undef DENOISING_DECLARATION
+[[gnu::nothrow]] MEANING("Answers how to clean a picture in windows, for the network that reads farthest. A window starts on the grid and goes on for the reach past the part kept of it, or to the "
+                         "edge of the picture. With one input_scale for all windows, the kept parts join as if the whole picture were cleaned. The call waits for the requests before it and builds a "
+                         "small network, so one answer serves every picture") scheduling_status
+denoising_filter_reach_read(
+    denoising_filter* filter, denoising_guides guides MEANING("How requests take their guides, as filtered ones read twice as far"), denoising_reach* reach, void* _Nullable* _Nullable error);
 
-#define DENOISING_MEMBER(name, result, parameters, ...) result(*_Nonnull name) parameters;
+[[gnu::nothrow]] MEANING("Returns at once and frees the filter when its requests have ended. The library has to stay loaded") void denoising_filter_destroy(denoising_filter* _Nullable filter);
+
+// --- [RUNTIME]
+
+#define DENOISING_OPERATIONS(OPERATION) OPERATION(filter_create) OPERATION(filter_execute) OPERATION(filter_reach_read) OPERATION(filter_destroy)
+
+#define DENOISING_MEMBER(name) __typeof__(&denoising_##name) _Nonnull name;
 
 typedef struct denoising_interface {
     DENOISING_OPERATIONS(DENOISING_MEMBER)
@@ -117,9 +110,12 @@ typedef struct denoising_interface {
 
 #undef DENOISING_MEMBER
 
-[[gnu::nothrow]] const denoising_interface* _Nullable denoising_interface_resolve(uint64_t expected_digest);
+[[gnu::nothrow]] MEANING("Operations of this library, read after verifying its interface. Keep the library loaded until every handle it made is destroyed")
+const denoising_interface* denoising_interface_read(void);
 
-typedef __typeof__(&denoising_interface_resolve) denoising_interface_resolver;
+typedef __typeof__(&denoising_interface_verify) denoising_interface_verifier;
+
+typedef __typeof__(&denoising_interface_read) denoising_interface_reader;
 
 #pragma clang assume_nonnull end
 

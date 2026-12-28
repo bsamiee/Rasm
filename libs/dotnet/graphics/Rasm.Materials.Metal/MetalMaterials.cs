@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Metal;
 using ObjCRuntime;
@@ -16,7 +15,6 @@ namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Stages compiled for a GPU, those of a caller's own shader libraries among them, with what draws their materials. Without a device it reads and edits designs, and forms none")]
 public sealed unsafe class MetalMaterials : MaterialLibrary {
     private static readonly Lazy<nint> s_interface = new(static () => {
         const string library = "rasm-materials";
@@ -24,7 +22,8 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
             0 => NativeLibrary.Load(library, typeof(MetalMaterials).Assembly, searchPath: null),
             var bundled => bundled,
         };
-        return Matched(((delegate* unmanaged<ulong, material_interface*>)NativeLibrary.GetExport(image, nameof(NativeMethods.material_interface_resolve)))(NativeMethods.InterfaceDigest));
+        var verify = (delegate* unmanaged<ulong, scheduling_status>)NativeLibrary.GetExport(image, nameof(NativeMethods.material_interface_verify));
+        return Matched(verify(NativeMethods.InterfaceDigest), () => (nint)((delegate* unmanaged<material_interface*>)NativeLibrary.GetExport(image, nameof(NativeMethods.material_interface_read)))());
     });
 
     private static readonly Lazy<Fin<MetalMaterials>> s_default = new(static () => Open(Optional(MTLDevice.SystemDefault)).RunSafe());
@@ -35,7 +34,6 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
 
     public Option<IMTLDevice> Device { get; }
 
-    [Description("Draws this library's materials, for everyone who shares it")]
     public SceneRenderer Scenes { get; }
 
     private MetalMaterials(NativeResource native, Option<MetalRenderer> renderer, ShaderSources sources) : base(Interface, native, sources) {
@@ -54,18 +52,15 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
 
     // --- [OPENING]
 
-    [Description("The one for the GPU of this Mac")]
     public static new IO<MetalMaterials> Default => IO.lift(static () => s_default.Value);
 
-    [Description("The one a design belongs to, else the default, which forms designs of any other library")]
     public static new IO<MetalMaterials> For(MaterialDesign design) => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Match(Some: IO.pure, None: static () => Default);
 
-    [Description("With shader libraries of a caller's own, each with its listing beside it as JSON")]
     public static IO<MetalMaterials> Open(Option<IMTLDevice> device, PipelineFiles? pipelines = null, Seq<string> shaderLibraries = default) {
         PipelineFiles kept = pipelines ?? new();
         return Located((from shaders in use(static () => NativeCall.Shaders(typeof(MetalMaterials).Assembly))
                         from pins in use(static () => new PinnedMemory())
-                        from sources in ShaderSources.Read(pins, shaderLibraries, ShaderSources.Of(shaders.PositionPointer, checked((int)shaders.Length), pins, MaterialListing.Source))
+                        from sources in ShaderSources.Read(pins, shaderLibraries, ShaderSources.Of(new scheduling_shaders { bytes = shaders.PositionPointer, size = checked((nuint)shaders.Length) }, pins, MaterialListing.Source))
                         from library in Library(pins, sources)
                         select library).Bracket());
 

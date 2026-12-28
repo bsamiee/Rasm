@@ -62,8 +62,8 @@ ROWS(shading_light_mask);
 ROWS(shading_lamp);
 
 typedef struct SUBJECT(light) material_surroundings {
-    void* _Nullable panorama MEANING("Equirectangular scene in linear light");
-    void* _Nullable radiance MEANING("Weighted octahedral map with all levels in place of the panorama");
+    METAL_OBJECT(MTLTexture) _Nullable panorama MEANING("Equirectangular scene in linear light");
+    METAL_OBJECT(MTLTexture) _Nullable radiance MEANING("Weighted octahedral map with all levels in place of the panorama");
     shading_light_studio backdrop MEANING("Surroundings without a map");
     packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the map");
     packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance") USUAL(0.0F, 4.0F);
@@ -78,9 +78,9 @@ typedef struct MEANING("What lights a scene: lamps as they stand in it, what sta
         MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
                 "lights and surroundings alike, in shade and in mirrors, and is itself not in the picture");
     shading_lamp_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
-    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level");
-    void* _Nullable radiance
-        MEANING("Equal-area octahedral MTLTexture in linear light with sampling weights in alpha and all levels, as effect_sky_role_radiance gives it. Takes the place of a panorama");
+    METAL_OBJECT(MTLTexture) _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level");
+    METAL_OBJECT(MTLTexture)
+    _Nullable radiance MEANING("Equal-area octahedral MTLTexture in linear light with sampling weights in alpha and all levels, as effect_sky_role_radiance gives it. Takes the place of a panorama");
     shading_light_studio backdrop MEANING("Surroundings without a map");
     packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the map, all 0 for none");
     packed_float3 gain PARAMETER(parameter_unit_one,
@@ -106,7 +106,7 @@ typedef struct SUBJECT(light) material_surface {
     material_texel texel MEANING("Rows an array of baked rows leaves out, or the whole of an even surface");
     material_program* _Nullable program MEANING("Material the scene bakes over the extent, in place of given rows");
     const material_instance* _Nullable instance MEANING("Pictures and fields of this surface alone, null for those of the program");
-    void* _Nullable rows MEANING("Array texture of baked rows, null for an even surface");
+    METAL_OBJECT(MTLTexture) _Nullable rows MEANING("Array texture of baked rows, null for an even surface");
     const material_environment* _Nullable environment MEANING("Surroundings of the program, null for what the bake measures by itself");
     uint64_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size the maps cover before they repeat. 0 for the size of the shape, then the width the program shows itself at");
@@ -130,7 +130,7 @@ typedef struct SUBJECT(form) material_shape {
     float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of a cube's edges as a share of half its side, 0 for 0.1") USUAL(0.02F, 0.3F);
     packed_float3 center MEANING("Where the middle of a form, or the origin of a mesh, stands in the scene, in meters");
     packed_quaternion turn MEANING("Rotation about that place, all 0 for none");
-    void* _Nullable positions MEANING("Texture of points in meters with coverage in alpha, for material_form_positions");
+    METAL_OBJECT(MTLTexture) _Nullable positions MEANING("Texture of points in meters with coverage in alpha, for material_form_positions");
     const mesh_body* _Nullable mesh
         MEANING("Triangles of material_form_mesh, copied. One unit of its coordinates spans the maps, and a body without them takes the maps from the axis each triangle faces most");
     const material_strand_point* _Nullable points MEANING("Catmull-Rom control points of material_form_strands, copied");
@@ -195,25 +195,32 @@ typedef struct material_shot {
 } material_shot;
 
 typedef struct material_picture {
-    void* radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and any other in 16 or 32-bit float, both read and written by shaders. A "
-                           "denoised picture takes any format shaders write");
-    void* _Nullable reflected MEANING("Part of the radiance mirrored by the surface shown or by a pane before it, which moves with its image. Gathered as the radiance is, in a texture of the same "
-                                      "kind. A denoised picture has none");
-    void* _Nullable normals MEANING("Shading normal in the scene. This and every plane below is null where nobody reads it. All but the identities show the first surface that is no clear pane, "
-                                    "through the middle of each pixel, and are drawn as the picture starts anew");
-    void* _Nullable diffuse MEANING("Share of light the surface scatters, after the panes before it");
-    void* _Nullable specular MEANING("Share of light it mirrors straight on, after the panes before it");
-    void* _Nullable depths MEANING("Distance along the view in the coding of the shot");
-    void* _Nullable motions
+    METAL_OBJECT(MTLTexture)
+    radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and any other in 16 or 32-bit float, both read and written by shaders. A "
+                     "denoised picture takes any format shaders write");
+    METAL_OBJECT(MTLTexture)
+    _Nullable reflected MEANING("Part of the radiance mirrored by the surface shown or by a pane before it, which moves with its image. Gathered as the radiance is, in a texture of the same "
+                                "kind. A denoised picture has none");
+    METAL_OBJECT(MTLTexture)
+    _Nullable normals MEANING("Shading normal in the scene. This and every plane below is null where nobody reads it. All but the identities show the first surface that is no clear pane, "
+                              "through the middle of each pixel, and are drawn as the picture starts anew");
+    METAL_OBJECT(MTLTexture) _Nullable diffuse MEANING("Share of light the surface scatters, after the panes before it");
+    METAL_OBJECT(MTLTexture) _Nullable specular MEANING("Share of light it mirrors straight on, after the panes before it");
+    METAL_OBJECT(MTLTexture) _Nullable depths MEANING("Distance along the view in the coding of the shot");
+    METAL_OBJECT(MTLTexture)
+    _Nullable motions
         MEANING("Pixels right and down from this picture to the one before in the same radiance texture. Two lanes more, as in shading_motion_field_frame, hold the share of its history a "
                 "pixel keeps and the meters the surface stood farther away then");
-    void* _Nullable roughness;
-    void* _Nullable reflections MEANING("Meters from the surface to what the first surface met mirrors there, so a denoiser can follow a reflection past it. Below 0 where a pane mirrors something "
-                                        "nearer than the surface behind it");
-    void* _Nullable changes MEANING("1 where the shape seen changed its material or form since the picture before");
-    void* _Nullable identities
+    METAL_OBJECT(MTLTexture) _Nullable roughness;
+    METAL_OBJECT(MTLTexture)
+    _Nullable reflections MEANING("Meters from the surface to what the first surface met mirrors there, so a denoiser can follow a reflection past it. Below 0 where a pane mirrors something "
+                                  "nearer than the surface behind it");
+    METAL_OBJECT(MTLTexture) _Nullable changes MEANING("1 where the shape seen changed its material or form since the picture before");
+    METAL_OBJECT(MTLTexture)
+    _Nullable identities
         MEANING("Two 32-bit unsigned channels holding the object with its part, the material and the cut of the first surface met, panes too, as viewport_identity_packed lays them out");
-    void* _Nullable follows
+    METAL_OBJECT(MTLTexture)
+    _Nullable follows
         MEANING("Radiance texture this view was drawn into before, null for the same one. Motion counts from there, and a denoised view keeps its frames across textures, so it can go through a ring "
                 "of them. Shaded and traced light gathers in the texture itself and starts anew in another");
 } material_picture;
@@ -232,79 +239,67 @@ PRESET(material_sampling, quick) = {.method = material_method_traced, .samples =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define MATERIAL_SCENE_OPERATIONS(OPERATION, REQUEST) \
-    OPERATION(scene_supported, bool, (const material_library* library), MEANING("Whether this device draws every shape by every method. One shaded plane is drawn on all of them")) \
-    REQUEST(lighting_create, \
-        material_status, \
-        (material_library * library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
-        MEANING("Null takes the usual rig, the first look the listing gives a shading_light_rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has " \
-                "one alone. " \
-                "A " \
-                "refusal names its place, as lights[2].picture")) \
-    REQUEST(lighting_edit, \
-        material_status, \
-        (material_lighting * lighting, const material_light_sources* _Nullable sources, const material_error* _Nullable* _Nullable error), \
-        MEANING("Takes the sources as they are now. The map of the surroundings stays while its source and both sides do, and so do the levels of every texture it holds, so a moved " \
-                "lamp " \
-                "costs nothing on the GPU. A picture under way keeps the light it began with, and a failure leaves the lighting as it was")) \
-    OPERATION(lighting_sources_read, material_light_sources, (const material_lighting* lighting), MEANING("Sources a lighting stands at, whose lists live until its next edit")) \
-    OPERATION(lighting_environment_read, \
-        shading_light_environment, \
-        (const material_lighting* lighting, \
-            void* _Nullable* _Nullable radiance, \
-            void* _Nullable* _Nullable filtered, \
-            shading_light* _Nullable sun MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out")), \
-        MEANING("Maps of the surroundings without the sun of a panorama, which live until an edit replaces them")) \
-    OPERATION(lighting_destroy, void, (material_lighting* _Nullable lighting)) \
-    REQUEST(scene_create, \
-        material_status, \
-        (material_library * library, \
-            const material_shape* shapes, \
-            size_t count, \
-            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
-            material_scene* _Nullable* _Nonnull scene, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Bakes, copies and builds what the shapes state. The scene retains their programs and textures, and everything else can go when the call returns. A refusal names its place, as " \
-                "shapes[1].surfaces[0]")) \
-    REQUEST(scene_edit, \
-        material_status, \
-        (material_scene * scene, \
-            const material_shape* shapes, \
-            size_t count, \
-            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Takes the shapes as they are now and keeps every bake and form that stays the same, so a moved shape costs its place alone and shapes stated again cost nothing. The first shape of " \
-                "an object follows the first of that " \
-                "object before, the second the second. A surface whose program or instance changes goes on from its first changed stage at the next change, as long as a quarter of the free memory " \
-                "holds what came before it. A failure leaves the scene as it was")) \
-    OPERATION(scene_bounds_read, material_bounds, (const material_scene* scene), MEANING("Least and most corner in meters")) \
-    OPERATION(scene_shot_read, \
-        material_shot, \
-        (const material_scene* scene, material_view view, float aspect MEANING("Width of the picture over its height")), \
-        MEANING("Usual shot that frames the scene from a direction")) \
-    REQUEST(scene_render, \
-        material_status, \
-        (material_scene * scene, \
-            const material_lighting* _Nullable lighting MEANING("Null for the usual rig"), \
-            const material_shot* shots MEANING("Pictures side by side from the left, each of one width"), \
-            size_t count, \
-            const material_picture* picture, \
-            scheduling_pace pace, \
-            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the sample in flight"), \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Returns once the picture is whole, or with material_status_cancelled and the whole samples it reached, which scene_samples_read counts and the next call goes on from. Shaded and " \
-                "traced samples add to those the radiance texture holds until a shape, the lights, the camera or the shot changes, which starts them anew. A " \
-                "denoised picture carries its history through all of these, and through the sizes a window passes on its way to another. Where no shape stands the picture shows the surroundings " \
-                "with no " \
-                "coverage")) \
-    OPERATION(scene_samples_read, \
-        uint32_t, \
-        (const material_scene* scene, void* radiance), \
-        MEANING("Samples a texture holds of its last picture, 0 for one this scene never drew. A denoised picture counts those it gathered at rest, and is finished at the number its sampling " \
-                "states")) \
-    OPERATION(scene_destroy, void, (material_scene* _Nullable scene))
+[[gnu::nothrow]] MEANING("Whether this device draws every shape by every method. One shaded plane is drawn on all of them") bool material_scene_supported(const material_library* library);
 
-MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION, MATERIAL_DECLARATION)
+[[gnu::nothrow]] MEANING("Null takes the usual rig, the first look the listing gives a shading_light_rig, at the size of the scene. The lighting retains its textures and makes the levels of any that "
+                         "has one alone. A refusal names its place, as lights[2].picture") scheduling_status
+material_lighting_create(material_library* library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Takes the sources as they are now. The map of the surroundings stays while its source and both sides do, and so do the levels of every texture it holds, so a moved lamp "
+                         "costs nothing on the GPU. A picture under way keeps the light it began with, and a failure leaves the lighting as it was") scheduling_status
+material_lighting_edit(material_lighting* lighting, const material_light_sources* _Nullable sources, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Sources a lighting stands at, whose lists live until its next edit") material_light_sources material_lighting_sources_read(const material_lighting* lighting);
+
+[[gnu::nothrow]] MEANING("Maps of the surroundings without the sun of a panorama, which live until an edit replaces them") shading_light_environment material_lighting_environment_read(
+    const material_lighting* lighting,
+    METAL_OBJECT(MTLTexture) _Nullable* _Nullable radiance,
+    METAL_OBJECT(MTLTexture) _Nullable* _Nullable filtered,
+    shading_light* _Nullable sun MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out"));
+
+[[gnu::nothrow]] MEANING("Releases the lighting and its references to the environment maps") void material_lighting_destroy(material_lighting* _Nullable lighting);
+
+[[gnu::nothrow]] MEANING("Bakes, copies and builds what the shapes state. The scene retains their programs and textures, and everything else can go when the call returns. A refusal names its place, "
+                         "as shapes[1].surfaces[0]") scheduling_status
+material_scene_create(material_library* library,
+    const material_shape* shapes,
+    size_t count,
+    const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"),
+    material_scene* _Nullable* _Nonnull scene,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Takes the shapes as they are now and keeps every bake and form that stays the same, so a moved shape costs its place alone and shapes stated again cost nothing. The first "
+                         "shape of an object follows the first of that object before, the second the second. A surface whose program or instance changes goes on from its first changed stage at the "
+                         "next change, as long as a quarter of the free memory holds what came before it. A failure leaves the scene as it was") scheduling_status
+material_scene_edit(material_scene* scene,
+    const material_shape* shapes,
+    size_t count,
+    const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"),
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Least and most corner in meters") material_bounds material_scene_bounds_read(const material_scene* scene);
+
+[[gnu::nothrow]] MEANING("Usual shot that frames the scene from a direction") material_shot material_scene_shot_read(
+    const material_scene* scene, material_view view, float aspect MEANING("Width of the picture over its height"));
+
+[[gnu::nothrow]]
+MEANING("Returns once the picture is whole, or with scheduling_status_cancelled and the whole samples it reached, which scene_samples_read counts and the next call goes on from. Shaded and traced "
+        "samples add to those the radiance texture holds until a shape, the lights, the camera or the shot changes, which starts them anew. A denoised picture carries its history through all of "
+        "these, and through the sizes a window passes on its way to another. Where no shape stands the picture shows the surroundings with no coverage") scheduling_status
+material_scene_render(material_scene* scene,
+    const material_lighting* _Nullable lighting MEANING("Null for the usual rig"),
+    const material_shot* shots MEANING("Pictures side by side from the left, each of one width"),
+    size_t count,
+    const material_picture* picture,
+    scheduling_pace pace,
+    const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the sample in flight"),
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]]
+MEANING("Samples a texture holds of its last picture, 0 for one this scene never drew. A denoised picture counts those it gathered at rest, and is finished at the number its sampling states") uint32_t
+material_scene_samples_read(const material_scene* scene, METAL_OBJECT(MTLTexture) radiance);
+
+[[gnu::nothrow]] MEANING("Releases the scene and the samples it has accumulated") void material_scene_destroy(material_scene* _Nullable scene);
 
 #pragma clang assume_nonnull end
 

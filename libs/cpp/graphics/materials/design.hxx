@@ -53,9 +53,9 @@ struct Built {
 
 auto built(const Catalog& catalog, const Document& document) -> std::expected<Built, Refusal>;
 
-auto bound(const material_design& design, std::span<void* _Nullable const> textures, std::size_t count) -> std::expected<Built, Refusal>;
+auto bound(const material_design& design, const material_instance& instance) -> std::expected<Built, Refusal>;
 
-auto textured(Built made, std::span<void* _Nullable const> textures) -> Built;
+auto textured(Built made, const material_instance& instance) -> Built;
 
 auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, Refusal>;
 

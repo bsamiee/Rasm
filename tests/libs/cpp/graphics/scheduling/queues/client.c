@@ -50,7 +50,7 @@ int main(void) {
     const bool ran = queue != NULL && size > 0U && size <= sizeof storage && graphics_session_open(queue, NULL, &session, NULL) == scheduling_status_done
                      && graphics_session_run(session, &operation, 1U, NULL, NULL) == scheduling_status_done;
     const bool summed = ran && memcmp(buffer_contents(sums, sel_registerName("contents"))->values, expected, sizeof expected) == 0;
-    graphics_session_close(session);
+    graphics_session_destroy(session);
     const uint64_t digest = graphics_interface_digest;
     const bool paired = graphics_interface_verify(digest) == scheduling_status_done && graphics_interface_verify(digest ^ 1U) == scheduling_status_unsupported;
     return summed && paired ? EXIT_SUCCESS : ((void)fprintf(stderr, "ran: %d, right sums: %d, headers of this library alone: %d\n", ran, summed, paired), EXIT_FAILURE);

@@ -118,16 +118,16 @@ graphics_session_run(graphics_session* session, const graphics_operation* operat
 graphics_session_record(
     graphics_session* session, const graphics_operation* operations, size_t count, scheduling_commands* commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] scheduling_usage graphics_session_usage_read(const graphics_session* session);
+[[gnu::nothrow]] MEANING("Time and peak memory recorded by the session") scheduling_usage graphics_session_usage_read(const graphics_session* session);
 
-[[gnu::nothrow]] MEANING("Streams, shaders and pictures made with the session stay valid") void graphics_session_close(graphics_session* _Nullable session);
+[[gnu::nothrow]] MEANING("Streams, shaders and pictures made with the session stay valid") void graphics_session_destroy(graphics_session* _Nullable session);
 
 // --- [SHADERS]
 
 [[gnu::nothrow]] MEANING("Reads a compiled shader library of the caller, whose functions its own plans name") scheduling_status graphics_shaders_create(
     graphics_session* session, const scheduling_shaders* source, graphics_shaders* _Nullable* _Nonnull shaders, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void graphics_shaders_destroy(graphics_shaders* _Nullable shaders);
+[[gnu::nothrow]] MEANING("Releases the compiled shader library") void graphics_shaders_destroy(graphics_shaders* _Nullable shaders);
 
 // --- [STREAMS]
 
@@ -149,7 +149,7 @@ MEANING("Has the next frame go on from what a stream left behind any frame, in t
         "the frame after next. A pair whose identity is not the one the plan of the next frame states starts again") void
 graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* kept, size_t count);
 
-[[gnu::nothrow]] void graphics_stream_destroy(graphics_stream* _Nullable stream);
+[[gnu::nothrow]] MEANING("Releases the stream and the frame resources it holds") void graphics_stream_destroy(graphics_stream* _Nullable stream);
 
 #pragma clang assume_nonnull end
 

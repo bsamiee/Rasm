@@ -86,52 +86,47 @@ typedef struct material_search_match_list {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define MATERIAL_SEARCH_OPERATIONS(OPERATION) \
-    OPERATION(search_create, \
-        material_status, \
-        (const material_library* library, \
-            const material_search_entry* _Nullable entries MEANING("Materials found beside those of the library, as a person's own. Copied"), \
-            size_t count, \
-            material_search* _Nullable* _Nonnull search, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Gathers the words of every look, chain and entry once, for any number of queries from any thread. It retains the library")) \
-    OPERATION(search_find, \
-        material_status, \
-        (const material_search* search, \
-            const char* text, \
-            size_t size, \
-            float least MEANING("Share of the best score a match keeps its place at, 0 for every look that answers a word"), \
-            material_matches* _Nullable* _Nonnull matches, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Ranks what answers the words of a text. A text without words gives every look and entry in order. The matches outlive the search")) \
-    OPERATION(matches_rank, \
-        material_status, \
-        (const material_matches* matches, \
-            const imaging_appearance_measurement* _Nullable const* _Nonnull looks MEANING("Look of each match in their order, null for one nobody measured"), \
-            const material_likeness* likeness, \
-            float least MEANING("As search_find takes it"), \
-            material_matches* _Nullable* _Nonnull ranked, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Ranks matches by how alike they look to a picture, which weighs as much as a word that names a single material, beside the words they answer")) \
-    OPERATION(matches_read, material_search_match_list, (const material_matches* matches), MEANING("Reads the list without copying it. It lives as long as the matches")) \
-    OPERATION(matches_destroy, void, (material_matches* _Nullable matches)) \
-    OPERATION(search_destroy, void, (material_search* _Nullable search)) \
-    OPERATION(appearance_measure, \
-        material_status, \
-        (const packed_float4* pixels MEANING("Rows from the top, a color in linear Rec.709 and then how far the pixel counts, 0 for one to leave out"), \
-            uint32_t columns, \
-            uint32_t rows, \
-            float width MEANING("Real width of the picture in meters, 0 when unknown"), \
-            imaging_appearance_measurement* measured, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Measures how a picture looks, as the looks of a library are measured. It reads patterns from 4 to 128 pixels across, so a photograph is averaged down to a few hundred pixels " \
-                "first")) \
-    OPERATION(appearance_compare, \
-        imaging_appearance_difference, \
-        (const imaging_appearance_measurement* first, const imaging_appearance_measurement* second, imaging_appearance_comparison comparison), \
-        MEANING("Tells how far the colors and the patterns of two pictures are apart, and the light, size and turn between them"))
+[[gnu::nothrow]] MEANING("Gathers the words of every look, chain and entry once, for any number of queries from any thread. It retains the library") scheduling_status material_search_create(
+    const material_library* library,
+    const material_search_entry* _Nullable entries MEANING("Materials found beside those of the library, as a person's own. Copied"),
+    size_t count,
+    material_search* _Nullable* _Nonnull search,
+    void* _Nullable* _Nullable error);
 
-MATERIAL_SEARCH_OPERATIONS(MATERIAL_DECLARATION)
+[[gnu::nothrow]] MEANING("Ranks what answers the words of a text. A text without words gives every look and entry in order. The matches outlive the search") scheduling_status material_search_find(
+    const material_search* search,
+    const char* text,
+    size_t size,
+    float least MEANING("Share of the best score a match keeps its place at, 0 for every look that answers a word"),
+    material_matches* _Nullable* _Nonnull matches,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Ranks matches by how alike they look to a picture, which weighs as much as a word that names a single material, beside the words they answer") scheduling_status
+material_matches_rank(const material_matches* matches,
+    const imaging_appearance_measurement* _Nullable const* _Nonnull looks MEANING("Look of each match in their order, null for one nobody measured"),
+    const material_likeness* likeness,
+    float least MEANING("As search_find takes it"),
+    material_matches* _Nullable* _Nonnull ranked,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Reads the list without copying it. It lives as long as the matches") material_search_match_list material_matches_read(const material_matches* matches);
+
+[[gnu::nothrow]] MEANING("Releases the matches, their scores and words") void material_matches_destroy(material_matches* _Nullable matches);
+
+[[gnu::nothrow]] MEANING("Releases the index. Matches already found stay valid") void material_search_destroy(material_search* _Nullable search);
+
+[[gnu::nothrow]]
+MEANING("Measures how a picture looks, as the looks of a library are measured. It reads patterns from 4 to 128 pixels across, so a photograph is averaged down to a few hundred pixels first")
+scheduling_status
+material_appearance_measure(const packed_float4* pixels MEANING("Rows from the top, a color in linear Rec.709 and then how far the pixel counts, 0 for one to leave out"),
+    uint32_t columns,
+    uint32_t rows,
+    float width MEANING("Real width of the picture in meters, 0 when unknown"),
+    imaging_appearance_measurement* measured,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Tells how far the colors and the patterns of two pictures are apart, and the light, size and turn between them") imaging_appearance_difference material_appearance_compare(
+    const imaging_appearance_measurement* first, const imaging_appearance_measurement* second, imaging_appearance_comparison comparison);
 
 #pragma clang assume_nonnull end
 

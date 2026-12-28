@@ -39,11 +39,10 @@ namespace graphics::materials {
 // --- [REFUSALS]
 
 struct Refusal : scheduling::Failure {
-    explicit(false) Refusal(scheduling::Failure held, material_refusal reason = material_refusal_none, std::array<double, 2U> limits = {})
-        : Failure{std::move(held)}, kind{reason}, fits{limits} {}
+    explicit(false) Refusal(scheduling::Failure held, material_refusal reason = material_refusal_none)
+        : Failure{std::move(held)}, kind{reason} {}
 
     material_refusal kind;
-    std::array<double, 2U> fits;
 };
 
 // --- [VALUES]
@@ -225,7 +224,7 @@ auto index_of(std::string_view token) -> std::optional<std::size_t>;
 
 // --- [REFUSING]
 
-auto refused(material_refusal kind, const std::string& place, std::string_view reason, std::array<double, 2U> fits = {}) -> std::unexpected<Refusal>;
+auto refused(material_refusal kind, const std::string& place, std::string_view reason, std::array<double, 2U> fits = {}, double value = 0.0, std::uint32_t row = 0U) -> std::unexpected<Refusal>;
 
 auto unfit(const glz::generic& value, const std::string& place, std::string_view reason) -> std::unexpected<Refusal>;
 
@@ -385,7 +384,7 @@ auto alike(const material_parameter& parameter, const Value& one, const Value& o
 
 // --- [BOUNDARY]
 
-auto answered(std::optional<const material_error* _Nullable&> error, std::expected<void, Refusal> outcome) noexcept -> material_status;
+auto answered(std::optional<void* _Nullable&> error, std::expected<void, Refusal> outcome) noexcept -> scheduling_status;
 
 }
 

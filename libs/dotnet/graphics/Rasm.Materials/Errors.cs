@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 
 namespace Rasm.Materials;
@@ -25,22 +24,19 @@ public sealed partial class MaterialReason : IFaultReason {
 
     public string Message { get; }
 
-    [Description("Names a file that is not there")]
     internal static IO<T> Found<T>(string path, IO<T> read) => read.MapFail(error => IsAbsent(error) ? Fault.Of(Missing, path, inner: error) : error);
 
     internal static bool IsAbsent(Error error) => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>();
 }
 
-[Description("Place in a design that an edit got wrong, with the limits it broke where it is a number")]
 public sealed record MaterialRefusal(string Place) {
     public Option<(double Least, double Most)> Limits { get; init; }
     public Option<DateTimeOffset> Approved { get; init; }
 
-    [Description("What an edit or a design got wrong, none where the failure is of another kind")]
-    internal static unsafe Option<Error> Of(material_error* error) {
-        MaterialRefusal subject = new(MaterialLibrary.Text(error->place)) { Limits = error->refusal is material_refusal.outside ? Some((error->least, error->most)) : None };
-        Error cause = Error.New(MaterialLibrary.Text(error->message));
-        return (error->refusal switch {
+    internal static unsafe Option<Error> Of(material_diagnostic error) {
+        MaterialRefusal subject = new(MaterialLibrary.Text(error.place)) { Limits = error.refusal is material_refusal.outside ? Some((error.least, error.most)) : None };
+        Error cause = Error.New(MaterialLibrary.Text(error.message));
+        return (error.refusal switch {
             material_refusal.none => Option<MaterialReason>.None,
             material_refusal.malformed => MaterialReason.Malformed,
             material_refusal.absent => MaterialReason.Absent,

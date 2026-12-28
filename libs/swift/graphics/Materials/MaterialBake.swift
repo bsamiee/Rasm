@@ -41,7 +41,7 @@ public enum MaterialLanes: Sendable {
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_plane {
             let stated = try lanes.record
-            return try unsafe material_plane(texture: library.opaque(texture), lanes: stated.lanes, lane_count: stated.count, reserved: 0, light: arena.stored(light))
+            return try unsafe material_plane(texture: library.unretained(texture), lanes: stated.lanes, lane_count: stated.count, reserved: 0, light: arena.stored(light))
         }
     }
 
@@ -55,7 +55,7 @@ public enum MaterialLanes: Sendable {
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_window {
             var window = unsafe material_window()
             unsafe (window.planes, window.plane_count) = try arena.lowered(planes, in: library)
-            unsafe window.rows = try rows.map(library.opaque)
+            unsafe window.rows = try rows.map(library.unretained)
             unsafe window.row_mask = rows == nil ? 0 : rowMask
             unsafe window.first = first
             unsafe window.reduction = reduction
@@ -82,7 +82,7 @@ public enum MaterialLanes: Sendable {
         public var face: UInt32 = 0
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_instance {
-            let held = try unsafe textures.map { texture throws(RenderingError) in try unsafe texture.map(library.opaque) }
+            let held = try unsafe textures.map { texture throws(RenderingError) in try unsafe texture.map(library.unretained) }
             let walls = unsafe walls.map { wall in unsafe wall.record(in: arena) }
             let own =
                 unsafe walls.isEmpty
@@ -161,7 +161,7 @@ public enum MaterialLanes: Sendable {
         let arena = RecordArena()
         defer { withExtendedLifetime((self, window, arena, commands)) {} }
         let record = try unsafe arena.copy(CollectionOfOne(window.record(in: library, arena: arena)))
-        try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, record, Unmanaged.passUnretained(commands as AnyObject).toOpaque(), 0, nil, nil, error) }
+        try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, record, commands, 0, nil, nil, error) }
     }
 
     @concurrent public func maps(

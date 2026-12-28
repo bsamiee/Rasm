@@ -71,15 +71,16 @@ typedef struct material_placement {
 
 typedef struct material_domain {
     material_placement placement;
-    void* _Nullable positions MEANING("Texture of points in meters with coverage in alpha, null for a plane. Past the border of a chart it can hold the point the surface goes on at with an alpha "
-                                      "below 0. That texel is formed too "
-                                      "and reports a coverage of 0, so both sides of a seam agree near and far");
-    void* _Nullable charts
-        MEANING("Integer texture numbering the chart of each texel, null where all texels join. A texel past a border has the number of the chart it lies past, so only the coverage in "
-                "positions tells whether a chart covers it. The top bit, 0x80000000, is set where the picture of a chart lies mirrored over the surface, seen from outside in the "
-                "right-handed coordinates of positions, and tells the bake which side is out. mesh_sites_read sets it for the shape, so a host that states positions of a "
-                "placement whose frame mirrors turns it over");
-    void* _Nullable slots MEANING("Integer texture naming the material of each texel, so several programs share one texture of positions. Null forms every covered texel");
+    METAL_OBJECT(MTLTexture)
+    _Nullable positions MEANING("Texture of points in meters with coverage in alpha, null for a plane. Past the border of a chart it can hold the point the surface goes on at with an alpha "
+                                "below 0. That texel is formed too "
+                                "and reports a coverage of 0, so both sides of a seam agree near and far");
+    METAL_OBJECT(MTLTexture)
+    _Nullable charts MEANING("Integer texture numbering the chart of each texel, null where all texels join. A texel past a border has the number of the chart it lies past, so only the coverage in "
+                             "positions tells whether a chart covers it. The top bit, 0x80000000, is set where the picture of a chart lies mirrored over the surface, seen from outside in the "
+                             "right-handed coordinates of positions, and tells the bake which side is out. mesh_sites_read sets it for the shape, so a host that states positions of a "
+                             "placement whose frame mirrors turns it over");
+    METAL_OBJECT(MTLTexture) _Nullable slots MEANING("Integer texture naming the material of each texel, so several programs share one texture of positions. Null forms every covered texel");
     const imaging_continuation* _Nullable continuations
         MEANING("Where the surface goes on past the border of each chart, the rows of mesh_atlas_continue, copied when the bake is made. The water of a storm and all it carries then run on there. "
                 "Null ends them at the border");
@@ -114,7 +115,7 @@ typedef struct material_grouping {
 } material_grouping;
 
 typedef struct material_outline {
-    void* _Nullable mask MEANING("Picture of drawn units, as slabs, cobbles or letters, in the size of the domain");
+    METAL_OBJECT(MTLTexture) _Nullable mask MEANING("Picture of drawn units, as slabs, cobbles or letters, in the size of the domain");
     const material_drawing* _Nullable drawing MEANING("Outlines of the units and a row for each, copied when the bake is made. Exactly one of mask and drawing is given");
     uint32_t channel PARAMETER(parameter_unit_one, 0, 3, "Channel of the mask");
     float level PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Coverage at the edge, 0 for one half");
@@ -145,7 +146,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_supply_basis :
 } material_supply_basis;
 
 typedef struct material_supply {
-    void* texture MEANING("What is known of the surface, spanning the domain at a size of its own. Where it holds no number, or 0 for a name, nothing is known");
+    METAL_OBJECT(MTLTexture) texture MEANING("What is known of the surface, spanning the domain at a size of its own. Where it holds no number, or 0 for a name, nothing is known");
     material_lane lanes
         MEANING("Lanes of the stored properties each channel holds. A lane of coverage is the share of the place the others hold on, whose values go on past it. geometry_normal is a normal "
                 "map alone, y up, whose heights are found where no supply gives a height. A region, an element, a lot or another name is a whole number of an unsigned texture")[4];
@@ -187,7 +188,7 @@ typedef struct material_environment {
 // --- [OUTPUTS]
 
 typedef struct material_plane {
-    void* texture MEANING("Texture of the output size, in any format compute shaders write, that no other queue uses during the bake");
+    METAL_OBJECT(MTLTexture) texture MEANING("Texture of the output size, in any format compute shaders write, that no other queue uses during the bake");
     material_lane lanes MEANING("What each channel holds. Channels past them hold 0, and 1 in alpha")[4];
     uint32_t lane_count MEANING("Channels stated, 0 for every lane of the property the first one names, in its range");
     uint32_t reserved;
@@ -197,7 +198,7 @@ typedef struct material_plane {
 typedef struct material_window {
     const material_plane* _Nullable planes;
     size_t plane_count;
-    void* _Nullable rows MEANING("Array texture receiving rows of material_texel, one slice for each bit set in row_mask");
+    METAL_OBJECT(MTLTexture) _Nullable rows MEANING("Array texture receiving rows of material_texel, one slice for each bit set in row_mask");
     uint64_t row_mask;
     shading_kernel_origin first MEANING("First source texel of the window. The rows and every plane have the same output width and height");
     uint32_t reduction MEANING("Source texels per side of each output texel, 0 or 1 for native size. Each square must fit inside the domain and the working memory");
@@ -221,81 +222,74 @@ typedef struct material_cost {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define MATERIAL_BAKE_OPERATIONS(OPERATION) \
-    OPERATION(daylight_read, packed_float3, (const shading_surface_properties* surface), MEANING("Light given off by a fluorescent body in unit daylight, in linear Rec.709")) \
-    OPERATION(lamp_response, \
-        void, \
-        (float temperature, size_t count, const float* bodies, float* gains, float* colors), \
-        MEANING("Response to a thermal lamp in kelvin, or daylight filtered to its color at zero. For each linear Rec.709 color, yield and band in micrometers, gives the gain per lamp primary. The " \
-                "seven columns that follow give the colors of primaries and metamers at unit luminance")) \
-    OPERATION(program_domain_read, \
-        material_domain, \
-        (const material_program* program, float width MEANING("Meters the domain spans, 0 for the width the program shows itself at"), uint32_t columns, uint32_t rows), \
-        MEANING("Repeating domain a program is usually baked on: square texels, an eighth of the shorter side to cut over, a fourth of that to blend over, and every spacing free to close it")) \
-    OPERATION(program_radii_read, \
-        size_t, \
-        (const material_program* program, float* _Nullable radii, size_t capacity), \
-        MEANING("Radii in meters a program reads the convexity within, the least first, so a host measures an object at those alone. Gives how many there are, also past the capacity")) \
-    OPERATION(bake_create, \
-        material_status, \
-        (material_program * program, \
-            const material_instance* _Nullable instance MEANING("Pictures and fields of this surface alone, null for those of the program"), \
-            const material_domain* domain, \
-            const material_environment* _Nullable environment, \
-            float memory MEANING("Share of the device's free memory the bake may hold, 0 for a quarter"), \
-            scheduling_pace pace, \
-            material_bake* _Nullable* _Nonnull bake, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Plans the parts of a domain and forms nothing yet. The bake retains the program and every texture it was given and copies the rest, so all records can go when the call returns. " \
-                "Its calls can come from any thread, one at a time")) \
-    OPERATION(bake_cost_read, material_cost, (const material_bake* bake), MEANING("What a write will hold and how long it takes. The one call that can run beside another on the same bake")) \
-    OPERATION(bake_edit, \
-        material_status, \
-        (material_bake * bake, \
-            material_program * program, \
-            const material_instance* _Nullable instance, \
-            const material_environment* _Nullable environment MEANING("Null keeps the surroundings it has"), \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Goes on with an edited program or instance, or with surroundings measured anew, copied as in bake_create. What the stages before the first change found stays as long as it fits. " \
-                "New " \
-                "surroundings leave the relief a maker formed, up to the first stage of wear. An unfinished window ends")) \
-    OPERATION(bake_measure, \
-        material_status, \
-        (material_bake * bake, \
-            uint64_t row_mask MEANING("Rows a caller may store, 0 for all. The sky and the convexity are measured only where their rows are asked for"), \
-            uint32_t parts MEANING("Most parts to form before returning, 0 for all"), \
-            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
-            double* _Nullable share MEANING("Share done, written as it advances, 1 once the measure is whole"), \
-            material_measure* measure MEANING("Written once the share is 1"), \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Finds which rows vary over the domain and between which values, so a caller stores no others. The finished surface stays for the next write as long as it fits")) \
-    OPERATION(bake_write, \
-        material_status, \
-        (material_bake * bake, \
-            const material_window* window, \
-            void* _Nullable commands MEANING("Open MTLCommandBuffer that takes the whole window, null to run it. Every stage must have run before and the window fit the pace"), \
-            uint32_t parts MEANING("Most parts to write before returning, 0 for all"), \
-            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
-            double* _Nullable share MEANING("Share of the window done, written as it advances"), \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Goes on with the window of the last call where it states the same outputs, or starts another. A call that was stopped has let go of every texture, and the next one goes on where " \
-                "it stopped. After any other failure the next call starts its window over")) \
-    OPERATION(bake_compare, \
-        material_status, \
-        (material_bake * bake, \
-            material_program * other MEANING("Program of the same library to form beside that of the bake"), \
-            const material_instance* _Nullable instance MEANING("Pictures, fields and numbers of the other surface alone, null for those of its program"), \
-            const material_threshold* _Nullable least MEANING("Null for the usual one"), \
-            void* difference MEANING("Texture of the size of the domain, in any floating point format compute shaders write. Its first channel takes the change in steps a person just sees"), \
-            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
-            double* _Nullable share MEANING("Share done, written as it advances"), \
-            material_difference* found, \
-            const material_error* _Nullable* _Nullable error), \
-        MEANING("Forms the domain with two programs and finds where a person sees them differ. Both are closed along the cuts of the bake, so a repeating tile differs only where its material does. " \
-                "The bake goes on with its own program. An unfinished window ends, and a call that was stopped starts over")) \
-    OPERATION(bake_destroy, void, (material_bake* _Nullable bake))
+[[gnu::nothrow]] MEANING("Light given off by a fluorescent body in unit daylight, in linear Rec.709") packed_float3 material_daylight_read(const shading_surface_properties* surface);
 
-MATERIAL_BAKE_OPERATIONS(MATERIAL_DECLARATION)
+[[gnu::nothrow]] MEANING("Response to a thermal lamp in kelvin, or daylight filtered to its color at zero. For each linear Rec.709 color, yield and band in micrometers, gives the gain per lamp "
+                         "primary. The seven columns that follow give the colors of primaries and metamers at unit luminance") void
+material_lamp_response(float temperature, size_t count, const float* bodies, float* gains, float* colors);
+
+[[gnu::nothrow]]
+MEANING("Repeating domain a program is usually baked on: square texels, an eighth of the shorter side to cut over, a fourth of that to blend over, and every spacing free to close it") material_domain
+material_program_domain_read(const material_program* program, float width MEANING("Meters the domain spans, 0 for the width the program shows itself at"), uint32_t columns, uint32_t rows);
+
+[[gnu::nothrow]] MEANING("Radii in meters a program reads the convexity within, the least first, so a host measures an object at those alone. Gives how many there are, also past the capacity") size_t
+material_program_radii_read(const material_program* program, float* _Nullable radii, size_t capacity);
+
+[[gnu::nothrow]] MEANING("Plans the parts of a domain and forms nothing yet. The bake retains the program and every texture it was given and copies the rest, so all records can go when the call "
+                         "returns. Its calls can come from any thread, one at a time") scheduling_status
+material_bake_create(material_program* program,
+    const material_instance* _Nullable instance MEANING("Pictures and fields of this surface alone, null for those of the program"),
+    const material_domain* domain,
+    const material_environment* _Nullable environment,
+    float memory MEANING("Share of the device's free memory the bake may hold, 0 for a quarter"),
+    scheduling_pace pace,
+    material_bake* _Nullable* _Nonnull bake,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("What a write will hold and how long it takes. The one call that can run beside another on the same bake") material_cost material_bake_cost_read(const material_bake* bake);
+
+[[gnu::nothrow]] MEANING("Goes on with an edited program or instance, or with surroundings measured anew, copied as in bake_create. What the stages before the first change found stays as long as it "
+                         "fits. New surroundings leave the relief a maker formed, up to the first stage of wear. An unfinished window ends") scheduling_status
+material_bake_edit(material_bake* bake,
+    material_program* program,
+    const material_instance* _Nullable instance,
+    const material_environment* _Nullable environment MEANING("Null keeps the surroundings it has"),
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]]
+MEANING("Finds which rows vary over the domain and between which values, so a caller stores no others. The finished surface stays for the next write as long as it fits") scheduling_status
+material_bake_measure(material_bake* bake,
+    uint64_t row_mask MEANING("Rows a caller may store, 0 for all. The sky and the convexity are measured only where their rows are asked for"),
+    uint32_t parts MEANING("Most parts to form before returning, 0 for all"),
+    const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"),
+    double* _Nullable share MEANING("Share done, written as it advances, 1 once the measure is whole"),
+    material_measure* measure MEANING("Written once the share is 1"),
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Goes on with the window of the last call where it states the same outputs, or starts another. A call that was stopped has let go of every texture, and the next one goes on "
+                         "where it stopped. After any other failure the next call starts its window over") scheduling_status
+material_bake_write(material_bake* bake,
+    const material_window* window,
+    METAL_OBJECT(MTLCommandBuffer) _Nullable commands MEANING("Open MTLCommandBuffer that takes the whole window, null to run it. Every stage must have run before and the window fit the pace"),
+    uint32_t parts MEANING("Most parts to write before returning, 0 for all"),
+    const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"),
+    double* _Nullable share MEANING("Share of the window done, written as it advances"),
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Forms the domain with two programs and finds where a person sees them differ. Both are closed along the cuts of the bake, so a repeating tile differs only where its "
+                         "material does. The bake goes on with its own program. An unfinished window ends, and a call that was stopped starts over") scheduling_status
+material_bake_compare(material_bake* bake,
+    material_program* other MEANING("Program of the same library to form beside that of the bake"),
+    const material_instance* _Nullable instance MEANING("Pictures, fields and numbers of the other surface alone, null for those of its program"),
+    const material_threshold* _Nullable least MEANING("Null for the usual one"),
+    METAL_OBJECT(MTLTexture) difference
+    MEANING("Texture of the size of the domain, in any floating point format compute shaders write. Its first channel takes the change in steps a person just sees"),
+    const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"),
+    double* _Nullable share MEANING("Share done, written as it advances"),
+    material_difference* found,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Releases the bake and any unfinished window") void material_bake_destroy(material_bake* _Nullable bake);
 
 #pragma clang assume_nonnull end
 

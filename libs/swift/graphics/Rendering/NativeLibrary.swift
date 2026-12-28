@@ -21,7 +21,7 @@ internal import Synchronization
 
     deinit { unsafe handle.withLock { pointer in _ = unsafe dlclose(pointer) } }
 
-    @unsafe private static func provider(of address: UnsafeMutableRawPointer) -> NativeLibrary? {
+    @unsafe private static func provider(of address: UnsafeMutableRawPointer, keepLoaded: Bool) -> NativeLibrary? {
         var info = unsafe Dl_info()
         switch unsafe dladdr(address, &info) {
         case 0: return nil
@@ -29,19 +29,22 @@ internal import Synchronization
         default:
             var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
             let length = unsafe proc_regionfilename(getpid(), UInt64(UInt(bitPattern: info.dli_fbase)), &path, UInt32(MAXPATHLEN))
-            return length > 0 ? String(validating: path.prefix { $0 != 0 }, as: UTF8.self).flatMap { NativeLibrary($0, mode: RTLD_NOLOAD | RTLD_LOCAL | RTLD_FIRST) } : nil
+            return length > 0 ? String(validating: path.prefix { $0 != 0 }, as: UTF8.self).flatMap { NativeLibrary($0, mode: RTLD_NOLOAD | RTLD_LOCAL | RTLD_FIRST | (keepLoaded ? RTLD_NODELETE : 0)) } : nil
+        }
+    }
+
+    @unsafe package func function<Function: Sendable>(_ name: String, as type: Function.Type, matching expected: UInt? = nil) -> Function? {
+        unsafe handle.withLock { pointer in
+            switch unsafe dlsym(pointer, name) {
+            case let address? where expected == nil || UInt(bitPattern: address) == expected: unsafe unsafeBitCast(address, to: type)
+            case nil, .some: nil
+            }
         }
     }
 
     @unsafe package static func resolve<Function: Sendable>(_ name: String, as type: Function.Type, in path: String?, keepLoaded: Bool = false) -> (library: NativeLibrary, function: Function)? {
         @unsafe func lookup(_ library: NativeLibrary, matching expected: UInt? = nil) -> (library: NativeLibrary, function: Function)? {
-            let function: Function? = unsafe library.handle.withLock { pointer in
-                switch unsafe dlsym(pointer, name) {
-                case let address? where expected == nil || UInt(bitPattern: address) == expected: unsafe unsafeBitCast(address, to: type)
-                case nil, .some: nil
-                }
-            }
-            return function.map { (library, $0) }
+            unsafe library.function(name, as: type, matching: expected).map { (library, $0) }
         }
 
         return switch path {
@@ -49,7 +52,7 @@ internal import Synchronization
         case nil:
             unsafe dlopen(nil, RTLD_LAZY).flatMap { process in
                 defer { _ = unsafe dlclose(process) }
-                return unsafe dlsym(process, name).flatMap { address in unsafe provider(of: address).flatMap { library in unsafe lookup(library, matching: UInt(bitPattern: address)) } }
+                return unsafe dlsym(process, name).flatMap { address in unsafe provider(of: address, keepLoaded: keepLoaded).flatMap { library in unsafe lookup(library, matching: UInt(bitPattern: address)) } }
             }
         }
     }

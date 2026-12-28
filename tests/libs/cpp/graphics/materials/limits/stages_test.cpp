@@ -199,7 +199,7 @@ auto edited(const Subject& subject, const Control& control, material_edit edit) 
     const auto place = std::format("{}.{}", subject.place, control.path);
     edit.place = place.c_str();
     material_design* changed{};
-    auto answer = answered([&](const material_error** error) { return material_design_edit(subject.design.get(), &edit, 1U, &changed, error); });
+    auto answer = answered([&](void** error) { return material_design_edit(subject.design.get(), &edit, 1U, &changed, error); });
     return {.design{changed}, .answer = std::move(answer)};
 }
 
@@ -216,17 +216,16 @@ auto led(const Subject& subject, const Control& control, double value) -> Change
 // --- [SURFACES]
 
 auto compiled(const material_design& design) {
-    return made_by<material_program, material_program_destroy>(
-        [&](material_program** made, const material_error** error) { return material_design_compile(&design, nullptr, 0U, nullptr, made, error); });
+    return made_by<material_program, material_program_destroy>([&](material_program** made, void** error) { return material_design_compile(&design, nullptr, 0U, nullptr, made, error); });
 }
 
 auto measured(material_program& program, const Site& site, std::uint32_t side) {
     constexpr scheduling_pace alone{.share = 0.001F};
     const material_domain domain{.placement = {.origin = site.at, .texel = site.texel}, .width = side, .height = side, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
-    const auto bake = made_by<material_bake, material_bake_destroy>(
-        [&](material_bake** made, const material_error** error) { return material_bake_create(&program, nullptr, &domain, nullptr, 0.0F, alone, made, error); });
+    const auto bake =
+        made_by<material_bake, material_bake_destroy>([&](material_bake** made, void** error) { return material_bake_create(&program, nullptr, &domain, nullptr, 0.0F, alone, made, error); });
     material_measure measure{};
-    finished([&](const material_error** error) { return material_bake_measure(bake.get(), 0U, 0U, nullptr, nullptr, &measure, error); });
+    finished([&](void** error) { return material_bake_measure(bake.get(), 0U, 0U, nullptr, nullptr, &measure, error); });
     return std::bit_cast<std::array<std::array<float, sizeof(material_texel) / sizeof(float)>, 2>>(std::array{measure.least, measure.most});
 }
 
@@ -270,7 +269,7 @@ auto limits::expect_bounded_at_limits(std::string_view stage) -> void {
             std::ranges::for_each(values.empty() ? std::vector<double>{} : std::vector{values.front(), values.back()}, [&](double value) {
                 const auto changed = with(subject, control, value);
                 CAPTURE(control.path, value, changed.answer.message);
-                CHECK((changed.answer.status == material_status_done || (changed.answer.refusal == material_refusal_outside && !changed.answer.place.contains(control.path))));
+                CHECK((changed.answer.status == scheduling_status_done || (changed.answer.refusal == material_refusal_outside && !changed.answer.place.contains(control.path))));
                 expect_bounded(changed, sites[static_cast<std::size_t>(at + index) % sites.size()]);
             });
         });

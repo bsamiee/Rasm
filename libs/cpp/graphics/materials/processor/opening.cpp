@@ -93,12 +93,12 @@ auto level_rows(id<MTLTexture> texture, std::size_t length) {
 
 // --- [LIBRARY]
 
-auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
+auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_source> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
     const auto catalog = std::make_shared<Catalog>();
     std::vector<id<MTLLibrary>> holders{};
-    const auto add = [&](const material_shaders& source, const std::string& digest) {
+    const auto add = [&](const material_source& source, const std::string& digest) {
         return catalog->read(source).and_then([&](const Listed& listed) {
-            const auto native = source.path != nullptr ? native_beside(text_of(source.path)) : std::nullopt;
+            const auto native = source.shaders.path != nullptr ? native_beside(text_of(source.shaders.path)) : std::nullopt;
             const auto hold = [&](id<MTLLibrary> holder) { return matched(holders, holder, listed, listed.digest == digest).transform([&] { holders.push_back(holder); }); };
             return native ? scheduling::library_of(MTLCreateSystemDefaultDevice(), {.path = native->c_str(), .bytes = nullptr, .size = 0U}).and_then(hold) : std::expected<void, Failure>{};
         });
@@ -109,7 +109,7 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shade
     };
     return (queue == nil ? std::expected<void, Failure>{} : failure(Cause::unsupported, "this library forms surfaces on the processor and takes no queue"))
         .and_then([&] { return catalog->read({.listing = std::data(own_listing), .listing_size = std::size(own_listing)}); })
-        .and_then([&](const Listed& own) { return each(sources, [&](const material_shaders& source) { return add(source, own.digest); }); })
+        .and_then([&](const Listed& own) { return each(sources, [&](const material_source& source) { return add(source, own.digest); }); })
         .and_then([&] { return catalog->describe(); })
         .and_then(open)
         .transform([&](std::shared_ptr<scheduling::Queue> held) { return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held))); });

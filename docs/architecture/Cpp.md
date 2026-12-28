@@ -177,7 +177,8 @@ C headers declare the interface used by foreign bindings:
 - Work recorded into a caller's commands returns one object holding what they use, which the caller releases once they end
 - Decode ownership, extents, and tags at the entry. Reuse value records shared across readers
 - Derive status and error detail from one outcome. Document which statuses supply a caller-owned error and how callers release it
-- Function tables a host loads derive prototypes and fields from one operation list, and the resolver compares the interface digest once
+- Declare each function in full in its C header. A runtime table lists only the names and derives each field from the declaration with `__typeof__(&function) _Nonnull`
+- Compare the interface digest once with `<library>_interface_verify` before reading the table with `<library>_interface_read()`. Read and destroy handles through the table of the library that created them
 - Keep the loaded image alive through the last native call, asynchronous completion and resource release
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                |

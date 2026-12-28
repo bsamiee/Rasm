@@ -65,7 +65,7 @@ struct Baked {
 };
 
 struct Answer {
-    material_status status;
+    scheduling_status status;
     std::string message;
 };
 
@@ -98,11 +98,11 @@ auto span_of(const Item* _Nullable first, std::size_t count) -> std::span<const 
 #pragma clang unsafe_buffer_usage end
 }
 
-auto answer(std::invocable<const material_error* _Nullable* _Nonnull> auto call) -> Answer {
-    const material_error* error = nullptr;
-    const material_status status = std::invoke(call, &error);
-    const std::unique_ptr<const material_error, std::constant_wrapper<material_error_destroy>> held{error};
-    return {.status = status, .message = held ? held->message : ""};
+auto answer(std::invocable<void* _Nullable* _Nonnull> auto call) -> Answer {
+    void* error = nullptr;
+    const scheduling_status status = std::invoke(call, &error);
+    const std::unique_ptr<void, std::constant_wrapper<material_error_destroy>> held{error};
+    return {.status = status, .message = held ? material_error_read(held.get()).message : ""};
 }
 
 auto accepted(const Answer& given) -> std::expected<void, metal::Compute_error>;
@@ -110,7 +110,7 @@ auto accepted(const Answer& given) -> std::expected<void, metal::Compute_error>;
 template <typename Made, auto Destroy>
 auto made(auto create) -> std::expected<std::shared_ptr<Made>, metal::Compute_error> {
     Made* value = nullptr;
-    return accepted(answer([&](const material_error* _Nullable* _Nonnull error) { return create(&value, error); })).transform([&] { return std::shared_ptr<Made>{value, Destroy}; });
+    return accepted(answer([&](void* _Nullable* _Nonnull error) { return create(&value, error); })).transform([&] { return std::shared_ptr<Made>{value, Destroy}; });
 }
 
 auto node_of(const material_stage& stage, const material_preset& preset, std::string_view rest = {}) -> Node;

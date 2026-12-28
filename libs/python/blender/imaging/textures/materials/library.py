@@ -1,6 +1,6 @@
 """The native material library of this machine, opened with its listing, and the pixels it forms on a Metal queue or in the memory of the processor."""
 
-from collections.abc import Buffer, Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import ctypes
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,17 +23,17 @@ from rasm.textures.materials.listing import Listing, SHIPPED
 
 
 class _Library(NativeLibrary[Queue | None], frozen=True, kw_only=True, eq=False, dict=True):
-    """The functions of the library, whose error is a record of its own."""
+    """The functions of the library that owns the design and its errors."""
 
     @override
     def failure(self, error: object, /) -> Mapping[str, object]:
-        """Reads the `material_error` a call left, what an edit or a design got wrong as an invalid value whatever its status."""
-        if not isinstance(error, Buffer):
-            return {}
-        held, cases = ctypes.POINTER(self.records.types.structure("material_error")).from_buffer_copy(error).contents, self.records.listing.interface.cases
-        status = "invalid" if held.refusal else "timed_out" if held.status == cases["material_status"]["stalled"] else None
-        limits = {"least": held.least, "most": held.most} if held.refusal == cases["material_refusal"]["outside"] else {}
-        return {"message": held.message.decode(), "control": held.place.decode() or None, **({} if status is None else {"status": status}), **limits}
+        """Reads and releases the error of an edit, a design or a call that forms it."""
+        try:
+            held = self.read("material_error_read", error)
+            limits = {"least": held.least, "most": held.most, "value": held.value} if held.refusal == self.records.listing.interface.cases["material_refusal"]["outside"] else {}
+            return {"message": held.message.decode(), "control": held.place.decode() or None, "row": held.row - 1 if held.row else None, **({"status": "invalid"} if held.refusal else {}), **limits}
+        finally:
+            self.functions["material_error_destroy"](error)
 
 
 class _Memory(msgspec.Struct, frozen=True, eq=False):

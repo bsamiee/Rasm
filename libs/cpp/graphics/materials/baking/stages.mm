@@ -295,7 +295,7 @@ struct Stages::Tile_run {
         settings.finest = stages.surveys.finest();
         auto placing = stages.supplied(tile.placed(Recorder::pass({.name = "material_placed"},
             tile,
-            {borrowed(bounds.positions), borrowed(bounds.charts), maps.distances, maps.units},
+            {id<MTLTexture>{bounds.positions}, id<MTLTexture>{bounds.charts}, maps.distances, maps.units},
             {{3U, maps.stock}, {4U, state(step.after)}, {5U, maps.rows}, {6U, maps.outlines}, {8U, maps.regions}},
             settings)));
         bind(placing, 7U, range(places(), step.place, stages.place_size));

@@ -121,8 +121,9 @@ extension denoising_interface {
 
     private static func opened(_ paths: [String?]) throws(RenderingError) -> Self {
         let table = paths.firstNonNil { path in
-            unsafe NativeLibrary.resolve("denoising_interface_resolve", as: denoising_interface_resolver.self, in: path, keepLoaded: true).flatMap { resolved in
-                unsafe resolved.function(interfaceDigestForDenoising)?.pointee
+            unsafe NativeLibrary.resolve("denoising_interface_verify", as: denoising_interface_verifier.self, in: path, keepLoaded: true).flatMap { resolved in
+                unsafe resolved.function(interfaceDigestForDenoising) == .done
+                    ? resolved.library.function("denoising_interface_read", as: denoising_interface_reader.self)?().pointee : nil
             }
         }
         return switch table {

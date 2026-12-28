@@ -91,11 +91,13 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             interface = records.listing.interface
             digest = int(interface.digest or "0", 16)
             entry = next((name for name in interface.functions if name.endswith("_open")), None)
-            taken = frozenset() if entry is None else frozenset(argument.name for argument in interface.functions[entry].parameters)
+            taken = {} if entry is None else {argument.name: argument.type for argument in interface.functions[entry].parameters}
             sources = (beside("{}.metallib"),) * ("shaders" in taken) if shaders is None else tuple(shaders)
             files = (beside({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so")), *sources)
             opening = {"archives": None if archives is None else bytes(archives), "kept": kept, "memory": {"room": queue.room if isinstance(queue, Queue) else None}}
-            stated = {"interface_digest": digest, "queue": queue, "shaders": [{"path": bytes(file)} for file in sources], "count": len(sources), "opening": opening}
+            paired = "shaders" in taken and "shaders" in interface.records[taken["shaders"]].members
+            libraries = ({"path": bytes(file)} for file in sources)
+            stated = {"queue": queue, "shaders": [{"shaders": library} if paired else library for library in libraries], "count": len(sources), "opening": opening}
             absent = (Fault.of(Reason.ABSENT, file.parent, "This installation reads the listing and computes nothing", member=file.name) for file in files if not file.is_file())
             library = accumulated(map(Error, absent)).bind(lambda _: _functions(files[0], records, digest)).map(lambda held: cls(files=files, records=records, functions=held, queue=queue))
             if entry is None:
@@ -187,8 +189,8 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         return handle
 
     def _release(self, kind: str, /) -> Callable[..., object] | None:
-        """Finds the function that ends an object, as `simulation_fluid_destroy` a `simulation_fluid` and `graphics_session_close` a `graphics_session`."""
-        names = (name for name in self.functions if name.endswith(("_destroy", "_close")) and kind.endswith(name.rpartition("_")[0]))
+        """Finds the function that ends an object, as `simulation_fluid_destroy` a `simulation_fluid` and `graphics_session_destroy` a `graphics_session`."""
+        names = (name for name in self.functions if name.endswith("_destroy") and kind.endswith(name.rpartition("_")[0]))
         return next(map(self.functions.__getitem__, sorted(names, key=len, reverse=True)), None)
 
 

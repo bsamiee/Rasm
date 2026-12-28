@@ -1143,11 +1143,8 @@ auto differences(const glz::generic& one, const glz::generic& other, const std::
 
 // --- [BOUNDARY]
 
-auto opened(std::shared_ptr<const Catalog> catalog,
-    std::shared_ptr<const void> host,
-    material_design* _Nullable* _Nonnull into,
-    const material_error* _Nullable* _Nullable error,
-    std::invocable auto read) noexcept -> material_status {
+auto opened(std::shared_ptr<const Catalog> catalog, std::shared_ptr<const void> host, material_design* _Nullable* _Nonnull into, void* _Nullable* _Nullable error, std::invocable auto read) noexcept
+    -> scheduling_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         return std::invoke(read).and_then([&](Document document) {
             return built(*catalog, document).transform([&](Built made) {
@@ -1167,7 +1164,8 @@ auto built(const Catalog& catalog, const Document& document) -> std::expected<Bu
     });
 }
 
-auto textured(Built made, std::span<void* _Nullable const> textures) -> Built {
+auto textured(Built made, const material_instance& instance) -> Built {
+    const auto textures = data::outcomes::borrowed(instance.textures, instance.texture_count);
     auto slots = std::views::concat(made.nodes, made.fields)
                  | std::views::transform([](Node& node) static { return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return node.made.at(slot.at); }); })
                  | std::views::join;
@@ -1180,8 +1178,9 @@ auto textured(Built made, std::span<void* _Nullable const> textures) -> Built {
     return made;
 }
 
-auto bound(const material_design& design, std::span<void* _Nullable const> textures, std::size_t count) -> std::expected<Built, Refusal> {
+auto bound(const material_design& design, const material_instance& instance) -> std::expected<Built, Refusal> {
     const auto& images = design.graph.images;
+    const auto count = instance.texture_count;
     const auto shows = [](const Node& node) static {
         return each(node.made.pictures, [&](const Picture_slot& held) -> std::expected<void, Refusal> {
             const auto slot = got<field_picture_slot>(node.made.at(held.at));
@@ -1191,9 +1190,9 @@ auto bound(const material_design& design, std::span<void* _Nullable const> textu
                        : refused(material_refusal_absent, held.place, path.empty() ? std::string{"names no picture, and none was given"} : std::format("has no texture for \"{}\"", path));
         });
     };
-    return textures.size() != count || (count != 0U && count != images.size())
+    return count != 0U && (instance.textures == nullptr || count != images.size())
                ? refused(material_refusal_malformed, {}, std::format("was given {} textures for {} images", count, images.size()))
-               : built(*design.catalog, design.document).transform([&](Built made) { return textured(std::move(made), textures); }).and_then([&](Built made) {
+               : built(*design.catalog, design.document).transform([&](Built made) { return textured(std::move(made), instance); }).and_then([&](Built made) {
                      return each(std::views::concat(made.nodes, made.fields), shows).transform([&] { return std::move(made); });
                  });
 }
@@ -1303,8 +1302,8 @@ namespace graphics::materials {
 
 // --- [INTERFACE]
 
-extern "C" auto material_design_read(
-    const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+extern "C" auto material_design_read(const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
     const auto catalog = catalog_of(*library);
     return opened(catalog, host_of(*library), design, error, [&] {
         const auto held = borrowed(text, size);
@@ -1315,17 +1314,15 @@ extern "C" auto material_design_read(
     });
 }
 
-extern "C" auto material_design_edit(
-    const material_design* design, const material_edit* edits, size_t count, material_design* _Nullable* _Nonnull changed, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+extern "C" auto material_design_edit(const material_design* design, const material_edit* edits, size_t count, material_design* _Nullable* _Nonnull changed, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
     return opened(design->catalog, design->host, changed, error, [&] {
         Editor editor{.catalog = *design->catalog, .graph = design->graph, .document = design->document};
         return each(borrowed(edits, count), [&](const material_edit& edit) { return editor.apply(edit); }).transform([&] { return std::move(editor.document); });
     });
 }
 
-extern "C" auto material_design_lift(const material_design* design, const char* place, material_design* _Nullable* _Nonnull part, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+extern "C" auto material_design_lift(const material_design* design, const char* place, material_design* _Nullable* _Nonnull part, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return opened(design->catalog, design->host, part, error, [&] { return part_of(*design->catalog, design->document, whole_place(design->document, place)); });
 }
 
@@ -1336,8 +1333,7 @@ extern "C" auto material_design_text_read(const material_design* design) noexcep
     return design->text.c_str();
 }
 
-extern "C" auto material_design_weave_read(const material_design* design, const char* place, const char* _Nullable* _Nonnull text, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+extern "C" auto material_design_weave_read(const material_design* design, const char* place, const char* _Nullable* _Nonnull text, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto at = whole_place(design->document, place);
         const auto weave = standing(design->document, tokens(at)).value_or(glz::generic{});

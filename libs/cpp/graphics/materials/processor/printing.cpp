@@ -156,7 +156,7 @@ auto formed(imaging_print_proof proof, const material_print_job& job) -> std::ex
 
 }
 
-auto material_print_sheet(const material_print_job* job, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+auto material_print_sheet(const material_print_job* job, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return graphics::materials::answered(borrowed(error), graphics::scheduling::contain([&]() -> std::expected<void, Failure> {
         const auto press = chosen(job->press);
         return press ? formed(*press, *job) : failure(Cause::missing, std::format("No press named {}", job->press));

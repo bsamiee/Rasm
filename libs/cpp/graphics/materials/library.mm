@@ -14,11 +14,13 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <new>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "composition.h"
@@ -197,7 +199,7 @@ auto pictured(std::vector<Node> nodes) -> std::vector<Node> {
     std::ranges::for_each(nodes, [&](Node& node) {
         std::ranges::for_each(node.made.pictures, [&](const Picture_slot& held) {
             auto slot = got<field_picture_slot>(node.made.at(held.at));
-            const auto texture = borrowed(slot.texture);
+            const auto texture = (__bridge id<MTLTexture>)slot.texture;
             slot.form = texture != nil ? form_of(texture.textureType) : field_picture_form_single;
             put(node.made.at(held.at), slot);
         });
@@ -207,7 +209,7 @@ auto pictured(std::vector<Node> nodes) -> std::vector<Node> {
 
 auto shows(const Library& library, const Node& node) -> std::expected<void, Failure> {
     const auto readable = [&](const Picture_slot& slot) {
-        const auto texture = borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture);
+        const auto texture = (__bridge id<MTLTexture>)got<field_picture_slot>(node.made.at(slot.at)).texture;
         return std::ranges::any_of(
             std::array{MTLTextureType2D, MTLTextureType2DArray, MTLTextureType3D}, [&](MTLTextureType type) { return library.accepts(texture, MTLTextureUsageShaderRead, MTLDataTypeFloat, type); });
     };
@@ -234,7 +236,7 @@ auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> s
         record.lay(contents, made.gpuAddress);
         std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
             auto slot = got<field_picture_slot>(record.at(held.at));
-            const auto texture = borrowed(slot.texture);
+            const auto texture = (__bridge id<MTLTexture>)slot.texture;
             slot.texture = texture != nil ? std::bit_cast<void*>(texture.gpuResourceID) : nullptr;
             slot.path = nullptr;
             put(contents.subspan(record.laid_at(held.at)), slot);
@@ -250,32 +252,89 @@ auto Library::rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLText
                      && (texture.pixelFormat == MTLPixelFormatRGBA32Float || texture.pixelFormat == MTLPixelFormatRGBA16Float) && texture.arrayLength >= static_cast<std::size_t>(std::popcount(mask));
 }
 
-// --- [INTERFACE]
+// --- [ERRORS]
 
-extern "C" auto material_interface_verify(uint64_t digest) noexcept -> material_status { return digest == materials_interface_digest ? material_status_done : material_status_unsupported; }
-
-extern "C" auto material_interface_resolve(uint64_t expected_digest) noexcept -> const material_interface* _Nullable {
-#define MATERIAL_ADDRESS(name, ...) .name = material_##name,
-    static constexpr material_interface functions{MATERIAL_OPERATIONS(MATERIAL_ADDRESS)};
-#undef MATERIAL_ADDRESS
-    return expected_digest == materials_interface_digest ? &functions : nullptr;
+auto answered(std::optional<void* _Nullable&> error, std::expected<void, Refusal> outcome) noexcept -> scheduling_status {
+    const auto status = outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
+    std::ranges::for_each(error, [&](void* _Nullable& into) {
+#ifdef __OBJC__
+        const auto retained = [](const Refusal& refusal) static -> void* {
+            NSMutableDictionary<NSErrorUserInfoKey, id>* const details = [NSMutableDictionary new];
+            details[@"MaterialRefusal"] = @(std::to_underlying(refusal.kind));
+            details[@"MaterialMessage"] = [NSData dataWithBytes:refusal.message.c_str() length:refusal.message.size() + 1U];
+            details[@"MaterialPlace"] = [NSData dataWithBytes:refusal.place.c_str() length:refusal.place.size() + 1U];
+            return (__bridge_retained void*)scheduling::error_of(refusal, details);
+        };
+        into = outcome ? nullptr : retained(outcome.error());
+#else
+        into = outcome ? nullptr : new(std::nothrow) Refusal{std::move(outcome.error())};
+#endif
+    });
+    return status;
 }
 
-extern "C" auto material_library_open(uint64_t interface_digest,
-    void* _Nullable queue,
-    const material_shaders* _Nullable shaders,
+extern "C" auto material_error_read(const void* error) noexcept -> material_diagnostic {
+#ifdef __OBJC__
+    NSDictionary<NSErrorUserInfoKey, id>* const details = ((__bridge NSError*)error).userInfo;
+    NSData* const text = details[@"MaterialMessage"];
+    NSData* const spot = details[@"MaterialPlace"];
+    const auto message = static_cast<const char*>(text.bytes);
+    const auto place = static_cast<const char*>(spot.bytes);
+    const auto kind = static_cast<material_refusal>([details[@"MaterialRefusal"] unsignedIntValue]);
+    const auto number = [&](const char* key, double absent = 0.0) {
+        NSNumber* const value = details[@(key)];
+        return value != nil ? value.doubleValue : absent;
+    };
+#else
+    const auto& refusal = *static_cast<const Refusal*>(error);
+    const auto message = refusal.message.c_str();
+    const auto place = refusal.place.c_str();
+    const auto kind = refusal.kind;
+    const auto number = [&](std::string_view key, double absent = 0.0) {
+        const auto found = std::ranges::find(refusal.details, key, &scheduling::Detail::key);
+        return found != refusal.details.end() && std::holds_alternative<double>(found->value) ? std::get<double>(found->value) : absent;
+    };
+#endif
+    return {
+        .refusal = kind,
+        .row = static_cast<std::uint32_t>(number(SCHEDULING_ERROR_ROW_KEY, -1.0) + 1.0),
+        .message = message,
+        .place = place,
+        .least = number(SCHEDULING_ERROR_LEAST_KEY),
+        .most = number(SCHEDULING_ERROR_MOST_KEY),
+        .value = number(SCHEDULING_ERROR_VALUE_KEY)
+    };
+}
+
+extern "C" auto material_error_destroy(void* _Nullable error) noexcept -> void {
+#ifdef __OBJC__
+    static_cast<void>((__bridge_transfer NSError*)error);
+#else
+    delete static_cast<Refusal*>(error);
+#endif
+}
+
+// --- [INTERFACE]
+
+extern "C" auto material_interface_verify(uint64_t digest) noexcept -> scheduling_status { return digest == materials_interface_digest ? scheduling_status_done : scheduling_status_unsupported; }
+
+extern "C" auto material_interface_read() noexcept -> const material_interface* {
+#define MATERIAL_ADDRESS(name) .name = material_##name,
+    static constexpr material_interface functions{MATERIAL_OPERATIONS(MATERIAL_ADDRESS)};
+#undef MATERIAL_ADDRESS
+    return &functions;
+}
+
+extern "C" auto material_library_open(METAL_OBJECT(MTL4CommandQueue) _Nullable queue,
+    const material_source* _Nullable shaders,
     size_t count,
     const scheduling_opening* _Nullable opening,
     material_library* _Nullable* _Nonnull library,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
-        auto stated = Opening::of(data::outcomes::borrowed(opening), {}, interface_digest);
+        auto stated = Opening::of(data::outcomes::borrowed(opening), {}, materials_interface_digest);
         stated.kept = stated.kept.value_or(0U);
-        return interface_digest != materials_interface_digest
-                   ? failure(Cause::unsupported, "the caller was built against another version of the material headers")
-                   : opened((__bridge id<MTL4CommandQueue>)queue, data::outcomes::borrowed(shaders, count), std::move(stated)).transform([&](std::unique_ptr<material_library> made) {
-                         *library = made.release();
-                     });
+        return opened(id<MTL4CommandQueue>{queue}, data::outcomes::borrowed(shaders, count), std::move(stated)).transform([&](std::unique_ptr<material_library> made) { *library = made.release(); });
     }));
 }
 
@@ -286,11 +345,11 @@ extern "C" auto material_library_destroy(material_library* _Nullable library) no
 // --- [COMPILED_PROGRAMS]
 
 extern "C" auto material_design_compile(const material_design* design,
-    void* _Nullable const* _Nullable textures,
+    METAL_OBJECT(MTLTexture) _Nullable const* _Nullable textures,
     size_t texture_count,
     void* _Nullable backing,
     material_program* _Nullable* _Nonnull program,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto* const library = static_cast<const Library*>(design->host.get());
         const auto compile = [&](Built made) {
@@ -299,7 +358,7 @@ extern "C" auto material_design_compile(const material_design* design,
             });
         };
         return library == nullptr ? std::expected<void, Refusal>{failure(Cause::unsupported, "the library was opened without a device")}
-                                  : bound(*design, data::outcomes::borrowed(textures, texture_count), texture_count).and_then(compile);
+                                  : bound(*design, {.textures = textures, .texture_count = texture_count}).and_then(compile);
     }));
 }
 

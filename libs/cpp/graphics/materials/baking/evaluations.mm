@@ -117,7 +117,7 @@ auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map
         [&]() -> std::expected<void, Failure> { return answer.refusal == field_refusal_none ? std::expected<void, Failure>{} : std::unexpected{field_failure(program_->surfaces.fields, answer)}; });
     return outcome
         .transform([&] {
-            made.pictures.assign_range(slots | std::views::transform([](const field_picture_slot& slot) static { return borrowed(slot.texture); }));
+            made.pictures.assign_range(slots | std::views::transform([](const field_picture_slot& slot) static { return (__bridge id<MTLTexture>)slot.texture; }));
             const std::vector<std::uint64_t> handles(std::from_range, made.pictures | std::views::transform(handle));
             made.bytes.append_range(std::as_bytes(std::span{handles}));
             return std::move(made);
@@ -245,7 +245,7 @@ auto Evaluations::keep_stage(const Node& node, const Followed_stage& followed) -
         return uploaded(library.queue->memory(), record).and_then([&](id<MTLBuffer> made) {
             auto& stage = stages_.emplace_back(Stage{.record = made});
             std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
-                const auto texture = borrowed(got<field_picture_slot>(record.at(held.at)).texture);
+                const auto texture = (__bridge id<MTLTexture>)got<field_picture_slot>(record.at(held.at)).texture;
                 stage.textures.insert(stage.textures.end(), texture != nil ? 1U : 0U, texture);
             });
             return each(

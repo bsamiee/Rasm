@@ -80,7 +80,7 @@ namespace graphics::materials {
 
 // --- [LIBRARIES]
 
-auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, scheduling::Failure>;
+auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_source> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, scheduling::Failure>;
 
 auto on_device(const material_library& library [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Library>, scheduling::Failure>;
 
@@ -89,14 +89,6 @@ auto on_device(const material_library& library [[clang::lifetimebound]]) -> std:
 auto pixel_type(MTLPixelFormat format) -> MTLDataType;
 
 auto texel_bytes(MTLPixelFormat format) -> std::size_t;
-
-inline constexpr auto borrowed = [](void* _Nullable texture) static->id<MTLTexture> _Nullable {
-#ifdef __OBJC__
-    return (__bridge id<MTLTexture>)texture;
-#else
-    return id<MTLTexture>{texture};
-#endif
-};
 
 inline auto independent(const std::ranges::random_access_range auto& outputs, const std::ranges::input_range auto&... inputs) -> bool {
     return std::ranges::all_of(std::views::enumerate(outputs), [&](const auto& entry) {
@@ -160,7 +152,7 @@ struct Program {
     Graph surfaces;
     std::vector<float> spans;
     std::vector<id<MTLTexture>> images{std::views::concat(surfaces.nodes, surfaces.fields) | std::views::transform([](const Node& node) static {
-        return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture); });
+        return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return (__bridge id<MTLTexture>)got<field_picture_slot>(node.made.at(slot.at)).texture; });
     }) | std::views::join | std::ranges::to<std::vector>()};
     std::vector<std::uint32_t> absent{surfaces.nodes | std::views::transform([this](const Node& node) { return absent_parts(*library, node); }) | std::ranges::to<std::vector>()};
     mutable std::mutex spacings_guard{};

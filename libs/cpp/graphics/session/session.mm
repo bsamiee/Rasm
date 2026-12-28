@@ -183,7 +183,7 @@ auto graphics_session_record(
 
 auto graphics_session_usage_read(const graphics_session* session) noexcept -> scheduling_usage { return session->queue->usage(); }
 
-auto graphics_session_close(graphics_session* _Nullable session) noexcept -> void { std::default_delete<graphics_session>{}(session); }
+auto graphics_session_destroy(graphics_session* _Nullable session) noexcept -> void { std::default_delete<graphics_session>{}(session); }
 
 // --- [SHADERS]
 

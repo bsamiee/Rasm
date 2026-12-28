@@ -81,7 +81,7 @@ auto units_of(const Domain& domain, const material_outline& outline) -> imaging_
 
 auto map_mask(Recorder& recorder, const Domain& domain, const material_outline& outline) -> Placement_maps {
     const MTLTextureSwizzleChannels channels{.red = static_cast<MTLTextureSwizzle>(MTLTextureSwizzleRed + outline.channel)};
-    const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(borrowed(outline.mask), 0U, 1U, channels), "the mask has no view of its channel"); });
+    const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(id<MTLTexture>{outline.mask}, 0U, 1U, channels), "the mask has no view of its channel"); });
     auto covered = domain.mesh(imaging_region_role_positions, imaging_region_role_charts, imaging_region_role_continuations);
     covered.emplace(imaging_region_role_values, mask);
     const auto found = recorder.run<imaging_regions_plan>(
@@ -120,7 +120,9 @@ auto rising(const Domain& domain, id<MTLTexture> normals, const Environment& env
 auto shaded_by(const Domain& domain, id<MTLTexture> normals) -> std::map<std::uint32_t, id<MTLResource> _Nullable> {
     const bool alike = same_raster(domain, normals);
     return {
-        {imaging_relief_role_normals, normals}, {imaging_relief_role_mesh_charts, alike ? borrowed(domain.bounds.charts) : nil}, {imaging_relief_role_continuations, alike ? domain.continuations : nil}
+        {imaging_relief_role_normals, normals},
+        {imaging_relief_role_mesh_charts, alike ? id<MTLTexture>{domain.bounds.charts} : nil},
+        {imaging_relief_role_continuations, alike ? domain.continuations : nil}
     };
 }
 
@@ -141,7 +143,7 @@ auto rows_of(const material_supply& supply, id<MTLTexture> _Nullable relief) -> 
     const bool normals = first == material_property_geometry_normal;
     const auto stated = normals ? std::vector{material_lane{.property = material_property_height}}
                                 : lanes_of(supply.lanes, supply.lane_count, material_property_is_identity(first) ? 1U : material_property_lanes(first));
-    const id<MTLTexture> map = normals ? relief : borrowed(supply.texture);
+    const id<MTLTexture> map = normals ? relief : id<MTLTexture>{supply.texture};
     const auto handle = map != nil ? std::bit_cast<std::uint64_t>(map.gpuResourceID) : 0U;
     const bool names = material_property_is_identity(first);
     const material_supply_row bare{
@@ -228,7 +230,7 @@ auto Domain::inside(const Window& over, const Window& need) const -> shading_sam
 }
 
 auto Domain::mesh(std::uint32_t positions, std::uint32_t charts, std::uint32_t onward) const -> std::map<std::uint32_t, id<MTLResource> _Nullable> {
-    return {{positions, borrowed(bounds.positions)}, {charts, borrowed(bounds.charts)}, {onward, continuations}};
+    return {{positions, id<MTLTexture>{bounds.positions}}, {charts, id<MTLTexture>{bounds.charts}}, {onward, continuations}};
 }
 
 auto Domain::region(const Tile& tile, std::uint32_t stride, shading_kernel_origin continued) const -> material_region {
@@ -286,7 +288,7 @@ auto states_supply(const Library& library, std::size_t index, const material_sup
             {.holds = !(named || normals) || std::ranges::all_of(std::views::enumerate(held), stored),
                 .reason = "takes a whole normal alone, and names beside other names, as they are stored",
                 .control = control},
-            {.holds = library.accepts(borrowed(supply.texture), MTLTextureUsageShaderRead, named ? MTLDataTypeUInt : MTLDataTypeFloat),
+            {.holds = library.accepts(id<MTLTexture>{supply.texture}, MTLTextureUsageShaderRead, named ? MTLDataTypeUInt : MTLDataTypeFloat),
                 .reason = named ? "needs a texture of unsigned numbers this device can read" : "needs a texture of numbers this device can read",
                 .control = control}});
 }
@@ -305,7 +307,7 @@ Environment::Environment(const material_environment& stated)
 
 auto Environment::supplied(material_property property) const -> id<MTLTexture> _Nullable {
     const auto found = std::ranges::find_if(supplies, [=](const material_supply& supply) { return holds(supply, property); });
-    return found != supplies.end() ? borrowed(found->texture) : nil;
+    return found != supplies.end() ? id<MTLTexture>{found->texture} : nil;
 }
 
 auto Environment::finishes(material_property property) const -> bool {
@@ -314,7 +316,7 @@ auto Environment::finishes(material_property property) const -> bool {
 }
 
 auto Environment::maps() const -> std::vector<id<MTLTexture>> {
-    return supplies | std::views::transform([](const material_supply& supply) static { return borrowed(supply.texture); }) | std::ranges::to<std::vector<id<MTLTexture>>>();
+    return supplies | std::views::transform([](const material_supply& supply) static { return id<MTLTexture>{supply.texture}; }) | std::ranges::to<std::vector<id<MTLTexture>>>();
 }
 
 auto Environment::known(id<MTLTexture> _Nullable relief) const -> std::vector<material_supply_row> {

@@ -455,7 +455,7 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
         };
         auto counting = pass("material_pieces_counted",
             MTLSizeMake(whole.height, 1U, 1U),
-            {made.texture(Formed_map::pieces), map_at(field.relief), borrowed(domain.bounds.positions), borrowed(domain.bounds.charts), borrowed(domain.bounds.slots)});
+            {made.texture(Formed_map::pieces), map_at(field.relief), id<MTLTexture>{domain.bounds.positions}, id<MTLTexture>{domain.bounds.charts}, id<MTLTexture>{domain.bounds.slots}});
         counting.weight = whole.width;
         recorder.enqueue(environment.supply(std::move(counting), nil));
         recorder.enqueue(pass("material_pieces_averaged", MTLSizeMake(side, side, 1U), {means}));

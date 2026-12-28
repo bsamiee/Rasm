@@ -217,8 +217,7 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
 
 }
 
-inline auto error_of(const Failure& refusal) -> NSError* {
-    NSMutableDictionary<NSErrorUserInfoKey, id>* const details = [NSMutableDictionary new];
+inline auto error_of(const Failure& refusal, NSMutableDictionary<NSErrorUserInfoKey, id>* const details = [NSMutableDictionary new]) -> NSError* {
     details[NSLocalizedDescriptionKey] = @(refusal.message.c_str());
     details[NSLocalizedFailureReasonErrorKey] = refusal.place.empty() ? nil : @(refusal.place.c_str());
     details[NSUnderlyingErrorKey] = (__bridge NSError*)refusal.underlying.get();

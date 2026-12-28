@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
@@ -18,7 +17,6 @@ internal readonly record struct PictureKey(string Path, bool Color, int Page, Op
 }
 
 internal sealed class DesignTextures(Seq<PictureKey> order, HashMap<PictureKey, SurfaceTexture> textures) : IDisposable {
-    [Description("One for each picture of the design, in its order")]
     internal Seq<SurfaceTexture> Textures => order.Choose(textures.Find);
 
     internal static IO<DesignTextures> Of(MaterialDesign design, MaterialLibrary library, Func<MaterialImage, IO<PixelFrame>> opened, params Seq<DesignTextures> known)
@@ -39,9 +37,8 @@ internal sealed class DesignTextures(Seq<PictureKey> order, HashMap<PictureKey, 
     public void Dispose() => ignore(textures.Values.Iter(static texture => texture.Dispose()));
 }
 
-[Description("A design compiled for one library. Any number of domains are formed from it, at once if asked")]
 public sealed unsafe class MaterialProgram : IDisposable {
-    internal delegate material_status ProgramCall(material_program* program, material_error** error);
+    internal delegate scheduling_status ProgramCall(material_program* program, void** error);
 
     private readonly Func<MaterialImage, IO<PixelFrame>> _opened;
 
@@ -50,10 +47,8 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     public MaterialLibrary Library { get; }
 
-    [Description("As that library holds it")]
     public MaterialDesign Design { get; }
 
-    [Description("Width at which the material shows itself")]
     public UnitsNet.Length Width { get; }
 
     private MaterialProgram(nint program, MaterialLibrary library, MaterialDesign design, DesignTextures pictures, Func<MaterialImage, IO<PixelFrame>> opened) {
@@ -81,10 +76,8 @@ public sealed unsafe class MaterialProgram : IDisposable {
             }, own.Steps.Map(static step => step.Place), made => new MaterialProgram(made, library, own, pictures, opened))))
             select program).BracketFail();
 
-    [Description("Compiles another design. What this one compiled and the pictures it shows are kept, so an edited value takes no longer than reading the design")]
     public IO<MaterialProgram> With(MaterialDesign design) => Compiled(Library, design, _opened, Pictures);
 
-    [Description("Whether it was compiled from this design, and from the pictures as their files are now")]
     internal bool Shows(MaterialDesign design) => Design == design && Pictures.Shows(design);
 
     internal Fin<Unit> Called(ProgramCall call, object subject)
@@ -92,22 +85,17 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     // --- [FORMING]
 
-    [Description("Tile of one texel, at the width the material shows itself")]
     internal material_domain Usual => Domain(UnitsNet.Length.Zero, PixelExtent.Single);
 
     internal material_domain Domain(UnitsNet.Length width, PixelExtent extent)
         => Native.Retained(address => Library.Table->program_domain_read((material_program*)address, (float)width.Meters, (uint)extent.Width, (uint)extent.Height));
 
-    [Description("Plans a domain and forms nothing yet. Memory is a share of what is free, a quarter where it is 0")]
     public IO<MaterialRaster> Raster(MaterialDomain domain, float memory = 0f, WorkPace? pace = null) => MaterialRaster.Of(this, domain, memory, pace ?? WorkPace.Shared);
 
-    [Description("Lays the material on a part of its plane, to be formed at the points a view shows. Memory is in bytes, 256 MiB where it is 0. Less of it prepares coarser relief")]
     public IO<MaterialSampler> Sampler(MaterialDomain.Tile domain, ulong memory = 0ul, WorkPace? pace = null) => MaterialSampler.Of(this, domain, memory, pace ?? WorkPace.Frame);
 
-    [Description("The regular patterns its design lays, and the tiles on which they close")]
     public IO<MaterialSpacings> Spacings => MaterialSpacings.Of(this);
 
-    [Description("Radii within which its stages read convexity, the least first. Measure an object within these alone, and give a supply for each")]
     public Seq<UnitsNet.Length> Radii
         => Native.Retained(address => {
             nuint count = Library.Table->program_radii_read((material_program*)address, null, 0);
@@ -117,13 +105,11 @@ public sealed unsafe class MaterialProgram : IDisposable {
             return toSeq(radii).Map(static radius => UnitsNet.Length.FromMeters(radius)).Strict();
         });
 
-    [Description("Forms properties of a domain into memory at once, all stored ones where none is named")]
     public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<MaterialProperty> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
         => use(Raster(domain, memory, pace)).Bind(raster => raster.Maps(properties, progress: progress)).Bracket();
 
     // --- [SAMPLING]
 
-    [Description("Reads single points of the material. Relief, weather and pictures without an extent of their own span the width the program shows itself at, from the origin on")]
     public IO<ImmutableArray<Vector4>> Sample(MaterialProperty property, ReadOnlyMemory<Vector3> metersInMaterial, UnitsNet.Length footprint)
         => MaterialLibrary.Apart(_ => {
             Vector4[] values = new Vector4[metersInMaterial.Length];

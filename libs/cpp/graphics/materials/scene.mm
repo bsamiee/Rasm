@@ -55,7 +55,6 @@
 using data::outcomes::each;
 using data::outcomes::traverse;
 using graphics::materials::answered;
-using graphics::materials::borrowed;
 using graphics::materials::Environment;
 using graphics::materials::independent;
 using graphics::materials::levels_of;
@@ -697,7 +696,7 @@ auto delivered(const graphics::scheduling::Memory& memory, material_bake& bake, 
         };
         const auto slices = static_cast<std::size_t>(std::popcount(varying));
         const Shape shape{.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(domain.width, domain.height, 1U), .slices = slices};
-        const auto written = [&](id<MTLTexture> image) { return bake.write({.rows = (__bridge void*)image, .row_mask = varying}, progress).transform([&] { return described(image); }); };
+        const auto written = [&](id<MTLTexture> image) { return bake.write({.rows = image, .row_mask = varying}, progress).transform([&] { return described(image); }); };
         return slices == 0U ? std::expected<Surface_rows, Failure>{described(nil)} : texture(memory, shape).and_then(written);
     });
 }
@@ -761,7 +760,7 @@ auto form_surface(const Library& library,
         return std::make_shared<const Surface_rows>(std::move(rows));
     };
     const auto supplied = [&] -> std::expected<std::shared_ptr<const Surface_rows>, Failure> {
-        const auto rows = borrowed(surface.rows);
+        const auto rows = surface.rows;
         return library.rows(rows, surface.row_mask, MTLTextureUsageShaderRead)
                    ? measured(library, {.texel = surface.texel, .row_mask = surface.row_mask, .rows = rows, .extent = extent}).transform(kept)
                    : failure(Cause::invalid, "the row mask and readable floating point array do not describe the same rows on this device");
@@ -783,9 +782,8 @@ auto form_surface(const Library& library,
                                                               .spatial = shape.form != material_form_plane && bake->stages.evaluations.guided()
                                                           }};
                 std::ranges::for_each(data::outcomes::borrowed(surface.instance), [&](const material_instance& instance) {
-                    rows.inputs.append_range(data::outcomes::borrowed(instance.textures, instance.texture_count) | std::views::filter([](const void* image) static {
-                        return image != nullptr;
-                    }) | std::views::transform(borrowed));
+                    rows.inputs.append_range(
+                        data::outcomes::borrowed(instance.textures, instance.texture_count) | std::views::filter([](id<MTLTexture> _Nullable image) static { return image != nil; }));
                 });
                 return kept(std::move(rows));
             });
@@ -867,7 +865,7 @@ auto placed_bounds(const material_bounds& held, const material_frame& frame) -> 
 
 auto grid_of(const material_shape& shape, const Surface_rows& surface) -> material_grid {
     const auto size = unset(shape.size) ? surface.extent : shape.size;
-    const auto positions = shape.form == material_form_positions ? borrowed(shape.positions) : nil;
+    const auto positions = shape.form == material_form_positions ? shape.positions : nil;
     const auto most = positions == nil && surface.is_raised() ? raised_cells : std::numeric_limits<std::uint32_t>::max();
     const auto natural = positions != nil ? std::min(static_cast<std::uint32_t>(std::max(positions.width, positions.height)), most_usual_cells) : smooth_cells;
     const auto cells = std::min(shape.cells != 0U ? shape.cells : natural, most);
@@ -1041,7 +1039,7 @@ auto rims_of(std::span<const Body_corner> corners) -> std::vector<material_rim> 
 
 auto pend_grid(const Library& library, const material_shape& shape, const Placed_shape& placed) -> std::expected<Pending_form, Failure> {
     const auto& grid = placed.grid;
-    const auto positions = shape.form == material_form_positions ? borrowed(shape.positions) : nil;
+    const auto positions = shape.form == material_form_positions ? shape.positions : nil;
     const auto triangles = 2UZ * (grid.columns - 1U) * (grid.rows - 1U);
     Storing storing{.memory = library.queue->memory()};
     const id<MTLBuffer> vertices = storing.room<material_vertex>(std::size_t{grid.columns} * grid.rows, MTLResourceStorageModeShared);
@@ -1411,7 +1409,7 @@ auto accepted(const Library& library, const material_shape& shape, const std::st
     const auto ruled = [&](bool holds, std::string_view reason) { return Rule{.holds = holds, .reason = reason, .control = place}; };
     const auto relieved = [&] {
         const auto side = std::size_t{std::saturating_add(shape.cells, 1U)};
-        const bool shown = shape.form != material_form_positions || library.accepts(borrowed(shape.positions), MTLTextureUsageShaderRead);
+        const bool shown = shape.form != material_form_positions || library.accepts(shape.positions, MTLTextureUsageShaderRead);
         return valid(
             {ruled(unset(shape.size) || positive(shape.size), "needs a finite positive size, or none"),
                 ruled(std::isfinite(shape.origin.x) && std::isfinite(shape.origin.y), "needs a finite origin"),
@@ -1637,7 +1635,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
 
 // --- [LIGHTING]
 
-auto supplied(shading_texture_picture map) -> id<MTLTexture> _Nullable { return borrowed(std::bit_cast<void*>(static_cast<std::uintptr_t>(map.handle))); }
+auto supplied(shading_texture_picture map) -> id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)std::bit_cast<void*>(static_cast<std::uintptr_t>(map.handle)); }
 
 auto halved(id<MTLTexture> image) -> Command {
     return {.touched = {{.resource = image, .written = true}}, .encode = [=](id<MTL4ComputeCommandEncoder> encoder) { [encoder generateMipmapsForTexture:image]; }};
@@ -1707,9 +1705,9 @@ auto accepted(const Library& library, const material_light_sources& rig) -> std:
                      {.holds = emitters.size() == rig.emitters.count, .reason = "counts spectra and gives none", .control = "emitters"},
                      {.holds = rig.size >= 0.0F && std::isfinite(rig.size), .reason = "takes a finite length, or 0 for that of the scene", .control = "size"},
                      {.holds = rig.sun >= 0.0F && std::isfinite(rig.sun), .reason = "takes a finite factor, or 0 for that of a clear sky", .control = "sun"},
-                     readable(borrowed(rig.panorama), "panorama"),
-                     readable(borrowed(rig.radiance), "radiance"),
-                     {.holds = filled(borrowed(rig.radiance))
+                     readable(rig.panorama, "panorama"),
+                     readable(rig.radiance, "radiance"),
+                     {.holds = filled(rig.radiance)
                              .transform([&](id<MTLTexture> map) {
                                  return map.textureType == MTLTextureType2D && map.height == rig.side && map.mipmapLevelCount == static_cast<std::size_t>(std::bit_width(rig.side));
                              })
@@ -1840,7 +1838,7 @@ auto surround(const Library& library, const material_light_sources& rig, Surroun
 }
 
 auto maps_of(const Library& library, material_light_sources rig, const std::optional<Surrounding_maps>& former, bool extract_sun) -> std::expected<Surrounding_maps, Failure> {
-    const auto radiance = filled(borrowed(rig.radiance));
+    const auto radiance = filled(rig.radiance);
     rig.side = radiance ? static_cast<std::uint32_t>((*radiance).width) : rig.side;
     const auto surroundings = digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.side, rig.filtered_side).value();
     const auto opened = [&] {
@@ -1848,7 +1846,7 @@ auto maps_of(const Library& library, material_light_sources rig, const std::opti
         const auto map = [&](std::uint32_t side, std::size_t levels) { return storing.image({.format = MTLPixelFormatRGBA32Float, .extent = square(side), .levels = levels}); };
         const Surrounding_maps maps{
             .key = surroundings,
-            .panorama = borrowed(rig.panorama),
+            .panorama = rig.panorama,
             .radiance = radiance ? *radiance : map(rig.side, static_cast<std::size_t>(std::bit_width(rig.side))),
             .filtered = map(rig.filtered_side, filtered_levels)
         };
@@ -2014,10 +2012,19 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, const gra
 // --- [PASSES]
 
 auto planes_of(const material_picture& picture) -> std::array<id<MTLTexture> _Nullable, plane_count> {
-    std::array<id<MTLTexture> _Nullable, plane_count> planes{};
-    const auto stated = std::bit_cast<std::array<void*, sizeof(material_picture) / sizeof(void*)>>(picture);
-    std::ranges::transform(stated | std::views::take(plane_count), planes.begin(), borrowed);
-    return planes;
+    return {
+        picture.radiance,
+        picture.reflected,
+        picture.normals,
+        picture.diffuse,
+        picture.specular,
+        picture.depths,
+        picture.motions,
+        picture.roughness,
+        picture.reflections,
+        picture.changes,
+        picture.identities
+    };
 }
 
 auto tracing(std::string kernel) -> Kernel { return {.name = std::move(kernel), .reachable = {"material_opening", "material_relief_opening"}}; }
@@ -2200,9 +2207,9 @@ auto form_picture(material_scene& scene, const Drawing& drawing, const material_
                 | std::views::transform([&](std::uint32_t slot) { return material_sampled_object{.slot = slot, .object = owner.object, .instance = owner.instance, .face = owner.face}; })
                 | std::ranges::to<std::vector>();
             const material_points points{
-                .places = (__bridge void*)places,
-                .steps = (__bridge void*)steps,
-                .slots = (__bridge void*)parts,
+                .places = places,
+                .steps = steps,
+                .slots = parts,
                 .objects = objects.data(),
                 .object_count = objects.size(),
                 .contents = contents,
@@ -2528,7 +2535,7 @@ auto render(material_scene& scene,
     const auto& library = *scene.library;
     const auto planes = planes_of(picture);
     const id<MTLTexture> radiance = planes.front();
-    const id<MTLTexture> follows = borrowed(picture.follows);
+    const id<MTLTexture> follows = picture.follows;
     const bool traced = takes(shots, material_method_traced);
     const bool guided = std::ranges::any_of(planes | std::views::drop(first_guide), [](id<MTLTexture> plane) static { return plane != nil; });
     const auto shades = [&](const material_shot& shot) { return (takes_rays(shot) || !shapes->plane) && (guided || shot.sampling.method != material_method_traced); };
@@ -2605,9 +2612,8 @@ auto material_lighting::edit(const material_light_sources& rig) -> std::expected
 
 // --- [LIGHTING_INTERFACE]
 
-auto material_lighting_create(
-    material_library* library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+auto material_lighting_create(material_library* library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         return graphics::materials::on_device(*library).and_then([&](const Library& opened) {
             auto made = std::make_unique<material_lighting>(opened.shared_from_this());
@@ -2616,17 +2622,18 @@ auto material_lighting_create(
     }));
 }
 
-auto material_lighting_edit(material_lighting* lighting, const material_light_sources* _Nullable sources, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+auto material_lighting_edit(material_lighting* lighting, const material_light_sources* _Nullable sources, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] { return lighting->edit(sources != nullptr ? *sources : usual_rig(*lighting->library).sources()); }));
 }
 
 auto material_lighting_sources_read(const material_lighting* lighting) noexcept -> material_light_sources { return lighting->standing()->rig; }
 
-auto material_lighting_environment_read(const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered, shading_light* _Nullable sun) noexcept
+auto material_lighting_environment_read(
+    const material_lighting* lighting, METAL_OBJECT(MTLTexture) _Nullable* _Nullable radiance, METAL_OBJECT(MTLTexture) _Nullable* _Nullable filtered, shading_light* _Nullable sun) noexcept
     -> shading_light_environment {
     const auto lit = lighting->standing();
-    std::ranges::for_each(data::outcomes::borrowed(radiance), [&](void* _Nullable& into) { into = (__bridge void*)lit->maps.radiance; });
-    std::ranges::for_each(data::outcomes::borrowed(filtered), [&](void* _Nullable& into) { into = (__bridge void*)lit->maps.filtered; });
+    std::ranges::for_each(data::outcomes::borrowed(radiance), [&](auto& into) { into = lit->maps.radiance; });
+    std::ranges::for_each(data::outcomes::borrowed(filtered), [&](auto& into) { into = lit->maps.filtered; });
     std::ranges::for_each(data::outcomes::borrowed(sun), [&](shading_light& into) {
         into = lit->maps.sun.transform([&](const Panorama_sun& found) { return sun_lamp(found, lit->rig); }).value_or(shading_light{.shape = shading_light_shape_distant});
     });
@@ -2641,12 +2648,9 @@ auto material_scene_supported(const material_library* library) noexcept -> bool 
     return graphics::materials::on_device(*library).transform([](const Library& opened) static { return traces_rays(opened.device()); }).value_or(false);
 }
 
-auto material_scene_create(material_library* library,
-    const material_shape* shapes,
-    size_t count,
-    const uint32_t* _Nullable cancelled,
-    material_scene* _Nullable* _Nonnull scene,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+auto material_scene_create(
+    material_library* library, const material_shape* shapes, size_t count, const uint32_t* _Nullable cancelled, material_scene* _Nullable* _Nonnull scene, void* _Nullable* _Nullable error) noexcept
+    -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         std::vector<Held_bake> bakes{};
         return graphics::materials::on_device(*library)
@@ -2655,8 +2659,7 @@ auto material_scene_create(material_library* library,
     }));
 }
 
-auto material_scene_edit(material_scene* scene, const material_shape* shapes, size_t count, const uint32_t* _Nullable cancelled, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+auto material_scene_edit(material_scene* scene, const material_shape* shapes, size_t count, const uint32_t* _Nullable cancelled, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         const std::unique_lock editing{scene->editing};
         return formed_shapes(*scene->library, data::outcomes::borrowed(shapes, count), scene->standing(), scene->bakes, {.cancelled = cancelled}).transform([&](std::shared_ptr<const Shapes> formed) {
@@ -2679,7 +2682,7 @@ auto material_scene_render(material_scene* scene,
     const material_picture* picture,
     scheduling_pace pace,
     const uint32_t* _Nullable cancelled,
-    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto& library = *scene->library;
         const auto stated = data::outcomes::borrowed(shots, count);
@@ -2708,8 +2711,8 @@ auto material_scene_render(material_scene* scene,
     }));
 }
 
-auto material_scene_samples_read(const material_scene* scene, void* radiance) noexcept -> std::uint32_t {
-    const auto found = scene->drawn_into((__bridge id<MTLTexture>)radiance);
+auto material_scene_samples_read(const material_scene* scene, METAL_OBJECT(MTLTexture) radiance) noexcept -> std::uint32_t {
+    const auto found = scene->drawn_into(radiance);
     const auto counted = [&] {
         const std::unique_lock turn{found->turn};
         return found->shots.empty() ? 0U : std::ranges::min(found->shots | std::views::transform(&material_scene::Drawn_shot::samples));
