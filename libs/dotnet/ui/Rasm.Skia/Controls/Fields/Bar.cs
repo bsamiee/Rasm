@@ -118,7 +118,10 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
         Part.Drag<T> drag = field.Drag([channel], static share => FieldGrips.OnTrack(PhysicalAxis.Horizontal, share),
             (at, gear) => travel.IsSome && gear != Gear.Coarse ? scale.AtShare(at.X) : field.Ticks.Quantized(at.X, gear), Snaps);
         return FieldGrips.Scrubbed(
-            drag with { Grips = drag.Grips with { Placed = (value, _, _, _) => Some((value, Grips.Keyed(channel))) }, Travel = travel },
+            drag with {
+                Grips = drag.Grips with { Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>((value, _, _, _) => Some((value, Grips.Keyed(channel)))) },
+                Travel = travel,
+            },
             entry,
             ladder.Map(steps => (View)new Flex(PhysicalAxis.Vertical,
                 steps.Steps.Rev().Map(step => (View)new Text(field.Format.Write(scale.Notation, (float)step)) {

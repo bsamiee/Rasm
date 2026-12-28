@@ -127,11 +127,11 @@ public closed partial record Part {
                     ? Some(DragCursor(frame))
                     : Marquee.IsSome && Chosen.Exists(static bound => bound.Settable)
                         ? Some(CursorShape.Crosshair)
-                        : Ground | (Grips.Placeable && frame.At(at).IsSome ? Some(DragCursor(frame)) : Option<CursorShape>.None));
+                        : Ground | (Grips.Placed.IsSome && frame.At(at).IsSome ? Some(DragCursor(frame)) : Option<CursorShape>.None));
 
         internal override bool Performs(Act act, HitTarget aim)
             => Value.Settable && aim.Frame.IsSome && Value.Value.Exists(current => act == Act.Reset ? Value.Default.Exists(rest => !EqDefault<T>.Equals(rest, current))
-                : act == Act.Delete ? Grips.Removable && !Removable(current, aim).IsEmpty
+                : act == Act.Delete ? Grips.Removed.IsSome && !Removable(current, aim).IsEmpty
                 : act == Act.SelectAll ? Chosen.Exists(static chosen => chosen.Settable)
                 : (act.Toward.IsSome || act == Act.Increment || act == Act.Decrement) && Aimed(current, aim).IsSome);
 
@@ -160,7 +160,7 @@ public closed partial record Part {
                 decrement: static held => held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, -1),
                 reset: static held => held.Drag.Stepped(held.Current, start => held.Drag.Value.Default.Map(rest => start with { Value = rest })),
                 delete: static held => held.Drag.Removable(held.Current, held.Aim) is { IsEmpty: false } keys
-                    ? held.Drag.Stepped(held.Current, start => held.Drag.Grips.Removed(start.Value, keys).Map(changed => Rebuilt(start, changed))) : None,
+                    ? held.Drag.Stepped(held.Current, start => held.Drag.Grips.Removed.Bind(remove => remove(start.Value, keys)).Map(changed => Rebuilt(start, changed))) : None,
                 selectAll: static held => held.Drag.Chosen.Filter(static chosen => chosen.Settable)
                     .Bind(_ => held.Drag.Stepped(held.Current, start =>
                         Some(start with { Selection = start.Selection.All(held.Drag.Grips.Read(start.Value).Map(static grip => grip.Key)) }))));
@@ -219,7 +219,8 @@ public closed partial record Part {
                         from reply in Enclosing(current, marquee, aim, frame).Began(press)
                         select reply)
                     || (from target in frame.At(press.From)
-                        from placed in Grips.Placed(current, target, Nearest(Grips.Read(current), target, frame), press.Modifiers)
+                        from place in Grips.Placed
+                        from placed in place(current, target, Nearest(Grips.Read(current), target, frame), press.Modifiers)
                         from reply in Dragging(Ground.IfNone(DragCursor(frame)), current, placed.Value, placed.Key, press, aim, frame).Began(press)
                         select reply));
 
@@ -283,7 +284,7 @@ public closed partial record Part {
                 ? frame.Nearest(only.At, detents, reach).Bind(index => detents.At(index))
                 : None;
             return (Grips.DraggedOut && !SKRect.Inflate(frame.Box, reach, reach).Contains(press.At)
-                    ? Grips.Removed(start.Value, moving.Map(static grip => grip.Key))
+                    ? Grips.Removed.Bind(remove => remove(start.Value, moving.Map(static grip => grip.Key)))
                     : None)
                 .Map(changed => Rebuilt(start, changed))
                 .IfNone(() => travel == Vector2.Zero ? start

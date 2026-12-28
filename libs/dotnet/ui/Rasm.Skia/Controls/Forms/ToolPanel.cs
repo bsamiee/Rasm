@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
@@ -225,8 +226,8 @@ public sealed record EdgeHandle : View.Component {
 public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
     private static readonly Key s_surface = Grips.Keyed(0);
     private static readonly Grips<bool> s_swiped = new(static _ => [], static (shown, _, _) => (shown, [])) {
-        Placed = static (shown, _, _, _) => Some((shown, s_surface)),
-        Removed = static (_, _) => Some((Value: false, Renames: HashMap((s_surface, Option<Key>.None)))),
+        Placed = Some<Func<bool, Vector2, Option<Key>, KeyModifiers, Option<(bool Value, Key Key)>>>(static (shown, _, _, _) => Some((shown, s_surface))),
+        Removed = Some<Func<bool, Seq<Key>, Option<(bool Value, HashMap<Key, Option<Key>> Renames)>>>(static (_, _) => Some((Value: false, Renames: HashMap((s_surface, Option<Key>.None))))),
         DraggedOut = true,
     };
 

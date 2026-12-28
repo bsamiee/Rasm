@@ -326,7 +326,8 @@ internal static class SequenceProjection {
         float Place(double at, bool snap = true) => domain.Quantize(at, display, bounds, snap);
         Grips<float> grips = new(at => [new Grip(key, track.Along.With(track.Center, at))],
             (current, targets, modifiers) => (targets.Head.Map(grip => Place(track.Along.Of(grip.At), !modifiers.HasFlag(KeyModifiers.Option))).IfNone(current), [])) {
-            Placed = (_, at, _, modifiers) => Some((Place(track.Along.Of(at), !modifiers.HasFlag(KeyModifiers.Option)), key)),
+            Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>((_, at, _, modifiers) =>
+                Some((Place(track.Along.Of(at), !modifiers.HasFlag(KeyModifiers.Option)), key))),
             Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((current, _, steps, gear, modifiers) =>
                 Some(domain.StepBy(current, steps, gear, display, bounds, snap: !modifiers.HasFlag(KeyModifiers.Option)))),
             Endpoint = Some<Func<float, Key, int, Option<float>>>((current, _, sign) => Some(domain.EndOf(current, sign, display, bounds))),

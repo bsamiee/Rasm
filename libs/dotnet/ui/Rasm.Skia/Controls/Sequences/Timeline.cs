@@ -247,7 +247,9 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 Assigned = Some<Func<Seq<T>, Key, double, Option<Seq<T>>>>((current, key, value) =>
                     double.IsFinite(value) ? Adjust(current, key, _ => domain.Quantize(value, display, total), absolute: true) : None),
             };
-            return new Part.Drag<Seq<T>>(items, Removable ? grips with { Removed = Remove } : grips) {
+            return new Part.Drag<Seq<T>>(items, grips with {
+                Removed = Some<Func<Seq<T>, Seq<Key>, Option<(Seq<T> Value, HashMap<Key, Option<Key>> Renames)>>>(Remove).Filter(_ => Removable),
+            }) {
                 Chosen = Chosen.Map(chosen => chosen.Focused(static value => Some(value), (_, next) => next.Renamed(owners))),
                 Marquee = Marquee.Box,
                 Fine = Fine,

@@ -135,11 +135,11 @@ public sealed record Brush(Bound<PlotPlane> Value) {
         PlotPlane brush = Value.Value.IfNone(plane);
         Grips<PlotPlane> ends = Grips.Fixed(brush.Dimensions.Bind(held => AxisRange.Ends.Map(end => End(plane, held.Along, end))));
         return new Part.Drag<PlotPlane>(Value, ends with {
-            Placed = (current, at, nearest, modifiers) => (
+            Placed = ends.Placed.Map<Func<PlotPlane, Vector2, Option<Key>, KeyModifiers, Option<(PlotPlane Value, Key Key)>>>(place => (current, at, nearest, modifiers) => (
                 from bands in Some(current.Dimensions.Choose(held => plane.Ruler(held.Along).Bands.Map(axis => (held.Along, Axis: axis))).Strict())
                 where !bands.IsEmpty && !modifiers.HasFlag(KeyModifiers.Shift)
                 from banded in bands.FoldM(current, (held, band) => band.Axis.BandAt(band.Along.Of(at)).Bind(range => held.WithDomain(band.Along, range))).As()
-                select (Value: banded, Key: (Key)new Key.Ordinal(1u))) || ends.Placed(current, at, nearest, modifiers),
+                select (Value: banded, Key: (Key)new Key.Ordinal(1u))) || place(current, at, nearest, modifiers)),
         }) { Ground = CursorShape.Crosshair }.Drawn(plane, new View.Mark(new Figure.Region {
             First = brush.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain),
             Second = brush.Dimension(PhysicalAxis.Vertical).Map(static axis => axis.Domain),

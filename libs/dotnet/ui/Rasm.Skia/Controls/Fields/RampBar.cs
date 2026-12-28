@@ -117,7 +117,8 @@ public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
         Grips<ToneCurve> grips = unit with {
             Read = curve => unit.Read(curve).Map(grip => grip with { At = Projected(grip.At) }),
             Moved = (curve, targets, modifiers) => unit.Moved(curve, targets.Map(grip => grip with { At = Unprojected(grip.At) }), modifiers),
-            Placed = (curve, at, nearest, modifiers) => unit.Placed(curve, Unprojected(at), nearest, modifiers),
+            Placed = unit.Placed.Map<Func<ToneCurve, Vector2, Option<Key>, KeyModifiers, Option<(ToneCurve Value, Key Key)>>>(place =>
+                (curve, at, nearest, modifiers) => place(curve, Unprojected(at), nearest, modifiers)),
         };
         View drawn = Form == ControlForm.Pad
             ? Editor()

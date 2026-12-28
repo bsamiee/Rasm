@@ -387,7 +387,7 @@ public static class Form {
             Default = rest.Map(axis.Constrained),
         };
         return new(width, Grips.Along(plane, Lens.identity<float>()) with {
-            Placed = Grips<float>.s_fixedPlacement,
+            Placed = None,
             Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((held, _, steps, gear, _) => axis.Constrained(held + steps * (float)gear.Factor * 8f)),
         }) { Gearing = Some<float>(MathF.Sign(axis.Domain.Span)) };
     }

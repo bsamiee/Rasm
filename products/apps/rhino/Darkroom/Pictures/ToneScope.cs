@@ -218,7 +218,7 @@ internal static class ToneScope {
             Interaction = new Part.Drag<float>(exposure with { Domain = new Domain<float>.Measured(light) }, new Grips<float>(
                 _ => [new Grip(Key.Slot.Handle, new Vector2(0f, heights.Mid))],
                 (value, moved, _) => (moved.Head.Map(grip => (float)light.Nearest(value + grip.At.X).At).IfNone(value), [])) {
-                Placed = static (value, _, _, _) => Some((value, Key.Slot.Handle)),
+                Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>(static (value, _, _, _) => Some((value, Key.Slot.Handle))),
                 Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((value, _, steps, gear, _) => Some((float)light.Nudged(value, steps, gear))),
                 Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => Some((float)light.Nearest(value).At)),
             }) {

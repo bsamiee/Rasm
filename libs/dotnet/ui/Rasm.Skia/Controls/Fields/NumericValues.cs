@@ -271,9 +271,10 @@ internal static class FieldGrips {
     internal static Grips<T> Fixed<T>(Func<T, Seq<Grip>> read, Func<T, Key, Vector2, Gear, Option<T>> place) where T : notnull
         => new(read, (value, targets, modifiers) => (targets.Fold(value, (held, target) =>
             place(held, target.Key, target.At, Gear.Adjusting(modifiers)).IfNone(held)), [])) {
-            Placed = (value, at, nearest, modifiers) => from key in nearest
-                                                        from moved in place(value, key, at, Gear.Adjusting(modifiers))
-                                                        select (moved, key),
+            Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>((value, at, nearest, modifiers) =>
+                from key in nearest
+                from moved in place(value, key, at, Gear.Adjusting(modifiers))
+                select (moved, key)),
         };
 
     internal static Grips<T> Geared<T>(Grips<T> grips, Option<Vector2> divisions = default) where T : notnull {
@@ -285,7 +286,8 @@ internal static class FieldGrips {
                     At = Quantized(held.Find(grip => grip.Key == target.Key).Map(static grip => grip.At), target.At, modifiers),
                 }), modifiers);
             },
-            Placed = grips.Placeable ? (value, at, nearest, modifiers) => grips.Placed(value, Quantized(None, at, modifiers), nearest, modifiers) : grips.Placed,
+            Placed = grips.Placed.Map<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>(place =>
+                (value, at, nearest, modifiers) => place(value, Quantized(None, at, modifiers), nearest, modifiers)),
         };
 
         Vector2 Quantized(Option<Vector2> from, Vector2 to, KeyModifiers modifiers)
