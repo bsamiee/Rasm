@@ -313,7 +313,8 @@ def transport(
         redissolved = math("MINIMUM", stock.residue, positive(depth * solute.solubility - offered)) * fraction(solute.dissolution_rate, elapsed * wetted(depth))
         work, flux = crossed(held.mesh, depth)
         work, given = capture_attribute(work, "CORNER", Load(water=flux, salt=flux * (dissolved + redissolved) / depth))
-        net, gone = (given.each(lambda part, counted=counted: elapsed * face_corner_sum(counted(part)) / face.area) for counted in (crossing.net, lambda part: part * crossing.boundary))
+        net = given.each(lambda part: elapsed * face_corner_sum(crossing.net(part)) / face.area)
+        gone = given.each(lambda part: elapsed * face_corner_sum(part * crossing.boundary) / face.area)
 
         remaining = positive(depth - net.water + half.water)
         contact_time = elapsed * 0.5 * (wetted(depth) + wetted(remaining))
