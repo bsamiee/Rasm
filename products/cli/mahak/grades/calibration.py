@@ -1,6 +1,6 @@
 """The scale a judge showed on real originals, untouched and with a measured loss, and how far a count can be trusted."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from itertools import combinations
 import math
 import statistics
@@ -107,11 +107,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         ladders = tuple(grouped((anchor.original, (anchor, scores)) for anchor, scores in ordered).values())
         levels = tuple(scores.original for ladder in ladders for _, scores in ladder if scores.original is not None)
 
-        def given(anchor: Anchor, scores: Scores, /) -> float | None:
-            return min((scores.candidate[attribute] for attribute in anchor.attributes if attribute in scores.candidate), default=None)
-
-        def counted(marked: Callable[[tuple[tuple[Anchor, float], ...]], Iterable[float]], /) -> Share:
-            return Share.among(marked(tuple((anchor, score) for anchor, scores in ladder if (score := given(anchor, scores)) is not None)) for ladder in ladders)
+        rungs = tuple(tuple((anchor, min(given)) for anchor, scores in ladder if (given := [scores.candidate[item] for item in anchor.attributes if item in scores.candidate])) for ladder in ladders)
 
         return (
             None
@@ -122,14 +118,15 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
                 model=next(scores.model for _, scores in steps.values()),
                 originals=frozenset(anchor.original for anchor, _ in steps.values()),
                 attributes=frozenset(attribute for anchor, scores in steps.values() for attribute in anchor.attributes if attribute in scores.candidate),
-                kept=counted(lambda ladder: (float(score >= PASS) for anchor, score in ladder if anchor.difference == 0.0)),
-                withheld=counted(lambda ladder: (float(score < PASS) for anchor, score in ladder if anchor.difference >= PLAIN)),
-                ordered=counted(
-                    lambda ladder: (
+                kept=Share.among([float(score >= PASS) for anchor, score in ladder if anchor.difference == 0.0] for ladder in rungs),
+                withheld=Share.among([float(score < PASS) for anchor, score in ladder if anchor.difference >= PLAIN] for ladder in rungs),
+                ordered=Share.among(
+                    [
                         float(finer > coarser) + 0.5 * float(finer == coarser)
                         for (less, finer), (more, coarser) in combinations(ladder, 2)
                         if less.loss == more.loss and more.difference - less.difference >= 1.0
-                    )
+                    ]
+                    for ladder in rungs
                 ),
                 center=statistics.fmean(levels),
                 spread=statistics.stdev(levels),

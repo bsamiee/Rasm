@@ -85,7 +85,7 @@ class Settings(Selection):
             self,
             reference=None if self.reference is None else _lasting(self.reference),
             judge=(*self.judge,),
-            sources=replace(sources, library=tuple(map(_placed, sources.library)), source=None if sources.source is None else _placed(sources.source)),
+            sources=replace(sources, library=tuple(Path(_lasting(str(folder))) for folder in sources.library), source=None if sources.source is None else Path(_lasting(str(sources.source)))),
         )
 
 
@@ -134,7 +134,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """One comparison before anything is drawn: what both words were read as, how many pictures each side brings, which attributes they settle and what keeps the grade from being complete.
 
-    `pairs` says which file stands beside which. `judges` holds what each judge still has to be asked, `available` the services that could be asked where nobody is, and `each` all that any one judge gets.
+    `pairs` says which file stands beside which. `judges` holds what each judge still has to be asked and `each` all that any one judge gets.
     """
 
     subject: str
@@ -145,7 +145,6 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     drawn: int = 0
     pairs: tuple[str, ...] = ()
     judges: Mapping[str, Usage] = {}
-    available: tuple[str, ...] = ()
     each: Usage = Usage()
     settles: tuple[str, ...] = ()
     lacking: tuple[str, ...] = ()
@@ -217,7 +216,6 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             drawn=sum(len(window.frames) for _, windows in row.drawings.values() for window in windows) if row is not None and self.draws(row) else 0,
             pairs=shown.beside,
             judges=left,
-            available=self.available,
             each=workload((shown,)),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
             lacking=(
@@ -227,11 +225,6 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             ),
         )
 
-    @property
-    def available(self) -> tuple[str, ...]:
-        """The services that could be asked where nobody is."""
-        return () if self.judges else tuple(client for client in Client if client.key)
-
     def unable(self, left: Mapping[str, Usage], /) -> tuple[str, ...]:
         """Says why judges with questions left cannot be asked."""
         return tuple(fault.message for judge in self.judges if left[judge.name].questions for faults in judge.closed for fault in faults)
@@ -240,7 +233,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         """Says before anything is drawn or anybody is asked what a run will do and what its judges will get, nothing where no comparison reads."""
         drawn, shown = sum(plan.drawn for _, plan, _ in rows), tuple(comparison for *_, comparison in rows)
         left = {judge.name: workload(shown, judge) for judge in self.judges}
-        nobody = f"nobody is asked without --judge: {' or '.join((*self.available, 'anyone you name'))} would get {_load(workload(shown))}"
+        nobody = f"nobody is asked without --judge: {' or '.join((*(client for client in Client if client.key), 'anyone you name'))} would get {_load(workload(shown))}"
         lines = (
             f"{self.study.name} in {self.home}: {len(rows)} comparison{'' if len(rows) == 1 else 's'}, {drawn} picture{'' if drawn == 1 else 's'} to draw",
             *(tuple(f"{judge}: {_load(usage)}" for judge, usage in left.items()) or (nobody,)),
@@ -265,7 +258,8 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
                 return Error(faults)
             case _:
                 drawn = Ok(())
-        return await (await to_thread.run_sync(drawn.bind, row.completed)).abind(self.judged)
+        finish = row.completed
+        return await (await to_thread.run_sync(lambda: drawn.bind(finish))).abind(self.judged)
 
     async def judged(self, comparison: Comparison, /) -> Outcome[Grade]:
         """Asks the judges what they have not answered yet and records the grade, or says without a judge how far the numbers stand apart."""
@@ -444,10 +438,6 @@ def _lasting(word: str, /) -> str:
     place, mark, said = (word, "", "") if Path(word).expanduser().exists() else word.partition("#")
     path = Path(place).expanduser()
     return f"{spelled(path.resolve())}{mark}{said}" if path.exists() else word
-
-
-def _placed(folder: Path, /) -> Path:
-    return Path(spelled(folder.expanduser().resolve()))
 
 
 def _over[S: (Settings, Sources)](held: S, typed: S, /) -> S:
