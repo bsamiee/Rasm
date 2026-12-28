@@ -11,12 +11,14 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "rhino/arguments.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/events.h"
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/session.h"
 #include "rhino_host/runtime.hpp"
+
+using data::outcomes::borrowed;
 
 namespace bench {
 
@@ -55,7 +57,7 @@ struct Selection_tally {
     constexpr auto headless = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
     const auto subscribers = static_cast<std::size_t>(state.range(0));
     with_document(state, [&](CRhinoDoc& document, std::uint32_t serial) {
-        const auto added = rhino::values::borrowed(document.AddCurveObject(ON_Line{ON_3dPoint::Origin, ON_3dPoint{1.0, 2.0, 0.75}}));
+        const auto added = rhino::borrowed(document.AddCurveObject(ON_Line{ON_3dPoint::Origin, ON_3dPoint{1.0, 2.0, 0.75}}));
         verify(state, added.has_value(), "Rhino refused the curve for the selection changes");
         std::ranges::for_each(added, [&](const CRhinoCurveObject& curve) {
             std::vector<Selection_tally> received;

@@ -15,6 +15,7 @@
 #include <ranges>
 #include <span>
 
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
@@ -30,6 +31,8 @@
 #include "rhino/widgets/motion/motions.hpp"
 #include "rhino/widgets/motion/scalars.hpp"
 #include "transitions.hpp"
+
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -80,7 +83,7 @@ auto style_fields(const Reader& reader, const rhino_style& row, rhino_style_stat
     return [&reader, states = std::span{row.states}, state, entry](auto member) {
         using widgets::lerp;
         using std::lerp;
-        const values::Overloaded resolve{
+        const Overloaded resolve{
             [&reader](const rhino_scalar& value) { return evaluate(reader, value); }, [&reader](const rhino_paint& paint) { return paint_of(reader, paint); }, [](double value) static { return value; }
         };
         const auto current = resolve(std::invoke(member, states[state]));

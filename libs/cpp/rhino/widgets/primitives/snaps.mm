@@ -13,6 +13,8 @@
 #include <utility>
 
 #include "bounds.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "primitives.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
@@ -28,6 +30,9 @@
 #include "rhino/widgets/styles/transitions.hpp"
 #include "shapes.hpp"
 #include "strokes.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -103,7 +108,7 @@ auto snap_primitive(
     };
     const bool strokes = snap_all(built.strokes, [&](const Stroke& stroke) { return stroke.nurbs && local.SnapToBBox(stroke.bounds) && traced(*stroke.nurbs); });
     const bool edges = built.solid && snap_all(built.solid->edges, [&](const ON_NurbsCurve& curve) { return local.SnapToBBox(curve.BoundingBox()) && traced(curve); });
-    const bool marks = reader.rows().primitives[primitive].shape.visit(values::Overloaded{
+    const bool marks = reader.rows().primitives[primitive].shape.visit(Overloaded{
         [&](const rhino_place&) {
             const ON_3dPoint& at = built.anchor;
             return (local.m_snap_mode & CRhinoAppSettings::os_point) != 0U && local.SnapToPoint(at, local.m_bCheckVisibility)
@@ -232,7 +237,7 @@ auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& conte
         const auto found = viewport::resolve_viewport(owner, std::bit_cast<rhino_uuid>(context.m_snap_viewport_id));
         return found ? std::optional<const CRhinoViewport&>{found->get()} : std::nullopt;
     };
-    const auto viewport = ON_UuidIsNil(context.m_snap_viewport_id) ? values::borrowed<const CRhinoViewport>(context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport()) : requested();
+    const auto viewport = ON_UuidIsNil(context.m_snap_viewport_id) ? borrowed<const CRhinoViewport>(context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport()) : requested();
     return &object != context.m_do_not_snap_to_me && list.read(now, [&] {
         return viewport
             .and_then([&](const CRhinoViewport& port) {

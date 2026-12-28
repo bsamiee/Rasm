@@ -20,6 +20,8 @@
 #include <utility>
 #include <variant>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/enumerations.hpp"
@@ -37,6 +39,9 @@
 #include "rhino/widgets/lists.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::input {
 
@@ -128,15 +133,15 @@ auto settings_of(const rhino_getter_guide& guide) -> std::expected<widgets::Guid
                 }))
             };
         },
-        values::borrowed(guide.constraint)
+        borrowed(guide.constraint)
             .transform([&guide](const rhino_constraint& stated) {
                 return widgets::constraint_of(stated,
                     [&guide] { return values::as<ON_Geometry>(guide.geometry).transform([](const ON_Geometry& lent) { return std::shared_ptr<const ON_Geometry>{std::shared_ptr<void>{}, &lent}; }); });
             })
             .value_or(std::expected<widgets::Constraint, values::Rhino_error>{}),
-        values::reference_of(values::borrowed(guide.base_object).value_or(rhino_object_component{})),
-        values::reference_of({.object = values::borrowed(guide.excluded).value_or(rhino_object{}), .component = std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)}),
-        values::decode_optional(values::borrowed(guide.draw_bounds), values::bounding_box_of));
+        values::reference_of(borrowed(guide.base_object).value_or(rhino_object_component{})),
+        values::reference_of({.object = borrowed(guide.excluded).value_or(rhino_object{}), .component = std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)}),
+        values::decode_optional(borrowed(guide.draw_bounds), values::bounding_box_of));
 }
 
 auto apply_guide(CRhinoGet& getter, const rhino_getter_guide& guide) -> std::expected<void, values::Rhino_error> {
@@ -149,7 +154,7 @@ auto apply_guide(CRhinoGet& getter, const rhino_getter_guide& guide) -> std::exp
         });
     };
     return values::visit_enumerator(guide.kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_getter_kind_point>) {
                 return fits(getter.IsGetPoint() ? std::optional<CRhinoGetPoint&>{static_cast<CRhinoGetPoint&>(getter)} : std::nullopt, points).and_then([&](CRhinoGetPoint& point) {
                     return values::build_from([&](const Settings& settings, const ON_wString& preview) { return widgets::aid(settings, point).transform([&] { point.SetStringPreview(preview); }); },
@@ -181,8 +186,7 @@ auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::opti
     -> std::expected<rhino_snap, values::Rhino_error> {
     const auto line = [](const ON_Line& held) { return rhino_line{.from = std::bit_cast<rhino_point>(held.from), .to = std::bit_cast<rhino_point>(held.to)}; };
     const bool snapped = widgets::Snap_mark::observed(event);
-    const auto edge =
-        accepted.or_else([&] { return snapped ? edge_of(event.m_objref, values::borrowed(event.m_objref.Edge()), event.m_snap_t, values::borrowed(event.m_objref.Trim())) : std::nullopt; });
+    const auto edge = accepted.or_else([&] { return snapped ? edge_of(event.m_objref, borrowed(event.m_objref.Edge()), event.m_snap_t, borrowed(event.m_objref.Trim())) : std::nullopt; });
     return values::require(snapped || locked || edge || elevator, values::Rhino_error::declined).transform([&] {
         return rhino_snap{
             .point = std::bit_cast<rhino_point>(snapped ? event.m_snap___point : ON_3dPoint::UnsetPoint),
@@ -224,8 +228,8 @@ auto snap_of(CRhinoGetPoint& getter, const ON_3dPoint& resolved) -> std::expecte
         CRhinoObjRef reference;
         double parameter = ON_UNSET_VALUE;
         const ON_BrepTrim* trim{};
-        const auto edge = getter.PointOnObject(reference) != 0 ? values::borrowed(getter.PointOnEdge(&parameter, trim)) : std::nullopt;
-        return edge_of(reference, edge, parameter, values::borrowed(trim));
+        const auto edge = getter.PointOnObject(reference) != 0 ? borrowed(getter.PointOnEdge(&parameter, trim)) : std::nullopt;
+        return edge_of(reference, edge, parameter, borrowed(trim));
     };
     return snap_of(getter.SnapEvent(), resolved, locked, widgets::Defined_drag::elevator_of(getter), getter.Result() == CRhinoGet::point ? accepted() : std::nullopt);
 }
@@ -240,13 +244,13 @@ extern "C" rhino_status rhino_getter_guide_set(void* getter, const rhino_getter_
                 return magic_enum::enum_flags_test(flags, rhino_guide_flags_immediate_timeout) ? applied.transform([&] { held.SetImmediateTimeout(); }) : applied;
             });
         },
-        values::borrowed(static_cast<CRhinoGet*>(getter)),
-        values::borrowed(guide));
+        borrowed(static_cast<CRhinoGet*>(getter)),
+        borrowed(guide));
 }
 
 extern "C" rhino_status rhino_number_option_add(void* getter, const rhino_number_option* option, int32_t* index) noexcept {
     return values::boundary(
-        values::borrowed(index),
+        borrowed(index),
         [](CRhinoGet& held, const rhino_number_option& stated) {
             return values::require_main_thread().and_then([&] {
                 return values::build_from(
@@ -261,19 +265,19 @@ extern "C" rhino_status rhino_number_option_add(void* getter, const rhino_number
                     values::enumerator_of(stated.format));
             });
         },
-        values::borrowed(static_cast<CRhinoGet*>(getter)),
-        values::borrowed(option));
+        borrowed(static_cast<CRhinoGet*>(getter)),
+        borrowed(option));
 }
 
 extern "C" rhino_status rhino_snap_read(void* getter, rhino_point resolved, rhino_snap* snap) noexcept {
     return values::boundary(
-        values::borrowed(snap),
+        borrowed(snap),
         [resolved](CRhinoGetPoint& held) { return values::require_main_thread().and_then([&] { return snap_of(held, std::bit_cast<ON_3dPoint>(resolved)); }); },
-        values::borrowed(static_cast<CRhinoGetPoint*>(getter)));
+        borrowed(static_cast<CRhinoGetPoint*>(getter)));
 }
 
 extern "C" rhino_status rhino_snap_find(uint32_t view, rhino_point near, rhino_snap* snap) noexcept {
-    return values::boundary(values::borrowed(snap), [view, near] {
+    return values::boundary(borrowed(snap), [view, near] {
         return values::require_main_thread().and_then([&] {
             return values::build_from(
                 [](CRhinoView& held, const ON_3dPoint& point) static {
@@ -341,11 +345,11 @@ auto input_state(const CRhinoDoc& document) -> rhino_input_state_flags {
 }
 
 extern "C" rhino_status rhino_input_state_read(uint32_t document, rhino_input_state_flags* state) noexcept {
-    return values::boundary(values::borrowed(state), [document] { return values::require_main_thread().and_then([document] { return values::document_of(document); }).transform(input_state); });
+    return values::boundary(borrowed(state), [document] { return values::require_main_thread().and_then([document] { return values::document_of(document); }).transform(input_state); });
 }
 
 extern "C" rhino_status rhino_held_keys_read(rhino_key_flags* keys) noexcept {
-    return values::boundary(values::borrowed(keys), [] {
+    return values::boundary(borrowed(keys), [] {
         constexpr auto down = [](int key) static { return RhinoGetAsyncKeyState(key) < 0; };
         return std::expected<rhino_key_flags, values::Rhino_error>{values::held_flags(std::array{
             values::Row{.encoded = rhino_key_flags_shift, .decoded = down(VK_SHIFT)},
@@ -402,7 +406,7 @@ extern "C" rhino_status rhino_edge_slider_create(const void* geometry,
     size_t vertex_count,
     double minimum_edge_length,
     rhino_edge_slider* _Nullable* _Nonnull slider) noexcept {
-    return values::boundary(values::borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
+    return values::boundary(borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
         return values::require_main_thread().and_then([&] {
             return values::build_from(
                 create_slider, values::as<ON_Geometry>(geometry), values::elements_of(edges, edge_count), values::elements_of(vertices, vertex_count), values::valid(minimum_edge_length));
@@ -414,20 +418,20 @@ extern "C" void rhino_edge_slider_destroy(rhino_edge_slider* _Nullable slider) n
 
 extern "C" rhino_status rhino_edge_slider_track(rhino_edge_slider* slider, rhino_point point, rhino_edge_slide slide, rhino_edge_slide_track* track) noexcept {
     return values::boundary(
-        values::borrowed(track),
+        borrowed(track),
         [point, slide](rhino_edge_slider& held) {
             return values::require_main_thread().and_then([point] { return values::point_of(point); }).and_then([&](const ON_3dPoint& at) {
                 return held.visit([&](auto& active) { return active.track(at, slide); });
             });
         },
-        values::borrowed(slider));
+        borrowed(slider));
 }
 
 extern "C" rhino_status rhino_edge_slider_apply(rhino_edge_slider* slider, rhino_edge_slide slide, void* _Nullable* _Nonnull slid) noexcept {
     return values::boundary(
-        values::borrowed(slid),
+        borrowed(slid),
         [slide](rhino_edge_slider& held) { return values::require_main_thread().and_then([&] { return held.visit([slide](auto& active) { return active.apply(slide); }); }); },
-        values::borrowed(slider));
+        borrowed(slider));
 }
 
 }

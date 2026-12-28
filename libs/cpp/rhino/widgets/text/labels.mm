@@ -21,6 +21,8 @@
 #include <vector>
 
 #include "candidates.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "formats.hpp"
 #include "lettering.hpp"
 #include "rhino/arguments.hpp"
@@ -47,6 +49,9 @@
 #include "rhino/widgets/primitives/strokes.hpp"
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -107,7 +112,7 @@ struct Flat_rail {
                     return ON_Line{path_at(left, base), path_at(right, base)};
                 }) | std::views::filter(&ON_Line::IsValid));
             };
-            const auto refused = values::borrowed(line.refused ? &line : nullptr);
+            const auto refused = borrowed(line.refused ? &line : nullptr);
             std::ranges::for_each(refused, underline);
             anchor.box.Union(box);
             anchor.fields.append_range(line.field.count != 0U ? std::optional{Field{.component = line.field.first, .format = line.format, .box = box, .accelerator = line.accelerator}} : std::nullopt);
@@ -575,7 +580,7 @@ auto refresh_candidates(const List& list, Evaluation& held, CRhinoDisplayPipelin
     held.covers.clear();
     std::ranges::for_each(drawn, [&](const Reader& reader) {
         std::ranges::for_each(indices_of(reader.row().primitives), [&](std::uint32_t primitive) {
-            list.rows->primitives[primitive].shape.visit(values::Overloaded{
+            list.rows->primitives[primitive].shape.visit(Overloaded{
                 [&](const rhino_label& label) {
                     const Part_facts& facts = reader.rows().facts[reader.part()];
                     const auto copies = std::views::indices(reader.placement().copies);

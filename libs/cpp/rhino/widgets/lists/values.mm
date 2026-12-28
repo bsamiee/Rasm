@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "evaluations.hpp"
 #include "lists.hpp"
 #include "rhino/arguments.hpp"
@@ -23,6 +24,8 @@
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rows.hpp"
 #include "scenes.hpp"
+
+using data::outcomes::traverse;
 
 namespace rhino::widgets {
 
@@ -51,7 +54,7 @@ auto changed(List& list, Clock::time_point until) -> void {
 auto external_values(List& list, std::span<const rhino_value_sample> rows, bool initial) -> std::expected<bool, values::Rhino_error> {
     const auto edit = list.editing.lock();
     std::flat_set<std::uint32_t> distinct;
-    return values::traverse(rows, [&](const rhino_value_sample& row) {
+    return traverse(rows, [&](const rhino_value_sample& row) {
         return values::present(list.rows->component_index(row.component), values::Rhino_error::missing).and_then([&](std::uint32_t component) {
             return values::all(values::require(std::isfinite(row.value) && distinct.insert(component).second, values::Rhino_error::invalid),
                 values::require((!edit || !edit->components.contains(component)) && (initial || list.values[component].external), values::Rhino_error::declined))

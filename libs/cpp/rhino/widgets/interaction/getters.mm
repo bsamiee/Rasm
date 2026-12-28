@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "constraints.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
@@ -25,6 +26,8 @@
 #include "rhino/widgets/styles/transitions.hpp"
 #include "solvers.hpp"
 #include "transforms.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
@@ -78,7 +81,7 @@ auto pointer_from(ON_2dPoint screen,
     };
 }
 
-auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> { return values::borrowed(viewport.DisplayPipeline()).transform(dpi_of); }
+auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> { return borrowed(viewport.DisplayPipeline()).transform(dpi_of); }
 
 }
 
@@ -130,7 +133,7 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional
 
 auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool {
     const double tolerance = RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol;
-    const double dpi = values::borrowed(viewport.DisplayPipeline()).transform(dpi_of).value_or(1.0);
+    const double dpi = borrowed(viewport.DisplayPipeline()).transform(dpi_of).value_or(1.0);
     return pointer.typed.has_value() || origin.DistanceTo(pointer.screen) > tolerance * dpi;
 }
 
@@ -203,13 +206,13 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
                 .result = result,
                 .command = CommandResult(),
                 .number = result == CRhinoGet::number ? std::optional{Number()} : std::nullopt,
-                .view = values::borrowed(View()),
+                .view = borrowed(View()),
                 .last_transform = accepted_.transform(pose),
                 .viewport = event_viewport_
             };
             const auto finish = [&] {
                 const ON_2iPoint window = Point2d();
-                const auto view = values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(event_viewport_)).and_then([&](CRhinoViewport& sampled) {
+                const auto view = borrowed(CRhinoViewport::FromRuntimeSerialNumber(event_viewport_)).and_then([&](CRhinoViewport& sampled) {
                     const bool serves = ended.view.transform([&sampled](CRhinoView& parent) { return sampled.ParentView() == &parent; }).value_or(window == ON_2iPoint::Unset);
                     return serves ? std::optional<CRhinoViewport&>{sampled} : std::nullopt;
                 });
@@ -273,7 +276,7 @@ auto Defined_drag::resolve(CRhinoViewport& viewport, Sampled& sample) -> const s
 
 auto Defined_drag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 {
     const bool matches = !resolving_ && sampled_ && sampled_->viewport == viewport.RuntimeSerialNumber() && sampled_->pointer.point == point;
-    const auto moved = values::borrowed(matches ? &*sampled_ : nullptr)
+    const auto moved = borrowed(matches ? &*sampled_ : nullptr)
                            .transform([&](Sampled& sample) {
                                const auto& motion = resolve(viewport, sample);
                                return motion ? std::optional<const Movement&>{*motion} : std::optional<const Movement&>{accepted_};
@@ -294,7 +297,7 @@ auto Defined_drag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint&
         const auto restore = boost::scope::make_scope_exit([this] noexcept { resolving_ = false; });
         event_viewport_ = viewport.RuntimeSerialNumber();
         accepted_.reset();
-        sampled_ = sample(viewport, point, values::borrowed(window), Clock::now());
+        sampled_ = sample(viewport, point, borrowed(window), Clock::now());
         return sampled_.transform([&](const Sampled& pressed) {
             subject_.on_press(*this, viewport, pressed.pointer);
             attach(binding_, subject_.authority(), *this);
@@ -307,7 +310,7 @@ auto Defined_drag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint&
 auto Defined_drag::OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void {
     const auto move = [&] {
         event_viewport_ = viewport.RuntimeSerialNumber();
-        sampled_ = sample(viewport, point, values::borrowed(window), Clock::now()).transform([this](const Sampled& next) {
+        sampled_ = sample(viewport, point, borrowed(window), Clock::now()).transform([this](const Sampled& next) {
             const bool repeated = sampled_ && sampled_->viewport == next.viewport && sampled_->pointer.same_input(next.pointer);
             return Sampled{.pointer = next.pointer, .viewport = next.viewport, .motion = repeated ? sampled_->motion : std::nullopt};
         });
@@ -349,7 +352,7 @@ auto snap_near(const Guide& guide, const Snap_exclusions& exclusions, CRhinoView
         };
         const auto added = objects && aids.OsnapMode(CRhinoAppSettings::os_point) ? std::span{guide.snap_points} : std::span<const ON_3dPoint>{};
         const auto candidates = std::views::concat(marks(guide.construction_points, Snap_source::construction_point), marks(added, Snap_source::added_point));
-        const double dpi = values::borrowed(viewport.DisplayPipeline()).transform(dpi_of).value_or(1.0);
+        const double dpi = borrowed(viewport.DisplayPipeline()).transform(dpi_of).value_or(1.0);
         const double aperture = RhinoOsnapPickboxRadius() * dpi;
         const auto distance = [&](const Snap_mark& candidate) {
             double along{};

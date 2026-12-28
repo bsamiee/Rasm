@@ -12,7 +12,7 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/arguments.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/views.hpp"
@@ -227,7 +227,7 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Draggi
 
     template <typename Case>
     auto held() & [[clang::lifetimebound]] -> std::optional<Case&> {
-        return visit<std::optional<Case&>>(values::Overloaded{[](Case& active [[clang::lifetimebound]]) static -> Case& { return active; }, [](auto&) static { return std::nullopt; }});
+        return visit<std::optional<Case&>>(data::outcomes::Overloaded{[](Case& active [[clang::lifetimebound]]) static -> Case& { return active; }, [](auto&) static { return std::nullopt; }});
     }
 
     template <typename Case>

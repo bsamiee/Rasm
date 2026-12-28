@@ -11,6 +11,8 @@
 #include <utility>
 
 #include "bounds.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "fills.hpp"
 #include "primitives.hpp"
 #include "rhino/arguments.hpp"
@@ -26,6 +28,9 @@
 #include "shapes.hpp"
 #include "solids.hpp"
 #include "strokes.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -92,7 +97,7 @@ auto build_path(const Reader& reader, const rhino_path& path) -> Primitive_cache
 }
 
 auto cache_of(const Reader& reader, const Primitive& row) -> Primitive_cache {
-    return row.shape.visit(values::Overloaded{
+    return row.shape.visit(Overloaded{
         [&](const rhino_geometry_primitive& geometry) { return build_geometry(reader, geometry); },
         [&](const rhino_sector& sector) { return build_sector(reader, sector); },
         [&](const rhino_path& path) { return build_path(reader, path); },
@@ -117,7 +122,7 @@ auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_ca
         as<rhino_geometry_primitive>(reader.rows().primitives[primitive])
             .transform([&reader](const rhino_geometry_primitive& geometry) { return reader.rows().geometries[geometry.geometry].visit([](const auto& held) static { return held->BoundingBox(); }); })
             .value_or(built.anchor.IsValid() ? ON_BoundingBox{built.anchor, built.anchor} : ON_BoundingBox::EmptyBoundingBox);
-    const auto filled = values::borrowed(built.fill.get()).transform([](const ON_Hatch& hatch) static { return hatch.BoundingBox(); });
+    const auto filled = borrowed(built.fill.get()).transform([](const ON_Hatch& hatch) static { return hatch.BoundingBox(); });
     return std::ranges::fold_left(built.strokes | std::views::transform(&Stroke::bounds), united(stated, filled.value_or(ON_BoundingBox::EmptyBoundingBox)), united);
 }
 

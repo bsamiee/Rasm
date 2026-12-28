@@ -25,6 +25,8 @@
 #include <vector>
 
 #include "constraints.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -42,6 +44,9 @@
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 #include "transforms.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -90,7 +95,7 @@ auto grid_of(const Drag& drag, const Reader& reader, const ON_Xform& outer, cons
     const auto& grid = viewport.ConstructionPlane();
     const auto planar_grid = [&] -> std::optional<Snap_grid> {
         const auto planar =
-            drag.guide.constraint.visit(values::Overloaded{[&grid](const ON_Plane& plane) { return plane.zaxis.IsParallelTo(grid.m_plane.zaxis) != 0; }, [](const auto&) static { return false; }});
+            drag.guide.constraint.visit(Overloaded{[&grid](const ON_Plane& plane) { return plane.zaxis.IsParallelTo(grid.m_plane.zaxis) != 0; }, [](const auto&) static { return false; }});
         return planar ? std::optional<Snap_grid>{Planar_grid{.plane = grid.m_plane, .spacing = grid.m_snap_spacing}} : std::nullopt;
     };
     const auto axis = [&] -> std::optional<ON_Line> {
@@ -396,7 +401,7 @@ auto follow_motion(const Reader& reader, Holding& held, const Pointer& pointer, 
             .ray = pointer.ray,
             .trackball = rolls ? std::optional{std::array{rolling(drag.start), rolling(pointer.point)}} : std::nullopt,
             .transform = from_start,
-            .constrained = pointer.snap.has_value() || drag.guide.constraint.visit(values::Overloaded{[](std::monostate) { return false; }, [](const auto&) { return true; }}),
+            .constrained = pointer.snap.has_value() || drag.guide.constraint.visit(Overloaded{[](std::monostate) { return false; }, [](const auto&) { return true; }}),
             .snapped = precise,
             .reacquire = pointer.snap.has_value()
         };
@@ -437,7 +442,7 @@ auto follow_motion(const Reader& reader, Holding& held, const Pointer& pointer, 
                 const bool kept = drag.snap && drag.snap->magnet == magnet;
                 resolution.snap = Held_snap{
                     .at = motion_xform_of(base, carriers_of(base.rows(), base.part()), resolved) * (drag.inverse * drag.start),
-                    .name = kept ? drag.snap->name : name_of(reader, magnet, values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(held.document))),
+                    .name = kept ? drag.snap->name : name_of(reader, magnet, borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(held.document))),
                     .magnet = magnet
                 };
             });
@@ -487,7 +492,7 @@ auto assign_alone(Holding& held, std::uint32_t component, double value, Clock::t
 }
 
 auto Snap_grid::snapped(const ON_3dPoint& point) const -> ON_3dPoint {
-    return visit(values::Overloaded{
+    return visit(Overloaded{
         [&point](const ON_Line& rail) {
             double location{};
             return rail.ClosestPointTo(point, &location) ? point + (std::round(location) - location) * rail.Direction() : point;

@@ -20,6 +20,9 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "displays.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -84,6 +87,10 @@ auto CRhinoDisplayPipeline_Fill2dDisplayPathGradient(CRhinoDisplayPipeline* _Non
     const ON_Xform2d* _Nonnull transform,
     CRhinoCacheHandle* _Nullable cache) noexcept -> void;
 }
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::Overloaded;
 
 namespace rhino::viewport {
 
@@ -150,7 +157,7 @@ auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& d
                                 return rhino_region{.x = x[column], .y = y[row], .width = x[column + 1U] - x[column], .height = y[row + 1U] - y[row]};
                             });
                         };
-                        return values::each(std::views::zip(tiles(full, slice), tiles(destination, edge), bitmap.slices), [&](auto tile) { return std::apply(paint, tile); });
+                        return each(std::views::zip(tiles(full, slice), tiles(destination, edge), bitmap.slices), [&](auto tile) { return std::apply(paint, tile); });
                     };
                     return border ? framed(std::clamp(*border, 0, std::min(width, height) / 2)) : paint(full, destination, bitmap.cache);
                 },
@@ -242,7 +249,7 @@ auto texture_of(decltype(Displays::drawings)& drawings, const rhino_path_texture
         return values::build_from([&texture](std::unique_ptr<CRhinoDib> image,
                                       const ON_Xform& placement) { return Path::Fill{Path::Texture{.image = std::move(image), .placement = placement, .opacity = texture.opacity}}; },
             drawings.copy(texture.bitmap).and_then([](const std::shared_ptr<Drawing>& found) static {
-                return found->visit(values::Overloaded{
+                return found->visit(Overloaded{
                     [](Bitmap& bitmap) static { return image_of(bitmap); },
                     [](const Path&) static -> std::expected<std::unique_ptr<CRhinoDib>, values::Rhino_error> { return std::unexpected{values::Rhino_error::missing}; }
                 });
@@ -253,7 +260,7 @@ auto texture_of(decltype(Displays::drawings)& drawings, const rhino_path_texture
 
 auto fill_of(decltype(Displays::drawings)& drawings, const rhino_path_fill& fill) -> std::expected<Path::Fill, values::Rhino_error> {
     return values::visit_enumerator(fill.kind,
-        values::Overloaded{
+        Overloaded{
             [](magic_enum::enum_constant<rhino_path_fill_kind_none>) static -> std::expected<Path::Fill, values::Rhino_error> { return {}; },
             [&fill](magic_enum::enum_constant<rhino_path_fill_kind_color>) -> std::expected<Path::Fill, values::Rhino_error> { return Path::Fill{fill.data.color}; },
             [&fill](magic_enum::enum_constant<rhino_path_fill_kind_gradient>) -> std::expected<Path::Fill, values::Rhino_error> { return gradient_of(fill.data.gradient); },
@@ -268,7 +275,7 @@ auto path_of(decltype(Displays::drawings)& drawings, const rhino_path_drawing& p
                 return Drawing{Path{.outline = std::move(outline), .stroke = std::move(pen).transform([](auto held) static { return Path::Stroke{.pen = std::move(held)}; }), .fill = std::move(fill)}};
             },
             values::elements_of(path.segments, path.count).and_then(outline_of),
-            values::decode_optional(values::borrowed(path.stroke), make_pen),
+            values::decode_optional(borrowed(path.stroke), make_pen),
             fill_of(drawings, path.fill));
     });
 }
@@ -276,7 +283,7 @@ auto path_of(decltype(Displays::drawings)& drawings, const rhino_path_drawing& p
 auto draw(Path& path, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {
     const ON_Xform2d placed = ON_Xform2d::TranslationTransformation(destination.x, destination.y);
     return values::present(pipeline.Engine(), values::Rhino_error::declined).transform([&](CRhinoDisplayEngine& engine) {
-        path.fill.visit(values::Overloaded{
+        path.fill.visit(Overloaded{
             [](std::monostate) static {},
             [&](rhino_color color) { CRhinoDisplayPipeline_Fill2dDisplayPath(&pipeline, path.outline.get(), std::bit_cast<std::int32_t>(color.argb), true, &placed, &path.fill_cache); },
             [&](const Path::Gradient& gradient) {
@@ -327,7 +334,7 @@ auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDispl
 auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expected<rhino_handle, values::Rhino_error> {
     return displays.drawings.add([&] {
         return values::visit_enumerator(drawing.kind,
-            values::Overloaded{
+            Overloaded{
                 [&](magic_enum::enum_constant<rhino_drawing_kind_bitmap>) -> std::expected<Drawing, values::Rhino_error> { return bitmap_of(drawing.data.bitmap); },
                 [&](magic_enum::enum_constant<rhino_drawing_kind_path>) -> std::expected<Drawing, values::Rhino_error> { return path_of(displays.drawings, drawing.data.path); }
             })
@@ -344,7 +351,7 @@ auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region&
 }
 
 auto draw_framed(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error> {
-    return drawing.visit(values::Overloaded{
+    return drawing.visit(Overloaded{
         [&](Bitmap& image) { return draw(image, pipeline, destination, border); },
         [](const Path&) static -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
     });
@@ -389,7 +396,7 @@ auto draft_angle_of(const rhino_draft_angle_preview& settings) -> CRhinoDraftAng
 
 auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, const auto& analysis) -> std::expected<void, values::Rhino_error> {
     const ON_Color tint = values::color_of(preview.color);
-    const auto draw = values::Overloaded{
+    const auto draw = Overloaded{
         [&](const CRhinoZebraAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawZebraPreview(&object, settings, mesh..., tint, nullptr); },
         [&](const CRhinoCurvatureAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawCurvaturePreview(&object, settings, mesh..., tint, nullptr); },
         [&](const CRhinoDraftAngleAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawDraftAnglePreview(&object, settings, mesh..., tint, nullptr); }
@@ -398,7 +405,7 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, c
         return values::present(ON_Mesh::Cast(&subject), values::Rhino_error::unsupported).transform([&](const ON_Mesh& mesh) { draw(analysis, mesh); }).or_else([&](values::Rhino_error) {
             return values::build_from([&](const ON_Brep& brep, const ON_MeshParameters& meshing) { draw(analysis, brep, meshing); },
                 values::present(ON_Brep::Cast(&subject), values::Rhino_error::unsupported),
-                values::mesh_parameters_of(values::borrowed(preview.mesh_parameters)));
+                values::mesh_parameters_of(borrowed(preview.mesh_parameters)));
         });
     });
 }
@@ -416,7 +423,7 @@ extern "C" rhino_status rhino_preview_draw(void* pipeline, const rhino_preview* 
         [](CRhinoDisplayPipeline& target, const rhino_preview& described) static {
             return values::require_main_thread().and_then([&] {
                 return values::visit_enumerator(described.kind,
-                    values::Overloaded{
+                    Overloaded{
                         [&](magic_enum::enum_constant<rhino_preview_kind_zebra>) { return draw_preview(target, described, zebra_of(described.data.zebra)); },
                         [&](magic_enum::enum_constant<rhino_preview_kind_curvature>) {
                             return curvature_of(described.data.curvature).and_then([&](const auto& curvature) { return draw_preview(target, described, curvature); });
@@ -439,8 +446,8 @@ extern "C" rhino_status rhino_preview_draw(void* pipeline, const rhino_preview* 
                     });
             });
         },
-        values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
-        values::borrowed(preview));
+        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
+        borrowed(preview));
 }
 
 }

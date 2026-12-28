@@ -24,6 +24,8 @@
 
 #include "attachments.h"
 #include "attachments.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "grips.hpp"
 #include "interactions.hpp"
 #include "rhino/arguments.hpp"
@@ -52,6 +54,9 @@
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/lettering.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
 
 namespace rhino::widgets {
 
@@ -121,7 +126,7 @@ namespace {
 auto hosted_list(const Object_binding& binding) -> std::optional<List_access> { return binding.hosted() ? access_of(binding.display, binding.list) : std::nullopt; }
 
 auto active_object(const Object_binding& binding) -> std::optional<CRhinoObject&> {
-    return values::borrowed(CRhinoObject::FromId(binding.document, binding.object)).and_then([&binding](const CRhinoObject& object) {
+    return borrowed(CRhinoObject::FromId(binding.document, binding.object)).and_then([&binding](const CRhinoObject& object) {
         const auto member = binding.members.find(object.RuntimeSerialNumber());
         return member == binding.members.end() ? std::nullopt : std::optional<CRhinoObject&>{member->second.get()};
     });
@@ -138,7 +143,7 @@ auto raise(Object_binding& binding, rhino_display_event_kind kind, const ON_Xfor
 
 auto publish_transforms(const std::weak_ptr<Object_binding>& held) -> void {
     const auto live = held.lock();
-    std::ranges::for_each(values::borrowed(live.get()), [](Object_binding& binding) {
+    std::ranges::for_each(borrowed(live.get()), [](Object_binding& binding) {
         auto& state = binding.transforms;
         const bool previous = std::exchange(state.delivering, true);
         const auto restored = boost::scope::make_scope_exit([&state, previous] noexcept { state.delivering = previous; });
@@ -167,7 +172,7 @@ constexpr values::Correspondence departures{
 
 auto reconcile(const std::weak_ptr<Object_binding>& held) -> void {
     const auto live = held.lock();
-    const auto hosted = values::borrowed(live.get()).and_then([](Object_binding& bound) { return values::borrowed(bound.live() ? &bound : nullptr); });
+    const auto hosted = borrowed(live.get()).and_then([](Object_binding& bound) { return borrowed(bound.live() ? &bound : nullptr); });
     std::ranges::for_each(hosted, [](Object_binding& bound) {
         const bool edited = bound.departure.transform([](Replaced_object& left) { return std::exchange(left.edited, false); }).value_or(false);
         const Membership next = active_object(bound) ? Membership::attached : bound.members.empty() || edited ? Membership::removed : Membership::detached;
@@ -183,7 +188,7 @@ auto reconcile(const std::weak_ptr<Object_binding>& held) -> void {
 auto restore_added(const std::weak_ptr<Object_binding>& binding, unsigned int serial, bool enable_grips) -> void {
     const auto live = binding.lock();
     const auto active = live && live->hosted() ? active_object(*live) : std::nullopt;
-    const auto added = active.and_then([serial](CRhinoObject& object) { return values::borrowed(object.RuntimeSerialNumber() == serial ? &object : nullptr); });
+    const auto added = active.and_then([serial](CRhinoObject& object) { return borrowed(object.RuntimeSerialNumber() == serial ? &object : nullptr); });
     std::ranges::for_each(added, [&](CRhinoObject& object) {
         auto left = std::exchange(live->departure, std::nullopt);
         const bool gripped = !left || left->grips;
@@ -276,8 +281,8 @@ public:
 
     auto CopyFrom(const ON_Object* source) -> bool override {
         return values::contain(false, [this, source] {
-            return values::borrowed(source != nullptr && source->IsKindOf(&identity_.get()) ? static_cast<const Defined_object*>(source) : nullptr)
-                .and_then([this](const Defined_object& other) { return values::borrowed(!member() || binding_ == other.binding_ ? &other : nullptr); })
+            return borrowed(source != nullptr && source->IsKindOf(&identity_.get()) ? static_cast<const Defined_object*>(source) : nullptr)
+                .and_then([this](const Defined_object& other) { return borrowed(!member() || binding_ == other.binding_ ? &other : nullptr); })
                 .transform([this](const Defined_object& other) {
                     Base::operator=(other);
                     binding_ = other.binding_;
@@ -292,7 +297,7 @@ public:
             const auto shown = access();
             const auto widgets = binding_->widgets.lock();
             const rhino_range name = shown ? (plural ? shown->list->rows->plural : shown->list->rows->singular) : rhino_range{};
-            return widgets && name.count != 0U ? values::borrowed(&widgets->intern(text_of(*shown->list->rows, name))) : std::nullopt;
+            return widgets && name.count != 0U ? borrowed(&widgets->intern(text_of(*shown->list->rows, name))) : std::nullopt;
         });
         return interned ? static_cast<const wchar_t*>(*interned) : L"";
     }
@@ -317,7 +322,7 @@ public:
         const Clock::time_point now = Clock::now();
         return values::contain(ON_BoundingBox::EmptyBoundingBox, [this, viewport, now] {
             const std::optional<List_access> shown = access();
-            return shown ? bounds_of(*shown->list, values::borrowed(viewport), now) : ON_BoundingBox::EmptyBoundingBox;
+            return shown ? bounds_of(*shown->list, borrowed(viewport), now) : ON_BoundingBox::EmptyBoundingBox;
         });
     }
 
@@ -497,7 +502,7 @@ public:
         return values::contain(false, [this, &gumball, align, now] {
             const std::optional<List_access> shown = align ? access() : std::nullopt;
             const rhino_range frame = shown ? shown->list->rows->frame : rhino_range{};
-            return values::borrowed(frame.count == plane_components ? shown->list.get() : nullptr)
+            return borrowed(frame.count == plane_components ? shown->list.get() : nullptr)
                 .transform([&](List& list) {
                     const std::span<const Value> values = slice(list.values, frame);
                     const ON_Plane plane = plane_at([values](std::size_t index) { return values[index].current; });
@@ -579,8 +584,8 @@ public:
 
     auto RunCommand(const CRhinoCommandContext& context) -> CRhinoCommand::result override {
         const values::Protected_region region;
-        return values::contain(CRhinoCommand::failure,
-            [&] { return values::borrowed(context.Document()).transform([&](const CRhinoDoc& document) { return execute(document, Clock::now); }).value_or(CRhinoCommand::nothing); });
+        return values::contain(
+            CRhinoCommand::failure, [&] { return borrowed(context.Document()).transform([&](const CRhinoDoc& document) { return execute(document, Clock::now); }).value_or(CRhinoCommand::nothing); });
     }
 
 private:
@@ -664,7 +669,7 @@ private:
             const auto result = available() ? prompt_number(component) : CRhinoCommand::cancel;
             return result == CRhinoCommand::success ? std::expected<void, CRhinoCommand::result>{} : std::unexpected{result};
         };
-        const auto entered = values::each(held->increments.keys(), apply_number);
+        const auto entered = each(held->increments.keys(), apply_number);
         const auto ended = std::invoke(clock);
         return !entered ? entered.error() : available() ? binding.edit([&] { return result_of(drop(std::move(held), ended)); }) : CRhinoCommand::cancel;
     }
@@ -718,7 +723,7 @@ auto attach(Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, c
                 const auto stated = object_host.attributes.count == 0U ? std::nullopt : std::optional<const rhino_archive&>{object_host.attributes};
                 return values::decode_optional(stated, [](const rhino_archive& archive) static { return values::archived<ON_3dmObjectAttributes>(archive); })
                     .and_then([&](const std::optional<std::unique_ptr<ON_3dmObjectAttributes>>& held) {
-                        return std::invoke(insert, document, binding, widgets, held.and_then([](const auto& attributes) { return values::borrowed<const ON_3dmObjectAttributes>(attributes.get()); }));
+                        return std::invoke(insert, document, binding, widgets, held.and_then([](const auto& attributes) { return borrowed<const ON_3dmObjectAttributes>(attributes.get()); }));
                     })
                     .transform([&binding, &hosted](const ON_UUID& object) noexcept -> std::unique_ptr<Host> {
                         binding->object = object;
@@ -746,15 +751,15 @@ auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, const Held_pa
     const auto slot = values::Process_slots<Command_slot>::slot_for(id);
     const auto register_command = [&] -> std::optional<CRhinoCommand&> {
         const CRhinoPlugInRecord* const record = CRhinoPlugIn::GetLoadedPlugIn(product_);
-        return values::borrowed(record == nullptr ? nullptr : record->PlugIn()).and_then([&](const CRhinoPlugIn& plugin) {
+        return borrowed(record == nullptr ? nullptr : record->PlugIn()).and_then([&](const CRhinoPlugIn& plugin) {
             const std::wstring letters =
                 std::wstring_view{plugin.PlugInName()} | std::views::filter([](wchar_t letter) { return std::iswalnum(static_cast<wint_t>(letter)) != 0; }) | std::ranges::to<std::wstring>();
             auto made = std::make_unique<Edit_command>(plugin, id, ON_wString{letters.c_str()} + L"EditValue", slot);
-            return values::borrowed<CRhinoCommand>(RhinoApp().RegisterCommand(made.get()) != 0 ? made.release() : nullptr);
+            return borrowed<CRhinoCommand>(RhinoApp().RegisterCommand(made.get()) != 0 ? made.release() : nullptr);
         });
     };
     slot->macro = slot->macro.or_else(
-        [&] { return values::borrowed(RhinoApp().FindCommand(id)).or_else(register_command).transform([](CRhinoCommand& command) { return ON_wString{L"_-"} + command.EnglishCommandName(); }); });
+        [&] { return borrowed(RhinoApp().FindCommand(id)).or_else(register_command).transform([](CRhinoCommand& command) { return ON_wString{L"_-"} + command.EnglishCommandName(); }); });
     return active_object(*binding)
         .and_then([&](const CRhinoObject& object) {
             return slot->macro.transform([&](const ON_wString& macro) {
@@ -784,8 +789,9 @@ auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<r
     RhFindWidgetsAssociatedWithObject(object, found);
     return found
            | std::views::transform([&widgets = *state.widgets](const CRhinoWidget* widget) {
-                 return values::borrowed(widget != nullptr && widget->IsKindOf(&widgets.widget()) ? static_cast<const Defined_widget*>(widget) : nullptr)
-                     .and_then([&widgets](const Defined_widget& defined) { return defined.list_in(widgets); });
+                 return borrowed(widget != nullptr && widget->IsKindOf(&widgets.widget()) ? static_cast<const Defined_widget*>(widget) : nullptr).and_then([&widgets](const Defined_widget& defined) {
+                     return defined.list_in(widgets);
+                 });
              })
            | std::views::join
            | std::ranges::to<std::vector>();

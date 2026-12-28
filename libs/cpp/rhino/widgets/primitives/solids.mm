@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "fills.hpp"
 #include "geometry.hpp"
 #include "layers.hpp"
@@ -37,6 +39,9 @@
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 #include "strokes.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -109,7 +114,7 @@ auto subd_edges(const ON_SubD& subd, rhino_geometry_display display) -> std::vec
     auto cursor = subd.EdgeIterator();
     std::vector<Stroke> strokes;
     std::ranges::for_each(std::views::indices(subd.EdgeCount()), [&](unsigned int) {
-        const auto edge = values::borrowed(cursor++);
+        const auto edge = borrowed(cursor++);
         strokes.append_range(stroke_of(std::unique_ptr<ON_Curve>{edge && shown(*edge) ? edge->EdgeSurfaceCurve(true) : nullptr}) | std::views::as_rvalue);
     });
     return strokes;
@@ -140,7 +145,7 @@ auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geomet
         };
         return form ? built([&] { return brep_edges(*form, geometry); }, [&] { return Solid{.form = form}; }, surface) : Primitive_cache{};
     };
-    return reader.rows().geometries[geometry.geometry].visit(values::Overloaded{
+    return reader.rows().geometries[geometry.geometry].visit(Overloaded{
         [&](const std::shared_ptr<const ON_Curve>& curve) {
             auto stroke = stroke_of(std::unique_ptr<ON_Curve>{curve->DuplicateCurve()});
             return wires ? Primitive_cache{.strokes = gathered(std::move(stroke))} : outlined(std::move(stroke));
@@ -188,13 +193,13 @@ auto render_form(Solid& solid, CRhinoCacheHandle& filled, std::optional<const CR
         };
         return *(solid.rendered && solid.rendered->parameters == key ? *solid.rendered : renewed()).form;
     };
-    return values::borrowed(solid.form.get()).and_then([&](const ON_Brep& source [[clang::lifetimebound]]) -> std::optional<const ON_Brep&> {
+    return borrowed(solid.form.get()).and_then([&](const ON_Brep& source [[clang::lifetimebound]]) -> std::optional<const ON_Brep&> {
         return solid.rendered || std::ranges::any_of(source.m_F, needs_render_mesh) ? meshed(source) : source;
     });
 }
 
 auto object_of(std::optional<const CRhinoDoc&> document, const rhino_uuid& id) -> std::optional<const CRhinoObject&> {
-    return document.and_then([&id](const CRhinoDoc& found) { return values::borrowed(CRhinoObject::FromId(found.RuntimeSerialNumber(), std::bit_cast<ON_UUID>(id))); });
+    return document.and_then([&id](const CRhinoDoc& found) { return borrowed(CRhinoObject::FromId(found.RuntimeSerialNumber(), std::bit_cast<ON_UUID>(id))); });
 }
 
 // --- [DRAWING]
@@ -214,16 +219,16 @@ auto draw_geometry(Scene& state,
     const ON_Color stroke = with_opacity(style.stroke, style.opacity);
     const ON_Color ink = with_opacity(style.ink, style.opacity);
     const auto outline = style.width > 0.0 ? painted(style.stroke, style.opacity) : std::nullopt;
-    const auto solid = values::borrowed(built.solid.get());
+    const auto solid = borrowed(built.solid.get());
     const auto draw_silhouette = [&](Solid& held, const ON_Color& color) {
         const auto form = render_form(held, built.filled, document_of(reader.evaluation().view));
         const auto created = [&held](const ON_Brep& source) {
             auto object = std::make_unique<CRhinoBrepObject>();
             object->SetBrep(std::make_unique<ON_Brep>(source).release());
             held.silhouette = std::move(object);
-            return values::borrowed(held.silhouette.get());
+            return borrowed(held.silhouette.get());
         };
-        const auto silhouette = held.silhouette ? values::borrowed(held.silhouette.get()) : form.and_then(created);
+        const auto silhouette = held.silhouette ? borrowed(held.silhouette.get()) : form.and_then(created);
         std::ranges::for_each(silhouette, [&](const CRhinoObject& object) {
             auto lengths = style.dash.pixels<double>(1.0);
             auto spans = lengths | std::ranges::to<std::vector>();
@@ -271,7 +276,7 @@ auto draw_geometry(Scene& state,
         const auto rendered = material ? render_form(held, built.filled, document_of(reader.evaluation().view)) : std::nullopt;
         std::ranges::for_each(rendered, [&](const ON_Brep& brep) { shaded([&] { pipeline.DrawShadedBrep(&brep, &*material, &built.filled); }); });
         std::ranges::for_each(
-            values::borrowed(held.form.get()), [&](const ON_Brep& form) { std::ranges::for_each(wires, [&](const ON_Color& wire) { pipeline.DrawBrep(&form, wire, 1, false, &held.wires); }); });
+            borrowed(held.form.get()), [&](const ON_Brep& form) { std::ranges::for_each(wires, [&](const ON_Color& wire) { pipeline.DrawBrep(&form, wire, 1, false, &held.wires); }); });
     };
     const auto colored = [&](std::invocable auto drawn) {
         pipeline.PushObjectColor(stroke);
@@ -279,7 +284,7 @@ auto draw_geometry(Scene& state,
         std::invoke(drawn);
     };
     const auto draw_model = [&] {
-        geometry.visit(values::Overloaded{
+        geometry.visit(Overloaded{
             [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
                 std::ranges::for_each(
                     point_style(style, outline.has_value()), [&](ERhinoPointStyle shape) { pipeline.DrawPointCloud(*cloud, pixel_length(style, style.extent), shape, stroke, &built.filled); });

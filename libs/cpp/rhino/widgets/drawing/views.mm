@@ -7,9 +7,12 @@
 #include <optional>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/styles/styles.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
@@ -22,14 +25,14 @@ auto View::matches(const View& other) const -> bool {
            && dark == other.dark && viewport.has_value() == other.viewport.has_value() && identical(std::array{dpi, point_size}, std::array{other.dpi, other.point_size});
 }
 
-auto document_of(const View& view) -> std::optional<const CRhinoDoc&> { return values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(view.document)); }
+auto document_of(const View& view) -> std::optional<const CRhinoDoc&> { return borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(view.document)); }
 
 auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw() || pipeline.InViewCapture() || CRhinoPrintInfo::GetActiveDrawPrintInfo() != nullptr; }
 
 auto screen_pipeline_of(const CRhinoViewport& viewport) -> std::optional<CRhinoDisplayPipeline&> {
-    return values::borrowed(viewport.DisplayPipeline()).and_then([&](CRhinoDisplayPipeline& pipeline) {
+    return borrowed(viewport.DisplayPipeline()).and_then([&](CRhinoDisplayPipeline& pipeline) {
         const auto active = rhino::viewport::active_viewport_of(pipeline);
-        return values::borrowed(active && &*active == &viewport && !output_pass(pipeline) ? &pipeline : nullptr);
+        return borrowed(active && &*active == &viewport && !output_pass(pipeline) ? &pipeline : nullptr);
     });
 }
 
@@ -82,7 +85,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
     const double dpi = dpi_of(pipeline);
     const bool known = viewport.GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.GetXform(ON::world_cs, ON::screen_cs, device) && viewport.GetXform(ON::screen_cs, ON::world_cs, local)
                        && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) && port.left != port.right && port.top != port.bottom && ON_IsValidPositiveNumber(dpi);
-    return values::borrowed(known ? pipeline.DisplayAttrs() : nullptr).transform([&](const CDisplayPipelineAttributes& attributes) {
+    return borrowed(known ? pipeline.DisplayAttrs() : nullptr).transform([&](const CDisplayPipelineAttributes& attributes) {
         const CRhinoDoc* const document = pipeline.GeometrySource();
         ON_Xform clip;
         const bool clipped = viewport.GetXform(ON::world_cs, ON::clip_cs, clip);
@@ -99,7 +102,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
             .dpi = dpi,
             .point_size = static_cast<double>(attributes.m_nPointSize),
             .serial = rhino ? rhino->RuntimeSerialNumber() : 0U,
-            .dark = dark_of(ground_of(attributes, values::borrowed<const CRhinoView>(pipeline.GetRhinoView())))
+            .dark = dark_of(ground_of(attributes, borrowed<const CRhinoView>(pipeline.GetRhinoView())))
         };
         viewport.ShallowCopy(&*view.viewport);
         return view;

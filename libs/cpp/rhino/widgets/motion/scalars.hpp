@@ -13,6 +13,7 @@
 #include <span>
 #include <utility>
 
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/lists.h"
@@ -91,7 +92,7 @@ private:
     template <typename... Nested>
     auto fields_of(const auto& row) const -> void {
         const auto& [... fields, last] = row;
-        const values::Overloaded descend{[this](const values::One_of<rhino_scalar, Nested...> auto& field) { (*this)(field); }, [](const auto&) static {}};
+        const data::outcomes::Overloaded descend{[this](const values::One_of<rhino_scalar, Nested...> auto& field) { (*this)(field); }, [](const auto&) static {}};
         (descend(fields), ..., descend(last));
     }
 

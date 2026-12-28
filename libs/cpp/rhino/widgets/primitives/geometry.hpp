@@ -9,6 +9,8 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/widgets/lists.h"
 
 namespace rhino::widgets {
@@ -44,8 +46,9 @@ private:
 
 template <std::derived_from<ON_Geometry> Derived>
 auto as(const Geometry& geometry [[clang::lifetimebound]]) -> std::optional<const Derived&> {
-    return geometry.visit(
-        values::Overloaded{[](const std::shared_ptr<const Derived>& held) static { return values::borrowed(held.get()); }, [](const auto&) static { return std::optional<const Derived&>{}; }});
+    return geometry.visit(data::outcomes::Overloaded{
+        [](const std::shared_ptr<const Derived>& held) static { return data::outcomes::borrowed(held.get()); }, [](const auto&) static { return std::optional<const Derived&>{}; }
+    });
 }
 
 auto geometries_of(const rhino_display_list& list, std::span<const Geometry> prior) -> std::expected<std::vector<Geometry>, Refusal>;

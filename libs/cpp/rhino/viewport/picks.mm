@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "picks.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -30,6 +32,9 @@
 #include "rhino/registrations.hpp"
 #include "rhino/slot_map.hpp"
 #include "rhino/threads.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
@@ -194,7 +199,7 @@ auto decode_rule(const rhino_pick_filter& description) -> std::expected<Pick_rul
     return values::build_from(
         [&](std::span<const rhino_uuid> ids, std::uint32_t styles) {
             auto getter = attributes == 0U ? nullptr : std::make_unique<CRhinoGetObject>();
-            std::ranges::for_each(values::borrowed(getter.get()), [&](CRhinoGetObject& target) { target.SetGeometryAttributeFilter(attributes); });
+            std::ranges::for_each(borrowed(getter.get()), [&](CRhinoGetObject& target) { target.SetGeometryAttributeFilter(attributes); });
             return Pick_rule{
                 .attributes = std::move(getter),
                 .types = description.types,
@@ -271,7 +276,7 @@ auto choose(const rhino_choice_request& request) -> std::expected<rhino_choice, 
         };
         return values::require(request.count != 0U && std::in_range<int>(request.count), values::Rhino_error::invalid)
             .and_then([&] { return values::elements_of(request.candidates, request.count); })
-            .and_then([&](auto inputs) { return values::traverse(inputs, candidate); })
+            .and_then([&](auto inputs) { return traverse(inputs, candidate); })
             .and_then([&](const std::vector<CRhinoObjRef>& candidates) {
                 int selected = -1;
                 const int answer = RhinoChooseOneObject(
@@ -289,8 +294,6 @@ auto choose(const rhino_choice_request& request) -> std::expected<rhino_choice, 
 
 }
 
-extern "C" rhino_status rhino_object_choose(const rhino_choice_request* request, rhino_choice* choice) noexcept {
-    return values::boundary(values::borrowed(choice), choose, values::borrowed(request));
-}
+extern "C" rhino_status rhino_object_choose(const rhino_choice_request* request, rhino_choice* choice) noexcept { return values::boundary(borrowed(choice), choose, borrowed(request)); }
 
 }

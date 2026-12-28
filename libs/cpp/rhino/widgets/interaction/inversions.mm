@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "constraints.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/widgets/lists.h"
@@ -27,6 +28,8 @@
 #include "rhino/widgets/motion/scalars.hpp"
 #include "solvers.hpp"
 #include "transforms.hpp"
+
+using data::outcomes::each;
 
 namespace rhino::widgets {
 
@@ -404,7 +407,7 @@ auto invert(const Reader& reader,
     const std::span<const rhino_motion> motions = drag_motions(reader.rows(), reader.part());
     const ON_Xform into = motion_xform_of(reader, drag.outer, currents).Inverse();
     Carry carry{.pointer = into, .start = into};
-    return values::each(std::views::zip(motions, drag.motions, rail_candidates), [&](auto entry) {
+    return each(std::views::zip(motions, drag.motions, rail_candidates), [&](auto entry) {
         auto&& [motion, pressed, candidate] = entry;
         const Inversion inversion{
             .reader = reader,

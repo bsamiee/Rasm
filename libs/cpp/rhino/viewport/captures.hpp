@@ -12,8 +12,8 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "frames.h"
-#include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
 #include "rhino/errors.hpp"
@@ -37,7 +37,7 @@ struct Frame_pass {
           pass{pipeline.RenderPass()},
           level{pipeline.NestLevel()},
           eye{pipeline.ActiveStereoProjection()},
-          stage{values::borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel)},
+          stage{data::outcomes::borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel)},
           engine{pipeline.Engine()} {}
 
     auto operator==(const Frame_pass&) const noexcept -> bool = default;
@@ -96,7 +96,7 @@ private:
 
 inline auto active_viewport_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<const CRhinoViewport&> {
     const auto* const detail = pipeline.InDetailViewDraw();
-    return values::borrowed(detail != nullptr ? &detail->Viewport() : pipeline.GetRhinoVP());
+    return data::outcomes::borrowed(detail != nullptr ? &detail->Viewport() : pipeline.GetRhinoVP());
 }
 
 inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_frame_screen_port> {

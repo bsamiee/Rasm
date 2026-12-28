@@ -16,6 +16,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
@@ -24,6 +25,8 @@
 #include "rhino/widgets/lists/readers.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/states.hpp"
+
+using data::outcomes::each;
 
 namespace rhino::widgets {
 
@@ -299,7 +302,7 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
     rows.tracks_pointer = false;
     const Scalar_walk walk{rows, [&programs](const rhino_scalar& scalar) { programs.reads.try_emplace(std::bit_cast<std::uint64_t>(scalar.program)); }};
     walk(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readout_runs, rows.rails, rows.motions, rows.joins, rows.primitives, rows.parts);
-    return values::each(programs.reads, [&](auto& entry) {
+    return each(programs.reads, [&](auto& entry) {
         auto& [key, reads] = entry;
         const auto program = std::bit_cast<rhino_range>(key);
         Measurement measurement{};
@@ -311,7 +314,7 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
         const auto reason = refused_in(rhino_display_pool_operations, program.first);
         return values::require(holds(rows.operations.size(), program), values::Rhino_error::out_of_range)
             .transform_error(reason)
-            .and_then([&] { return values::each(indices_of(program), step); })
+            .and_then([&] { return each(indices_of(program), step); })
             .and_then([&] { return values::require(measurement.current == std::min(program.count, 1U), values::Rhino_error::invalid).transform_error(reason); })
             .transform([&] {
                 const auto components = [operations = slice(rows.operations, program)](Operand operand) {

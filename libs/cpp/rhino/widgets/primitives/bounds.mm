@@ -8,6 +8,8 @@
 #include <optional>
 #include <ranges>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "fields.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
@@ -23,13 +25,16 @@
 #include "rhino/widgets/text/labels.hpp"
 #include "solids.hpp"
 
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
+
 namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox {
     constexpr auto at = [](const ON_3dPoint& point) static { return ON_BoundingBox{point, point}; };
-    return reader.rows().primitives[primitive].shape.visit(values::Overloaded{
+    return reader.rows().primitives[primitive].shape.visit(Overloaded{
         [](const Aperture_marker&) static { return ON_BoundingBox::EmptyBoundingBox; },
         [&](const rhino_field& field) { return std::ranges::fold_left(corners_of(field) | std::views::transform(at), ON_BoundingBox::EmptyBoundingBox, united); },
         [&](const rhino_uuid& item) {
@@ -84,7 +89,7 @@ auto list_bounds(const List_snapshot& list, Evaluation& evaluation) -> ON_Boundi
 }
 
 auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
-    const std::optional<const CRhinoDisplayPipeline&> pipeline = viewport.and_then([](const CRhinoViewport& held) { return values::borrowed<const CRhinoDisplayPipeline>(held.DisplayPipeline()); });
+    const std::optional<const CRhinoDisplayPipeline&> pipeline = viewport.and_then([](const CRhinoViewport& held) { return borrowed<const CRhinoDisplayPipeline>(held.DisplayPipeline()); });
     return !viewport                                          ? list.read(now, [&] { return list_bounds(list, viewless(list, now)); })
            : pipeline && pipeline->GetRhinoVP() == &*viewport ? bounds_of(list, *pipeline, now)
                                                               : ON_BoundingBox::EmptyBoundingBox;

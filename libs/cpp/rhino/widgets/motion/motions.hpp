@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/geometry.h"
 #include "rhino/widgets/lists.h"
@@ -50,7 +51,7 @@ inline auto frame_of(const rhino_plane& plane) -> ON_Plane {
 constexpr auto rides(const rhino_motion& motion) noexcept -> bool { return motion.kind == rhino_motion_kind_along || motion.kind == rhino_motion_kind_outward; }
 
 inline auto rail_of(const Rows& rows [[clang::lifetimebound]], const rhino_motion& motion) -> std::optional<const rhino_rail&> {
-    return values::borrowed(rides(motion) ? &rows.rails[motion.rail] : nullptr);
+    return data::outcomes::borrowed(rides(motion) ? &rows.rails[motion.rail] : nullptr);
 }
 
 constexpr auto moves_plane(const rhino_motion& motion) noexcept -> bool { return !rides(motion) && motion.components.count >= plane_components; }
