@@ -141,7 +141,7 @@ Family toolchains:
 `vcpkg.json` is the one port catalog:
 - Each feature names a capability. Keep ports required together in one feature, including the benchmark harness and its dependencies
 - `default-features` names every feature the tree builds with, for every preset, and `platform` of a dependency limits it to a system
-- Preset `unreal` takes no default feature and selects `boost-scope` and `eigen3` for the portable libraries without their suites
+- Preset `unreal` takes no default feature and selects `boost-scope`, `eigen3`, `embree` and `unordered-dense` for the portable libraries without their suites
 - Features outside `default-features` install nowhere
 - `configuration` names the overlay roots, and root `CMakeLists.txt` makes every file under them a configure input
 - Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`
