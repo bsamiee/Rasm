@@ -87,6 +87,10 @@ internal sealed record Blend(MaterialPart<material_units> Units, Option<(Materia
 
     // --- [COLORS]
 
+    internal Option<Unicolour> Colored(StudioState state, string lot)
+        => Names.Map(static (name, index) => (name.Entry, Index: index)).Find(row => string.Equals(row.Entry, lot, StringComparison.Ordinal))
+            .Bind(row => state.Bench.Colors.Bind(held => held.Colors.Find(KeyOf(row.Index))));
+
     internal Fin<MaterialDesign> Alone(MaterialDesign design, Option<int> lot = default)
         => Shares.Of(Names.Map((_, index) => lot.ForAll(held => held == index) ? 1d : 0d).Strict()).Bind(shares => design.Edit(Lots.Weigh(shares)));
 

@@ -96,6 +96,7 @@ internal sealed record Workbench {
     public Option<WallOrder> Order { get; init; }
     public PackOrder Packs { get; init; } = new();
     public DeliverySettings Delivery { get; init; } = new();
+    public bool CutsAlone { get; init; } = true;
     internal int Revision { get; init; }
 
     internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None, Carried = None, Colors = None, Repair = Repair with { Chosen = None }, Picked = None, Pen = None, Laying = Laying.Rested() };
