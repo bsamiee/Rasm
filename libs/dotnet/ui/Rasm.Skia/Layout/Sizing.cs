@@ -25,7 +25,7 @@ public sealed partial class PhysicalAxis {
     public SKRect Spanned(SKRect frame, float start, float extent)
         => Map(horizontal: new SKRect(start, frame.Top, start + extent, frame.Bottom), vertical: new SKRect(frame.Left, start, frame.Right, start + extent));
 
-    internal float End(SKRect rect) => Map(horizontal: rect.Right, vertical: rect.Bottom);
+    public float End(SKRect rect) => Map(horizontal: rect.Right, vertical: rect.Bottom);
 }
 
 public closed record Sizing {

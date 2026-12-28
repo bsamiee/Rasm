@@ -377,7 +377,7 @@ public closed partial record Figure : IInterpolated<Figure> {
         Path or Curve or Bars or Points or Box or Region or Grid or Label => None,
     });
 
-    internal static bool Placeable(Vector2 at) => float.IsFinite(at.X) && float.IsFinite(at.Y);
+    public static bool Placeable(Vector2 at) => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(at));
 
     // --- [SUMMARIES]
 

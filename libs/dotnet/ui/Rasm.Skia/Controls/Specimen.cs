@@ -16,7 +16,6 @@ using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Sequences;
 using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Graph;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -178,9 +177,6 @@ public sealed record Specimen(
                 code with { Chosen = Held<Selection>(nameof(CodeView), new Selection.One(lines.Head.Map(static _ => CodeView.LineKey(0)))) },
                 new Diff(code, code with { Lines = lines.Rev() }, [(System.Range.All, System.Range.All)]),
                 new DocumentView(string.Join('\n', lines.Map(static item => $"- {item}"))),
-            ]),
-            .. Section(nameof(Graph), [
-                new NodeGraph(items.Map(static item => new GraphNode(Named(item), item)), Vector2.One, navigation) { Chosen = chosen },
             ]),
         ];
 

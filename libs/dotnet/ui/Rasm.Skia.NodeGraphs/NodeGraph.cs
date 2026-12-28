@@ -14,7 +14,7 @@ using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using SkiaSharp;
 
-namespace Rasm.Skia.Graph;
+namespace Rasm.Skia.NodeGraphs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -373,15 +373,15 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     private Fin<IO<Unit>> Connected(Transfer transfer, Socket target, Bound<Seq<Wire>> wires) {
         GraphSnapshot snapshot = Snapshot;
-        return from lifted in Source(transfer).ToFin(Fault.Of(SkiaReason.Unfit, transfer))
+        return from lifted in Source(transfer).ToFin(Fault.Of(GraphReason.Unfit, transfer))
                from edit in Connection(snapshot, lifted.Socket, lifted.WireId, target)
                from change in WireEdit(wires, snapshot, edit)
                select change;
     }
 
     private Fin<GraphEdit> Connection(GraphSnapshot snapshot, Socket source, Option<Key> wireId, Socket target)
-        => from start in snapshot.FindSocket(source).ToFin(Fault.Of(SkiaReason.Missing, source))
-           from end in snapshot.FindSocket(target).ToFin(Fault.Of(SkiaReason.Missing, target))
+        => from start in snapshot.FindSocket(source).ToFin(Fault.Of(GraphReason.Missing, source))
+           from end in snapshot.FindSocket(target).ToFin(Fault.Of(GraphReason.Missing, target))
            let attached = snapshot.ConnectedTo(source)
            let moved = wireId.Bind(id => attached.Find(wire => wire.Identity == id && (end.Direction.CanReceive || ActiveWire == Some(id))))
                || (!start.Direction.CanEmit && !end.Direction.CanEmit ? attached.Filter(wire => wire.To == source).Last : None)
@@ -394,11 +394,11 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     private Fin<IO<Unit>> Detached(Transfer transfer, Bound<Seq<Wire>> wires) {
         GraphSnapshot snapshot = Snapshot;
-        return from lifted in Source(transfer).ToFin(Fault.Of(SkiaReason.Unfit, transfer))
+        return from lifted in Source(transfer).ToFin(Fault.Of(GraphReason.Unfit, transfer))
                let attached = snapshot.ConnectedTo(lifted.Socket)
                from targetWire in (lifted.WireId.Bind(id => attached.Find(wire => wire.Identity == id))
                    || ActiveWire.Bind(id => attached.Find(wire => wire.Identity == id))
-                   || attached.Filter(wire => wire.To == lifted.Socket).Last).ToFin(Fault.Of(SkiaReason.Missing, lifted.Socket))
+                   || attached.Filter(wire => wire.To == lifted.Socket).Last).ToFin(Fault.Of(GraphReason.Missing, lifted.Socket))
                from change in WireEdit(wires, snapshot, new GraphEdit.Disconnect(targetWire.Identity))
                select change;
     }

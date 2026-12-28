@@ -2,7 +2,7 @@ using System.Numerics;
 using Rasm.Editing;
 using Rasm.Skia.Plotting;
 
-namespace Rasm.Skia.Graph;
+namespace Rasm.Skia.NodeGraphs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,24 +43,24 @@ public sealed record GraphPolicy {
                     wire with { Id = reconnect.WireId, From = reconnect.From.IfNone(wire.From), To = reconnect.To.IfNone(wire.To) },
                     replaced: true)),
             GraphEdit.MoveRelays move => from _ in snapshot.RequireWire(move.WireId)
-                                         from valid in Fault.Unless(move.Relays.ForAll(Figure.Placeable), SkiaReason.Range, move.Relays.Count)
+                                         from valid in Fault.Unless(move.Relays.ForAll(Figure.Placeable), GraphReason.Range, move.Relays.Count)
                                          select snapshot with {
                                              Wires = snapshot.Wires.Map(wire => wire.Identity == move.WireId ? wire with { Relays = move.Relays.Strict() } : wire).Strict(),
                                          },
             GraphEdit.CollapseNode collapse => snapshot.FindNode(collapse.NodeKey)
-                .ToFin(Fault.Of(SkiaReason.Missing, collapse.NodeKey))
+                .ToFin(Fault.Of(GraphReason.Missing, collapse.NodeKey))
                 .Map(_ => snapshot with {
                     Nodes = snapshot.Nodes.Map(node => node.Key == collapse.NodeKey ? node with { Collapsed = collapse.Collapsed } : node).Strict(),
                 }),
             GraphEdit.CollapseGroup collapse => snapshot.FindFrame(collapse.FrameKey)
-                .ToFin(Fault.Of(SkiaReason.Missing, collapse.FrameKey))
+                .ToFin(Fault.Of(GraphReason.Missing, collapse.FrameKey))
                 .Map(_ => snapshot with {
                     Frames = snapshot.Frames.Map(frame => frame.Key == collapse.FrameKey ? frame with { Collapsed = collapse.Collapsed } : frame).Strict(),
                 }),
         };
 
     public Fin<GraphSnapshot> Apply(GraphSnapshot current, long expectedRevision, GraphEdit edit)
-        => Fault.Unless(current.Revision == expectedRevision, SkiaReason.Order, (current.Revision, expectedRevision))
+        => Fault.Unless(current.Revision == expectedRevision, GraphReason.Order, (current.Revision, expectedRevision))
             .Bind(_ => Preflight(current, edit))
             .Map(next => next with { Revision = current.Revision + 1L });
 
@@ -72,26 +72,26 @@ public sealed record GraphPolicy {
                     .Find(key => snapshot.FindWire(key).IsNone),
             }
             : raw;
-        return from source in snapshot.FindSocket(candidate.From).ToFin(Fault.Of(SkiaReason.Missing, candidate.From))
-               from target in snapshot.FindSocket(candidate.To).ToFin(Fault.Of(SkiaReason.Missing, candidate.To))
+        return from source in snapshot.FindSocket(candidate.From).ToFin(Fault.Of(GraphReason.Missing, candidate.From))
+               from target in snapshot.FindSocket(candidate.To).ToFin(Fault.Of(GraphReason.Missing, candidate.To))
                from fit in Fault.Unless(source.Direction.CanEmit && target.Direction.CanReceive && Accepts(source.Port, target.Port)
-                   && (AllowSelfLinks || candidate.From.Node != candidate.To.Node), SkiaReason.Unfit, candidate)
+                   && (AllowSelfLinks || candidate.From.Node != candidate.To.Node), GraphReason.Unfit, candidate)
                let id = candidate.Identity
-               from unique in Fault.Unless(!existing.Exists(wire => wire.Identity == id), SkiaReason.Repeated, id)
+               from unique in Fault.Unless(!existing.Exists(wire => wire.Identity == id), GraphReason.Repeated, id)
                from distinct in Fault.Unless(Duplicates.Switch(
                    (existing, candidate),
                    forbid: static pair => !pair.existing.Exists(wire => wire.From.Node == pair.candidate.From.Node && wire.To.Node == pair.candidate.To.Node),
                    allowDistinctPorts: static pair => !pair.existing.Exists(wire => wire.From == pair.candidate.From && wire.To == pair.candidate.To),
-                   allowParallel: static _ => true), SkiaReason.Repeated, candidate)
+                   allowParallel: static _ => true), GraphReason.Repeated, candidate)
                let retained = target.Port.Limit == Some(1) ? existing.Filter(wire => wire.To != candidate.To).Strict() : existing
-               from output in Fault.Unless(source.Port.Accepts(retained.Count(wire => wire.From == candidate.From)), SkiaReason.Range, candidate.From)
-               from input in Fault.Unless(target.Port.Accepts(retained.Count(wire => wire.To == candidate.To)), SkiaReason.Range, candidate.To)
+               from output in Fault.Unless(source.Port.Accepts(retained.Count(wire => wire.From == candidate.From)), GraphReason.Range, candidate.From)
+               from input in Fault.Unless(target.Port.Accepts(retained.Count(wire => wire.To == candidate.To)), GraphReason.Range, candidate.To)
                let wires = retained.Add(candidate)
                let preservesOrder = !Acyclic || (candidate.From.Node != candidate.To.Node && (
                    !replaced && retained.Count == existing.Count && snapshot.IsAcyclic
                        ? snapshot.ShortestPath(candidate.To.Node, candidate.From.Node, CancellationToken.None).IsNone
                        : (snapshot with { Wires = wires }).IsAcyclic))
-               from ordered in Fault.Unless(preservesOrder, SkiaReason.Order, candidate)
+               from ordered in Fault.Unless(preservesOrder, GraphReason.Order, candidate)
                select snapshot with { Wires = wires };
     }
 }

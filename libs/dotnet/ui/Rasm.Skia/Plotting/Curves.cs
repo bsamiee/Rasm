@@ -8,6 +8,7 @@ using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Buffer;
 using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Rendering;
 using SkiaSharp;
 using SuperLinq;
 
@@ -33,6 +34,9 @@ public sealed partial class Interpolation {
 
     [IgnoreMember]
     private Option<PhysicalAxis> Bump { get; init; }
+
+    public SKPath Through(Seq<Vector2> knots, bool closed = false)
+        => Outline.Built(path => Edges(path, [.. knots.Map(static knot => (SKPoint)knot)], Chords, closed));
 
     internal void Edges(SKPathBuilder path, SKPoint[] knots, Func<SKPoint[], double[]> at, bool closed, bool reversed = false) {
         if (knots.Length is 0) return;

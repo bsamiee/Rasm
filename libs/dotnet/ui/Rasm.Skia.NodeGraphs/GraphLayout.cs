@@ -12,7 +12,7 @@ using Rasm.Skia.Plotting;
 using Rasm.Traversals;
 using SkiaSharp;
 
-namespace Rasm.Skia.Graph;
+namespace Rasm.Skia.NodeGraphs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -148,7 +148,7 @@ public sealed class SolvedGraphLayout {
         Option<Interpolation> curve = default, CancellationToken cancellationToken = default)
         => Ports.Find(from).Match(
             Some: start => GraphRouter.RoutePreview(previewId, start, pointer, snapTo.Bind(Ports.Find), ObstacleIndex, mode, clearance, hitWidth, curve, cancellationToken),
-            None: () => new RoutedWire.NoRoute(previewId, from, snapTo.IfNone(from), SkiaReason.Missing));
+            None: () => new RoutedWire.NoRoute(previewId, from, snapTo.IfNone(from), GraphReason.Missing));
 }
 
 internal sealed record SolvedGeometry(

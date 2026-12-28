@@ -44,7 +44,7 @@ public closed record Selection {
 
     public static Selection Unselected { get; } = new Many([]);
 
-    internal Seq<Key> Ordered
+    public Seq<Key> Ordered
         => this switch {
             One one => one.Chosen.ToSeq(),
             Many many => many.Chosen,
@@ -56,7 +56,7 @@ public closed record Selection {
             Many many => many.Focus || many.Chosen.Last,
         };
 
-    internal static Selection Of(Option<Bound<Selection>> bound) => bound.Bind(static held => held.Value).IfNone(Unselected);
+    public static Selection Of(Option<Bound<Selection>> bound) => bound.Bind(static held => held.Value).IfNone(Unselected);
 
     public bool Holds(Key key)
         => this switch {

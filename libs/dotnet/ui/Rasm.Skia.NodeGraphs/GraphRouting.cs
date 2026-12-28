@@ -11,7 +11,7 @@ using Rasm.Traversals;
 using SkiaSharp;
 using SuperLinq;
 
-namespace Rasm.Skia.Graph;
+namespace Rasm.Skia.NodeGraphs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -102,7 +102,7 @@ public closed record RoutedWire(Key WireId, Socket From, Socket To) {
         internal Routed Through(Seq<Vector2> points) => TracePath(WireId, From, To, points, StartTangent, EndTangent, IsCubic, HitWidth, Clearance);
     }
 
-    public sealed record NoRoute(Key WireId, Socket From, Socket To, SkiaReason Reason) : RoutedWire(WireId, From, To);
+    public sealed record NoRoute(Key WireId, Socket From, Socket To, GraphReason Reason) : RoutedWire(WireId, From, To);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -127,7 +127,7 @@ public static class GraphRouter {
                 from start in anchors.Find(wire.From)
                 from end in anchors.Find(wire.To)
                 select RouteOne(wire, start, end, obstacles, defaultMode, defaultClearance, defaultHitWidth, curve, cancellationToken);
-            return map.TryAdd(wire.Identity, route.IfNone(() => new RoutedWire.NoRoute(wire.Identity, wire.From, wire.To, SkiaReason.Missing)));
+            return map.TryAdd(wire.Identity, route.IfNone(() => new RoutedWire.NoRoute(wire.Identity, wire.From, wire.To, GraphReason.Missing)));
         }));
 
     public static RoutedWire RouteOne(
@@ -154,7 +154,7 @@ public static class GraphRouter {
         RouteMode mode, float clearance, float hitWidth, Option<Interpolation> curve, bool freeEnd, CancellationToken token) {
         token.ThrowIfCancellationRequested();
         if (!Figure.Placeable(start.Anchor) || !Figure.Placeable(end.Anchor))
-            return new RoutedWire.NoRoute(id, start.Socket, end.Socket, SkiaReason.Range);
+            return new RoutedWire.NoRoute(id, start.Socket, end.Socket, GraphReason.Range);
 
         Seq<Vector2> stops = relays.Filter(Figure.Placeable).Strict();
         Option<SpatialIndex<ObstacleBox>> blocking = mode == RouteMode.ObstacleAvoiding ? Some(obstacles) : None;
@@ -164,7 +164,7 @@ public static class GraphRouter {
                 .Choose(room => RightAngles(start, end, stops, room, freeEnd, blocking, token).Map(points => (points, false, room))).Head;
         return route.Map<RoutedWire>(path => RoutedWire.Routed.TracePath(
                 id, start.Socket, end.Socket, path.Points, start.OutwardTangent, end.OutwardTangent, path.Cubic, hitWidth, path.Clearance))
-            .IfNone(() => new RoutedWire.NoRoute(id, start.Socket, end.Socket, SkiaReason.Unfit));
+            .IfNone(() => new RoutedWire.NoRoute(id, start.Socket, end.Socket, GraphReason.Unfit));
     }
 
     // --- [LANES]
@@ -223,9 +223,7 @@ public static class GraphRouter {
         }
 
         return curve.Match<(Seq<Vector2> Points, bool Cubic)>(Some: interpolation => {
-            using SKPathBuilder builder = new();
-            interpolation.Edges(builder, [.. knots.Map(static point => (SKPoint)point)], Interpolation.Chords, closed: false);
-            using SKPath path = builder.Detach();
+            using SKPath path = interpolation.Through(knots);
             return (toSeq(path.Points.Select(static point => (Vector2)point)).Strict(), path.SegmentMasks is SKPathSegmentMask.Cubic);
         }, None: () => ([
             knots[0],

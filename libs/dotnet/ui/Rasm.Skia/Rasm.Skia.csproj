@@ -36,7 +36,6 @@
         <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
         <PackageReference Include="SkiaSharp.Resources" />
         <PackageReference Include="SkiaSharp.Skottie" />
-        <PackageReference Include="Sugiyama" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="Svg.Animation" />
         <PackageReference Include="Svg.Custom" />

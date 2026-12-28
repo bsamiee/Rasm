@@ -317,9 +317,9 @@ public sealed class PlottingTests(RasterFixture ui) {
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
             Plane = fitted,
             Guides = Some(Seq<Guide>()),
-            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), RasterFixture.Observe(navigation)) { Settable = true },
+            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), DrawnViews.Observe(navigation)) { Settable = true },
             Interaction = new Part.Drag<UnitPoint>(
-                new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), RasterFixture.Observe(positions)) { Settable = true },
+                new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), DrawnViews.Observe(positions)) { Settable = true },
                 Grips.Point),
         };
 

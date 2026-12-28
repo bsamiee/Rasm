@@ -5,7 +5,7 @@ using Rasm.Skia.Parts;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;
 using Xunit;
-using static Rasm.Skia.Tests.Rendering.RasterFixture;
+using static Rasm.Testing.DrawnViews;
 
 namespace Rasm.Skia.Tests.Controls.Fields;
 
