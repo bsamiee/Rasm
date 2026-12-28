@@ -134,8 +134,8 @@ MEANING("XYZ of three primaries, of which 1 each gives their white at a luminanc
     return matrix;
 }
 
-MEANING("Gamut of a camera, a grading suite or a display by its published primaries, its white taken to D65 as an eye used to it does") static inline metal_working_gamut
-shading_gamut(const shading_primaries primaries) {
+MEANING("Gamut of a camera, a grading suite or a display by its published primaries, its white taken to D65 as an eye used to it does") static inline metal_working_gamut shading_gamut(
+    const shading_primaries primaries) {
     const packed_float2 day = {0.3127F, 0.329F};
     const packed_float3 from = shading_tristimulus(primaries.white);
     const packed_float3 to = shading_tristimulus(day);
@@ -185,9 +185,7 @@ static inline packed_float3 shading_rgb_to_oklab(const packed_float3 rgb) {
 }
 
 static inline packed_float3 shading_cones_of_oklab(const packed_float3 lab) {
-    const packed_float3 cones = {
-        lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z, lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z, lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z
-    };
+    const packed_float3 cones = {lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z, lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z, lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z};
     return cones;
 }
 
@@ -409,13 +407,29 @@ static inline auto display_decoded(const float4 pixel, const metal_pixel_encodin
 }
 
 static inline auto display_codes(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
-    const float4 held = stored.alpha == metal_pixel_alpha_straight ? premultiply(pixel) : stored.alpha == metal_pixel_alpha_opaque ? float4(pixel.rgb, 1.0F) : pixel;
-    return stored.encoding.transfer == shading_color_transfer_srgb ? held : transfer_encoded(held, {stored.encoding.primaries, shading_color_transfer_srgb});
+    const bool coded = stored.encoding.transfer == shading_color_transfer_srgb;
+    const auto codes = [&](const float3 color) { return coded ? color : srgb_encoded(color); };
+    switch (stored.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return coded ? pixel : map_unpremultiplied(pixel, codes);
+    case metal_pixel_alpha_straight:
+        return premultiply(float4(codes(pixel.rgb), pixel.a));
+    case metal_pixel_alpha_opaque:
+        return float4(codes(pixel.rgb), 1.0F);
+    }
 }
 
 static inline auto from_display_codes(const float4 codes, const metal_pixel_encoding stored) -> float4 {
-    const float4 held = stored.encoding.transfer == shading_color_transfer_srgb ? codes : transfer_decoded(codes, {stored.encoding.primaries, shading_color_transfer_srgb});
-    return stored.alpha == metal_pixel_alpha_straight ? unpremultiply(held) : stored.alpha == metal_pixel_alpha_opaque ? float4(held.rgb, 1.0F) : held;
+    const bool coded = stored.encoding.transfer == shading_color_transfer_srgb;
+    const auto held = [&](const float3 color) { return coded ? color : srgb_decoded(color); };
+    switch (stored.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return coded ? codes : map_unpremultiplied(codes, held);
+    case metal_pixel_alpha_straight:
+        return float4(held(unpremultiply(codes).rgb), codes.a);
+    case metal_pixel_alpha_opaque:
+        return float4(held(codes.rgb), 1.0F);
+    }
 }
 
 // --- [PERCEPTION]

@@ -205,7 +205,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_pair : ui
 typedef struct imaging_codec {
     imaging_codec_stream stream;
     const void* _Nullable fields MEANING("Chain of the fields its controls follow, as field_graph_lower writes it for the stream with imaging_codec_measurement_type as its first added type. They "
-                                           "read the picture as its numbers stand");
+                                         "read the picture as its numbers stand");
     metal_pixel_encoding pixels
         MEANING("How the picture, the older ones and those shown hold color. A stream codes and keeps display values from 0 to 1, whatever it is handed, and gives back what it was given");
 } imaging_codec;
