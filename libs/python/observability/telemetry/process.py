@@ -60,7 +60,7 @@ def instrument_process(
     span_processors: Sequence[SpanProcessor] = (),
     log_record_processors: Sequence[LogRecordProcessor] = (),
     metrics: Mapping[str, Sequence[str] | None] = _USAGE,
-    shutdown_timeout: timedelta = timedelta(milliseconds=500),
+    shutdown_timeout: timedelta = timedelta(seconds=2),
 ) -> Generator[Callable[[LogSettings], None]]:
     """Records the log, spans, metrics, warnings, exceptions, and crashes of the running program.
 
@@ -81,7 +81,7 @@ def instrument_process(
         span_processors: Processors receiving spans in place of the endpoint's exporter.
         log_record_processors: Processors receiving log records in place of the endpoint's exporter.
         metrics: Metrics of the process an exporter receives, in the configuration `SystemMetricsInstrumentor` takes. CPU time and memory by default.
-        shutdown_timeout: Longest wait for the last export.
+        shutdown_timeout: Longest wait for the last export, the only one of a program that ends within seconds, whose span the work it started elsewhere hangs on.
 
     Yields:
         Call taking other settings, whose levels apply until the scope ends.
