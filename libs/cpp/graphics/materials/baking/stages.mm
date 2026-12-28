@@ -162,7 +162,7 @@ struct Stages::Tile_run {
 
     auto around_points(Pass pass) const -> Pass {
         std::ranges::for_each(stages.points, [&](const Stage_points& points) {
-            pass.kernel.constants.push_back({.index = material_points_constant, .value = 1U, .type = MTLDataTypeBool});
+            pass.kernel.constants.push_back({.index = material_points_constant, .value = 1U, .type = scheduling_constant_type_bool});
             pass.arguments.append_range(points.around);
         });
         return pass;
