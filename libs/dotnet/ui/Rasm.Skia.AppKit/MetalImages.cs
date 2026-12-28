@@ -64,7 +64,7 @@ public static class MetalImages {
 
     private static Fin<SKImageInfo> Described(IMTLTexture texture, SKColorSpace? space)
         => from color in Encoded(texture.PixelFormat).ToFin(Fault.Of(SkiaReason.Unfit, texture.PixelFormat))
-           from _ in Fault.Unless(texture is { TextureType: MTLTextureType.k2D, FramebufferOnly: false, StorageMode: not MTLStorageMode.Memoryless },
+           from _ in Fault.Unless(texture is { TextureType: MTLTextureType.k2D, FramebufferOnly: false, StorageMode: MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private },
                SkiaReason.Unfit, (texture.TextureType, texture.StorageMode, texture.FramebufferOnly))
            select new SKImageInfo((int)texture.Width, (int)texture.Height, color, color.GetAlphaType(SKAlphaType.Premul), space);
 
