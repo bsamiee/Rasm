@@ -71,7 +71,7 @@ internal sealed record WallSurface(Guid Owner, Seq<WallSurface.Flat> Flats, Mate
 
     private static IO<Seq<Mesh>> Meshes(Seq<GeometryBase> shapes, Option<double> detail)
         => from meshing in detail.Traverse(tolerance => use(() => new MeshingParameters { Tolerance = tolerance })).As()
-           from meshes in shapes.MapM(shape => Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Render, meshing).Map(static parts => toSeq(parts)))))
+           from meshes in shapes.MapM(shape => MeshRequest.Tessellate(shape, MeshType.Render, meshing))
            select meshes.Flatten().Strict();
 
     private static Seq<Point3d> Triangles(Mesh mesh) {

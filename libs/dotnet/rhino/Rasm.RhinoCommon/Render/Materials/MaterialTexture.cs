@@ -72,6 +72,10 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
     // --- [SLOTS]
 
+    internal static Option<string> Slot(RenderMaterial material, TextureType role)
+        => Conversions.Present(material.TypeId == ContentUuids.PhysicallyBasedMaterialType
+            ? PhysicallyBased.FromTextureType(role) : material.TextureChildSlotName(RenderMaterial.SlotFromTextureType(role)));
+
     internal static IO<Seq<MaterialTexture>> Read(RenderMaterial material, HashMap<TextureType, FilePath> images = default)
         => IO.lift(() => Roles.Choose(role => {
             string slot = PhysicallyBased.FromTextureType(role);
@@ -98,10 +102,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     internal Step<RenderContent> Edited(Option<MaterialTexture> previous)
         => Step.Then<RenderContent>(target =>
             from material in IO.lift(() => Conversions.Cast<RenderMaterial>(target, Role))
-            from slot in IO.lift(() => Conversions.Present(material.TypeId switch {
-                var id when id == ContentUuids.PhysicallyBasedMaterialType => PhysicallyBased.FromTextureType(Role),
-                _ => material.TextureChildSlotName(RenderMaterial.SlotFromTextureType(Role)),
-            }).ToFin(Fault.Of(RhinoReason.Unsupported, (material.TypeId, Role))))
+            from slot in IO.lift(() => Slot(material, Role).ToFin(Fault.Of(RhinoReason.Unsupported, (material.TypeId, Role))))
             let context = Contents.Context(material)
             let current = Optional(material.FindChild(slot) as RenderTexture).Filter(texture =>
                 (Source is ContentSource.Image && (texture.TypeId == ContentUuids.BitmapTextureType || texture.TypeId == ContentUuids.SimpleBitmapTextureType))

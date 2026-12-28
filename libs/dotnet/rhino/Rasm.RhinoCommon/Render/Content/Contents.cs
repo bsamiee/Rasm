@@ -124,9 +124,10 @@ public static class Contents {
     private static Seq<string> Slots(RenderContent content)
         => toSeq(LanguageExt.List.unfold(content, static held => Optional(held.Parent).Map(parent => (held.ChildSlotName, parent)))).Rev().Strict();
 
-    public static Seq<RenderContent> Tree(RenderContent root)
-        => toSeq(SuperEnumerable.TraverseDepthFirst(root, static item => LanguageExt.List.unfold(Optional(item.FirstChild),
-            static child => child.Map(static held => (held, Optional(held.NextSibling)))))).Strict();
+    internal static Seq<RenderContent> Children(RenderContent content)
+        => toSeq(LanguageExt.List.unfold(Optional(content.FirstChild), static child => child.Map(static held => (held, Optional(held.NextSibling))))).Strict();
+
+    public static Seq<RenderContent> Tree(RenderContent root) => toSeq(SuperEnumerable.TraverseDepthFirst(root, static item => Children(item))).Strict();
 
     public static Seq<RenderMaterial> Materials(RhinoObject owner, Option<ComponentIndex> picked = default) {
         Seq<ComponentIndex> parts = picked.Match(Some: static part => Seq(part), None: () => ComponentIndex.Unset.Cons(Conversions.Rows(owner.SubobjectMaterialComponents)));

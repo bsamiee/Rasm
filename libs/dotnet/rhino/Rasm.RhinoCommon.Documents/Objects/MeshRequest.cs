@@ -20,8 +20,8 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
 
     public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default) => Awaited(rhinoObject.Document, Finished(rhinoObject, ancestry));
 
-    public static Fin<Mesh[]> Tessellate(GeometryBase geometry, MeshType type, Option<MeshingParameters> meshing = default)
-        => Try.lift(Fin<Mesh[]> () => {
+    public static IO<Seq<Mesh>> Tessellate(GeometryBase geometry, MeshType type, Option<MeshingParameters> meshing = default)
+        => Scopes.Acquired(IO.lift(Fin<Seq<Mesh>> () => {
             using MeshingParameters? fallback = (meshing.IsNone, geometry, type) switch {
                 (true, Brep or Surface, MeshType.Analysis) => MeshingParameters.DefaultAnalysisMesh,
                 (true, Brep or Surface, _) => MeshingParameters.Default,
@@ -47,16 +47,16 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
                 _ => Fault.Of(RhinoReason.Unsupported, geometry.GetType()),
             };
 
-            Fin<Mesh[]> One(Mesh? mesh) => Conversions.Required(mesh, subject: geometry.ObjectType).Map<Mesh[]>(static mesh => [mesh]);
+            Fin<Seq<Mesh>> One(Mesh? mesh) => Conversions.Required(mesh, subject: geometry.ObjectType).Map(static made => Seq(made));
 
-            Fin<Mesh[]> Trimmed(Brep brep) => Optional(Mesh.CreateFromBrep(brep, parameters)).Filter(static parts => parts.Length > 0)
+            Fin<Seq<Mesh>> Trimmed(Brep brep) => Optional(Mesh.CreateFromBrep(brep, parameters)).Filter(static parts => parts.Length > 0).Map(static parts => toSeq(parts))
                 .ToFin(Fault.Of(RhinoReason.Declined, brep.ObjectType));
 
-            Fin<Mesh[]> Face(BrepFace face) {
+            Fin<Seq<Mesh>> Face(BrepFace face) {
                 using Brep? trimmed = face.DuplicateFace(duplicateMeshes: false);
                 return Conversions.Required(trimmed, subject: face.FaceIndex).Bind(Trimmed);
             }
-        }).Run();
+        }));
 
     public static IO<Unit> Ready(RhinoDoc doc, Seq<Guid> objects, Option<IProgress<double>> progress = default)
         => Awaited(doc,
