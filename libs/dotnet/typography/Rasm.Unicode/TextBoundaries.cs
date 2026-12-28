@@ -60,7 +60,7 @@ public static class TextBoundaries {
     }
 
     public static (int Start, int End) Around(Seq<int> boundaries, int offset)
-        => (Nearest(boundaries, offset), Nearest(boundaries, offset + 1, after: true));
+        => (Nearest(boundaries, offset), Nearest(boundaries, int.Min(offset, int.MaxValue - 1) + 1, after: true));
 
     public static (int Start, int End) ParagraphAt(string text, int offset) {
         int at = int.Clamp(offset, 0, text.Length);

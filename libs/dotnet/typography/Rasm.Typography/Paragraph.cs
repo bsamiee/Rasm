@@ -75,7 +75,9 @@ internal sealed class Paragraph {
         Option<(int Columns, float Column)> tab = _style.Tab.Filter(_ => Text.Contains('\t', StringComparison.Ordinal));
         _styles = written.Offsets(0, static (offset, run) => offset + run.Text.Length,
             (run, start) => (start, run.Text.Length, run.Style with { Tab = run.Style.Mask.IsNone ? tab : None })).Strict();
-        Seq<(int Start, int Length, ResolvedStyle Style)> shown = _styles.Map(run => (ToDisplay(run.Start), ToDisplay(run.Start + run.Length) - ToDisplay(run.Start), run.Style)).Strict();
+        Seq<(int Start, int Length, ResolvedStyle Style)> shown = (from run in _styles
+                                                                   let start = ToDisplay(run.Start)
+                                                                   select (start, ToDisplay(run.Start + run.Length) - start, run.Style)).Strict();
         _bidi = Directed(DisplayText, _style.Direction, shown);
         _words = new(() => TextBoundaries.Words(Text));
         _graphemes = new(() => TextBoundaries.Graphemes(Text));
@@ -261,7 +263,7 @@ internal sealed class Paragraph {
 
     private (int[] Ends, int[] Measures, int[] Limits, float[] Reaches) Breaks() {
         int[] ends = [.. TextBoundaries.Lines(DisplayText, Culture).Skip(1)
-            .Filter(end => DisplayBoundaries.BinarySearch(end) >= 0).AsEnumerable().Union(HardStops()).Append(DisplayText.Length).Distinct().Order()];
+            .Filter(end => DisplayBoundaries.BinarySearch(end) >= 0).AsEnumerable().Union(HardStops().Append(DisplayText.Length)).Order()];
         int[] measures = [.. ends.Prepend(0).Zip(ends, (floor, end) => Measured(end, floor))];
         return (ends, measures,
             [.. Enumerable.Range(0, ends.Length).ScanRight((index, limit) => EndsWithHardBreak(ends[index]) ? index : limit)],

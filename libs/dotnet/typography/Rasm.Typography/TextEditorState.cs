@@ -299,10 +299,8 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
         }
     }
 
-    private static int GraphemeStep(string text, int offset, bool forward, Option<TextLayout> layout) {
-        Seq<int> boundaries = TextLayout.Graphemes(text, layout);
-        return forward ? TextBoundaries.Around(boundaries, offset).End : TextBoundaries.Nearest(boundaries, offset - 1);
-    }
+    private static int GraphemeStep(string text, int offset, bool forward, Option<TextLayout> layout)
+        => TextBoundaries.Nearest(TextLayout.Graphemes(text, layout), forward ? offset + 1 : offset - 1, after: forward);
 
     private static int ErasedFrom(string text, int offset, Option<TextLayout> layout) {
         const int ZeroWidthNonJoiner = 0x200C;
@@ -316,9 +314,8 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
     }
 
     private static int WordStep(string text, int offset, bool forward, Option<TextLayout> layout) {
-        Seq<int> breaks = TextLayout.Matching(text, layout).Map(static set => set.Paragraph.WordBoundaries).IfNone(() => TextBoundaries.Words(text));
-        return forward
-            ? breaks.Find(stop => stop > offset && !text.AsSpan(offset..stop).IsWhiteSpace()).IfNone(text.Length)
-            : breaks.TakeWhile(stop => stop < offset).Rev().Find(stop => !text.AsSpan(stop..offset).IsWhiteSpace()).IfNone(0);
+        Seq<int> breaks = layout.Map(static set => set.Paragraph.WordBoundaries).IfNone(() => TextBoundaries.Words(text));
+        int inside = forward ? text.Length - text.AsSpan(offset..).TrimStart().Length + 1 : text.AsSpan(..offset).TrimEnd().Length - 1;
+        return TextBoundaries.Nearest(breaks, inside, after: forward);
     }
 }

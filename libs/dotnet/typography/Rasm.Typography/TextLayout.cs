@@ -177,7 +177,7 @@ public sealed class TextLayout {
         using SKPath merged = new();
         foreach ((GlyphRun run, SKPoint origin) in Glyphs) {
             using SKFont font = run.Font();
-            Added(font.GetTextPath(MemoryMarshal.AsBytes(run.Glyphs.Span), SKTextEncoding.GlyphId, [.. run.Positions.ToArray().Select(at => at + origin)]));
+            Added(font.GetTextPath(MemoryMarshal.AsBytes(run.Glyphs.Span), SKTextEncoding.GlyphId, [.. Enumerable.Range(0, run.Positions.Length).Select(index => run.Positions.Span[index] + origin)]));
         }
 
         foreach (SKRect line in Lettered(surface: null).Bind(static letters => letters.Through + letters.Under)) {
@@ -232,10 +232,10 @@ public sealed class TextLayout {
         => Glyphs.Map(held => (held.Run, held.Origin - new SKPoint(0f, Lines.Head.Map(static line => line.Baseline).IfNone(0f))));
 
     private float Outset()
-        => PathGlyphs.Bind(static held => toSeq(held.Run.Positions.ToArray().Zip(held.Run.Advances.ToArray(), (at, advance) => {
-            (SKFontMetrics metrics, float y, float half) = (held.Run.Metrics, at.Y + held.Origin.Y, advance / 2f);
+        => PathGlyphs.Bind(static held => toSeq(Range(0, held.Run.Glyphs.Length)).Map(index => {
+            (SKFontMetrics metrics, float y, float half) = (held.Run.Metrics, held.Run.Positions.Span[index].Y + held.Origin.Y, held.Run.Advances.Span[index] / 2f);
             return float.Hypot(float.Max(float.Abs(metrics.XMin - half), float.Abs(metrics.XMax - half)), float.Max(float.Abs(metrics.Top + y), float.Abs(metrics.Bottom + y)));
-        }))).Max(0f);
+        })).Max(0f);
 
     private SKRect Inked() {
         Span<SKRect> scratch = stackalloc SKRect[64];

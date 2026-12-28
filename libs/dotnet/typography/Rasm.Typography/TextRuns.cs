@@ -102,11 +102,12 @@ internal static class TextRuns {
         (int Base, int Mark)[] variations = [.. pairs.Where(static pair => UnicodeProperties.HasBinaryProperty(pair.Mark, UnicodeBinaryProperty.VariationSelector))];
         if (nominal && variations.Length > 0 && Exact(primary))
             return None;
+        Seq<int> codes = toSeq(points);
         Option<SKTypeface> presentation = (points.Contains(TextPresentation) ? None
-            : toSeq(points).Find(static point => UnicodeEmoji.HasEmojiPresentation(point) && !UnicodeEmoji.IsEmojiComponent(point))
-                | toSeq(pairs).Find(static pair => pair.Mark is EmojiPresentation or EnclosingKeycap || (Regional(pair.Base) && Regional(pair.Mark))).Map(static pair => pair.Base)
-                | toSeq(points).Find(static point => UnicodeEmoji.IsEmojiModifier(point))
-                | toSeq(points).Find(static point => UnicodeEmoji.HasEmojiPresentation(point))).Bind(point => fonts.Covering(style, EmojiScript, point));
+            : codes.Find(static point => UnicodeEmoji.HasEmojiPresentation(point) && !UnicodeEmoji.IsEmojiComponent(point))
+                || toSeq(pairs).Find(static pair => pair.Mark is EmojiPresentation or EnclosingKeycap || (Regional(pair.Base) && Regional(pair.Mark))).Map(static pair => pair.Base)
+                || codes.Find(static point => UnicodeEmoji.IsEmojiModifier(point))
+                || codes.Find(static point => UnicodeEmoji.HasEmojiPresentation(point))).Bind(point => fonts.Covering(style, EmojiScript, point));
         if (nominal && variations.Length is 0 && presentation.IsNone)
             return None;
 
@@ -114,7 +115,7 @@ internal static class TextRuns {
             fonts.Match(family, style.Weight, style.Width, style.Slant));
         if (!nominal || variations.Length > 0) {
             string language = style.Language.IfNone(culture).IetfLanguageTag;
-            candidates += toSeq(points).Filter(static point => !Rune.IsControl(new Rune(point)) && !UnicodeProperties.IsDefaultIgnorable(point))
+            candidates += codes.Filter(static point => !Rune.IsControl(new Rune(point)) && !UnicodeProperties.IsDefaultIgnorable(point))
                 .Choose(point => fonts.Covering(style, language, point));
         }
 

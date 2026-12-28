@@ -133,8 +133,18 @@ public sealed record GlyphRun {
     internal GlyphRun Widened(Seq<(int At, float Width, bool Joined)> gaps) {
         if (gaps.IsEmpty)
             return this;
-        float[] carets = [.. Carets.ToArray().Select((x, index) => x + Shift(Start + index))];
-        SKPoint[] placed = [.. Positions.ToArray().Zip(Clusters.ToArray(), (at, cluster) => new SKPoint(at.X + Shift(cluster), at.Y))];
+        bool rtl = Direction is TextDirection.RightToLeft;
+        float[] carets = new float[Carets.Length];
+        foreach ((int at, float width, _) in gaps)
+            carets[at - Start - (rtl ? 1 : 0)] += width;
+        int stride = rtl ? -1 : 1;
+        for (int index = rtl ? Length - 1 : 1; index >= 0 && index <= Length; index += stride)
+            carets[index] += carets[index - stride];
+        SKPoint[] placed = Positions.ToArray();
+        for (int index = 0; index < placed.Length; index++)
+            placed[index].X += carets[int.Clamp(Clusters.Span[index] - Start, 0, Length)];
+        for (int index = 0; index < carets.Length; index++)
+            carets[index] += Carets.Span[index];
         Seq<(int At, float Width, bool Joined)> joins = gaps.Filter(static gap => gap.Joined).Strict();
         return joins.IsEmpty ? this with { Carets = carets, Positions = placed } : Elongated();
 
@@ -146,7 +156,7 @@ public sealed record GlyphRun {
                 float covered = gap.Width + Size / 25f;
                 int count = int.Max(1, (int)float.Ceiling(covered / advance));
                 float step = (covered - advance) / int.Max(1, count - 1);
-                float middle = carets[gap.At - Start] + gap.Width * (Direction is TextDirection.LeftToRight ? -0.5f : 0.5f);
+                float middle = carets[gap.At - Start] + gap.Width * (rtl ? 0.5f : -0.5f);
                 return toSeq(Range(0, count)).Map(index => middle - (count is 1 ? advance : covered) / 2f + index * step);
             }).Strict();
             return this with {
@@ -156,7 +166,5 @@ public sealed record GlyphRun {
                 Advances = (float[])[.. Advances.Span, .. kashidas.Map(_ => advance)],
             };
         }
-
-        float Shift(int offset) => gaps.Sum(gap => gap.At <= offset == Direction is TextDirection.LeftToRight ? gap.Width : 0f);
     }
 }
