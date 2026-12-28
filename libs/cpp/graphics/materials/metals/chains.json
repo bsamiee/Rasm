@@ -2510,6 +2510,11 @@
                     "name": "third"
                 }
             ]
-        }
+        },
+        "peeling_painted_steel": { "synonyms": ["flaking paint on steel", "rusty painted metal"], "width": 0.5, "stages": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_painted_metal", "base": "peeling_steel" }] },
+        "weathered_painted_steel": { "synonyms": ["old painted steel"], "width": 0.5, "stages": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_painted_metal", "base": "weathered_steel" }] },
+        "scored_painted_steel": { "synonyms": ["scratched painted steel"], "width": 0.5, "stages": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_painted_metal", "base": "scored_enamel" }] },
+        "chipped_enameled_steel": { "synonyms": ["chipped enamelware", "old enamel sign"], "width": 0.5, "stages": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_painted_metal", "base": "chipped_enamel" }] },
+        "distressed_black_steel": { "synonyms": ["worn black paint on steel"], "width": 0.5, "stages": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_painted_metal", "base": "distressed_black" }] }
     }
 }
