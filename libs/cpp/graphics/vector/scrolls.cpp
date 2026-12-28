@@ -163,15 +163,17 @@ public:
         return balance > 0.0 && full() ? std::vector<Gap>{} : std::move(found);
     }
 
-    auto chord(double bearing) const -> std::optional<std::array<packed_float2, 2>> {
+    auto chord(simd_double2 direction) const -> std::optional<std::array<packed_float2, 2>> {
         const auto gaps = openings(0.0);
         return borrowed(gaps.begin(), gaps.end()).and_then([&](const Gap& gap) -> std::optional<std::array<packed_float2, 2>> {
-            const simd_double2 axis{std::cos(bearing), std::sin(bearing)};
+            const auto axis = simd_normalize(direction);
             const auto normal = Joint::normal(axis);
             const auto crossing = [&](const Edge& edge) -> std::optional<double> {
-                const double from = simd_dot(edge.from - gap.center, normal);
-                const double to = simd_dot(edge.to - gap.center, normal);
-                return (from > 0.0) != (to > 0.0) ? std::optional{simd_dot(edge.from - gap.center + (edge.to - edge.from) * (from / (from - to)), axis)} : std::nullopt;
+                const auto a = edge.from - gap.center;
+                const auto b = edge.to - gap.center;
+                const double from = simd_dot(a, normal);
+                const double to = simd_dot(b, normal);
+                return (from > 0.0) != (to > 0.0) ? std::optional{simd_dot(from * b - to * a, axis) / (from - to)} : std::nullopt;
             };
             auto hits = boundary_ | std::views::transform(crossing) | std::views::join;
             const auto [first, last] = std::ranges::fold_left(hits, std::pair{-Box::beyond, Box::beyond}, [](auto ends, double at) static {
@@ -422,7 +424,8 @@ struct Scroll {
         const auto box = bounds.grown(boundary.empty() ? double{design.reach} : 0.0);
         const auto filled = [&] {
             Room room{boundary, stems, box, design};
-            const auto line = design.crossing != 0U && stems.empty() && !boundary.empty() ? room.chord(double{design.bearing}) : std::nullopt;
+            const simd_double2 axis{double{design.axis[0]}, double{design.axis[1]}};
+            const auto line = stems.empty() && simd_length_squared(axis) > 0.0 ? room.chord(axis) : std::nullopt;
             const auto cross = [&](const std::array<packed_float2, 2>& ends) {
                 Path_record path{};
                 path.polyline(ends, false);
@@ -438,10 +441,11 @@ struct Scroll {
                     return edges.empty() || design.ranks == 1U ? std::nullopt : std::optional{count + 1UZ};
                 });
             };
-            data::outcomes::iterate(0UZ, [&](std::size_t count) { return std::abs(design.turn) > 0.0F && (room.stems().empty() || design.ranks > 1U) ? next(count) : std::nullopt; });
+            const bool curls = std::abs(design.turn) > 0.0F && (room.stems().empty() || design.ranks > 1U);
+            data::outcomes::iterate(0UZ, [&](std::size_t count) { return curls ? next(count) : std::nullopt; });
             return std::move(drawing);
         };
-        return box.empty() || (!stems.empty() && (design.ranks <= 1U || std::abs(design.turn) <= 0.0F)) ? std::move(drawing) : filled();
+        return box.empty() ? std::move(drawing) : filled();
     }
 };
 

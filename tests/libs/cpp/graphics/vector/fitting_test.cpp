@@ -52,7 +52,7 @@ TEST_CASE("The first stem stops where it enters the cutout in the panel", "[vect
     constexpr vector_path outline{.verb_count = verbs.size()};
     const vector_paths panel{.paths = &outline, .path_count = 1U, .verbs = verbs.data(), .verb_count = verbs.size(), .points = corners.data(), .point_count = corners.size()};
     constexpr vector_paths guide{};
-    constexpr vector_scroll design{.width = 1, .clearance = 1, .angle = 1, .taper = 1, .crossing = 1, .ranks = 1};
+    constexpr vector_scroll design{.width = 1, .clearance = 1, .angle = 1, .taper = 1, .axis = {1, 0}, .ranks = 1};
     const auto size = vector_paths_scroll(&design, &panel, &guide, nullptr, 0U, nullptr, 0U, nullptr, 0U, nullptr);
     std::vector<std::max_align_t> storage(size / sizeof(std::max_align_t) + 1U);
     REQUIRE(size > 0U);
