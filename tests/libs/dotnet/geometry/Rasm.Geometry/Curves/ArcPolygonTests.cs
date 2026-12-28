@@ -73,6 +73,20 @@ public sealed class ArcPolygonTests {
         Assert.Equal(brick, Assert.Single(brick.Within(brick, Tolerance * scale)));
     }
 
+    [Theory]
+    [InlineData(-4e-7d)]
+    [InlineData(0d)]
+    [InlineData(4e-7d)]
+    public void ACutThatMissesACornerByLessThanTheToleranceGoesThroughIt(double miss) {
+        ArcPolygon brick = ArcPolygon.Rectangle(0d, 0d, 1d, 1d);
+        ArcPolygon wedge = new([new(new(miss, 0d)), new(new(2d + miss, 0d)), new(new(2d + miss, 2d))]);
+
+        ArcPolygon left = Assert.Single(brick.Less(wedge, Tolerance));
+
+        Assert.Equal(3, left.Vertices.Count);
+        Assert.Equal(0.5d, left.Area, 1e-6);
+    }
+
     // --- [SHAPE]
 
     [Fact]

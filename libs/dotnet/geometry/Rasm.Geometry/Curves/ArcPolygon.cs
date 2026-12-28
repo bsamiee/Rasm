@@ -72,8 +72,12 @@ public sealed record ArcPolygon(Seq<ArcVertex> Vertices) {
         private Option<double> Share(Complex at, double tolerance) {
             double reach = Complex.Abs(Chord);
             double along = Chord.Dot(at - From) / reach;
-            return Arc.Match(Some: arc => arc.Parameter(at, tolerance),
-                None: () => along >= -tolerance && along <= reach + tolerance ? Some(double.Clamp(along / reach, 0d, 1d)) : None);
+            return Arc.Match(Some: arc => arc.Parameter(at, tolerance), None: () => along switch {
+                _ when along < -tolerance || along > reach + tolerance => None,
+                _ when along <= tolerance => 0d,
+                _ when along >= reach - tolerance => 1d,
+                _ => Some(along / reach),
+            });
         }
 
         public Seq<(double Here, double There)> Crossings(Side other, double tolerance)
