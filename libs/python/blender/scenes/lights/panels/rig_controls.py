@@ -125,10 +125,11 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 RIG_WORLD,
                 REFERENCE_IMAGE,
                 Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Image,), referenced)),
-                self.panel(),
-                self.references(),
+                self.panel,
+                self.references,
             )
 
+    @property
     def panel(self) -> Panel:
         """Returns active rig setup with the place, pick, arrange, and remove buttons in its header."""
         return Panel(
@@ -145,8 +146,8 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
             default_closed=True,
         )
 
-    @staticmethod
-    def references() -> Panel:
+    @property
+    def references(self) -> Panel:
         """Returns the reference pick, draw, gel, and apply buttons."""
         commands = (rig_reference_pick, rig_reference_draw, rig_reference_gel, rig_reference_apply)
         return Panel(key="rig_reference", items=tuple(Button(command) for command in commands), default_closed=True)

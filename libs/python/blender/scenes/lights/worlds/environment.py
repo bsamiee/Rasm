@@ -88,6 +88,7 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns attachment, ownership, and operators."""
         return self.binding, self.ownership, CLOUD_OBJECT, CLOUD_MESH, CLOUD_MATERIAL, *cloud_density.group.imported_ownership(), cloud_place, *self.commands
 
+    @property
     def panel(self) -> Panel:
         """Returns environment, world settings, and place and restore buttons."""
         return Panel(

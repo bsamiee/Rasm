@@ -417,6 +417,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SECTIONS]
 
+    @property
     def panel(self) -> Panel:
         """Returns the Render History panel: the before frame source, the gallery, the picked render's note, the difference tint, and the command groups."""
         return Panel(

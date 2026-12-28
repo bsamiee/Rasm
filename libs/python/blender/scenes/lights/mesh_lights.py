@@ -75,8 +75,9 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
 
     def declarations(self, _addon: Addon) -> Outcome[Declarations]:
         """Returns attachment, ownerships, add operator, its Add Light menu entry, and panel."""
-        return bpy_type(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(lambda menu: (self.attachment, self.light, self.material, Append(target=menu, items=(Button(mesh_light_add),)), self.panel()))
+        return bpy_type(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(lambda menu: (self.attachment, self.light, self.material, Append(target=menu, items=(Button(mesh_light_add),)), self.panel))
 
+    @property
     def panel(self) -> Panel:
         """Returns mesh light panel of active object."""
         return Panel(key="mesh_light", items=(Form(MeshLights.attachment, host=DataPath(bpy.types.LayerObjects, "active"), retention=self.retention),), default_closed=True)

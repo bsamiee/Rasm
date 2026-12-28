@@ -94,9 +94,10 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             sun_place,
             sun_sync,
             sun_remove,
-            self.panel(),
+            self.panel,
         )
 
+    @property
     def panel(self) -> Panel:
         """Returns scene sun setup with solar caption and explicit place, sync, and remove buttons."""
         return Panel(

@@ -59,10 +59,10 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
 
     def declarations(self, _addon: Addon) -> Outcome[Declarations]:
         """Returns the emissive select menu entry and the light list panel."""
-        return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (Append(target=menu, items=(Button(emissives_select),)), self.panel()))
+        return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (Append(target=menu, items=(Button(emissives_select),)), self.panel))
 
-    @staticmethod
-    def panel() -> Panel:
+    @property
+    def panel(self) -> Panel:
         """Returns emitter list, active 5.4 light controls, and operator buttons."""
 
         def light(kind: type[bpy.types.Light], _addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Light]:

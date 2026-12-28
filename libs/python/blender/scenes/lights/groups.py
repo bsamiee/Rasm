@@ -126,10 +126,10 @@ class LightGroupEdits(msgspec.Struct, frozen=True, kw_only=True):
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns lobe child ownerships and panel."""
-        return LightGroupEdits.children, self.panel()
+        return LightGroupEdits.children, self.panel
 
-    @staticmethod
-    def panel() -> Panel:
+    @property
+    def panel(self) -> Panel:
         """Returns active object light group field and operators."""
         return Panel(
             key="light_groups",

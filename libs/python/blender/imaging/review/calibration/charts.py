@@ -238,6 +238,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SECTIONS]
 
+    @property
     def panel(self) -> Panel:
         """Image editor calibration panel: the shown image's chart, the consumer's actions and the file commands, then the scene's calibration fields."""
         return Panel(
@@ -246,6 +247,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             default_closed=True,
         )
 
+    @property
     def node_panel(self) -> Panel:
         """Node editor matrix splice panel, inactive outside an editable shader tree."""
         return Panel(
