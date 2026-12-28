@@ -95,7 +95,16 @@ template <typename Change>
     constexpr float clearest = 1.0F / 256.0F;
     const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
     const metal_surface_properties cleared = repigmented(surface, [&](const Pigment dry) { return Pigment{dry.absorption, dry.scattering * remaining}; });
-    return with<&metal_surface_properties::diffuse_roughness>(cleared, surface.diffuse_roughness * (1.0F - filled));
+    const auto lit_through_pores = [&] {
+        const float3 lost = -metal::log(metal::max(surface.transmission.rgb, FLT_MIN)) / surface.transmission_depth;
+        const float3 turned = remaining * lost * surface.scattering.rgb;
+        const float3 whole = lost * (1.0F - surface.scattering.rgb) + turned;
+        const float reach = safe_div(1.0F, metal::dot(whole, float3(1.0F / 3.0F)));
+        return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering, &metal_surface_properties::transmission_depth>(
+            cleared, float4(metal::exp(-whole * reach), metal::powr(surface.transmission.a, remaining)), float4(safe_div(turned, whole), surface.scattering.a), reach);
+    };
+    const bool clouded = surface.transmission.a * surface.transmission_depth > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
+    return with<&metal_surface_properties::diffuse_roughness>(clouded ? lit_through_pores() : cleared, surface.diffuse_roughness * (1.0F - filled));
 }
 
 [[gnu::always_inline]] static inline auto wetted(const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid) -> metal_surface_properties {
