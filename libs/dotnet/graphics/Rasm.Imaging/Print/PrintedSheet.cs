@@ -256,9 +256,8 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
         int rows = renderer.Largest.Height / count;
         return from size in IO.lift(PixelExtent.Validated(region.Width, region.Height))
                from strips in toSeq(Enumerable.Sequence(region.Top, region.Bottom - 1, rows)).MapM(top =>
-                   from strip in IO.lift(PixelExtent.Validated(bytes, count * int.Min(rows, region.Bottom - top)))
-                   from exposed in renderer.Rendered(new Picture.Generated(strip, new Printing.Bits(this, setter, new Point(8 * first, top), labels)), strip)
-                   select exposed)
+                   IO.lift(PixelExtent.Validated(bytes, count * int.Min(rows, region.Bottom - top)))
+                       .Bind(strip => renderer.Rendered(new Picture.Generated(strip, new Printing.Bits(this, setter, new Point(8 * first, top), labels)), strip)))
                from plates in toSeq(Range(0, count)).MapM(index => PixelFrame.Filled(region.Location, size, plate, s_values, dots => IO.lift(() => ignore(
                    Parallel.For(0, region.Height, y => {
                        ReadOnlyMemory2D<Vector4> strip = strips[y / rows].View;
