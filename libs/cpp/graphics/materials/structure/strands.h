@@ -54,7 +54,7 @@ typedef struct material_strands {
     float effaced PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand lost where a deeper or higher one crosses it, 0 piling both up and 1 leaving the deeper alone, as a later cut does");
     float stiffness PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "How far a strand bridges those it lies on, showing none of their shape at 1 as straw does, and following it at 0 as a cut or wet pulp does");
-    uint32_t seed MEANING("Draw of the field");
+    uint32_t seed SEED("Draw of the field");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return metal::min3(density, width, length) > 0.0F; }
 

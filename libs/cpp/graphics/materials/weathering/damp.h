@@ -44,7 +44,7 @@ typedef struct ROLE(wear, 1.5F) material_rising_damp {
     float clinging PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of loose grains, and of salt over them, the face holds before they fall") USUAL(0.0001F, 0.003F);
     float patchiness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of the salt between places") USUAL(0.0F, 1.2F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the largest place with more salt or less") USUAL(0.02F, 0.3F);
-    uint32_t seed MEANING("Draw of the years, the line and its patches");
+    uint32_t seed SEED("Draw of the years, the line and its patches");
 #ifdef __METAL_VERSION__
     auto risen(const Surface_state held) const -> struct Risen_damp;
 #endif

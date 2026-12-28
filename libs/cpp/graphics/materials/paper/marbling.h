@@ -64,7 +64,7 @@ typedef struct ROLE(finish, 0.2F) material_marbling {
     float rocking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that paint which gathers in bands, where the sheet was rocked as it was laid down") USUAL(0.0F, 0.6F);
     float band PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Distance from band to band") USUAL(0.005F, 0.04F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the bands run in");
-    uint32_t seed MEANING("Draw of the drops, the teeth and the currents");
+    uint32_t seed SEED("Draw of the drops, the teeth and the currents");
     STAGE
 } material_marbling;
 

@@ -25,7 +25,7 @@ typedef struct ROLE(wear, 0.3F) material_dust {
     float clouding PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Spread of the logarithm of the dust between places");
     float cloud PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Size of a dusty place");
     material_strands lint;
-    uint32_t seed MEANING("Draw of the dust");
+    uint32_t seed SEED("Draw of the dust");
     STAGE
 } material_dust;
 
@@ -37,7 +37,7 @@ typedef struct ROLE(wear, 0.1F) material_wiping {
     float streak PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the streaks what it left lies in, along the way it went, 0.0005 for the ridges of a finger") USUAL(0.0002F, 0.005F);
     float streaking PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of what it left between those streaks") USUAL(0.0F, 1.0F);
     float heaped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of what it took that it pushed into a ridge along each side, the rest carried away") USUAL(0.0F, 0.6F);
-    uint32_t seed MEANING("Draw of the streaks");
+    uint32_t seed SEED("Draw of the streaks");
     WEAR
 } material_wiping;
 
@@ -63,7 +63,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the grease");
     packed_float3 color COLOR("Color of the grease, linear Rec.709");
     float hiding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it stops");
-    uint32_t seed MEANING("Draw of the hands");
+    uint32_t seed SEED("Draw of the hands");
     STAGE
 } material_fingerprints;
 

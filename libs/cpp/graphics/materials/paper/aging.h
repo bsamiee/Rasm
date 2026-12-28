@@ -19,7 +19,7 @@ typedef struct ROLE(wear, 0.3F) material_foxing {
     float variation PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of both units from mark to mark") USUAL(0.0F, 0.8F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a halo strays along the fibers, over its radius") USUAL(0.1F, 0.5F);
     material_clustering clustering MEANING("Where marks crowd, as toward a damp gutter or an edge");
-    uint32_t seed MEANING("Draw of the marks");
+    uint32_t seed SEED("Draw of the marks");
     STAGE
 } material_foxing;
 
@@ -28,7 +28,7 @@ typedef struct ROLE(wear, 0.3F) material_cockling {
     float fluting PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Further height at an edge, which takes up damp first, over the height in the middle") USUAL(0.0F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Distance from the edge over which that fades") USUAL(0.01F, 0.1F);
     float damp PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores still holding water");
-    uint32_t seed MEANING("Draw of the waves");
+    uint32_t seed SEED("Draw of the waves");
     STAGE
 } material_cockling;
 

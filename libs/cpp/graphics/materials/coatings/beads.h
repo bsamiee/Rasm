@@ -28,7 +28,7 @@ typedef struct ROLE(finish, 0.02F) material_beads {
         USUAL(1.5F, 1.93F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the face of a bead");
     uint32_t halvings PARAMETER(parameter_unit_one, 0, material_bead_sizes, "Halvings from the largest bead to the smallest, each size taking an equal share");
-    uint32_t seed MEANING("Draw of the beads");
+    uint32_t seed SEED("Draw of the beads");
     STAGE
 } material_beads;
 

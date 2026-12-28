@@ -64,7 +64,7 @@ typedef struct material_crystals {
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of the fabric from patch to patch");
     float merging PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which two crystals show through each other where they meet") USUAL(0.0F, 0.0003F);
     uint32_t confluent PARAMETER(parameter_unit_one, 0, 1, "Last generation growing until its crystals meet at 1, or stopping at its size at 0");
-    uint32_t seed MEANING("Draw of the block");
+    uint32_t seed SEED("Draw of the block");
 #ifdef __METAL_VERSION__
     auto setting() const -> struct Crystal_setting;
 #endif

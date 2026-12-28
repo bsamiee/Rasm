@@ -70,7 +70,7 @@ typedef struct material_glass_forming {
     float scar_radius PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Radius of that scar") USUAL(0.004F, 0.02F);
     float rim PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Rise of the folded edge of a whole disc, 0 for a pane cut from one") USUAL(0.0F, 0.002F);
     float rim_width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Breadth of that fold") USUAL(0.0005F, 0.004F);
-    uint32_t seed MEANING("Draw of the sheet or the disc");
+    uint32_t seed SEED("Draw of the sheet or the disc");
 #ifdef __METAL_VERSION__
     auto guide(const Surface_location at) const -> Strand_guide;
     auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
@@ -83,7 +83,7 @@ typedef struct material_glass_roller {
     float chill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the figure the melt left unfilled as it set, which lowers it and blunts its seams") USUAL(0.0F, 0.4F);
     float girth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Travel of the sheet over one turn of the roller, 0 where no joint shows") USUAL(0.3F, 1.5F);
     float joint PARAMETER(parameter_unit_meter, -0.002F, 0.002F, "Height of the line the joint of the engraving prints once a turn") USUAL(-0.0001F, 0.0001F);
-    uint32_t seed MEANING("Draw of the hammered dishes");
+    uint32_t seed SEED("Draw of the hammered dishes");
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
 #endif
@@ -99,7 +99,7 @@ typedef struct material_glass_trails {
     float drop PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of the drops that hang on a thread, 0 for none") USUAL(0.001F, 0.01F);
     float drop_height PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Rise of a drop above the face") USUAL(0.0003F, 0.003F);
     float drop_spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between drops of one thread") USUAL(0.02F, 0.2F);
-    uint32_t seed MEANING("Draw of the threads");
+    uint32_t seed SEED("Draw of the threads");
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
 #endif
@@ -131,7 +131,7 @@ typedef struct ROLE(substance, 0.5F) material_glass {
     float bleed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance inside a piece over which fused color thins toward its border, 0 for a cut edge") USUAL(0.0F, 0.004F);
     float rim PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Breadth of the seam or flange along each edge of a piece, 0 for none") USUAL(0.0F, 0.012F);
     float rim_depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Further glass light crosses there") USUAL(0.0F, 0.06F);
-    uint32_t seed MEANING("Draw of the color of a piece");
+    uint32_t seed SEED("Draw of the color of a piece");
     uint32_t side PARAMETER(parameter_unit_one, 0, 1, "Face in view: the near one at 0, the far one at 1");
     uint32_t pane PARAMETER(parameter_unit_one, 0, 1, "A body whose far face the model holds at 0, a pane modelled as one face seen from both sides at 1");
 #ifdef __METAL_VERSION__
@@ -177,7 +177,7 @@ typedef struct ROLE(finish, 0.3F) material_temper {
     float retardation PARAMETER(parameter_unit_micrometer, 0.0F, 5.0F, "Distance light of one polarization falls behind the other between jets, 0 for annealed glass") USUAL(0.0F, 0.2F);
     float drift PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of the logarithm of that distance between places") USUAL(0.0F, 0.6F);
     float polarized PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the arriving light that is polarized, most from clear sky a quarter turn from the sun or through a filter") USUAL(0.0F, 1.0F);
-    uint32_t seed MEANING("Draw of the quench");
+    uint32_t seed SEED("Draw of the quench");
     STAGE
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<Pattern_steps, 2> {

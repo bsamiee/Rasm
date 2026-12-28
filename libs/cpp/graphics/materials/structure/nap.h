@@ -24,7 +24,7 @@ typedef struct ROLE(finish, 0.1F) material_nap {
     float clump PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Width of a tuft of fibers that lean together") USUAL(0.0001F, 0.003F);
     float hollow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light lost between upright fibers, seen from above") USUAL(0.2F, 0.8F);
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the surface under raised fibers");
-    uint32_t seed MEANING("Draw of the strokes and tufts");
+    uint32_t seed SEED("Draw of the strokes and tufts");
 #ifdef __METAL_VERSION__
     auto lying(const float2 point, const float width, const float2 period) const -> struct Nap_lie;
 

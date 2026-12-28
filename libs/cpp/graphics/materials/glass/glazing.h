@@ -32,7 +32,7 @@ typedef struct ROLE(finish, 0.3F) material_came {
     float fillet PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height that cement stands on the glass") USUAL(0.0F, 0.0005F);
     material_roughness sag MEANING("Bulge the panel took as its lead crept between the bars that hold it. The lead follows it and each piece leans with it whole");
     float mended PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cracked pieces mended with a strap of the same leaf along the break") USUAL(0.0F, 0.5F);
-    uint32_t seed MEANING("Draw of the bulge and the mending");
+    uint32_t seed SEED("Draw of the bulge and the mending");
     STAGE
 } material_came;
 

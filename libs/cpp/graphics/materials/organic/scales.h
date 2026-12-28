@@ -66,7 +66,7 @@ typedef struct ROLE(substance, 0.3F) material_scaled_skin {
     float flexing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far bending opened the hinges, which a finish pales, cracks and wears at");
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reflection a wider lobe takes, as layers of horn scatter it") USUAL(0.0F, 0.6F);
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
-    uint32_t seed MEANING("Draw of the animal");
+    uint32_t seed SEED("Draw of the animal");
     STAGE
 } material_scaled_skin;
 

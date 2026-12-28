@@ -46,7 +46,7 @@ typedef struct Region_stock {
     float turn PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Standard deviation of each region's turn in the stock");
     float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the slope each region was laid with") USUAL(0.0F, 0.03F);
     float rise PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of how far each region stands proud") USUAL(0.0F, 0.003F);
-    uint32_t seed MEANING("Draw of the stock");
+    uint32_t seed SEED("Draw of the stock");
 } Region_stock;
 
 static_assert(sizeof(Region_rule) == 24U && alignof(Region_rule) == 4U);

@@ -14,7 +14,7 @@ typedef struct ROLE(finish, 0.3F) material_dye {
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places of strong and weak uptake") USUAL(0.02F, 0.5F);
     float rim PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Further uptake at an edge, where a bath creeps in or sour air and soot brown a page first") USUAL(0.0F, 3.0F);
     float rim_reach PARAMETER(parameter_unit_meter, 0.0001F, 0.5F, "Distance from the edge over which that falls to 37%") USUAL(0.003F, 0.04F);
-    uint32_t seed MEANING("Draw of the bath");
+    uint32_t seed SEED("Draw of the bath");
     STAGE
 } material_dye;
 

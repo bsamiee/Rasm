@@ -117,7 +117,7 @@ typedef struct shading_ornament_strap {
     float wander_reach PARAMETER(parameter_unit_one, 0.001F, 10.0F, "Longest distance between those departures, over the side of a tile") USUAL(0.1F, 1.0F) SUBJECT(variation);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure each halving of that distance keeps") SUBJECT(variation);
     float second PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tiles that take a choice of the second group, as crossings among bends") SUBJECT(variation);
-    uint32_t seed MEANING("Draw of the hand and of the choices of tiles");
+    uint32_t seed SEED("Draw of the hand and of the choices of tiles");
 } shading_ornament_strap;
 
 // --- [ROWS]

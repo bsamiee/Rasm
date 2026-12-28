@@ -76,7 +76,7 @@ typedef struct ROLE(finish, 0.3F) material_tension {
     float banding PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the thick and thin bands an uneven draw leaves across the pull, 0 for an even one") USUAL(0.0F, 0.1F);
     float yielding PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Stretch at which the plastic begins to whiten") USUAL(0.1F, 2.0F);
     float whitening PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light the voids of a sheet stretched to twice that turn aside, evenly every way") USUAL(0.0F, 40000.0F);
-    uint32_t seed MEANING("Draw of the wrinkles");
+    uint32_t seed SEED("Draw of the wrinkles");
 #ifdef __METAL_VERSION__
     auto pulled(const Surface_location at, const Pattern_period period) const -> struct Taut_sheet;
 #endif

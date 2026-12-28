@@ -30,7 +30,7 @@ typedef struct material_foam {
     float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Size of the largest hole in the lace a raft breaks into") USUAL(0.005F, 0.1F);
     float bubble PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Diameter of the largest bubbles") USUAL(0.0005F, 0.01F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a bubble's skin with the finer bubbles on it");
-    uint32_t seed MEANING("Draw of the rafts");
+    uint32_t seed SEED("Draw of the rafts");
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state;
 #endif
@@ -47,7 +47,7 @@ typedef struct ROLE(wear, 1.0F) material_liquid {
     float rise PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height above the level that pores draw it to") USUAL(0.0F, 0.1F);
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground's volume that is open to the liquid, where the ground itself states less");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its face");
-    uint32_t seed MEANING("Draw of the waves");
+    uint32_t seed SEED("Draw of the waves");
     STAGE
 } material_liquid;
 
@@ -68,7 +68,7 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
     float dried PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the time the largest drops take to dry that has passed. Small ones leave their rings first");
     float tide PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Height of a drop below which its lime settled") USUAL(0.00002F, 0.0005F);
     float crust PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Thickness of that ring") USUAL(0.000001F, 0.00003F);
-    uint32_t seed MEANING("Draw of the drops");
+    uint32_t seed SEED("Draw of the drops");
     STAGE
 } material_condensation;
 

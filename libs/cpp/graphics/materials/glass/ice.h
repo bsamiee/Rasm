@@ -27,7 +27,7 @@ typedef struct ROLE(finish, 0.3F) material_ice_bubbles {
     float drift PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Farthest a bubble lies from the line of its train") USUAL(0.0F, 0.1F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of an outline over its radius, where bubbles ran together");
     float frosting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the frost on a bubble's wall turns back, 0 for a clear one");
-    uint32_t seed MEANING("Draw of the places");
+    uint32_t seed SEED("Draw of the places");
     STAGE
 } material_ice_bubbles;
 
@@ -49,7 +49,7 @@ typedef struct ROLE(wear, 0.3F) material_ice_candling {
     float groove PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the groove along that opening") USUAL(0.0001F, 0.01F);
     float standing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the height a loosened crystal stands at") USUAL(0.0F, 0.01F);
     float whitening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the air between loosened crystals turns back");
-    uint32_t seed MEANING("Draw of the crystals");
+    uint32_t seed SEED("Draw of the crystals");
     STAGE
 } material_ice_candling;
 

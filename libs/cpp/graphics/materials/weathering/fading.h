@@ -30,7 +30,7 @@ typedef struct ROLE(wear, 0.3F) material_fading {
     float crest PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of a crest rubbed as hard as an edge, rounder ones wearing less") USUAL(0.00005F, 0.002F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the light taken") USUAL(0.0F, 0.6F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places of strong and weak loss") USUAL(0.02F, 0.5F);
-    uint32_t seed MEANING("Draw of the exposure");
+    uint32_t seed SEED("Draw of the exposure");
     STAGE
 } material_fading;
 

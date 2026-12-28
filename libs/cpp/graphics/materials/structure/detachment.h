@@ -106,7 +106,7 @@ typedef struct material_detachment {
     float crumbling PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Size of the crumbs that edge breaks in, 0 for a clean one") USUAL(0.0F, 0.004F);
     float sheet PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of one sheet where the layer leaves sheet by sheet, 0 where it leaves whole") USUAL(0.0F, 0.002F);
     float tread PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance each sheet draws back from the one beneath it") USUAL(0.0005F, 0.02F);
-    uint32_t seed MEANING("Draw of the plates and crumbs");
+    uint32_t seed SEED("Draw of the plates and crumbs");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return age > 0.0F || torn.share > 0.0F; }
 

@@ -42,7 +42,7 @@ typedef struct material_wafer {
     float crystal_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the etched share between crystals, each etched by the way it lies") USUAL(0.1F, 0.4F);
     float twinned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the crystals crossed by twin bands");
     float twin PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Mean breadth of a twin band") USUAL(0.0003F, 0.003F);
-    uint32_t seed MEANING("Draw of the films and crystals");
+    uint32_t seed SEED("Draw of the films and crystals");
 #ifdef __METAL_VERSION__
     auto etched(const Surface_location at, const uint cell) const -> float;
     auto reflected(const float coating, const float etching, const float ambient) const -> float3;
@@ -59,7 +59,7 @@ typedef struct material_module_wear {
     packed_float3 browned COLOR("Light sealant over the middle of a cell lets through once, linear Rec.709");
     float browning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that browning reached so far");
     float bleached PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance from an edge or a crack over which air keeps the sealant clear") USUAL(0.003F, 0.01F);
-    uint32_t seed MEANING("Draw of the wear");
+    uint32_t seed SEED("Draw of the wear");
 } material_module_wear;
 
 typedef struct ROLE(substance, 1.0F) material_photovoltaic {

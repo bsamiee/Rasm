@@ -63,7 +63,7 @@ typedef struct Display_wall {
     float level PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of brightness between faces in stops") USUAL(0.0F, 0.3F);
     float tint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of each color between faces") USUAL(0.0F, 0.1F);
     uint32_t repeated MEANING("1 where every face shows the whole picture");
-    uint32_t seed MEANING("Draw of those differences and of bad cells");
+    uint32_t seed SEED("Draw of those differences and of bad cells");
 } Display_wall;
 
 typedef struct Display_screen {

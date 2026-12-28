@@ -77,7 +77,7 @@ typedef struct ROLE(substance, 0.15F) material_fur {
     packed_float3 skin COLOR("Color of the skin, linear Rec.709");
     float skinned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that skin laid over what is beneath, 0 for hair on a hide formed before it");
     float wetness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the space between the hairs that holds water, which draws them into points and lays them flat");
-    uint32_t seed MEANING("Draw of the coat");
+    uint32_t seed SEED("Draw of the coat");
 #ifdef __METAL_VERSION__
     auto worn(float left) const -> struct Worn_locks;
 #endif

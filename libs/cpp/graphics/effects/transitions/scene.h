@@ -66,7 +66,7 @@ typedef struct effect_transition_frame {
     float side PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Length of the short side, which every other length is measured against. 0 for one meter") USUAL(0.02F, 10.0F);
     float highlights PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Weight brighter light gains in a blur, per unit of luminance") USUAL(0.0F, 4.0F);
     uint32_t taps PARAMETER(parameter_unit_one, 1U, effect_transition_limit_taps, "Moments and lens points one pixel averages") USUAL(1U, 32U);
-    uint32_t seed MEANING("Draw of every random choice");
+    uint32_t seed SEED("Draw of every random choice");
     uint32_t index MEANING("Number of the shown frame, so noise moves between frames");
     uint32_t mirrored MEANING("1 to run the change from right to left, with the pictures upright");
     uint32_t reserved[3];

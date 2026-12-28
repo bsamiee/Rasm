@@ -40,7 +40,7 @@ typedef struct ROLE(finish, 0.02F) material_printing {
     material_ringing ringing;
     material_marks grains MEANING("Grains of powder stuck to the melted face, standing out at a depth below 0, none at a share of 0");
     float sparkle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the facets that flash on those grains, 0 for none") USUAL(0.0F, 0.4F);
-    uint32_t seed MEANING("Draw of the print");
+    uint32_t seed SEED("Draw of the print");
     STAGE
 #ifdef __METAL_VERSION__
     auto step() const -> float;

@@ -78,7 +78,7 @@ typedef struct ROLE(substance, 0.02F) material_weave {
     float distortion PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the grid from straight lines") USUAL(0.0F, 0.001F);
     float distortion_reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which the grid strays") USUAL(0.01F, 0.2F);
     uint32_t reverse PARAMETER(parameter_unit_one, 0, 1, "1 shows the back");
-    uint32_t seed MEANING("Draw of the cloth");
+    uint32_t seed SEED("Draw of the cloth");
 #ifdef __METAL_VERSION__
     template <bool Embedded>
     auto woven(const Surface_state held) const -> Cloth_layer;

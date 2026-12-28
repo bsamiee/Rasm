@@ -46,7 +46,7 @@ typedef struct ROLE(finish, 0.2F) material_etching {
     float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the outline of an island, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
     float depth PARAMETER(parameter_unit_meter, -0.002F, 0.02F, "Matter taken off where it is cut. Below 0 the mold was cut, and its bite stands up on the part") USUAL(-0.0002F, 0.002F);
     float undercut PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width of the wall around an island over that depth");
-    uint32_t seed MEANING("Draw of the resist");
+    uint32_t seed SEED("Draw of the resist");
     STAGE
 } material_etching;
 
@@ -57,7 +57,7 @@ typedef struct ROLE(finish, 0.2F) material_glass_film {
     float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Thickness of the film") USUAL(0.05F, 1.0F);
     float drift PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of the logarithm of its thickness between places") USUAL(0.0F, 0.4F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between thick places and thin ones") USUAL(0.005F, 0.3F);
-    uint32_t seed MEANING("Draw of the film");
+    uint32_t seed SEED("Draw of the film");
     STAGE
 } material_glass_film;
 

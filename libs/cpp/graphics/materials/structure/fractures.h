@@ -118,7 +118,7 @@ typedef struct material_fracture_network {
     float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body under bands of fractures, 0 for fractures all over") USUAL(0.0F, 0.5F);
     packed_float2 band PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and width of such a band, along the set and across it") USUAL(0.015F, 2.0F);
     float fraying PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Border over which such a band thins out, over the deviation between places") USUAL(0.2F, 0.8F);
-    uint32_t seed MEANING("Draw of the block");
+    uint32_t seed SEED("Draw of the block");
 #ifdef __METAL_VERSION__
     auto size() const -> float3 { return float3(spacing, length, closing > 0.0F ? 0.0F : depth); }
 

@@ -60,7 +60,7 @@ typedef struct ROLE(finish, 1.0F) material_flow {
     material_fold_rows folds MEANING("Folds of the block, youngest first");
     material_shear shear MEANING("Bands it sheared along before they folded it");
     material_attitude attitude MEANING("Direction of the bands and of the travel along them");
-    uint32_t seed MEANING("Draw of the block");
+    uint32_t seed SEED("Draw of the block");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return shear.spacing > 0.0F || folds.count > 0U; }
 
@@ -85,7 +85,7 @@ typedef struct material_rhythm {
     float gradation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thinner half of a group over which its contact with the other half grades") USUAL(0.0F, 0.4F);
     float fading PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side a contact grades to: the layer above at 1, sharp at its base, the layer below at -1, both alike at 0");
     uint32_t doublings PARAMETER(parameter_unit_one, 0, material_rhythm_doublings, "Halvings from the thickest group down to a layer");
-    uint32_t seed MEANING("Draw of the sequence");
+    uint32_t seed SEED("Draw of the sequence");
 } material_rhythm;
 
 typedef struct material_accretion {
@@ -158,7 +158,7 @@ typedef struct material_layering {
     float foreset PARAMETER(parameter_unit_radian, 0.0F, 0.7F, "Steepest dip of laminae inside a bed") USUAL(0.0F, 0.6F);
     float tangency PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Flattening of a dipping lamina toward the base of its bed");
     float wander PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Spread of the dip direction between beds");
-    uint32_t seed MEANING("Draw of the block");
+    uint32_t seed SEED("Draw of the block");
 #ifdef __METAL_VERSION__
     auto restored(const struct Strata_point block) const -> struct Strata_point;
     auto restored(const Surface_location at) const -> struct Strata_point;

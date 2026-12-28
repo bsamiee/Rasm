@@ -59,7 +59,7 @@ typedef struct metal_cloud_parameters {
     float condensate PARAMETER(parameter_unit_kilogram_per_meter_to_the_fourth, 0.0F, 3.0e-6F, "Water gained for each meter above the base, up to 2.0e-6 in undiluted air") USUAL(0.5e-6F, 2.0e-6F);
     float water PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 5.0e-3F, "Most water the cloud holds") USUAL(0.02e-3F, 2.0e-3F);
     float deficit PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 5.0e-3F, "Water the surrounding air takes up before it is saturated") USUAL(0.02e-3F, 1.0e-3F);
-    uint32_t seed MEANING("Draw of the population");
+    uint32_t seed SEED("Draw of the population");
 
 #ifdef __METAL_VERSION__
     template <uint Octaves = 8U>

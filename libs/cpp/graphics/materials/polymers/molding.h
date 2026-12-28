@@ -92,7 +92,7 @@ typedef struct ROLE(finish, 0.2F) material_molding {
     material_strands splay MEANING("Bubbles of steam or gas drawn out from each gate, none at a density of 0");
     float silvering PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Light those bubbles scatter over what the sound body does") USUAL(0.0F, 4.0F);
     material_jetting jet MEANING("Thread each gate threw in");
-    uint32_t seed MEANING("Draw of the shot");
+    uint32_t seed SEED("Draw of the shot");
     STAGE
 #ifdef __METAL_VERSION__
     auto reached(const Dual_vector<2, 2> place, const Pattern_period period) const -> struct Melt_fronts;

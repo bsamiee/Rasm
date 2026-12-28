@@ -69,7 +69,7 @@ typedef struct ROLE(substance, 0.05F) material_knit {
     material_yarn yarn;
     material_yarn_dye_rows dyes MEANING("Colors the chart and the stripes name");
     material_yarn_order stripes MEANING("Dye of course after course, none for one color");
-    uint32_t seed MEANING("Draw of the fabric");
+    uint32_t seed SEED("Draw of the fabric");
     material_loop loop;
     material_chart chart;
     material_floats floats;

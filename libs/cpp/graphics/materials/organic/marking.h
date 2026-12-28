@@ -27,7 +27,7 @@ typedef struct material_marking_pattern {
     float breaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a stripe or a ring breaks up, running on at 0 and in spots at 1");
     float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the rim beside the marking");
     float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of every border from one scale or hair to the next");
-    uint32_t seed MEANING("Draw of the patches and stripes");
+    uint32_t seed SEED("Draw of the patches and stripes");
 #ifdef __METAL_VERSION__
     auto drawn() const -> bool { return band > 0.0F || share * metal::max(stripe, metal::min(patch.x, patch.y)) > 0.0F; }
 

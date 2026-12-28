@@ -50,7 +50,7 @@ typedef struct ROLE(wear, 0.2F) material_frost_damage {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the fresh break");
     float softening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its hardness the ground under a scale lost to fine cracks") USUAL(0.0F, 0.6F);
     float crumbs PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of what broke off that lies loose on the break until water takes it") USUAL(0.0F, 0.1F);
-    uint32_t seed MEANING("Draw of the scales");
+    uint32_t seed SEED("Draw of the scales");
     WEAR
 } material_frost_damage;
 

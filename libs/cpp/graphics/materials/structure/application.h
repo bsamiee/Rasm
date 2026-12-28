@@ -92,7 +92,7 @@ typedef struct ROLE(finish, 0.5F) material_application {
     float peaking PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Lumps stand up as peaks above 0 and sink as pits below it");
     float burnish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness and open pores a pass of mean load closes");
     float darkening PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of tone where the heaviest pass closed the skin, below 0 darker") USUAL(-0.5F, 0.0F);
-    uint32_t seed MEANING("Draw of the hand");
+    uint32_t seed SEED("Draw of the hand");
 #ifdef __METAL_VERSION__
     auto extent() const -> float2;
     auto spacings() const -> metal::array<Pattern_steps, 2>;

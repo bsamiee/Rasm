@@ -55,7 +55,7 @@ typedef struct ROLE(finish, 0.2F) material_face {
     material_figure figures MEANING("Cuts of a roller, a hammer, an acid or a blast, added to each other")[material_solid_figures];
     material_roughness swell MEANING("Waves left where the face set, stretched the way it was drawn");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness between the cuts");
-    uint32_t seed MEANING("Draw of the face");
+    uint32_t seed SEED("Draw of the face");
     STAGE
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location at, const uint field) const -> Dual<2>;
@@ -70,7 +70,7 @@ typedef struct ROLE(finish, 0.2F) material_zoning {
     float skin PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth grown before the first of it came");
     float onset PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which it came");
     float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness where growth from both faces met, 0 for growth from the near face alone");
-    uint32_t seed MEANING("Draw of the clouds");
+    uint32_t seed SEED("Draw of the clouds");
 #ifdef __METAL_VERSION__
     auto active(const float thickness) const -> bool { return share > 0.0F && thickness > 0.0F && second.stated(); }
 
@@ -93,7 +93,7 @@ typedef struct ROLE(finish, 0.1F) material_inclusions {
     float clustering PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Spread of the logarithm of the content between rich and poor places");
     float cluster PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a rich place");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of an outline over its radius");
-    uint32_t seed MEANING("Draw of the melt");
+    uint32_t seed SEED("Draw of the melt");
     STAGE
 } material_inclusions;
 

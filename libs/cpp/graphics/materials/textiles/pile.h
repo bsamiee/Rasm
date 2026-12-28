@@ -48,7 +48,7 @@ typedef struct ROLE(substance, 0.1F) material_pile {
     material_yarn_dye_rows dyes MEANING("Dyes the order names");
     float matted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far feet have pressed the pile to its trodden length and tangled its strands");
     float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Water held between the fibers, which draws the tips of a tuft into points");
-    uint32_t seed MEANING("Draw of the pile");
+    uint32_t seed SEED("Draw of the pile");
     STAGE
 } material_pile;
 

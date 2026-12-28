@@ -55,7 +55,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
         10.0F,
         "Strength of the mortar over that of the units, read once for a whole unit. A crack goes round a unit the weaker its mortar is, and cuts straight through from 1, as where it follows nothing")
         USUAL(0.1F, 1.0F);
-    uint32_t seed MEANING("Draw of the hand that pointed it");
+    uint32_t seed SEED("Draw of the hand that pointed it");
 #ifdef __METAL_VERSION__
     auto bonded(const Surface_state held, const Surface_state wall) const -> Surface_state;
 #endif

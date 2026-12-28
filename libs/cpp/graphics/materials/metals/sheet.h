@@ -46,7 +46,7 @@ typedef struct ROLE(finish, 1.0F) material_profile {
     float canning PARAMETER(parameter_unit_one, 0.0F, 0.05F, "Rise of a buckle over the width of the flat it stands in, least where a support holds the sheet") USUAL(0.0F, 0.01F);
     float buckle PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Length of a buckle over twice that width, 0 for none") USUAL(0.5F, 2.0F);
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the coil sheets are cut from") USUAL(0.0F, 10.0F);
-    uint32_t seed MEANING("Draw of the sheets");
+    uint32_t seed SEED("Draw of the sheets");
 #ifdef __METAL_VERSION__
     auto rib(const Dual<2> across) const -> struct Section_sample;
     auto spacings() const -> metal::array<Pattern_steps, 1>;
@@ -110,7 +110,7 @@ typedef struct ROLE(finish, 0.1F) material_weld {
     float swelling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the width") USUAL(0.0F, 0.1F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which the bead strays and swells, 0 for one that runs true") USUAL(0.02F, 0.3F);
     float stop PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length laid before the arc breaks off and leaves a crater, 0 for a bead without a stop") USUAL(0.05F, 0.4F);
-    uint32_t seed MEANING("Draw of the beads");
+    uint32_t seed SEED("Draw of the beads");
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<Pattern_steps, 1>;
 #endif

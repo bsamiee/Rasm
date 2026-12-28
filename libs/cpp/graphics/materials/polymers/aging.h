@@ -28,7 +28,7 @@ typedef struct ROLE(wear, 0.2F) material_bloom {
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the face it takes, 0 for none, worn places keeping none");
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between thick places, 0 for an even film") USUAL(0.01F, 0.2F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of that share between places");
-    uint32_t seed MEANING("Draw of the bloom");
+    uint32_t seed SEED("Draw of the bloom");
     STAGE
 } material_bloom;
 

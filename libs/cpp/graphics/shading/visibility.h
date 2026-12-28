@@ -36,7 +36,7 @@ typedef struct metal_occlusion_parameters {
     float power PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Exponent on the light that arrives. 1 is physical") USUAL(1.0F, 3.0F);
     uint32_t slices PARAMETER(parameter_unit_one, 1, metal_occlusion_most_slices, "Directions searched across the screen") USUAL(1, 8);
     uint32_t steps PARAMETER(parameter_unit_one, 1, metal_occlusion_most_steps, "Samples to each side of a direction") USUAL(4, 32);
-    uint32_t seed MEANING("Moves every sample. A frame index lets frames average");
+    uint32_t seed SEED("Moves every sample. A frame index lets frames average");
     uint32_t frame;
 } metal_occlusion_parameters;
 

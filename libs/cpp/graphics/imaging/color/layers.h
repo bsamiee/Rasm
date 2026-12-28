@@ -30,7 +30,7 @@ typedef struct Layer_parameters {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that covers");
     Pixel_alpha_composition_mode_code alpha;
     uint32_t fields MEANING("Place of its own chain among the bytes of all chains, counted from 1, for a mask that reads the canvas beneath the layer or moves with it. 0 for none");
-    uint32_t seed MEANING("Grain of a dissolve");
+    uint32_t seed SEED("Grain of a dissolve");
     uint32_t placed MEANING("1 lays the layer by its frame, 0 pixel for pixel from the first corner, over the whole canvas");
     float corner MEANING("Radius of the corners in pixels of the layer");
     metal_packed_float3x2 frame MEANING("Map from a pixel of the canvas to a pixel of the layer, counted from the middle of its crop");
@@ -45,7 +45,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_layer_constant 
 typedef struct Color_fill {
     packed_float4 color MEANING("Light laid over the picture, premultiplied");
     Blending_parameters blending;
-    uint32_t seed MEANING("Grain of a dissolve");
+    uint32_t seed SEED("Grain of a dissolve");
 } Color_fill;
 
 static_assert(sizeof(Layer_parameters) == 120U && alignof(Layer_parameters) == 8U && __builtin_offsetof(Layer_parameters, blending) == 24U && __builtin_offsetof(Layer_parameters, frame) == 80U);

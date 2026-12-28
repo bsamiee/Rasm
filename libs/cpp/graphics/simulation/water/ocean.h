@@ -54,7 +54,7 @@ typedef struct simulation_ocean_sea {
     float choppiness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "How far water moves toward the crests, 1 as in real waves") USUAL(0.0F, 1.2F);
     float shortest PARAMETER(parameter_unit_meter, 0.001F, 1000.0F, "Finest wave formed as relief. Finer ones widen the glitter") USUAL(0.02F, 1.0F);
     float repeat PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time after which the sea starts again, 0 for never");
-    uint32_t seed MEANING("Draw of the waves. The same draw grows and turns with the wind");
+    uint32_t seed SEED("Draw of the waves. The same draw grows and turns with the wind");
     uint32_t swell_count PARAMETER(parameter_unit_one, 0, simulation_ocean_most_swells, "Swells of other winds that arrive");
     uint32_t gain_count PARAMETER(parameter_unit_one, 0, simulation_ocean_most_gains, "Points of the gains, 0 for 1 at every wavelength");
     simulation_ocean_swell swells[simulation_ocean_most_swells];

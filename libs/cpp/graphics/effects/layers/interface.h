@@ -127,7 +127,7 @@ typedef struct effect_front {
     float guides PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the grid");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the whole mark that shows");
     uint32_t pictured PARAMETER(parameter_unit_one, 0U, 1U, "1 where a picture holds the edges of the content in red and the number of its regions in green");
-    uint32_t seed MEANING("Draw of every random choice of the wipe");
+    uint32_t seed SEED("Draw of every random choice of the wipe");
     effect_layer_outline_source source;
     float flow MEANING("Points over which regions run together");
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");

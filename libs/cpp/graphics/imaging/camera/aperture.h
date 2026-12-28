@@ -20,7 +20,7 @@ typedef struct metal_iris_parameters {
     float circumradius SUPPLIED("Distance from the middle to a corner, as blades and roundness give it. 1 is the radius of a blur");
     float skew PARAMETER(parameter_unit_radian, 0.0F, 0.2F, "Most an edge is turned from its even place, which turns its spikes and parts those of two opposite edges") USUAL(0.0F, 0.03F);
     float play PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Most an edge stands in or out as a share of the opening, which makes one spike brighter than the next") USUAL(0.0F, 0.08F);
-    uint32_t seed MEANING("Which edges stray and how far. It stays with the lens, so every lamp shows the same uneven star");
+    uint32_t seed SEED("Which edges stray and how far. It stays with the lens, so every lamp shows the same uneven star");
 } metal_iris_parameters;
 
 typedef struct imaging_iris_stop {
@@ -381,25 +381,5 @@ static inline auto iris_mass(const metal_iris_parameters iris, const T radius, c
     return iris_integral(iris, radius, ramp, box, [&](const auto& term) __attribute__((always_inline)) {
         return fold(Steps<64U>(rule.get_width()), T(0.0F), [&](const uint node, const T sum) { return sum + term(rule.read(uint2(node, 0U)).xy); });
     });
-}
-
-template <typename T>
-static inline auto iris_mass(const metal_iris_parameters iris, const T radius, const float4 box) -> T {
-    return iris_integral(iris, radius, 0.0F, box, [](const auto& term) __attribute__((always_inline)) {
-        const float offset = 0.5F * metal::rsqrt(3.0F);
-        const auto pair = [&](const float mid) { return term(float2(mid - offset, 0.5F)) + term(float2(mid + offset, 0.5F)); };
-        return pair(-0.5F) + pair(0.5F);
-    });
-}
-
-static inline auto iris_pixel(const metal_iris_parameters iris, const float3 chromatic, const float4 radii, const float2 offset) -> float4 {
-    const float4 box(offset - 0.5F, offset + 0.5F);
-    const auto integrated = [&](const float3 radius) {
-        const float3 spread = radius * chromatic;
-        return metal::select(iris_mass(iris, spread, box), float3(metal::all(offset == 0.0F)), spread == 0.0F);
-    };
-    const float3 rgb = integrated(radii.rgb);
-    const float3 opacity = metal::all(radii.rgb == radii.a) ? rgb : integrated(float3(radii.a));
-    return float4(rgb, iris_channels(opacity).a);
 }
 #endif

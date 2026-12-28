@@ -64,7 +64,7 @@ typedef struct ROLE(wear, 0.3F) material_impact {
     material_strands hairs MEANING("Short cracks that start away from a blow and end before its radials do, none at a density of 0");
     float crumb PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Breadth of the largest crumbs where the glass is crushed, 0 for powder alone") USUAL(0.0002F, 0.003F);
     float tilt PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of the slope of a shard beside the blow") USUAL(0.0F, 0.03F);
-    uint32_t seed MEANING("Draw of the cracks");
+    uint32_t seed SEED("Draw of the cracks");
     STAGE
 #ifdef __METAL_VERSION__
     auto cracked(const struct Glass_pane pane, const material_glass_blow blow, const struct Crack_place star, const uint key, const uint sheet, const struct Broken_glass before) const

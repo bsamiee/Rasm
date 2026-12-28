@@ -14,7 +14,7 @@ typedef struct material_heat {
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance over which its excess falls by 2.72, 0 for a body heated through") USUAL(0.02F, 0.5F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the excess between places over the excess") USUAL(0.0F, 0.1F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between hot and cool places, 0 for an even heat") USUAL(0.01F, 0.2F);
-    uint32_t seed MEANING("Draw of those places");
+    uint32_t seed SEED("Draw of those places");
 #ifdef __METAL_VERSION__
     auto operator()(const struct Surface_location at) const -> float;
 #endif

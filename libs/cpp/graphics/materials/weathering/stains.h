@@ -20,7 +20,7 @@ typedef struct ROLE(wear, 0.3F) material_stain {
     uint32_t rewettings PARAMETER(parameter_unit_one, 0, 7, "Further times each place was wetted and dried");
     float shrinking PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Reach of each such time over the one before, a larger one taking up the lines it covers") USUAL(0.5F, 1.1F);
     float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores inside that still hold the liquid");
-    uint32_t seed MEANING("Draw of the spills");
+    uint32_t seed SEED("Draw of the spills");
 #ifdef __METAL_VERSION__
     auto dried(const struct Dried_matter held, const float inside, const float radius, const float pixel) const -> Dried_matter;
 #endif
