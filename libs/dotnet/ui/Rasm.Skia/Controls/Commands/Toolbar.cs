@@ -104,7 +104,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
         View Toolbar(View layout) => layout with {
             Style = style,
             Behavior = layout.Behavior with { Interaction = hover.Hovered.IsSome ? Some<Interaction>(hover) : None },
-            Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = Axis },
+            Accessibility = new() { Role = AccessibilityRole.Toolbar, Orientation = Axis },
         };
 
         View Overflowed(LabelPresentation labels) => Toolbar(new Overflowing(Axis, slots.Map(slot => Draw(slot, labels, withDivider: true)), hidden => Tabs.Overflow(() => {
@@ -138,7 +138,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
             Key key = slot.Entry.Key;
             View drawn = slot.Draw(labels);
             View face = slot.Entry.In(Chosen)
-                ? drawn.WithState(StyleState.Chosen) with { Spoken = drawn.Spoken.Combine(Accessible.Derived with { Collection = new AccessSet { Selected = true } }) }
+                ? drawn.WithState(StyleState.Chosen) with { Accessibility = drawn.Accessibility.Combine(new() { Selected = true }) }
                 : drawn;
             return withDivider && slot.Separated
                 ? new Flex(Axis, Separator(key), face with { Key = None }) { Key = key, Gap = gap, Align = align }
@@ -171,7 +171,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
         View Badged(View control) => badge.Map<View>(mark => new Layers(control with {
             Key = None,
-            Spoken = control.Spoken with { Label = Accessible.Joined(Seq(control.Spoken.Label || entry.Row.Name, Some(mark)).Somes()) },
+            Accessibility = control.Accessibility with { Label = AccessibilityProperties.Joined(Seq(control.Accessibility.Label || entry.Row.Name, Some(mark)).Somes()) },
         }, CommandAppearance.Overlay(mark)) { BoxSizing = control.BoxSizing }).IfNone(control);
 
         Slot Grouped(Group<TState> group) {
@@ -183,7 +183,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
                         ? new Flex(PhysicalAxis.Horizontal, leading, new Opening(CommandAppearance.Chevron(90f), () => Buttons.Menu(members)) {
                             Key = Slots.Overflow,
                             Style = StyleRole.Button,
-                            Spoken = CommandAppearance.Spoken(group with { Name = group.Name || lead.Command.Name }, AccessRole.MenuButton, None, None),
+                            Accessibility = CommandAppearance.Spoken(group with { Name = group.Name || lead.Command.Name }, AccessibilityRole.MenuButton, None, None),
                         }) { Align = UnitPoint.Center }
                         : leading);
                 }),

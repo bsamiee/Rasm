@@ -32,7 +32,7 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
         return new Flex(PhysicalAxis.Vertical, bar.Stretched(PhysicalAxis.Horizontal).Cons(Lists ? Value.Value.Map(held => Listed(held, segments, format)).ToSeq() : [])) {
             Gap = Gap.Row,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         }.Showing(Value);
     }
 

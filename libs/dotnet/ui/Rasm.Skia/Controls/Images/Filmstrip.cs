@@ -72,7 +72,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             Style = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with {
                 Lengths = [(LengthProperty.Gap, new StyleLength(spacing)), (LengthProperty.Inset, new StyleLength(0f))],
             }),
-        }) with { Spoken = Collection.CollectionSpeech(frame.Choose, AccessRole.List, PhysicalAxis.Horizontal) },
+        }) with { Accessibility = Collection.CollectionSpeech(frame.Choose, AccessibilityRole.List, PhysicalAxis.Horizontal) },
             Tracked(Physical(frame.Rows.Rows.Zip(widths, static (row, width) => (Item: Some(row.Item.Item), Length: width)), frame.Context, PhysicalAxis.Horizontal), spacing, PhysicalAxis.Horizontal),
             square ? Sizing.Content : film.Height, Collection.Transfers(frame.Rows), frame.Context, PhysicalAxis.Horizontal);
 
@@ -156,7 +156,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         return Surfaced(stage with {
             BoxSizing = BoxSizing.Fixed(size),
             Style = pieces ? stage.Style : StyleRole.Card,
-            Spoken = pieces ? Collection.CollectionSpeech(frame.Choose, AccessRole.List, along) : stage.Spoken,
+            Accessibility = pieces ? Collection.CollectionSpeech(frame.Choose, AccessibilityRole.List, along) : stage.Accessibility,
         }, Tracked(pieces ? Physical(tiles, frame.Context, along) : tiles, gap, along), film.Height,
             pieces ? Collection.Transfers(frame.Rows) : Behavior.None, frame.Context, along);
     }
@@ -233,7 +233,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         return Collection.Cancelled.Map<View>(cancel => {
             View dismiss = Buttons.Dismiss(s_cancel, Readout.Words.Write(context.Format.Culture, nameof(InputAction.Cancel)), cancel);
             return new View.Flex(PhysicalAxis.Horizontal, scrolled, dismiss with {
-                Spoken = dismiss.Spoken with { Shortcut = new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None } },
+                Accessibility = dismiss.Accessibility with { Shortcut = new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None } },
             }) {
                 Align = UnitPoint.Center,
                 BoxSizing = scrolled.BoxSizing,

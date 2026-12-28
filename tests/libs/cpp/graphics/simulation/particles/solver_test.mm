@@ -146,6 +146,40 @@ TEST_CASE("a stream gives the births its rate asks for, each flown from its own 
     }
 }
 
+TEST_CASE("nothing is born while a pulse rests, and one long step finds a burst at its age", "[native][gpu][particles]") {
+    struct Moment {
+        double time;
+        std::size_t born;
+        double youngest;
+    };
+
+    @autoreleasepool {
+        const auto steps = GENERATE(1U, 7U);
+        const auto moment = GENERATE(Moment{.time = 0.16, .born = 2U, .youngest = 0.01}, Moment{.time = 0.69, .born = 2U, .youngest = 0.54}, Moment{.time = 0.83, .born = 3U, .youngest = 0.08});
+        CAPTURE(steps, moment.time);
+        const auto pulses = point_source({.rate = 10.0F, .length = endless, .on = 0.2F, .off = 0.5F}, {.life = endless, .radius = 1e-3F, .density = 1000.0F});
+        const auto burst = point_source({.burst = 5U, .start = 0.1F, .length = 1.0F}, {.life = endless, .radius = 1e-3F, .density = 1000.0F});
+        Trial trial{
+            .sources = {entry(simulation_particle_origin_shape, pulses), entry(simulation_particle_origin_shape, burst)},
+            .forces = {entry(simulation_particle_force_move, simulation_particle_move_plain)},
+            .capacity = 64U
+        };
+        std::ranges::for_each(std::views::indices(steps), [&](std::uint32_t) { trial.step(moment.time / steps); });
+        const auto of_source = [living = trial.living()](std::uint16_t source) {
+            return living
+                   | std::views::filter([source](const simulation_particle& born) { return born.source == source; })
+                   | std::views::transform(&simulation_particle::age)
+                   | std::ranges::to<std::vector>();
+        };
+        const auto pulsed = of_source(0U);
+        const auto thrown = of_source(1U);
+        REQUIRE(pulsed.size() == moment.born);
+        REQUIRE(thrown.size() == 5U);
+        CHECK_THAT(std::ranges::min(pulsed), WithinAbs(moment.youngest, 1e-3));
+        CHECK_THAT(thrown.front(), WithinAbs(moment.time - 0.1, 1e-3));
+    }
+}
+
 TEST_CASE("a full store lets births wait, drops them or ends the oldest, and never ends a living one otherwise", "[native][gpu][particles]") {
     @autoreleasepool {
         const auto overflow = GENERATE(simulation_particle_overflow_wait, simulation_particle_overflow_drop, simulation_particle_overflow_oldest);

@@ -99,7 +99,8 @@ typedef enum __attribute__((enum_extensibility(closed))) field_basis : uint32_t 
     field_basis_site MEANING("Where the point lies in the work"),
     field_basis_stock MEANING("Where it lies in the body its piece was cut from, so a mark runs through a cut and turns with the piece"),
     field_basis_piece MEANING("From the middle of its piece, along the axes of the piece"),
-    field_basis_frame MEANING("Share of the whole picture, view or tile, 0 at its top left corner and 1 at its far edges")
+    field_basis_frame MEANING("Share of the whole picture, view or tile, 0 at its top left corner and 1 at its far edges"),
+    field_basis_side MEANING("From the middle of the whole picture, view or tile, in shares of its shorter side")
 } field_basis;
 
 typedef struct field_placement {

@@ -49,7 +49,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     private Lazy<HashMap<Key, PaneTree>> TreeIndex() => new(() => toHashMap(
         Panes.Map(static pane => (pane.Pane, pane.Tree)) + Closing.Values.ToSeq().Map(static pane => (pane.Frame.Pane, pane.Tree))));
     private Seq<Seq<Key>> Landings => Closing.Values.ToSeq().Choose(static pane => pane.Landing);
-    internal HashMap<Key, AccessibilityTree> Spoken => Map.Spoken;
+    internal HashMap<Key, AccessibilityTree> Accessibility => Map.Accessibility;
 
     // --- [QUERIES]
 
@@ -469,16 +469,16 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
         HashMap<Key, AccessibilityTree> spoken = toHashMap(panes.Map(held => {
             Key pane = held.Tree.Pane;
             PaneTree presented = sampled.Find(pane).IfNone(held.Tree);
-            AccessibilityTree tree = Spoken.Find(pane).Filter(_ => !expanded.Contains(pane) && map.Inert(pane) == Map.Inert(pane)
+            AccessibilityTree tree = Accessibility.Find(pane).Filter(_ => !expanded.Contains(pane) && map.Inert(pane) == Map.Inert(pane)
                 && Map.Presented(pane).Exists(prior => ReferenceEquals(prior.Layout, presented.Layout) && prior.Offsets == presented.Offsets))
                 .IfNone(() => AccessibilityTree.Of(map, presented, open));
             return (pane, tree);
         }));
         Seq<PaneFrame> positions = Panes.Map(pane => sampledFrames.Find(pane.Pane).IfNone(pane.Frame)).Strict();
         bool retained = Map.Panes.Rev().Choose(held => Map.PresentedFrame(held.Frame.Pane)) == positions
-            && Spoken.Count == spoken.Count && spoken.AsIterable().All(entry => Spoken.Find(entry.Key).Exists(prior => ReferenceEquals(prior, entry.Value)));
+            && Accessibility.Count == spoken.Count && spoken.AsIterable().All(entry => Accessibility.Find(entry.Key).Exists(prior => ReferenceEquals(prior, entry.Value)));
         return this with {
-            Map = map with { Spoken = spoken },
+            Map = map with { Accessibility = spoken },
             SpokenOpenings = open,
             Order = retained ? Order : new(positions, spoken),
         };

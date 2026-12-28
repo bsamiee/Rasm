@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -10,6 +9,7 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
+using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
@@ -33,9 +33,9 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         View nested = ancestors.Rev().Fold((View)new View.Text("Deep leaf") { Key = leaf },
             static (inner, ancestor) => new View.Layers(inner) { Key = ancestor });
 
-        AccessibilityTree tree = raster.Open(new View.Layers(nested), new SKSize(300f, 100f)).Spoken[RasterFixture.Pane];
+        AccessibilityTree tree = raster.Open(new View.Layers(nested), new SKSize(300f, 100f)).Accessibility[RasterFixture.Pane];
 
-        Assert.Equal(Some("Deep leaf"), tree.Find(new Key.Path([RasterFixture.Pane, .. ancestors, leaf])).Bind(static node => node.Spoken.Label));
+        Assert.Equal(Some("Deep leaf"), tree.Find(new Key.Path([RasterFixture.Pane, .. ancestors, leaf])).Bind(static node => node.Properties.Label));
     }
 
     [Fact]
@@ -43,13 +43,13 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Seq<View> siblings = toSeq(Range(0, 1 << 15)).Map(static index => (View)new View.Layers {
             Key = new Key.Ordinal((uint)index),
             BoxSizing = new(RasterFixture.Fixed(1f), RasterFixture.Fixed(1f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = "tile" },
+            Accessibility = new() { Role = AccessibilityRole.Image, Label = "tile" },
         });
 
-        AccessibilityTree tree = raster.Open(new View.Layers(siblings), new SKSize(300f, 100f)).Spoken[RasterFixture.Pane];
+        AccessibilityTree tree = raster.Open(new View.Layers(siblings), new SKSize(300f, 100f)).Accessibility[RasterFixture.Pane];
 
         Assert.Equal<Key>(siblings.Choose(static view => view.Key),
-            tree.Flattened.Filter(static node => node.Role == AccessRole.Image).Choose(static node => node.Path.Last));
+            tree.Flattened.Filter(static node => node.Role == AccessibilityRole.Image).Choose(static node => node.Path.Last));
     }
 
     // --- [FOCUS]
@@ -60,7 +60,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Key button = new Key.Ordinal(0);
         View row = new View.Layers(new View.Text("Edit") {
             Key = button,
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
+            Accessibility = new() { Role = AccessibilityRole.Button },
             Behavior = Behavior.None with { Interaction = new Interaction.Press(static _ => unitIO) },
         }) { Key = group };
         Mount focused = raster.Open(new View.Layers(row), new SKSize(300f, 100f)).Focus(Some(button), NodaTime.Duration.Zero).Next;
@@ -80,8 +80,8 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
             Interaction = new Interaction.Press(_ => activated.SwapIO(static count => count + 1).Map(static _ => unit)),
         };
         Mount mount = raster.Open(new View.Layers(new View.Text("Read ", link, " now")), new SKSize(300f, 100f));
-        AccessibilityNode spoken = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Link);
-        Assert.Equal(Some("guide"), spoken.Spoken.Label);
+        AccessibilityNode spoken = Assert.Single(mount.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.Link);
+        Assert.Equal(Some("guide"), spoken.Properties.Label);
         Assert.Contains(InputAction.Press, spoken.Actions);
 
         (_, Dispatch action) = mount.Receive(RasterFixture.Pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(spoken.Key)), NodaTime.Duration.Zero);
@@ -95,7 +95,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Atom<int> removed = Atom(0);
         Mount mount = raster.Open(new View.Layers(new View.Text("Brick bond")) {
             Key = new Key.Named("row"),
-            Spoken = Accessible.Derived with { Role = AccessRole.ListItem },
+            Accessibility = new() { Role = AccessibilityRole.ListItem },
             Behavior = Behavior.None with {
                 Menu = [
                     new Command<Unit>.Run(_ => Fin.Succ(removed.SwapIO(static count => count + 1).Map(static _ => unit))) { Name = "Remove" },
@@ -103,13 +103,13 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
                 ],
             },
         }, new SKSize(300f, 100f));
-        AccessibilityNode spoken = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.ListItem);
-        NamedAction action = Assert.Single(spoken.NamedActions.AsEnumerable());
+        AccessibilityNode spoken = Assert.Single(mount.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.ListItem);
+        (Key command, string name) = Assert.Single(spoken.NamedActions.AsEnumerable());
 
-        (Mount next, Dispatch answer) = mount.Receive(RasterFixture.Pane, Assert.Single(spoken.Perform(action).ToSeq()), NodaTime.Duration.Zero);
+        (Mount next, Dispatch answer) = mount.Receive(RasterFixture.Pane, Assert.Single(spoken.Invoke(command).ToSeq()), NodaTime.Duration.Zero);
         await answer.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal("Remove", action.Name);
+        Assert.Equal("Remove", name);
         Assert.Equal(1, removed.Value);
         Assert.Empty(next.Laid.Openings.Open);
     }
@@ -121,10 +121,10 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         View button = new View.Layers(new View.Text("Show"), new TextField(
             new Bound<string>(new Key.Named("password"), "Password", Some("swordfish"), static _ => unitIO)) {
             Kind = ControlKind.Secret,
-        }) { Spoken = Accessible.Derived with { Role = AccessRole.Button } };
+        }) { Accessibility = new() { Role = AccessibilityRole.Button } };
 
-        AccessibilityTree tree = raster.Open(button, new SKSize(300f, 80f)).Spoken[RasterFixture.Pane];
-        Assert.Equal(Some("Show"), Assert.Single(tree.Flattened, static node => node.Role == AccessRole.Button).Spoken.Label);
+        AccessibilityTree tree = raster.Open(button, new SKSize(300f, 80f)).Accessibility[RasterFixture.Pane];
+        Assert.Equal(Some("Show"), Assert.Single(tree.Flattened, static node => node.Role == AccessibilityRole.Button).Properties.Label);
     }
 
     [Fact]
@@ -132,19 +132,11 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         View text = new View.Text(new Span("swordfish") { Interaction = new Interaction.Press(static _ => unitIO) }) {
             Style = new(StyleRole.Field) { Rules = new([(StyleRole.Field, new ViewStyle { Face = new() { Replacement = '•' } })]) },
         };
-        AccessibilityTree tree = raster.Open(text, new SKSize(240f, 80f)).Spoken[RasterFixture.Pane];
-        AccessibilityNode button = Assert.Single(tree.Flattened, static node => node.Role == AccessRole.Button);
+        AccessibilityTree tree = raster.Open(text, new SKSize(240f, 80f)).Accessibility[RasterFixture.Pane];
+        AccessibilityNode button = Assert.Single(tree.Flattened, static node => node.Role == AccessibilityRole.Button);
 
         Assert.Contains(InputAction.Press, button.Actions);
-        Assert.True(button.Spoken.Label.IsNone);
-    }
-
-    [Fact]
-    public void PrintingARangeIncludesItsBoundsWithoutReenteringTheRange() {
-        string printed = new AccessValue.Ranged(4d, -17d, 93d).ToString();
-
-        Assert.Contains("17", printed, StringComparison.Ordinal);
-        Assert.Contains("93", printed, StringComparison.Ordinal);
+        Assert.True(button.Properties.Label.IsNone);
     }
 
     [Theory]
@@ -154,22 +146,47 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
     [InlineData(double.NaN, 0d, 10d, "0‰")]
     public void ASliderSpeaksItsLocalizedShareOfAValidRangeAndZeroOtherwise(double value, double minimum, double maximum, string expected) {
         CultureInfo culture = new("en-US") { NumberFormat = { PercentPositivePattern = 1, PercentSymbol = "‰" } };
-        Assert.Equal(expected, new AccessValue.Ranged(value, minimum, maximum).Spoken(new QuantityFormat(culture)), StringComparer.Ordinal);
+        Assert.Equal(expected, new AccessibilityProperties { Range = new AccessibilityRange(value, minimum, maximum) }.Text(new QuantityFormat(culture)));
     }
 
-    public static TheoryData<AccessValue, string> SpokenValues
-        => new() {
-            { new AccessValue.Ranged(new Axis.Continuous(AxisRange.Validated(0f, 100f).ThrowIfFail(), new Notation.Number(1) { Suffix = " mm" }), 25.5d), "25,5 mm" },
-            {
-                new AccessValue.Point(new PlotPlane.Cartesian(
-                    new Axis.Continuous(AxisRange.Unit, new Notation.Number(2)),
-                    new Axis.Continuous(AxisRange.Unit, new Notation.Number(2))), new Vector2(0.5f, 0.25f)),
-                "0,50; 0,25"
-            },
-        };
+    [Fact]
+    public void AGripOnAPlotSpeaksItsPlaceInTheUnitsOfTheAxisWithoutStatingIt() {
+        PlotPlane.Track track = new(PhysicalAxis.Horizontal, new Axis.Continuous(AxisRange.Validated(0f, 100f).ThrowIfFail(), new Notation.Number(1) { Suffix = " mm" }));
+        Bound<float> bound = new(new Key.Named("stop"), "Stop", Some(25.5f), static _ => unitIO) { Settable = true };
+        View plot = Slid(bound, track);
 
-    [Theory(DisableDiscoveryEnumeration = true)]
-    [MemberData(nameof(SpokenValues))]
-    public void SpokenAxesKeepTheirUnitsAndDecimalSeparator(AccessValue value, string expected)
-        => Assert.Equal(expected, value.Spoken(new QuantityFormat(CultureInfo.GetCultureInfo("de-DE"))), StringComparer.Ordinal);
+        AccessibilityTree tree = raster.Open(new View.Layers(plot), new SKSize(300f, 100f)).Accessibility[RasterFixture.Pane];
+        AccessibilityNode grip = Assert.Single(tree.Flattened, static node => node.Role == AccessibilityRole.Slider);
+
+        Assert.Equal(Some(track.Axis.Spoken(25.5f, tree.Format)), grip.Properties.Value);
+        Assert.Equal((25.5d, 0d, 100d), Assert.Single(grip.Properties.Range.Map(static range => (range.Value, range.Min, range.Max)).ToSeq()));
+    }
+
+    [Fact]
+    public async Task ANumberOutsideTheRangeIsRefusedWithItsLimitsAndTheRefusalIsAnnouncedOnce() {
+        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
+        Bound<float> bound = new(new Key.Named("stop"), "Stop", Some(0.5f), edit => edits.SwapIO(held => held.Add(edit)).Map(static _ => unit)) {
+            Settable = true,
+            Domain = new Domain<float>.Measured(Scale.Percent),
+        };
+        Mount before = Shown(bound);
+        AccessibilityNode grip = Assert.Single(before.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.Slider);
+
+        (_, Dispatch answer) = before.Receive(RasterFixture.Pane, Assert.Single(grip.Assign(1.5d).ToSeq()), NodaTime.Duration.Zero);
+        await answer.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
+        Error reason = Assert.Single(edits.Value).Change(0.5f).Match(Succ: static _ => Errors.None, Fail: identity);
+        Mount after = Shown(bound with { Refused = Some(reason) });
+
+        Assert.Contains("100", reason.Message, StringComparison.Ordinal);
+        AccessibilityNotice.Announced said = Assert.Single(AccessibilityNotice.Between(before.Accessibility[RasterFixture.Pane], after.Accessibility[RasterFixture.Pane])
+            .OfType<AccessibilityNotice.Announced>());
+        Assert.Equal((reason.Message, LiveRegion.Assertive), (said.Text, said.Live));
+
+        Mount Shown(Bound<float> held) => raster.Open(new View.Layers(Slid(held, PlotPlane.Track.Unit(PhysicalAxis.Horizontal))).Showing(held), new SKSize(300f, 100f));
+    }
+
+    private static View Slid(Bound<float> held, PlotPlane plane)
+        => new Interaction.Drag<float>(held, Grips.Along(PhysicalAxis.Horizontal, Lens.identity<float>())).Drawn(plane) with {
+            BoxSizing = new(RasterFixture.Fixed(200f), RasterFixture.Fixed(20f)),
+        };
 }

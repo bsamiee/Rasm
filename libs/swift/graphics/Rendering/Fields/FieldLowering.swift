@@ -95,13 +95,13 @@ package struct FieldLists: Sendable {
         pictures = OrderedSet((fields.map { entry in entry.record } + records).flatMap(\.pictures))
     }
 
-    package func withNodes<Value>(_ read: (FieldNodes) -> Value) -> Value {
+    @safe package func withNodes<Value>(_ read: (FieldNodes) -> Value) -> Value {
         let writer = RecordWriter(numbers: numbers, pictures: pictures)
         let nodes = unsafe ([fields] + lists).map { list in
             let written = unsafe list.map { entry in unsafe writer.node(entry.record, type: entry.type) }
             return unsafe (first: writer.arena.list(written).map { first in unsafe UnsafePointer(first) }, count: written.count)
         }
-        return withExtendedLifetime(writer) { read(unsafe FieldNodes(fields: nodes[0], lists: Array(nodes.dropFirst()), writer: writer)) }
+        return withExtendedLifetime(writer) { unsafe read(FieldNodes(fields: nodes[0], lists: Array(nodes.dropFirst()), writer: writer)) }
     }
 }
 

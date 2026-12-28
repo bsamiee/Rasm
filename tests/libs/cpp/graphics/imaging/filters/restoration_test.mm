@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "metal/image.hpp"
 #include "metal/operation.hpp"
 
 extern "C" {
@@ -19,6 +20,22 @@ extern "C" {
 }
 
 namespace imaging {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+auto srgb_code(float light) -> float { return light <= 0.0031308F ? 12.92F * light : 1.055F * std::pow(light, 1.0F / 2.4F) - 0.055F; }
+
+auto srgb_curve() -> shading_transfer {
+    shading_transfer curve{};
+    curve.law = shading_transfer_law_power;
+    curve.exponent = {2.4F, 2.4F, 2.4F};
+    curve.offset = {0.055F, 0.055F, 0.055F};
+    return curve;
+}
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -67,6 +84,45 @@ TEST_CASE("Spots darker and brighter than their surroundings are marked apart, a
             CAPTURE(x, y);
             CHECK(marks[at] == std::array{within(x, y, 10U) ? 1.0F : 0.0F, within(x, y, 38U) ? 1.0F : 0.0F, 0.0F, within(x, y, 10U) || within(x, y, 38U) ? 1.0F : 0.0F});
         });
+    }
+}
+
+TEST_CASE("Grain added against banding stays within one step of the output's code, in shadow as in light", "[gpu][filters]") {
+    const auto light = GENERATE(0.002F, 0.2F, 0.8F);
+    const auto step = GENERATE(1.0F / 255.0F, 1.0F / 1023.0F);
+    CAPTURE(light, step);
+    constexpr NSUInteger side = 32;
+    with_image(side, side, [&](const Image& image) {
+        const imaging_debanding settings{.deband = {.radius = 8.0F, .threshold = 0.02F, .dither = 1.0F, .step = step}, .output = srgb_curve()};
+        const auto actual = image.pass("imaging_deband", {image.solid({light, light, light, 1.0F}, side, side)}, {image.uniform(settings)});
+        const auto strayed = actual | std::views::transform([&](const auto& texel) { return std::abs(srgb_code(texel[1]) - srgb_code(light)) / step; });
+        const auto furthest = std::ranges::max(strayed);
+        CHECK(furthest < 1.01F);
+        CHECK(furthest > 0.5F);
+    });
+}
+
+TEST_CASE("A stair along an edge is blended by the length of its step, and a kept place stays as it is", "[gpu][filters]") {
+    const auto kept = GENERATE(0.0F, 1.0F);
+    CAPTURE(kept);
+    constexpr std::uint32_t width = 16U;
+    constexpr std::uint32_t height = 4U;
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{width, height};
+        const auto lit = [](std::uint32_t x, std::uint32_t y) static { return y > 2U || (y == 2U && x >= 8U) ? 1.0F : 0.0F; };
+        const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{lit(x, y), lit(x, y), lit(x, y), 1.0F}; });
+        const auto held = stage.plane({1U, 1U}, [&](std::uint32_t, std::uint32_t) { return std::array{kept, 0.0F, 0.0F, 1.0F}; });
+        const Antialias edges{.light = {.rgb = {0.2126F, 0.7152F, 0.0722F}}, .threshold = 0.05F, .search = 12U, .encoded = 0U};
+        const auto actual = stage.picture(imaging_antialiasing_plan,
+            edges,
+            imaging_antialiasing_role_smooth,
+            {{.role = imaging_antialiasing_role_picture, .object = picture}, {.role = imaging_antialiasing_role_kept, .object = held}});
+        const auto light = [&](std::uint32_t x, std::uint32_t y) { return actual[y * width + x][0]; };
+        CHECK(light(1U, 0U) == 0.0F);
+        CHECK(light(14U, 3U) == 1.0F);
+        const auto beside = std::array{light(7U, 2U), light(8U, 1U), light(8U, 2U), light(7U, 3U)};
+        const auto changed = std::ranges::count_if(beside, [](float level) static { return level > 0.0F && level < 1.0F; });
+        CHECK((changed > 0) == (kept == 0.0F));
     }
 }
 

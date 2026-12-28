@@ -44,7 +44,7 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         Lazy<HashMap<Key, Key>> entries = new(() => Keyed.Index(bands.Bind(static band => band.Cells.Map(placed => (placed.Cell.Row.Key, band.Key)))));
         bool spatial = Collection.Span.IsSome && Collection.Proportion.IsNone && sections.Count is 1;
         Interaction.Choose choose = Collection.Chooser(Rows) with { Entry = key => entries.Value.Find(key).IfNone(key) };
-        Accessible speech = Collection.CollectionSpeech(choose, spatial ? AccessRole.Grid : AccessRole.List, PhysicalAxis.Vertical);
+        AccessibilityProperties speech = Collection.CollectionSpeech(choose, spatial ? AccessibilityRole.Grid : AccessibilityRole.List, PhysicalAxis.Vertical);
         return choose.Drawn(member => new View.Scroll(PhysicalAxis.Vertical, CollectionRows<T>.Lined(
             sections.Map(static section => (section.Heading, section.Bands.Map(static band => band.Key))), Collection.Addition(culture),
             key => byKey.Find(key).Map<View>(band => new View.Grid(band.Tracks, band.Cells.Map(placed => member(Carded(placed.Cell, placed.Size, band.Fixed, columns.Captioned, spatial, culture), placed.Cell.Row.Key))) {
@@ -59,8 +59,8 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         }) {
             KeepsEnd = Collection.Follows,
             Behavior = Collection.Transfers(Rows),
-            Spoken = spatial ? speech with {
-                Grid = new AccessGrid { RowCount = bands.Bind(static band => band.Cells).Max(static placed => placed.Cell.End), ColumnCount = columns.Count },
+            Accessibility = spatial ? speech with {
+                Grid = new AccessibilityGrid { RowCount = bands.Bind(static band => band.Cells).Max(static placed => placed.Cell.End), ColumnCount = columns.Count },
             } : speech,
         }.Grown());
     }
@@ -163,9 +163,9 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
             Offers = captioned,
         }.Drawn(culture);
         return spatial ? card with {
-            Spoken = card.Spoken with {
-                Role = AccessRole.GridCell,
-                Grid = new AccessGrid { RowIndex = cell.Line, ColumnIndex = cell.Column, RowSpan = cell.Span.Rows, ColumnSpan = cell.Span.Columns },
+            Accessibility = card.Accessibility with {
+                Role = AccessibilityRole.GridCell,
+                Grid = new AccessibilityGrid { RowIndex = cell.Line, ColumnIndex = cell.Column, RowSpan = cell.Span.Rows, ColumnSpan = cell.Span.Columns },
             },
         } : card;
     }

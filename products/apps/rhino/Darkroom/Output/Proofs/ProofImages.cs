@@ -67,7 +67,7 @@ internal static class ProofImages {
                 Fit = ImageFit.Contain,
                 Rendering = !enlarged && mapping.ForAll(static display => display is DisplayMapping.Color) ? ImageRendering.Auto : ImageRendering.CrispEdges,
             },
-            Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = title },
+            Accessibility = new() { Role = AccessibilityRole.Image, Label = title },
         };
 
     internal static LivePicture CoordinatePreview(DeliveryPlan plan, PlannedFile.Auxiliary file)

@@ -57,11 +57,10 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                 Fine = Fine,
                 Snaps = Snaps,
                 Face = (key, _) => new Layers {
-                    Spoken = (Accessible.Derived with {
-                        Role = AccessRole.Handle,
-                        Value = held.Knots.At(key).Map<AccessValue>(knot => new AccessValue.Text(
-                            format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))),
-                    }).Describing(Value),
+                    Accessibility = new AccessibilityProperties {
+                        Role = AccessibilityRole.Handle,
+                        Value = held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)])),
+                    }.Describing(Value),
                 },
             }.Drawn(Plane, Behind
                 + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
@@ -73,7 +72,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                 + Distribution.ToSeq().Map<View>(spread => new Plotted(Plane, held.Knots.Map(knot => Affecting(knot, spread, format, along, up))))) with {
                 Style = new(StyleRole.Well) { States = Value.States },
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
-                Spoken = Accessible.Derived with { Role = AccessRole.Group },
+                Accessibility = new() { Role = AccessibilityRole.Group },
             };
             return Value.Settable
                 ? new Flex(PhysicalAxis.Vertical, canvas, Tooled(held, format, up), Listed(held, format, along, up)) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }
@@ -135,7 +134,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
            let label = Readout.Words.Write(format.Culture, "Curve.Fit")
            select (View)(Buttons.Pressable([new Text(label) { Role = TypeRole.Label, MaxLines = 1 }],
                Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Response<double>>(EditPhase.Commit, response => response.Fitted(spread.Least, spread.Most))))),
-               Accessible.Derived with { Label = label }) with { Key = new Key.Named(nameof(Response<double>.Fitted)).Under(Value.Key) });
+               new AccessibilityProperties { Label = label }) with { Key = new Key.Named(nameof(Response<double>.Fitted)).Under(Value.Key) });
 
     private double Acting(Response<double> held, IDistribution spread, Scale up) {
         Func<double, double> level = Fit(held);

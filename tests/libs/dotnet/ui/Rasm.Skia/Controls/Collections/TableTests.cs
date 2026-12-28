@@ -142,7 +142,7 @@ public sealed class TableTests(RasterFixture ui) {
         };
 
         Mount mount = ui.Open(draw(), new SKSize(400f, 300f));
-        SKRect header = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, colA) && node.Spoken.Label == Some(Title)).Frame;
+        SKRect header = Assert.Single(mount.Accessibility[RasterFixture.Pane].Flattened, node => Shows(node, colA) && node.Properties.Label == Some(Title)).Frame;
         SKPoint center = new(header.MidX, header.MidY);
 
         _ = Dispatch(mount, (Pointer(EditPhase.Begin, center), 10, None), (Pointer(EditPhase.Commit, center), 20, Some(draw)),

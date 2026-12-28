@@ -1,8 +1,8 @@
 #pragma once
 
+#include "graphics/shading/color/transfers.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "transfers.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"

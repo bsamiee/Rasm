@@ -19,7 +19,7 @@ internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
     internal Seq<InputAction> Acts => Opening.Trigger.Acts;
     internal Option<NodaTime.Duration> Delay => Opening.Trigger.Hovered;
     internal bool Dismisses => Opening.Dismissed.IsSome || !Acts.IsEmpty;
-    internal bool IsSubmenu => Opening.Tier == Tier.Menu && Owner.View.Spoken.Role == Some(AccessRole.MenuItem);
+    internal bool IsSubmenu => Opening.Tier == Tier.Menu && Owner.View.Accessibility.Role == Some(AccessibilityRole.MenuItem);
 
     internal bool Holds(Seq<Key> path) => path.Head == Some(Pane);
 
@@ -48,9 +48,9 @@ internal sealed record Openings {
                 Trigger = new Trigger.Secondary(),
                 Tier = Tier.Menu,
             })),
-            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted
+            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Arranged or View.Fitted
                 or View.Overflowing or View.Plotted or View.Mark or View.Text or View.Glyph or View.Image
-                or View.Native or View.Component => None,
+                or View.Native or View.Canvas or View.Component => None,
         }).Filter(held => held.Live(map)).Strict();
 
     internal Seq<OpenedView> Layers(HitMap map) => map.Triggers.Filter(held => Open.ContainsKey(held.Anchor));
@@ -77,13 +77,13 @@ internal sealed record Openings {
             .Filter(static node => !node.Style.Phase.Has(StyleState.Disabled))
             .Choose(node => entries.Find(entry => entry.View.Anchor == node.Path || (entry.View.Anchor.StartsWith(node.Path)
                 && entry.Scope.Match(Some: scope => node.View.Key == Some(scope),
-                    None: () => node.View.Spoken.Role == Some(AccessRole.Slider))))
+                    None: () => node.View.Accessibility.Role == Some(AccessibilityRole.Slider))))
                 .Map(static entry => entry.View)).Head).Head;
     }
 
     internal Seq<OpenedView> Picked(HitMap map, Seq<Key> owner)
         => Layers(map).Filter(held => held.Holds(owner) && (map.InteractionAt(owner).Exists(static target => target.Interaction is Interaction.Choose { Picks: true }) || owner.Inits.Exists(prefix =>
-            map.Node(prefix).Exists(static layout => layout.View.Spoken.Role.Exists(static role => role.Picks)))));
+            map.Node(prefix).Exists(static layout => layout.View.Accessibility.Role.Exists(static role => role.Picks)))));
 
     // --- [TRANSITIONS]
 

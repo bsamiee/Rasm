@@ -33,9 +33,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(relief) material_plaster_coat {
-    material_mix mix MEANING("Binder with its sand and the lumps a thrown coat stands in, its spots the pits air left and its skin the fines a trowel brought up, which rain takes first. A stated "
-                             "free path lets what "
-                             "lies beneath show wherever the coat is thin");
+    material_mix mix MEANING("Binder, sand and the lumps of a thrown coat, its spots pits of air, its skin the fines a trowel brought up. With a free path, what lies beneath shows where it is thin");
     material_embedded_fibers fibers MEANING("Straw, chaff or hair beaten into the mix, which ties its flakes together");
     material_application tool MEANING("Passes that spread the mix, marking it wherever their plane touches");
     material_roughness waves MEANING("Waves of the wall the rule, the darby or the arm left in its face, none for a wall ruled true");
@@ -43,16 +41,11 @@ typedef struct SUBJECT(relief) material_plaster_coat {
     material_detachment detachment MEANING("Where it lets go of the wall and how its broken edge looks");
     material_blisters drums MEANING("Places it stands off the wall before it falls");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean thickness, a coat showing what lies under it wherever its relief dips lower, 0 for no coat") USUAL(0.0003F, 0.05F);
-    float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the joints and hollows behind it that the coat fills, from following the wall at 0 to ruled flat over them at 1")
-        USUAL(0.3F, 1.0F);
-    float struck PARAMETER(parameter_unit_one, 0.0F, 2.0F, "How far the tool knocks its lumps and sand down, from a coat left as thrown at 0 over one struck to its binder at 1 to a flat one at 2")
-        USUAL(0.0F, 1.6F);
+    float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the joints and hollows behind it that it fills, from following the wall at 0 to ruled flat over them at 1") USUAL(0.3F, 1.0F);
+    float struck PARAMETER(parameter_unit_one, 0.0F, 2.0F, "How far the tool knocks its sand and lumps down, from as thrown at 0 over struck to its binder at 1 to flat at 2") USUAL(0.0F, 1.6F);
     float tear PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Distance the tool runs off its path when grit catches under it") USUAL(0.0F, 0.004F);
-    float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between the batches of one day and the next, where the tool states how far a day reached")
-        USUAL(0.0F, 0.08F);
-    float mended PARAMETER(
-        parameter_unit_year, 0.0F, 10000.0F, "Years since it mended the coats before it, filling what they had lost by then flush with their face, 0 for a coat over all of the wall")
-        USUAL(0.0F, 200.0F);
+    float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between batches, where the tool states how far a day reached") USUAL(0.0F, 0.08F);
+    float mended PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Years since it mended the coats before it, filling their loss flush with the face, 0 for one over all the wall") USUAL(0.0F, 200.0F);
     float lap PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance such a mend runs out over the plaster that still held around it, thinning to nothing") USUAL(0.0F, 0.08F);
     uint32_t reserved;
 #ifdef __METAL_VERSION__

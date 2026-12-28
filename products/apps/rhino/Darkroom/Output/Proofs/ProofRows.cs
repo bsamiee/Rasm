@@ -91,7 +91,7 @@ internal static class ProofRows {
                 return Seq<Row<Workspace>>(
                     Row.Show<Workspace>(nameof(OutputProof.Comparison), _ => new View.Flex(PhysicalAxis.Vertical, [
                         new View.Text(Wording.Write(culture, "Files.Proof.Compared", ("count", shown.Prints.Count))) {
-                            Role = TypeRole.Title, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+                            Role = TypeRole.Title, MaxLines = 1, Accessibility = new() { Role = AccessibilityRole.Heading },
                         },
                         PanelLayout.Note(Word(shown.Prints.Count is 1 ? "Files.Proof.CompareHint"
                             : proof.Layout.Hint.IfNone(proof.Enlarged ? "Files.Proof.EnlargedHint" : "Files.Proof.PlaceHint"))),
@@ -129,13 +129,13 @@ internal static class ProofRows {
         View Placed(LivePicture whole, View shown)
             => proof.Enlarged
                 ? new View.Layers(shown.Grown(), new ImageView(whole.Picture) {
-                    Rules = whole.Rules, Spoken = whole.Spoken, Overlays = [new ImageMark.Point(place)],
+                    Rules = whole.Rules, Accessibility = whole.Accessibility, Overlays = [new ImageMark.Point(place)],
                     BoxSizing = new BoxSizing(PanelInterface.Fixed(120f), PanelInterface.Fixed(90f)),
                 }) { Align = UnitPoint.Start }
                 : shown;
 
         View Single((string Title, LivePicture Whole, LivePicture Shown) picture)
-            => Placed(picture.Whole, new ImageView(picture.Shown.Picture) { Rules = picture.Shown.Rules, Spoken = picture.Shown.Spoken, Overlays = marks });
+            => Placed(picture.Whole, new ImageView(picture.Shown.Picture) { Rules = picture.Shown.Rules, Accessibility = picture.Shown.Accessibility, Overlays = marks });
 
         View Joined(Seq<(string Title, LivePicture Whole, LivePicture Shown)> pictures) {
             (string title, LivePicture whole, LivePicture last) = pictures[^1];
@@ -227,9 +227,9 @@ internal static class ProofRows {
             Option<string> reading = status.Failure.Map(static failure => failure.Error.Message)
                 || (status.Finished ? status.Reading.Map(text => string.Join(" · ", text, FileRows.Bytes(status.Size.WrittenBytes))) : status.Reading);
             return new View.Flex(PhysicalAxis.Vertical, [
-                new View.Text(Path.GetFileName(path.To())) { Role = TypeRole.Title, MaxLines = 2, Spoken = Accessible.Derived with { Role = AccessRole.Heading } },
+                new View.Text(Path.GetFileName(path.To())) { Role = TypeRole.Title, MaxLines = 2, Accessibility = new() { Role = AccessibilityRole.Heading } },
                 new View.Text(string.Join(" · ", reading.ToSeq().Add(detail))) {
-                    Role = TypeRole.Note, MaxLines = 3, Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },
+                    Role = TypeRole.Note, MaxLines = 3, Accessibility = new() { Role = AccessibilityRole.Status, Live = LiveRegion.Polite },
                 },
                 .. selected.Bind(held => Series(workspace, held.Plan, held.File, culture)).ToSeq(),
                 new View.Flex(PhysicalAxis.Horizontal, [

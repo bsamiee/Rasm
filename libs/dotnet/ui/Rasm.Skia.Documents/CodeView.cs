@@ -126,7 +126,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
             Option<IO<Unit>> toggle = Toggled(key);
             (Seq<Span> spans, StyleSheet painted) = SourceText.Marked(source, Tokens(source), Find, styles, culture, marks.Choose(static mark =>
                 (mark.Range || mark.Role.Map(static _ => System.Range.All)).Map(range => (range, mark.Role, mark.States))));
-            Option<string> help = Accessible.Joined(marks.Choose(static mark => mark.Help));
+            Option<string> help = AccessibilityProperties.Joined(marks.Choose(static mark => mark.Help));
             Text text = new(spans) { Key = new Key.Named(nameof(Text)).Under(key), Role = TypeRole.Code, MaxLines = Wrap ? None : Some(1) };
             return new Flex(PhysicalAxis.Horizontal, [
                 .. Gutter(at, marks, Selection.Of(Chosen).Holds(key)).ToSeq(),
@@ -134,7 +134,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                 .. hidden.Map<View>(count => new Text($"\u2026 +{culture.Figure(count)}") {
                     Style = StyleRole.Badge,
                     Behavior = Behavior.None with { Interaction = toggle.Map(static run => (Interaction)new Interaction.Press(_ => run)) },
-                    Spoken = Accessible.Derived with { Role = toggle.IsSome ? AccessRole.Button : AccessRole.Text },
+                    Accessibility = new() { Role = toggle.IsSome ? AccessibilityRole.Button : AccessibilityRole.Text },
                 }).ToSeq(),
             ]) {
                 Style = new(StyleRole.Line) {
@@ -144,7 +144,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                 Gap = Gap.Row,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Behavior = Behavior.None with { Help = help.Map<View>(static note => new Text(note)) },
-                Spoken = Accessible.Derived with { Help = help },
+                Accessibility = new() { Help = help },
             };
         }
 

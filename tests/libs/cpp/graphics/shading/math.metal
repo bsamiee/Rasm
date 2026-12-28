@@ -392,13 +392,13 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     output[index] = packed_float2(beam(0.0F, slab.thickness), beam(slab.thickness, 0.0F));
 }
 
-[[kernel]] void march_probe(device packed_float4* output [[buffer(0)]], const device shading_segment_input* segments [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+[[kernel]] void march_probe(device packed_float3* output [[buffer(0)]], const device shading_segment_input* segments [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading_segment_input input = segments[index];
     const shading::Medium medium{float3(input.extinction), float3(0.0F), float3(3.0F * input.extinction)};
     const auto media = [&](const float distance, const float) { return medium * metal::fma(input.slope, distance, 1.0F); };
     const auto source = [](const auto, const auto) { return float3(0.0F); };
     const auto passed = shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, float2(0.5F), media, source);
-    output[index] = packed_float4(passed.transmission.x, passed.radiance.x, passed.distance().x, shading::exponential_depth(input.extinction, 0.0F, input.slope, {0.0F, input.length}));
+    output[index] = packed_float3(passed.transmission.x, passed.radiance.x, passed.distance().x);
 }
 
 [[kernel]] void lamp_scattering_probe(device float* output [[buffer(0)]],

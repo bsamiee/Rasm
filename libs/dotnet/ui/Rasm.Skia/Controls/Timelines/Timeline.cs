@@ -143,7 +143,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 new Scroll(across, new List(across, addressed.Map(static held => held.Key), key =>
                     byKey.Find(key).Map(row => Section(Header(row, context.Format.Culture), Track(row)) with { Key = key }).IfNone(Empty)) {
                     Extent = extent,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Tree, Orientation = across },
+                    Accessibility = new() { Role = AccessibilityRole.Tree, Orientation = across },
                 }.Stretched(along)).Grown()).Grown(),
         };
     }
@@ -225,11 +225,10 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 Flag("Lane.Lock", StyleRole.Lock, !lane.Locked, static held => held.Locked, static (held, locked) => held with { Locked = locked }),
                 Flag("Lane.Mute", StyleRole.Visibility, lane.Muted, static held => held.Muted, static (held, muted) => held with { Muted = muted }))) {
             Style = StyleRole.Lane,
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.TreeItem,
+            Accessibility = row.Placed(hierarchical: true) with {
+                Role = AccessibilityRole.TreeItem,
                 Label = name,
                 Expanded = row.Disclosure.Expanded,
-                Collection = row.Access(hierarchical: true),
             },
         };
 
@@ -300,7 +299,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
         return Frame.Strip(content) with {
             BoxSizing = Frame.Along.Map(horizontal: new BoxSizing(Sizing.Fill, extent), vertical: new BoxSizing(extent, Sizing.Fill)),
             Behavior = Behavior.None with { Interaction = Frame.Navigate.Map<Interaction>(static part => part) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = _lane.Name.Length is 0 ? Timeline.Lanes.Name : _lane.Name },
+            Accessibility = new() { Role = AccessibilityRole.Group, Label = _lane.Name.Length is 0 ? Timeline.Lanes.Name : _lane.Name },
         };
     }
 

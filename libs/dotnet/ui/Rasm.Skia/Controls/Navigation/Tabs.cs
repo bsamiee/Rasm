@@ -61,16 +61,16 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
                 from content in byKey[key].Content
                 select new Flex(Axis.Cross, tabs, new Layers(content().Grown()) {
                     Key = panel,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Group, LabelledBy = Some(key) },
+                    Accessibility = new() { Role = AccessibilityRole.Group, LabelledBy = Some(key) },
                 }.Grown()) { Gap = Gap.Row }.Grown()).IfNone(tabs);
 
         View Tablist(bool compact, Func<Seq<View>, View> container)
             => choice.Drawn(member => container(shown.Map((destination, index) => member(Tab(destination, index, compact), destination.Key)))) with {
                 Style = StyleRole.TabList,
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.TabList,
+                Accessibility = new() {
+                    Role = AccessibilityRole.TabList,
                     Orientation = Axis,
-                    Relations = active.Map(static key => new AccessRelations { ActiveDescendant = Some(key) }),
+                    ActiveDescendant = active,
                 },
             };
 
@@ -87,11 +87,11 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
                     order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = shown.Map(static held => held.Key).Strict() }))).ToSeq())) {
                 Style = StyleRole.Tab,
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Some(face.Name).Filter(_ => compact && face.Icon.IsSome)) },
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.Tab,
+                Accessibility = new() {
+                    Role = AccessibilityRole.Tab,
                     Label = face.Name,
-                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = shown.Count, Selected = selected },
-                    Relations = destination.Content.IsSome && selected ? Some(new AccessRelations { Controls = Some(panel) }) : None,
+                    PositionInSet = index + 1, SetSize = shown.Count, Selected = selected,
+                    Controls = destination.Content.IsSome && selected ? Some(panel) : None,
                 },
             };
         }
@@ -109,18 +109,18 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
             new Flex(PhysicalAxis.Vertical, hidden.Map(key => {
                 View face = row(key);
                 return member(face with {
-                    Spoken = face.Spoken with { Role = AccessRole.MenuItem },
+                    Accessibility = face.Accessibility with { Role = AccessibilityRole.MenuItem },
                 }, key);
             })) {
                 Style = StyleRole.Menu,
-                Spoken = Accessible.Derived with { Role = AccessRole.Menu },
+                Accessibility = new() { Role = AccessibilityRole.Menu },
             }), culture);
 
     internal static Opening Overflow(Func<View> menu, CultureInfo culture)
         => new(new Layers(new Layers { Style = StyleRole.Overflow }) {
             Style = StyleRole.Button,
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.PopUpButton,
+            Accessibility = new() {
+                Role = AccessibilityRole.PopUpButton,
                 Label = Readout.Words.Write(culture, "More"),
             },
         }, new Lazy<View>(menu)) { Key = Slots.Overflow };

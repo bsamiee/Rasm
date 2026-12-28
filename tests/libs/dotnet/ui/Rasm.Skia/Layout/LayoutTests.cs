@@ -26,7 +26,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     private static View.Layers Cell(Key key, float width, float height)
         => new() {
             Key = key,
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
             BoxSizing = new(Fixed(width), Fixed(height)),
         };
 
@@ -88,7 +88,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         View fitted = new View.Fitted(Cell(new Key.Ordinal(0), 120f, 20f), Cell(new Key.Ordinal(1), 80f, 20f));
         Mount panel = Mounted(fitted, new SKSize(width, 100f));
 
-        Assert.Equal(new Key.Path([RasterFixture.Pane, new Key.Ordinal(chosen)]), Assert.Single(panel.Spoken[RasterFixture.Pane].Flattened).Key);
+        Assert.Equal(new Key.Path([RasterFixture.Pane, new Key.Ordinal(chosen)]), Assert.Single(panel.Accessibility[RasterFixture.Pane].Flattened).Key);
     }
 
     [Fact]
@@ -168,7 +168,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Mount start = Mounted(new View.Scroll(PhysicalAxis.Vertical, list), new SKSize(200f, 100f));
         InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(40f, 40f), new Vector2(0f, -600f)) { Precise = true };
         Mount moved = start.Receive(RasterFixture.Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
-        Seq<AccessibilityNode> rows = moved.Spoken[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessRole.Group);
+        Seq<AccessibilityNode> rows = moved.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Group);
 
         Key distant = new Key.Path([RasterFixture.Pane, new Key.Position(0), keys[0]]);
         Assert.DoesNotContain(rows, node => distant.Equals(node.Key));
@@ -183,7 +183,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Seq<Key> keys = toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
         View.List list = new(PhysicalAxis.Horizontal, keys, static key => Cell(key, 20f, 20f)) { Extent = new StyleLength(20f) };
         Mount panel = Mounted(new View.Scroll(PhysicalAxis.Horizontal, list), new SKSize(100f, 60f), CultureInfo.GetCultureInfo("fa-IR"));
-        Seq<AccessibilityNode> cells = panel.Spoken[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessRole.Group);
+        Seq<AccessibilityNode> cells = panel.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Group);
 
         Assert.Contains(cells, static node => node.Frame.Left <= 50f && node.Frame.Right >= 50f);
         Assert.True(cells.Count < keys.Count / 2);
@@ -195,7 +195,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         View.List list = new(PhysicalAxis.Vertical, items, static key => Cell(key, 100f, 0f)) { Extent = new StyleLength(0f) };
         Mount panel = Mounted(list, new SKSize(200f, 100f));
 
-        Assert.Equal<Key>(items.Map(static key => key.Under(RasterFixture.Pane)), panel.Spoken[RasterFixture.Pane].Flattened.Map(static node => node.Key));
+        Assert.Equal<Key>(items.Map(static key => key.Under(RasterFixture.Pane)), panel.Accessibility[RasterFixture.Pane].Flattened.Map(static node => node.Key));
     }
 
     [Fact]

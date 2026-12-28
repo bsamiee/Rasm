@@ -5,10 +5,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/transfers.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
 #include "records.h"
-#include "transfers.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -220,7 +220,22 @@ inline auto range_applied(const float3 color, const Range_parameters parameters)
 
 template <bool Inverted>
 inline auto agx_log(const float3 light) -> float3 {
-    return log_curve_applied(agx_log_curve(), light, Inverted);
+    const float below = 10.0F;
+    const float above = 15.0F;
+    const float slope = 1.0F / (below + above);
+    const float black = 0.18F * metal::exp2(-below);
+    const float offset = -slope * metal::log2(black);
+    const float toe = slope / (black * 0x1.62E430p-1F);
+    const Log_curve_parameters curve = {
+        .log2_slope = {slope, slope, slope},
+        .log_side_offset = {offset, offset, offset},
+        .linear_side_slope = {1.0F, 1.0F, 1.0F},
+        .linear_side_offset = {0.0F, 0.0F, 0.0F},
+        .has_camera = 1U,
+        .linear_side_break = {black, black, black},
+        .linear_slope = {toe, toe, toe},
+    };
+    return log_curve_applied(curve, light, Inverted);
 }
 
 inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {

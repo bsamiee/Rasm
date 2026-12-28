@@ -217,7 +217,7 @@ struct Layer_finish {
         const float pixel = at.site.pixel / side;
         const auto spiked = rotation(flake.spike_angle);
         const float spread = flake.spike * flake.glint > 0.0F ? flake.spike_reach : 0.0F;
-        const auto read = element_scatter<&effect_layer_finish::flakes>(elements, at.site.middle(), float2(side));
+        const auto read = elements.scatter(__builtin_offsetof(effect_layer_finish, flakes), at.site.middle(), float2(side));
         const auto reach = [=](const float size, const float, const Scatter_lattice lattice) {
             return metal::min(metal::max(size, metal::max(size, M_SQRT2_F * pixel) * spread), 2.0F * lattice.cell);
         };

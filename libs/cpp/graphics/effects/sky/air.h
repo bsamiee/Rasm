@@ -330,6 +330,14 @@ struct Air_sample {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PATHS]
+
+static inline auto air_mass(const float zenith) -> float {
+    constexpr float3 kasten_young(0.50572F, 96.07995F, -1.6364F);
+    const float angle = metal::clamp(metal::abs(zenith), 0.0F, 0.5F * M_PI_F);
+    return 1.0F / (metal::cos(angle) + kasten_young.x * metal::powr(kasten_young.y - angle * (180.0F * M_1_PI_F), kasten_young.z));
+}
+
 // --- [TABLES]
 
 static inline auto horizon_angle(const float altitude, const constant effect_sky_medium& medium) -> float {

@@ -1,6 +1,6 @@
+using System.ComponentModel;
 using LanguageExt.ClassInstances;
 using Rasm.Editing;
-using Rasm.Editing.Quantities;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Accessibility;
@@ -8,7 +8,7 @@ namespace Rasm.Skia.Accessibility;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum AccessChangeKind {
+public enum AccessibilityChangeKind {
     None = 0,
     Role = 1 << 0,
     Label = 1 << 1,
@@ -29,70 +29,61 @@ public enum AccessChangeKind {
     Grid = 1 << 16,
 }
 
-[SmartEnum]
-public sealed partial class DetentKind {
-    public static readonly DetentKind Alignment = new();
-    public static readonly DetentKind Limit = new();
-}
-
 public closed record AccessibilityNotice {
-    public sealed record Announced(Key Element, string Text, AccessLive Live) : AccessibilityNotice;
+    public sealed record Announced(Key Element, string Text, LiveRegion Live) : AccessibilityNotice;
 
-    public sealed record Changed(Key Element, AccessChangeKind Details) : AccessibilityNotice;
+    [Description("Without an element, the pane itself")]
+    public sealed record Changed(Option<Key> Element, AccessibilityChangeKind Details) : AccessibilityNotice;
 
     public sealed record FocusChanged(Key Element) : AccessibilityNotice;
 
-    public sealed record LayoutChanged(Key Element, AccessChangeKind Details) : AccessibilityNotice;
-
-    internal static Seq<AccessibilityNotice> Between(Key pane, AccessibilityTree was, AccessibilityTree now, QuantityFormat format) {
-        const AccessChangeKind Shape = AccessChangeKind.Role | AccessChangeKind.Structure;
-        Seq<(Key Element, AccessChangeKind Details, Option<AccessibilityNotice> Announcement)> changes = now.Flattened.Map(node => {
+    internal static Seq<AccessibilityNotice> Between(AccessibilityTree was, AccessibilityTree now) {
+        Seq<(Key Element, AccessibilityChangeKind Details, Option<Announced> Said)> changes = now.Flattened.Map(node => {
             Option<AccessibilityNode> prior = was.FindByPath(node.FullPath);
             Option<string> before = prior.Bind(held => held.LiveText(was.Format));
-            Option<string> after = node.LiveText(format);
+            Option<string> after = node.LiveText(now.Format);
             return (node.FullPath,
-                prior.Map(held => Changes(held, node, spoken: before != after, reformatted: was.Format != format)).IfNone(AccessChangeKind.None),
-                after.Filter(_ => after != before).Map<AccessibilityNotice>(words => new Announced(node.FullPath, words, node.Spoken.Live)));
+                prior.Map(held => Changes(held, node, spoken: before != after, reformatted: was.Format != now.Format)).IfNone(AccessibilityChangeKind.None),
+                after.Filter(_ => after != before).Map(words => new Announced(node.FullPath, words, node.Properties.Live.IfNone(LiveRegion.Polite)))
+                    || prior.Bind(held => node.Properties.Refusal.Filter(reason => held.Properties.Refusal != Some(reason)))
+                        .Map(reason => new Announced(node.FullPath, reason, LiveRegion.Assertive)));
         }).Strict();
-        AccessChangeKind paneChange = changes.Fold(
-            was.Roots.Map(static node => node.Identity) == now.Roots.Map(static node => node.Identity) ? AccessChangeKind.None : AccessChangeKind.Structure,
-            static (held, change) => held | (change.Details & AccessChangeKind.Geometry));
-        return changes.Bind(static change => Seq<AccessibilityNotice>(
-                new Changed(change.Element, change.Details & ~(Shape | AccessChangeKind.Geometry)),
-                new LayoutChanged(change.Element, change.Details & Shape)))
-            .Add(new LayoutChanged(pane, paneChange))
-            .Filter(static notice => notice is not (Changed { Details: AccessChangeKind.None } or LayoutChanged { Details: AccessChangeKind.None }))
-            + changes.Choose(static change => change.Announcement);
+        AccessibilityChangeKind pane = changes.Fold(
+            AccessibilityNode.SameElements(was.Roots, now.Roots) ? AccessibilityChangeKind.None : AccessibilityChangeKind.Structure,
+            static (held, change) => held | (change.Details & AccessibilityChangeKind.Geometry));
+        return changes.Map(static change => new Changed(change.Element, change.Details & ~AccessibilityChangeKind.Geometry)).Add(new Changed(None, pane))
+                .Filter(static change => change.Details is not AccessibilityChangeKind.None).Map<AccessibilityNotice>(static change => change)
+            + toSeq(changes.Choose(static change => change.Said).DistinctBy(static said => said.Text)).Map<AccessibilityNotice>(static said => said);
     }
 
-    private static AccessChangeKind Changes(AccessibilityNode prior, AccessibilityNode next, bool spoken, bool reformatted) {
-        bool rewritten = reformatted && next.Value().Exists(static held => held is not AccessValue.Text);
-        return Differing(static node => node.Role, AccessChangeKind.Role)
-            | Differing(static node => node.Spoken.Label, AccessChangeKind.Label)
-            | Differing(static node => node.Spoken.Help, AccessChangeKind.Help)
-            | Differing(static node => (node.Spoken.Validation, node.Phase.Has(StyleState.Refused)), AccessChangeKind.Validation)
-            | Differing(static node => (node.Value(), node.Spoken.Chart, node.Selected, node.Phase.Has(StyleState.Mixed)), AccessChangeKind.Value, always: rewritten)
-            | Differing(static node => (node.Secret(), node.Text().Pattern.Map(text => (text with { Selection = None }, node.Value()))), AccessChangeKind.Text,
-                always: rewritten && next.Text().Pattern.IsSome)
-            | Differing(static node => (node.Range(), node.Spoken.Orientation), AccessChangeKind.Range)
-            | Differing(static node => node.Spoken.Expanded, AccessChangeKind.Expanded)
-            | Differing(static node => node.Enabled, AccessChangeKind.Enabled)
-            | Differing(static node => (node.Actions, node.NamedActions, node.Spoken.Shortcut), AccessChangeKind.Actions)
-            | Differing(static node => (node.Spoken.Relations, node.Spoken.LabelledBy), AccessChangeKind.Relations)
-            | Differing(static node => (node.Spoken.Live, node.Spoken.StatusText), AccessChangeKind.Live, always: spoken)
-            | Differing(static node => (node.Spoken.Collection, node.CanSelect), AccessChangeKind.Collection)
-            | Differing(static node => node.Spoken.Grid, AccessChangeKind.Grid)
-            | Differing(static node => (node.Frame, node.VisibleFrame), AccessChangeKind.Geometry)
-            | Differing(static node => (node.NativeControl, node.Children.Map(static child => child.Identity)), AccessChangeKind.Structure)
+    private static AccessibilityChangeKind Changes(AccessibilityNode prior, AccessibilityNode next, bool spoken, bool reformatted) {
+        return Differing(static node => node.Role, AccessibilityChangeKind.Role)
+            | Differing(static node => node.Properties.Label, AccessibilityChangeKind.Label)
+            | Differing(static node => (node.Properties.Help, node.Properties.Shortcut), AccessibilityChangeKind.Help)
+            | Differing(static node => (node.Properties.Refused.Map(static error => error.Message), node.Properties.Required, node.Phase.Has(StyleState.Refused)), AccessibilityChangeKind.Validation)
+            | Differing(static node => (node.Properties.Value, node.Properties.Chart, node.Checked), AccessibilityChangeKind.Value,
+                always: reformatted && next.Properties is { Value.IsNone: true, Range.IsSome: true })
+            | Differing(static node => (node.HasText, node.Properties.Secret, node.Properties.ReadOnly, node.Properties.MultiLine, node.Properties.Placeholder,
+                node.Properties.Value.Filter(_ => node.HasText)), AccessibilityChangeKind.Text)
+            | Differing(static node => (node.Properties.Range, node.Properties.Orientation), AccessibilityChangeKind.Range)
+            | Differing(static node => node.Properties.Expanded, AccessibilityChangeKind.Expanded)
+            | Differing(static node => node.Enabled, AccessibilityChangeKind.Enabled)
+            | Differing(static node => (node.Actions, node.NamedActions), AccessibilityChangeKind.Actions)
+            | Differing(static node => (node.Properties.LabelledBy, node.Properties.Linked), AccessibilityChangeKind.Relations)
+            | Differing(static node => (node.Properties.Live, node.Properties.StatusText), AccessibilityChangeKind.Live, always: spoken)
+            | Differing(static node => (node.Properties.PositionInSet, node.Properties.SetSize, node.Properties.Level, node.Properties.MultiSelectable, node.CanSelect),
+                AccessibilityChangeKind.Collection)
+            | Differing(static node => node.Properties.Grid, AccessibilityChangeKind.Grid)
+            | Differing(static node => (node.Frame, node.VisibleFrame), AccessibilityChangeKind.Geometry)
+            | Differing(static node => (node.NativeControl, node.Children.Map(static child => child.Identity)), AccessibilityChangeKind.Structure)
             | Differing(static node => (
-                node.Selected && (node.Role.Selectable || node.Spoken.Collection.Exists(static set => set.PositionInSet.IsSome)),
-                node.Spoken.Collection.Bind(static set => set.SelectedCount),
+                node.Selected && (node.Role.Selectable || node.Properties.PositionInSet.IsSome),
+                node.Properties.SelectedCount,
                 node.Items.Filter(static item => item.Selected).Map(static item => item.FullPath),
-                node.Spoken.Relations.Bind(static relations => relations.ActiveDescendant),
-                node.Text().Pattern.Bind(static text => text.Selection)
-                    .Map(static selection => (selection.Anchor, selection.Focus, selection.Affinity, selection.Marked, selection.Clauses))), AccessChangeKind.Selection);
+                node.Properties.ActiveDescendant,
+                node.Text().Selection.Map(static selection => (selection.Anchor, selection.Focus, selection.Affinity, selection.Marked, selection.Clauses))), AccessibilityChangeKind.Selection);
 
-        AccessChangeKind Differing<T>(Func<AccessibilityNode, T> read, AccessChangeKind kind, bool always = false)
-            => always || !EqDefault<T>.Equals(read(prior), read(next)) ? kind : AccessChangeKind.None;
+        AccessibilityChangeKind Differing<T>(Func<AccessibilityNode, T> read, AccessibilityChangeKind kind, bool always = false)
+            => always || !EqDefault<T>.Equals(read(prior), read(next)) ? kind : AccessibilityChangeKind.None;
     }
 }

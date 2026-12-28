@@ -385,16 +385,19 @@ static inline simd_float2 effect_transition_counted(const simd_float2 count, con
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-#define KEY_LAMP .direction = {-0.42F, -0.5F, 0.75F, 0.1F}, .color = {1.0F, 1.0F, 1.0F, 1.0F}
+#define LAMP(around, depth) .light = {.direction = {-0.42F, -0.5F, 0.75F, 0.1F}, .color = {1.0F, 1.0F, 1.0F, 1.0F}, .ambient = around, .shadow = depth}
+#define SHEET(...) .stock = {__VA_ARGS__, .roughness = 0.3F, .ior = 1.5F}, LAMP(0.4F, 0.75F)
 #define CENTERED .center = {0.5F, 0.5F}
+#define SHUTTER(open) .shutter = {.seconds = open, .opening = 0.3F, .closing = 0.3F}
+#define WIPE(length, softness, ...) .timing = {.seconds = length}, .front_count = 1U, .wipe = {CENTERED, __VA_ARGS__}, .fronts = {{.duration = softness}}
 #define CROSSING(start, end) .dissolve = {.leaving = {start, end}, .arriving = {start, end}}
 #define GLASS_PANE(clearness) \
     .scene = { \
         .frame = {.side = 1.0F, .taps = 16U}, \
-        .timing = {.shutter = {.seconds = 0.028F, .opening = 0.3F, .closing = 0.3F}, .seconds = 1.4F}, \
+        .timing = {SHUTTER(0.028F), .seconds = 1.4F}, \
         .camera = {.perspective = 0.45F}, \
         .stock = {.back = {0.25F, 0.28F, 0.28F, 1.0F}, .edge = {0.72F, 0.86F, 0.82F, 0.5F}, .thickness = 0.006F, .roughness = 0.12F, .ior = 1.5F, .clarity = clearness, .bevel = 0.004F}, \
-        .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.6F} \
+        LAMP(0.4F, 0.6F) \
     }
 #define GLASS_STAR \
     .unevenness = 0.8F, .straying = 0.5F, .forks = 1U, .forking = 0.16F, .fork_angle = 0.55F, .first = 0.02F, .growth = 1.6F, .concentric = 0.9F, .reach = 1.2F, .chord = 1.0F, .arc = 1.6F, \
@@ -404,27 +407,14 @@ static inline simd_float2 effect_transition_counted(const simd_float2 count, con
 // --- [WIPES]
 
 PRESET effect_transition effect_transition_crossfade = {.scene = {.timing = {.seconds = 0.4F}, .camera = {CENTERED, CROSSING(0.0F, 1.0F)}}};
-PRESET effect_transition effect_transition_linear_wipe = {.scene = {.timing = {.seconds = 0.6F}, .front_count = 1U, .wipe = {CENTERED, .corners = 1.0F}, .fronts = {{.duration = 0.08F}}}};
+PRESET effect_transition effect_transition_linear_wipe = {.scene = {WIPE(0.6F, 0.08F, .corners = 1.0F)}};
 PRESET effect_transition effect_transition_iris_wipe = {.scene = {.timing = {.seconds = 0.6F}, .front_count = 1U, .wipe = {CENTERED}, .fronts = {{.duration = 0.02F}}}};
-PRESET effect_transition effect_transition_star_wipe = {
-    .scene = {.timing = {.seconds = 0.6F}, .front_count = 1U, .wipe = {CENTERED, .angle = -0.9424778F, .corners = 5.0F, .inset = 0.55F}, .fronts = {{.duration = 0.02F}}}
-};
-PRESET effect_transition effect_transition_clock_wipe = {
-    .scene = {.timing = {.seconds = 0.8F}, .front_count = 1U, .wipe = {CENTERED, .angle = -1.5707963F, .winding = 1.0F}, .fronts = {{.duration = 0.02F}}}
-};
-PRESET effect_transition effect_transition_spiral = {.scene = {.timing = {.seconds = 0.9F}, .front_count = 1U, .wipe = {CENTERED, .winding = 0.45F, .turns = 2.5F}, .fronts = {{.duration = 0.04F}}}};
-PRESET effect_transition effect_transition_blinds = {.scene = {.timing = {.seconds = 0.6F}, .front_count = 1U, .wipe = {CENTERED, .corners = 1.0F, .repeats = 9.0F}, .fronts = {{.duration = 0.05F}}}};
-PRESET effect_transition effect_transition_honeycomb = {
-    .scene = {
-        .timing = {.seconds = 0.8F},
-        .front_count = 1U,
-        .wipe = {CENTERED, .angle = 0.6F, .corners = 1.0F, .cell = 0.1F, .growth = 0.35F, .cell_corners = 6.0F, .hexagonal = 1U},
-        .fronts = {{.duration = 0.02F}}
-    }
-};
-PRESET effect_transition effect_transition_splinters = {
-    .scene = {.timing = {.seconds = 0.8F}, .front_count = 1U, .wipe = {CENTERED, .angle = 0.4F, .corners = 1.0F, .scatter = 0.5F, .cell = 0.12F, .jitter = 1.0F}, .fronts = {{.duration = 0.06F}}}
-};
+PRESET effect_transition effect_transition_star_wipe = {.scene = {WIPE(0.6F, 0.02F, .angle = -0.9424778F, .corners = 5.0F, .inset = 0.55F)}};
+PRESET effect_transition effect_transition_clock_wipe = {.scene = {WIPE(0.8F, 0.02F, .angle = -1.5707963F, .winding = 1.0F)}};
+PRESET effect_transition effect_transition_spiral = {.scene = {WIPE(0.9F, 0.04F, .winding = 0.45F, .turns = 2.5F)}};
+PRESET effect_transition effect_transition_blinds = {.scene = {WIPE(0.6F, 0.05F, .corners = 1.0F, .repeats = 9.0F)}};
+PRESET effect_transition effect_transition_honeycomb = {.scene = {WIPE(0.8F, 0.02F, .angle = 0.6F, .corners = 1.0F, .cell = 0.1F, .growth = 0.35F, .cell_corners = 6.0F, .hexagonal = 1U)}};
+PRESET effect_transition effect_transition_splinters = {.scene = {WIPE(0.8F, 0.06F, .angle = 0.4F, .corners = 1.0F, .scatter = 0.5F, .cell = 0.12F, .jitter = 1.0F)}};
 PRESET effect_transition effect_transition_burn = {
     .scene = {
         .frame = {.side = 0.05F},
@@ -435,7 +425,7 @@ PRESET effect_transition effect_transition_burn = {
             {{.emission = {0.0F, 0.0F, 0.0F, 0.3F}, .stain = {0.05F, 0.025F, 0.012F, 1.0F}, .duration = 0.02F, .ahead = 0.08F, .behind = 0.06F},
                 {.emission = {14.0F, 3.2F, 0.35F, 0.2F}, .duration = 0.008F, .lag = 0.05F, .ahead = 0.02F, .behind = 0.012F, .breakup = 0.7F, .grain = 0.002F, .relief = 0.0003F}},
         .stock = {.roughness = 0.6F, .ior = 1.5F},
-        .light = {KEY_LAMP, .ambient = 0.5F, .shadow = 0.6F}
+        LAMP(0.5F, 0.6F)
     }
 };
 PRESET effect_transition effect_transition_discharge = {
@@ -456,7 +446,7 @@ PRESET effect_transition effect_transition_tear = {
         .wipe = {CENTERED, .angle = 0.25F, .corners = 1.0F, .roughness = 0.12F, .grain = 0.2F},
         .fronts = {{.emission = {0.85F, 0.83F, 0.79F, 1.0F}, .duration = 0.002F, .ahead = 0.012F, .breakup = 0.4F, .grain = 0.025F, .relief = 0.008F}},
         .stock = {.roughness = 0.9F, .ior = 1.5F},
-        .light = {KEY_LAMP, .ambient = 0.5F, .shadow = 0.7F}
+        LAMP(0.5F, 0.7F)
     }
 };
 PRESET effect_transition effect_transition_ink = {
@@ -478,13 +468,7 @@ PRESET effect_transition effect_transition_smoke = {
     }
 };
 PRESET effect_transition effect_transition_wind = {
-    .scene = {
-        .timing = {.seconds = 0.8F},
-        .front_count = 1U,
-        .wipe = {CENTERED, .corners = 1.0F, .roughness = 0.35F, .grain = 0.017F, .stretch = 16.0F},
-        .fronts = {{.duration = 0.1F}},
-        .flow = {.drift = {0.15F, 0.0F}, .streak = 0.006F, .unevenness = 1.0F}
-    }
+    .scene = {WIPE(0.8F, 0.1F, .corners = 1.0F, .roughness = 0.35F, .grain = 0.017F, .stretch = 16.0F), .flow = {.drift = {0.15F, 0.0F}, .streak = 0.006F, .unevenness = 1.0F}}
 };
 PRESET effect_transition effect_transition_meniscus = {
     .scene = {
@@ -495,36 +479,21 @@ PRESET effect_transition effect_transition_meniscus = {
             {{.duration = 0.01F, .ahead = 0.04F, .refraction = 0.024F},
                 {.emission = {0.5F, 0.55F, 0.6F, 0.0F}, .duration = 0.01F, .ahead = 0.04F, .behind = 0.04F, .refraction = -0.024F, .relief = 0.01F}},
         .stock = {.roughness = 0.08F, .ior = 1.5F},
-        .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.4F}
+        LAMP(0.4F, 0.4F)
     }
 };
-PRESET effect_transition effect_transition_sound_figure = {
-    .scene = {.timing = {.seconds = 1.4F}, .front_count = 1U, .wipe = {CENTERED, .modes = {3.0F, 5.0F}, .roughness = 0.08F, .grain = 0.005F}, .fronts = {{.duration = 0.03F}}}
-};
+PRESET effect_transition effect_transition_sound_figure = {.scene = {WIPE(1.4F, 0.03F, .modes = {3.0F, 5.0F}, .roughness = 0.08F, .grain = 0.005F)}};
 PRESET effect_transition effect_transition_swirl = {
     .scene = {.timing = {.seconds = 0.9F}, .front_count = 1U, .fronts = {{.duration = 1.0F}}, .flow = {CENTERED, .turn = 8.0F, .radius = 0.75F, .falloff = 2.0F}}
 };
 
 PRESET effect_transition effect_transition_displacement = {.scene = {.timing = {.seconds = 0.6F}, .front_count = 1U, .fronts = {{.duration = 1.0F}}, .flow = {.turbulence = 0.03F, .eddy = 0.125F}}};
-PRESET effect_transition effect_transition_squeeze = {
-    .scene = {.timing = {.seconds = 0.6F}, .front_count = 1U, .wipe = {CENTERED, .angle = -0.15F, .corners = 1.0F}, .fronts = {{.duration = 0.09F}}, .flow = {.drift = {-0.5F, 0.0F}}}
-};
+PRESET effect_transition effect_transition_squeeze = {.scene = {WIPE(0.6F, 0.09F, .angle = -0.15F, .corners = 1.0F), .flow = {.drift = {-0.5F, 0.0F}}}};
 PRESET effect_transition effect_transition_closing_grid = {
-    .scene = {
-        .timing = {.seconds = 0.7F},
-        .front_count = 1U,
-        .wipe = {CENTERED, .angle = 0.7853982F, .corners = 1.0F, .cell = 0.03F, .growth = -0.7F, .cell_corners = 4.0F, .cell_angle = 0.7853982F},
-        .fronts = {{.duration = 0.03F}}
-    }
+    .scene = {WIPE(0.7F, 0.03F, .angle = 0.7853982F, .corners = 1.0F, .cell = 0.03F, .growth = -0.7F, .cell_corners = 4.0F, .cell_angle = 0.7853982F)}
 };
 PRESET effect_transition effect_transition_rising_dust = {
-    .scene = {
-        .timing = {.seconds = 1.2F},
-        .front_count = 1U,
-        .wipe = {CENTERED, .angle = -1.5707963F, .corners = 1.0F, .roughness = 0.85F, .grain = 0.2F},
-        .fronts = {{.duration = 0.1F}},
-        .flow = {.turbulence = 0.04F, .eddy = 0.2F}
-    }
+    .scene = {WIPE(1.2F, 0.1F, .angle = -1.5707963F, .corners = 1.0F, .roughness = 0.85F, .grain = 0.2F), .flow = {.turbulence = 0.04F, .eddy = 0.2F}}
 };
 PRESET effect_transition effect_transition_glass_clusters = {
     .scene = {
@@ -539,17 +508,11 @@ PRESET effect_transition effect_transition_glass_clusters = {
 
 PRESET effect_transition effect_transition_push = {.scene = {.timing = {.seconds = 0.5F}, .camera = {CENTERED, .travel = {1.0F, 0.0F}, .border = effect_transition_border_open}}};
 PRESET effect_transition effect_transition_whip = {
-    .scene = {
-        .frame = {.taps = 24U}, .timing = {.shutter = {.seconds = 0.042F, .opening = 0.3F, .closing = 0.3F}, .seconds = 0.35F}, .camera = {CENTERED, .travel = {2.0F, 0.0F}, CROSSING(0.35F, 0.65F)}
-    }
+    .scene = {.frame = {.taps = 24U}, .timing = {SHUTTER(0.042F), .seconds = 0.35F}, .camera = {CENTERED, .travel = {2.0F, 0.0F}, CROSSING(0.35F, 0.65F)}}
 };
-PRESET effect_transition effect_transition_zoom = {
-    .scene = {.frame = {.taps = 24U}, .timing = {.shutter = {.seconds = 0.07F, .opening = 0.3F, .closing = 0.3F}, .seconds = 0.5F}, .camera = {CENTERED, CROSSING(0.325F, 0.675F), .zoom = 2.5F}}
-};
+PRESET effect_transition effect_transition_zoom = {.scene = {.frame = {.taps = 24U}, .timing = {SHUTTER(0.07F), .seconds = 0.5F}, .camera = {CENTERED, CROSSING(0.325F, 0.675F), .zoom = 2.5F}}};
 PRESET effect_transition effect_transition_spin = {
-    .scene = {
-        .frame = {.taps = 24U}, .timing = {.shutter = {.seconds = 0.072F, .opening = 0.3F, .closing = 0.3F}, .seconds = 0.6F}, .camera = {CENTERED, CROSSING(0.35F, 0.65F), .zoom = 1.2F, .roll = 2.2F}
-    }
+    .scene = {.frame = {.taps = 24U}, .timing = {SHUTTER(0.072F), .seconds = 0.6F}, .camera = {CENTERED, CROSSING(0.35F, 0.65F), .zoom = 1.2F, .roll = 2.2F}}
 };
 PRESET effect_transition effect_transition_defocus = {
     .scene = {
@@ -570,11 +533,7 @@ PRESET effect_transition effect_transition_depth = {.scene = {.timing = {.second
 // --- [MOVING_SHEETS]
 
 PRESET effect_transition effect_transition_cube = {
-    .scene =
-        {.timing = {.seconds = 0.9F},
-            .camera = {.perspective = 0.45F},
-            .stock = {.edge = {0.1F, 0.1F, 0.1F, 1.0F}, .roughness = 0.3F, .ior = 1.5F},
-            .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.75F}},
+    .scene = {.timing = {.seconds = 0.9F}, .camera = {.perspective = 0.45F}, SHEET(.edge = {0.1F, 0.1F, 0.1F, 1.0F})},
     .geometry = effect_transition_geometry_prisms,
     .prisms = {.ground = {0.012F, 0.012F, 0.015F, 1.0F}, .count = {1.0F, 1.0F}, .angle = 3.1415927F, .turn = 1.5707963F, .recede = 0.55F, .mirror = 0.12F}
 };
@@ -583,70 +542,47 @@ PRESET effect_transition effect_transition_cards = {
         {.timing = {.stagger = 0.5F, .ease = {1.0F, 1.0F}, .seconds = 1.1F},
             .camera = {.perspective = 0.5F},
             .wipe = {CENTERED, .angle = 0.5F, .corners = 1.0F},
-            .stock = {.edge = {0.6F, 0.6F, 0.58F, 1.0F}, .thickness = 0.012F, .roughness = 0.3F, .ior = 1.5F},
-            .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.75F}},
+            SHEET(.edge = {0.6F, 0.6F, 0.58F, 1.0F}, .thickness = 0.012F)},
     .geometry = effect_transition_geometry_prisms,
     .prisms = {.ground = {0.02F, 0.02F, 0.025F, 1.0F}, .count = {6.0F, 4.0F}, .turn = 3.1415927F, .lift = 0.12F}
 };
 PRESET effect_transition effect_transition_slats = {
-    .scene =
-        {.timing = {.stagger = 0.55F, .seconds = 1.0F},
-            .camera = {.perspective = 0.3F},
-            .wipe = {CENTERED, .corners = 1.0F},
-            .stock = {.edge = {0.05F, 0.05F, 0.05F, 1.0F}, .roughness = 0.3F, .ior = 1.5F},
-            .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.75F}},
+    .scene = {.timing = {.stagger = 0.55F, .seconds = 1.0F}, .camera = {.perspective = 0.3F}, .wipe = {CENTERED, .corners = 1.0F}, SHEET(.edge = {0.05F, 0.05F, 0.05F, 1.0F})},
     .geometry = effect_transition_geometry_prisms,
     .prisms = {.ground = {0.02F, 0.02F, 0.02F, 1.0F}, .count = {9.0F, 1.0F}, .turn = 2.0943951F}
 };
 PRESET effect_transition effect_transition_doors = {
-    .scene =
-        {.frame = {.surround = {0.0F, 0.0F, 0.0F, 1.0F}},
-            .timing = {.seconds = 1.0F},
-            .camera = {.perspective = 0.55F},
-            .stock = {.back = {0.2F, 0.12F, 0.07F, 1.0F}, .thickness = 0.02F, .roughness = 0.3F, .ior = 1.5F},
-            .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.75F}},
+    .scene = {.frame = {.surround = {0.0F, 0.0F, 0.0F, 1.0F}}, .timing = {.seconds = 1.0F}, .camera = {.perspective = 0.55F}, SHEET(.back = {0.2F, 0.12F, 0.07F, 1.0F}, .thickness = 0.02F)},
     .geometry = effect_transition_geometry_panels,
     .panels = {.count = 2.0F, .swing = 1.75F, .recede = 0.8F}
 };
 PRESET effect_transition effect_transition_folding_screen = {
-    .scene =
-        {.timing = {.seconds = 0.9F},
-            .camera = {.perspective = 0.45F},
-            .stock = {.back = {0.8F, 0.78F, 0.74F, 0.85F}, .thickness = 0.006F, .roughness = 0.3F, .ior = 1.5F},
-            .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.75F}},
+    .scene = {.timing = {.seconds = 0.9F}, .camera = {.perspective = 0.45F}, SHEET(.back = {0.8F, 0.78F, 0.74F, 0.85F}, .thickness = 0.006F)},
     .geometry = effect_transition_geometry_panels,
     .panels = {.count = 6.0F}
 };
 PRESET effect_transition effect_transition_page_peel = {
-    .scene =
-        {.timing = {.seconds = 0.9F},
-            .camera = {.perspective = 0.35F},
-            .stock = {.back = {0.8F, 0.78F, 0.74F, 0.85F}, .roughness = 0.3F, .ior = 1.5F},
-            .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.75F}},
+    .scene = {.timing = {.seconds = 0.9F}, .camera = {.perspective = 0.35F}, SHEET(.back = {0.8F, 0.78F, 0.74F, 0.85F})},
     .geometry = effect_transition_geometry_page,
     .page = {.corner = {1.0F, 1.0F}, .radius = 0.13F}
 };
 PRESET effect_transition effect_transition_book_page = {
-    .scene =
-        {.timing = {.seconds = 0.9F},
-            .camera = {.perspective = 0.35F},
-            .stock = {.back = {0.8F, 0.78F, 0.74F, 0.85F}, .roughness = 0.3F, .ior = 1.5F},
-            .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.75F}},
+    .scene = {.timing = {.seconds = 0.9F}, .camera = {.perspective = 0.35F}, SHEET(.back = {0.8F, 0.78F, 0.74F, 0.85F})},
     .geometry = effect_transition_geometry_page,
     .page = {.corner = {1.0F, 1.0F}, .angle = 0.75F, .radius = 0.2F}
 };
 PRESET effect_transition effect_transition_drawn_curtain = {
-    .scene = {.timing = {.seconds = 1.3F}, .camera = {.perspective = 0.4F}, .stock = {.roughness = 0.6F, .ior = 1.5F}, .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.75F}},
+    .scene = {.timing = {.seconds = 1.3F}, .camera = {.perspective = 0.4F}, .stock = {.roughness = 0.6F, .ior = 1.5F}, LAMP(0.4F, 0.75F)},
     .geometry = effect_transition_geometry_curtain,
     .curtain = {.folds = 9.0F, .fullness = 5.0F, .irregularity = 0.8F, .sway = 0.25F, .leaves = 1U}
 };
 PRESET effect_transition effect_transition_stage_curtain = {
-    .scene = {.timing = {.seconds = 1.6F}, .camera = {.perspective = 0.4F}, .stock = {.roughness = 0.6F, .ior = 1.5F}, .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.75F}},
+    .scene = {.timing = {.seconds = 1.6F}, .camera = {.perspective = 0.4F}, .stock = {.roughness = 0.6F, .ior = 1.5F}, LAMP(0.4F, 0.75F)},
     .geometry = effect_transition_geometry_curtain,
     .curtain = {.folds = 14.0F, .fullness = 5.0F, .irregularity = 0.8F, .sway = 0.2F, .leaves = 2U}
 };
 PRESET effect_transition effect_transition_melting_paint = {
-    .scene = {.timing = {.seconds = 1.6F}, .stock = {.thickness = 0.02F, .roughness = 0.2F, .ior = 1.5F}, .light = {KEY_LAMP, .ambient = 0.4F, .shadow = 0.6F}},
+    .scene = {.timing = {.seconds = 1.6F}, .stock = {.thickness = 0.02F, .roughness = 0.2F, .ior = 1.5F}, LAMP(0.4F, 0.6F)},
     .geometry = effect_transition_geometry_melt,
     .melt = {.run = 0.17F, .unevenness = 1.4F, .stretch = 0.45F}
 };
@@ -679,7 +615,10 @@ PRESET effect_transition effect_transition_blast = {
 #undef GLASS_FALL
 #undef GLASS_PANE
 #undef GLASS_STAR
-#undef KEY_LAMP
+#undef LAMP
+#undef SHEET
+#undef SHUTTER
+#undef WIPE
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -709,7 +648,8 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     const effect_transition_camera* const camera = &scene->camera;
     const float progress = scene->timing.progress;
     const float middle = 4.0F * progress * (1.0F - progress);
-    const float unit = __builtin_fminf(extent.x, extent.y) / (scene->frame.side > 0.0F ? scene->frame.side : 1.0F);
+    const float side = scene->frame.side > 0.0F ? scene->frame.side : 1.0F;
+    const float unit = __builtin_fminf(extent.x, extent.y) / side;
     const float taps = __builtin_fmaxf((float)scene->frame.taps, 1.0F);
     const float blurred = unit * __builtin_fmaxf(camera->mosaic * effect_transition_stepped(middle, camera->mosaic_steps), camera->defocus * middle * __builtin_sqrtf(3.1415927F / taps));
     const float zoomed = __builtin_exp2f(__builtin_fmaxf(-camera->zoom * progress, camera->zoom * (1.0F - progress)));
@@ -723,9 +663,9 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     case effect_transition_geometry_container:
         return 1.0F / __builtin_fmaxf(__builtin_fmaxf(across, down), 1.0F / __builtin_fmaxf(extent.x, extent.y));
     case effect_transition_geometry_prisms:
-        return 1.0F + camera->perspective * transition->prisms.recede * unit / __builtin_fminf(extent.x, extent.y) * middle;
+        return 1.0F + camera->perspective * transition->prisms.recede / side * middle;
     case effect_transition_geometry_panels:
-        return 1.0F + camera->perspective * transition->panels.recede * unit / __builtin_fminf(extent.x, extent.y) * (1.0F - progress) * (1.0F - progress);
+        return 1.0F + camera->perspective * transition->panels.recede / side * (1.0F - progress) * (1.0F - progress);
     case effect_transition_geometry_page:
     case effect_transition_geometry_curtain:
     case effect_transition_geometry_melt:

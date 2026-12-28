@@ -44,7 +44,7 @@ public sealed class MountTests(RasterFixture raster) {
             BoxSizing = new(Fixed(80f), Fixed(30f)),
             Style = StyleRole.Button,
             Behavior = Behavior.None with { Interaction = new Interaction.Press(_ => run) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
+            Accessibility = new() { Role = AccessibilityRole.Button },
         };
 
     // --- [PLACEMENT]
@@ -96,7 +96,7 @@ public sealed class MountTests(RasterFixture raster) {
         PaneContent shelf = Floating(pane, new CollectionView<Key>(new Bound<Seq<Key>>(new Key.Named("cards"), "Cards", Some(cards), static _ => unitIO),
             static key => new Item<Key>(key.Identifier), identity) { Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(100f)) } }) with { Width = Sizing.Fill };
         int Rows(Mount mount)
-            => cards.Map(key => Assert.Single(mount.Spoken[pane].Flattened,
+            => cards.Map(key => Assert.Single(mount.Accessibility[pane].Flattened,
                 node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key) && !path.Init.Exists(segment => segment == key)).Frame.Top).Distinct().Count;
         Mount narrow = Over(150f, 900f).Show([shelf], NodaTime.Duration.Zero).ThrowIfFail().Next;
         Mount fresh = Over(900f, 900f).Show([shelf], NodaTime.Duration.Zero).ThrowIfFail().Next;
@@ -179,7 +179,7 @@ public sealed class MountTests(RasterFixture raster) {
 
         (Mount traversed, _) = opened.Receive(pane, new InputEvent.Pressed(ConsoleKey.Tab), NodaTime.Duration.FromMilliseconds(30));
         Assert.Equal(opened.Focused, traversed.Focused);
-        Assert.Empty(traversed.Spoken.Find(pane).ToSeq().Bind(static tree => tree.Flattened));
+        Assert.Empty(traversed.Accessibility.Find(pane).ToSeq().Bind(static tree => tree.Flattened));
 
         Mount dismissed = traversed.Receive(pane, new InputEvent.Pressed(ConsoleKey.Escape), NodaTime.Duration.FromMilliseconds(40)).Next;
         Assert.Equal(atOwner.Focused, dismissed.Focused);
@@ -191,7 +191,7 @@ public sealed class MountTests(RasterFixture raster) {
     private Mount Completing(Atom<Seq<Edit<string>>> edits) {
         View Listed(Seq<string> names) => new View.Flex(PhysicalAxis.Vertical, names.Map<View>(name =>
             Button(new Key.Named(name), edits.SwapIO(held => held.Add(Edit.To(EditPhase.Commit, name))).Map(static _ => unit)))) {
-            Spoken = Accessible.Derived with { Role = AccessRole.Menu },
+            Accessibility = new() { Role = AccessibilityRole.Menu },
         };
         View entry = new View.Text("") {
             Key = s_entry,
@@ -207,7 +207,7 @@ public sealed class MountTests(RasterFixture raster) {
     }
 
     private static Seq<string> Offered(Mount mount)
-        => mount.Spoken.Find(s_matches).ToSeq().Bind(static tree => tree.Flattened).Filter(static node => node.Role == AccessRole.Button)
+        => mount.Accessibility.Find(s_matches).ToSeq().Bind(static tree => tree.Flattened).Filter(static node => node.Role == AccessibilityRole.Button)
             .Choose(static node => node.Key is Key.Path { Segments: var path } ? path.Last.Map(static key => key.Identifier) : None);
 
     [Fact]
@@ -246,7 +246,7 @@ public sealed class MountTests(RasterFixture raster) {
         Key second = new Key.Named("second");
         Shortcut.Pressed shortcut = new(ConsoleKey.Tab) { Modifiers = KeyModifiers.Shift };
         View button = Button(second, actions.SwapIO(static count => count + 1).Map(static _ => unit));
-        View shown = button with { Spoken = button.Spoken with { Shortcut = shortcut } };
+        View shown = button with { Accessibility = button.Accessibility with { Shortcut = shortcut } };
         Mount mounted = Over().Show([Floating(pane, new View.Flex(PhysicalAxis.Vertical, Button(first, unitIO), shown))], NodaTime.Duration.Zero).ThrowIfFail().Next;
         Mount focused = mounted.Focus(Some(first.Under(pane)), NodaTime.Duration.Zero).Next;
 
@@ -269,7 +269,7 @@ public sealed class MountTests(RasterFixture raster) {
         View control = Button(key, actions.SwapIO(static count => count + 1).Map(static _ => unit));
         HostAppearance host = raster.Host with { Waits = new Waits { Chord = NodaTime.Duration.FromMilliseconds(100) } };
         Mount initial = raster.Over(new Stage(SKRect.Create(360f, 240f), 1f), Theme.Of(host).Solved(host).ThrowIfFail());
-        Mount mounted = initial.Show([Floating(pane, control with { Spoken = control.Spoken with { Shortcut = prefix } })], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        Mount mounted = initial.Show([Floating(pane, control with { Accessibility = control.Accessibility with { Shortcut = prefix } })], NodaTime.Duration.Zero).ThrowIfFail().Next;
         InputEvent.Pressed first = new('k') { Modifiers = KeyModifiers.Primary };
         InputEvent.Pressed second = new('L') { Modifiers = KeyModifiers.Primary };
 
@@ -290,7 +290,7 @@ public sealed class MountTests(RasterFixture raster) {
         Atom<Seq<bool>> transitions = Atom(Seq<bool>());
         View button = Button(control, transitions.SwapIO(static held => held.Add(held.Last.ForAll(static previous => !previous))).Map(static _ => unit));
         Shortcut.Held shortcut = new(ConsoleKey.K);
-        Mount mounted = Over().Show([Floating(pane, button with { Spoken = button.Spoken with { Shortcut = shortcut } })], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        Mount mounted = Over().Show([Floating(pane, button with { Accessibility = button.Accessibility with { Shortcut = shortcut } })], NodaTime.Duration.Zero).ThrowIfFail().Next;
         InputEvent.Pressed first = new('k') { Modifiers = KeyModifiers.Primary };
         (Mount held, Dispatch pressed) = mounted.Receive(pane, first, NodaTime.Duration.FromMilliseconds(10));
         (Mount repeated, Dispatch repeatedOutput) = held.Receive(pane, first with { Repeated = true }, NodaTime.Duration.FromMilliseconds(100));
@@ -309,12 +309,12 @@ public sealed class MountTests(RasterFixture raster) {
         Axis y = new Axis.Continuous(AxisRange.Validated(0f, 10f).ThrowIfFail(), new Notation.Number(0));
         View.Mark series = new(new Figure.Path([new Vector2(1f, 7f), new Vector2(4f, 2f), new Vector2(9f, 8f)])) {
             Key = new Key.Named("line"),
-            Spoken = Accessible.Derived with { Label = "Signal" },
+            Accessibility = new() { Label = "Signal" },
         };
         View.Plotted plotted = new(new PlotPlane.Cartesian(x, y), new Positioned(Vector2.Zero, series) { Span = Vector2.One }) {
             Key = plot,
             BoxSizing = new(Fixed(100f), Fixed(100f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
             Crosshair = Some<Func<Nearest, View>>(static _ => new View.Layers { BoxSizing = new(Fixed(4f), Fixed(4f)) }),
         };
         Mount mounted = Over().Show([Floating(pane, plotted)], NodaTime.Duration.Zero).ThrowIfFail().Next;
@@ -452,16 +452,16 @@ public sealed class MountTests(RasterFixture raster) {
         View initial = new View.Layers {
             Key = value,
             BoxSizing = new(Fixed(100f), Fixed(24f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Text, Value = new AccessValue.Text("0%"), Live = AccessLive.Polite },
+            Accessibility = new() { Role = AccessibilityRole.Text, Value = "0%", Live = LiveRegion.Polite },
         };
         Mount mounted = Over().Show([Floating(pane, initial)], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        View updated = initial with { Spoken = initial.Spoken with { Value = new AccessValue.Text("100%") } };
+        View updated = initial with { Accessibility = initial.Accessibility with { Value = "100%" } };
 
         (Mount after, Dispatch changed) = mounted.Show([Floating(pane, updated)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
 
         Seq<AccessibilityNotice> notices = Presented(mounted, after, changed).Notices(Shown(mounted), pane);
         AccessibilityNotice.Announced announcement = Assert.Single(notices.OfType<AccessibilityNotice.Announced>());
-        Assert.Equal(new AccessibilityNotice.Announced(value.Under(pane), "100%", AccessLive.Polite), announcement);
+        Assert.Equal(new AccessibilityNotice.Announced(value.Under(pane), "100%", LiveRegion.Polite), announcement);
     }
 
     [Fact]
@@ -476,15 +476,15 @@ public sealed class MountTests(RasterFixture raster) {
             Style = new ElementStyle(StyleRole.Panel) {
                 Rules = new StyleSheet(HashMap((StyleRole.Panel, new ViewStyle { Backdrop = new Backdrop.Glass(GlassStyle.Regular) { Refraction = 12f } }))),
             },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         };
         View change = Button(changedKey, unitIO);
         View space = new View.Layers { BoxSizing = new(Fixed(70f), Fixed(1f)) };
         View distant = Button(distantKey, unitIO);
         View original = new View.Flex(PhysicalAxis.Horizontal, glass, change, space, distant) { Gap = Gap.Row };
         Mount mounted = Over().Show([Floating(pane, original)], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        SKRect sampled = mounted.Spoken[pane].Find(glassKey.Under(pane)).IfNone(static () => throw new InvalidOperationException()).Frame;
-        SKRect unchanged = mounted.Spoken[pane].Find(distantKey.Under(pane)).IfNone(static () => throw new InvalidOperationException()).Frame;
+        SKRect sampled = mounted.Accessibility[pane].Find(glassKey.Under(pane)).IfNone(static () => throw new InvalidOperationException()).Frame;
+        SKRect unchanged = mounted.Accessibility[pane].Find(distantKey.Under(pane)).IfNone(static () => throw new InvalidOperationException()).Frame;
         View updated = new View.Flex(PhysicalAxis.Horizontal, glass, change.WithState(StyleState.Chosen), space, distant) { Gap = Gap.Row };
 
         (Mount after, Dispatch output) = mounted.Show([Floating(pane, updated)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();

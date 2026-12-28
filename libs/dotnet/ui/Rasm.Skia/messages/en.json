@@ -43,6 +43,8 @@
     "Panel.Hide": "Hide panel",
     "Panel.Dock": "Dock panel",
     "Panel.Float": "Float panel over the view",
+    "Pane.Move": "Move to \u2068{place}\u2069",
+    "Pane.Place": "{down, select, top {top} bottom {bottom} other {middle}} {across, select, left {left} right {right} other {center}}",
     "Labels.Resize": "Resize label column",
     "Back": "Back",
     "Next": "Next",

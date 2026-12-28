@@ -71,29 +71,13 @@ struct Effect_fields {
     [[gnu::always_inline]] auto answered(const device uchar* const chain, const float2 place, const uint first, const uint size = ~0U) const -> Field_answers<Most> {
         return fields_answered<Most>(chain, effect_field_types, located(place), *this, first, size);
     }
+
+    [[gnu::always_inline]] auto scattered(const device uchar* const chain, const float2 center, const float2 scale, const uint first) const {
+        return Scatter_fields{static_cast<const device void*>(chain), effect_field_types, *this, located(center), metal::float2x3(float3(scale.x, 0.0F, 0.0F), float3(0.0F, scale.y, 0.0F)), first};
+    }
 };
 
 template <typename Content, typename Pictures>
 Effect_fields(float4, float, float, float, Field_textures, Content, Pictures) -> Effect_fields<Content, Pictures>;
-
-template <auto Scatter, typename Elements>
-struct Element_scatter {
-    Elements elements;
-    float2 center;
-    float2 scale;
-
-    [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters&, const float2 site) const -> Scatter_numbers {
-        return Scatter_plain{}(elements(metal::fma(site, scale, center)).*Scatter, site);
-    }
-
-    auto operator()(const metal_table_texture, const float2) const -> float2 { return float2(0.0F); }
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <auto Scatter, typename Elements>
-[[gnu::always_inline]] static inline auto element_scatter(const Elements elements, const float2 center, const float2 scale) -> Element_scatter<Scatter, Elements> {
-    return {elements, center, scale};
-}
 
 #endif

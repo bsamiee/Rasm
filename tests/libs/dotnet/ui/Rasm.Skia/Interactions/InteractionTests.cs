@@ -85,7 +85,7 @@ public sealed class InteractionTests(RasterFixture ui) {
                     Grips.Along(plane.Along, Lens.identity<float>())).Drawn(plane, new View.Layers()) with {
                     Key = track,
                     BoxSizing = new BoxSizing(Fixed(200f), Fixed(40f)),
-                    Spoken = Accessible.Derived with { Role = AccessRole.Group },
+                    Accessibility = new() { Role = AccessibilityRole.Group },
                 }), new SKSize(400f, 300f));
             SKRect frame = Framed(mount, track);
             _ = Dispatch(mount, (scroll with { At = new SKPoint(frame.Left + 40f, frame.MidY) }, 10, None));
@@ -110,7 +110,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
             Key = new Key.Named(nameof(track)),
             BoxSizing = new(Fixed(200f), Fixed(36f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, face), new SKSize(400f, 300f));
         SKRect frame = Framed(start, new Key.Named(nameof(track)));
@@ -145,10 +145,10 @@ public sealed class InteractionTests(RasterFixture ui) {
         View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
             Key = slider,
             BoxSizing = new(Fixed(36f), Fixed(200f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Horizontal, face), new SKSize(400f, 300f));
-        AccessibilityNode grip = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Slider);
+        AccessibilityNode grip = Assert.Single(start.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.Slider);
 
         _ = Dispatch(start, (new InputEvent.Perform(act, new EventTarget.Element(grip.Key)), 1, None));
 
@@ -178,7 +178,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             .Drawn(track, new View.Layers()) with {
             Key = slider,
             BoxSizing = new(Fixed(200f), Fixed(36f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, face), new SKSize(400f, 300f));
         SKRect frame = Framed(start, slider);
@@ -203,7 +203,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Key = key,
             BoxSizing = new(Fixed(200f), Fixed(200f)),
             Behavior = Behavior.None with { Interaction = new Interaction.Trace((points, phase) => record((points, phase))) { Closed = true } },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, plotted), new SKSize(400f, 300f));
         SKRect frame = Framed(start, key);
@@ -247,7 +247,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Key = button,
             Behavior = Behavior.None with { Interaction = press },
             BoxSizing = new(Fixed(80f), Fixed(32f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
+            Accessibility = new() { Role = AccessibilityRole.Button },
         };
         Mount start = ui.Open(new View.Layers(face), new SKSize(400f, 300f));
         SKRect frame = Framed(start, button);
@@ -273,7 +273,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Key = button,
             Behavior = Behavior.None with { Interaction = press },
             BoxSizing = new(Fixed(80f), Fixed(32f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
+            Accessibility = new() { Role = AccessibilityRole.Button },
         };
         Mount start = ui.Open(new View.Layers(face), new SKSize(400f, 300f));
         SKRect frame = Framed(start, button);
@@ -303,9 +303,9 @@ public sealed class InteractionTests(RasterFixture ui) {
             Brush = Some(new Brush(new Bound<PlotPlane>(new Key.Named(nameof(brush)), nameof(brush), Some<PlotPlane>(brush), Observe(brushEdits)) { Settable = true })),
         };
         Mount mounted = ui.Open(new View.Layers(chart) { BoxSizing = new(Fixed(260f), Fixed(180f)) }, new SKSize(400f, 300f));
-        Seq<AccessibilityNode> handles = mounted.Spoken[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessRole.Handle);
-        SKRect lower = Assert.Single(handles, static node => node.Spoken.Value.Exists(static value => value is AccessValue.Point { At: { X: 0.25f, Y: 0.5f } })).Frame;
-        SKRect higher = Assert.Single(handles, static node => node.Spoken.Value.Exists(static value => value is AccessValue.Point { At: { X: 0.75f, Y: 0.5f } })).Frame;
+        Seq<AccessibilityNode> handles = mounted.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Handle);
+        SKRect lower = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(0))).Frame;
+        SKRect higher = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(1))).Frame;
         SKPoint origin = new(lower.MidX, lower.MidY);
         SKPoint target = new((lower.MidX + higher.MidX) / 2f, lower.MidY);
         _ = Dispatch(mounted, (Pointer(EditPhase.Begin, origin), 1, None), (Pointer(EditPhase.Preview, target), 10, None),
@@ -362,8 +362,8 @@ public sealed class InteractionTests(RasterFixture ui) {
             Free = HashSet(PhysicalAxis.Horizontal),
         };
         Mount start = ui.Open(navigation.Overview() with { BoxSizing = new(Fixed(256f), Fixed(128f)) }, new SKSize(400f, 300f));
-        AccessibilityNode left = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened,
-            static node => node.Spoken.Value.Exists(static value => value is AccessValue.Point { At.X: 0.25f }));
+        AccessibilityNode left = Assert.Single(start.Accessibility[RasterFixture.Pane].Flattened,
+            static node => node.Role == AccessibilityRole.Handle && node.Path.Last == Some(Grips.Keyed(0)));
 
         _ = Dispatch(start, (new InputEvent.Perform(InputAction.Home, new EventTarget.Element(left.Key)), 1, None));
 
@@ -384,10 +384,10 @@ public sealed class InteractionTests(RasterFixture ui) {
         View plot = new View.Plotted(view) {
             BoxSizing = new(Fixed(40f), Fixed(200f)),
             Behavior = Behavior.None with { Interaction = navigation },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(plot, new SKSize(400f, 300f));
-        Key key = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened).Key;
+        Key key = Assert.Single(start.Accessibility[RasterFixture.Pane].Flattened).Key;
 
         _ = Dispatch(start, (new InputEvent.Perform(act, new EventTarget.Element(key)), 1, None));
 
@@ -425,7 +425,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Key = plot,
             BoxSizing = new(Fixed(200f), Fixed(200f)),
             Behavior = Behavior.None with { Interaction = navigate },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, plotted), new SKSize(400f, 300f));
         SKRect frame = Framed(start, plot);

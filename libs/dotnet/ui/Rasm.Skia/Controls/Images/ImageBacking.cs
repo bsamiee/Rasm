@@ -53,7 +53,7 @@ public static class ImageBacking {
                 new View.Flex(PhysicalAxis.Vertical, new View.Text(text) { Role = TypeRole.Note, MaxLines = 3 }) { Align = UnitPoint.Center }.Grown(),
                 View.Empty) { Along = PhysicalAxis.Vertical }).ToSeq()) with {
                 Behavior = Behavior.None with { Help = message.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }) },
-                Spoken = Accessible.Derived with { Role = content is Content<T>.Pending ? AccessRole.ProgressBar : AccessRole.Status, Help = message },
+                Accessibility = new() { Role = content is Content<T>.Pending ? AccessibilityRole.ProgressBar : AccessibilityRole.Status, Help = message },
             };
         }
     }

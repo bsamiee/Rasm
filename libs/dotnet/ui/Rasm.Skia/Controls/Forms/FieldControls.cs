@@ -2,7 +2,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
@@ -171,8 +170,8 @@ internal sealed record FieldControls {
                     ? Some(Drop.Of<string>((pasted, _, _) => Dropped(bound, pasted.Trim())))
                     : None),
             },
-            Spoken = control.Spoken with {
-                Value = masked ? None : control.Spoken.Value || bound.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
+            Accessibility = control.Accessibility with {
+                Value = masked ? None : control.Accessibility.Value || bound.Text,
             },
         }, link.Map<View>(linked => {
             Bound<bool> held = linked.Held with {

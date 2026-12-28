@@ -120,8 +120,8 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
         return Staged(context, aspect, context.RightToLeft,
             (picture, rendering) => picture.Placed(ImageRegistration.Whole, Rules, rendering, Backing),
             (pictured, dividers, captions) => new Layers(pictured(None).Grown().Cons(dividers + captions)) { BoxSizing = Framed(aspect) }) with {
-            Spoken = Accessible.Derived with {
-                Role = Shown is ComparisonMode.Difference ? AccessRole.Image : AccessRole.Group,
+            Accessibility = new() {
+                Role = Shown is ComparisonMode.Difference ? AccessibilityRole.Image : AccessibilityRole.Group,
                 Label = context.Format.Listed(Pictures.Choose(static picture => picture.Name)),
                 Orientation = Shown.Along,
             },

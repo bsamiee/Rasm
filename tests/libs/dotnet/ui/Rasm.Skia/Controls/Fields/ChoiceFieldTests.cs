@@ -28,7 +28,8 @@ public sealed class ChoiceFieldTests(RasterFixture ui) {
         }, new SKSize(280f, 320f));
 
     private static Seq<string> Listed(Mount mount)
-        => s_trees.Filter(name => mount.Spoken.Values.ToSeq().Bind(static tree => tree.Flattened).Exists(node => node.Role == AccessRole.ListItem && node.Spoken.Label == Some(name)));
+        => s_trees.Filter(name => mount.Accessibility.Values.ToSeq().Bind(static tree => tree.Flattened)
+            .Exists(node => node.Role == AccessibilityRole.ListItem && node.Properties.Label == Some(name)));
 
     [Fact]
     public void PressingAChoiceInItsMenuCommitsItOnceAndClosesTheMenu() {

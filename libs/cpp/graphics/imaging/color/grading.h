@@ -1,9 +1,9 @@
 #pragma once
 
 #include "graphics/imaging/masks/selection.h"
+#include "graphics/shading/color/transfers.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "transfers.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
@@ -50,6 +50,11 @@ typedef struct Imaging_exposure {
     packed_float3 stops MEANING("Stops of light added to red, green and blue");
 } Imaging_exposure;
 
+typedef struct Imaging_transfer {
+    shading_transfer curve;
+    uint32_t inverted MEANING("1 turns codes into light, 0 light into codes");
+} Imaging_transfer;
+
 typedef struct Primary_parameters {
     packed_float3 offset;
     float anchor;
@@ -65,8 +70,6 @@ typedef struct Primary_parameters {
     packed_float3 lift MEANING("Light added to black, which fades out toward 1");
     float preserve_hue MEANING("Share of the hue a power on each channel keeps");
 } Primary_parameters;
-
-typedef enum __attribute__((enum_extensibility(closed))) Grading_limit : uint32_t { grading_limit_zones = 16U } Grading_limit;
 
 typedef struct SUBJECT(color) imaging_tone_zone {
     float red PARAMETER(parameter_unit_one, 0.01F, 1.99F, "Light of the zone in red, darker below 1 and brighter above") USUAL(0.5F, 1.5F);
@@ -188,7 +191,7 @@ typedef struct Ramp_parameters {
 } Ramp_parameters;
 
 static_assert(sizeof(Grading_style_parameters) == 84U && alignof(Grading_style_parameters) == 4U);
-static_assert(sizeof(Imaging_exposure) == 12U && alignof(Imaging_exposure) == 4U);
+static_assert(sizeof(Imaging_exposure) == 12U && alignof(Imaging_exposure) == 4U && sizeof(Imaging_transfer) == 236U && alignof(Imaging_transfer) == 4U);
 static_assert(sizeof(Primary_parameters) == 92U && alignof(Primary_parameters) == 4U);
 static_assert(sizeof(imaging_tone_zone) == 24U && alignof(imaging_tone_zone) == 4U && sizeof(imaging_tone_zones) == 124U && alignof(imaging_tone_zones) == 4U);
 static_assert(sizeof(Tone_parameters) == 96U && alignof(Tone_parameters) == 8U);
@@ -197,7 +200,6 @@ static_assert(sizeof(Hue_curve_parameters) == 104U && alignof(Hue_curve_paramete
 static_assert(sizeof(Imaging_hue_space) == 4U && sizeof(Imaging_selective_view) == 4U && sizeof(Imaging_color_moves_limit) == 4U);
 static_assert(sizeof(Imaging_selective_grade) == 160U && alignof(Imaging_selective_grade) == 4U);
 static_assert(sizeof(Imaging_color_move) == 36U && alignof(Imaging_color_move) == 4U && sizeof(Imaging_color_moves) == 8U && alignof(Imaging_color_moves) == 4U);
-static_assert(sizeof(Grading_limit) == 4U && alignof(Grading_limit) == 4U);
 static_assert(sizeof(Ink_change) == 16U && alignof(Ink_change) == 4U);
 static_assert(sizeof(Selective_color_parameters) == 104U && alignof(Selective_color_parameters) == 8U);
 static_assert(sizeof(Wheels_parameters) == 84U && alignof(Wheels_parameters) == 4U);
@@ -358,7 +360,7 @@ template <typename Table>
 [[gnu::always_inline]] inline auto tone_zones_from(const float3 color, const Tone_parameters parameters, const Table zones) -> float3 {
     const auto graded = [&] {
         const float3 encoded = styled<false>(parameters.style, color);
-        const float3 result = fold(Steps<grading_limit_zones>(metal::min(parameters.zone_count, zones.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
+        const float3 result = fold(Steps<imaging_tone_table_rows / 4>(metal::min(parameters.zone_count, zones.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
             const uint row = 4U * zone;
             return zone_curve(zone_curve(held, table_lanes(zones, row + uint3(0U, 1U, 2U))), table_lanes(zones, uint3(row + 3U)));
         });
@@ -464,6 +466,8 @@ inline auto selective_color_from(const float3 color, const Selective_color_param
 inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters) -> float3 { return selective_color_from(color, parameters, parameters.families); }
 
 inline auto exposure_applied(const float3 color, const Imaging_exposure exposure) -> float3 { return color * metal::exp2(float3(exposure.stops)); }
+
+inline auto transferred(const float3 color, const Imaging_transfer step) -> float3 { return transfer_applied(color, step.curve, step.inverted != 0U); }
 
 inline auto primary_applied(const float3 color, const Primary_parameters parameters) -> float3 {
     const float3 power = float3(parameters.power);

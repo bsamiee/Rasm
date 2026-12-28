@@ -91,7 +91,7 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
             + item.Note.Map<View>(static note => new View.Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
             Align = UnitPoint.Center,
         });
-        return face with { Spoken = face.Spoken.Combine(Accessible.Derived with { Label = item.Name, Help = item.Note }) };
+        return face with { Accessibility = face.Accessibility.Combine(new() { Label = item.Name, Help = item.Note }) };
     }
 }
 
@@ -152,9 +152,11 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         View Offer((Key Key, T Item) row, int index) {
             View face = Choices<T>.Drawn(choices.Face(row.Item));
             return face with {
-                Spoken = face.Spoken with {
-                    Role = multiple ? AccessRole.CheckBox : AccessRole.Radio,
-                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = keys.Count, Selected = selected.Contains(row.Key) },
+                Accessibility = face.Accessibility with {
+                    Role = multiple ? AccessibilityRole.CheckBox : AccessibilityRole.Radio,
+                    PositionInSet = index + 1,
+                    SetSize = keys.Count,
+                    Selected = selected.Contains(row.Key),
                 },
             };
         }
@@ -167,18 +169,18 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             } : new Flex(PhysicalAxis.Horizontal,
                 new Layers { Style = new(StyleRole.Checkmark) { States = selected.Contains(row.Key) ? [StyleState.Chosen] : [] } }, face) {
                 Align = UnitPoint.Center,
-                Spoken = face.Spoken,
+                Accessibility = face.Accessibility,
             }, row.Key);
         })) {
             Gap = Gap.Row,
             Style = axis == PhysicalAxis.Horizontal ? new(StyleRole.Segment) : ElementStyle.None,
-            Spoken = Accessible.Derived with { Orientation = axis, Label = held.Name },
+            Accessibility = new() { Orientation = axis, Label = held.Name },
         });
 
         View Radial() => choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit,
             choices.Rows.Map((row, index) => new Positioned(new Vector2((float)index / keys.Count, 1f), member(Offer(row, index), row.Key)))) {
             BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
-            Spoken = Accessible.Derived with { Label = held.Name },
+            Accessibility = new() { Label = held.Name },
         });
 
         View Arranged(Arrangement arrangement)
@@ -206,7 +208,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                 Align = UnitPoint.Leading,
                 Style = new(StyleRole.Button) { States = held.Settable ? [] : [StyleState.Disabled] },
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-                Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = held.Name, Help = held.Help, Value = summary.Map<AccessValue>(static text => new AccessValue.Text(text)) },
+                Accessibility = new() { Role = AccessibilityRole.PopUpButton, Label = held.Name, Help = held.Help, Value = summary },
             };
             return !held.Settable ? trigger : new Opening(trigger, () => Query.Map<View>(query => new Fitted(Popup(Find, unitIO),
                 new Flex(PhysicalAxis.Vertical, new TextField(query) { Kind = ControlKind.Search },
@@ -263,7 +265,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                 : [])) {
                 Align = UnitPoint.Center,
                 Style = StyleRole.Chip,
-                Spoken = Accessible.Derived with { Role = AccessRole.ListItem, Label = face.Name, Help = face.Note },
+                Accessibility = new() { Role = AccessibilityRole.ListItem, Label = face.Name, Help = face.Note },
             }, token.Key);
         })) { Wraps = true, Gap = Gap.Row });
         View entry = (TextField.Projected(value with { Key = new Key.Named(nameof(TextField)).Under(value.Key) }, static _ => "",
@@ -273,7 +275,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         return new FieldFrame(value, [chips, .. value.Settable ? Seq(entry) : []]) {
             Wraps = true,
             Opens = choices.Rows.IsEmpty ? None : choices.Listing(None, Added),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         }.Drawn(culture);
 
         Fin<T> Read(string typed) => typed is T text ? choices.Named(typed).IfNone(text) : choices.Resolved(typed);
@@ -294,7 +296,7 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Option<T> held = Value.Mixed ? None : Value.Value.Flatten();
         Option<Item<T>> face = held.Map(item => Face(item).In(culture));
-        Option<AccessValue> spoken = (face.Map(static item => item.Name) || Placeholder).Map<AccessValue>(static text => new AccessValue.Text(text));
+        Option<string> spoken = face.Map(static item => item.Name) || Placeholder;
         Option<IO<Unit>> clear = Clears && Value.Settable && held.IsSome ? Some(Apply(None)) : None;
         View trigger = new Flex(PhysicalAxis.Horizontal,
             face.Map(Choices<T>.Drawn).IfNone(() => Value.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder }).Stretched(PhysicalAxis.Horizontal),
@@ -310,16 +312,16 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
                     })
                     : None,
             },
-            Spoken = (Accessible.Derived with {
-                Role = AccessRole.Button,
+            Accessibility = new AccessibilityProperties {
+                Role = AccessibilityRole.Button,
                 Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)),
                 Value = spoken,
-            }).Describing(Value),
+            }.Describing(Value),
         };
         return new FieldFrame(Value, trigger) {
             Cleared = clear,
             Actions = Actions,
-            Spoken = Accessible.Derived with { Role = AccessRole.Group, Value = spoken },
+            Accessibility = new() { Role = AccessibilityRole.Group, Value = spoken },
         }.Drawn(culture);
 
         IO<Unit> Apply(Option<T> next) => Value.Write(EditPhase.Commit, next) >> Submitted.Map(submit => submit(next)).IfNone(unitIO);

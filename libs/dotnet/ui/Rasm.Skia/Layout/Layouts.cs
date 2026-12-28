@@ -82,13 +82,13 @@ internal static class Layouts {
 
         Option<LayoutNode> Rebind(LayoutNode kept)
             => node switch {
-                View.Mark or View.Text or View.Glyph or View.Image or View.Native => Some(
+                View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas => Some(
                     ((kept, node) switch {
                         (LayoutNode.Text textNode, View.Text textView) => textNode with { View = node, Written = textView },
                         _ => kept with { View = node },
                     }).Cornered()),
                 View.List or View.Overflowing or View.Component => None,
-                View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted => FixedMembers(node).Strict() switch {
+                View.Flex or View.Grid or View.Scroll or View.Layers or View.Arranged or View.Fitted or View.Opening or View.Plotted => FixedMembers(node).Strict() switch {
                     var segments when segments.Count != kept.Members.Count => None,
                     var segments => segments.Zip(kept.Members).Map(pair => (pair.First.View, At: path.Add(pair.First.Segment), Member: pair.Second))
                         .Map(held => Built(descendants, kept.Inner, held.At, held.View, pass.Prior.Find(held.At) || Some(held.Member).Filter(member => member.Path == held.At)))
@@ -143,8 +143,8 @@ internal static class Layouts {
                     Layout = pass.Layout,
                     Hovered = pass.Hovered.Filter(hover => hover.StartsWith(path)).Map(hover => hover.Skip(path.Count).Strict()),
                 })).ToSeq()),
-                View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted
-                    or View.Mark or View.Text or View.Glyph or View.Image or View.Native => FixedMembers(node),
+                View.Flex or View.Grid or View.Scroll or View.Layers or View.Arranged or View.Fitted or View.Opening or View.Plotted
+                    or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas => FixedMembers(node),
             }).Map(member => (Member: member, At: path.Add(member.Segment)))
                 .Map((held, index) => (Layout: rebound.At(index)
                     .IfNone(() => Built(nearby, inner, held.At, held.Member.View, pass.Prior.Find(held.At) || earlier.Find(held.At))), held.Member.Ordinal))
@@ -155,7 +155,7 @@ internal static class Layouts {
                 Virtual = window.Bind(static held => held.Layout.Virtual),
                 Mirrors = pass.Mirrors,
                 Offer = offer,
-                Scope = scope,
+                Scope = scope || node.Case<View.Arranged>().Map(_ => new BuildContext.Measurement(descendants with { Prior = [] }, path, Atom(HashMap<MethodInfo, object>()))),
                 Members = members,
                 Children = members.Take((node.Case<View.Overflowing>().Map(static overflowing => overflowing.Views.Count)
                     | node.Case<View.Fitted>().Map(static _ => 1)).IfNone(members.Count)).Strict(),
@@ -172,10 +172,11 @@ internal static class Layouts {
             View.Scroll { Content: var content } => Segments([content])
                 .Add((View.Handle, new View.Layers { Key = View.Handle, Style = StyleRole.Scrollbar }, 1)),
             View.Layers { Views: var views } => Segments(views),
+            View.Arranged { Views: var views } => Segments(views),
             View.Fitted { First: var first, Others: var others } => Segments(first.Cons(others)),
             View.Opening { Owner: var owner } => Segments([owner]),
             View.Plotted { Views: var views } => Segments(views.Map(static pinned => pinned.View)),
-            View.List or View.Overflowing or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Component => [],
+            View.List or View.Overflowing or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas or View.Component => [],
         };
 
     private static LayoutNode Measured(LayoutNode layout) {
@@ -214,11 +215,14 @@ internal static class Layouts {
             LayoutNode.Box { View: View.Fitted fitted } box => ((minimum ? box.Members.Last
                 : along == PhysicalAxis.Horizontal || along == fitted.Along.IfNone(PhysicalAxis.Horizontal) ? box.Members.Head : None)
                 || box.Children.Head).Map(Reach).IfNone(0f),
+            LayoutNode.Box { View: View.Arranged } box when minimum => Widest(box.Children),
+            LayoutNode.Box { View: View.Arranged { Rule: var rule } } box => along == PhysicalAxis.Horizontal
+                ? rule.Size(None, Sized(box)).Width : rule.Size(Some(float.Max(0f, offer - 2f * box.Inset)), Sized(box)).Height,
             LayoutNode.Box { View: View.Scroll } box => Widest(Scroller.Panes(box)),
             LayoutNode.Box { View: View.Glyph } box => box.Style[LengthProperty.Icon],
             LayoutNode.Box { View: View.Image image } => along.Of(image.Rules.NaturalSize(image.Source.Info.Size)),
             LayoutNode.Box { View: View.Layers or View.Component or View.Opening } box => Widest(box.Children),
-            LayoutNode.Box { View: View.Plotted or View.Mark or View.Text or View.Native } => 0f,
+            LayoutNode.Box { View: View.Plotted or View.Mark or View.Text or View.Native or View.Canvas } => 0f,
         };
         float boxed = 2f * layout.Inset + content;
         return layout.View.Style.Role.IsNone ? boxed : float.Max(layout.Style[LengthProperty.Extent],
@@ -253,10 +257,11 @@ internal static class Layouts {
             View.Scroll scroll => Scroller.Arranged(available, scroll),
             View.Layers layers => framed.Shown((framed.Members.Take(1).Map(first => Filled(available, first))
                 + FlexLines.Across(available, framed.Members.Tail, None, along.Of(layers.Align), available.Band)).Strict()),
+            View.Arranged { Rule: var rule } => along == PhysicalAxis.Horizontal ? framed : Ruled(available, rule),
             View.Fitted fitted => Chosen(available, fitted),
             View.Overflowing overflowing => CollapsedItems.Arranged(available, overflowing),
             View.Plotted plotted => PlotMargins.Plot(available, plotted),
-            View.Component or View.Opening or View.Mark or View.Text or View.Glyph or View.Image or View.Native
+            View.Component or View.Opening or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas
                 => framed.Shown(framed.Members.Map(member => Filled(available, member)).Strict()),
         };
         return along.Switch(
@@ -280,6 +285,20 @@ internal static class Layouts {
             },
             LayoutNode.Text or LayoutNode.Box => layout,
         };
+
+    private static Seq<MeasuredView> Sized(LayoutNode layout)
+        => layout.Scope.Map(scope => layout.Members.Map(member => new MeasuredView(scope.Pass, member)).Strict()).IfNone([]);
+
+    private static LayoutNode Ruled(AvailableSpace available, LayoutRule rule) {
+        SKRect box = available.Layout.ContentBox;
+        AvailableSpace across = available with { Along = PhysicalAxis.Horizontal };
+        Seq<LayoutNode> shown = available.Layout.Members.Zip(rule.Frames(box.Size, Sized(available.Layout)), (member, stated) => {
+            SKRect frame = SpatialIndex.Finite(stated) ? stated.Standardized : SKRect.Empty;
+            LayoutNode wide = Placed(available.Pass, member, PhysicalAxis.Horizontal, across.Flowed(box.Left + frame.Left, frame.Width), frame.Width);
+            return Placed(available.Pass, wide, PhysicalAxis.Vertical, box.Top + frame.Top, frame.Height);
+        }).Strict();
+        return available.Layout with { Members = shown + available.Layout.Members.Skip(shown.Count), Children = shown };
+    }
 
     private static LayoutNode Chosen(AvailableSpace available, View.Fitted fitted)
         => (available.Along == fitted.Along.IfNone(PhysicalAxis.Horizontal), available.Along == PhysicalAxis.Horizontal) switch {

@@ -3,14 +3,9 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/effect.h"
-#include "graphics/effects/transitions/container.h"
-#include "graphics/effects/transitions/curtain.h"
 #include "graphics/effects/transitions/flat.h"
-#include "graphics/effects/transitions/genie.h"
-#include "graphics/effects/transitions/melt.h"
-#include "graphics/effects/transitions/page.h"
-#include "graphics/effects/transitions/panels.h"
 #include "graphics/effects/transitions/prisms.h"
+#include "graphics/effects/transitions/sheets.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"

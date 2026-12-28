@@ -30,6 +30,12 @@ public sealed record Waits {
     public (NodaTime.Duration Least, NodaTime.Duration Each) Reading { get; init; } = (NodaTime.Duration.FromSeconds(3), NodaTime.Duration.FromMilliseconds(60));
 }
 
+[SmartEnum]
+public sealed partial class DetentKind {
+    public static readonly DetentKind Alignment = new();
+    public static readonly DetentKind Limit = new();
+}
+
 public closed record HostRequest {
     public sealed record Drag(Key Pane, DataTransfer Transfer, SKPoint At) : HostRequest {
         public Option<Painting> Preview { get; init; }
@@ -42,7 +48,7 @@ public closed record HostRequest {
 
     public sealed record Browse(Key Pane, Key Field, FileRules Rules, Option<string> Current, SKRect Beside) : HostRequest;
 
-    public sealed record Announce(Key Element, string Text, AccessLive Live) : HostRequest;
+    public sealed record Announce(Key Element, string Text, LiveRegion Live) : HostRequest;
 
     public sealed record Haptic(DetentKind Kind) : HostRequest;
 }

@@ -60,6 +60,9 @@ public closed record View {
         public UnitPoint Align { get; init; }
     }
 
+    [Description("Placed by a rule of the caller")]
+    public sealed record Arranged(LayoutRule Rule, params Seq<View> Views) : View;
+
     public sealed record Fitted(View First, params Seq<View> Others) : View {
         public Option<PhysicalAxis> Along { get; init; }
     }
@@ -113,6 +116,21 @@ public closed record View {
 
     public sealed record Native(Key Control) : View;
 
+    [Description("Drawn by the caller, clipped to its box, and again only when it no longer equals what was drawn. A drawing states what it reads as its own members")]
+    public abstract record Canvas : View {
+        public abstract void Draw(SKCanvas canvas, SKSize size);
+
+        internal Canvas Drawing => this with {
+            Key = None,
+            BoxSizing = BoxSizing.Content,
+            Style = ElementStyle.None,
+            Behavior = Behavior.None,
+            Entrance = s_fade,
+            StaysWhileHeld = false,
+            Accessibility = AccessibilityProperties.Empty,
+        };
+    }
+
     public abstract record Component : View {
         public abstract View Build(BuildContext context);
     }
@@ -132,14 +150,14 @@ public closed record View {
     public Behavior Behavior { get; init; } = Behavior.None;
     public Entrance Entrance { get; init; } = s_fade;
     public bool StaysWhileHeld { get; init; }
-    public Accessible Spoken { get; init; } = Accessible.Derived;
+    public AccessibilityProperties Accessibility { get; init; } = AccessibilityProperties.Empty;
 
     // --- [STYLING]
 
     public static View Divider(PhysicalAxis container)
         => new Layers {
             Style = StyleRole.Divider,
-            Spoken = Accessible.Derived with { Role = AccessRole.Separator, Orientation = container.Cross },
+            Accessibility = new() { Role = AccessibilityRole.Separator, Orientation = container.Cross },
         }.Stretched(container.Cross);
 
     public View WithState(StyleState state) => this with { Style = Style.WithState(state) };
@@ -148,7 +166,7 @@ public closed record View {
 
     public View Styled<T>(T style) where T : Monoid<T> => this with { Style = Style with { Rules = Style.Rules.With(style) } };
 
-    public View LabelledBy(Key label) => this with { Spoken = Spoken with { LabelledBy = label } };
+    public View LabelledBy(Key label) => this with { Accessibility = Accessibility with { LabelledBy = label } };
 
     public View Resized(PhysicalAxis along, Sizing extent)
         => this with { BoxSizing = along.Map(horizontal: BoxSizing with { Width = extent }, vertical: BoxSizing with { Height = extent }) };
@@ -170,7 +188,7 @@ public closed record View {
                 Menu = (Behavior.Menu + value.Commands.Filter(offered => !Behavior.Menu.Exists(held => held.Key == offered.Key))).Strict(),
                 Help = value.Refused.Map<View>(static error => new Text(error.Message) { Role = TypeRole.Note }) || Behavior.Help,
             },
-            Spoken = Spoken.Describing(value),
+            Accessibility = Accessibility.Describing(value),
         };
 
     // --- [RENDERING]
@@ -184,7 +202,7 @@ public closed record View {
 
     internal bool AcceptsBackground => this is not (Mark or Image);
 
-    internal bool Covers => this is Mark or Text or Glyph or Image or Native;
+    internal bool Covers => this is Mark or Text or Glyph or Image or Native or Canvas;
 
     internal bool Shrinks => this is Grid or List or Scroll or Plotted or Image;
 
@@ -197,7 +215,7 @@ public closed record View {
         => this switch {
             Mark { Figure: Figure.Label { Spans: var spans } } => new Text(spans),
             Text text => text,
-            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Glyph or Image or Native or Component => None,
+            Flex or Grid or List or Scroll or Layers or Arranged or Fitted or Overflowing or Opening or Plotted or Mark or Glyph or Image or Native or Canvas or Component => None,
         };
 
     internal Option<PhysicalAxis> MainAxis
@@ -207,7 +225,7 @@ public closed record View {
             Scroll { Axis: var axis } => axis,
             Overflowing { Axis: var axis } => axis,
             Fitted { Along: var along } => along,
-            Grid or Layers or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => None,
+            Grid or Layers or Arranged or Opening or Plotted or Mark or Text or Glyph or Image or Native or Canvas or Component => None,
         };
 
     internal Option<Figure> Traced => this is Mark { Figure: var figure } ? Some(figure) : None;
@@ -389,7 +407,7 @@ public closed record Trigger {
 
     internal bool AtPointer => this is Secondary;
 
-    internal Option<AccessRole> AnchorRole => this is Press ? Some(AccessRole.PopUpButton) : None;
+    internal Option<AccessibilityRole> AnchorRole => this is Press ? Some(AccessibilityRole.PopUpButton) : None;
 
     internal Option<NodaTime.Duration> Hovered
         => this switch {

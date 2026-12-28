@@ -80,12 +80,13 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Placeholder = Value.Mixed ? rules.Placeholder | Some("—") : rules.Placeholder,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with { Interaction = part },
-            Spoken = (Accessible.Derived with {
-                Role = AccessRole.TextBox,
+            Accessibility = new AccessibilityProperties {
+                Role = part.IsNone ? Some(AccessibilityRole.TextBox) : None,
                 Help = Value.Help || rules.Placeholder,
-                Value = secret ? None : Value.Value.Map<AccessValue>(static shown => new AccessValue.Text(shown)),
-                Text = part.IsSome ? None : new AccessText { ReadOnly = true, Secret = true, Placeholder = rules.Placeholder },
-            }).Describing(Value),
+                Value = secret ? None : Value.Value,
+                Secret = secret,
+                Placeholder = rules.Placeholder,
+            }.Describing(Value),
         };
         bool filled = Value.Value.Exists(static shown => shown.Length > 0);
         return new FieldFrame(Value, (Icon.Map<View>(static icon => new Glyph(icon)) || (search ? Some<View>(new Layers { Style = StyleRole.Magnifier }) : None)).ToSeq().Add(text)) {
@@ -112,7 +113,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
     internal static View Inline(View caption, Bound<string> text)
         => caption with {
             Behavior = caption.Behavior with { Interaction = new Interaction.Enter(text, new TextRules()) },
-            Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Label = text.Name, Value = text.Value.Map<AccessValue>(static held => new AccessValue.Text(held)) },
+            Accessibility = new() { Role = AccessibilityRole.TextBox, Label = text.Name, Value = text.Value },
         };
 
     internal static bool Masked<T>(Domain<T> domain, Option<ControlKind> kind) where T : notnull
