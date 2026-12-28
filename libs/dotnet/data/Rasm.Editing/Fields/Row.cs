@@ -18,7 +18,7 @@ public abstract record Row {
     public Seq<string> Terms { get; init; }
     public Option<Key> Key { get => field || Origin.Map(static held => held.Key) || Name.Map(static Key (name) => new Key.Named(name)); init; }
     public Option<Key> TemplateKey { get => field || Key; init; }
-    public Option<(Assembly Assembly, string Name)> Resource { get => field || Name.Map(name => (Home, name)); init; }
+    public Option<(Assembly Assembly, string Name)> Resource { get => field || Name.Map(name => (Assembly: Home, Name: name)); init; }
     public Option<Appearance> Appearance { get; init; }
 
     private protected Row() { }
