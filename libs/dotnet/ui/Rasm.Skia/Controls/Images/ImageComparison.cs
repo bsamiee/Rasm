@@ -85,8 +85,6 @@ public closed record ComparisonMode {
 }
 
 public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : View.Component {
-    internal delegate View Stage(Func<Option<ImageRendering>, View> pictured, Seq<View> dividers, Seq<View> captions);
-
     private static readonly StyleRole s_revealed = new();
     private static readonly StyleRole s_blended = new();
     private static readonly Shape s_rectangle = new Shape.Rounded();
@@ -129,7 +127,8 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
 
     // --- [MODES]
 
-    internal View Staged(BuildContext context, Option<Factor> aspect, bool mirrors, Func<ComparedPicture, Option<ImageRendering>, View> place, Stage stage) {
+    internal View Staged(BuildContext context, Option<Factor> aspect, bool mirrors, Func<ComparedPicture, Option<ImageRendering>, View> place,
+        Func<Func<Option<ImageRendering>, View>, Seq<View>, Seq<View>, View> stage) {
         Seq<(Key Key, ComparedPicture Picture)> pictures = Keyed;
         return (Shown, pictures) switch {
             (_, []) => Empty,

@@ -136,7 +136,7 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
         => Enter.Limited(Enter.Editor.Map(held => held.IsComposing ? held
                 : Enter.Text.Value.Filter(value => !string.Equals(value, held.Selection.Text, StringComparison.Ordinal)).Map(value => held.Synced(new TextSelection(value))).IfNone(held))
             .IfNone(() => new TextEditorState(Enter.Selection.Bind(static selection => selection.Value).Filter(selection => Enter.Text.Value == Some(selection.Text))
-                .IfNone(() => new TextSelection(Enter.Text.Value.IfNone(""))))));
+                .IfNone(() => Enter.Text.Value.Map(static value => new TextSelection(value)).IfNone(static () => new TextSelection(""))))));
 
     // --- [ANSWERS]
 

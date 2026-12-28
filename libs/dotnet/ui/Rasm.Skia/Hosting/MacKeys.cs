@@ -14,7 +14,7 @@ public static class MacKeys {
 
     [Description("The key an event struck, from its key code, its modifierFlags, its charactersIgnoringModifiers and its characters(byApplyingModifiers:). The last is asked under Command, where a layout without Latin letters types them")]
     public static Option<(KeyEquivalent Key, KeyModifiers Modifiers)> Stroke(ushort code, ulong flags, string? plain, Func<ulong, string?> applying)
-        => (Keypad(code) || toSeq(((flags & Command) is 0ul ? plain : applying(flags & (Command | Shift))) ?? "").Head.Map(Named))
+        => (Keypad(code) || Optional((flags & Command) is 0ul ? plain : applying(flags & (Command | Shift))).Bind(static typed => toSeq(typed).Head).Map(Named))
             .Map(key => (key, Modifiers(flags)));
 
     public static Option<KeyEquivalent> Keypad(ushort code)

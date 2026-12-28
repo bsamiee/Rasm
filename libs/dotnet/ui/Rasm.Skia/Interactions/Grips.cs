@@ -129,9 +129,7 @@ public static class Grips {
         };
 
         Option<Shares> Traded(Shares shares, Key key, Func<double, double> amount)
-            => from index in Index(key).Filter(held => held + 1 < shares.Rows.Count)
-               from traded in shares.Traded(index, amount(shares.Edges[index + 1]), least).ToOption()
-               select traded;
+            => Index(key).Filter(held => held + 1 < shares.Rows.Count).Bind(index => shares.Traded(index, amount(shares.Edges[index + 1]), least).ToOption());
     }
 
     // --- [FORMS]
