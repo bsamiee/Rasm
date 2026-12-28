@@ -98,7 +98,7 @@ class Jobs:
     def proceed(self) -> None:
         """Has the main loop take the next steps of the running job."""
         if self._queue:
-            self.addon.scheduler.repeat(self._advance, persistent=False)
+            self.addon.scheduler.repeat(self._advance, persistent=False, rendering=True)
 
     def wait(self, operator: bpy.types.Operator, context: bpy.types.Context, /) -> set["rna_enums.OperatorReturnItems"]:
         """Has an operator end the running job on the first timer event that finds nothing in its way, or at once where no window gives one."""
@@ -131,10 +131,18 @@ class Jobs:
         return self._ending is not None
 
     def _advance(self) -> Outcome[float | None]:
-        """Takes the steps of a twentieth of a second, one at least, so that many short ones wait for few redraws, and none more once one has started a render."""
+        """Takes the steps of a twentieth of a second, one at least, so that many short ones wait for few redraws, and none more once one has started a render.
+
+        A render is asked for on every pass of the main loop, as Blender saves a file on its own right after one, which then holds what the job has not put back.
+
+        Returns:
+            The seconds to the next pass, none where no job is left or an operator ends one.
+        """
         job, until = self.running, monotonic() + 0.05
         if job is None or self._waiting():
             return Ok(None)
+        if blocked():
+            return Ok(0.0)
         captured = job.captured
         with nullcontext() if captured is None else captured.override() or captured.override(editor=False) or nullcontext():
             while job.going and monotonic() < until and not blocked():

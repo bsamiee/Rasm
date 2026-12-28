@@ -241,7 +241,7 @@ def _closed(going: Generator[float], scope: ExitStack, /) -> None:
 
     def ended() -> float | None:
         if bpy.app.is_job_running("RENDER"):
-            return 0.1
+            return 0.0
         bpy_call("Render", going.close)
         bpy_call("Render", scope.close)
         return None

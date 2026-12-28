@@ -22,7 +22,7 @@ from rasm.datablocks.rna.descriptors import member_at
 from rasm.datablocks.rna.paths import joined
 from rasm.datablocks.rna.structs import path_from_id, RnaOwner, struct_at
 from rasm.datablocks.rna.values import Assignable, scalar_value
-from rasm.datablocks.rna.writes import put, traced, WriteReport
+from rasm.datablocks.rna.writes import noting, put, traced, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
@@ -84,10 +84,14 @@ class Change(msgspec.Struct, frozen=True):
 
 
 class Ledger(msgspec.Struct, frozen=True):
-    """Changes of each member in the order they were made, each resting on the one before, and the edits they belong to with the record each caller keeps."""
+    """Changes of each member in the order they were made, each resting on the one before, and the edits they belong to with the record each caller keeps.
+
+    `passing` are the edits of work that goes on, which end with the session at the latest.
+    """
 
     members: Mapping[Address, tuple[Change, ...]] = MappingProxyType({})
     edits: Mapping[Edit, object] = MappingProxyType({})
+    passing: frozenset[Edit] = frozenset()
 
     def without(self, gone: Collection[Edit], /) -> tuple["Ledger", Mapping[Address, Change]]:
         """Takes edits out.
@@ -96,7 +100,8 @@ class Ledger(msgspec.Struct, frozen=True):
             The edits that stay, and for each member no later change covers, the change its live value loses.
         """
         split = {at: parted(changes, gone) for at, changes in self.members.items()}
-        left = Ledger(members={at: kept for at, (kept, _) in split.items() if kept}, edits={edit: detail for edit, detail in self.edits.items() if edit not in gone})
+        edits = {edit: detail for edit, detail in self.edits.items() if edit not in gone}
+        left = Ledger(members={at: kept for at, (kept, _) in split.items() if kept}, edits=edits, passing=self.passing.intersection(edits))
         return left, {at: lost for at, (_, lost) in split.items() if lost is not None}
 
     def under(self, live: Mapping[Address, Held], /) -> "Ledger":
@@ -116,7 +121,7 @@ class Ledger(msgspec.Struct, frozen=True):
             return (*kept, change if lost is None else change.on(lost))
 
         members = dict(self.members) | {at: topped(at, change) for at, change in changes.items()}
-        return Ledger(members=members, edits={edit: None} | dict(self.edits) | ({} if detail is None else {edit: detail}))
+        return copy.replace(self, members=members, edits={edit: None} | dict(self.edits) | ({} if detail is None else {edit: detail}))
 
 
 class Stored(msgspec.Struct, frozen=True, array_like=True):
@@ -124,6 +129,7 @@ class Stored(msgspec.Struct, frozen=True, array_like=True):
 
     members: tuple[tuple[bpy.types.ID | None, str, tuple[Row, ...]], ...] = ()
     edits: tuple[tuple[Edit, object], ...] = ()
+    passing: tuple[Edit, ...] = ()
 
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -205,7 +211,8 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
                 case Error(faults), _:
                     return Error((faults[0], *faults[1:], *put_back(held, before).swap().default_value(())))
                 case _, ExitStack() as rollback:
-                    rollback.callback(lambda: report(put_back(held, before)))
+                    stands = ledger()
+                    rollback.callback(lambda: report(put_back(held, before) if ledger() == stands else ledger().bind(lambda now: withdrawn(now, {edit})).map(lambda _: None)))
                 case _:
                     pass
             return Ok(done)
@@ -228,25 +235,51 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
 
         def reverted(held: Ledger) -> Outcome[WriteReport | None]:
             gone = {other for other in held.edits if other == edit or other[1] is None or struct_at(other[1], other[2]).is_none()}
-            if not gone:
-                return Ok(None)
-            live = {at: value for at, changes in held.members.items() if any(change.edit in gone for change in changes) for value in held_at(*at).to_list()}
-            _, found = held.without(gone)
-            left, released = held.under(live).without(gone)
-            wanted = {at: change.undone(live[at]) for at, change in released.items() if at in live}
-            computed = {at: animated(*at) for at in live}
-            if scope is not None:
-                scope.callback(lambda: report(put_back(held, live)))
-            done = put({at: value for at, value in wanted.items() if value != live[at]})
-            for block in dict.fromkeys(block for (block, _), elements in computed.items() if elements and isinstance(block, bpy.types.ID)):
-                block.update_tag(refresh={"TIME"})
-                block.update_tag()
-            kept = (at for at, change in found.items() if not change.reset and at in live and changed_since(change, live[at], computed[at]))
-            lost = (at for at, change in released.items() if at not in live or (change.origin is Origin.BLOCK and change.before is None))
-            answer = copy.replace(done, kept=tuple(map(full_path, kept)), skipped=(*done.skipped, *map(full_path, lost)))
-            return done.outcome.bind(lambda _: keep(left)).map(lambda _: answer)
+            return withdrawn(held, gone, scope=scope, report=report) if gone else Ok(None)
 
         return ledger().bind(reverted)
+
+
+def passing[T](holder: Holder, change: Callable[[], Outcome[T]], /, *, scope: ExitStack, report: Callable[[Outcome[None]], object] = unwrap) -> Outcome[T]:
+    """Makes changes the scope takes back, and has the record know of them until then, for work that goes on while people do.
+
+    A file saved meanwhile holds them, and so does an undo step that somebody's edit stores. As either comes back, `settle_edits` takes them out of it.
+
+    Returns:
+        What the changes return, or their faults.
+    """
+    edit: Edit = "passing", holder.id_data, path_from_id(holder).default_value("")
+
+    def made(earlier: Ledger) -> Outcome[T]:
+        with noting() as before:
+            answer = change()
+        return answer.bind(partial(recorded, earlier, canonical(before)))
+
+    def recorded(earlier: Ledger, before: Mapping[Address, Held], value: T) -> Outcome[T]:
+        changes = {at: Change(edit, prior, after, Origin.of(at, prior), reset=False) for at, prior in before.items() for after in held_at(*at).to_list() if after != prior}
+        scope.callback(lambda: report(ledger().bind(lambda held: keep(held.without({edit})[0]))))
+        return ledger().bind(lambda held: keep(copy.replace(held.stacked(edit, changes, None), passing=held.passing | {edit} | (held.edits.keys() - earlier.edits.keys())))).map(lambda _: value)
+
+    return ledger().bind(made)
+
+
+def withdrawn(held: Ledger, gone: Collection[Edit], /, *, scope: ExitStack | None = None, report: Callable[[Outcome[None]], object] = unwrap) -> Outcome[WriteReport]:
+    """Takes edits out of the file, each member returning to what those that stay hold it at. A refused value leaves the record as it was."""
+    live = {at: value for at, changes in held.members.items() if any(change.edit in gone for change in changes) for value in held_at(*at).to_list()}
+    _, found = held.without(gone)
+    left, released = held.under(live).without(gone)
+    wanted = {at: change.undone(live[at]) for at, change in released.items() if at in live}
+    computed = {at: animated(*at) for at in live}
+    if scope is not None:
+        scope.callback(lambda: report(put_back(held, live)))
+    done = put({at: value for at, value in wanted.items() if value != live[at]})
+    for block in dict.fromkeys(block for (block, _), elements in computed.items() if elements and isinstance(block, bpy.types.ID)):
+        block.update_tag(refresh={"TIME"})
+        block.update_tag()
+    kept = (at for at, change in found.items() if not change.reset and at in live and changed_since(change, live[at], computed[at]))
+    lost = (at for at, change in released.items() if at not in live or (change.origin is Origin.BLOCK and change.before is None))
+    answer = copy.replace(done, kept=tuple(map(full_path, kept)), skipped=(*done.skipped, *map(full_path, lost)))
+    return done.outcome.bind(lambda _: keep(left)).map(lambda _: answer)
 
 
 # --- [LEDGER]
@@ -261,7 +294,9 @@ def ledger() -> Outcome[Ledger]:
         return at, Change(edit, library_value(*at).default_value(held) if origin is Origin.LIBRARY else held, decoded(after), origin, reset)
 
     def read(stored: Stored) -> Ledger:
-        return Ledger(members=grouped(change((block, path), row) for block, path, rows in stored.members if block is not None for row in rows), edits=dict(stored.edits))
+        return Ledger(
+            members=grouped(change((block, path), row) for block, path, rows in stored.members if block is not None for row in rows), edits=dict(stored.edits), passing=frozenset(stored.passing)
+        )
 
     return STORE.find(NAMESPACE).map(RECORD.read).default_value(Ok(NOTHING)).map(lambda held: held.map(read).default_with(Ledger))
 
@@ -275,7 +310,7 @@ def keep(held: Ledger, /) -> Outcome[None]:
         for (block, path), changes in held.members.items()
         if isinstance(block, bpy.types.ID)
     )
-    stored = Stored(members=members, edits=tuple(held.edits.items()))
+    stored = Stored(members=members, edits=tuple(held.edits.items()), passing=tuple(held.passing))
     return STORE.acquire(NAMESPACE, lambda: bpy_call(STORE, bpy.data.collections.new, f".{STORE.key}"), fill=lambda store: RECORD.write(store, stored).map(lambda _: store)).map(lambda _: None)
 
 
@@ -294,17 +329,12 @@ def parted(changes: tuple[Change, ...], gone: Collection[Edit], /) -> tuple[tupl
     return kept, lost
 
 
-# --- [LINKED]
+# --- [SETTLING]
 
 
 @contextmanager
-def linked_edits(report: Callable[[Outcome[None]], object], /) -> Generator[None]:
-    """Keeps linked data-blocks in step with the record for the scope, for the edits of every tool.
-
-    An undo takes the record back with the file and leaves linked data-blocks as they are, and a file opens with its record over what the libraries hold.
-    So a member whose edit is gone goes back to what it held, and one whose edit is there again gets it again. What someone changed since stays.
-    `report` takes the outcome of each event.
-    """
+def settling_edits(report: Callable[[Outcome[None]], object], /) -> Generator[None]:
+    """Runs `settle_edits` after each undo, redo and file that opens for the scope, `report` taking the outcome of each."""
     noted: dict[LinkedMember, Change] = {}
     events = bpy.app.handlers
 
@@ -315,7 +345,7 @@ def linked_edits(report: Callable[[Outcome[None]], object], /) -> Generator[None
     def settle(*_: object) -> None:
         before = noted.copy()
         noted.clear()
-        report(settle_linked_edits(before))
+        report(settle_edits(before))
 
     with ExitStack() as scope:
         for heard in (note, settle):
@@ -336,8 +366,16 @@ def linked_changes(held: Ledger, /) -> dict[LinkedMember, Change]:
     return {(IdReference.of(block), path): copy.replace(change, edit=("", None, "")) for block, path, change in whole if change is not None}
 
 
-def settle_linked_edits(before: Mapping[LinkedMember, Change] = MappingProxyType({}), /) -> Outcome[None]:
-    """Brings each linked member whose edits are others than before to what it holds with those of the file, every one of them where a file has just opened."""
+def settle_edits(before: Mapping[LinkedMember, Change] = MappingProxyType({}), /) -> Outcome[None]:
+    """Brings a file that came back in step with its record, `before` what the edits did to linked members ahead of an undo, nothing where a file has just opened.
+
+    An undo takes the record back with the file and leaves linked data-blocks as they are, and a file opens with its record over what the libraries hold.
+    So a member whose edit is gone goes back to what it held, and one whose edit is there again gets it again. What someone changed since stays.
+    Edits of work that went on as the file was saved, or as the undo step was stored, are taken out.
+
+    Returns:
+        Nothing, or the faults of a record that cannot be read and of values Blender refused.
+    """
 
     def settled(after: Mapping[LinkedMember, Change]) -> Outcome[None]:
         moved = tuple(at for at in before.keys() | after.keys() if before.get(at) != after.get(at))
@@ -351,7 +389,10 @@ def settle_linked_edits(before: Mapping[LinkedMember, Change] = MappingProxyType
         live = ((at, (blocks[at[0]], at[1]), held) for at in moved if at[0] in blocks for held in held_at(blocks[at[0]], at[1]).to_list())
         return put({place: value for at, place, held in live if (value := restated(at, held)) != held}).outcome
 
-    return ledger().map(linked_changes).bind(settled)
+    def ended(held: Ledger) -> Outcome[None]:
+        return withdrawn(held, held.passing).map(lambda _: None) if held.passing else Ok(None)
+
+    return ledger().map(linked_changes).bind(settled).bind(lambda _: ledger()).bind(ended)
 
 
 # --- [MEMBERS]
@@ -432,4 +473,4 @@ def decoded(value: object, /) -> Held:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RevertibleEdit", "linked_edits", "settle_linked_edits"]
+__all__ = ["RevertibleEdit", "passing", "settle_edits", "settling_edits"]

@@ -23,6 +23,7 @@ from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment, RetentionSettings
 from rasm.addons.settings.presets import Preset
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.scopes import Scenes
 from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -30,6 +31,7 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.datablocks.snapshots.recovery import passing
 from rasm.records.faults import combined, completed, Outcome
 from rasm.records.history import Retention
 from rasm.records.progress import continued, within
@@ -37,7 +39,7 @@ from rasm.records.transactions import commit
 from rasm.render.capture.results import RENDERS
 from rasm.render.capture.slots import added_slot
 from rasm.render.execution.preflight import preflight
-from rasm.render.execution.render import awaited, driven, held_call, NATIVE_RENDERER, NativeRender, RenderCall, Renderer, RenderSteps
+from rasm.render.execution.render import awaited, driven, NATIVE_RENDERER, NativeRender, RenderCall, Renderer, RenderSteps
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.selection import layer_of
@@ -125,8 +127,9 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 shown = yield NativeRender(scene=scene, operator=bpy.ops.render.opengl, properties={"animation": not still, "write_still": still and bool(part.write)}, instant=still, silent=not still)
                 return shown.bind(lambda _: RENDERS[call.addon].read_active(scene, effects))
 
-            with held_call(scene, part) as ready:
-                return (yield from continued(ready.map(lambda _: viewport_effects(call.context, scene)), drawn))
+            with ExitStack() as scope:
+                SceneFrame.preserve(scope, scene)
+                return (yield from drawn(viewport_effects(call.context, scene)))
 
         return (yield from self._launched(call, viewport, None))
 
@@ -148,8 +151,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def ready(held: ExitStack, rollback: ExitStack, override: RenderOverride, path: OutputPath) -> Outcome[None]:
                 snapshot = TargetSlot[launch.slot] is TargetSlot.SNAPSHOT
                 return (
-                    overridden(held, override)
-                    .bind(lambda _: FileOutputs.set_up(addon, scene, path, scope=held))
+                    passing(scene, lambda: overridden(held, override).bind(lambda _: FileOutputs.set_up(addon, scene, path, scope=held)), scope=held)
                     .bind(lambda _: added_slot(rollback, scene, f"{member} v{path.version}") if snapshot else Ok(None))
                     .bind(lambda _: preflight(scene))
                 )

@@ -18,7 +18,7 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.datablocks.rna.writes import write
-from rasm.datablocks.snapshots.recovery import settle_linked_edits
+from rasm.datablocks.snapshots.recovery import settle_edits
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import remove_folder
 from rasm.render.capture.results import Queued, Renders
@@ -125,7 +125,7 @@ def open_batch(delivery: FrameDelivery, batch: Batch, /, *, temporal: Blend | No
         """Keeps the scene the renderer has read between the tiles of a frame."""
         return accumulated(write(source.render, {"use_persistent_data": True}) for source in rendered_scenes(scene) if job.tile is not None).map(lambda _: scene)
 
-    return combined(settle_linked_edits().bind(lambda _: scene_of(job.scene)).bind(kept), _pass_source(batch, temporal)).map(opened)
+    return combined(settle_edits().bind(lambda _: scene_of(job.scene)).bind(kept), _pass_source(batch, temporal)).map(opened)
 
 
 def _wanted(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Outcome[RenderCall]:
