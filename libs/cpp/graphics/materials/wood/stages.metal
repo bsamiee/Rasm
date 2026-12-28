@@ -5,7 +5,6 @@
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/parameter.h"
 #include "log.h"
-#include "nailing.h"
 #include "panels.h"
 #include "sawing.h"
 
