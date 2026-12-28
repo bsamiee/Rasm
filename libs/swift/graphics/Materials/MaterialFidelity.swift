@@ -76,6 +76,10 @@ struct MaterialFindings: Sendable {
         channels.values.filter { channel in channel.isStored && matters(channel) }.map(\.property).sorted { one, other in one.rawValue < other.rawValue }
     }
 
+    var varying: [material_property] {
+        channels.values.filter { channel in channel.isStored && varies(channel.property) }.map(\.property).sorted { one, other in one.rawValue < other.rawValue }
+    }
+
     func range(_ property: material_property, lane: Int) -> ClosedRange<Float> {
         let index = Int(property.rawValue) + lane
         let (least, most) = (measure.least.float(at: index), measure.most.float(at: index))

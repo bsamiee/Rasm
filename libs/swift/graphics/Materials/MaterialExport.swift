@@ -3,11 +3,14 @@ internal import Concurrency
 internal import CoreGraphics
 public import Foundation
 internal import ImageIO
+internal import Imaging
 public import MaterialsLayout
 @unsafe @preconcurrency internal import Metal
+internal import OrderedCollections
 public import Rendering
 internal import ShadingLayout
 internal import UniformTypeIdentifiers
+internal import zlib
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -109,6 +112,24 @@ extension MaterialBake {
         }
     }
 
+    @concurrent public func writeProperties(to url: URL, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
+        let found = try await findings()
+        let varying = found.varying
+        let properties = varying.isEmpty ? [.base] : varying
+        let channels = properties.compactMap { property in found.channels[property] }
+        let layers = channels.map { channel in
+            OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes)))
+        }
+        let described = try RenderingError.bridging(as: { .exportFailed($0) }) { try JSONEncoder().encode(channels.map(MaterialFindings.Description.init)) }
+        let stated = [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil, omitting: Set(properties))
+        let file = OpenEXR(width: domain.width, height: domain.height, layers: layers, attributes: OrderedDictionary(uniqueKeysWithValues: stated))
+        try await file.write(to: url, linesAtOnce: linesAtOnce) { lines async throws(RenderingError) in
+            let band = try await band(lines, of: properties)
+            await progress?(Double(lines.upperBound) / Double(domain.height))
+            return properties.map { property in band.values[property] ?? [] }
+        }
+    }
+
     // --- [READING]
 
     func findings() async throws(RenderingError) -> MaterialFindings {
@@ -130,20 +151,23 @@ extension MaterialBake {
     func bands(
         of properties: some Collection<material_property>, progress: (@Sendable (Double) async -> Void)? = nil, _ body: (PropertyBand) throws(RenderingError) -> Void
     ) async throws(RenderingError) {
-        let (width, height) = (domain.width, domain.height)
-        let step = min(height, max(1, (1 << 20) / width))
-        try await stride(from: 0, to: height, by: step).async.forEach { start async throws(RenderingError) in
-            let lines = start..<min(height, start + step)
-            let textures = try properties.map { property throws(RenderingError) in
-                let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: width, height: lines.count, mipmapped: false)
-                (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .shared)
-                return (property: property, texture: try library.device.texture(descriptor))
-            }
-            try await write(Window(planes: textures.map { held in Plane(held.property, into: held.texture) }, first: .init(x: 0, y: UInt32(start))))
-            let values = textures.map { held in (held.property, held.texture.texels) }
-            try body(PropertyBand(lines: lines, width: width, values: Dictionary(uniqueKeysWithValues: values)))
-            await progress?(Double(lines.upperBound) / Double(height))
+        try await stride(from: 0, to: domain.height, by: linesAtOnce).async.forEach { start async throws(RenderingError) in
+            let lines = start..<min(domain.height, start + linesAtOnce)
+            try body(try await band(lines, of: properties))
+            await progress?(Double(lines.upperBound) / Double(domain.height))
         }
+    }
+
+    private var linesAtOnce: Int { max(1, (1 << 20) / domain.width / 16) * 16 }
+
+    private func band(_ lines: Range<Int>, of properties: some Collection<material_property>) async throws(RenderingError) -> PropertyBand {
+        let textures = try Set(properties).map { property throws(RenderingError) in
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: domain.width, height: lines.count, mipmapped: false)
+            (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .shared)
+            return (property: property, texture: try library.device.texture(descriptor))
+        }
+        try await write(Window(planes: textures.map { held in Plane(held.property, into: held.texture) }, first: .init(x: 0, y: UInt32(lines.lowerBound))))
+        return PropertyBand(lines: lines, width: domain.width, values: Dictionary(uniqueKeysWithValues: textures.map { held in (held.property, held.texture.texels) }))
     }
 }
 
@@ -160,6 +184,16 @@ extension MTLTexture {
 // --- [FIELDS] --------------------------------------------------------------------------
 
 extension MaterialFindings {
+    fileprivate struct Description: Encodable {
+        let name: String
+        let exchange: String
+        let meaning: String
+        let code: String
+        let lanes: Int
+
+        init(_ channel: MaterialLibrary.Channel) { (name, exchange, meaning, code, lanes) = (channel.name, channel.exchange, channel.meaning, channel.code, channel.lanes) }
+    }
+
     fileprivate func limits(of lane: TextureProfile.Lane, isColor: Bool) -> ClosedRange<Float>? {
         channels[lane.property].flatMap { channel in
             let isBounded = channel.limits.lowerBound > -.greatestFiniteMagnitude && channel.limits.upperBound < .greatestFiniteMagnitude
@@ -172,8 +206,9 @@ extension MaterialFindings {
         }
     }
 
-    fileprivate func fields(over domain: MaterialProgram.Domain, white: Float?) -> [(String, String)] {
-        let stated = channels.values.filter(\.isStored).sorted { one, other in one.property.rawValue < other.property.rawValue }.map { channel in
+    fileprivate func fields(over domain: MaterialProgram.Domain, white: Float?, omitting written: Set<material_property> = []) -> [(String, String)] {
+        let kept = channels.values.filter { channel in channel.isStored && !written.contains(channel.property) }
+        let stated = kept.sorted { one, other in one.property.rawValue < other.property.rawValue }.map { channel in
             (channel: channel, lanes: (0..<channel.lanes).map { lane in constant(channel.property, lane: lane) })
         }
         let whole = stated.filter { row in !row.lanes.contains(nil) }.map { row in "\"\(row.channel.exchange)\":[\(row.lanes.compactMap(\.self).map(\.json).joined(separator: ","))]" }
@@ -210,8 +245,6 @@ extension metal_wrap_mode_code {
 // --- [PNG] -----------------------------------------------------------------------------
 
 extension Data {
-    private static let checks: [UInt32] = (0..<256).map { seed in (0..<8).reduce(UInt32(seed)) { held, _ in held & 1 == 0 ? held >> 1 : 0xEDB8_8320 ^ (held >> 1) } }
-
     fileprivate func stating(_ fields: [(String, String)], pixelsPerMeter density: UInt32) -> Data {
         let header = 33
         let scale = density == 0 ? Data() : Self.chunk("pHYs", density.bytes + density.bytes + [1])
@@ -221,8 +254,8 @@ extension Data {
 
     private static func chunk(_ type: String, _ content: [UInt8]) -> Data {
         let body = Array(type.utf8) + content
-        let check = ~body.reduce(UInt32.max) { held, byte in checks[Int((held ^ UInt32(byte)) & 0xFF)] ^ (held >> 8) }
-        return Data(UInt32(content.count).bytes + body + check.bytes)
+        let check = unsafe crc32(0, body, uInt(body.count))
+        return Data(UInt32(content.count).bytes + body + UInt32(truncatingIfNeeded: check).bytes)
     }
 }
 
