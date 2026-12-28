@@ -153,7 +153,10 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
         return form.marked(exposed, wall, packed.covered) >> layers >> ties;
     };
     const Surface_state ground = form.transfer > 0.0F ? substrate.with<&Surface_state::stock, &Surface_state::period>(site_in_view(substrate), period) : substrate;
-    const auto cracked = [&] { return fractured(settlement, ground, rammed); };
+    const auto cracked = [&] {
+        const Fractured crack = fractures(settlement, ground);
+        return settlement.sealed(rammed(settlement.parted(ground, crack)), ground, filled(settlement, crack));
+    };
     return mixes.count == 0U ? substrate : settlement.network.aperture > 0.0F && settlement.network.active() ? cracked() : rammed(ground);
 }
 

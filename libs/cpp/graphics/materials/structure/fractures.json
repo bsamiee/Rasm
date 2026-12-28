@@ -206,10 +206,35 @@
             "fields": { "repointed": { "stage": "field_ramp", "start": [1.4912, -0.5792, 0.0], "end": [1.5844, -0.6154, 0.0] } },
             "stages": [
                 { "stage": "material_fired_clay", "base": "handmade" },
-                { "stage": "material_pointing", "base": "lime", "adhesion": { "field": "repointed", "knots": [[0.0, 0.2], [1.0, 1.3]], "blend": "linear", "lane": "share" } },
+                {
+                    "stage": "material_pointing",
+                    "base": "lime",
+                    "adhesion": {
+                        "field": "repointed",
+                        "knots": [
+                            [0.0, 0.2],
+                            [1.0, 1.3]
+                        ],
+                        "blend": "linear",
+                        "lane": "share"
+                    }
+                },
                 { "stage": "material_fractures", "name": "first_settling", "base": "settlement", "network": { "attitude": { "strike": 1.2 }, "spacing": 3.0, "length": 12.0, "turn": 0.0, "spread": 0.0, "share": 1.0, "seed": 5 }, "filling": "pointed", "chips": { "share": 0.0 } },
                 { "stage": "material_fractures", "name": "second_settling", "base": "settlement", "network": { "attitude": { "strike": 1.2 }, "spacing": 3.6, "length": 12.0, "turn": 0.0, "spread": 0.0, "share": 1.0, "aperture": 0.007, "seed": 14 }, "motion": { "offset": 0.012 } },
-                { "stage": "material_chipping", "name": "knock", "base": "tumbled", "share": { "field": { "stage": "field_ramp", "shape": "radial", "start": [2.36, 1.2, 0.0], "end": [2.46, 1.2, 0.0] }, "knots": [[0.5, 0.85], [1.3, 0.0]], "blend": "linear", "lane": "share" } }
+                {
+                    "stage": "material_chipping",
+                    "name": "knock",
+                    "base": "tumbled",
+                    "share": {
+                        "field": { "stage": "field_ramp", "shape": "radial", "start": [2.36, 1.2, 0.0], "end": [2.46, 1.2, 0.0] },
+                        "knots": [
+                            [0.5, 0.85],
+                            [1.3, 0.0]
+                        ],
+                        "blend": "linear",
+                        "lane": "share"
+                    }
+                }
             ]
         },
         "slab_in_three_events": {
@@ -245,7 +270,21 @@
                     "chips": { "share": 0.85, "size": 0.004, "slope": 0.25, "jag": 0.2, "hurst": 0.8, "gathering": 0.0004, "halvings": 1 },
                     "star": { "base": "stone", "center": [0.13, 0.08], "radials": 6, "forks": 1, "forking": 0.05, "first": 0.05, "growth": 2.0, "concentric": 0.5, "chord": 0.4, "arc": 1.6 }
                 },
-                { "stage": "material_layer", "name": "gold", "share": { "field": { "stage": "material_reading", "property": "worn" }, "knots": [[0.0001, 0.0], [0.0002, 1.0]], "blend": "linear" }, "thickness": 0.0002, "leveling": 1.0, "with": [{ "stage": "material_alloy", "base": "gold" }] }
+                {
+                    "stage": "material_layer",
+                    "name": "gold",
+                    "share": {
+                        "field": { "stage": "material_reading", "property": "worn" },
+                        "knots": [
+                            [0.0001, 0.0],
+                            [0.0002, 1.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.0002,
+                    "leveling": 1.0,
+                    "with": [{ "stage": "material_alloy", "base": "gold" }]
+                }
             ]
         }
     }

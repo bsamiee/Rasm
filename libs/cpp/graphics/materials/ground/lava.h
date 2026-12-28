@@ -100,7 +100,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
             beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear, &Surface_state::pieces>(flow, Dual<2>(), Dual<2>(), 0.0F, Surface_pieces{});
         const material_fractures network = cracked ? cracks.cracks(depth, piece.name) : material_fractures{};
         const Fractured found = cracked ? cracks.split(network, bare, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
-        const Surface_state cooled = cracked ? fractured(network, found, bare, skinned) : skinned(bare);
+        const Surface_state cooled = cracked ? network.sealed(skinned(network.parted(bare, found)), bare, filled(network, found)) : skinned(bare);
 
         const float thinned = metal::mix(thinnest, 1.0F, crest.value);
         const float face = skin_temperature(hours * thinned * thinned);

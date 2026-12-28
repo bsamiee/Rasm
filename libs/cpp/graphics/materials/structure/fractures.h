@@ -66,8 +66,6 @@ typedef struct SUBJECT(pattern) material_fracture_filling {
 #ifdef __METAL_VERSION__
     auto healed() const -> bool { return body.stated() && rise >= 0.0F && open <= 0.0F; }
 
-    auto floor() const -> float { return metal::max(-rise, 0.0F); }
-
     auto bead_width() const -> float { return bead / 8.0F; }
 
     auto feathered_share() const -> float { return band > 0.0F ? feathering : 0.0F; }
@@ -103,7 +101,7 @@ typedef struct SUBJECT(pattern) material_fracture_network {
     float taper PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Exponent of closing toward an end or a fracture that stayed shut, 0.5 for an elastic crack, 0 for a blunt end") USUAL(0.3F, 1.0F);
     float flare PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Opening a sheet gains toward one end and loses toward the other, over that of its middle, 0 for ends alike");
     float ligament PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length a sheet has yet to run. A later stage with the same seed and less of it runs the same line on");
-    float step PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Sideways offset between segments of a sheet");
+    float step PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Sideways offset between segments of a sheet, which thin out toward each other the farther apart they lie") USUAL(0.0F, 0.3F);
     float segment PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of a segment, 0 for an unbroken sheet") USUAL(0.02F, 0.5F);
     uint32_t branches PARAMETER(parameter_unit_one, 0, material_fracture_branches, "Branches of each sheet");
     float branch_angle PARAMETER(parameter_unit_radian, 0.0F, 1.2F, "Angle a branch leaves its sheet at");
@@ -139,10 +137,6 @@ typedef struct SUBJECT(pattern) material_fracture_network {
 
     auto spaced(const float scale) const -> material_fracture_network;
 
-    auto sheet_limit() const -> float { return 0.125F * spacing; }
-
-    auto fragment_limit() const -> float { return 0.25F * metal::min(spacing, length); }
-
 #endif
 } material_fracture_network;
 
@@ -167,9 +161,11 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_fractures {
 #ifdef __METAL_VERSION__
     auto loose() const -> bool { return network.divides() && (motion.rise + motion.tilt > 0.0F || lift.stated()); }
 
-    auto wall() const -> float { return filling.open <= 0.0F ? filling.floor() : network.closing > 0.0F ? network.depth : 0.0F; }
+    auto wall() const -> float { return filling.open <= 0.0F ? metal::max(-filling.rise, 0.0F) : network.closing > 0.0F ? network.depth : 0.0F; }
 
     auto parted(const Surface_state held, const struct Fractured& found) const -> Surface_state;
+
+    auto sealed(const Surface_state body, const Surface_state before, const struct Filled vein) const -> Surface_state;
 
     auto finished(const Surface_state held, const Surface_state found, const struct Fractured& crack, const Dual<2> scale) const -> Surface_state;
 #endif
@@ -696,7 +692,7 @@ template <typename State, typename Step>
     const float scale = metal::powr(ratio, float(generation));
     const float3 size = scale * set.size();
     const Fracture_frame frame = open_frame.closed(size);
-    const float limit = scale * set.sheet_limit();
+    const float limit = 0.125F * size.x;
     const float3 held = float3(size > 0.0F);
     const float3 at = frame.at * frame.density / scale;
     const uint seed = branch(frame.seed, first_sheet + generation);
@@ -738,10 +734,11 @@ template <typename State, typename Step>
                 const float whole = metal::floor(section);
                 const auto offset = [&](const float end) { return shifting * (unit_draws(int4(key.x, int(whole + end), key.y, offset_of_segment), seed).x - 0.5F); };
                 const float2 ends(offset(0.0F), offset(1.0F));
-                const float jog = metal::saturate((section - whole - 1.0F) / crossing + 1.0F);
-                return float2(metal::mix(ends.x, ends.y, jog), (ends.y - ends.x) * float(jog > 0.0F && jog < 1.0F) / (crossing * segment));
+                const float over = metal::saturate((section - whole - 1.0F) / crossing + 1.0F);
+                const float steep = (ends.y - ends.x) / (crossing * segment);
+                return float3(metal::mix(ends.x, ends.y, over), steep * float(over > 0.0F && over < 1.0F), 1.0F - 4.0F * over * (1.0F - over) * metal::min(metal::abs(steep), 1.0F));
             };
-            const float2 jog = shifting * set.segment > 0.0F ? stepped() : float2(0.0F);
+            const float3 jog = shifting * set.segment > 0.0F ? stepped() : float3(0.0F, 0.0F, 1.0F);
             const float flaw = set.ligament * (2.0F * draw.z - 1.0F);
             const float inverse = 1.0F / (half_length * run_out);
             const auto sheet = [&](const float2 to) -> Fracture_course {
@@ -750,8 +747,8 @@ template <typename State, typename Step>
                 return {
                     to.x * (0.5F * bow * to.x + tilt) + to.y * dip + jog.x + middle,
                     to.x * bow + tilt + jog.y,
-                    1.0F - deep * deep - level * level,
-                    float2(level * inverse, deep * shallow) * -2.0F,
+                    (1.0F - deep * deep - level * level) * jog.z,
+                    float2(level * inverse, deep * shallow) * (-2.0F * jog.z),
                     level * set.flare + 1.0F,
                     inverse * set.flare
                 };
@@ -836,7 +833,7 @@ template <typename State, typename Step>
             const Fracture_approach near = frame.approached(route,
                 offside,
                 gradient,
-                {.shut = shut, .breadth = breadth, .limit = extent * set.fragment_limit(), .span = span, .extent = extent, .pinch = 0.5F * span, .open = openness(frame, name, span), .name = name});
+                {.shut = shut, .breadth = breadth, .limit = 0.25F * span, .span = span, .extent = extent, .pinch = 0.5F * span, .open = openness(frame, name, span), .name = name});
             const bool parted = !set.banded() && span >= shortest && unit_draws(uint2(name)).x <= set.share;
             const float2 swerve = parted && bending > 0.0F ? swerved(near.line.distance / bending) : float2(0.0F);
             const float3 pole = safe_normalize(route.side * gradient);
@@ -1275,15 +1272,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     return held.with<&Surface_state::site, &Surface_state::stock, &Surface_state::pieces>(moved, found.stock, parted_by(*this, held.pieces, found));
 }
 
-template <typename Older>
-[[gnu::always_inline]] static inline auto fractured(const material_fractures& set, const Fractured& found, const Surface_state& held, const Older older, const Dual<2> scale = 1.0F) -> Surface_state {
-    const Surface_state host = older(set.parted(held, found));
-    return mineralized(host.with<&Surface_state::site, &Surface_state::stock>(held.site, held.stock), filled(set, found, scale), uint2(1U, 2U));
-}
-
-template <typename Older>
-[[gnu::always_inline]] static inline auto fractured(const material_fractures& set, const Surface_state& held, const Older older, const Dual<2> scale = 1.0F) -> Surface_state {
-    return fractured(set, fractures(set, held, scale), held, older, scale);
+[[gnu::always_inline]] inline auto material_fractures::sealed(const Surface_state body, const Surface_state before, const Filled vein) const -> Surface_state {
+    return mineralized(body, vein, uint2(1U, 2U)).with<&Surface_state::site, &Surface_state::stock>(before.site, before.stock);
 }
 
 [[gnu::always_inline]] inline auto material_fractures::lost(const Surface_state held) const -> Surface_loss {
@@ -1292,8 +1282,7 @@ template <typename Older>
 }
 
 [[gnu::always_inline]] inline auto material_fractures::finished(const Surface_state held, const Surface_state found, const Fractured& crack, const Dual<2> scale) const -> Surface_state {
-    return mineralized(held, with<&Filled::taken>(filled(*this, crack, scale), Dual<2>()), uint2(1U, 2U))
-        .with<&Surface_state::site, &Surface_state::stock, &Surface_state::pieces>(found.site, found.stock, parted_by(*this, held.pieces, crack));
+    return sealed(held, found, with<&Filled::taken>(filled(*this, crack, scale), Dual<2>())).with<&Surface_state::pieces>(parted_by(*this, held.pieces, crack));
 }
 
 [[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held, const Surface_state found) const -> Surface_state {
