@@ -57,13 +57,19 @@ auto transcode_text(std::span<const From> input, Allocate allocate) {
     const auto convert = [input](std::span<To> target) -> std::expected<std::size_t, Rhino_error> {
         constexpr unsigned int malformed_arguments = 1U;
         constexpr unsigned int insufficient_capacity = 2U;
-        const auto& repair = ON_UnicodeErrorParameters::MaskErrors;
         unsigned int status{};
         const From* next = input.data();
-        const int produced =
-            input.empty()
-                ? 0
-                : std::invoke(Convert, 0, input.data(), static_cast<int>(input.size()), target.data(), static_cast<int>(target.size()), &status, repair.m_error_mask, repair.m_error_code_point, &next);
+        const int produced = input.empty() ? 0
+                                           : std::invoke(Convert,
+                                                 0,
+                                                 input.data(),
+                                                 static_cast<int>(input.size()),
+                                                 target.data(),
+                                                 static_cast<int>(target.size()),
+                                                 &status,
+                                                 ON_UnicodeErrorParameters::MaskErrors.m_error_mask,
+                                                 ON_UnicodeErrorParameters::MaskErrors.m_error_code_point,
+                                                 &next);
         return require((status & (malformed_arguments | insufficient_capacity)) == 0U && next == std::to_address(input.end()), Rhino_error::invalid).transform([produced] {
             return static_cast<std::size_t>(produced);
         });
