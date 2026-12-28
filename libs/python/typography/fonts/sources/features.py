@@ -88,7 +88,7 @@ class _LayoutBuilder(Builder):
 
     @override
     def buildLookups_(self, tag: str) -> list[BaseTable]:
-        """Counts ten bytes for the head of each lookup and ten for each subtable in an extension of its own, one for every lookup without rules in context, and leaves the last 4 KB of the reach to what those hold themselves. Past that, rules that name equal or disjoint classes take one subtable by class, and where those are too many as well, rules in a row take one by the parts their classes share."""
+        """Counts ten bytes for each lookup and each subtable and leaves 4 KB to the lookups without rules in context. Rules past that share subtables by their classes, and by the parts of those where the classes alone leave too many."""
         lookups = [lookup for lookup in self.lookups_ if lookup.table == tag]
         contextual = [lookup for lookup in lookups if isinstance(lookup, ChainContextSubstBuilder | ChainContextPosBuilder)]
 
