@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -575,13 +576,13 @@ auto timed_deck(const effect_cloud_deck& deck, float time, float paces = 0.0F) -
         const auto bend = density.bend_reach > 0.0F ? imaging_noise_rate(density.bend) : 0.0F;
         const auto rate = std::max(body, bend);
         const auto period = body > 0.0F ? density.noise.period : density.bend.period;
-        const bool independent = body > 0.0F && bend > 0.0F && density.bend.period != period;
+        const bool independent = body > 0.0F && bend > 0.0F && std::is_neq(density.bend.period <=> period);
         const auto stepped = [&] {
             const auto span = 1.0F / (paces * rate);
             const auto loop = [&] {
                 const auto steps = std::max(1.0F, std::round(period / span));
                 const auto frame = std::round(std::fmod(time, period) / period * steps);
-                return std::abs(frame) == steps ? 0.0F : period * (frame / steps);
+                return std::is_eq(std::abs(frame) <=> steps) ? 0.0F : period * (frame / steps);
             };
             return period > 0.0F ? loop() : snapped(time, span);
         };
