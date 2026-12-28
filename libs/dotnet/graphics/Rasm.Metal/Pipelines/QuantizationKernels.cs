@@ -77,7 +77,7 @@ internal static class QuantizationKernels {
     // --- [RECORDS]
 
     private static Quantized Rounding(QuantizationScheme.Uniform uniform)
-        => new() { max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, kept_hue = uniform.PreserveHue, curve = ColorKernels.Curve(uniform.Encoding, Gamut.Rec2020) };
+        => new() { max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, kept_hue = uniform.PreserveHue, curve = uniform.Encoding.Parameters(Gamut.Rec2020) };
 
     private static Dither_parameters Thresholds(DitherPattern pattern, uint period)
         => pattern switch {
