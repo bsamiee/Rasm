@@ -164,20 +164,7 @@
             "synonyms": ["frit glass", "screen-printed glass"],
             "stages": [
                 { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.008 } },
-                {
-                    "stage": "material_glass_coating",
-                    "base": "frit",
-                    "screen": {
-                        "diameter": {
-                            "field": { "stage": "field_ramp", "basis": "piece", "start": [0.0, -0.03, 0.0], "end": [0.0, -0.28, 0.0] },
-                            "knots": [
-                                [0.0, 0.0095],
-                                [1.0, 0.0012]
-                            ],
-                            "lane": "share"
-                        }
-                    }
-                }
+                { "stage": "material_glass_coating", "base": "frit", "screen": "fine_dots" }
             ]
         },
         "dichroic_glass": [

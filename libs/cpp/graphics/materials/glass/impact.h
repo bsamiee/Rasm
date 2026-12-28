@@ -235,8 +235,8 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     const auto judged = [&] {
         const auto& site = held.site;
         const float2 draw = unit_draws(before.piece, seed, 12U).xy;
-        const float area = wedge(pane.at.dx.xy, pane.at.dy.xy);
-        const auto on_site = [&](const float2 travel) { return site.dx.xy * safe_div(wedge(travel, pane.at.dy.xy), area) + site.dy.xy * safe_div(wedge(pane.at.dx.xy, travel), area); };
+        const auto steps = reciprocal_steps(pane.at);
+        const auto on_site = [&](const float2 travel) { return metal::float2x2(site.dx.xy, site.dy.xy) * (float3(travel, 0.0F) * steps); };
         const float2 middle = site.point.xy + on_site(before.middle - pane.at.point.xy);
         const bool fell = draw.x < fallen.mean(middle, metal::float2x2(on_site(before.sides[0]), on_site(before.sides[1])));
         const bool dropped = draw.y < before.dropped;

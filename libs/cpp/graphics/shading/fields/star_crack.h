@@ -350,26 +350,7 @@ inline auto field_star_crack::separates(const uint key, const float2 first_place
     const auto found = [&](const float2 place) { return this->at(key, {float3(place, 0.0F), float3(0.0F), float3(0.0F)}); };
     const Crack_place start = found(first_place);
     const Crack_place end = found(second_place);
-    const float2 from = first_place - float2(center);
-    const float2 to = second_place - float2(center);
-    const bool ahead = wedge(from, to) > 0.0F;
-    const auto crossed = [&](const Radial_crack crack) {
-        const float2 heading = bearing(math_tau * crack.turn.value);
-        const float2 sides(wedge(heading, from), wedge(heading, to));
-        const float distance = metal::dot(metal::mix(from, to, safe_div(sides.x, sides.x - sides.y)), heading);
-        return sides.x * sides.y < 0.0F && distance > 0.0F && crack.open(distance);
-    };
-    const auto beyond = [&] {
-        const int apart = ahead ? end.address.index - start.address.index : start.address.index - end.address.index;
-        const int nearest = (ahead ? start.address.index : end.address.index) + 1;
-        const uint between = uint(apart - int(radials) * int(metal::floor(float(apart) / float(radials))));
-        return fold(
-            Steps<field_star_crack_radials>(between),
-            crossed(ahead ? start.sector.high : start.sector.low) || crossed(ahead ? end.sector.low : end.sector.high),
-            [&](const uint step, const bool) { return crossed(radial(key, nearest + int(step), Dual<2>())); },
-            [](const bool met) { return !met; });
-    };
-    return radials > 0U && (start.sector.key == end.sector.key ? start.shard != end.shard : beyond());
+    return radials > 0U && start.parts() && end.parts() && start.shard != end.shard;
 }
 
 // --- [SHARDS]
