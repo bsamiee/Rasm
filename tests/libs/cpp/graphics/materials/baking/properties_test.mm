@@ -203,7 +203,7 @@ auto specimens() {
                 @{@"stage" : @"material_bark",
                     @"base" : @"oak_mossy",
                     @"cork" : cork,
-                    @"skin" : cork,
+                    @"rough" : @{@"skin" : cork},
                     @"growth" : @{@"lifetime" : @0.5}},
                 0x1p-11F,
                 {},
