@@ -160,47 +160,16 @@ PRESET simulation_branch_parameters simulation_branch_parameters_crack = {
     .girth = {.tip = 0.0001F, .widest = 0.0015F, .power = 4.0F}
 };
 PRESET simulation_discharge_parameters simulation_discharge_parameters_lightning = {
-    .step = 40.0F,
-    .speed = 2.0e5F,
-    .exponent = 2.5F,
-    .pull = 0.6F,
-    .least = 180.0F,
-    .strikes = 1U,
-    .most = 1U << 13U,
-    .seed = {.seed = 3},
-    .girth = {.tip = 0.006F, .widest = 0.08F, .power = 2.0F}
+    .step = 40.0F, .speed = 2.0e5F, .exponent = 2.5F, .pull = 0.6F, .least = 180.0F, .strikes = 1U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.006F, .widest = 0.08F, .power = 2.0F}
 };
 PRESET simulation_discharge_parameters simulation_discharge_parameters_crawler = {
-    .step = 40.0F,
-    .speed = 2.0e5F,
-    .exponent = 1.6F,
-    .pull = 0.25F,
-    .least = 120.0F,
-    .strikes = 3U,
-    .most = 1U << 13U,
-    .seed = {.seed = 3},
-    .girth = {.tip = 0.006F, .widest = 0.08F, .power = 2.0F}
+    .step = 40.0F, .speed = 2.0e5F, .exponent = 1.6F, .pull = 0.25F, .least = 120.0F, .strikes = 3U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.006F, .widest = 0.08F, .power = 2.0F}
 };
 PRESET simulation_discharge_parameters simulation_discharge_parameters_arc = {
-    .step = 0.006F,
-    .speed = 80.0F,
-    .exponent = 7.0F,
-    .pull = 3.0F,
-    .least = 0.024F,
-    .strikes = 1U,
-    .most = 1U << 13U,
-    .seed = {.seed = 3},
-    .girth = {.tip = 0.00015F, .widest = 0.0012F, .power = 2.0F}
+    .step = 0.006F, .speed = 80.0F, .exponent = 7.0F, .pull = 3.0F, .least = 0.024F, .strikes = 1U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.00015F, .widest = 0.0012F, .power = 2.0F}
 };
 PRESET simulation_discharge_parameters simulation_discharge_parameters_lichtenberg_figure = {
-    .step = 0.004F,
-    .speed = 1.0e5F,
-    .exponent = 1.6F,
-    .least = 0.008F,
-    .strikes = 1U,
-    .most = 1U << 13U,
-    .seed = {.seed = 3},
-    .girth = {.tip = 0.0001F, .widest = 0.003F, .power = 2.2F}
+    .step = 0.004F, .speed = 1.0e5F, .exponent = 1.6F, .least = 0.008F, .strikes = 1U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.0001F, .widest = 0.003F, .power = 2.2F}
 };
 PRESET simulation_discharge_parameters simulation_discharge_parameters_mineral_dendrite = {
     .step = 0.0004F, .speed = 1.0e-10F, .exponent = 0.8F, .strikes = 1U, .most = 1U << 13U, .seed = {.seed = 3}, .girth = {.tip = 0.0002F, .widest = 0.0009F, .power = 3.0F}
@@ -214,21 +183,14 @@ extern "C" {
 
 [[gnu::nothrow]]
 MEANING("Grows trees from their tips toward open ground, after Runions. Gives the stations that takes, and writes them where capacity holds that many. The same scene gives the same rows, and "
-        "field_branches_trim shows them at any moment") size_t
-simulation_branches_grow(const simulation_growth_scene* scene,
-    const simulation_branch_parameters* parameters,
-    field_branch_station* _Nullable stations,
-    size_t capacity,
-    scheduling_refusal* _Nullable refusal);
+        "field_branches_trim shows them at any moment")
+size_t simulation_branches_grow(
+    const simulation_growth_scene* scene, const simulation_branch_parameters* parameters, field_branch_station* _Nullable stations, size_t capacity, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]]
-MEANING("Grows channels where the field is strongest, after Niemeyer, Pietronero and Wiesmann, around what stands in the way. The way to a target has order 0. Writes its stations as "
-        "simulation_branches_grow does") size_t
-simulation_discharge_grow(const simulation_growth_scene* scene,
-    const simulation_discharge_parameters* parameters,
-    field_branch_station* _Nullable stations,
-    size_t capacity,
-    scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Grows channels where the field is strongest, after Niemeyer, Pietronero and Wiesmann, around what stands in the way. The way to a target has order 0. Writes its stations as "
+                         "simulation_branches_grow does") size_t
+simulation_discharge_grow(
+    const simulation_growth_scene* scene, const simulation_discharge_parameters* parameters, field_branch_station* _Nullable stations, size_t capacity, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

@@ -407,10 +407,8 @@ private:
     auto next(std::uint64_t tick, double interval, bool went_on) -> std::optional<std::uint64_t> {
         const auto start = started_ < tips_.size() ? tips_[started_].time : unreached;
         const auto now = static_cast<float>(static_cast<double>(tick) * interval);
-        const auto opening =
-            std::ranges::fold_left(live_ | std::views::transform([&](std::uint32_t source) { return places_[source].opens; }) | std::views::filter([&](float opens) { return opens > now; }),
-                unreached,
-                std::ranges::min);
+        const auto opening = std::ranges::fold_left(
+            live_ | std::views::transform([&](std::uint32_t source) { return places_[source].opens; }) | std::views::filter([&](float opens) { return opens > now; }), unreached, std::ranges::min);
         const auto event = went_on ? now : std::min(start, opening);
         const auto coming = std::max(static_cast<double>(tick + 1U), std::ceil(double{event} / interval));
         return std::isfinite(event) && grown_.size() < asked_.most ? std::optional{static_cast<std::uint64_t>(coming)} : std::nullopt;
@@ -735,11 +733,7 @@ auto rowed(std::span<const Grown> grown, const simulation_growth_scene& scene, c
         const auto& held = grown[node];
         const auto place = held.place + placed(scene.domain.origin);
         stations.rows.push_back(
-            {.position = {place.x, place.y, place.z},
-                .distance = held.distance,
-                .arrival = held.arrival,
-                .parent = starts(node) ? 0U : numbers[held.parent],
-                .order = order[node]});
+            {.position = {place.x, place.y, place.z}, .distance = held.distance, .arrival = held.arrival, .parent = starts(node) ? 0U : numbers[held.parent], .order = order[node]});
         numbers[node] = static_cast<std::uint32_t>(stations.rows.size());
         return next[node];
     };
@@ -800,19 +794,14 @@ auto grown(const simulation_growth_scene& scene, const simulation_discharge_para
 
 }
 
-extern "C" auto simulation_branches_grow(const simulation_growth_scene* scene,
-    const simulation_branch_parameters* parameters,
-    field_branch_station* stations,
-    std::size_t capacity,
-    scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto simulation_branches_grow(
+    const simulation_growth_scene* scene, const simulation_branch_parameters* parameters, field_branch_station* stations, std::size_t capacity, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return grown(*scene, *parameters); }, stations, capacity * sizeof(field_branch_station), refusal);
 }
 
-extern "C" auto simulation_discharge_grow(const simulation_growth_scene* scene,
-    const simulation_discharge_parameters* parameters,
-    field_branch_station* stations,
-    std::size_t capacity,
-    scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto simulation_discharge_grow(
+    const simulation_growth_scene* scene, const simulation_discharge_parameters* parameters, field_branch_station* stations, std::size_t capacity, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
     return scheduling::stated([&] { return grown(*scene, *parameters); }, stations, capacity * sizeof(field_branch_station), refusal);
 }
 

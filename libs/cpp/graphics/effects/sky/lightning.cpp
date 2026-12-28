@@ -193,11 +193,7 @@ auto bolt_of(const effect_lightning& lightning) -> Bolt {
     };
     std::vector<field_branch_station> stood(rows.size());
     stood.resize(field_branches_trim(rows.data(), rows.size(), static_cast<float>(std::min(seconds + shutter, struck)), nullptr, stood.data(), stood.size()));
-    return {
-        .rows = std::move(stood),
-        .shines = {shine(whole, 1.0), shine(first, double{flash.forks})},
-        .widest = std::ranges::max(rows | std::views::transform(&field_branch_station::radius))
-    };
+    return {.rows = std::move(stood), .shines = {shine(whole, 1.0), shine(first, double{flash.forks})}, .widest = std::ranges::max(rows | std::views::transform(&field_branch_station::radius))};
 }
 
 auto light_of(const effect_lightning& lightning, const packed_float3& hot, const Bolt& bolt) -> std::array<packed_float3, 2> {

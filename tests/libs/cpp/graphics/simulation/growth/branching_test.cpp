@@ -51,11 +51,7 @@ auto openness_of(std::uint32_t across, auto open) -> std::vector<float> {
 
 auto scene_of(std::span<const simulation_growth_tip> tips, std::uint32_t across, std::span<const float> openness) -> simulation_growth_scene {
     return {
-        .domain = {.size = {.x = 1.0F, .y = 1.0F, .z = 0.001F}, .lower = {}, .upper = {}},
-        .cells = {across, across, 1U},
-        .openness = openness.data(),
-        .tips = tips.data(),
-        .tip_count = tips.size()
+        .domain = {.size = {.x = 1.0F, .y = 1.0F, .z = 0.001F}, .lower = {}, .upper = {}}, .cells = {across, across, 1U}, .openness = openness.data(), .tips = tips.data(), .tip_count = tips.size()
     };
 }
 
