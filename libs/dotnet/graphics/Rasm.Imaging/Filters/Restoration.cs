@@ -567,18 +567,15 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
     public EffectNeeds Needs => Matte.Needs + Light.Map(static light => light.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Backdrop.ToSeq(), Time = Steady, Shot = Steady };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from scene in Behind(context)
-           from shown in context.Playback.Filter(_ => Steady).Match(
-               Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Generated(frame with { Settings = parts }), scene, context)).As()),
-               None: () => Parted(input, context).Bind(found => found.Traverse((ForegroundFilter settings) => Shown(input, settings, (ForegroundFilter parts) => new Picture.Filtered(input, parts), scene, context)).As()))
-           select shown.Map(static picture => (EffectResult)picture);
-
-    private Fin<Option<Picture>> Behind(EffectContext context)
         => from image in Backdrop.Traverse(context.Image).As()
            from color in Color.Traverse(held => context.Table([held])).As()
            let grounds = color.Map(Picture (texel) => new Picture.Filtered(new Picture.Positional(texel, new PositionalOperation.AlphaConversion(AlphaConvention.Associated)), new ImageFilter.Scale(context.Extent, Resampling.Nearest))).ToSeq()
                + image.Map(frame => new PictureSequence(frame.Extent, 1d, _ => Picture.Of(frame, context.Encoding)).Covering(0, context.Extent)).ToSeq()
-           select grounds.Head.Map(ground => grounds.Tail.Fold(ground, static (below, layer) => BlendingMode.Normal.Composite(below, layer, 1f, [])));
+           let scene = grounds.Head.Map(ground => grounds.Tail.Fold(ground, static (below, layer) => BlendingMode.Normal.Composite(below, layer, 1f, [])))
+           from shown in context.Playback.Filter(_ => Steady).Match(
+               Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Generated(frame with { Settings = parts }), scene, context)).As()),
+               None: () => Parted(input, context).Bind(found => found.Traverse((ForegroundFilter settings) => Shown(input, settings, (ForegroundFilter parts) => new Picture.Filtered(input, parts), scene, context)).As()))
+           select shown.Map(static picture => (EffectResult)picture);
 
     private Fin<Option<ForegroundFilter>> Parted(Picture input, EffectContext context) => Matte.Plane(input, context).Map(plane => plane.Map(matte => new ForegroundFilter(matte, Edge)));
 
