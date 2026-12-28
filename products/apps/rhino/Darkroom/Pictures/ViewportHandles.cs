@@ -529,7 +529,7 @@ internal static class ViewportHandles {
             BoundingBox box = workspace.Document.Objects.BoundingBoxVisible;
             return SunSite.Read(sun).ToOption().Filter(_ => box.IsValid).Map(site => {
                 Sphere dome = new(box.Center, box.Diagonal.Length / 2d);
-                Widget path = new Manipulators.SunPath(workspace.Under(static state => state.Sun,
+                Widget path = Manipulators.SunPath(workspace.Under(static state => state.Sun,
                     static (state, next) => state with { Sun = Some(next) }).Of(static value => value), site, dome);
                 return path + window.Frames.At(workspace.Value.View.Moment).Map<Widget>(at =>
                     new WidgetPart(new Primitive.Grip(dome.Center + dome.Radius * site.Direction(site.InstantOf(at)))) { Role = WidgetRole.Caught }).IfNone(Widget.Empty);
