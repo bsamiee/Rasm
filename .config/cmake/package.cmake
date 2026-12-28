@@ -469,6 +469,7 @@ function(package_member)
         -Wno-selector-type-mismatch
         -Wno-switch-default
         -Wno-thread-safety-negative
+        -Wno-undefined-func-template
         "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wno-lifetime-safety-lifetimebound-violation>"
         -ferror-limit=0
         "$<$<AND:$<BOOL:${TOOLCHAIN_SANITIZERS}>,$<PLATFORM_ID:Darwin>>:-O0>"
