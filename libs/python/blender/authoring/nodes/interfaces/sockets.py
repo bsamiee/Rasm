@@ -35,7 +35,7 @@ SINGLE_MAX: Final = float(numpy.finfo(numpy.float32).max)
 CLASSED: Final = frozenset({"closure_type", "dimensions", "force_non_field", "is_panel_toggle", "select", "socket_type", "subtype"})
 """Members of an interface socket its class or its panel states, and those that only the interface list or an older Blender reads."""
 RANGED: Final = frozenset({bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketVector, bpy.types.NodeSocketIntVector3D})
-"""Classes whose interface socket holds a least and a most, as that of a color or a rotation does not."""
+"""Classes whose interface socket holds a least and a most, as that of a color or a rotation does not. Those of a color stay with its declaration, which reads a value Blender rounded back by them."""
 
 UNITS: Final[Mapping[object, type[bpy.types.NodeSocket]]] = MappingProxyType({
     "%": bpy.types.NodeSocketFloatPercentage,
@@ -129,7 +129,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, key: Identifier, annotation: object, default: object = None, /) -> Option[Self]:
         """Builds the socket of a value type, a union of one with types that connect to it, or a tuple of equal lanes, a socket class or `NodeInput` in its metadata stating the class.
 
-        Limits, which a color socket has none of, and meaning come from its `msgspec.Meta`, as do its unit in the Unified Code for
+        Limits and meaning come from its `msgspec.Meta`, as do its unit in the Unified Code for
         Units of Measure (`extra["unit"]`), the range it usually takes (`extra["usual"]`), and whether its
         three or four lanes are a color (`extra["color"]`), which a socket holds with an alpha.
 
@@ -186,8 +186,8 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
             key=key,
             kind=shown,
             description=". ".join(filter(None, (meaning(metadata).removesuffix("."), ranged or ("" if carried or not measured else f"In{measured}")))),
-            min_value=None if shown is bpy.types.NodeSocketColor else low,
-            max_value=None if shown is bpy.types.NodeSocketColor else high,
+            min_value=low,
+            max_value=high,
             usual=None if None in usual else usual,
             items=items if shown is bpy.types.NodeSocketMenu else (),
         )
