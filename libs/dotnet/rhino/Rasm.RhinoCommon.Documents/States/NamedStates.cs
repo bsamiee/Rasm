@@ -133,7 +133,7 @@ public sealed class NamedTable(IEqualityComparer<string> names, Func<RhinoDoc, I
 
     [Description("Pairs what stood before with what stands now: added, renamed or deleted")]
     public static Seq<(Option<NamedState> Before, Option<NamedState> After)> Changes((Seq<NamedState> Before, Seq<NamedState> After) change) {
-        return (change.Before.Map(row => (Before: Some(row), After: change.After.Find(next => Same(row, next)))).Filter(static pair => !pair.After.Exists(next => pair.Before.Exists(row => row.Name == next.Name)))
+        return (change.Before.Map(row => (Before: Some(row), After: change.After.Find(next => Same(row, next)))).Filter(static pair => !pair.After.Exists(next => pair.Before.Exists(row => string.Equals(row.Name, next.Name, StringComparison.Ordinal))))
             + change.After.Filter(next => !change.Before.Exists(row => Same(row, next))).Map(static next => (Before: Option<NamedState>.None, After: Some(next)))).Strict();
 
         static bool Same(NamedState row, NamedState next)

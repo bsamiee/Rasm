@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -44,7 +45,7 @@ public sealed record PresetEntry<T>(Guid Id, string Name, Fin<T> Value) where T 
 internal sealed record PresetCopy(PresetLocation Location, Option<PresetRecord> Record, Option<(string Key, Revision Revision)> File = default);
 
 internal sealed record PresetRecord(Guid Id, string Name, JsonElement Value, int Version = 1) {
-    public bool Equals(PresetRecord? other)
+    public bool Equals([NotNullWhen(true)] PresetRecord? other)
         => other is not null && (Id, Version) == (other.Id, other.Version) && string.Equals(Name, other.Name, StringComparison.Ordinal) && JsonElement.DeepEquals(Value, other.Value);
 
     public override int GetHashCode() => HashCode.Combine(Id, StringComparer.Ordinal.GetHashCode(Name));
@@ -81,21 +82,19 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
     // --- [READS]
 
     public StateReading<Seq<PresetEntry<T>>> Of(Option<RhinoDoc> doc)
-        => new(Listed(doc), Source.merge(locations.Changed, (HostEvent.Of(_changes).Signal() + new HostEvent<Unit>(name, deliver => locations.Read.Bind(places =>
+        => new(from places in locations.Read
+               from listed in places.MapM(place => Listing(doc, place))
+               let rows = (Stock + listed.Flatten()).Strict()
+               let documented = toHashSet(rows.Filter(static row => row.Location.Exists(static at => at is PresetLocation.Document)).Map(static row => row.Id).Distinct())
+               from held in _held.ValueIO
+               select toSeq(rows
+                   .Filter(row => !documented.Contains(row.Id) || !Moving(held, doc, row.Id).Exists(source => Some(source.Location) == row.Location))
+                   .DistinctBy(static row => row.Id)).Strict(),
+           Source.merge(locations.Changed, (HostEvent.Of(_changes).Signal() + new HostEvent<Unit>(name, deliver => locations.Read.Bind(places =>
             doc.ToSeq().Bind(open => Documents(places).Choose(place => place.Open(open).Changed)).IterM(changed => changed.Subscribe(deliver))))).Feed));
 
     public HostEvent<Seq<(Option<PresetEntry<T>> Before, Option<PresetEntry<T>> After)>> Changed
         => HostEvent.Of(_changes).Choose(static held => Conversions.Present(!held.Others.IsEmpty, held.Others));
-
-    private IO<Seq<PresetEntry<T>>> Listed(Option<RhinoDoc> doc)
-        => from places in locations.Read
-           from listed in places.MapM(place => Listing(doc, place))
-           let rows = (Stock + listed.Flatten()).Strict()
-           let documented = toHashSet(rows.Filter(static row => row.Location.Exists(static at => at is PresetLocation.Document)).Map(static row => row.Id).Distinct())
-           from held in _held.ValueIO
-           select toSeq(rows
-               .Filter(row => !documented.Contains(row.Id) || !Moving(held, doc, row.Id).Exists(source => Some(source.Location) == row.Location))
-               .DistinctBy(static row => row.Id)).Strict();
 
     private IO<Seq<PresetEntry<T>>> Listing(Option<RhinoDoc> doc, PresetLocation place)
         => place is PresetLocation.Document document

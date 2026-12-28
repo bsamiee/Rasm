@@ -97,20 +97,21 @@ public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight 
         Fin<SectionStyle> Sectioned() {
             Option<ObjectAttributes> sectioner = clipper.Filter(_ => own.SectionAttributesSource is ObjectSectionAttributesSource.FromSectioner).Map(static plane => plane.Attributes);
             ObjectAttributes cut = sectioner.IfNone(own);
-            return Conversions.Required(own.SectionAttributesSource is ObjectSectionAttributesSource.FromParent
+            Fin<SectionStyle> style = own.SectionAttributesSource is ObjectSectionAttributesSource.FromParent
                 ? new SectionStyle { BoundaryColor = drawn, BoundaryPrintColor = plotted, HatchPatternColor = drawn, HatchPatternPrintColor = plotted }
-                : cut.ComputedSectionStyle(doc, cut, computeColors: true, view), subject: piece.Object.Id).Map(section => {
-                    Seq<Linetype> edges = (Optional(section.GetBoundaryLinetype()) || Optional(doc.Linetypes.FindIndex(section.BoundaryLinetypeIndex))
-                        || sectioner.Map(attributes => Lined(doc, attributes))).ToSeq();
-                    section.SetBoundaryLinetype(edges.Head.IfNone(linetype));
-                    Calls.Disposed(edges);
-                    (section.BoundaryPlotWeightMillimeters, section.HatchPatternPlotWeightMillimeters) =
-                        (Weighed(section.BoundaryPlotWeightMillimeters), Weighed(section.HatchPatternPlotWeightMillimeters));
-                    (section.HatchIndex, section.BackgroundFillMode) = section.SectionFillRule is ObjectSectionFillRule.SolidObjects && !piece.Object.IsSolid
-                        ? (RhinoMath.UnsetIntIndex, SectionBackgroundFillMode.None)
-                        : (section.HatchIndex, section.BackgroundFillMode);
-                    return section;
-                });
+                : Conversions.Required(cut.ComputedSectionStyle(doc, cut, computeColors: true, view), subject: piece.Object.Id);
+            return style.Map(section => {
+                Seq<Linetype> edges = (Optional(section.GetBoundaryLinetype()) || Optional(doc.Linetypes.FindIndex(section.BoundaryLinetypeIndex))
+                    || sectioner.Map(attributes => Lined(doc, attributes))).ToSeq();
+                section.SetBoundaryLinetype(edges.Head.IfNone(linetype));
+                Calls.Disposed(edges);
+                (section.BoundaryPlotWeightMillimeters, section.HatchPatternPlotWeightMillimeters) =
+                    (Weighed(section.BoundaryPlotWeightMillimeters), Weighed(section.HatchPatternPlotWeightMillimeters));
+                (section.HatchIndex, section.BackgroundFillMode) = section.SectionFillRule is ObjectSectionFillRule.SolidObjects && !piece.Object.IsSolid
+                    ? (RhinoMath.UnsetIntIndex, SectionBackgroundFillMode.None)
+                    : (section.HatchIndex, section.BackgroundFillMode);
+                return section;
+            });
         }
 
         SectionStyle Filled(Hatch hatch) {

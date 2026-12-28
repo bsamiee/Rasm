@@ -163,9 +163,9 @@ public readonly union WriteFormat(
 
     private static IO<DocumentSave> Direct(FileWriteOptions options, RhinoDoc doc, FilePath path, DocumentFile file, Func<WriteFileResult> write)
         => (from stated in Scopes.Changed(
-                () => (options.SuppressDialogBoxes, options.SuppressAllInput, options.WriteSelectedObjectsOnly),
-                held => (options.SuppressDialogBoxes, options.SuppressAllInput, options.WriteSelectedObjectsOnly) = held,
-                (!file.Dialogs, !file.Dialogs, file.Objects.IsNone && options.WriteSelectedObjectsOnly))
+                () => (options.SuppressDialogBoxes, options.WriteSelectedObjectsOnly),
+                held => (options.SuppressDialogBoxes, options.WriteSelectedObjectsOnly) = held,
+                (!file.Dialogs, file.Objects.IsNone && options.WriteSelectedObjectsOnly))
             from written in IO.lift(() => Answered(write(), path).Map(_ => DocumentSave.Succeeded(doc, path, file)))
             select written).Bracket();
 

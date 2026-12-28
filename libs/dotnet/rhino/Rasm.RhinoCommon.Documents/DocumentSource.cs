@@ -23,7 +23,9 @@ namespace Rasm.RhinoCommon.Documents;
 public closed record DocumentSource {
     public sealed record Live(RhinoDoc Document) : DocumentSource;
 
-    public sealed record Active : DocumentSource;
+    public sealed record Active : DocumentSource {
+        internal static Option<RhinoDoc> Open => Optional(RhinoDoc.ActiveDoc).Filter(static open => !open.IsClosing);
+    }
 
     public sealed record Modeless : DocumentSource;
 
@@ -59,7 +61,7 @@ public closed record DocumentSource {
     public IO<T> Use<T>(Func<RhinoDoc, IO<T>> body)
         => (this switch {
             Live live => IO.pure(live.Document),
-            Active => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)),
+            Active => IO.lift(static () => Conversions.Required(Active.Open)),
             Modeless modeless => Current(modeless, static documents => documents.modeless),
             Target target => Current(target, static documents => documents.target),
             Keyed keyed => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(keyed.Serial), subject: keyed.Serial)),

@@ -18,17 +18,17 @@ public sealed partial class Prune {
 }
 
 public readonly union ComponentRef<T>(Guid, int, string) where T : ModelComponent {
-    internal static ModelComponentType Kind { get; } = ManifestTable.GetModelComponentTypeFromGenericType<T>();
-
-    internal Error Missing => Fault.Of(RhinoReason.Missing, (Address: Value, Kind));
+    internal Error Missing => Fault.Of(RhinoReason.Missing, (Address: Value, Kind: ComponentRef.Kind<T>()));
 
     public IO<Option<T>> TryFind(RhinoDocCommonTable<T> table, bool deleted = false)
         => (this switch {
             Guid id => IO.lift(() => Optional(table.Document.Manifest.FindId<T>(id))),
             int index => IO.lift(() => Optional(table.Document.Manifest.FindIndex<T>(index))),
-            string name => IO.lift(() => Fault.Unless(
-                    ModelComponent.ModelComponentTypeRequiresUniqueName(Kind) && !ModelComponent.ModelComponentTypeIncludesParent(Kind), RhinoReason.Unsupported, Kind)
-                .Map(_ => Optional(table.Document.Manifest.FindName<T>(name, Guid.Empty)))),
+            string name => IO.lift(() => {
+                ModelComponentType kind = ComponentRef.Kind<T>();
+                return Fault.Unless(ModelComponent.ModelComponentTypeRequiresUniqueName(kind) && !ModelComponent.ModelComponentTypeIncludesParent(kind), RhinoReason.Unsupported, kind)
+                    .Map(_ => Optional(table.Document.Manifest.FindName<T>(name, Guid.Empty)));
+            }),
         }).Map(found => found.Filter(row => deleted || !row.IsDeleted));
 
     public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false) {
@@ -82,7 +82,9 @@ public sealed record RowChanges {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ComponentRef {
-    public static IEqualityComparer<string> Names<T>() where T : ModelComponent => Names(ComponentRef<T>.Kind);
+    internal static ModelComponentType Kind<T>() where T : ModelComponent => ManifestTable.GetModelComponentTypeFromGenericType<T>();
+
+    public static IEqualityComparer<string> Names<T>() where T : ModelComponent => Names(Kind<T>());
 
     public static IEqualityComparer<string> Names(ModelComponentType kind)
         => EqualityComparer<string>.Create(

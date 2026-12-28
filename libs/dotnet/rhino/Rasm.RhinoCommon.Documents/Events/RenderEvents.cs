@@ -10,18 +10,19 @@ namespace Rasm.RhinoCommon.Documents.Events;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum RenderSetting {
+    None = 0,
     Dithering = (int)rhino_rendering_info.dithering,
     CustomReflectiveEnvironment = (int)rhino_rendering_info.custom_reflective_environment,
     RhinoSettings = (int)rhino_rendering_info.rhino_settings,
-    BackgroundEnvironment = (int)rhino_rendering_info.background_environment,
-    CustomSkylightEnvironment = (int)rhino_rendering_info.custom_skylight_environment,
-    GammaLinearWorkflow = (int)rhino_rendering_info.gamma_linear_workflow,
-    PostEffects = (int)rhino_rendering_info.post_effects,
     RenderChannels = (int)rhino_rendering_info.render_channels,
     SafeFrame = (int)rhino_rendering_info.safe_frame,
     GroundPlane = (int)rhino_rendering_info.ground_plane,
     Skylight = (int)rhino_rendering_info.skylight,
     Sun = (int)rhino_rendering_info.sun,
+    BackgroundEnvironment = (int)rhino_rendering_info.background_environment,
+    CustomSkylightEnvironment = (int)rhino_rendering_info.custom_skylight_environment,
+    GammaLinearWorkflow = (int)rhino_rendering_info.gamma_linear_workflow,
+    PostEffects = (int)rhino_rendering_info.post_effects,
 }
 
 public enum ContentText {

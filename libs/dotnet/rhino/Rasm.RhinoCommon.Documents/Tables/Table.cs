@@ -389,7 +389,7 @@ public abstract class CurrentTable<T> : Table<T> where T : ModelComponent, new()
     protected internal override bool Stays(RhinoDoc doc, T row) => row.Index == CurrentIndex(doc);
 
     protected internal override Func<T, bool> InUse(RhinoDoc doc) {
-        Func<ModelComponent, bool> used = UnusedRows.Used(doc, ComponentRef<T>.Kind);
+        Func<ModelComponent, bool> used = UnusedRows.Used(doc, ComponentRef.Kind<T>());
         return row => Stays(doc, row) || used(row);
     }
 

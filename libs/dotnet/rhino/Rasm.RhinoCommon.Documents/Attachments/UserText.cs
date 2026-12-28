@@ -357,6 +357,6 @@ public static class UserText {
 
         static IO<Unit> Written(Seq<(string Key, Option<string> Value)> changes, Func<string, string, Unit> set, Func<string, Unit> delete)
             => IO.lift(() => changes.Traverse(static edit => Qualified(edit.Key)).As()
-                .Map(_ => changes.Iter(edit => edit.Value.Match(Some: text => set(edit.Key, text), None: () => delete(edit.Key)))));
+                .Map(_ => changes.Iter(edit => ignore(edit.Value.Match(Some: text => set(edit.Key, text), None: () => delete(edit.Key))))));
     }
 }

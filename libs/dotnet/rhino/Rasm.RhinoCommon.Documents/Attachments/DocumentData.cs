@@ -8,7 +8,9 @@ namespace Rasm.RhinoCommon.Documents.Attachments;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public abstract record DocumentData(string Name) {
+public abstract record DocumentData {
+    public abstract string Name { get; }
+
     public Func<FileReadOptions, bool> Reads { get; init; } = static options => options.OpenMode || options.NewMode;
 
     public Func<FileWriteOptions, bool> Writes { get; init; } = static options => !options.WriteSelectedObjectsOnly;
@@ -66,7 +68,9 @@ public abstract record DocumentData(string Name) {
 
 public sealed record DocumentData<T>(
     DictionaryCodec<T> Codec, T Default, Func<RhinoDoc, FileWriteOptions, IO<T>> Held, Func<RhinoDoc, T, IO<Unit>> Restore)
-    : DocumentData(Codec.Name) where T : notnull, IEquatable<T> {
+    : DocumentData where T : notnull, IEquatable<T> {
+    public override string Name => Codec.Name;
+
     public IO<Unit> Writable(RhinoDoc doc)
         => IO.lift(() => Session.Product.Bind(plugIn => Kept(doc, plugIn).Value.Find(Name)
             .Match<Fin<Unit>>(Some: stored => Codec.Refusal(stored), None: static () => unit)));

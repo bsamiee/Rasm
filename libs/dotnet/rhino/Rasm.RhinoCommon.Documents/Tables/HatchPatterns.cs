@@ -46,8 +46,8 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
     // --- [CONTENT]
 
     protected override Seq<(Func<HatchPattern, object?> Read, Func<HatchPattern, Step<HatchPattern>> Take)> Contents => [
-        (static row => toSeq(Range(0, row.HatchLineCount)).Map(index => {
-            using HatchLine line = row.HatchLineAt(index);
+        (static row => toSeq(row.HatchLines).Map(static held => {
+            using HatchLine line = held;
             return (line.Angle, line.BasePoint, line.Offset, toSeq(Range(0, line.DashCount)).Map(dash => line.DashAt(dash)).Strict());
         }).Strict(),
             static prior => Step.Write<HatchPattern>(row => Scopes.Acquired(IO.lift(() => toSeq(prior.HatchLines).Strict()))

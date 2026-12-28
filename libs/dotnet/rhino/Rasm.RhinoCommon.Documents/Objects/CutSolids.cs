@@ -31,12 +31,14 @@ internal sealed record CutSolid<T>(SolidCuts<T> Cuts, GeometryBase Whole) where 
         };
     }
 
-    private Fin<CutSolid<T>> Moved(Transform motion) => Under(Whole, motion).Map(whole => this with { Whole = whole, Motion = motion });
+    private Fin<CutSolid<T>> Moved(Transform motion) => CutSolid.Under(Whole, motion).Map(whole => this with { Whole = whole, Motion = motion });
+}
 
+internal static class CutSolid {
     internal static Fin<GeometryBase> Under(GeometryBase shape, Transform motion) {
         return (Moving(shape.Duplicate()) || Moving((shape as Extrusion)?.ToBrep(splitKinkyFaces: true))).ToFin(Fault.Of(RhinoReason.Declined, motion));
 
-        Option<GeometryBase> Moving(GeometryBase? copy) => Optional(copy).Filter(held => held.Transform(motion));
+        Option<GeometryBase> Moving(GeometryBase? copy) => Optional(copy).Bind(held => held.Transform(motion) ? Some(held) : Calls.Disposed(Seq(held)).Return(Option<GeometryBase>.None));
     }
 }
 
@@ -66,7 +68,7 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
     private const ObjectType Cuttable = ObjectType.Brep | ObjectType.Extrusion;
 
     private readonly DictionaryCodec<CutSolid<T>> _codec = CutSolid<T>.Stored(name, version);
-    private readonly ConditionalWeakTable<RhinoDoc, AtomHashMap<Guid, (uint Serial, Fin<Option<CutSolid<T>>> Held)>> _read = [];
+    private readonly ConditionalWeakTable<RhinoDoc, Atom<HashMap<Guid, (uint Serial, Lazy<Fin<Option<CutSolid<T>>>> Held)>>> _read = [];
 
     [Description("The ids of the solids a cutter keeps in its state")]
     public required Lens<T, Seq<Guid>> Solids { get; init; }
@@ -99,11 +101,11 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
             ? Optional(solid.Document).Match(Some: Remembered, None: () => _codec.Read(solid.Geometry)) : Option<CutSolid<T>>.None;
 
         Fin<Option<CutSolid<T>>> Remembered(RhinoDoc doc) {
-            AtomHashMap<Guid, (uint Serial, Fin<Option<CutSolid<T>>> Held)> rows = _read.GetValue(doc, static _ => AtomHashMap<Guid, (uint Serial, Fin<Option<CutSolid<T>>> Held)>());
-            (uint Serial, Fin<Option<CutSolid<T>>> Held) row = rows.Find(solid.Id).Filter(known => known.Serial == solid.RuntimeSerialNumber)
-                .IfNone(() => (solid.RuntimeSerialNumber, _codec.Read(solid.Geometry)));
-            _ = rows.AddOrUpdate(solid.Id, row);
-            return row.Held;
+            var rows = _read.GetValue(doc, static _ => Atom(HashMap<Guid, (uint Serial, Lazy<Fin<Option<CutSolid<T>>>> Held)>()));
+            Guid id = solid.Id;
+            uint serial = solid.RuntimeSerialNumber;
+            return rows.Swap(known => known.Find(id).Exists(row => row.Serial == serial)
+                ? known : known.AddOrUpdate(id, (serial, new Lazy<Fin<Option<CutSolid<T>>>>(() => _codec.Read(solid.Geometry)))))[id].Held.Value;
         }
     }
 
@@ -249,8 +251,8 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
 
     private IO<GeometryBase> Before(GeometryBase solid, Transform motion, Seq<T> states, Tolerances tolerances)
         => from back in IO.lift(() => Conversions.Present(motion.TryGetInverse(out Transform inverse), inverse).ToFin(Fault.Of(RhinoReason.Declined, motion)))
-           from stood in Scopes.Acquired(IO.lift(() => CutSolid<T>.Under(solid, back)))
-           from opened in Cut(stood, states, tolerances)
+           from stood in Scopes.Acquired(IO.lift(() => CutSolid.Under(solid, back)))
+           from opened in Scopes.Acquired(Cut(stood, states, tolerances))
            from carried in IO.lift(() => Fault.Unless(opened.Transform(motion), RhinoReason.Declined, motion))
            select (GeometryBase)opened;
 

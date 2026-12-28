@@ -238,13 +238,13 @@ public static unsafe class ObjectGrips {
     private static IO<GripPublication> Written(RhinoDoc doc, Seq<ObjectRevision> owners, GripCommit commit, Func<Fin<GripPublication>> publish)
         => EditTransaction.Rewriting(doc, owners.Map(static owner => owner.Id).Distinct().Strict(), IO.lift(publish)).Bind(made => commit is GripCommit.GroupedCopies
             ? Groups.RemapObjects(doc, new ObjectTarget.Ids(made.Updated)).Map(_ => made)
-                .Catch(static error => !error.Is(Errors.Cancelled), error => IO.pure(made with { Refusal = made.Refusal || Some(error) })).As()
+                | @catch(static error => !error.WasCancelled, error => IO.pure(made with { Refusal = made.Refusal || Some(error) }))
             : IO.pure(made));
 
     private static Seq<RhinoObject> HeldFirst(Seq<RhinoObject> owners) => toSeq(owners.OrderBy(static owner => owner is MorphControlObject));
 
     private static Fin<Unit> Active(RhinoDoc doc)
-        => Fault.Unless(RhinoDoc.ActiveDoc is { IsClosing: false } active && active.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Unsupported, doc.RuntimeSerialNumber);
+        => Fault.Unless(DocumentSource.Active.Open.Exists(active => active.RuntimeSerialNumber == doc.RuntimeSerialNumber), RhinoReason.Unsupported, doc.RuntimeSerialNumber);
 
     private static Fin<GripPublication> PublishOwners(RhinoDoc doc, Seq<ObjectRevision> owners, GripCommit commit, bool keepStationary) {
         GripPublication empty = new(doc.RuntimeSerialNumber, [], [], None);

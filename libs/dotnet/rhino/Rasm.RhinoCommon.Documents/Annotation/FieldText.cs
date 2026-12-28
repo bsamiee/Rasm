@@ -135,7 +135,7 @@ public sealed partial record FieldText {
 
     public static IO<Seq<Option<string>>> Values(
         RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
-        => toSeq(Fields.Matches(text).Select(static field => field.Value)).Filter(static field => field != s_percent).Strict()
+        => toSeq(Fields.Matches(text).Select(static field => field.Value)).Filter(static field => !string.Equals(field, s_percent, StringComparison.Ordinal)).Strict()
             .MapM(field => Format(doc, field, obj, topParent, immediateParent).Map(static value => Conversions.Present(value is not ("####" or "#####"), value)));
 
     [GeneratedRegex("%<.*?>%", RegexOptions.CultureInvariant | RegexOptions.Singleline)]

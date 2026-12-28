@@ -122,7 +122,7 @@ public sealed record LayerState(string Name) : NamedState(Table, Name) {
         static IO<Seq<string>> Stage(RhinoDoc headless, Seq<string> filed, Seq<string> wanted, string staged)
             => from chosen in IO.lift(() => toSeq(wanted.Distinct(Table.Names))
                    .Traverse(name => filed.Find(held => Table.Names.Equals(held, name)).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
-               from dropped in filed.Filter(name => !chosen.Exists(kept => kept == name)).IterM(name => Deleted(headless, name))
+               from dropped in filed.Filter(name => !chosen.Exists(kept => Table.Names.Equals(kept, name))).IterM(name => Deleted(headless, name))
                from written in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false })
                    .Bind(options => Calls.Accepted(() => headless.WriteFile(staged, options))).Bracket()
                select chosen;

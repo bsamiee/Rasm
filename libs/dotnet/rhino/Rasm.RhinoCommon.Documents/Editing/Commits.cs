@@ -107,10 +107,10 @@ public static class Commits {
         """)]
     public static IO<Unit> Follow<T>(RhinoDoc doc, string name, HostEvent<T> touched, Func<Seq<T>, IO<Unit>> change)
         => Scopes.Attached(
-            from pending in atomIO(Seq<T>())
-            let cleared = pending.SwapIO(static _ => []).Map(unit)
-            let followed = pending.ValueIO.Bind(rows => when(!rows.IsEmpty, cleared >> Commit(doc, name, change(rows).Ensuring(cleared))).As())
-            from gathered in touched.Subscribe(row => Conversions.Present(doc is { UndoActive: false, RedoActive: false }, unit).Iter(_ => ignore(pending.Swap(rows => rows.Add(row)))))
+            from pending in IO.lift(static () => Ref(Seq<T>()))
+            let drain = pending.Exchange(static _ => [])
+            let followed = drain.Bind(rows => when(!rows.IsEmpty, Commit(doc, name, change(rows).Ensuring(drain.Map(unit)))).As())
+            from gathered in touched.Within(row => when(doc is { UndoActive: false, RedoActive: false }, pending.Exchange(rows => rows.Add(row)).Map(unit)).As())
             from closed in Closing(doc).Within(_ => followed)
             from later in touched.PerTurn(unit, static (_, _) => unit).Within(_ => when(IO.lift(() => !doc.UndoRecordingIsActive), followed).As())
             select unit);
