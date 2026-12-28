@@ -16,10 +16,6 @@
         <_MetalHost>$([MSBuild]::IsOSPlatform('OSX'))</_MetalHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="Packaging" Condition="'$(EmbedMetalLibrary)' == 'true'">
-        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackMetalLayouts</TargetsForTfmSpecificContentInPackage>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
@@ -102,15 +98,10 @@
         <WriteLinesToFile File="$(_MetalObjects)layout.metal" Lines="@(_ShaderLayoutFunction);@(PackagedLayout->'[[visible]] void layout_%(Digest)() {}')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="PackMetalLayouts" DependsOnTargets="StampMetalLayout" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'">
+    <Target Name="ListPackagedLayouts" BeforeTargets="PackConsumerItems" DependsOnTargets="StampMetalLayout" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'">
         <ReadLinesFromFile File="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.props" Condition="'@(_ShaderLayoutHeader)' != ''">
-            <Output TaskParameter="Lines" ItemName="_PackagedLayoutRow" />
+            <Output TaskParameter="Lines" ItemName="ConsumerItem" />
         </ReadLinesFromFile>
-        <WriteLinesToFile File="$(_MetalObjects)layout.props" Lines="&lt;Project&gt;;&lt;ItemGroup&gt;;@(_PackagedLayoutRow);&lt;/ItemGroup&gt;;&lt;/Project&gt;" Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'@(_PackagedLayoutRow)' != ''" />
-        <ItemGroup Condition="'@(_PackagedLayoutRow)' != ''">
-            <TfmSpecificPackageFile Include="$(_MetalObjects)layout.props" PackagePath="buildTransitive/$(PackageId).props" />
-            <FileWrites Include="$(_MetalObjects)layout.props" />
-        </ItemGroup>
     </Target>
 
     <Target Name="_ReadMetalHeaders" DependsOnTargets="StampMetalLayout" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Outputs="%(MetalSource.Air)">
@@ -158,4 +149,5 @@
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
     <Import Project="$(MSBuildThisFileDirectory)ClangSharp.targets" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(_ClangSharpTargetsImported)' != 'true' and Exists('$(MSBuildThisFileDirectory)ClangSharp.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)ConsumerItems.targets" Condition="'$(EmbedMetalLibrary)' == 'true' and Exists('$(MSBuildThisFileDirectory)ConsumerItems.targets')" />
 </Project>

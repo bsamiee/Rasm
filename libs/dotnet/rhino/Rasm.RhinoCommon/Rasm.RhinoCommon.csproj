@@ -14,7 +14,6 @@
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="ini-parser-netstandard" />
-        <PackageReference Include="Krafs.Publicizer" ExcludeAssets="contentFiles" PrivateAssets="all" /> <!-- Its attribute source fails the workspace style rules, so the compiled attribute of UltimateOrb stands in -->
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="MathNet.Numerics" />
@@ -40,7 +39,6 @@
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-        <PackageReference Include="UltimateOrb.Private.IgnoresAccessChecksTo" PrivateAssets="compile" /> <!-- The attribute on this assembly loads its type at run time, and consumers compile against none of it -->
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="UUIDNext" />
         <PackageReference Include="Wacton.Unicolour" />

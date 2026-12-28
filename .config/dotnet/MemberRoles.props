@@ -1,8 +1,0 @@
-<Project>
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup>
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)MemberRoles.$(MSBuildThisFileName).txt" Visible="false" />
-    </ItemGroup>
-</Project>

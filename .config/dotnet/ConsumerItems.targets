@@ -1,0 +1,18 @@
+<Project>
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Packaging">
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackConsumerItems</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="PackConsumerItems" Condition="'$(TargetFrameworks)' == '' or $(TargetFrameworks.StartsWith('$(TargetFramework)'))"> <!-- NuGet imports one file of a package for every framework -->
+        <WriteLinesToFile File="$(IntermediateOutputPath)consumer.props" Lines="&lt;Project&gt;;&lt;ItemGroup&gt;;@(ConsumerItem);&lt;/ItemGroup&gt;;&lt;/Project&gt;" Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'@(ConsumerItem)' != ''" />
+        <ItemGroup Condition="'@(ConsumerItem)' != ''">
+            <TfmSpecificPackageFile Include="$(IntermediateOutputPath)consumer.props" PackagePath="buildTransitive/$(PackageId).props" />
+            <FileWrites Include="$(IntermediateOutputPath)consumer.props" />
+        </ItemGroup>
+    </Target>
+</Project>

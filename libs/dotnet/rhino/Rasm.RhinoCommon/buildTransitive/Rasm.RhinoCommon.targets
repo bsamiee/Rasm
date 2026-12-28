@@ -2,8 +2,16 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rhino Icons" Condition="'$(IntermediateOutputPath)' != ''">
-        <_IconDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'Icons'))</_IconDir>
+    <PropertyGroup Label="Rhino Icons">
+        <RhinoIconColor Condition="'$(RhinoIconColor)' == ''">#212529</RhinoIconColor>
+        <RhinoIconDarkColor Condition="'$(RhinoIconDarkColor)' == ''">#e1e1e1</RhinoIconDarkColor>
+        <RhinoPlugInIconColor Condition="'$(RhinoPlugInIconColor)' == ''">#868e96</RhinoPlugInIconColor>
+        <_IconDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'Icons'))</_IconDir>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Runtime Identifiers">
+        <RhinoMacOSRuntimeIdentifiers Condition="'$(RhinoMacOSRuntimeIdentifiers)' == ''">osx-arm64</RhinoMacOSRuntimeIdentifiers>
+        <RhinoWindowsRuntimeIdentifiers Condition="'$(RhinoWindowsRuntimeIdentifiers)' == ''">win-arm64;win-x64</RhinoWindowsRuntimeIdentifiers>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Host Output">
@@ -40,12 +48,12 @@
         <PublishDocumentationFile>false</PublishDocumentationFile>
         <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
         <PlugInRegistrationTypes>$(PlugInRegistrationTypes)|T:$(MSBuildThisFileName).PlugIns.Registrations|T:$(MSBuildThisFileName).Render.RenderRegistrations</PlugInRegistrationTypes>
-        <_PlugInMark>icons/mark.svg</_PlugInMark>
-        <_PlugInGrasshopperMark>icons/mark.ghicon</_PlugInGrasshopperMark>
-        <_PlugInUsesGrasshopperMark Condition="!Exists('$(_PlugInMark)') and Exists('$(_PlugInGrasshopperMark)')">true</_PlugInUsesGrasshopperMark>
+        <_PlugInMark Condition="Exists('icons/mark.svg')">icons/mark.svg</_PlugInMark>
         <_PlugInTonedMark>$(_PlugInAssetDir)mark.svg</_PlugInTonedMark>
-        <_PlugInPackageIcon>$(_PlugInAssetDir)icon.png</_PlugInPackageIcon>
-        <_PlugInIcon>PlugIn.ico</_PlugInIcon>
+        <_PlugInIcon Condition="Exists('icons/mark.ico')">icons/mark.ico</_PlugInIcon> <!-- Finished files, for authors without the programs that paint an SVG mark -->
+        <_PlugInIcon Condition="'$(_PlugInMark)' != ''">$(_PlugInAssetDir)PlugIn.ico</_PlugInIcon>
+        <_PlugInPackageIcon Condition="Exists('icons/mark.png')">icons/mark.png</_PlugInPackageIcon>
+        <_PlugInPackageIcon Condition="'$(_PlugInMark)' != ''">$(_PlugInAssetDir)icon.png</_PlugInPackageIcon>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -60,6 +68,11 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Analyzer Options">
+        <EditorConfigFiles Include="$(MSBuildThisFileDirectory)Rasm.RhinoCommon.globalconfig" />
+        <CompilerVisibleProperty Include="RhinoOutputKind;PlugInBody;PlugInShellTypes;PlugInRegistrationTypes;PlugInProjectedFieldTypes" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino Host Shell" Condition="'$(_IsRhinoShellOutput)' == 'true'">
         <None Include="@(IntermediateAssembly)" TargetPath="$(PlugInBody)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
         <RhinoIcon Include="icons/*.svg" />
@@ -69,12 +82,12 @@
     <ItemGroup Label="Rhino Plug-In" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
         <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute" Condition="'$(PlugInId)' != ''"><_Parameter1>$(PlugInId)</_Parameter1></AssemblyAttribute>
         <PlugInDescription Include="Organization" Exclude="@(PlugInDescription)" Value="$(Authors)" />
-        <PlugInDescription Include="Icon" Value="$(_PlugInIcon)" Condition="'$(_PlugInUsesGrasshopperMark)' != 'true'" />
+        <PlugInDescription Include="Icon" Value="$([System.IO.Path]::GetFileName('$(_PlugInIcon)'))" Condition="'$(_PlugInIcon)' != ''" />
         <PlugInDescription Include="WebSite" Exclude="@(PlugInDescription)" Value="$(PackageProjectUrl)" Condition="'$(PackageProjectUrl)' != ''" />
-        <_IconTone Include="$(_IconDir)plugin.css" Color="$(RhinoPlugInIconColor)" Condition="'$(_PlugInUsesGrasshopperMark)' != 'true'" />
+        <_IconTone Include="$(_IconDir)plugin.css" Color="$(RhinoPlugInIconColor)" Condition="'$(_PlugInMark)' != ''" />
         <None Include="@(SchemeLayout)" TargetPath="layouts/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" Visible="false" />
         <_PlugInIconFrame Include="256;48;32;24;16" />
-        <NxRuntimeInput Include="resvg --version;svg_to_ico --version" Condition="'$(_PlugInUsesGrasshopperMark)' != 'true'" />
+        <NxRuntimeInput Include="resvg --version;svg_to_ico --version" Condition="'$(_PlugInMark)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Skin" Condition="'$(_IsRhinoSkinOutput)' == 'true'">
@@ -84,6 +97,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">
+        <RhinoIconPart Include="accent" Exclude="@(RhinoIconPart)" Fill="#339af0" Stroke="#0e3a67" />
         <_IconTone Include="$(_IconDir)light.css" Color="$(RhinoIconColor)" Condition="'@(RhinoIcon)' != ''" />
         <_IconTone Include="$(_IconDir)dark.css" Color="$(RhinoIconDarkColor)" Condition="'@(RhinoIcon)' != ''" />
         <_ThemedIcon Include="@(RhinoIcon)" Stylesheet="$(_IconDir)light.css" Painted="$(_IconDir)%(Filename)%(Extension)" ResourcePath="$(_IconDir)icons/%(Filename)%(Extension)" />
@@ -249,18 +263,17 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="BuildPlugInIcon" DependsOnTargets="WriteIconTones" Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(_PlugInUsesGrasshopperMark)' != 'true'" Inputs="$(MSBuildAllProjects);$(_PlugInMark);$(_IconDir)plugin.css" Outputs="$(_PlugInTonedMark);$(_PlugInAssetDir)$(_PlugInIcon);$(_PlugInPackageIcon)">
-        <Error Condition="!Exists('$(_PlugInMark)') and !Exists('$(_PlugInGrasshopperMark)')" Text="$(MSBuildProjectName) lacks $(_PlugInMark) (or $(_PlugInGrasshopperMark) for a pure Grasshopper 2 plug-in), the mark its plug-in and package icons derive from" />
+    <Target Name="BuildPlugInIcon" DependsOnTargets="WriteIconTones" Condition="'$(_PlugInMark)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildAllProjects);$(_PlugInMark);$(_IconDir)plugin.css" Outputs="$(_PlugInTonedMark);$(_PlugInIcon);$(_PlugInPackageIcon)">
         <MakeDir Directories="$(_PlugInAssetDir)" />
         <Exec Command="usvg --stylesheet &quot;$(_IconDir)plugin.css&quot; &quot;$(_PlugInMark)&quot; &quot;$(_PlugInTonedMark)&quot;" LogStandardErrorAsError="true" />
-        <Exec Command="svg_to_ico -i &quot;$(_PlugInTonedMark)&quot; -o &quot;$(_PlugInAssetDir)$(_PlugInIcon)&quot; @(_PlugInIconFrame->'-s %(Identity)', ' ')" LogStandardErrorAsError="true" />
+        <Exec Command="svg_to_ico -i &quot;$(_PlugInTonedMark)&quot; -o &quot;$(_PlugInIcon)&quot; @(_PlugInIconFrame->'-s %(Identity)', ' ')" LogStandardErrorAsError="true" />
         <Exec Command="resvg -w 64 &quot;$(_PlugInTonedMark)&quot; &quot;$(_PlugInPackageIcon)&quot;" LogStandardErrorAsError="true" />
     </Target>
 
-    <Target Name="CollectPlugInIcon" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildPlugInIcon" Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(_PlugInUsesGrasshopperMark)' != 'true'">
+    <Target Name="CollectPlugInIcon" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildPlugInIcon" Condition="'$(_PlugInPackageIcon)' != '' and '$(DesignTimeBuild)' != 'true'">
         <ItemGroup>
             <None Include="$(_PlugInPackageIcon)" TargetPath="$([System.IO.Path]::GetFileName('$(_PlugInPackageIcon)'))" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" Visible="false" Condition="Exists('$(_PlugInPackageIcon)')" />
-            <FileWrites Include="$(_PlugInTonedMark);$(_PlugInAssetDir)$(_PlugInIcon);$(_PlugInPackageIcon)" />
+            <FileWrites Include="$(_PlugInTonedMark);$(_PlugInIcon);$(_PlugInPackageIcon)" Condition="'$(_PlugInMark)' != ''" />
         </ItemGroup>
     </Target>
 
@@ -353,7 +366,7 @@
             <_YakManifestLine Include="$([MSBuild]::Escape(`description: '$(_YakDescription)'`))" />
             <_YakManifestLine Include="$([MSBuild]::Escape(`license: $(PackageLicenseExpression)`))" Condition="'$(PackageLicenseExpression)' != ''" />
             <_YakManifestLine Include="$([MSBuild]::Escape(`url: $(PackageProjectUrl)`))" Condition="'$(PackageProjectUrl)' != ''" />
-            <_YakManifestLine Include="icon: $([System.IO.Path]::GetFileName('$(_PlugInPackageIcon)'))" Condition="'$(_PlugInUsesGrasshopperMark)' != 'true'" />
+            <_YakManifestLine Include="icon: $([System.IO.Path]::GetFileName('$(_PlugInPackageIcon)'))" Condition="'$(_PlugInPackageIcon)' != ''" />
             <_YakManifestLine Include="keywords:" Condition="'@(_YakSortedKeyword)' != ''" />
             <_YakManifestLine Include="@(_YakSortedKeyword->'- %(Identity)')" Condition="'@(_YakSortedKeyword)' != ''" />
         </ItemGroup>
@@ -388,7 +401,7 @@
     <Target Name="ListPlugInShells" Condition="'$(_IsRhinoShellOutput)' == 'true'">
         <ItemGroup>
             <_PlugInShellResource Remove="@(_PlugInShellResource)" />
-            <_PlugInShellResource Include="$(_PlugInAssetDir)$(_PlugInIcon)" Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(_PlugInUsesGrasshopperMark)' != 'true'" />
+            <_PlugInShellResource Include="$(_PlugInIcon)" Condition="'$(_PlugInIcon)' != ''" />
             <_PlugInShellResource Include="@(SchemeLayout->'%(FullPath)')" Condition="'$(_IsRhinoSkinOutput)' == 'true'" />
             <PlugInShell Include="$(PlugInShell)" TargetPath="$(_RhinoShellFileName)" Sources="$(GeneratedAssemblyInfoFile)" References="@(IntermediateAssembly)" Resources="@(_PlugInShellResource)" />
             <PlugInShell Update="@(PlugInShell)" Symbols="%(RootDir)%(Directory)%(Filename).pdb" Condition="'$(_DebugSymbolsProduced)' == 'true'" />

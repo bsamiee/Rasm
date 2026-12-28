@@ -1,0 +1,28 @@
+<Project>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" /> <!-- Rasm.RhinoCommon compiles against WindowsBase 10, which collides with the WindowsBase 4 facade of net10.0 in Rhino projects downstream (MSB3277) -->
+        <PackageReference Include="RhinoCommon" />
+        <PackageReference Include="System.Drawing.Common" />
+        <PackageReference Update="Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="analyzers;build;buildTransitive;contentfiles" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino SDK Internals" Condition="'@(Publicize)' != ''">
+        <PackageReference Include="Krafs.Publicizer" ExcludeAssets="contentFiles" PrivateAssets="all" /> <!-- Its attribute source fails the workspace style rules, so the compiled attribute of UltimateOrb stands in -->
+        <PackageReference Include="UltimateOrb.Private.IgnoresAccessChecksTo" PrivateAssets="compile" /> <!-- The attribute on an assembly loads its type at run time, and consumers compile against none of it -->
+    </ItemGroup>
+
+    <ItemGroup Label="Usings">
+        <Using Include="Rhino.Geometry" />
+    </ItemGroup>
+
+    <ItemGroup Label="Plug-In Shells" Condition="'$(_IsRhinoShellOutput)' == 'true' or '$(RhinoInProcess)' == 'true'">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" /> <!-- Package consumers get the generator as an analyzer asset, which a project reference does not carry -->
+    </ItemGroup>
+
+    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Import Project="$(RepositoryRoot)libs/dotnet/rhino/*/buildTransitive/*.targets" />
+</Project>

@@ -17,7 +17,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Grasshopper Icons">
-        <EmbeddedResource Include="icons/*.ghicon" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+        <EmbeddedResource Include="icons/*.ghicon" LogicalName="%(Filename)%(Extension)" WithCulture="false" Condition="'$(_IsRhinoPlugInOutput)' == 'true'" />
         <EmbeddedResource Include="@(GrasshopperIcon)" LogicalName="grasshopper/%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 

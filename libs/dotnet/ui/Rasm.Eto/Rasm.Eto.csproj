@@ -17,7 +17,7 @@
         <PackageReference Include="Microsoft.Win32.SystemEvents" />
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="RhinoCommon" />
+        <PackageReference Include="RhinoCommon" ExcludeAssets="runtime" PrivateAssets="analyzers;build;buildTransitive;contentfiles" /> <!-- Eto as Rhino ships it, which the host loads -->
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
