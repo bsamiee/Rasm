@@ -178,6 +178,7 @@ struct Fracture_ground {
     Dual<2> edge MEANING("Meters to the edge of the piece in view, negative inside it") = -INFINITY;
     Dual<2> gap MEANING("Meters across the joint, and from inside a unit to the one beside it") = 0.0F;
     Surface_unit unit MEANING("Unit laid here and the one beside it, which a crack can go round"){};
+    Dual<2> sparser MEANING("Doublings of the length at which a crack opens here, as a film cracks farther apart where it lies thick") = 0.0F;
 
     Fracture_ground(const Surface_location at)
         : stock(at) {}
@@ -201,7 +202,7 @@ struct Fracture_level {
         constexpr float flattest = 0x1p-6F;
         const float upright = metal::dot(pole, at.normal());
         const float across = metal::max(metal::sqrt(metal::max(1.0F - upright * upright, 0.0F)), flattest);
-        return {(*this)(at).mapped(distance / across, 1.0F / across), metal::atan2(-upright, across)};
+        return {(*this)(at).mapped(distance / across, 1.0F / across), metal::precise::atan2(-upright, across)};
     }
 
     auto stopping(const float open) const -> Fracture_level {
@@ -591,7 +592,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         return patches(self_affine<2U>(place, float3(1.0F), brownian, branch(set.seed, bands)).height, set.gathered, set.fraying);
     };
     const bool grouped = set.gathered > 0.0F && set.gathered < 1.0F && metal::min(set.band.x, set.band.y) > 0.0F;
-    const auto selected = [&] { return max(set.shortest * set.finest * exp(M_LN2_F * set.coarsening * saturate(0.5F + 0.5F * frame.gathering)), FLT_EPSILON); };
+    const auto selected = [&] { return max(set.shortest * set.finest * exp(M_LN2_F * (set.coarsening * saturate(0.5F + 0.5F * frame.gathering) + ground.sparser)), FLT_EPSILON); };
     return with<&Fracture_frame::least, &Fracture_frame::gathered>(frame, set.shortest * set.finest > 0.0F ? selected() : Dual<2>(), grouped ? banded() : Dual<2>(1.0F));
 }
 
