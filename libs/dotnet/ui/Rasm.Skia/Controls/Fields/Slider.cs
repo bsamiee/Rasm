@@ -39,7 +39,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnul
     private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]);
 
     public override View Drawn(Context context)
-        => Numbers<T>.Derived.Match(
+        => Numbers.Of<T>().Match(
             Some: numbers => Shown(new(numbers, Value, Value.Formatted(context.Format), Fine, Neutral, Ends), context),
             None: () => new Readout<T>(Value).Drawn(context));
 

@@ -104,7 +104,7 @@ internal sealed record FieldControls {
                    from value in Domain.Number(current).Filter(double.IsFinite)
                    from least in Share.Get(Owner).Filter(float.IsFinite)
                    let flipped = value * least > value
-                   let scale = Bound.Domain is Domain<T>.Measured { Scale: var outer } ? outer : Numbers<TLead>.Scaled(domain)
+                   let scale = Bound.Domain is Domain<T>.Measured { Scale: var outer } ? outer : domain.EffectiveScale
                    let focused = Bound.Focused(ReadPair, (owner, pair) =>
                        WritePair(owner, flipped ? pair.Low : pair.High, flipped ? pair.High : pair.Low))
                    select (View)new Slider<(double Low, double High)>(focused with { Domain = new Domain<(double, double)>.Measured(scale) }) {
@@ -165,7 +165,7 @@ internal sealed record FieldControls {
         Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> steps = default,
         Option<Func<Option<View>>> nested = default) where T : notnull {
         CultureInfo culture = source.Format.Culture;
-        Option<Numbers<T>> numeric = Numbers<T>.Derived;
+        Option<Numbers<T>> numeric = Numbers.Of<T>();
         Option<(SessionLayout Layout, Numbers<T> Numbers)> link =
             from held in Layout
             from numbers in numeric
@@ -237,8 +237,8 @@ internal sealed record FieldControls {
                 }).Find(item => string.Equals(bound.Domain.Written(bound.Format, item), typed, StringComparison.OrdinalIgnoreCase)))
             .Match<Fin<IO<Unit>>>(
                 Some: value => bound.Write(EditPhase.Commit, value),
-                None: () => from numbers in Numbers<T>.Derived.ToFin(Fault.Of(SkiaReason.Unreadable, typed))
-                            let scale = Numbers<T>.Scaled(bound.Domain)
+                None: () => from numbers in Numbers.Of<T>().ToFin(Fault.Of(SkiaReason.Unreadable, typed))
+                            let scale = bound.Domain.EffectiveScale
                             from basis in (bound.Value || bound.Reference).ToFin(Fault.Of(SkiaReason.Missing, bound.Key))
                             from accepted in numbers.Parsed(basis, scale, bound.Format, typed)
                             select bound.Mixed

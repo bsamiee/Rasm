@@ -22,10 +22,10 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
     internal QuantityFormat Format => format;
     internal Option<Seq<double>> Values { get; } = bound.Value.Map(value => numbers.Read(value).Strict());
     internal Option<(double Low, double High)> Range { get; } = bound.ValueState is FieldValue<T>.Mixed mixed ? mixed.Range : None;
-    internal Ticks Ticks => field ??= new(Numbers<T>.Scaled(bound.Domain).Over(Values.IfNone(() => Range.Map(static ends => Seq(ends.Low, ends.High)).IfNone([]))), fine, neutral);
+    internal Ticks Ticks => field ??= new(bound.Domain.EffectiveScale.Over(Values.IfNone(() => Range.Map(static ends => Seq(ends.Low, ends.High)).IfNone([]))), fine, neutral);
     internal Scale Scale => Ticks.Scale;
 
-    private Option<string> Written => bound.Value.Bind(value => Values.Map(shown => Domain<T>.Displayed(value, Scale.Notation, format, shown)))
+    private Option<string> Written => bound.Value.Bind(value => Values.Map(shown => Domain.Displayed(value, Scale.Notation, format, shown)))
         || Range.Map(ends => $"{format.Write(Scale.Notation, ends.Low)}\u2013{format.Write(Scale.Notation, ends.High)}");
 
     internal Option<AccessValue> Spoken => Written.Map<AccessValue>(static value => new AccessValue.Text(value));
@@ -52,7 +52,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
         } : Text;
 
     private TextField Editor() {
-        Bound<string> entry = bound.Focused(value => Domain<T>.WrittenLiteral(Scale.Notation, format.Culture, value)
+        Bound<string> entry = bound.Focused(value => Domain.WrittenLiteral(Scale.Notation, format.Culture, value)
             || Some(format.Write(Scale.Notation, numbers.Read(value))), Admitted, restored: bound.Restored);
         Seq<double> basis = (bound.Value || bound.Reference || bound.Default).Map(numbers.Read).IfNone([Scale.Origin]).Strict();
         return new TextField(entry with { Edited = Edited }) { Confirm = Some(Confirm) };
@@ -178,7 +178,7 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
             Label = Readout.Component(bound, format, index, count),
             Value = Some<AccessValue>(new AccessValue.Ranged(number, range.Low, range.High) {
                 Description = scale.LandmarkAt(number).Map(static mark => mark.Title)
-                    || Some(bound.Value.Filter(_ => count is 1).Map(value => Domain<T>.Displayed(value, scale.Notation, format, [number])).IfNone(() => format.Write(scale.Notation, number))),
+                    || Some(bound.Value.Filter(_ => count is 1).Map(value => Domain.Displayed(value, scale.Notation, format, [number])).IfNone(() => format.Write(scale.Notation, number))),
             }),
             Range = Reach(number, Gear.Normal).Map(step => new AccessRange(number, range.Low, range.High) {
                 SmallStep = step,

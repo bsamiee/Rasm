@@ -26,13 +26,13 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
 
     public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);
-        Option<Seq<double>> values = Numbers<T>.Derived.Bind(numbers => Value.Value.Map(value => numbers.Read(value).Strict()));
-        Scale domain = Numbers<T>.Scaled(Value.Domain);
+        Option<Seq<double>> values = Numbers.Of<T>().Bind(numbers => Value.Value.Map(value => numbers.Read(value).Strict()));
+        Scale domain = Value.Domain.EffectiveScale;
         Scale scale = domain.Over(values.IfNone([]));
         Option<double> number = values.Bind(static held => held.Head).Filter(double.IsFinite);
         Option<ColorValue> tint = from ramp in Thresholds from held in number from color in ramp.At(scale.Share(held)) select (ColorValue)new ColorValue.Fixed(color);
         Option<Seq<double>> series = values.Filter(static _ => StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value });
-        Option<string> label = Value.Value.Map(value => values.Map(shown => Domain<T>.Displayed(value, scale.Notation, format, shown))
+        Option<string> label = Value.Value.Map(value => values.Map(shown => Domain.Displayed(value, scale.Notation, format, shown))
             .Filter(static text => text.Length > 0).IfNone(() => Value.Domain.Written(format, value)));
         View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Readout) { States = Value.Marks } })
             .IfNone(Bound.Blank);
@@ -82,7 +82,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
                 Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure,
                     MaxLines = 1, Style = new(StyleRole.Stat) { States = Value.Marks } }).IfNone(Bound.Blank))
                 + shown.Bind(static held => held.Unit).Map(static unit => (View)new Text(unit) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.Caption }).ToSeq()
-                + (from prior in Numbers<T>.Derived.Bind(numbers => Prior.Bind(value => numbers.Read(value).Head))
+                + (from prior in Numbers.Of<T>().Bind(numbers => Prior.Bind(value => numbers.Read(value).Head))
                    from held in number
                    let change = held - prior
                    where double.IsFinite(change)

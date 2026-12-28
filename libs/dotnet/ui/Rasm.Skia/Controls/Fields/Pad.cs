@@ -28,7 +28,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
             Bound<UnitPoint> point => Draw(point, Grips.Point, [UnitPoint.Center.Vector]),
             Bound<UnitLine> line => Draw(line, Grips.Line, []),
             Bound<UnitRect> rect => Draw(rect, Grips.Rect(None), []),
-            _ => Numbers<T>.Derived.Match(Some: Numeric, None: () => new Readout<T>(Value).Drawn(context)),
+            _ => Numbers.Of<T>().Match(Some: Numeric, None: () => new Readout<T>(Value).Drawn(context)),
         };
         return Readout.Marked(shown with {
             BoxSizing = shown.BoxSizing with { Width = Sizing.Fill },

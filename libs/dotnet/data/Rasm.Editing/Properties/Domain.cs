@@ -98,10 +98,10 @@ public closed record Domain<T> where T : notnull {
 
     internal static Option<Fin<T>> Numbered(Option<T> current, double number) => Crossed.Map(crossing => crossing.Written(current, number));
 
-    public static Option<Fin<T>> Literal(Notation notation, CultureInfo culture, string text)
+    internal static Option<Fin<T>> Literal(Notation notation, CultureInfo culture, string text)
         => notation is Notation.Number number ? Crossed.Bind(crossing => crossing.Literal.Bind(literal => literal.Parse(number, culture, text))) : None;
 
-    public static Option<string> WrittenLiteral(Notation notation, CultureInfo culture, T value)
+    internal static Option<string> WrittenLiteral(Notation notation, CultureInfo culture, T value)
         => notation is Notation.Number number ? Crossed.Bind(crossing => crossing.Literal.Map(literal => literal.Format(number, culture, value))) : None;
 
     private static Fin<T> Guarded(double given, Func<Fin<T>> made) => Try.lift(made).Run().MapFail(_ => Fault.Of(EditingReason.Range, given));
@@ -111,8 +111,9 @@ public closed record Domain<T> where T : notnull {
     // --- [VALUES]
 
     public Option<Scale> Measure => this is Measured { Scale: var scale } ? Some(scale) : None;
+    public Scale EffectiveScale => Measure.IfNone(static () => new Scale(s_quantity));
 
-    public static string Displayed(T value, Notation notation, QuantityFormat format, Seq<double> numbers)
+    internal static string Displayed(T value, Notation notation, QuantityFormat format, Seq<double> numbers)
         => numbers.Head.Filter(number => numbers.Count is 1
                 && !Numbered(Some(value), number).Exists(result => result.Exists(parsed => EqDefault<T>.Equals(value, parsed))))
             .Bind(_ => WrittenLiteral(notation, format.Culture, value)).IfNone(() => format.Write(notation, numbers));
@@ -214,6 +215,11 @@ public static class Domain {
     public static Option<double> Number<T>(T value) where T : notnull => Domain<T>.Number(value);
 
     public static Option<Fin<T>> Numbered<T>(Option<T> current, double number) where T : notnull => Domain<T>.Numbered(current, number);
+
+    public static string Displayed<T>(T value, Notation notation, QuantityFormat format, Seq<double> numbers) where T : notnull
+        => Domain<T>.Displayed(value, notation, format, numbers);
+
+    public static Option<string> WrittenLiteral<T>(Notation notation, CultureInfo culture, T value) where T : notnull => Domain<T>.WrittenLiteral(notation, culture, value);
 }
 
 public static class DomainRule {
