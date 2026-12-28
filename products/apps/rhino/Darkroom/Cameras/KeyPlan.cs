@@ -240,10 +240,10 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
                 .IfNone((Behavior.None, Accessible.Derived)),
             North = Conversions.Present(interactive && snapshot.NorthUp, Wording.Write(LocalText.Culture, "Views.North")),
             Units = Conversions.Present(interactive, snapshot.Units),
-            Corner = Conversions.Present(interactive && !snapshot.Cameras.IsEmpty, (View)PanelLayout.Button(
+            Corner = Conversions.Present(interactive && !snapshot.Cameras.IsEmpty, PanelLayout.Button(
                 Wording.Write(LocalText.Culture, Room.View.CameraFields ? "Views.CameraFields" : "Views.CameraDirections"),
-                Some(Workspace.Write(Room.Document, static view => view with { CameraFields = !view.CameraFields })),
-                Some(Wording.Write(LocalText.Culture, Room.View.CameraFields ? "Views.ShowCameraDirections" : "Views.ShowCameraFields")))),
+                Workspace.Write(Room.Document, static view => view with { CameraFields = !view.CameraFields }),
+                Wording.Write(LocalText.Culture, Room.View.CameraFields ? "Views.ShowCameraDirections" : "Views.ShowCameraFields"))),
         };
     }
 

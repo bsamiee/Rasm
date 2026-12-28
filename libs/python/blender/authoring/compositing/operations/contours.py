@@ -91,4 +91,4 @@ def differences(image: Expr, grid: PixelGrid, greater: Expr) -> tuple[Expr, tupl
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["creases", "depth_contours", "differences", "dilated", "identity_changes", "tone_contours", "world_scale"]
+__all__ = ["creases", "depth_contours", "dilated", "identity_changes", "tone_contours", "world_scale"]

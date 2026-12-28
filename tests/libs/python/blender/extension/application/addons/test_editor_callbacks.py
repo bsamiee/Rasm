@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
 import bpy
-from expression import Ok, Option, Some
+from expression import NOTHING, Ok, Option, Some
 import pytest
 
 from rasm.addons.drawing.canvas import Canvas
@@ -16,6 +16,8 @@ from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.theme import Metrics
 from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.blender_host.windows import Window
+from rasm.datablocks.rna.conditions import Equals
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.messages import publish_rna
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
@@ -40,9 +42,9 @@ def _watching(extension: Extension, window: Window, /) -> Generator[tuple[Callab
         notified.append(_active_scene().frame_current)
         return Ok(None)
 
-    def tick() -> Outcome[Option[float]]:
+    def tick() -> Outcome[float | None]:
         ticks.append(_active_scene().frame_current)
-        return Ok(Some(0.0))
+        return Ok(0.0)
 
     def read(_metrics: Metrics) -> Outcome[Option[tuple[int, int]]]:
         return Ok(Some((_active_scene().frame_current, revision)))
@@ -85,6 +87,53 @@ def test_callbacks_survive_file_reload(extension: Extension, window: Window, ble
         _active_scene().frame_current = 19
         assert blend_file.open().frame_current == 17
         observe(23)
+
+
+def test_drawing_under_the_pointer_survives_file_reload(extension: Extension, window: Window, blend_file: BlendFile) -> None:
+    """A drawing under the pointer is drawn again in the window of a reopened file."""
+    drawn: list[bool] = []
+    overlay = Overlay(area=AreaQuery(space=bpy.types.SpaceView3D), read=lambda _metrics: Ok(Some(True)), draw=lambda state, _canvas: drawn.append(state), respect_overlays=False, cursor="VIEW_3D")
+
+    def pointed() -> None:
+        drawn.clear()
+        _, region = window.area()
+        window.native.event_simulate(type="MOUSEMOVE", value="NOTHING", x=region.x + region.width // 2, y=region.y + region.height // 2)
+        window.until(lambda: bool(drawn))
+
+    with Registration(extension.package, (overlay,), log=Telemetry).opened() as enabled:
+        settled(enabled)
+        pointed()
+        blend_file.reload()
+        window.step()
+        pointed()
+
+
+def test_drawing_is_erased_once_its_condition_ends(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
+    """A trigger redraws the editor although the condition of its drawing no longer holds."""
+    drawn: list[bool] = []
+    redrawn: list[bool] = []
+    signal = RedrawSignal()
+
+    def seen(_metrics: Metrics) -> Outcome[Option[bool]]:
+        redrawn.append(True)
+        return Ok(NOTHING)
+
+    watcher = Overlay(area=AreaQuery(space=bpy.types.SpaceView3D), read=seen, draw=lambda _state, _canvas: None, respect_overlays=False)
+    query = AreaQuery(space=bpy.types.SpaceView3D, shows=Equals(descriptor=Descriptor.of(bpy.types.Scene, "use_gravity", bpy.types.BoolProperty)))
+    overlay = Overlay(area=query, read=lambda _metrics: Ok(Some(True)), draw=lambda state, _canvas: drawn.append(state), triggers=(signal,), respect_overlays=False)
+
+    with Registration(extension.package, (watcher, overlay), log=Telemetry).opened() as enabled:
+        settled(enabled)
+        settled(signal.fired())
+        window.until(lambda: bool(drawn))
+        scene.use_gravity = False
+        window.step(0.1)
+        window.step(0.1)
+        drawn.clear()
+        redrawn.clear()
+        settled(signal.fired())
+        window.until(lambda: bool(redrawn))
+        assert not drawn
 
 
 def test_callbacks_survive_undo(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:

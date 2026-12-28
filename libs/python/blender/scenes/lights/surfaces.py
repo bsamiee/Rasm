@@ -4,15 +4,12 @@ from contextlib import ExitStack
 from functools import partial
 
 import bpy
-from expression import Some
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership
-from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.objects.state import ObjectState
-from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.trees.editing import emptied, tree_of
@@ -43,11 +40,11 @@ def show_surface(item: bpy.types.Object, surface: Input, ownership: Ownership[bp
     def paint(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
         return combined(Graph.of(bpy.types.ShaderNodeTree, output), tree_of(material)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: material)
 
-    return ownership.acquire(namespace, new_material, source=Some(item), filled=paint, scope=scope).bind(
-        lambda material: ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {"material": IdName.of(material)}),))).apply(item).map(lambda _: material)
+    return ownership.acquire(namespace, new_material, source=item, fill=paint, scope=scope).bind(
+        lambda material: ObjectState(material_slots=({"material": material},)).apply(item).map(lambda _: material)
     )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["show_surface"]
+__all__ = ()

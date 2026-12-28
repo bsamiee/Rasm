@@ -17,7 +17,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.drawing.textures import uploaded
-from rasm.addons.image_editor.viewers import image_editors, mask_texture
+from rasm.addons.image_editor.viewers import image_editors
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.datablocks.ids.references import IdReference
@@ -97,7 +97,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Uploads both clipping masks at the first draw that asks for one."""
 
         def uploads(found: Clipping) -> Outcome[Option[tuple[gpu.types.GPUTexture, gpu.types.GPUTexture]]]:
-            low, high = (mask_texture(mask.astype(numpy.float32)) for mask in (found.low, found.high))
+            low, high = (uploaded(mask.astype(numpy.float32)) for mask in (found.low, found.high))
             return combined(low, high).outcome.map(Some)
 
         return self.clipped.bind(lambda held: held.map(uploads).default_value(Ok(NOTHING)))
@@ -105,7 +105,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     @cached_property
     def contour_texture(self) -> Outcome[gpu.types.GPUTexture]:
         """Uploads a line at each whole stop from middle gray."""
-        return mask_texture(stop_contours(Samples.in_basis(self.linear, self.basis)).astype(numpy.float32))
+        return uploaded(stop_contours(Samples.in_basis(self.linear, self.basis)).astype(numpy.float32))
 
     @cached_property
     def display_texture(self) -> Outcome[gpu.types.GPUTexture]:

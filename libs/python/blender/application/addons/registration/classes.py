@@ -13,6 +13,7 @@ from expression import Error, Ok
 from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
+from rasm.addons.registration.lifetimes import class_name
 from rasm.addons.settings.definitions import annotated_subclass, group_target, property_definitions
 from rasm.addons.settings.forms import hosted, scoped_group_name
 from rasm.datablocks.errors import BlenderReason
@@ -69,7 +70,7 @@ def entered(addon: Addon, stack: ExitStack, items: tuple[type | Interface | Abst
         The faults of what Blender refused, with everything before it left on the stack.
     """
     classes = dict.fromkeys(item for item in items if isinstance(item, type))
-    panels = {getattr_static(panel, "bl_idname", panel.__name__): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
+    panels = {class_name(panel): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
     annotations = cache(property_definitions)
     prefix = f"{addon.manifest.id.upper()}_"
 
@@ -112,10 +113,10 @@ def entered(addon: Addon, stack: ExitStack, items: tuple[type | Interface | Abst
 
 
 def registered_class(stack: ExitStack, target: type, /, *, declaration: type | None = None) -> Outcome[None]:
-    """Register a class as it is and release it with the stack, refusing an operator name another add-on holds."""
+    """Register a class as it is and release it with the stack, refusing a name whose class Blender would unregister to make room."""
     name = (declaration or target).__name__
     if not _registrable(target):
-        return Error(Fault.of(BlenderReason.UNREGISTERED, name, member="registrable class"))
+        return Error(Fault.of(BlenderReason.UNREGISTERED, name, "Blender registers no class of its kind"))
 
     def release() -> None:
         if "bl_rna" in vars(target):
@@ -123,13 +124,22 @@ def registered_class(stack: ExitStack, target: type, /, *, declaration: type | N
 
     try:
         if "bl_rna" not in vars(target):
-            if issubclass(target, bpy.types.Operator | bpy.types.Macro) and operator_type(target.bl_idname).is_ok():
-                return Error(Fault.of(BlenderReason.UNREGISTERED, name, member=target.bl_idname))
+            if (held := _holder(target)) is not None:
+                return Error(Fault.of(BlenderReason.TAKEN, class_name(target), member=held))
             stack.callback(release)
         bpy.utils.register_class(target)
     except (ValueError, RuntimeError, AttributeError) as error:
         return Error(Fault.of(BlenderReason.UNREGISTERED, name, error))
     return Ok(None)
+
+
+def _holder(kind: type, /) -> str | None:
+    """Module already holding the class's name, for the kinds of class Blender keeps one of under a name."""
+    if issubclass(kind, bpy.types.PropertyGroup | bpy.types.AddonPreferences | bpy.types.KeyConfigPreferences):
+        return None
+    if issubclass(kind, bpy.types.Operator | bpy.types.Macro):
+        return "bpy.ops" if operator_type(kind.bl_idname).is_ok() else None
+    return "bpy.types" if hasattr(bpy.types, class_name(kind)) else None
 
 
 def _registrable(kind: type, /) -> TypeIs[_RegistrableClass]:

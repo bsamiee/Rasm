@@ -12,8 +12,7 @@ import msgspec
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.blend_files.assets.metadata import AssetMetadata
-from rasm.blend_files.assets.publishing import publish_assets
+from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write

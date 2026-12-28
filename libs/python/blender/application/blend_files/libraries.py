@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager, contextmanager
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, Protocol, Self, TYPE_CHECKING, TypeIs
+from typing import Protocol, TypeIs
 
 import bpy
 from expression import Error, Ok, option
@@ -13,15 +13,10 @@ import msgspec
 
 from rasm.blend_files.paths import absolute_path
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.ids.references import collection_name, ID_COLLECTIONS, IdReference
+from rasm.datablocks.ids.references import collection_name, ID_COLLECTIONS
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
-
 # --- [TYPES] ----------------------------------------------------------------------------
-
-# --- [FILES]
 
 
 class _Source(Protocol):
@@ -154,55 +149,6 @@ class LibraryFile(msgspec.Struct, frozen=True):
         return accumulated(Ok(block) if isinstance(block := blocks[store, name], kind) else Error(absent(member=name)) for kind, store, name in wanted)
 
 
-# --- [IMPORTS]
-
-
-class BlendImportItem(msgspec.Struct, frozen=True, kw_only=True):
-    """`bpy.types.BlendImportContextItem` kept past its handler, each data-block by reference."""
-
-    name: str
-    id_type: "rna_enums.IdTypeItems"
-    append_action: Literal["UNSET", "KEEP_LINKED", "REUSE_LOCAL", "MAKE_LOCAL", "COPY_LOCAL"]
-    import_info: frozenset[str]
-    source_libraries: tuple[Path, ...]
-    id: IdReference[bpy.types.ID] | None
-    source_library: IdReference[bpy.types.Library] | None
-    library_override_id: IdReference[bpy.types.ID] | None
-    reusable_local_id: IdReference[bpy.types.ID] | None
-
-    @classmethod
-    def of(cls, item: bpy.types.BlendImportContextItem, /) -> Self:
-        """Copies one item while its handler runs."""
-
-        def reference[T: bpy.types.ID](block: T | None, /) -> IdReference[T] | None:
-            return None if block is None else IdReference.of(block)
-
-        return cls(
-            name=item.name,
-            id_type=item.id_type,
-            append_action=item.append_action,
-            import_info=frozenset(item.import_info),
-            source_libraries=tuple(Path(library.filepath) for library in item.source_libraries),
-            id=reference(item.id),
-            source_library=reference(item.source_library),
-            library_override_id=reference(item.library_override_id),
-            reusable_local_id=reference(item.reusable_local_id),
-        )
-
-
-class BlendImport(msgspec.Struct, frozen=True, kw_only=True):
-    """`bpy.types.BlendImportContext` kept past the `blend_import_pre` or `blend_import_post` handler that received it."""
-
-    process_stage: Literal["INIT", "DONE"]
-    options: frozenset[str]
-    items: tuple[BlendImportItem, ...]
-
-    @classmethod
-    def of(cls, context: bpy.types.BlendImportContext, /) -> Self:
-        """Copies the import while its handler runs."""
-        return cls(process_stage=context.process_stage, options=frozenset(context.options), items=tuple(map(BlendImportItem.of, context.import_items)))
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -237,4 +183,4 @@ def reload_library(library: bpy.types.Library, path: Path | None = None, /) -> O
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BlendImport", "BlendImportItem", "LibraryContents", "LibraryFile", "reload_library"]
+__all__ = ["LibraryContents", "LibraryFile", "reload_library"]

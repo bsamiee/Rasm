@@ -194,6 +194,16 @@ class Gate(Stated, frozen=True, kw_only=True):
     marks: Mapping[str, NonNegative] = msgspec.field(name="marks_per_cm2", default_factory=dict)
 
 
+class Stuck(Stated, frozen=True, kw_only=True):
+    """Film that sticks in the machine that shows it, to the end of the clip if no length is stated. It creeps on at first and comes to rest, and `burn` names how the lamp eats into it."""
+
+    start: NonNegative = msgspec.field(name="at_s")
+    length: NonNegative = msgspec.field(name="for_s", default=0.0)
+    creep: Finite = msgspec.field(name="creep_m_s", default=0.0)
+    settling: NonNegative = msgspec.field(name="settling_s", default=0.0)
+    burn: Name | None = None
+
+
 # --- [EVENTS]
 
 
@@ -282,6 +292,7 @@ class Film(Stated, frozen=True, kw_only=True, tag="film", tag_field="kind"):
     printed: Strip | None = msgspec.field(name="print", default=None)
     taking: Gate = Gate(machine="camera")
     showing: Gate = Gate(machine="scanner")
+    stuck: Stuck | None = None
     lamp: Positive | None = msgspec.field(name="lamp_K", default=None)
     lens: NonNegative | None = msgspec.field(name="lens_m", default=None)
     flare: Unit | None = None
@@ -386,7 +397,15 @@ class Take(Stated, frozen=True, kw_only=True):
 
     def behind(self, piece: int, /) -> tuple[Ground, ...]:
         """What stands behind one piece, counted from 1, under each key of the grounds."""
-        return tuple(held[(piece - 1) % len(held)] if isinstance(held, tuple) else held for held in self.grounds.values())
+
+        def stood(held: Ground | tuple[Ground, ...], /) -> Ground:
+            match held:
+                case int() | float() | str() | Footage():
+                    return held
+                case several:
+                    return several[(piece - 1) % len(several)]
+
+        return tuple(map(stood, self.grounds.values()))
 
     @property
     def distance(self) -> float | None:

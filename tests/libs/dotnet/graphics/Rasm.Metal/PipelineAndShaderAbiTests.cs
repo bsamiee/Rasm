@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.IO;
 using System.Numerics;
+using CoreFoundation;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -9,6 +11,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
+using Rasm.Metal.Pictures;
 using Rasm.Testing;
 using TinyEXR;
 using UnitsNet;
@@ -21,6 +24,17 @@ namespace Rasm.Metal.Tests;
 public sealed class PipelineAndShaderAbiTests(TestHost host) {
     private sealed class DirectProgress(Action<double> report) : IProgress<double> {
         public void Report(double value) => report(value);
+    }
+
+    [Fact]
+    public void EveryKernelTheRendererNamesIsInItsCompiledLibrary() {
+        using Stream stream = Assert.IsType<Stream>(typeof(MetalRenderer).Assembly.GetManifestResourceStream("Rasm.Metal.metallib"), exactMatch: false);
+        using MemoryStream compiled = new();
+        stream.CopyTo(compiled);
+        using DispatchData data = DispatchData.FromReadOnlySpan(compiled.ToArray());
+        using IMTLLibrary library = Assert.IsType<IMTLLibrary>(host.Device.CreateLibrary(data, out _), exactMatch: false);
+
+        Assert.Empty(KernelRecord.Names.Except(library.FunctionNames, StringComparer.Ordinal));
     }
 
     public static TheoryData<ColorTransform, Vector4> StitchedColors { get; } = new() {

@@ -153,38 +153,27 @@ def _variable_fields(value: VariableValue, description: str, /) -> tuple["rna_en
             return "FLOAT", {"description": description, "value": value}
 
 
-def _place_variable(rows: bpy.types.ProjectVariables, rollback: ExitStack, name: str, desired: VariableValue | tuple[VariableValue, str], /) -> Outcome[None]:
-    """Adds or changes a variable in its place. One that changes type is a new row, and the old one returns when `rollback` unwinds."""
+def _place_variable(rows: bpy.types.ProjectVariables, scope: ExitStack, name: str, desired: VariableValue | tuple[VariableValue, str], /) -> Outcome[None]:
+    """Adds or changes a variable in its place. One that changes type is a new row, and the old one returns when `scope` unwinds."""
     index = rows.find(name)
     prior = rows[index] if index >= 0 else None
     value, description = desired if isinstance(desired, tuple) else (desired, prior.description if prior is not None else "")
     kind, fields = _variable_fields(value, description)
     if prior is not None and prior.type == kind:
-        return write(prior, fields, scope=rollback).map(lambda _: None)
+        return write(prior, fields, scope=scope).map(lambda _: None)
+    if prior is not None:
+        held = prior.type, {member: getattr(prior, member) for member in ("description", "subtype", "value") if member in rna_definition(prior).properties}
+        rows.remove(prior)
+        scope.callback(lambda: unwrap(_new_variable(rows, ExitStack(), name, *held, index)))
+    return _new_variable(rows, scope, name, kind, fields, index if prior is not None else len(rows))
 
-    item = rows.new(name, type=kind)
-    if item is None:
-        return Error(Fault.of(Reason.ABSENT, rows, member=name))
 
-    with ExitStack() as candidate:
-        candidate.callback(rows.remove, item)
+def _new_variable(rows: bpy.types.ProjectVariables, scope: ExitStack, name: str, kind: "rna_enums.ProjectVariableTypeItems", fields: Mapping[str, Value], index: int, /) -> Outcome[None]:
+    def filled(row: bpy.types.ProjectVariable) -> Outcome[None]:
+        scope.callback(rows.remove, row)
+        return write(row, fields).map(lambda _: rows.move(len(rows) - 1, index))
 
-        def inserted(_: object) -> Outcome[None]:
-            if prior is None:
-                rollback.enter_context(candidate.pop_all())
-                return Ok(None)
-            old_kind, old_fields = prior.type, {name: getattr(prior, name) for name in ("value", "description", "subtype") if name in rna_definition(prior).properties}
-
-            def restore() -> None:
-                unwrap(option.of_optional(rows.new(name, type=old_kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(lambda row: write(row, old_fields)))
-                rows.move(len(rows) - 1, index)
-
-            rows.remove(prior)
-            rollback.callback(restore)
-            rollback.enter_context(candidate.pop_all())
-            return write(item, {"name": name}).map(lambda _: rows.move(len(rows) - 1, index))
-
-        return write(item, fields).bind(inserted)
+    return option.of_optional(rows.new(name, type=kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(filled)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

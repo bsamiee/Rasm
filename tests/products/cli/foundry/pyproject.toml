@@ -5,12 +5,9 @@ name    = "rasm-foundry-tests"
 version = "0.1.0"
 
 dependencies = [
-    "anyio",
-    "expression",
     "pytest",
-    "rasm-cli",
     "rasm-foundry",
-    "rasm-records",
-    "rasm-testing[fonts]", # Probe fonts and outcome settlement
-    "sysexits",            # Exit statuses of refused commands
+    "rasm-testing[fonts,telemetry]", # Probe fonts and outcome settlement
+    "rasm-typography",
+    "sysexits",                      # Exit statuses of refused commands
 ]

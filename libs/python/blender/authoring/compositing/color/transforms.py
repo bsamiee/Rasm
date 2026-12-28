@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option
+from expression import NOTHING, Ok, Option, option
 import numpy
 import PyOpenColorIO
 
@@ -18,9 +18,8 @@ from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, i
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
-from rasm.rasters.color.processors import lin_to_log, luma, processor
+from rasm.rasters.color.processors import lin_to_log, luma
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -29,10 +28,6 @@ from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 # --- [VALUES] ---------------------------------------------------------------------------
 
 AXES: Final[tuple[Component, Component, Component]] = ("X", "Y", "Z")
-MATRIX: Final = tuple(
-    Socket(key=key, kind=bpy.types.NodeSocketVector, description=description, hide_in_modifier=True)
-    for key, description in (("red", "First matrix row"), ("green", "Second matrix row"), ("blue", "Third matrix row"), ("offset", "Matrix offset"))
-)
 SATURATION_LUMA: Final = tuple(PyOpenColorIO.CDLTransform().getSatLumaCoefs())
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -121,31 +116,42 @@ def logarithmic(direction: PyOpenColorIO.TransformDirection, image: Input) -> Ou
 @cache
 def logarithmic_group(direction: PyOpenColorIO.TransformDirection) -> Outcome[NodeGroup]:
     """Builds OCIO channel stop coordinates from LogCamera parameters."""
-    log_tx = lin_to_log()
-    base, forward = log_tx.getBase(), direction == PyOpenColorIO.TRANSFORM_DIR_FORWARD
-    log_slope, log_offset, lin_slope, lin_offset, lin_break = (
-        log_tx.getLogSideSlopeValue(),
-        log_tx.getLogSideOffsetValue(),
-        log_tx.getLinSideSlopeValue(),
-        log_tx.getLinSideOffsetValue(),
-        log_tx.getLinSideBreakValue(),
-    )
-    argument = tuple(slope * point + offset for slope, point, offset in zip(lin_slope, lin_break, lin_offset))
-    log_break = tuple(side * log(value, base) + shift for side, value, shift in zip(log_slope, argument, log_offset))
-    linear_slope = log_tx.getLinearSlopeValue() if log_tx.isLinearSlopeValueSet() else tuple(side * slope / (value * log(base)) for side, slope, value in zip(log_slope, lin_slope, argument))
-    linear_offset = tuple(held - slope * point for held, slope, point in zip(log_break, linear_slope, lin_break))
+    forward = direction == PyOpenColorIO.TRANSFORM_DIR_FORWARD
+    channel = logged(lin_to_log(), forward=forward)
+    key, title = ("lin_to_log", "Lin to Log") if forward else ("log_to_lin", "Log to Lin")
+    return rgb_converter_group(key, title, lambda red, green, blue: (channel(red, 0), channel(green, 1), channel(blue, 2)))
+
+
+def logged(operation: PyOpenColorIO.LogAffineTransform | PyOpenColorIO.LogCameraTransform, /, *, forward: bool) -> Callable[[Expr, int], Expr]:
+    """Response of a channel, given its value and index, that encodes light on a logarithmic scale or decodes it, a camera curve running straight below its break."""
+    base = operation.getBase()
+    log_slope, log_offset, slope, offset = operation.getLogSideSlopeValue(), operation.getLogSideOffsetValue(), operation.getLinSideSlopeValue(), operation.getLinSideOffsetValue()
+    tiny = float(numpy.finfo(numpy.float32).tiny)
 
     def encoded(value: Expr, at: int) -> Expr:
-        logged = math("MULTIPLY_ADD", math("LOGARITHM", math("MULTIPLY_ADD", value, lin_slope[at], lin_offset[at]), base), log_slope[at], log_offset[at])
-        return where(value < lin_break[at], math("MULTIPLY_ADD", value, linear_slope[at], linear_offset[at]), logged)
+        argument = math("MAXIMUM", math("MULTIPLY_ADD", value, slope[at], offset[at]), tiny)
+        return math("MULTIPLY_ADD", math("LOGARITHM", argument, base), log_slope[at], log_offset[at])
 
     def decoded(value: Expr, at: int) -> Expr:
-        powered = math("POWER", base, math("MULTIPLY_ADD", value, 1.0 / log_slope[at], -log_offset[at] / log_slope[at]))
-        linear = math("MULTIPLY_ADD", value, 1.0 / linear_slope[at], -linear_offset[at] / linear_slope[at])
-        return where(value < log_break[at], linear, math("MULTIPLY_ADD", powered, 1.0 / lin_slope[at], -lin_offset[at] / lin_slope[at]))
+        power = math("POWER", base, math("MULTIPLY_ADD", value, 1.0 / log_slope[at], -log_offset[at] / log_slope[at]))
+        return math("MULTIPLY_ADD", power, 1.0 / slope[at], -offset[at] / slope[at])
 
-    key, title, channel = ("lin_to_log", "Lin to Log", encoded) if forward else ("log_to_lin", "Log to Lin", decoded)
-    return rgb_converter_group(key, title, lambda red, green, blue: (channel(red, 0), channel(green, 1), channel(blue, 2)))
+    curve = encoded if forward else decoded
+    match operation:
+        case PyOpenColorIO.LogCameraTransform():
+            breaks = operation.getLinSideBreakValue()
+
+            def broken(value: Expr, at: int) -> Expr:
+                argument = slope[at] * breaks[at] + offset[at]
+                line = operation.getLinearSlopeValue()[at] if operation.isLinearSlopeValueSet() else log_slope[at] * slope[at] / (argument * log(base))
+                end = log_slope[at] * log(argument, base) + log_offset[at]
+                shift = end - line * breaks[at]
+                straight = math("MULTIPLY_ADD", value, line, shift) if forward else math("MULTIPLY_ADD", value, 1.0 / line, -shift / line)
+                return where(value < (breaks[at] if forward else end), straight, curve(value, at))
+
+            return broken
+        case _:
+            return curve
 
 
 def hsy(config: PyOpenColorIO.Config, direction: PyOpenColorIO.TransformDirection, image: Input) -> Outcome[Expr]:
@@ -228,22 +234,8 @@ def from_ycc(level: Expr, blue_difference: Expr, red_difference: Expr, weights: 
 # --- [MATRICES]
 
 
-def matrix_values(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform) -> Outcome[dict[Identifier, Value]]:
-    """Returns the `MATRIX` values of a transform its optimized processor reduces to one matrix, refusing any other operation."""
-
-    def reduced(processed: PyOpenColorIO.Processor) -> Outcome[dict[Identifier, Value]]:
-        match list(processed.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform()) or [PyOpenColorIO.MatrixTransform()]:
-            case [PyOpenColorIO.MatrixTransform() as held]:
-                rows = numpy.asarray(held.getMatrix(), dtype=numpy.float64).reshape(4, 4)[:3, :3].tolist()
-                return Ok({socket.key: tuple(row) for socket, row in zip(MATRIX, (*rows, held.getOffset()[:3]), strict=True)})
-            case operations:
-                return Error(Fault.of(Reason.OUTSIDE, type(transform_op), ", ".join(type(operation).__name__ for operation in operations), member=PyOpenColorIO.MatrixTransform))
-
-    return processor(config, transform_op).bind(reduced)
-
-
 def matrixed(color: Input, rows: tuple[Input, Input, Input], offset: Input = (0.0, 0.0, 0.0)) -> Expr:
-    """Applies RGB matrix rows and their offset, the `MATRIX` inputs, to straight RGB."""
+    """Applies RGB matrix rows and their offset to straight RGB."""
     return vector_math("ADD", combine_xyz(*(vector_math("DOT_PRODUCT", color, row) for row in rows)), offset)
 
 
@@ -269,7 +261,7 @@ def color_balance(image: Input, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *
 def cdl(color: Expr, slope: Input, offset: Input, power: Input, saturation: Input) -> Expr:
     """ASC CDL in OCIO's `CDL_NO_CLAMP` style, negative slopes passing power unchanged, saturation about OCIO's CDL luma."""
     sloped = vector_math("MULTIPLY_ADD", color, slope, offset)
-    return saturated(vector_math("POWER", vector_math("MAXIMUM", sloped, (0.0, 0.0, 0.0)), power) + vector_math("MINIMUM", sloped, (0.0, 0.0, 0.0)), saturation)
+    return saturated(vector_math("POWER", vector_math("MAXIMUM", sloped, 0.0), power) + vector_math("MINIMUM", sloped, 0.0), saturation)
 
 
 def saturated(color: Expr, saturation: Input) -> Expr:
@@ -319,29 +311,25 @@ def st2084(values: Expr, direction: PyOpenColorIO.TransformDirection) -> Expr:
     c = ST2084_CONSTANTS
     match direction:
         case PyOpenColorIO.TRANSFORM_DIR_FORWARD:
-            powered = vector_math("POWER", vector_math("MAXIMUM", values, (0.0, 0.0, 0.0)), (c.m1,) * 3)
-            return vector_math(
-                "POWER", vector_math("DIVIDE", vector_math("MULTIPLY_ADD", powered, (c.c2,) * 3, (c.c1,) * 3), vector_math("MULTIPLY_ADD", powered, (c.c3,) * 3, (1.0,) * 3)), (c.m2,) * 3
-            )
+            powered = vector_math("MAXIMUM", values, 0.0) ** c.m1
+            return (vector_math("MULTIPLY_ADD", powered, c.c2, c.c1) / vector_math("MULTIPLY_ADD", powered, c.c3, 1.0)) ** c.m2
         case _:
-            powered = vector_math("POWER", vector_math("MAXIMUM", values, (0.0, 0.0, 0.0)), (1.0 / c.m2,) * 3)
-            return vector_math(
-                "POWER", vector_math("DIVIDE", vector_math("MAXIMUM", powered - (c.c1,) * 3, (0.0, 0.0, 0.0)), vector_math("MULTIPLY_ADD", powered, (-c.c3,) * 3, (c.c2,) * 3)), (1.0 / c.m1,) * 3
-            )
+            powered = vector_math("MAXIMUM", values, 0.0) ** (1.0 / c.m2)
+            return (vector_math("MAXIMUM", powered - c.c1, 0.0) / vector_math("MULTIPLY_ADD", powered, -c.c3, c.c2)) ** (1.0 / c.m1)
 
 
 def eetf(codes: Expr, *, source: Input[float], target: Input[float], black: Input[float] = 0.0, knee: Input[float] = 0.5) -> Expr:
     """BT.2390 EETF over PQ codes relative to the source peak code: Hermite shoulder into target peak and black lift, peaks in nits."""
     limit = math("MINIMUM", target, source)
-    encoded = st2084(vector_math("DIVIDE", combine_xyz(source, limit, math("MULTIPLY", black, limit)), (ST2084_CONSTANTS.peak,) * 3), PyOpenColorIO.TRANSFORM_DIR_FORWARD)
+    encoded = st2084(vector_math("DIVIDE", combine_xyz(source, limit, math("MULTIPLY", black, limit)), ST2084_CONSTANTS.peak), PyOpenColorIO.TRANSFORM_DIR_FORWARD)
     reference = encoded["X"]
     peak, floor = encoded["Y"] / reference, encoded["Z"] / reference
     start = math("MULTIPLY_ADD", knee, peak - 1.0, peak)
     exponent = math("MINIMUM", 1.0 / floor, 4.0)
     gain = 1.0 / ((1.0 - peak) ** exponent * (floor / peak) + 1.0)
     lift = gain * floor
-    clipped = vector_math("MINIMUM", vector_math("MAXIMUM", vector_math("DIVIDE", codes, reference), (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0))
-    position = vector_math("MAXIMUM", clipped - start, (0.0, 0.0, 0.0)) / (1.0 - start)
+    clipped = vector_math("MINIMUM", vector_math("MAXIMUM", vector_math("DIVIDE", codes, reference), 0.0), 1.0)
+    position = vector_math("MAXIMUM", clipped - start, 0.0) / (1.0 - start)
     rolled = position * position * (position * (start + 1.0 - 2.0 * peak) + (peak * 3.0 - 2.0 - start)) + clipped
     lifted = rolled * gain + ((1.0 - rolled) ** exponent * lift + (floor - lift))
     return vector_math("SCALE", vector_math("MINIMUM", vector_math("MAXIMUM", lifted, floor), peak), reference)
@@ -378,8 +366,6 @@ def preserved(rendering: Expr, shaped: Expr, hue: Expr) -> Expr:
 
 __all__ = [
     "AXES",
-    "ColorBalanceType",
-    "associated_color",
     "cdl",
     "color_balance",
     "convert_to_display",
@@ -390,13 +376,8 @@ __all__ = [
     "gamut_compression",
     "hsy",
     "logarithmic",
-    "matrix_values",
     "matrixed",
-    "nonnegative",
-    "pointwise_color",
-    "preserved",
     "space_item",
-    "spanned",
     "st2084",
     "straight",
     "ycc",

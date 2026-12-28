@@ -24,6 +24,7 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Draw, OperatorType
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.lifetimes import class_name
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
@@ -70,7 +71,7 @@ class Tool[S = None, G = None](msgspec.Struct, frozen=True, kw_only=True):
             case GizmoGroup(key=key):
                 return addon.name(bpy.types.GizmoGroup, key)
             case type() as stock:
-                return rna_definition(stock).identifier
+                return class_name(stock)
             case named:
                 return named
 

@@ -88,4 +88,4 @@ def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ADDRESS_MODES", "ImagePlane", "ImageSource", "exr_fields", "image_fields", "image_texture"]
+__all__ = ["exr_fields"]

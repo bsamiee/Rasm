@@ -168,10 +168,20 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
     private ValueSet Recalled(Func<Change<string>, Option<string>> text) => new(toHashMap(toSeq(Changes.AsIterable()).Choose(entry => text(entry.Value).Map(held => (entry.Key, held)))));
 }
 
-public sealed record ValueBinding(
-    string Owner, Guid Target, ValueSet Defaults, IO<(ValueSet Current, Func<ValueSet, Fin<(ValueDiff Diff, IO<IO<Unit>> Swap)>> Prepare)> Read) {
+public sealed record ValueBinding : Monoid<ValueBinding> {
+    internal sealed record Part(string Owner, Guid Target, ValueSet Defaults, IO<(ValueSet Current, Func<ValueSet, Fin<(ValueDiff Diff, IO<IO<Unit>> Swap)>> Prepare)> Read);
+
+    private Seq<Part> Parts { get; init; }
+
+    public static ValueBinding Empty { get; } = new();
+
+    public ValueBinding Combine(ValueBinding rhs) => new() { Parts = Parts + rhs.Parts };
+
+    public static ValueBinding operator +(ValueBinding left, ValueBinding right) => left.Combine(right);
+
     public static ValueBinding Of<T>(string owner, Guid target, T @default, StateSource<T> state) where T : notnull
-        => new(owner, target, ValueSet.Fields(owner, @default, target: target),
+        => new() {
+            Parts = Seq(new Part(owner, target, ValueSet.Fields(owner, @default, target: target),
             from rows in state.Read
             from prior in IO.lift(rows switch {
                 [var only] => Fin.Succ(only),
@@ -190,17 +200,16 @@ public sealed record ValueBinding(
                     [_] => replace(next, after, prior),
                     _ => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, (owner, target))),
                 })
-                select (diff, diff.Changes.IsEmpty ? IO.pure(unitIO) : Preference.Exchange(replace(prior, current, next), restore)))));
+                select (diff, diff.Changes.IsEmpty ? IO.pure(unitIO) : Preference.Exchange(replace(prior, current, next), restore))))))
+        };
 
     private static bool Same<T>(string owner, Guid target, T held, T expected, ValueSet expectedSet) => Preference.Same(held, expected) || ValueSet.Fields(owner, held, target: target) == expectedSet;
-}
 
-public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
-    public Seq<EntryKey> Keys => Bindings.Bind(static binding => toSeq(binding.Defaults.Entries.Keys));
+    // --- [VALUES]
 
-    public ValueSet Defaults => ValueSet.Of(Bindings.Map(static binding => binding.Defaults));
+    public ValueSet Defaults => ValueSet.Of(Parts.Map(static part => part.Defaults));
 
-    internal IO<Seq<ValueBinding>> Targets => IO.lift(Conversions.Unique(Bindings, static binding => (binding.Owner, binding.Target)));
+    internal IO<Seq<Part>> Targets => IO.lift(Conversions.Unique(Parts, static part => (part.Owner, part.Target)));
 
     public IO<ValueSet> Capture => Targets.Bind(static bindings => Calls.Each(bindings.Map(static binding => binding.Read.Map(static read => read.Current)))).Map(ValueSet.Of);
 

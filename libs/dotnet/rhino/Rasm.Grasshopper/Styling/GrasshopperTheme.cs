@@ -12,6 +12,7 @@ using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.TabbedPanel;
 using Rasm.Editing;
 using Rasm.Grasshopper.Canvases;
+using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.PlugIns;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -19,6 +20,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
 using Rhino;
+using Wacton.Unicolour;
 
 namespace Rasm.Grasshopper.Styling;
 
@@ -28,8 +30,6 @@ public sealed record GrasshopperTheme(string Name) {
     private static readonly ConditionalWeakTable<Canvas, Preference<(Skin? Lit, Skin? Dim)>> s_canvas = [];
     private static readonly ConditionalWeakTable<Document, Preference<Option<Guises>>> s_document = [];
     private static readonly Atom<Seq<GrasshopperTheme>> s_listed = Atom(Seq<GrasshopperTheme>());
-    private static readonly HostEvent<Unit> s_skinSelectionChanged =
-        HostEvent.Of<EventArgs>(static handler => Settings.CanvasSkin.Changed += handler, static handler => Settings.CanvasSkin.Changed -= handler).Signal();
     private static readonly Ref<Option<(GrasshopperTheme Theme, IO<Unit> Restore)>> s_applied = Ref(Option<(GrasshopperTheme, IO<Unit>)>.None);
     private static readonly Preference<Option<Guises>> s_preview = Preference.Of(
         IO.lift(static () => Optional(Defaults.UserDefault).Filter(static guises => !ReferenceEquals(guises, Defaults.GrasshopperDefault))),
@@ -47,10 +47,9 @@ public sealed record GrasshopperTheme(string Name) {
 
     internal static HostEvent<Unit> AppearanceChanged { get; } = new(nameof(AppearanceChanged),
         deliver => IO.lift(static () => ignore(CurrentCanvasSkin())) >> (
-            Signal(static handler => SkinServer.CurrentChanged += handler, static handler => SkinServer.CurrentChanged -= handler)
-            + Signal(static handler => Layout.LayoutConstantsChanged += handler, static handler => Layout.LayoutConstantsChanged -= handler)
-            + Signal(static handler => Settings.CanvasDarkModeChanged += handler, static handler => Settings.CanvasDarkModeChanged -= handler)
-            + Signal(static handler => Settings.SandBoxChanged += handler, static handler => Settings.SandBoxChanged -= handler)
+            HostEvent.Of(static handler => SkinServer.CurrentChanged += handler, static handler => SkinServer.CurrentChanged -= handler)
+            + HostEvent.Of(static handler => Layout.LayoutConstantsChanged += handler, static handler => Layout.LayoutConstantsChanged -= handler)
+            + GrasshopperSettings.CanvasDarkModeChanged.Signal() + GrasshopperSettings.SandBoxChanged.Signal()
             + Monoid.combine(Seq<Settings.Setting>(Settings.Animations, Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript)
                 .Map(static setting => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal())))
             .Subscribe(deliver));
@@ -61,9 +60,6 @@ public sealed record GrasshopperTheme(string Name) {
     public static IO<Seq<GrasshopperTheme>> Listed => s_listed.ValueIO;
 
     private static Skin CurrentCanvasSkin() => Settings.CanvasDarkMode ? SkinServer.Dim : SkinServer.Lit;
-
-    private static HostEvent<Unit> Signal(Action<EventHandler> add, Action<EventHandler> remove)
-        => HostEvent.Of<EventHandler, EventArgs>(add, remove, static react => (_, args) => react(args)).Signal();
 
     // --- [DEFINITION]
 
@@ -153,7 +149,7 @@ public sealed record GrasshopperTheme(string Name) {
                 s_listed.SwapIO(held => held.Add(this)),
                 _ => s_listed.SwapIO(held => held.Filter(item => !ReferenceEquals(item, this))).Map(unit))
             from released in Scopes.Released(Release(theme => ReferenceEquals(theme, this)))
-            from followed in s_skinSelectionChanged.Within(_ => Synchronised, Delivery.Posted)
+            from followed in Settings.CanvasSkin.Preference.Signal.Within(_ => Synchronised, Delivery.Posted)
             from current in Synchronised
             select unit).OnMainThread;
 
@@ -164,7 +160,7 @@ public sealed record GrasshopperTheme(string Name) {
                 ? Selected
                 : Release(theme => ReferenceEquals(theme, this) || StringComparer.OrdinalIgnoreCase.Equals(theme.Name, Name))
                     >> WhileCurrent(Settings.CanvasSkin.Preference.Write(Settings.CanvasSkin.Default))).OnMainThread,
-            Some(s_skinSelectionChanged));
+            Some(Settings.CanvasSkin.Preference.Signal));
 
     private IO<Unit> Installed(SkinDefinition definition, Skin lit)
         => from plugIn in IO.lift(static () => Session.PlugIn)
@@ -267,4 +263,54 @@ public sealed record GrasshopperTheme(string Name) {
     private static IO<Unit> Release(Func<GrasshopperTheme, bool> match)
         => s_applied.Exchange(held => held.Exists(value => match(value.Theme)) ? None : held)
             .Bind(held => held.Filter(value => match(value.Theme)).Match(static value => value.Restore, static () => unitIO)).OnMainThread;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class SkinEdits {
+    extension(SkinDefinition skin) {
+        public void Set(PropertyId property, Unicolour color) => skin.Set(property, HostValues.ToColour(color));
+
+        public Unit Recolour(Func<Unicolour, Unicolour> change, Func<PropertyId, bool>? include = null)
+            => toSeq(skin.BoundProperties).Filter(id => include?.Invoke(id) ?? true)
+                .Choose(id => skin[id] is { IsInherited: false, Kind: PropertyType.Colour } binding
+                    ? Some((Property: id, Color: change(HostValues.ToUnicolour(binding.Value.Colour)))) : None)
+                .Strict().Iter(row => skin.Set(row.Property, row.Color));
+
+        public Unit Tint(Unicolour neutral, Unicolour accent)
+            => skin.Recolour(new ColorModifier.Tint(neutral, accent).Of, static id =>
+                SkinProperties.Family(id) is not (PropertyId.Messaging or PropertyId.Icons)
+                && !SkinProperties.Variant(id).HasFlag(PropertyId.Tentative));
+
+        public Unit CopyMode(PropertyId from, PropertyId to, Func<PropertyId, bool>? include = null)
+            => Rebound(skin, toSeq(skin.BoundProperties).Filter(id => SkinProperties.Mode(id) == from && (include?.Invoke(id) ?? true))
+                .Map(id => (SkinProperties.WithMode(id, to), Optional(skin[id]).Map(binding => Retargeted(binding, from, to)))).Strict());
+
+        public Unit Merge(SkinDefinition basis, SkinDefinition changed)
+            => Rebound(skin, toSeq(SkinProperties.All)
+                .Filter(id => !string.Equals(basis[id]?.ToText(), changed[id]?.ToText(), StringComparison.Ordinal))
+                .Map(id => (id, Optional(changed[id]))).Strict());
+    }
+
+    private static Unit Rebound(SkinDefinition skin, Seq<(PropertyId Property, Option<Binding> Binding)> rows) {
+        _ = rows.Iter(row => ignore(skin.Unbind(row.Property)));
+        return rows.Iter(row => row.Binding.Iter(binding => skin.Bind(row.Property, binding)));
+    }
+
+    private static Binding Retargeted(Binding binding, PropertyId from, PropertyId to) {
+        PropertyId Moved(PropertyId id) => SkinProperties.Mode(id) == from ? SkinProperties.WithMode(id, to) : id;
+        ColourOperand Operand(ColourOperand operand) => operand.IsReference ? ColourOperand.Reference(Moved(operand.Property)) : operand;
+        Modifier Altered(Modifier modifier)
+            => modifier switch {
+                Modifier.Mix mix => new Modifier.Mix(Operand(mix.Operand), mix.Percent),
+                Modifier.CopyHue copyHue => new Modifier.CopyHue(Operand(copyHue.Operand)),
+                _ => modifier,
+            };
+
+        return binding switch {
+            { IsInherited: true } => Binding.Inherit(Moved(binding.Source), [.. binding.Modifiers.Select(Altered)]),
+            { Kind: PropertyType.Filter } => Binding.Literal(SkinValue.From([.. (binding.Value.Filter ?? []).Select(Altered)])),
+            _ => binding,
+        };
+    }
 }

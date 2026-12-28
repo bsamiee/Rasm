@@ -195,12 +195,12 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def keys(self) -> tuple[str, ...]:
-        """Key of each job, read from all that decides its pictures and where they go. A job keeps it, and with it its finished frames, when the queue is reordered or its frame range changes."""
+        """Key of each job, read from all that decides its pictures and where they go. A job keeps it, and with it its finished frames, when the queue is reordered or its frame range or tile size changes."""
 
         def key(job: Job) -> str:
             frames = job.frames if job.whole_output else Frames(start=0, end=0, step=0)
             return content_hash(
-                Job, msgspec.structs.replace(job, frames=frames, prerequisites=(), raw_frames=(), raw_source=None), None if job.raw_source is None else key(self.jobs[job.raw_source])
+                Job, msgspec.structs.replace(job, frames=frames, tile=None, prerequisites=(), raw_frames=(), raw_source=None), None if job.raw_source is None else key(self.jobs[job.raw_source])
             ).hex()
 
         return tuple(map(key, self.jobs))

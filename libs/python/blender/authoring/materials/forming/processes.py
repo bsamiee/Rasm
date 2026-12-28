@@ -12,16 +12,14 @@ from typing import Annotated, get_type_hints, override, Self
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import profile, resolved
+from rasm.materials.forming.fields import draws, profile, resolved
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.surfaces.normals import shading_vector, uv_frame
 from rasm.nodes.expressions.bundles import combine_bundle, separate_bundle
 from rasm.nodes.expressions.conditions import menu_switches
-from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.groups.functions import GroupFunction, node_group
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
-from rasm.nodes.interfaces.menus import MenuItem
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -33,6 +31,7 @@ type Place = Annotated[Input, bpy.types.NodeSocketVectorTranslation]
 type Direction = Annotated[Input, bpy.types.NodeSocketVectorDirection]
 type Share = Annotated[Input[float], msgspec.Meta(ge=0.0, le=1.0)]
 type Temperature = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "K"})]
+type Stretch = Annotated[Input[float], msgspec.Meta(ge=0.05, le=20.0)]
 type Years = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "a"})]
 type Formed = Annotated[
     Expr | None, bpy.types.NodeSocketBundle, msgspec.Meta(description="Surface the processes before this one formed. Left open, the process works on bare stock in the object's own meters")
@@ -205,7 +204,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
     def draw(self, seed: Input[float], stream: float, /) -> Expr:
         """Three uniform numbers of the piece, apart for every stream and object."""
-        return WhiteNoise(noise_dimensions="4D").node(self.element, self.object + seed + stream, socket="Color", socket_type=bpy.types.NodeSocketColor)
+        return draws(self.element, self.object + seed + stream)
 
     @property
     def hollow(self) -> Expr:
@@ -381,15 +380,10 @@ class _Body:
         return msgspec.structs.replace(self.plain, **controls).formed(SurfaceState.entered(surface)).bundle
 
 
-def chosen[C: Enum](choice: C | Expr, cases: Mapping[C, tuple[Input, ...]], /) -> tuple[Expr, ...]:
-    """Values of a named case, one menu selecting every one of them, so a shader runs the chosen case alone."""
-    return menu_switches(choice if isinstance(choice, Expr) else MenuItem.of(choice), {MenuItem.of(case): row for case, row in cases.items()})
-
-
 def picked[R: msgspec.Struct](kind: type[Enum], choice: Enum | Expr, custom: R, /) -> R:
     """Record a named case holds, one menu selecting every control of it, a case that holds none taking the custom one."""
     rows = {case: tuple(part.value for _, part in controls(custom if case.value is None else case.value)) for case in kind}
-    return replace_controls(custom, dict(zip((key for key, _ in controls(custom)), chosen(choice, rows), strict=True)))
+    return replace_controls(custom, dict(zip((key for key, _ in controls(custom)), menu_switches(choice, rows), strict=True)))
 
 
 def summary(documented: object, /) -> str:
@@ -459,7 +453,7 @@ class Stock(Process, frozen=True, kw_only=True):
         spread = vector_math("NORMALIZE", tangent)
         rise = vector_math("CROSS_PRODUCT", normal, spread)
         flat = combine_xyz(pull["X"], pull["Y"])
-        place, falling, rightward, climbing = chosen(
+        place, falling, rightward, climbing = menu_switches(
             self.coordinates,
             {
                 Coordinates.OBJECT: (
@@ -523,7 +517,6 @@ __all__ = [
     "SurfaceState",
     "Temperature",
     "Years",
-    "chosen",
     "number",
     "picked",
 ]

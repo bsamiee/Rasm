@@ -103,7 +103,7 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
                 key = content_hash(FilmGrain, path.encode())
                 scores = (
                     TILES
-                    .find(inputs.addon.manifest.id, content=Some(key))
+                    .find(inputs.addon.manifest.id, content=key)
                     .map(lambda image: read_image(image, inputs.config).map(lambda file: file.pixels))
                     .default_with(lambda: read_file(Path(bpy.path.abspath(path)), inputs.config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda file: scanned_field(file.pixels)))
                 )

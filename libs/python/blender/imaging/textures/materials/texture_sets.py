@@ -17,7 +17,7 @@ from rasm.rasters.analysis.texture import relief
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.images import opened, read_file
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
-from rasm.textures.materials.channels import map_kinds, MapKind
+from rasm.textures.materials.channels import MapKind
 from rasm.textures.materials.listing import Listing, packaged_listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
 
@@ -62,10 +62,10 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @classmethod
     def read(cls, paths: Iterable[Path], /, *, size: tuple[float, float] | None = None, names: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[Self]:
         """Sorts files by the role their names tell, `names` adding words to it. A single file that tells none is the color, alone or beside names that go on from its own."""
-        roles = map_kinds(paths, aliases=names)
-        files = dict(sorted({kind: path for path, kind in reversed(roles.items()) if kind is not None}.items()))
+        kinds = MapKind.of_files(paths, names=names)
+        files = dict(sorted({kind: path for path, kind in reversed(kinds.items()) if kind is not None}.items()))
         taken = frozenset(files.values())
-        unmatched = tuple(path for path in roles if path not in taken)
+        unmatched = tuple(path for path in kinds if path not in taken)
 
         def measured(kind: MapKind, path: Path, /) -> Outcome[tuple[MapKind, tuple[int, int]]]:
             return opened(path, lambda image: Ok((kind, (image.spec().width, image.spec().height))))
@@ -184,9 +184,10 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         - `white_luminance`: Luminance in cd/m² of a white emission texel
 
         Returns:
-            Properties at the density of the least detailed file, with no UV layer as the set stands on its own.
+            Properties at the density of the least detailed file, with no UV layer as the set stands on its own. An area of it repeats along no edge it was cut at.
         """
-        span = self.covered(area)
+        span, part = self.covered(area), self.window(area)
+        repeats = (part.height == self.native[1], part.width == self.native[0])
 
         def stated(maps: Mapping[MapKind, Plane], held: Listing, /) -> MaterialMaps:
             heights = _measured(maps, span)
@@ -216,7 +217,8 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 *((("height", meters * (relieved[..., :1] - heights.level)),) if relieved is not None and meters > 0.0 else ()),
                 (COVERAGE, numpy.ones((*shape, 1), numpy.float32)),
             )
-            return MaterialMaps.of(held, ((name, plane.astype(numpy.float32)) for name, plane in planes), pitch=None if span is None else max(span[0] / shape[1], span[1] / shape[0]))
+            pitch = None if span is None else max(span[0] / shape[1], span[1] / shape[0])
+            return MaterialMaps.of(held, ((name, plane.astype(numpy.float32)) for name, plane in planes), pitch=pitch, repeats=repeats)
 
         return (packaged_listing() if listing is None else Ok(listing)).bind(lambda held: self.planes(area).map(lambda maps: stated(maps, held)))
 

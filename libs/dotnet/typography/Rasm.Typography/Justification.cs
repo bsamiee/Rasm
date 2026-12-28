@@ -20,7 +20,7 @@ internal static class Justification {
             => char.GetUnicodeCategory(text[at - 1]) is UnicodeCategory.SpaceSeparator ? Some((held.Index, at, float.Abs(held.Run.Caret(at) - held.Run.Caret(at - 1))))
                 : at < last && held.Run.Cuts(at) && Unspaced(text, at) ? Some((held.Index, at, 0f))
                 : None)).Strict();
-        Seq<(int Run, int At, int Rank)> joins = written.Filter(static held => !held.Run.Joins.IsEmpty && held.Run.Typeface.ContainsGlyph(Kashida))
+        Seq<(int Run, int At, int Rank)> joins = written.Filter(static held => !held.Run.Joins.IsEmpty)
             .Bind(held => toSeq(held.Run.Joins.ToArray()
                 .Where(at => at > held.Run.Start && at < held.Run.End)
                 .GroupBy(at => text.AsSpan(held.Run.Start..at).LastIndexOf(' '))

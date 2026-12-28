@@ -328,24 +328,20 @@ internal static class Overlays {
     // --- [RAIL]
 
     private static View Rail(Workspace workspace, CultureInfo culture, SessionView session, SolvedTheme theme) {
-        View bare = Button("Bare", Wording.Write(culture, session.Hidden ? "Rail.ShowControls" : "Rail.Bare"), Some(ToggleBare(workspace.Document)), []) with {
+        View bare = Button("Bare", Wording.Write(culture, session.Hidden ? "Rail.ShowControls" : "Rail.Bare"), ToggleBare(workspace.Document)) with {
             Style = new(s_restore) { Rules = s_buttons },
         };
         bool grading = workspace.Picture.Frame.IsSome && !workspace.RenderingPreview && !workspace.Run.InProgress;
         View Tool<TTool>(string icon, string label, TTool tool, bool docked = false) where TTool : PictureTool
             => Button(icon, Wording.Write(culture, label),
-                workspace.Picture.Frame.Filter(_ => grading && (!docked || !workspace.Walking))
-                    .Map(_ => FinishingPanel.Interface.Show(workspace.Document, expand: docked).Bind(shown =>
-                        Workspace.Write(workspace.Document, view => OpenTool(workspace with { View = view }, tool))
-                        >> shown.Arrange(static layout => layout with { Tool = PanelInterface.Picture })
-                        >> shown.Session.Show(static state => state with { Hidden = false }))),
-                workspace.View.Held<TTool>().IsSome ? [StyleState.Chosen] : [],
-                help: (workspace.Picture.Frame.IsNone, grading, docked && workspace.Walking) switch {
-                    (true, _, _) => Some(Wording.Write(culture, "Rail.NeedsPicture")),
-                    (_, false, _) => Some(Wording.Write(culture, "Rail.AfterRender")),
-                    (_, _, true) => Some(Wording.Write(culture, "Pill.Back")),
-                    _ => None,
-                });
+                from frame in workspace.Picture.Frame.ToFin(Wording.Reason(culture, "Rail.NeedsPicture"))
+                from idle in guard<Error>(grading, () => Wording.Reason(culture, "Rail.AfterRender")).ToFin()
+                from standing in guard<Error>(!docked || !workspace.Walking, () => Wording.Reason(culture, "Pill.Back")).ToFin()
+                select FinishingPanel.Interface.Show(workspace.Document, expand: docked).Bind(shown =>
+                    Workspace.Write(workspace.Document, view => OpenTool(workspace with { View = view }, tool))
+                    >> shown.Arrange(static layout => layout with { Tool = PanelInterface.Picture })
+                    >> shown.Session.Show(static state => state with { Hidden = false })),
+                workspace.View.Held<TTool>().IsSome);
         Seq<View> tools = [
             Tool("Light", "Rail.Light", new PictureTool.Light()),
             Tool("Compare", "Rail.Compare", new PictureTool.Compare(new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top)), new CompareSide.Plain())),
@@ -372,12 +368,12 @@ internal static class Overlays {
             }
             : new View.Flex(axis,
             Button("Render", render.Name.IfNone(() => Wording.Write(culture, "Picture.RenderEmpty")),
-                render.Shown(workspace) ? render.Effect(workspace).ToOption() : None, workspace.Run.InProgress || workspace.RenderingPreview
-                    ? [StyleState.Chosen] : [], renderMenu),
+                guard<Error>(render.Shown(workspace), () => Wording.Reason(culture, "Rail.AfterRender")).ToFin().Bind(_ => render.Effect(workspace)),
+                workspace.Run.InProgress || workspace.RenderingPreview, renderMenu),
             new View.Flex(axis, tools) { Gap = Gap.Inner },
             ModelReference(workspace, session)
-                ? Button("Picture", Wording.Write(culture, "Rail.ReturnPicture"), Some(Workspace.Write(workspace.Document,
-                    static view => view with { ModelReference = None })), [])
+                ? Button("Picture", Wording.Write(culture, "Rail.ReturnPicture"), Workspace.Write(workspace.Document,
+                    static view => view with { ModelReference = None }))
                 : bare) {
                 Gap = Gap.Group,
                 Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = axis },
@@ -389,16 +385,20 @@ internal static class Overlays {
 
     private static IO<Unit> ToggleBare(RhinoDoc doc) => FinishingPanel.Interface.Show(doc).Bind(static shown => shown.Session.Show(static state => state with { Hidden = !state.Hidden }));
 
-    private static View.Flex Button(string symbol, string label, Option<IO<Unit>> run, HashSet<StyleState> states,
-        Seq<Command<Unit>> menu = default, Option<string> help = default)
-        => new(PhysicalAxis.Horizontal, IconFor(symbol).Map<View>(static icon => new View.Glyph(icon)).IfNone(() => new View.Text(label))) {
+    private static View.Layers Button(string symbol, string label, Fin<IO<Unit>> run, bool chosen = false, Seq<Command<Unit>> menu = default) {
+        (Option<Interaction> press, Accessible spoken) = run.Match<(Option<Interaction>, Accessible)>(
+            Succ: static work => (new Interaction.Press(_ => work), Accessible.Derived),
+            Fail: static error => (None, Accessible.Refused(error)));
+        View.Layers tile = Buttons.Pressable([IconFor(symbol).Map<View>(static icon => new View.Glyph(icon)).IfNone(() => new View.Text(label))],
+            press, spoken with { Label = label }, chosen ? [StyleState.Chosen] : [], s_tile);
+        return tile with {
             Key = new Key.Named(symbol),
             Align = UnitPoint.Center,
             BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 1f }), new Sizing.Fixed(new StyleLength { Controls = 1f })),
-            Style = new ElementStyle(s_tile) { Rules = s_buttons, States = run.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Interaction = run.Map<Interaction>(held => new Interaction.Press(_ => held)), Menu = menu, Help = new View.Text(help.IfNone(label)) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label, Help = help },
+            Style = tile.Style with { Rules = s_buttons },
+            Behavior = tile.Behavior with { Menu = menu },
         };
+    }
 
     // --- [WORDS]
 

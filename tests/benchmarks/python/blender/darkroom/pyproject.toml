@@ -13,5 +13,6 @@ dependencies = [
     "rasm-blender-datablocks",
     "rasm-blender-host[addons,bench]",
     "rasm-blender-nodes",
+    "rasm-records",
     "rasm-testing[arrays]",
 ]

@@ -156,7 +156,7 @@ class EditorSettings(NodeSettings, frozen=True, kw_only=True):
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
-        return Ok(OwnershipTag.read(namespace, live).bind(lambda mark: mark.content) == Some(self.stamp))
+        return Ok(OwnershipTag.read(namespace, live).map(lambda mark: mark.content) == Some(self.stamp))
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, _scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:

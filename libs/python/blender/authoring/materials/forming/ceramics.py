@@ -9,7 +9,6 @@ import msgspec
 from rasm.materials.forming.fields import allotted, bodies, deviate, gathered, patches, profile, ruggedness, strands
 from rasm.materials.forming.processes import Amount, Layer, Length, number, Offset, Process, Share, Substance, SurfaceState, Temperature
 from rasm.materials.surfaces.inputs import Color, Ior
-from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -194,24 +193,6 @@ class Glaze(Process, frozen=True, kw_only=True):
         return held.glazed(glass).carved(mouth * sunk * 2.0, self.pinhole)
 
 
-class GlazeSpeckle(Process, frozen=True, kw_only=True):
-    """Lets iron in the body bleed into a glaze as dark specks that run with it."""
-
-    color: Color = (0.10, 0.045, 0.02, 1.0)
-    share: Annotated[Share, msgspec.Meta(description="Share of the face", extra={"usual": (0.0, 0.1)})] = 0.02
-    size: Annotated[Length, msgspec.Meta(description="Diameter of the largest speck", extra={"usual": (0.0003, 0.003)})] = 0.0012
-    running: Annotated[Amount, msgspec.Meta(description="Length of a speck over its breadth where the melt ran")] = 1.6
-
-    @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
-        """Lays each speck in the glass, faded toward its outline."""
-        drawn = held.stock / combine_xyz(1.0, self.running, 1.0)
-        strewn = bodies(drawn, self.size, self.share, raggedness=0.3, seed=held.object + self.seed)
-        cover, _, _ = gathered(strewn, math("MULTIPLY", self.size, 0.5))
-        shade = WhiteNoise().node(held.element, socket="Value")
-        return held.coated(Layer(substance=Substance.of(self.color, 0.1), thickness=cover * mix(shade, 0.00002, 0.00005), hiding=number(0.00003)))
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Firing", "Forming", "Glaze", "GlazeSpeckle"]
+__all__ = ["Firing", "Forming", "Glaze"]

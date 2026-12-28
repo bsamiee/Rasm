@@ -1,6 +1,5 @@
 """Material designs in Properties, and MaterialX and USD in the menus that import and export files."""
 
-from contextlib import ExitStack
 from enum import Enum
 from functools import partial
 from itertools import chain
@@ -17,17 +16,14 @@ from rasm.addons.operators.file_browser import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.blend_files.interchange.files import export_collection, import_file
-from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.designs.rows import MATERIAL_PANEL
-from rasm.materials.interchange.exports.usd_hook import export_hook
-from rasm.materials.interchange.imports.materials import import_material
-from rasm.materials.interchange.imports.usd_hook import import_hook
+from rasm.materials.interchange import materials
+from rasm.materials.interchange.stages import export_hook, import_hook
 from rasm.materials.registration import MaterialRegistration
-from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -64,20 +60,14 @@ class MaterialDefinition(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(MaterialDefinition, condition=ACTIVE_OBJECT, invoke=OpenFiles[MaterialDefinition](extensions=lambda _: (".mtlx",)), icon="IMPORT")
+@Operator.of(MaterialDefinition, condition=ACTIVE_OBJECT, invoke=OpenFiles[MaterialDefinition](extensions=lambda _: (".mtlx",)), icon="IMPORT", label="Import MaterialX")
 def import_materialx(call: Call[MaterialDefinition]) -> Outcome[OperatorResult]:
     """Opens a MaterialX surface, its textures and relief as editable nodes on the active object."""
-    item = call.context.active_object
-    if item is None:
-        return Error(Fault.of(Reason.ABSENT, call.context, member="active_object"))
-    data = item.evaluated_get(call.context.evaluated_depsgraph_get()).data
-    charts = tuple(layer.name for layer in data.uv_layers) if isinstance(data, bpy.types.Mesh) else ()
-    made = import_material(call.paths[0], call.addon.manifest.id, material_path=call.properties.material_path or None, uv_maps=charts)
-    with ExitStack() as scope:
-        return commit(build_id(made, lambda material: assign_material(scope, item, material)), scope).map(lambda _: Finished())
+    opened = materials.import_materialx(call.context, call.paths[0], call.addon.manifest.id, call.context.active_object, material_path=call.properties.material_path or None)
+    return opened.map(lambda held: Finished(skipped=held.losses))
 
 
-@Operator.of(invoke=OpenFiles(extensions=lambda _: _USD), icon="IMPORT")
+@Operator.of(invoke=OpenFiles(extensions=lambda _: _USD), icon="IMPORT", label="Import USD")
 def import_usd(call: Call) -> Outcome[OperatorResult]:
     """Imports USD geometry and turns supported MaterialX shading into editable Blender nodes."""
     layer = call.context.view_layer
@@ -92,20 +82,20 @@ def import_usd(call: Call) -> Outcome[OperatorResult]:
     )
 
 
-@Operator.of(StageExport, invoke=SaveFile[StageExport](extensions=lambda form: (form.extension,)), icon="EXPORT", options=frozenset())
+@Operator.of(StageExport, invoke=SaveFile[StageExport](extensions=lambda form: (form.extension,)), icon="EXPORT", options=frozenset(), label="Export USD Collection")
 def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
     """Exports the current collection with named UVs, selected shading networks, and their texture dependencies."""
     context, form = call.context, call.properties
     if context.view_layer is None or context.collection is None:
         return Error(Fault.of(Reason.ABSENT, context, member="collection in a view layer"))
-    materials, preview, materialx = UsdShading[form.shading].value
+    shaded, preview, materialx = UsdShading[form.shading].value
     exported = export_collection(
         bpy.ops.wm.usd_export,
         context.collection,
         call.paths[0],
         view_layer=context.view_layer,
         hook=export_hook,
-        export_materials=materials,
+        export_materials=shaded,
         generate_preview_surface=preview,
         generate_materialx_network=materialx,
         rename_uvmaps=False,

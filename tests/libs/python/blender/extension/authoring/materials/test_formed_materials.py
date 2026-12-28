@@ -1,4 +1,8 @@
-"""Materials formed from processes, compiled and lit by Cycles on the processor."""
+"""Materials formed from processes: compiled and lit by Cycles, edited as nodes, shared by objects that differ, and kept through an update."""
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import override
 
 import bpy
 from mathutils import Vector
@@ -6,10 +10,18 @@ import numpy
 import pytest
 
 from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import use_cycles
-from rasm.materials.forming.placement import form_material
+from rasm.datablocks.rna.writes import write
+from rasm.materials.forming.chains import insert_node, remove_node, surface_nodes
+from rasm.materials.forming.menus import ProcessMenu
+from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, update_processes, vary_by_object
+from rasm.materials.forming.processes import Layer, Length, number, Process, Stock, Substance, SurfaceState
 from rasm.materials.forming.recipes import RECIPES
+from rasm.materials.forming.shading import surface_properties
+from rasm.nodes.trees.sockets import socket_at
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -41,12 +53,53 @@ def lit_wall(camera_scene: bpy.types.Scene) -> bpy.types.Object:
 
     sky = bpy.data.worlds.new("Sky")
     assert sky.node_tree is not None
-    background = next(node for node in sky.node_tree.nodes if isinstance(node, bpy.types.ShaderNodeBackground))
-    color = background.inputs["Color"]
-    assert isinstance(color, bpy.types.NodeSocketColor)
-    color.default_value = (0.5, 0.5, 0.5, 1.0)
+    background: bpy.types.Node = next(node for node in sky.node_tree.nodes if node.bl_idname == bpy.types.ShaderNodeBackground.__name__)
+    settled(write(settled(socket_at(background.inputs, "Color")), {"default_value": (0.5, 0.5, 0.5, 1.0)}))
     camera_scene.world = sky
+    settled(write(camera_scene, {"view_settings.view_transform": "Standard"}))
     return wall
+
+
+@pytest.fixture
+def neighbors(lit_wall: bpy.types.Object, camera_scene: bpy.types.Scene) -> Callable[[tuple[Process, ...]], tuple[bpy.types.Material, bpy.types.Object, bpy.types.Object]]:
+    """Form one material and give each half of the picture an object that wears it."""
+
+    def formed(processes: tuple[Process, ...], /) -> tuple[bpy.types.Material, bpy.types.Object, bpy.types.Object]:
+        settled(place_processes(lit_wall, processes, name="Shared"))
+        other = lit_wall.copy()
+        camera_scene.collection.objects.link(other)
+        lit_wall.scale.x = other.scale.x = 0.5
+        other.location.x = 0.6
+        material = lit_wall.active_material
+        assert material is not None
+        assert other.active_material == material
+        return material, lit_wall, other
+
+    return formed
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def titles(material: bpy.types.Material) -> list[str]:
+    """Read what the nodes of a chain are called, first to last."""
+    return [node.label or getattr(node, "node_tree", node).name for node in settled(surface_nodes(material))]
+
+
+def render_kind(tone: float) -> type[Process]:
+    """Declare a process as two releases of one add-on would, alike but for the tone it leaves."""
+
+    class Render(Process, frozen=True, kw_only=True):
+        """Throws a render over whatever stands there."""
+
+        depth: Length = 0.003
+
+        @override
+        def formed(self, held: SurfaceState, /) -> SurfaceState:
+            """Lays it even."""
+            return held.laid(Layer(substance=Substance.of((tone, tone, tone, 1.0), 0.9), thickness=number(self.depth)), 0.01)
+
+    return Render
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -55,17 +108,16 @@ def lit_wall(camera_scene: bpy.types.Scene) -> bpy.types.Object:
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize("recipe", RECIPES)
 def test_cycles_compiles_each_recipe_and_its_wall_returns_light(
-    recipe: str, addon: Addon, lit_wall: bpy.types.Object, scene: bpy.types.Scene, pytestconfig: pytest.Config, capfd: pytest.CaptureFixture[str]
+    recipe: str, lit_wall: bpy.types.Object, scene: bpy.types.Scene, pytestconfig: pytest.Config, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Fit the shader of a whole chain of processes in the 255 stack slots Cycles has, and keep its picture as `recipes/<recipe>.png` with the session's evidence.
 
     Cycles prints an error for a shader that needs more slots and renders it black.
     """
-    settled(form_material(lit_wall, RECIPES[recipe], addon.manifest.id, name=recipe))
+    settled(place_processes(lit_wall, RECIPES[recipe], name=recipe))
     picture = pytestconfig.getoption("--blender-artifacts") / "recipes" / f"{recipe}.png"
     picture.parent.mkdir(exist_ok=True)
     use_cycles(scene, resolution=(480, 300), film_transparent=False)
-    scene.view_settings.view_transform = "Standard"
     scene.render.filepath = str(picture)
 
     capfd.readouterr()
@@ -74,3 +126,102 @@ def test_cycles_compiles_each_recipe_and_its_wall_returns_light(
 
     assert "out of SVM stack space" not in printed, printed
     assert numpy.median(read_exr(picture)[..., :3]) > 0.0
+
+
+def test_a_chain_stays_whole_as_nodes_move_leave_and_come_in(lit_wall: bpy.types.Object) -> None:
+    """Move the pointing before the firing, take the spots out and put an artist's own group between two processes, and refuse a move that closes a circle."""
+    nodes = settled(place_processes(lit_wall, RECIPES["handmade_brick"], name="Brick"))
+    material = lit_wall.active_material
+    assert material is not None
+    tree = material.node_tree
+    assert tree is not None
+    assert titles(material) == ["Stock", "Units", "Matrix", "Spots", "Forming", "Firing", "Breaks", "Pointing"]
+    _, _, _, spots, forming, firing, breaks, pointing = nodes
+
+    own = bpy.data.node_groups.new("Own", "ShaderNodeTree")
+    interface = own.interface
+    assert interface is not None
+    for side in ("INPUT", "OUTPUT"):
+        interface.new_socket("Surface", in_out=side, socket_type="NodeSocketBundle")
+    own.links.new(own.nodes.new("NodeGroupInput").outputs[0], own.nodes.new("NodeGroupOutput").inputs[0])
+    group = tree.nodes.new("ShaderNodeGroup")
+    assert isinstance(group, bpy.types.ShaderNodeGroup)
+    group.node_tree = own
+
+    settled(insert_node(pointing, before=firing))
+    settled(insert_node(group, after=forming, before=pointing))
+    settled(remove_node(spots))
+    assert titles(material) == ["Stock", "Units", "Matrix", "Forming", "Own", "Pointing", "Firing", "Breaks"]
+
+    (reading,) = settled(place_processes(material, (surface_properties,), after=firing))
+    tree.links.new(settled(socket_at(reading.outputs, "Hardness")), settled(control_socket(breaks, "share")))
+    assert insert_node(firing, after=breaks).is_error()
+    assert titles(material) == ["Stock", "Units", "Matrix", "Forming", "Own", "Pointing", "Firing", "Breaks"]
+
+
+def test_a_saved_material_keeps_its_processes_until_it_is_updated(
+    lit_wall: bpy.types.Object, neighbors: Callable[[tuple[Process, ...]], tuple[bpy.types.Material, bpy.types.Object, bpy.types.Object]]
+) -> None:
+    """Place the next release of a process on another material, and leave the first as it was until its own update, which keeps values and links."""
+    before, after = render_kind(0.6), render_kind(0.1)
+    material, _, _ = neighbors((before(depth=0.004),))
+    _, node = settled(surface_nodes(material))
+    assert isinstance(node, bpy.types.ShaderNodeGroup)
+    held, tree = node.node_tree, material.node_tree
+    assert tree is not None
+    tree.links.new(tree.nodes.new("ShaderNodeValue").outputs[0], settled(control_socket(node, "seed")))
+
+    _, newer = settled(place_processes(lit_wall, (after(),), name="Other"))
+    assert isinstance(newer, bpy.types.ShaderNodeGroup)
+    assert newer.node_tree != held
+    assert node.node_tree == held
+
+    assert settled(update_processes(material, {"studio": {"render": (after(),)}})) == (node,)
+    assert node.node_tree == newer.node_tree
+    assert settled(control_socket(node, "depth")).default_value == pytest.approx(0.004)
+    assert settled(control_socket(node, "seed")).is_linked
+    assert titles(material) == ["Stock", "Render"]
+
+
+def test_objects_that_share_a_material_differ_by_values_of_their_own(
+    neighbors: Callable[[tuple[Process, ...]], tuple[bpy.types.Material, bpy.types.Object, bpy.types.Object]], scene: bpy.types.Scene, tmp_path: Path
+) -> None:
+    """Darken one of two walls through a custom property, the other keeping what the material states for both."""
+    material, _, dark = neighbors((Stock(color=(0.8, 0.8, 0.8, 1.0)),))
+    (stock,) = settled(surface_nodes(material))
+    settled(vary_by_object(settled(control_socket(stock, "color")), {dark: (0.02, 0.02, 0.02, 1.0)}))
+    use_cycles(scene, resolution=(64, 40), film_transparent=False)
+    picture = tmp_path / "walls.png"
+    scene.render.filepath = str(picture)
+    assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
+    left, right = numpy.split(read_exr(picture)[..., :3], 2, axis=1)
+    assert numpy.median(left) > 4.0 * numpy.median(right) > 0.0
+
+
+def test_a_mesh_and_a_storm_belong_to_the_object_that_asked(neighbors: Callable[[tuple[Process, ...]], tuple[bpy.types.Material, bpy.types.Object, bpy.types.Object]]) -> None:
+    """Divide and rain on objects of one material each on its own, one Water process serving every storm of a name."""
+    material, first, second = neighbors(RECIPES["handmade_brick"])
+    settled(displace(first, material, 0.01))
+    assert [item.type for item in first.modifiers] == ["SUBSURF"]
+    assert not second.modifiers
+    assert "relief_spacing" not in second
+
+    for wall in (first, second):
+        settled(rain_on(wall))
+    assert titles(material).count("Water") == 1
+    assert [item.type for item in second.modifiers] == ["NODES"]
+
+
+def test_a_studio_places_its_own_process_from_the_menu(addon: Addon, registered: Registered, lit_wall: bpy.types.Object) -> None:
+    """Offer a process this package has never seen, and place it by the command behind its row."""
+    offered, *_ = ProcessMenu(key="studio_processes", processes={"studio": {"render": (render_kind(0.5)(),)}}, recipes={}).declarations(addon)
+    rows = [row for item in offered.items for group in item.target.items for row in group.target.items]
+    (command,) = (row.target for row in rows if isinstance(row.target, OperatorCall) and "studio_render" in row.target.values.values())
+    category, name = registered((command.operator,)).name(bpy.types.Operator, command.operator.key).split(".")
+    layer = bpy.context.view_layer
+    assert layer is not None
+    layer.objects.active = lit_wall
+    assert getattr(getattr(bpy.ops, category), name)("EXEC_DEFAULT", **command.values) == {"FINISHED"}
+    material = lit_wall.active_material
+    assert material is not None
+    assert titles(material) == ["Stock", "Render"]

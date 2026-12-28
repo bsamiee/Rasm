@@ -5,7 +5,6 @@ import math
 from pathlib import Path
 
 import bpy
-from expression import Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -18,10 +17,9 @@ from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.evaluation.meshes import evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.image_data.pixels import read_pixels
-from rasm.materials import overrides
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.nodes import bake_nodes
-from rasm.materials.baking.passes import Bake, ShaderField
+from rasm.materials.baking.passes import Bake
 from rasm.materials.baking.surfaces import BakeSettings, install_maps
 from rasm.materials.surfaces.fields import relief, SurfaceFields
 from rasm.materials.surfaces.normals import uv_frame
@@ -34,6 +32,7 @@ from rasm.nodes.geometry.modifiers import attach_modifier, run_node_tool
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
+from rasm.records.progress import run_steps
 from rasm.testing.outcomes import settled
 from rasm.testing.shaders import material_listing
 from rasm.textures.materials.listing import Listing
@@ -218,8 +217,9 @@ def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receive
         numpy.asarray(values)[0] *= 0.5
     placed = SurfaceFields.from_maps(stored(listing, **planes), uv_map=uv.name, name="Lobe").outputs(1.0)
     names = ("roughness", "anisotropy", "transmission_color", "transmission_scatter", "transmission_depth_m")
-    bakes = tuple(Bake(image=(4, 4), source=ShaderField(value=placed[name])) for name in names)
-    width, stretch, body, scattered, reach = (settled(read_pixels(image))[2, 2, :3] for image in settled(bake_maps(bpy.context, receiver, bakes, uv_map=uv.name)))
+    bakes = {name: Bake(image=(4, 4), source=placed[name]) for name in names}
+    images = settled(run_steps(bake_maps(bpy.context, receiver, bakes, uv_map=uv.name)))
+    width, stretch, body, scattered, reach = (settled(read_pixels(images[name]))[2, 2, :3] for name in names)
     assert (width[0], stretch[0]) == pytest.approx((roughness, anisotropy), abs=2e-3)
     extinction = -numpy.log(color) / depth
     numpy.testing.assert_allclose(-numpy.log(body) / reach, extinction, rtol=1e-2)
@@ -260,7 +260,7 @@ def test_element_identity_bakes_to_one_exact_value_per_element(receiver_uv: Rece
     elements = numpy.array(((7, 2**31), (2**32 - 1, 2**24 + 1)), numpy.uint32)
     halves = elements.astype("<u4").view("<u2").reshape(2, 2, 2)
     element = SurfaceFields.from_maps(stored(listing, element=halves), uv_map=uv.name, name="Units").element
-    (image,) = settled(bake_maps(bpy.context, receiver, (Bake(image=(8, 8), source=ShaderField(value=element)),), uv_map=uv.name))
+    image = settled(run_steps(bake_maps(bpy.context, receiver, {"element": Bake(image=(8, 8), source=element)}, uv_map=uv.name)))["element"]
     expected = numpy.kron(elements / 2.0**32, numpy.ones((4, 4)))
     numpy.testing.assert_allclose(settled(read_pixels(image))[..., 0], expected, atol=2.0**-10)
 
@@ -271,8 +271,9 @@ def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(addon: Ad
     for path, roughness in zip(paths, (0.25, 0.65), strict=True):
         assert OpenImageIO.ImageBuf(numpy.full((4, 4, 3), roughness, dtype=numpy.float32)).write(str(path))
     setup, _ = settled(Textured.from_paths(paths))
-    tree = settled(tree_of(settled(overrides.material(setup, addon))))
-    assert settled(overrides.stored(addon).read(tree)) == Some(setup)
+    shader, displacement = setup.shader()
+    material = settled(install_surface(bpy.data.materials.new("Stone"), shader, addon.manifest.id, displacement=displacement))
+    tree = settled(tree_of(material))
     (image,) = (node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage))
     assert image is not None
     assert image.colorspace_settings.is_data
@@ -304,9 +305,9 @@ def test_bake_reads_named_uv_and_restores_shared_material(scene: bpy.types.Scene
     sibling.location.x = 4.0
     target = bpy.data.images.new("Coordinates", 16, 16, float_buffer=True, is_data=True)
     coordinates, _ = uv_frame(uv.name)
-    bake = Bake(image=target, source=ShaderField(value=coordinates))
-    (result,) = settled(bake_maps(bpy.context, receiver, (bake,), uv_map=uv.name))
-    plane = settled(read_pixels(result))[::-1]
+    images = settled(run_steps(bake_maps(bpy.context, receiver, {"coordinates": Bake(image=target, source=coordinates)}, uv_map=uv.name)))
+    assert images == {"coordinates": target}
+    plane = settled(read_pixels(target))[::-1]
     extent = numpy.asarray(target.size)
     centers = (numpy.indices(plane.shape[:2])[::-1].transpose(1, 2, 0) + 0.5) / extent
     numpy.testing.assert_allclose(plane[..., :2], centers, atol=2e-4)
@@ -333,7 +334,7 @@ def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(add
     group = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
     keys = settled(KeyedTree.used_by(group, addon.manifest.id))
     settled(keys.interface_socket("height_m", side="OUTPUT")).name = "Wear"
-    maps = settled(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=addon.manifest.id, groups={material: group}))
+    maps = settled(run_steps(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=addon.manifest.id, groups={material: group})))
     numpy.testing.assert_allclose(settled(read_pixels(maps["height_m"]))[..., :3], depth)
 
 

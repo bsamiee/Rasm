@@ -6,7 +6,7 @@ from itertools import chain
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -100,7 +100,7 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
         """Returns marked source of active scene, else active scene."""
 
         def sourced(scene: bpy.types.Scene) -> bpy.types.Scene:
-            match OWNERSHIP.tag(self.addon.manifest.id, scene).bind(lambda mark: mark.source).to_optional():
+            match OWNERSHIP.tag(self.addon.manifest.id, scene).bind(lambda mark: option.of_optional(mark.source)).to_optional():
                 case bpy.types.Scene() as source:
                     return source
                 case _:

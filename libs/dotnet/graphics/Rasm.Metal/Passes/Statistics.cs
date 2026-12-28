@@ -76,7 +76,7 @@ internal static class Statistics {
             alpha = Held(stored), region = Region(region), floor = FrameStatistic.Floor, light = working.Map(Weights).IfNone(default(Light_weights)),
         };
 
-    private static Imaging_measured Colors(Rectangle region, Option<Gamut> working, bool stored)
+    internal static Imaging_measured Colors(Rectangle region, Option<Gamut> working, bool stored)
         => Pixels(imaging_reading.measures, region, working, stored) switch { var pixels => pixels with { measures = Channels(pixels.ranged) } };
 
     private static Imaging_measured Levels(Rectangle region, Option<Gamut> working, bool stored)
@@ -88,7 +88,7 @@ internal static class Statistics {
 
     private static Light_weights Weights(Gamut working) => new() { rgb = working.Luminance };
 
-    private static Rectangle Whole(PixelExtent extent) => new(0, 0, extent.Width, extent.Height);
+    internal static Rectangle Whole(PixelExtent extent) => new(0, 0, extent.Width, extent.Height);
 
     private static MTLRegion Clipped(Rectangle region) => MTLRegion.Create2D(region.X, region.Y, region.Width, region.Height);
 

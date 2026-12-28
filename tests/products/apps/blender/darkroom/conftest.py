@@ -69,8 +69,7 @@ def build_stage(
 @pytest.fixture
 def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterator[Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
-    queue_kind = extension.vendored(QueueRun)
-    row = next(row for row in extension.module("render.queue").rows if isinstance(row, queue_kind))
+    row: QueueRun = extension.module("render.queue").batch
     dispatcher = settled(row.bound(addon))
     run_type: type[Run] = extension.vendored(Run)
     preferences = bpy.context.preferences

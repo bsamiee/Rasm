@@ -214,8 +214,9 @@ auto Pixels::read(Engine& engine, const rhino_shading_pixels& wanted) const -> s
                         rhino_shading_grid{.x = wanted.first_pixel_x, .y = wanted.first_pixel_y, .spacing = wanted.pixels_per_texel, .draw_count = static_cast<std::uint32_t>(records.size())})}},
         .reached = sight->allocations()
     };
-    return values::all(
-        values::require(first != nil, values::Rhino_error::invalid), values::require(wanted.pixels_per_texel > 0U, values::Rhino_error::out_of_range), values::require(fits, values::Rhino_error::mismatched))
+    return values::all(values::require(first != nil, values::Rhino_error::invalid),
+        values::require(wanted.pixels_per_texel > 0U, values::Rhino_error::out_of_range),
+        values::require(fits, values::Rhino_error::mismatched))
         .and_then([&] { return engine.queue().submit([&](graphics::scheduling::Schedule& schedule) { return schedule.run(pass); }, {.pace = scheduling_pace_frame}).transform_error(refusal_of); });
 }
 

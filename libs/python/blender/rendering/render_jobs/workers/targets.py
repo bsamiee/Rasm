@@ -62,7 +62,7 @@ class Machine(msgspec.Struct, frozen=True, kw_only=True):
         return spawn(argv).map(lambda child: partial(attended, argv, child, lambda _: Ok(None), text_lines, owned=False))
 
 
-class Machines(Case, frozen=True, kw_only=True):
+class MachinePool(Case, frozen=True, kw_only=True):
     """Machines that share a queue, each taking the next task once it is free.
 
     Attributes:
@@ -174,7 +174,7 @@ class JobFile(Case, frozen=True, kw_only=True):
         )
 
 
-type Target = Machines | Renderon | JobFile
+type Target = MachinePool | Renderon | JobFile
 
 
 class Submission(msgspec.Struct, frozen=True, kw_only=True):
@@ -194,4 +194,4 @@ SUBMISSION_DECODER: Final = msgspec.json.Decoder(Submission)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["JobFile", "Machine", "Machines", "Renderon", "Submission", "Target"]
+__all__ = ["JobFile", "Machine", "MachinePool", "Renderon", "Submission", "Target"]

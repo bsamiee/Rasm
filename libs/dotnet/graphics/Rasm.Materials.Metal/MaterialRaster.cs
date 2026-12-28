@@ -126,6 +126,9 @@ public sealed unsafe class MaterialRaster : IDisposable {
     [Description("What belongs to the surface alone, as it is formed now")]
     public MaterialInstance Instance => _session.Instance;
 
+    [Description("The regular patterns of that design, and the tiles on which they close")]
+    public IO<MaterialSpacings> Spacings => _session.InTurn(IO.lift(() => _session.Program).Bind(static shown => shown.Spacings));
+
     private MaterialRaster(MaterialSession session, Atom<Option<Unfinished>> unfinished, PixelExtent extent, MapPlacement placement)
         => (_session, _unfinished, Extent, Placement) = (session, unfinished, extent, placement);
 
@@ -189,6 +192,20 @@ public sealed unsafe class MaterialRaster : IDisposable {
         """)]
     public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, Seq<material_property> properties = default, Option<MaterialInstance> instance = default)
         => _session.Newest(Edited(design, instance).Bind(_ => Pictured(Asked(properties), 1u, None)));
+
+    [Description("Where another design changes the surface, in steps of the least visible difference. The one that is formed stays")]
+    internal IO<(TextureLease Steps, material_difference Found)> Compared(MaterialDesign other, material_threshold least)
+        => _session.InTurn((from left in IO.lift(() => Abandoned(_unfinished))
+                            from renderer in _session.Library.Renderer
+                            from steps in use(IO.lift(() => renderer.Textures.Leased(new TextureShape(Extent, MTLPixelFormat.R16Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite))))
+                            from found in _session.Beside(other, (address, second, instance, cancelled, share, error) => {
+                                material_threshold visible = least;
+                                material_difference difference;
+                                material_status status = MaterialLibrary.Table->bake_compare(
+                                    (material_bake*)address, second, instance, &visible, (void*)(nint)steps.Texture.Handle, cancelled, share, &difference, error);
+                                return (status, difference);
+                            }, [steps])
+                            select (steps, found)).BracketFail());
 
     // --- [FORMING]
 

@@ -211,6 +211,11 @@ public sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
 
 // --- [PRESETS]
 
+[Description("Base color of a material without light on it, which repeats at all four edges")]
+public sealed record MaterialPicture(
+    [property: Description("Name of its file, beside the file of looks that states it")] string File,
+    [property: Description("Real size of what it covers")] UnitsNet.Length Width, UnitsNet.Length Height);
+
 [Description("Values a record starts from. An entry of a list has the same form")]
 public sealed record MaterialPreset {
     public string Name { get; init; } = "";
@@ -223,6 +228,9 @@ public sealed record MaterialPreset {
 
     [Description("How it looks at its own width")]
     public Option<Appearance> Appearance { get; init; }
+
+    [JsonIgnore]
+    public Option<MaterialPicture> Picture { get; init; }
 
     [Description("Lanes by place. A place left out is 0")]
     public ImmutableDictionary<string, ImmutableArray<double>> Values { get; init; } = [];
@@ -285,6 +293,10 @@ public sealed record MaterialChain(string Title, material_role Role, Seq<JsonEle
     public Option<string> Source { get; init; }
     public Seq<string> Synonyms { get; init; }
     public Option<Appearance> Appearance { get; init; }
+
+    [JsonIgnore]
+    public Option<MaterialPicture> Picture { get; init; }
+
     public float Width { get; init; }
     public JsonElement Fields { get; init; }
 }
@@ -293,6 +305,17 @@ public sealed record MaterialChain(string Title, material_role Role, Seq<JsonEle
 
 [Description("Every record, preset, chain and channel a library of shaders states about itself")]
 public sealed record MaterialListing {
+    private sealed record Look(Appearance Appearance, string Picture, ImmutableArray<double> Extent) {
+        internal MaterialPicture Shown => Extent is [var width, var height]
+            ? new MaterialPicture(Picture, UnitsNet.Length.FromMeters(width), UnitsNet.Length.FromMeters(height))
+            : throw new JsonException($"{Picture} covers {Extent.Length} lengths in place of a width and a height");
+    }
+
+    private sealed record Looks {
+        public ImmutableDictionary<string, ImmutableDictionary<string, Look>> Stages { get; init; } = [];
+        public ImmutableDictionary<string, Look> Chains { get; init; } = [];
+    }
+
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
         AllowOutOfOrderMetadataProperties = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
@@ -324,7 +347,23 @@ public sealed record MaterialListing {
 
     public static Option<MaterialChannel> Channel(string exchange) => Optional(s_channels.GetValueOrDefault(exchange));
 
-    public static MaterialListing Read(ReadOnlySpan<byte> source) => JsonSerializer.Deserialize<MaterialListing>(source, s_json) ?? throw new JsonException(nameof(MaterialListing));
+    public static MaterialListing Read(
+        ReadOnlySpan<byte> source, [Description("File of looks its library made, none where it made no picture. A preset the file leaves out has no look")] ReadOnlySpan<byte> looks = default) {
+        MaterialListing listing = Decoded<MaterialListing>(source);
+        return looks.IsEmpty ? listing : listing.Seen(Decoded<Looks>(looks));
+    }
+
+    private static T Decoded<T>(ReadOnlySpan<byte> source) => JsonSerializer.Deserialize<T>(source, s_json) ?? throw new JsonException(typeof(T).Name);
+
+    private MaterialListing Seen(Looks looks)
+        => this with {
+            Records = Records.Map(record => Optional(looks.Stages.GetValueOrDefault(record.Name)).Map(held => record with {
+                Presets = record.Presets.Map(preset => Optional(held.GetValueOrDefault(preset.Name))
+                    .Map(look => preset with { Appearance = look.Appearance, Picture = look.Shown }).IfNone(preset)).Strict(),
+            }).IfNone(record)).Strict(),
+            Chains = Chains.ToImmutableDictionary(static chain => chain.Key, chain => Optional(looks.Chains.GetValueOrDefault(chain.Key))
+                .Map(look => chain.Value with { Appearance = look.Appearance, Picture = look.Shown }).IfNone(chain.Value)),
+        };
 
     private static byte[] Embedded() {
         using Stream listing = typeof(MaterialListing).Assembly.GetManifestResourceStream("materials.json") ?? throw new MissingManifestResourceException("materials.json");

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <utility>
 
 #include "graphics/scheduling/outcome.hpp"
@@ -67,7 +68,6 @@ auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_e
     case graphics::scheduling::Cause::failed:
     case graphics::scheduling::Cause::timed_out:
     case graphics::scheduling::Cause::diverged:
-    case graphics::scheduling::Cause::cancelled:
     case graphics::scheduling::Cause::interrupted:
         return values::Rhino_error::failed;
     }

@@ -125,10 +125,6 @@ class Addon(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Whether an identifier is a property, record or command the extension declares."""
         return identifier.startswith(self.manifest.prefix)
 
-    def owns_scene(self, scene: bpy.types.Scene, /) -> bool:
-        """Whether a scene is runtime data the extension made for its own work."""
-        return scene.is_runtime_data and self.manifest.id in scene
-
     def preferences[T: bpy.types.AddonPreferences](self, kind: type[T], /) -> Option[T]:
         """Return the extension's preferences as a class, `bpy.types.AddonPreferences` for any, and Nothing while they are of another or none is registered."""
         return addon_preferences(bpy.context, self.package, kind).to_option()

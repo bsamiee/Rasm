@@ -342,6 +342,7 @@ Run `mahak CANDIDATE --reference OPPONENT`. Either word is a still, a clip, a fo
 
 - A picture without a manifest takes its size behind its name: `wall.jpg#0.8` is 0.8 m across, `print.tif#600dpi` a scan, and `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m between two pixels
 - `--plan` says how each word was read, what will be drawn, what each judge will be asked, what the pictures settle and what is missing, and stops there
+- `mahak capture SETTINGS` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
 - `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes. Pictures named as it names them (`hand-raking.jpg`) need no manifest
 - A comparison list is a JSON array of `{"candidate": WORD, "reference": WORD}`, its paths starting at the list. `list.json#name` runs one row
 - Preset chains (`material_weave/denim`) and design JSON of materials and prints take `--source`, the include root of the native library. Blender draws them here, or on the machine `--worker` reaches

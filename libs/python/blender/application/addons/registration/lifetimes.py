@@ -4,6 +4,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 from functools import partial
+from inspect import getattr_static
 from typing import Protocol
 
 import bpy
@@ -48,7 +49,7 @@ class EventListeners:
             listeners: dict[object, Listener] = {}
 
             def dispatch(*arguments: object) -> None:
-                seq.iter(lambda token: listeners[token](*arguments))(token for token in tuple(listeners) if token in listeners)
+                seq.iter(lambda listener: listener(*arguments))(listener for token in tuple(listeners) if (listener := listeners.get(token)) is not None)
 
             bpy.app.handlers.persistent(dispatch)
             event.append(dispatch)
@@ -73,12 +74,18 @@ class EventListeners:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def class_name(kind: type, /) -> str:
+    """Return the name Blender registers an interface class under, also once Reload Scripts has registered another in its place."""
+    return str(getattr_static(kind, "bl_idname", kind.__name__))
+
+
 def hook_draw[Owner](kind: type[Owner], draw: Callable[[Owner, bpy.types.Context], None], /, *, prepend: bool = False) -> Callable[[], None]:
-    """Add a draw function to a native menu, panel or header and return its removal."""
+    """Add a draw function to the menu, panel or header Blender now has under the class's name, and return its removal."""
     panel = bpy.types.Panel
     method = panel.prepend if prepend else panel.append
-    install: Callable[[Callable[[Owner, bpy.types.Context], None]], None] = getattr(kind, method.__name__)
-    remove: Callable[[Callable[[Owner, bpy.types.Context], None]], None] = getattr(kind, panel.remove.__name__)
+    live = getattr(bpy.types, class_name(kind), kind)
+    install: Callable[[Callable[[Owner, bpy.types.Context], None]], None] = getattr(live, method.__name__)
+    remove: Callable[[Callable[[Owner, bpy.types.Context], None]], None] = getattr(live, panel.remove.__name__)
     install(draw)
     return partial(remove, draw)
 

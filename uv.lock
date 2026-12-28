@@ -7745,7 +7745,6 @@ name = "rasm-bench-graphics"
 version = "0.1.0"
 source = { virtual = "tests/benchmarks/python/libraries/graphics" }
 dependencies = [
-    { name = "expression" },
     { name = "fonttools" },
     { name = "msgspec" },
     { name = "pytest" },
@@ -7773,12 +7772,9 @@ name = "rasm-bench-telemetry"
 version = "0.1.0"
 source = { virtual = "tests/benchmarks/python/observability/telemetry" }
 dependencies = [
-    { name = "expression" },
     { name = "msgspec" },
     { name = "opentelemetry-sdk" },
     { name = "pytest" },
-    { name = "rasm-cli" },
-    { name = "rasm-records" },
     { name = "rasm-telemetry" },
     { name = "rasm-testing", extra = ["telemetry"] },
 ]
@@ -7805,7 +7801,6 @@ name = "rasm-bindings-tests"
 version = "0.1.0"
 source = { virtual = "tests/libs/python/graphics/bindings" }
 dependencies = [
-    { name = "expression" },
     { name = "msgspec" },
     { name = "pytest" },
     { name = "rasm-bindings" },
@@ -7858,7 +7853,6 @@ dependencies = [
     { name = "expression" },
     { name = "fonttools" },
     { name = "msgspec" },
-    { name = "opentype-sanitizer" },
     { name = "packaging" },
     { name = "rasm-cli" },
     { name = "rasm-records" },
@@ -7871,13 +7865,10 @@ name = "rasm-foundry-tests"
 version = "0.1.0"
 source = { virtual = "tests/products/cli/foundry" }
 dependencies = [
-    { name = "anyio" },
-    { name = "expression" },
     { name = "pytest" },
-    { name = "rasm-cli" },
     { name = "rasm-foundry" },
-    { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["fonts"] },
+    { name = "rasm-testing", extra = ["fonts", "telemetry"] },
+    { name = "rasm-typography" },
     { name = "sysexits" },
 ]
 
@@ -7918,7 +7909,6 @@ source = { editable = "libs/python/graphics/solvers" }
 dependencies = [
     { name = "expression" },
     { name = "msgspec" },
-    { name = "numpy" },
     { name = "rasm-bindings" },
     { name = "rasm-records" },
 ]
@@ -8040,9 +8030,9 @@ source = { editable = "libs/python/graphics/typography" }
 dependencies = [
     { name = "expression" },
     { name = "fonttools", extra = ["woff"] },
-    { name = "httpx2" },
     { name = "msgspec" },
     { name = "numpy" },
+    { name = "opentype-sanitizer" },
     { name = "rasm-records" },
     { name = "scipy" },
     { name = "shapely" },
@@ -8058,9 +8048,7 @@ name = "rasm-typography-tests"
 version = "0.1.0"
 source = { virtual = "tests/libs/python/graphics/typography" }
 dependencies = [
-    { name = "expression" },
     { name = "fonttools" },
-    { name = "httpx2" },
     { name = "hypothesis" },
     { name = "msgspec" },
     { name = "pytest" },
@@ -8068,7 +8056,6 @@ dependencies = [
     { name = "rasm-testing", extra = ["bench", "fonts"] },
     { name = "rasm-typography" },
     { name = "skia-pathops" },
-    { name = "ufolib2" },
 ]
 
 [[package]]

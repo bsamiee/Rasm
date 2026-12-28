@@ -18,7 +18,7 @@ internal static class ColorMatching {
             Matching.Lattice lattice => Fault.Unless(
                     extent == Matching.Lattice.Extent && !lattice.References.IsEmpty && lattice.Rounds is >= 1 and <= 256 && lattice.Smoothing is >= 0 and <= 64
                         && lattice.Adaptation is >= 0f and <= 1f && lattice.Span > 0f, ImagingReason.Range, lattice)
-                .Map(_ => Work.Draw(lattice, new TensorImage(extent), Matched)),
+                .Map(_ => Work.Draw(lattice, extent, Matched)),
             Matching.Apply apply =>
                 (Fault.Unless(apply.Transfer.Field is Matching.Lattice, ImagingReason.Unsupported, apply.Transfer.Field),
                     Fault.Unless(

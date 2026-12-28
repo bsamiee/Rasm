@@ -41,14 +41,14 @@ def evaluated_mesh(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, *, 
         copy.to_mesh_clear()
 
 
-def surface_hit(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, origin: Vector, distance: float, direction: Option[Vector] = NOTHING) -> Outcome[Option[SurfaceHit]]:
-    """Find the first surface hit in object space, returning nothing on a miss."""
+def surface_hit(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, origin: Vector, distance: float, direction: Vector | None = None) -> Outcome[Option[SurfaceHit]]:
+    """Finds the first evaluated surface along a direction, or the nearest one without it, in object space, Nothing within the distance."""
 
     def surface(found: tuple[bool, Vector, Vector, int], /) -> Option[SurfaceHit]:
         struck, location, normal, face = found
         return Some(SurfaceHit(location=location[:], normal=normal[:], face=face)) if struck else NOTHING
 
-    query = partial(source.ray_cast, origin, direction.value) if isinstance(direction, Some) else partial(source.closest_point_on_mesh, origin)
+    query = partial(source.ray_cast, origin, direction) if direction is not None else partial(source.closest_point_on_mesh, origin)
     return catch(query, exception=RuntimeError)(distance=distance, depsgraph=depsgraph).map(surface).map_error(partial(Fault.of, BlenderReason.REFUSED, source))
 
 

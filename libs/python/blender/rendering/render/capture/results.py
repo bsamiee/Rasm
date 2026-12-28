@@ -29,7 +29,7 @@ from rasm.render.capture.files import consume_capture, rewrite_exr, save_canonic
 from rasm.render.capture.frames import Consume, FrameCapture
 from rasm.render.capture.slots import active_slot, RENDER_SLOTS, selected
 from rasm.render.files.written import Written
-from rasm.render.formats.images import EXR, storage_depth
+from rasm.render.formats.images import EXR, OutputFormat
 from rasm.render.resolution.overscan import base_framing
 from rasm.render.resolution.regions import Framing
 from rasm.render_jobs.outputs import Output
@@ -222,7 +222,7 @@ def _origins(addon: Addon) -> Generator[_Origins]:
         prepared = tuple((row.codes, row.capture(scene, config)) for row in service.consumers)
         captured = FrameCapture.of(scene, config, number=slots.numbered(slot), blend_file=bpy.data.filepath, effects=effects, layer=job.layer.to_optional()).map(slots.captured)
         settings = scene.render.image_settings
-        wants_codes = any(codes and consumer.is_ok() for codes, consumer in prepared) and storage_depth(settings).to_optional() in {Depth.UINT8, Depth.UINT16}
+        wants_codes = any(codes and consumer.is_ok() for codes, consumer in prepared) and OutputFormat.stored(settings).depth in {Depth.UINT8, Depth.UINT16}
         preview = receipts.map(lambda files: tuple(file for file in files if file.output is Output.PREVIEW))
         written = (*job.routed, *receipts.to_option().default_value(()))
 

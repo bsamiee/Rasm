@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import bpy
-from expression import Some
 import msgspec
 import numpy
 import pytest
@@ -44,7 +43,7 @@ def test_a_photograph_on_a_rig_becomes_its_reference(addon: Addon) -> None:
     x, y = numpy.meshgrid((2.0 * numpy.arange(96) + 1.0) / 96.0 - 1.0, 1.0 - (2.0 * numpy.arange(64) + 1.0) / 64.0)
     glow = 0.05 + numpy.exp(-2.0 * (numpy.square(x + 0.5) + numpy.square(y - 0.45)))
     room = bpy.data.images.new("Room", 96, 64, float_buffer=True)
-    room.pixels.foreach_set(numpy.stack((glow, 0.8 * glow, 0.5 * glow, numpy.ones_like(glow)), axis=2)[::-1].astype(numpy.float32).ravel())
+    room.pixels.foreach_set(memoryview(numpy.stack((glow, 0.8 * glow, 0.5 * glow, numpy.ones_like(glow)), axis=2)[::-1].astype(numpy.float32).ravel()))
     settings = settled(RIG_SETTINGS.read(addon, rig))
     settings.reference = room
 
@@ -101,7 +100,7 @@ def test_placing_a_rig_again_replaces_settings_that_no_longer_read(addon: Addon)
 
 
 def _placed(addon: Addon) -> bpy.types.Object:
-    rig = RIG_EMPTY.find(addon.manifest.id, source=Some(bpy.data.objects["Box"])).to_optional()
+    rig = RIG_EMPTY.find(addon.manifest.id, source=bpy.data.objects["Box"]).to_optional()
     assert rig is not None
     return rig
 

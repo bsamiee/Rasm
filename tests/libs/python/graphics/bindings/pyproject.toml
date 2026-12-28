@@ -5,7 +5,6 @@ name    = "rasm-bindings-tests"
 version = "0.1.0"
 
 dependencies = [
-    "expression",
     "msgspec",
     "pytest",
     "rasm-bindings",

@@ -9,7 +9,7 @@ from typing import Final
 import bpy
 from expression import Ok, option
 
-from rasm.datablocks.objects.collections import walked
+from rasm.datablocks.objects.collections import layer_collections
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.transactions import commit, remove_on_exit
@@ -49,9 +49,9 @@ def restrict_collection(layer: bpy.types.ViewLayer, collection: bpy.types.LayerC
         case Extent.ONE:
             writes = ((collection, value),)
         case Extent.CHILDREN:
-            writes = tuple((node, value) for node, _ in walked(collection))
+            writes = tuple((node, value) for node, _ in layer_collections(collection))
         case Extent.ISOLATE:
-            branches = tuple(walked(root))
+            branches = tuple(layer_collections(root))
             ancestors = next((ancestors for node, ancestors in branches if node == collection), ())
             lineage = frozenset((*ancestors, collection))
             writes = tuple((node, value == (node in lineage or collection in parents)) for node, parents in branches)

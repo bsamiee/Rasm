@@ -1,11 +1,10 @@
-"""What settles, grows and runs on a surface as years pass."""
+"""What settles on a surface, grows over it, runs down it and wears it away as years pass."""
 
 from typing import Annotated, override
 
-import bpy
 import msgspec
 
-from rasm.materials.forming.fields import profile, ruggedness, spread_since
+from rasm.materials.forming.fields import draws, profile, ruggedness, spread_since
 from rasm.materials.forming.processes import Amount, Layer, Length, number, Process, Share, Substance, SurfaceState, Years
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.textures import AmbientOcclusion, WhiteNoise
@@ -74,6 +73,28 @@ class Growth(Process, frozen=True, kw_only=True):
         return held.laid(Layer(substance=Substance.of(color, self.roughness), thickness=thick, hiding=number(self.hiding)), self.grain, deviation=math("MULTIPLY", self.thickness, 0.3))
 
 
+class Erosion(Process, frozen=True, kw_only=True):
+    """Washes films off and wears soft matter back faster than hard, most at an arris and least in a hollow."""
+
+    depth: Annotated[Length, msgspec.Meta(description="Depth the softest open face loses in a century", extra={"usual": (0.0, 0.01)})] = 0.002
+    age: Annotated[Years, msgspec.Meta(description="Time in the open")] = 50.0
+    exposure: Annotated[Share, msgspec.Meta(description="Share of the rain that arrives. Link a baked Rain of Surroundings to shelter a wall")] = 1.0
+    arris: Annotated[Share, msgspec.Meta(description="Extra loss along an edge")] = 0.6
+    reach: Annotated[Length, msgspec.Meta(description="Distance over which an edge or a hollow is felt", extra={"usual": (0.001, 0.02)})] = 0.005
+    unevenness: Annotated[Share, msgspec.Meta(description="Change of the loss from place to place")] = 0.35
+    patch: Annotated[Length, msgspec.Meta(description="Size of those places", extra={"usual": (0.005, 0.3)})] = 0.03
+
+    @override
+    def formed(self, held: SurfaceState, /) -> SurfaceState:
+        """Takes depth by hardness, so mortar recedes behind brick and a skin holds until it is breached."""
+        years = math("DIVIDE", math("MINIMUM", self.age, held.age), 100.0)
+        soft = positive(1.0 - held.hardness) ** 3.0 * 4.0
+        edged = math("EXPONENT", math("MINIMUM", held.edge_distance, 0.0) / self.reach) * self.arris + 1.0
+        open_face = math("EXPONENT", positive(held.hollow) / self.reach * -1.0)
+        chance = positive(1.0 + ruggedness(held.stock, self.patch, 0.6, seed=held.object + self.seed) * self.unevenness)
+        return held.carved(soft * edged * open_face * chance * years * self.depth * self.exposure, self.patch, deviation=math("MULTIPLY", self.depth, 0.2))
+
+
 class Leaks(Process, frozen=True, kw_only=True):
     """Draws runs down the face below the places water comes from, each fading, spreading and drying at its edge."""
 
@@ -105,7 +126,7 @@ class Leaks(Process, frozen=True, kw_only=True):
         cell = math("FLOOR", lifted)
 
         def run(back: float, /) -> Expr:
-            marks, chance = (WhiteNoise(noise_dimensions="4D").node(combine_xyz(lane, cell - back), seed + stream, socket="Color", socket_type=bpy.types.NodeSocketColor) for stream in (0.0, 1.0))
+            marks, chance = (draws(combine_xyz(lane, cell - back), seed + stream) for stream in (0.0, 1.0))
             below = (lifted - (cell - back) - marks["Green"]) * reach
             half = below * self.spreading + mix(marks["Blue"], 0.4, 1.0) * self.width
             aside = (wandered / self.spacing - lane - mix(marks["Red"], 0.3, 0.7)) * self.spacing / half
@@ -145,4 +166,4 @@ class Dust(Process, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Dust", "Growth", "Leaks", "Preference"]
+__all__ = ["Dust", "Erosion", "Growth", "Leaks", "Preference"]

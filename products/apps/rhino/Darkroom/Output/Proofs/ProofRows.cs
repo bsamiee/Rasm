@@ -17,7 +17,6 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
@@ -102,8 +101,8 @@ internal static class ProofRows {
                             gain => Wording.Write(culture, "Files.Proof.GainOf", ("gain", gain)), gain => Change(held => held with { Gain = gain }))).ToSeq(),
                         new View.Flex(PhysicalAxis.Horizontal,
                             PanelLayout.Button(Word(proof.Enlarged ? "Files.Proof.WholePrints" : "Files.Proof.PrintPixels"),
-                                Some(Change(static held => held with { Enlarged = !held.Enlarged }))),
-                            PanelLayout.Button(Word("Pill.Done"), Some(OutputProof.Close(doc)))) { Gap = Gap.Inner },
+                                Change(static held => held with { Enlarged = !held.Enlarged })),
+                            PanelLayout.Button(Word("Pill.Done"), OutputProof.Close(doc))) { Gap = Gap.Inner },
                     ]) { Gap = Gap.Inner }),
                     Row.Show<Workspace>(nameof(OutputProof.Comparison.Prints), _ => joined
                         ? new View.Flex(PhysicalAxis.Vertical, pictures.Traverse(identity).As().Match<View>(Succ: Joined, Fail: static error => PanelLayout.Note(error.Message)).Grown(),
@@ -163,17 +162,14 @@ internal static class ProofRows {
                 new View.Text(Titled(version, print)) { Role = TypeRole.Label, MaxLines = 1 },
                 PanelLayout.Note(Rendered(print)),
                 .. PrintDescription(print, culture).Map<View>(PanelLayout.Note).ToSeq(),
-                new View.Opening(new View.Layers(new View.Text(Word("Files.Proof.With")) { Role = TypeRole.Body, MaxLines = 1 }) {
-                    Align = UnitPoint.Center, Style = StyleRole.Button,
-                    Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = Word("Files.Proof.With") },
-                }, new Lazy<View>(() => new Menu<Workspace>([
+                new Group<Workspace>([
                     Row.Run<Workspace>(Word("Files.Proof.Earlier"), state => OutputProof.Comparison.AddEarlier(state.Document, version, print)),
                     .. workspace.Looks.Stacks.Map<Row<Workspace>>(other => Row.Run<Workspace>(other.DisplayName(culture), _ =>
                         Change(held => held.Toggled(version with { Look = Some(other.Id) })))),
-                ], snapshot))),
-                .. version.Render.Map<View>(render => PanelLayout.Button(Word("Files.Proof.UseRender"), Some(OutputProof.Comparison.Use(doc, current, render)))).ToSeq(),
-                .. version.Look.Bind(workspace.Looks.FindStack).Map<View>(held => PanelLayout.Button(Word("Files.Proof.UseLook"), Some(Used(print, held)))).ToSeq(),
-                PanelLayout.Button(Word("Files.Proof.TakeOut"), Some(Change(held => held.Toggled(version)))),
+                ]) { Name = Word("Files.Proof.With"), Folded = true }.Button(snapshot),
+                .. version.Render.Map<View>(render => PanelLayout.Button(Word("Files.Proof.UseRender"), OutputProof.Comparison.Use(doc, current, render))).ToSeq(),
+                .. version.Look.Bind(workspace.Looks.FindStack).Map<View>(held => PanelLayout.Button(Word("Files.Proof.UseLook"), Used(print, held))).ToSeq(),
+                PanelLayout.Button(Word("Files.Proof.TakeOut"), Change(held => held.Toggled(version))),
             ]) { Gap = Gap.Inner };
 
         IO<Unit> Used(PlannedFile.Print print, Looks.Look.Stack look)
@@ -255,10 +251,10 @@ internal static class ProofRows {
            let inspect = workspace.View.OutputProof.Exists(static proof => proof is OutputProof.Reading or OutputProof.Read)
            select (View)new View.Flex(PhysicalAxis.Horizontal, [
                PanelLayout.Button(Wording.Write(culture, "Files.PreviousFrame"),
-                   files.Take(index).Last.Map(file => OutputProof.Select(workspace, plan, file, inspect))),
+                   files.Take(index).Last.Map(file => OutputProof.Select(workspace, plan, file, inspect)).ToFin(Wording.Reason(culture, "Refusal.First"))),
                new View.Text(Wording.Write(culture, "Files.FrameOf", ("frame", index + 1), ("total", files.Count))) { Role = TypeRole.Note },
                PanelLayout.Button(Wording.Write(culture, "Files.NextFrame"),
-                   files.At(index + 1).Map(file => OutputProof.Select(workspace, plan, file, inspect))),
+                   files.At(index + 1).Map(file => OutputProof.Select(workspace, plan, file, inspect)).ToFin(Wording.Reason(culture, "Refusal.Last"))),
            ]) { Gap = Gap.Inner };
 
     private static Item<LayerKey> PlannedSheet(Workspace workspace, PlannedFile.Print print, OutputTarget target, EffectChain stack,
@@ -385,8 +381,8 @@ internal static class ProofRows {
         return Row.Show<Workspace>(nameof(OutputProof.Detail), _ => new View.Flex(PhysicalAxis.Vertical, [
             new View.Flex(PhysicalAxis.Horizontal, [
                 PanelLayout.Button(Wording.Write(culture, "Files.Proof.AllLayers"), choose(None)),
-                PanelLayout.Button(Wording.Write(culture, "Files.Proof.PreviousLayer"), layers.Take(index).Last.Map(next => choose(Some(next)))),
-                PanelLayout.Button(Wording.Write(culture, "Files.Proof.NextLayer"), layers.At(index + 1).Map(next => choose(Some(next)))),
+                PanelLayout.Button(Wording.Write(culture, "Files.Proof.PreviousLayer"), layers.Take(index).Last.Map(next => choose(Some(next))).ToFin(Wording.Reason(culture, "Refusal.First"))),
+                PanelLayout.Button(Wording.Write(culture, "Files.Proof.NextLayer"), layers.At(index + 1).Map(next => choose(Some(next))).ToFin(Wording.Reason(culture, "Refusal.Last"))),
             ]) { Gap = Gap.Inner },
             new View.Text(title) { Role = TypeRole.Heading, MaxLines = 2 },
             new View.Text(summary) { Role = TypeRole.Note, MaxLines = 2 },

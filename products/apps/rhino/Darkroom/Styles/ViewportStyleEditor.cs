@@ -10,7 +10,6 @@ using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
@@ -268,18 +267,14 @@ internal static class ViewportStyleEditor {
                 Shown = _ => !comparison.Registered.IsEmpty,
             },
         ];
-        string more = Wording.Write(culture, "Style.More");
-        View menu = new View.Opening(
-            new View.Flex(PhysicalAxis.Horizontal, Overlays.IconFor("Down").Map<View>(static icon => new View.Glyph(icon)).ToSeq()) {
-                Style = StyleRole.Button,
-                Align = UnitPoint.Center,
-                BoxSizing = new BoxSizing(PanelInterface.Fixed(28f), PanelInterface.Fixed(28f)),
-                Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = more },
-            },
-            new Lazy<View>(() => new Menu<Workspace>(actions, form.State))) {
+        View menu = new Group<Workspace>(actions) {
             Key = scope.Qualify(new Key.Named("StyleActions")),
-            Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = more },
-        };
+            Name = Wording.Write(culture, "Style.More"),
+            Folded = true,
+        }.Button(form.State, face: Overlays.IconFor("Down").Map<View>(static icon => new View.Flex(PhysicalAxis.Horizontal, new View.Glyph(icon)) {
+            Align = UnitPoint.Center,
+            BoxSizing = new BoxSizing(PanelInterface.Fixed(28f), PanelInterface.Fixed(28f)),
+        }));
         ViewportStyle shown = active.Look.Shown;
         Seq<string> facts = [
             Wording.Write(culture, comparison.Styles.Exists(held => held.Id == active.Source.Basis && held.IsTechnical) ? "Style.Cap.Technical" : "Style.Cap.Shaded"),

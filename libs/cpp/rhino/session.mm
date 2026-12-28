@@ -187,7 +187,7 @@ extern "C" rhino_status rhino_interface_verify(uint64_t digest) noexcept { retur
 
 // --- [SESSIONS]
 
-extern "C" rhino_status rhino_open(rhino_uuid product, rhino_session* _Nullable* _Nonnull session) noexcept {
+extern "C" rhino_status rhino_session_open(rhino_uuid product, rhino_session* _Nullable* _Nonnull session) noexcept {
     return values::boundary(borrowed(session), [id = std::bit_cast<ON_UUID>(product)] {
         return values::all(values::require_main_thread(),
             values::require(RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, values::Rhino_error::unsupported),
@@ -197,11 +197,11 @@ extern "C" rhino_status rhino_open(rhino_uuid product, rhino_session* _Nullable*
     });
 }
 
-extern "C" void rhino_close(rhino_session* _Nullable session) noexcept {
+extern "C" void rhino_session_close(rhino_session* _Nullable session) noexcept {
     values::contain([session] { Sessions::close(session); });
 }
 
-extern "C" rhino_status rhino_release(rhino_session* session, rhino_handle handle) noexcept { return entry(session, std::bind_back(release, handle)); }
+extern "C" rhino_status rhino_session_release(rhino_session* session, rhino_handle handle) noexcept { return entry(session, std::bind_back(release, handle)); }
 
 // --- [DOCUMENT_STATE]
 

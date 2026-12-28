@@ -10,10 +10,10 @@ from expression import Error, Ok, option
 from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import msgspec
-from rasm.rasters.frames import Rectangle
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.transforms import matrix_rows
+from rasm.rasters.frames import Rectangle
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -44,7 +44,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
 
     internal static IO<ModeRegistry> Current
         => from id in IO.lift(static () => Session.Product)
-           from folder in IO.lift(PlugInFolders.Package)
+           from folder in IO.lift(static () => Session.PackageFolder)
            select new ModeRegistry(id, folder);
 
     internal static IO<ModeRegistry> For(Guid owner)

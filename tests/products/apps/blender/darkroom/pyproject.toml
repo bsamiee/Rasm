@@ -6,9 +6,7 @@ version = "0.1.0"
 
 dependencies = [
     "anyio",
-    "colour-science",                 # Independent colorimetry of rendered plates
     "expression",
-    "hypothesis",
     "msgspec",
     "numpy",
     "opencolorio",

@@ -208,7 +208,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     png_path = tmp_path / "render.png"
     float_plane = numpy.full((16, 16, 4), (0.18, 0.36, 0.54, 1.0), dtype=numpy.float32)
     settled(extension.vendored(ImageFile)(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, extension.vendored(Storage)(), {}, ocio_config))
-    exr_format = extension.vendored(OutputFormat)(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32")
+    exr_format = extension.vendored(OutputFormat)({"media_type": "IMAGE", "file_format": "OPEN_EXR", "color_depth": "32"})
     with exr_format.held(camera_scene.render.image_settings) as applied:
         settled(applied)
         (written,) = extension.vendored(Written).scene(camera_scene, ((exr_path, NOTHING),))

@@ -16,7 +16,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.geometry import Geometry
 from rasm.addons.drawing.overlays import HandlerTrigger, Overlay
-from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown, RENDER_SHOWN, shown_image
+from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown, shown_image
 from rasm.addons.lifecycle.resources import bounded_cache, Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
@@ -84,7 +84,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
     charts: ClassVar[Attachment[ChartImage]] = Attachment(key="chart", form=ChartImage, owner=bpy.types.Image)
     placed: ClassVar[RecordProperty[PlacedChart]] = RecordProperty(name="placed", decoder=msgspec.msgpack.Decoder(PlacedChart))
     views: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="chart_view", persistence=Persistence.USED)
-    imaged: ClassVar[Condition] = RENDER_SHOWN | image_shown("IMAGE")
+    imaged: ClassVar[Condition] = image_shown("RENDER_RESULT", "IMAGE")
 
     # --- [READS]
 
@@ -92,7 +92,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
         """Return the chart owner and the image shown in its viewer."""
 
         def pair(image: bpy.types.Image) -> tuple[bpy.types.Image, bpy.types.Image]:
-            owner = self.views.tag(addon.manifest.id, image).bind(lambda mark: mark.source).bind(lambda block: option.of_optional(try_downcast(bpy.types.Image, block)))
+            owner = self.views.tag(addon.manifest.id, image).bind(lambda mark: option.of_optional(try_downcast(bpy.types.Image, mark.source)))
             return owner.default_value(image), image
 
         return shown_image(context.space_data).map(pair)

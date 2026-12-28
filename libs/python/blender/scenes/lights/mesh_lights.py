@@ -6,7 +6,7 @@ from typing import Annotated, ClassVar
 
 from bl_ui.space_view3d import VIEW3D_MT_light_add
 import bpy
-from expression import NOTHING, Option, Some
+from expression import NOTHING, Option
 from expression.extra.result import catch
 from mathutils import Color
 import msgspec
@@ -27,10 +27,9 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.objects.creation import spawned
-from rasm.datablocks.objects.geometry import shaped, VERTEX
+from rasm.datablocks.objects.creation import create_object
+from rasm.datablocks.objects.geometry import write_mesh
 from rasm.datablocks.objects.state import ObjectState
-from rasm.datablocks.rna.limits import storable_floats
 from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
@@ -104,11 +103,11 @@ def lit(record: MeshLight, item: bpy.types.Object, addon: Addon) -> Outcome[None
         else emission
     )
     visibility = Snapshot.of(bpy.types.Object, {"visible_camera": record.camera, "visible_shadow": False, "show_wire": True, "show_all_edges": True})
-    vertices = storable_floats(VERTEX, numpy.array((half, half / record.aspect, 0.0)) * ((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0)))
+    corners = numpy.array((half, half / record.aspect, 0.0)) * ((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0))
 
     return (
-        combined(typed(bpy.types.Mesh, f"{item!r}.data", item.data), vertices)
-        .bind(lambda mesh, corners: shaped(mesh, corners, (range(len(corners)),)))
+        typed(bpy.types.Mesh, f"{item!r}.data", item.data)
+        .bind(lambda mesh: write_mesh(mesh, corners, (range(len(corners)),)))
         .bind(lambda _: show_surface(item, surface, MeshLights.material, addon.manifest.id))
         .bind(lambda material: write(material, {"cycles.emission_sampling": "FRONT" if record.single_sided else "AUTO"}))
         .bind(lambda _: visibility.apply(item).outcome)
@@ -125,7 +124,7 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Finished]:
             MeshLights.attachment
             .bound(addon)
             .bind(lambda attached: Snapshot.capture(record).bind(lambda held: msgspec.structs.replace(held, struct=MeshLight.__name__).apply(attached.struct(item)).outcome))
-            .bind(lambda _: ObjectState(placement=Some(scene.cursor.matrix)).apply(item))
+            .bind(lambda _: ObjectState(placement=scene.cursor.matrix).apply(item))
             .bind(lambda _: lit(record, item, addon))
             .map(lambda _: item)
         )
@@ -134,7 +133,7 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Finished]:
         name = "Mesh Light"
         return build_id(
             catch(bpy.data.meshes.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)),
-            lambda mesh: MeshLights.light.acquire(addon.manifest.id, lambda: spawned(name, mesh, collection), filled=partial(configured, scene)),
+            lambda mesh: MeshLights.light.acquire(addon.manifest.id, lambda: create_object(name, mesh, collection), fill=partial(configured, scene)),
         )
 
     return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.Collection)).bind(made).map(lambda item: Finished(reports=(("INFO", f"Added {item.name}"),)))
@@ -142,4 +141,4 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Finished]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MeshLight", "MeshLights"]
+__all__ = ["MeshLights"]

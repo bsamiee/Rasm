@@ -15,7 +15,7 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_jobs.queues.notices import Endpoint, Listener
 from rasm.render_jobs.workers.supervision import RunSettings
-from rasm.render_jobs.workers.targets import JobFile, Machine, Machines, Renderon, Target
+from rasm.render_jobs.workers.targets import JobFile, Machine, MachinePool, Renderon, Target
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
                 return JobFile(folder=bpy.path.abspath(self.folder) or None, command=bpy.path.abspath(self.command) or None)
             case _:
                 others = tuple(Machine(command=words, blender=self.machine_blender or None) for command in self.machines.split(";") if (words := tuple(shlex.split(command))))
-                return Machines(machines=(*((Machine(),) if self.here or not others else ()), *others), settings=self.settings)
+                return MachinePool(machines=(*((Machine(),) if self.here or not others else ()), *others), settings=self.settings)
 
     @property
     def settings(self) -> RunSettings:

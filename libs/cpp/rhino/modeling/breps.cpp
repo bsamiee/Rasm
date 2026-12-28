@@ -68,9 +68,62 @@ struct Bend_constraints {
     std::set<int> trims{};
     std::set<ON_Surface::ISO> sides{};
 
-    auto append(const rhino_bend_constraint& row) -> std::expected<void, values::Rhino_error>;
+    auto append(const rhino_bend_constraint& row) -> std::expected<void, values::Rhino_error> {
+        ON_BendFaceConstraint item;
+        const auto on_trim = [&](auto target, auto set) {
+            const auto* const trim = face.get().Brep()->Trim(row.trim_or_side);
+            return values::build_from(
+                [&](const ON_BrepTrim& attached, const auto& geometry) {
+                    return values::require(std::invoke(set, item, &attached, &geometry.get(), tolerance), values::Rhino_error::invalid).transform([&] { trims.insert(attached.m_trim_index); });
+                },
+                values::present(trim != nullptr && trim->Face() == &face.get() ? trim : nullptr, values::Rhino_error::out_of_range),
+                std::move(target));
+        };
+        const auto on_side = [&](auto set, bool paired) {
+            const auto side = magic_enum::enum_cast<ON_Surface::ISO>(row.trim_or_side);
+            return values::require(side && *side >= ON_Surface::W_iso && *side <= ON_Surface::N_iso && set(*side), values::Rhino_error::invalid).transform([&] {
+                constexpr std::array across_u{ON_Surface::W_iso, ON_Surface::E_iso};
+                constexpr std::array across_v{ON_Surface::S_iso, ON_Surface::N_iso};
+                const auto& pair = std::ranges::contains(across_u, *side) ? across_u : across_v;
+                sides.insert_range(pair | std::views::filter([&](ON_Surface::ISO boundary) { return paired || boundary == *side; }));
+            });
+        };
+        const auto match_side = [&](auto target) {
+            return target.and_then([&](const auto& geometry) { return on_side([&](ON_Surface::ISO side) { return item.SetSurfaceSideConstraint(side, &geometry.get(), tolerance); }, false); });
+        };
+        return values::visit_enumerator(row.kind,
+            Overloaded{
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_curve>) { return on_trim(values::as<ON_Curve>(row.geometry), &ON_BendFaceConstraint::SetCurveConstraint); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_surface>) { return on_trim(values::as<ON_Surface>(row.geometry), &ON_BendFaceConstraint::SetSurfaceConstraint); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_curve>) { return match_side(values::as<ON_Curve>(row.geometry)); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_surface>) { return match_side(values::as<ON_Surface>(row.geometry)); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_point>) {
+                    const ON_2dPoint uv{row.uv.x, row.uv.y};
+                    return values::require(face.get().Domain(0).Includes(uv.x) && face.get().Domain(1).Includes(uv.y), values::Rhino_error::out_of_range)
+                        .and_then([&] { return values::point_of(row.point); })
+                        .and_then([&](ON_3dPoint target) {
+                            return values::require(item.SetPointConstraint(uv.x, uv.y, target), values::Rhino_error::invalid).transform([&] {
+                                pins.push_back({.constraint = items.Count(), .uv = uv, .target = target});
+                            });
+                        });
+                },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_singular_side>) {
+                    return values::point_of(row.point).and_then([&](ON_3dPoint point) { return on_side([&](ON_Surface::ISO side) { return item.SetSingularConstraint(side, point); }, false); });
+                },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_closed_side>) { return on_side([&](ON_Surface::ISO side) { return item.SetClosedSurfaceConstraint(side); }, true); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_seam>) { return on_side([&](ON_Surface::ISO side) { return item.SetSurfaceSeamFromEndsConstraint(side); }, true); }
+            })
+            .transform([&] { items.Append(item); });
+    }
 
-    auto hold(const ON_BrepTrim& trim) -> std::expected<void, values::Rhino_error>;
+    auto hold(const ON_BrepTrim& trim) -> std::expected<void, values::Rhino_error> {
+        ON_BendFaceConstraint item;
+        const auto* const edge = trim.Edge();
+        return values::require(edge != nullptr && item.SetCurveConstraint(&trim, edge, tolerance), values::Rhino_error::invalid).transform([&] {
+            item.m_rev_curve_constraint = trim.m_bRev3d ? 1U : 0U;
+            items.Append(item);
+        });
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -247,63 +300,6 @@ extern "C" rhino_status rhino_brep_edit_apply(const void* brep, const rhino_brep
 // --- [BENDS]
 
 namespace {
-
-auto Bend_constraints::append(const rhino_bend_constraint& row) -> std::expected<void, values::Rhino_error> {
-    ON_BendFaceConstraint item;
-    const auto on_trim = [&](auto target, auto set) {
-        const auto* const trim = face.get().Brep()->Trim(row.trim_or_side);
-        return values::build_from(
-            [&](const ON_BrepTrim& attached, const auto& geometry) {
-                return values::require(std::invoke(set, item, &attached, &geometry.get(), tolerance), values::Rhino_error::invalid).transform([&] { trims.insert(attached.m_trim_index); });
-            },
-            values::present(trim != nullptr && trim->Face() == &face.get() ? trim : nullptr, values::Rhino_error::out_of_range),
-            std::move(target));
-    };
-    const auto on_side = [&](auto set, bool paired) {
-        const auto side = magic_enum::enum_cast<ON_Surface::ISO>(row.trim_or_side);
-        return values::require(side && *side >= ON_Surface::W_iso && *side <= ON_Surface::N_iso && set(*side), values::Rhino_error::invalid).transform([&] {
-            constexpr std::array across_u{ON_Surface::W_iso, ON_Surface::E_iso};
-            constexpr std::array across_v{ON_Surface::S_iso, ON_Surface::N_iso};
-            const auto& pair = std::ranges::contains(across_u, *side) ? across_u : across_v;
-            sides.insert_range(pair | std::views::filter([&](ON_Surface::ISO boundary) { return paired || boundary == *side; }));
-        });
-    };
-    const auto match_side = [&](auto target) {
-        return target.and_then([&](const auto& geometry) { return on_side([&](ON_Surface::ISO side) { return item.SetSurfaceSideConstraint(side, &geometry.get(), tolerance); }, false); });
-    };
-    return values::visit_enumerator(row.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_curve>) { return on_trim(values::as<ON_Curve>(row.geometry), &ON_BendFaceConstraint::SetCurveConstraint); },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_surface>) { return on_trim(values::as<ON_Surface>(row.geometry), &ON_BendFaceConstraint::SetSurfaceConstraint); },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_curve>) { return match_side(values::as<ON_Curve>(row.geometry)); },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_surface>) { return match_side(values::as<ON_Surface>(row.geometry)); },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_point>) {
-                const ON_2dPoint uv{row.uv.x, row.uv.y};
-                return values::require(face.get().Domain(0).Includes(uv.x) && face.get().Domain(1).Includes(uv.y), values::Rhino_error::out_of_range)
-                    .and_then([&] { return values::point_of(row.point); })
-                    .and_then([&](ON_3dPoint target) {
-                        return values::require(item.SetPointConstraint(uv.x, uv.y, target), values::Rhino_error::invalid).transform([&] {
-                            pins.push_back({.constraint = items.Count(), .uv = uv, .target = target});
-                        });
-                    });
-            },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_singular_side>) {
-                return values::point_of(row.point).and_then([&](ON_3dPoint point) { return on_side([&](ON_Surface::ISO side) { return item.SetSingularConstraint(side, point); }, false); });
-            },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_closed_side>) { return on_side([&](ON_Surface::ISO side) { return item.SetClosedSurfaceConstraint(side); }, true); },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_seam>) { return on_side([&](ON_Surface::ISO side) { return item.SetSurfaceSeamFromEndsConstraint(side); }, true); }
-        })
-        .transform([&] { items.Append(item); });
-}
-
-auto Bend_constraints::hold(const ON_BrepTrim& trim) -> std::expected<void, values::Rhino_error> {
-    ON_BendFaceConstraint item;
-    const auto* const edge = trim.Edge();
-    return values::require(edge != nullptr && item.SetCurveConstraint(&trim, edge, tolerance), values::Rhino_error::invalid).transform([&] {
-        item.m_rev_curve_constraint = trim.m_bRev3d ? 1U : 0U;
-        items.Append(item);
-    });
-}
 
 auto boundary_trims(const ON_BrepFace& face) {
     const auto& brep = *face.Brep();

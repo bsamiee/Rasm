@@ -52,9 +52,15 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
     raw: Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None = None
     rasters: Option[tuple[Raster, Raster]] = NOTHING
 
-    def native_parameters(self) -> dict[str, OperatorValue | Option[OperatorValue]]:
+    def native_parameters(self) -> dict[str, OperatorValue | None]:
         """Returns only settings accepted by the native render operators."""
-        return {"animation": self.animation, "write_still": self.write_still, "layer": self.layer.filter(lambda _: not self.animation), "frame_start": self.frame_start, "frame_end": self.frame_end}
+        return {
+            "animation": self.animation,
+            "write_still": self.write_still,
+            "layer": None if self.animation else self.layer.to_optional(),
+            "frame_start": self.frame_start.to_optional(),
+            "frame_end": self.frame_end.to_optional(),
+        }
 
     def frames(self, scene: bpy.types.Scene, /) -> Outcome[range]:
         """Resolves the native inclusive animation range or the current still frame."""

@@ -11,6 +11,7 @@ from typing import Final, Self
 import unicodedata
 
 from bidi import get_display
+from bidi.mirror import MIRRORED
 import blf
 import bpy
 import msgspec
@@ -27,6 +28,9 @@ _SHADOW_LEVELS: Final = MappingProxyType({item.identifier: item.value for item i
 _MARKS: Final = "".join(letter for letter in map(chr, range(0x0590, 0x0900)) if unicodedata.category(letter) == "Mn")
 _LETTER: Final = re.compile(f"\u0644[{_MARKS}]*[\u0622\u0623\u0625\u0627]|.", re.DOTALL)
 _MARKED: Final = re.compile(f"([{_MARKS}]+)(?![{_MARKS}])([\u05d0-\u08ff\ufb1d-\ufefc])")
+_JOINER: Final = "\N{COMBINING GRAPHEME JOINER}"
+_PAIRED: Final = f"[{re.escape(''.join(MIRRORED))}]"
+_FACING: Final = re.compile(f"({_PAIRED}){_JOINER}|{_JOINER}({_PAIRED})")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -145,7 +149,9 @@ def visual_order(text: str, /) -> str:
     """Returns a line of text in the order it is drawn from left to right, its Arabic letters joined, as Blender's text engine draws one letter after another without either."""
     if not any(unicodedata.bidirectional(letter) in {"R", "AL", "AN"} for letter in text):
         return text
-    ordered = _MARKED.sub(lambda found: found[2] + found[1][::-1], str(get_display(_joined(text))))
+    held = re.sub(_PAIRED, rf"\g<0>{_JOINER}", _joined(text.replace(_JOINER, "")))
+    faced = _FACING.sub(lambda found: found[1] or MIRRORED[found[2]], str(get_display(held)))
+    ordered = _MARKED.sub(lambda found: found[2] + found[1][::-1], faced)
     return "".join(letter for letter in ordered if unicodedata.category(letter) != "Cf" or unicodedata.bidirectional(letter) == "AN")
 
 

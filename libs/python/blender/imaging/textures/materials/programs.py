@@ -14,11 +14,11 @@ from numpy.typing import NDArray
 from typing_extensions import TypedDict
 
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.progress import run_steps
 from rasm.textures.materials.devices import Texture
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Channel, Listing, named, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
-from rasm.textures.materials.progress import run_steps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

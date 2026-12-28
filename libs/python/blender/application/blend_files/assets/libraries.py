@@ -1,18 +1,22 @@
-"""Asset libraries of the project, the preferences and Blender itself."""
+"""Asset libraries of the project, the preferences and Blender itself, and importing what they hold."""
 
-from functools import partial
-from itertools import compress
+from collections.abc import Generator
+from datetime import timedelta
 from pathlib import Path
+from time import monotonic
 from typing import Self, TYPE_CHECKING
 from urllib.parse import SplitResult, urlsplit
 from uuid import UUID
 
 import bpy
-from expression import option
-from expression.extra.result import catch
+from expression import Error, identity, Ok, option
 import msgspec
 
+from rasm.blend_files.jobs import FileJob
 from rasm.blend_files.libraries import LibraryFile
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
@@ -75,15 +79,14 @@ class AssetLibrary(msgspec.Struct, frozen=True, kw_only=True):
         def held(path: Path) -> Outcome[bool]:
             return LibraryFile(path).contents(assets_only=True).map(lambda contents: name in contents.names(kind))
 
-        def first(root: Path, paths: list[Path]) -> Outcome[Path]:
-            found = accumulated(map(held, paths)).map(lambda matches: next(compress(paths, matches), None))
-            return found.bind(lambda path: option.of_optional(path).to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=name)))
-
-        def listed(root: Path) -> Outcome[Path]:
-            return catch(lambda: sorted(root.rglob("*.blend")), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)).bind(partial(first, root))
+        def first(root: Path) -> Outcome[Path]:
+            """Stops at the asset, so a file nothing can read hides none before it, and answers for each such file where nothing holds the asset."""
+            paths = sorted(path for path in root.rglob("*.blend") if not any(part.startswith(".") for part in path.relative_to(root).parts))
+            found = next((path for path in paths if held(path).default_value(value=False)), None)
+            return Ok(found) if found is not None else accumulated(map(held, paths)).bind(lambda _: Error(Fault.of(Reason.ABSENT, root, member=name)))
 
         folder = option.of_optional(self.folder).to_result_with(lambda: Fault.of(Reason.ABSENT, self.name, member="local folder"))
-        return folder.bind(listed).bind(lambda path: import_block(path, kind, name, self))
+        return folder.bind(lambda root: bpy_call(root, first, root).bind(identity)).bind(lambda path: import_block(path, kind, name, self))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -111,6 +114,58 @@ def import_block[T: bpy.types.ID](path: Path, kind: type[T], name: str, library:
     return blocks.map(lambda held: held[0])
 
 
+def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T], /, *, timeout: timedelta = timedelta(minutes=2)) -> Outcome[FileJob[T]]:
+    """Brings an asset of Blender's asset browser into the open file by the import method it prefers, else its library's.
+
+    An asset of the open file is that data-block. An online one is downloaded first, within `timeout`, which takes a window session.
+
+    Returns:
+        The job importing it, or a fault for an asset of another type or one no library here lists.
+    """
+    name, full_path, local, path = asset.name, asset.full_path, asset.local_id, Path(asset.full_library_path)
+
+    def loading(library: AssetLibrary) -> Generator[None, None, Outcome[T]]:
+        deadline = monotonic() + timeout.total_seconds()
+        while not path.is_file():
+            if monotonic() >= deadline:
+                return Error(Fault.of(Reason.UNMET, path, timeout, member="completed asset download"))
+            yield
+        return import_block(path, kind, name, library)
+
+    def resolving(held: IdReference[T]) -> Generator[None, None, Outcome[T]]:
+        yield
+        return held.resolve()
+
+    def requested(library: AssetLibrary) -> Outcome[FileJob[T]]:
+        job = FileJob(target=path, steps=loading(library))
+        if not asset.is_online or path.is_file():
+            return Ok(job)
+        if bpy.app.background:
+            return Error(Fault.of(Reason.UNMET, full_path, member="downloaded asset"))
+        return call_operator(bpy.ops.asset.assets_download, {}, override=bpy.context.temp_override(selected_assets=[asset])).map(lambda _: job)
+
+    if isinstance(local, kind):
+        return Ok(FileJob(target=path, steps=resolving(IdReference.of(local))))
+    if local is not None or not asset.full_library_path:
+        return Error(Fault.of(Reason.ABSENT, full_path, member=name))
+    return _import_settings(asset).bind(requested)
+
+
+def _import_settings(asset: bpy.types.AssetRepresentation, /) -> Outcome[AssetLibrary]:
+    def owning(library: bpy.types.AssetLibrary) -> Outcome[AssetLibrary]:
+        match library.type, library.user_library:
+            case (("ESSENTIALS" | "ONLINE_ESSENTIALS"), _):
+                return AssetLibrary.essentials()
+            case _, (bpy.types.PreferencesAssetLibrary() | bpy.types.ProjectAssetLibrary()) as row:
+                return Ok(AssetLibrary.of(row))
+            case _:
+                return Error(Fault.of(Reason.ABSENT, asset.full_path, member="user_library"))
+
+    preferred = option.of_optional(asset.metadata).filter(lambda data: data.use_preferred_import_method).map(lambda data: data.preferred_import_method).to_optional()
+    library = option.of_optional(asset.owner_asset_library).to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="owner_asset_library")).bind(owning)
+    return library.map(lambda held: held if preferred is None else msgspec.structs.replace(held, import_method=preferred))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AssetLibrary", "asset_libraries"]
+__all__ = ["AssetLibrary", "asset_libraries", "import_asset"]

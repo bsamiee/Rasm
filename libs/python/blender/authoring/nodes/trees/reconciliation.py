@@ -183,7 +183,7 @@ class Reconciliation:
 
     def make(self, group: GroupDefinition, /, *, of: Option[bpy.types.ID] = NOTHING, name: str | None = None) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
         """Finds the shared tree of a definition and brings it up to date, one of a version staying as it stands, or makes one."""
-        canonical = self.groups.get((group.graph.kind, OwnershipTag(key=group.key, source=of))) if group.single else None
+        canonical = self.groups.get((group.graph.kind, OwnershipTag(key=group.key, source=of.to_optional()))) if group.single else None
         return (
             (Ok(False) if group.versioned else self.define(group, canonical)).map(lambda changed: (canonical, changed))
             if canonical is not None
@@ -191,13 +191,13 @@ class Reconciliation:
         )
 
     def _new(self, group: GroupDefinition, tree: bpy.types.NodeTree, of: Option[bpy.types.ID], /) -> Outcome[bpy.types.NodeTree]:
-        slot = NOTHING if group.single else Some(tree.session_uid)
+        slot = None if group.single else tree.session_uid
 
         def fill(live: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
-            self.groups[type(live), OwnershipTag(key=group.key, source=of, slot=slot)] = live
+            self.groups[type(live), OwnershipTag(key=group.key, source=of.to_optional(), slot=slot)] = live
             return self.define(group, live).map(lambda _: live)
 
-        return group.ownership.adopt(self.namespace, tree, source=of, slot=slot, scope=self.resources).bind(fill)
+        return group.ownership.adopt(self.namespace, tree, source=of.to_optional(), slot=slot, scope=self.resources).bind(fill)
 
     def place(self, group: GroupDefinition, node: bpy.types.Node, /) -> Outcome[bool]:
         """Gives a group node its definition, leaving one a person attached."""
@@ -215,12 +215,12 @@ class Reconciliation:
             self.detached.update(option.of_optional(attached).to_list())
             return set_group_tree(node, tree).map(lambda _: True)
 
-        if attached is not None and (origin is None or (compatible and (origin.source.is_some() or attached != self.groups.get((type(attached), origin))))):
+        if attached is not None and (origin is None or (compatible and (origin.source is not None or attached != self.groups.get((type(attached), origin))))):
             return Ok(False)
         if attached is not None and origin is not None and compatible and not group.single:
             return (
                 self.define(group, attached)
-                if origin.slot.is_some() and attached.users == 1 + int(attached.use_fake_user)
+                if origin.slot is not None and attached.users == 1 + int(attached.use_fake_user)
                 else copy_id(attached).bind(lambda copy: self._new(group, copy, NOTHING)).bind(lambda copy: attach((copy, True)))
             )
         return self.make(group, name=f".{group.name}").bind(attach)
@@ -230,7 +230,7 @@ class Reconciliation:
 
         def discard(candidates: set[bpy.types.NodeTree]) -> Outcome[None]:
             unused = {
-                tree for tree in candidates if tree.users == 0 for mark in OwnershipTag.read(self.namespace, tree).to_list() if mark.slot.is_some() and self.groups.get((type(tree), mark)) == tree
+                tree for tree in candidates if tree.users == 0 for mark in OwnershipTag.read(self.namespace, tree).to_list() if mark.slot is not None and self.groups.get((type(tree), mark)) == tree
             }
             children = {child for tree in unused for node in tree.nodes for child in group_tree(node).to_list()} - unused
             return remove_ids(tuple(unused)).bind(lambda _: discard(children)) if unused else Ok(None)

@@ -2,7 +2,7 @@
 
 from functools import cache, cached_property, partial, reduce
 from math import prod
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, option, Some
@@ -26,7 +26,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.render.formats.video import validate_hdr_video
+from rasm.render.errors import OutputReason
 from rasm.render.paths.templates import OutputPath, Pathed
 from rasm.render.resolution.regions import capacity, Framing, RenderRegion
 from rasm.render.session_errors import SessionReason
@@ -34,6 +34,11 @@ from rasm.render.view_layers.selection import used
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
 from rasm.render_jobs.queues.inventory import Frames
 from rasm.render_jobs.workers.processes import reap, spawn
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+HDR_CODECS: Final = frozenset({"H265", "AV1"})
+HDR_DEPTHS: Final = frozenset({"10", "12"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -153,6 +158,24 @@ def preflight_ocio() -> Outcome[None]:
     return accumulated(Error(Fault.of(SessionReason.INVALID_OCIO_CONFIG, config, member=message)) for failed, message in status if failed).map(lambda _: None)
 
 
+def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
+    """Checks that this machine can encode the movie a scene writes, and that an HDR one keeps its range."""
+    render = scene.render
+    settings, encoder = render.image_settings, render.ffmpeg
+    view = settings.view_settings if settings.color_management == "OVERRIDE" else scene.view_settings
+    match settings.media_type == "VIDEO" or render.is_movie_format, encoder.encoder, view.is_hdr:
+        case False, _, _:
+            return Ok(None)
+        case True, "HARDWARE", _ if not encoder.hardware_encoder_available:
+            return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host"))
+        case True, _, True if encoder.codec not in HDR_CODECS:
+            return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, encoder.codec, member=f"HDR video requires codec in {', '.join(sorted(HDR_CODECS))}"))
+        case True, _, True if settings.color_depth not in HDR_DEPTHS:
+            return Error(Fault.of(OutputReason.UNSUPPORTED_FORMAT, settings.color_depth, member=f"HDR video requires color depth in {', '.join(sorted(HDR_DEPTHS))}"))
+        case _:
+            return Ok(None)
+
+
 def preflight_scene(scene: bpy.types.Scene, *, framing: Framing | None = None, require_lock_interface: bool = False) -> Outcome[None]:
     """Report color, video, compositor and interface constraints on the requested render."""
     has_effects = scene.render.use_compositing and any(entry.enable_for_render for entry in scene.compositor_effects)
@@ -167,7 +190,7 @@ def preflight_scene(scene: bpy.types.Scene, *, framing: Framing | None = None, r
         size = framed.size if isinstance(framed.extent, RenderRegion) and not framed.extent.crop else pixels
         return capacity(scene, size) if scene.render.use_compositing else Ok(None)
 
-    return accumulated((preflight_ocio(), validate_hdr_video(scene), (framing or Framing.of(scene.render)).rendered().bind(canvas), lock_check)).map(lambda _: None)
+    return accumulated((preflight_ocio(), _movie(scene), (framing or Framing.of(scene.render)).rendered().bind(canvas), lock_check)).map(lambda _: None)
 
 
 def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer: str | None) -> Outcome[None]:

@@ -402,7 +402,8 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False, weakref=True):
     def atlas(self, shape: tuple[int, int], /, *, slot: int = EVERY, corner: tuple[float, float] = (0.0, 0.0), reach: int = 0) -> Outcome[MeshAtlas]:
         """Lays `shape` rows and columns over the UV tile whose lower left corner is `corner`, for the triangles of one material slot or all.
 
-        Every plane goes on past the border of a chart for `reach` texels, to where the surface goes on.
+        Returns:
+            Atlas whose planes go on past the border of a chart for `reach` texels, to where the surface goes on.
         """
         rows, columns = shape
         raster = _Raster(slot, (ctypes.c_float * 2)(*corner), columns, rows, reach)
@@ -525,7 +526,8 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
     def drainage(self, rain: Rain, /, *, before: MeshDrainage | None = None, progress: Progress | None = None) -> Outcome[MeshDrainage]:
         """Follows rain down every body, along valleys and from one to the next, until it falls off, soaks in or stands.
 
-        With the drainage `before` a change it takes over the arrival of rain wherever no changed body stands in its way.
+        Returns:
+            Drainage every tile of every body reads, its arrival of rain taken over from `before` wherever no changed body stands in the way.
         """
         stated = _Rain(_Vector(*rain.up), _Vector(*rain.fall), rain.gusts, rain.spacing, rain.cling, rain.absorption, rain.splash, rain.rebound)
         handle = ctypes.c_void_p()

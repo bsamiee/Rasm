@@ -156,8 +156,8 @@ class RenderHistory:
         opened = self.images.acquire(
             self.addon.manifest.id,
             lambda: load_image(self.stored.files(render.key).frame, settings, check_existing=False),
-            filled=lambda image: rename_id(image, render.title).map(lambda _: image),
-            content=Some(render.key),
+            fill=lambda image: rename_id(image, render.title).map(lambda _: image),
+            content=render.key,
         )
 
         def shown(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
@@ -167,7 +167,7 @@ class RenderHistory:
         return opened.bind(shown)
 
     def _tagged(self, image: bpy.types.Image, /) -> Option[ContentHash]:
-        return self.images.tag(self.addon.manifest.id, image).bind(lambda mark: mark.content)
+        return self.images.tag(self.addon.manifest.id, image).bind(lambda mark: option.of_optional(mark.content))
 
     def _named(self, scene: int, /) -> str:
         return f"{self._session}-{scene}"
@@ -238,7 +238,7 @@ class RenderHistory:
     def release(self, gone: frozenset[ContentHash], /) -> Outcome[Option[str]]:
         """Lets go of the icon, image and frame of each render that is gone, and redraws what lists the others."""
         seq.iter(lambda key: self._opened.pop(key, None))(gone)
-        images = tuple(image for image, tag in self.images.blocks(self.addon.manifest.id) if tag.content.filter(gone.__contains__).is_some())
+        images = tuple(image for image, tag in self.images.blocks(self.addon.manifest.id) if tag.content in gone)
         PreviewQueue.invalidate(self.addon, feed=self.pictures)
         return combined(accumulated(PREVIEWS[self.addon].dropped(key.hex()) for key in gone), remove_ids(images), self.changed.fired()).map(lambda *_: NOTHING)
 

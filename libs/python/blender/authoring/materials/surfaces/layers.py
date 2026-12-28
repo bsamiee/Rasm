@@ -97,4 +97,4 @@ def _phase_mix(name: str, factors: tuple[Input[float], ...], terms: tuple[Input,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["layered", "mix_terms", "phase_areas"]
+__all__ = ()

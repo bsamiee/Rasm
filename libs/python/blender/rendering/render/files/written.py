@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Self
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Map
 import msgspec
 import OpenImageIO
@@ -17,7 +17,7 @@ from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import accumulated, Outcome
 from rasm.render.cameras.views import render_views
 from rasm.render.files.nodes import FileItems, FileLabels
-from rasm.render.formats.images import file_format_owner, OutputFormat, storage_depth
+from rasm.render.formats.images import file_format_owner, OutputFormat
 from rasm.render.paths.images import file_output_path, frame_file, frame_views, image_path, path_suffix
 from rasm.render_jobs.outputs import Output
 
@@ -54,18 +54,10 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
         save_as_render: bool | None = None,
     ) -> Option[Self]:
         """Record one written file with its configured encoding and pass labels."""
-        return storage_depth(settings).map(
+        written = OutputFormat.stored(settings)
+        return option.of_optional(written.depth).map(
             lambda depth: cls(
-                path=path,
-                output=output,
-                format=OutputFormat.stored(settings),
-                depth=depth,
-                layer=layer,
-                channels=channels,
-                passes=passes,
-                view=view,
-                views=tuple(view.to_list()) or views,
-                save_as_render=save_as_render,
+                path=path, output=output, format=written, depth=depth, layer=layer, channels=channels, passes=passes, view=view, views=tuple(view.to_list()) or views, save_as_render=save_as_render
             )
         )
 
@@ -76,8 +68,8 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
         settings = scene.render.image_settings
         return tuple(
             cls(path=str(path), output=Output.PREVIEW, format=form, depth=depth, layer=NOTHING, view=view, views=tuple(view.to_list()) or views, save_as_render=True)
-            for depth in storage_depth(settings).to_list()
             for form in (OutputFormat.stored(settings),)
+            for depth in option.of_optional(form.depth).to_list()
             for path, view in paths
         )
 

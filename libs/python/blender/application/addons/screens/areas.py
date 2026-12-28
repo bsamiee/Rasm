@@ -124,7 +124,7 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
     def run(
         self,
         operator: OperatorFunction | str,
-        properties: Mapping[str, OperatorValue | set[str] | Option[OperatorValue]] | None = None,
+        properties: Mapping[str, OperatorValue | set[str] | None] | None = None,
         /,
         *,
         context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT",
@@ -133,7 +133,7 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
     ) -> Outcome[None]:
         """Runs an operator as if invoked here, refusing a return status outside `accept`."""
         invoke = call_operator if accept is None else partial(call_operator, accept=accept)
-        return invoke(operator, properties or {}, context=context, undo=undo, override=Some(self.override)).map(lambda _: None)
+        return invoke(operator, properties or {}, context=context, undo=undo, override=self.override).map(lambda _: None)
 
     def retyped(self, ui_type: str, /) -> Outcome[Option[Value | BpyStruct]]:
         """Switches the area to an editor type and returns the type it replaced."""
