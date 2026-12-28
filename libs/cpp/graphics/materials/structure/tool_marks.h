@@ -102,8 +102,8 @@ typedef struct SUBJECT(relief) material_scratch_pattern {
 
     auto landed(const struct Tool_path path) const -> Dual<2>;
 
-    auto alignment() const -> float {
-        const float axial = safe_div(metal::sin(grooves.orientation_spread), grooves.orientation_spread, 1.0F);
+    MEANING("How far its grooves keep to one direction, 0 for a tool that leaves none, as water, acid and a hand") auto alignment() const -> float {
+        const float axial = grooves.length > 0.0F ? safe_div(metal::sin(grooves.orientation_spread), grooves.orientation_spread, 1.0F) : 0.0F;
         return metal::saturate(axial * axial);
     }
 
