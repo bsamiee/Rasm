@@ -25,7 +25,7 @@ from rasm.mahak.views.windows import Window
 from rasm.materials.surfaces.fields import Medium, SurfaceFields
 from rasm.materials.surfaces.inputs import value_or
 from rasm.materials.surfaces.normals import uv_frame
-from rasm.materials.surfaces.outputs import install_surface
+from rasm.materials.surfaces.outputs import install_surface, sheet_mesh
 from rasm.materials.texture_maps.sampling import image_texture, ImagePlane
 from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import Expr
@@ -139,6 +139,10 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
     passed("forming")
     body, medium = laid(surface, window, maps)
     unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
+    if (cover := maps.sampled("sheet_coverage")) is not None and cover.any():
+        lifted = unwrap(sheet_mesh(maps, body.points, body.normals, body.quads, body.chart(surface.extent), NAMESPACE))
+        if lifted is not None:
+            unwrap(create_object(NAMESPACE, lifted, scene.collection))
     if first.backdrop is not None:
         ruled(scene, max(window.across), first.backdrop + body.depth)
     ground, limits = medium.face(maps), [maps.surveyed.limits]

@@ -100,12 +100,16 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             samples = map_coordinates(heights[..., 0], numpy.meshgrid(*axes, indexing="ij"), order=1, mode="nearest")
         return points + self.normals[self.inner] * samples[..., None]
 
-    def charted(self, name: str, extent: Extent, /, *, separate: bool = False) -> bpy.types.MeshUVLoopLayer:
-        """Lays the window over both faces, the back on the next UV tile where it is measured separately."""
+    def chart(self, extent: Extent, /) -> Plane:
+        """UV coordinates of the grid over this window."""
         across, down = ((places - low) / (high - low) for places, (low, high) in zip(self.places, extent, strict=True))
         chart = numpy.empty((*self.points.shape[:2], 2), numpy.float32)
         chart[..., 0], chart[..., 1] = across, 1.0 - down[:, None]
-        chart = chart.reshape(-1, 2)
+        return chart
+
+    def charted(self, name: str, extent: Extent, /, *, separate: bool = False) -> bpy.types.MeshUVLoopLayer:
+        """Lays the window over both faces, the back on the next UV tile where it is measured separately."""
+        chart = self.chart(extent).reshape(-1, 2)
         corners = chart[self.quads]
         if self.depth:
             back = corners[:, ::-1].copy()

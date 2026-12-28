@@ -117,7 +117,7 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
         read = _WIRED | _HAZE | (_RELIEF - {"slope", "coat_slope"}) | {"thickness"}
         fed = {channel.exchange for channel in listing.properties if channel.inputs}
         parents = {parent for name, (parent, _) in listing.subchannels.items() if name in fed}
-        return tuple(name for name in listing.stored if name in read | fed | parents)
+        return tuple(name for name in listing.stored if name in read | fed | parents or name.startswith(("sheet_", "reverse_")))
 
 
 class MaterialMaps(msgspec.Struct, frozen=True, eq=False):

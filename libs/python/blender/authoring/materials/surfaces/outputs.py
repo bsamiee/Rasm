@@ -6,20 +6,27 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
+from expression import Ok
 import numpy
+from numpy.typing import NDArray
+from scipy.ndimage import map_coordinates
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import property_identifier
+from rasm.datablocks.meshes import write_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
+from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.inputs import ports
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.graphs import OUTPUTS
 from rasm.nodes.trees.editing import emptied
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import Outcome
+from rasm.records.faults import completed, Outcome, present
 from rasm.records.transactions import commit, unwrap
+from rasm.textures.materials.listing import Plane
+from rasm.textures.materials.maps import beside, COVERAGE, MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -80,6 +87,89 @@ def install_surface(
             rollback,
             scope,
         )
+
+
+def sheet_mesh(
+    maps: MaterialMaps,
+    points: NDArray[numpy.float64],
+    normals: Plane,
+    quads: NDArray[numpy.int32],
+    chart: Plane,
+    namespace: str,
+    /,
+    *,
+    meters_per_unit: float = 1.0,
+    scope: ExitStack | None = None,
+) -> Outcome[bpy.types.Mesh | None]:
+    """Lifts both faces of a free sheet along the normals of a grid and closes its edges, including those around openings.
+
+    The grid runs across and down. Each quad starts at the upper left and runs down first. Its chart gives UV at
+    every point. A height is measured from that point on the undisplaced body. Where no cell carries a sheet
+    there is no second mesh.
+    """
+    cover = maps.sampled("sheet_coverage")
+    if cover is None or cover.max() < 0.5:
+        return Ok(None)
+    face = MaterialMaps(
+        maps.listing,
+        {**{name: plane for name, plane in maps.values.items() if name.startswith(("sheet_", "reverse_"))}, COVERAGE: cover},
+        maps.extent,
+        uv_map=maps.uv_map,
+    ).extended(2.0**0.5, periodic=maps.repeats if maps.uv_map is None else (False, False))
+    uv = chart.reshape(-1, 2)
+    mode: Literal["grid-wrap", "nearest"] = "grid-wrap" if maps.uv_map is None else "nearest"
+
+    def read(name: str, /) -> Plane:
+        plane = face[name][..., 0]
+        height, width = plane.shape
+        at = numpy.stack(((1.0 - uv[:, 1]) * height - 0.5, uv[:, 0] * width - 0.5))
+        return map_coordinates(plane, at, order=1, mode=mode)
+
+    rows, columns = points.shape[:2]
+    held = read(COVERAGE)[quads].mean(axis=1) >= 0.5
+    front = quads[held]
+    if not len(front):
+        return Ok(None)
+    padded = numpy.pad(held.reshape(rows - 1, columns - 1), 1)
+    beside_cells = (padded[1:-1, :-2], padded[2:, 1:-1], padded[1:-1, 2:], padded[:-2, 1:-1])
+    boundary = numpy.vstack([front[~neighbor.ravel()[held]][:, [(side + 1) % 4, side]] for side, neighbor in enumerate(beside_cells)])
+    active = numpy.zeros(len(uv), numpy.bool)
+    active[front] = True
+    index = numpy.cumsum(active, dtype=numpy.int32) - 1
+    count = int(index[-1]) + 1
+    sides = numpy.column_stack((index[boundary], index[boundary[:, ::-1]] + count))
+    faces = numpy.vstack((index[front], index[front[:, ::-1]] + count, sides))
+    support, outward = points.reshape(-1, 3)[active], normals.reshape(-1, 3)[active] / meters_per_unit
+    vertices = numpy.vstack([support + outward * read(name)[active, None] for name in ("sheet_height", "reverse_height")])
+
+    def fill(mesh: bpy.types.Mesh, /) -> Outcome[bpy.types.Mesh]:
+        def shade(prefix: str, /) -> Outcome[bpy.types.Material]:
+            color = face[f"{prefix}_color"]
+            values = {
+                "base_color": beside(color, numpy.ones((1, 1, 1), numpy.float32)),
+                "conductor": beside(color, face[f"{prefix}_metalness"]),
+                "specular_roughness": face[f"{prefix}_roughness"],
+                "specular_ior": face["sheet_ior"],
+            }
+            surface = MaterialMaps(maps.listing, values, maps.extent, uv_map=maps.uv_map)
+            name = f"{namespace} {prefix}"
+            fields = SurfaceFields.from_maps(surface, name=name, uv_map=namespace)
+            return install_surface(name, fields.outputs(meters_per_unit), namespace, scope=rollback)
+
+        def applied(materials: tuple[bpy.types.Material, ...], /) -> bpy.types.Mesh:
+            for material in materials:
+                mesh.materials.append(material)
+            mesh.polygons.foreach_set("material_index", (numpy.arange(len(faces)) >= len(front)).astype(numpy.int32))
+            layer = unwrap(present(mesh, namespace, mesh.uv_layers.new(name=namespace)))
+            layer.uv.foreach_set("vector", uv[active][faces % count].ravel())
+            mesh.update()
+            return mesh
+
+        return write_mesh(mesh, vertices, faces).bind(lambda _: completed(map(shade, ("sheet", "reverse")))).bind(lambda pair: bpy_call(mesh, applied, pair))
+
+    with ExitStack() as rollback:
+        made = bpy_call(namespace, bpy.data.meshes.new, namespace)
+        return commit(build_id(made, fill, rollback), rollback, scope)
 
 
 # --- [SUBDIVISION]
@@ -147,4 +237,4 @@ def _marked(scope: ExitStack, owner: bpy.types.Object | bpy.types.Material, key:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["install_surface"]
+__all__ = ["install_surface", "sheet_mesh"]
