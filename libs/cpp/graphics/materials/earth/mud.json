@@ -29,7 +29,7 @@
             "source": "studies/evidence/masonry/cement.md, Adobe, cob and coursed mud: Munsell 10YR 6/4, shrinkage of cob with fiber 1 to 5% by volume. Crack spacing 3.6 thicknesses where the backing grips. Relief and hardness are estimates",
             "mix": {
                 "sand": { "color": [0.52, 0.355, 0.19], "dark": [0.2, 0.13, 0.07], "opacity": 0.5, "size": 0.0022, "share": 0.3, "relief": 0.3, "raggedness": 0.2, "roughness": 0.88, "halvings": 2, "seed": 31 },
-                "body": { "color": [0.414, 0.273, 0.137], "roughness": 0.93, "ior": 1.5 },
+                "body": { "color": [0.414, 0.273, 0.137], "roughness": 0.93, "ior": 1.5, "hardness": 0.12 },
                 "porosity": 0.35,
                 "relief": 0.0005,
                 "pitch": 0.03,
@@ -41,17 +41,15 @@
                 "seed": 30
             },
             "fibers": "long_straw",
-            "drying": { "base": "skin", "depth": 0.03, "spacing": 0.052, "loss": 0.006, "curl": 0.0, "settling": 0.0, "irregularity": 0.85, "seed": 32 },
-            "hardness": 0.12
+            "drying": { "base": "skin", "depth": 0.03, "spacing": 0.052, "loss": 0.006, "curl": 0.0, "settling": 0.0, "irregularity": 0.85, "seed": 32 }
         },
-        "clay_mortar": { "base": "adobe", "mix": { "relief": 0.0008, "skin": 0.1, "seed": 34 }, "fibers": { "strands": { "density": 0.2, "seed": 35 } }, "drying": { "depth": 0.02, "loss": 0.012, "seed": 36 }, "hardness": 0.1 },
+        "clay_mortar": { "base": "adobe", "mix": { "relief": 0.0008, "skin": 0.1, "seed": 34, "body": { "hardness": 0.1 } }, "fibers": { "strands": { "density": 0.2, "seed": 35 } }, "drying": { "depth": 0.02, "loss": 0.012, "seed": 36 } },
         "pressed_earth": {
             "base": "adobe",
             "source": "studies/evidence/masonry/cement.md, Pressed-earth block of 102 x 254 x 356 mm, Munsell 5YR 4/4. Hardness is an estimate for 6% cement",
-            "mix": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.88 }, "sand": { "color": [0.28, 0.13, 0.07], "dark": [0.1, 0.045, 0.025], "size": 0.0012, "share": 0.2 }, "relief": 0.00012, "skin": 0.85, "mottle": 0.04 },
+            "mix": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.88, "hardness": 0.28 }, "sand": { "color": [0.28, 0.13, 0.07], "dark": [0.1, 0.045, 0.025], "size": 0.0012, "share": 0.2 }, "relief": 0.00012, "skin": 0.85, "mottle": 0.04 },
             "fibers": { "strands": { "density": 0.0 } },
-            "drying": { "loss": 0.0 },
-            "hardness": 0.28
+            "drying": { "loss": 0.0 }
         },
         "chineh": {
             "base": "adobe",
