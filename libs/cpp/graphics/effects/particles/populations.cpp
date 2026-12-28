@@ -21,6 +21,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/visits.hxx"
+#include "graphics/vector/drawings.h"
 #include "visits.hxx"
 
 namespace graphics::effects {
@@ -75,7 +76,7 @@ auto accepted(const effect_population& asked, const scheduling_request& request,
     constexpr auto most = std::numeric_limits<std::uint32_t>::max() - 1.0;
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - effect_population_role_followed;
     const auto& emission = asked.emission;
-    const bool emits = request.wanted == 0U || includes(request.wanted, effect_population_role_elements);
+    const bool emits = request.wanted == 0U || includes(request.wanted, effect_population_role_elements) || includes(request.wanted, effect_population_role_marks);
     return every(within_limits(asked, emission.tile, emission.clearance, emission.contact),
         within("emission.tiles", emission.tiles, 1.0, std::floor(std::sqrt(most / deep))),
         within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures),
@@ -84,7 +85,7 @@ auto accepted(const effect_population& asked, const scheduling_request& request,
 }
 
 auto planned(const effect_population& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto& [emission, fields] = asked;
+    const auto& [emission, fields, marks] = asked;
     const auto deep = shading::Strata{emission.population.elements}.count() + 1U;
     return accepted(asked, request, deep).transform([&] {
         Plan plan{request, effect_population_role_elements};
@@ -122,6 +123,12 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
                 elements,
                 driven({count}));
         });
+        const auto image = [&](effect_population_role role) { return plan.supplied(role, scheduling::plane(scheduling_format_any, 0U, 0U)); };
+        plan.output({.function = "population_marks", .grid = {emission.capacity, 1U, 1U}, .cut = scheduling_axis_flags_x},
+            scheduling::as_role(effect_population_role_marks, buffer(std::uint64_t{emission.capacity} * sizeof(vector_placement))),
+            {.resources =
+                    {elements, count, image(effect_population_role_density), image(effect_population_role_directions), image(effect_population_role_outline), image(effect_population_role_lines)},
+                .records = {Record{emission.within}, Record{marks}}});
         return plan;
     });
 }

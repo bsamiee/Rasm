@@ -73,20 +73,33 @@ typedef struct SUBJECT(motion) effect_population_emission {
     uint32_t reserved;
 } effect_population_emission;
 
+typedef struct effect_population_marks {
+    float angle MEANING("Radians clockwise from the local direction, or the page");
+    float margin MEANING("Distance to leave around other lines, in pixels of their distance map");
+    float reach MEANING("Distance inside the outline over which a mark grows heavier, in pixels of the outline map");
+    float weight MEANING("Further share of the radius at the outline");
+} effect_population_marks;
+
 #ifndef __METAL_VERSION__
 typedef struct effect_population {
     effect_population_emission emission;
     const void* _Nullable fields MEANING("Chain of the fields its elements and clusters follow, as field_graph_lower writes it for the population alone. They are read at the place of each element, "
                                          "in the lengths of the population");
+    effect_population_marks marks;
 } effect_population;
 
-static_assert(sizeof(effect_population) == 608U && alignof(effect_population) == 8U);
+static_assert(sizeof(effect_population) == 608U + sizeof(effect_population_marks) && alignof(effect_population) == 8U);
 #endif
 
 typedef enum __attribute__((enum_extensibility(open))) effect_population_role : uint32_t {
     effect_population_role_starts MEANING("Place of the first element of each thread, and their number after the last one. Hold it to emit again without a new count"),
     effect_population_role_count MEANING("Elements found, whether or not they fit, as one uint32_t. It is known before any is emitted, for a buffer of exact room"),
     effect_population_role_elements MEANING("effect_population_element for each one found, farther layers first. One that stood too close to a larger one has a share of 0"),
+    effect_population_role_marks MEANING("A vector_placement per element for artwork of unit radius. A zero tint omits the mark"),
+    effect_population_role_density MEANING("Share of marks to keep at each place, in red"),
+    effect_population_role_directions MEANING("Direction of a mark in drawing coordinates, right and down in red and green"),
+    effect_population_role_outline MEANING("Signed pixels from the outline, negative in the area to fill"),
+    effect_population_role_lines MEANING("Signed pixels to a line or shape the whole mark keeps clear of"),
     effect_population_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
 } effect_population_role;
 

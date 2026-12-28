@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
@@ -50,6 +51,20 @@ public readonly record struct PopulationElement {
             float Part(int shift) => unchecked((int)(packed << (22 - shift))) >> 22;
         }
     }
+}
+
+[Description("Scatter artwork of unit radius. Guides cover the square, with density in red, directions in red and green and signed distances in pixels")]
+public sealed record VectorScatter(PointPopulation Population, float Side, Vector2 Center) {
+    public Option<Picture> Density { get; init; }
+    public Option<Picture> Directions { get; init; }
+    public Option<Picture> Outline { get; init; }
+    public Option<Picture> Lines { get; init; }
+    public float Margin { get; init; }
+    public float Reach { get; init; }
+    public float Weight { get; init; }
+    public float Angle { get; init; }
+    public float Clearance { get; init; }
+    public Fraction Contact { get; init; } = Fraction.MaxValue;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -150,7 +165,8 @@ public static class Populations {
         => PlannedOperation.Of(nameof(Planners.effect_population_sites_plan), sites.Relaxation.Parameters(sites.Seed), effect_population_sites_role.sites);
 
     [Description("Elements a population stands for. Their number is found first, for a buffer of exact room, and the places it was found by serve the elements too")]
-    private static IO<ReadOnlyMemory<PopulationElement>> Emitted(MetalRenderer renderer, effect_population_emission emission) {
+    private static IO<ReadOnlyMemory<T>> Emitted<T>(MetalRenderer renderer, effect_population_emission emission, effect_population_role result,
+        effect_population_marks marks = default, Seq<(effect_population_role Role, PlannedSource Source)> guides = default) where T : unmanaged {
         return (from extent in IO.lift(PixelExtent.Validated((int)emission.tiles, (int)emission.tiles))
                 from room in IO.lift(() => Stated([effect_population_role.starts], 0u).Asked(extent))
                 from held in use(IO.lift(() => renderer.Textures.Leased((nuint)room.Bytes)))
@@ -158,14 +174,13 @@ public static class Populations {
                 from counted in renderer.Measured(Stated([effect_population_role.count, effect_population_role.starts], 0u)
                     .Run(extent, None, KernelOutput.Rows.Of<uint>(1), new KernelOutput.Updated(starts)).Rows().Read<uint>())
                 let found = counted.Span[0]
-                from elements in found is 0u ? IO.pure(ReadOnlyMemory<effect_population_element>.Empty)
-                    : renderer.Measured(Stated([effect_population_role.elements], found, [(effect_population_role.starts, starts)])
-                        .Run(extent, None, KernelOutput.Rows.Of<effect_population_element>((int)found)).Rows().Read<effect_population_element>())
-                select (ReadOnlyMemory<PopulationElement>)Enumerable.Range(0, elements.Length).Select(index => elements.Span[index])
-                    .Where(static element => element.share > 0f).Select(static element => new PopulationElement(element)).ToArray()).Bracket();
+                from elements in found is 0u ? IO.pure(ReadOnlyMemory<T>.Empty)
+                    : renderer.Measured(Stated([result], found, [(effect_population_role.starts, starts), .. guides])
+                        .Run(extent, None, KernelOutput.Rows.Of<T>((int)found)).Rows().Read<T>())
+                select elements).Bracket();
 
         PlannedOperation Stated(Seq<effect_population_role> written, uint capacity, Seq<(effect_population_role Role, PlannedSource Source)> read = default)
-            => PlannedOperation.Of(nameof(Planners.effect_population_plan), _ => new effect_population { emission = emission with { capacity = capacity } }, written, read);
+            => PlannedOperation.Of(nameof(Planners.effect_population_plan), _ => new effect_population { emission = emission with { capacity = capacity }, marks = marks }, written, read);
     }
 
     extension(MetalRenderer renderer) {
@@ -173,17 +188,35 @@ public static class Populations {
             => (side, center, clearance, contact) => renderer.Elements(population, side, center, clearance, contact).Map(elements =>
                 toSeq(Enumerable.Range(0, elements.Length)).Map(index => elements.Span[index]).Map(static element => (element.Site, element.Radius, element.Draws)).Strict());
 
-        public IO<ReadOnlyMemory<PopulationElement>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f) {
+        public IO<ReadOnlyMemory<PopulationElement>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f)
+            => renderer.Spaced(population, side, center, clearance, contact, emission =>
+                Emitted<effect_population_element>(renderer, emission, effect_population_role.elements).Map(elements =>
+                    (ReadOnlyMemory<PopulationElement>)Enumerable.Range(0, elements.Length).Select(index => elements.Span[index])
+                        .Where(static element => element.share > 0f).Select(static element => new PopulationElement(element)).ToArray()));
+
+        public IO<VectorDrawing> Scattered(VectorDrawing artwork, VectorScatter scatter)
+            => renderer.Spaced(scatter.Population, scatter.Side, scatter.Center, scatter.Clearance, scatter.Contact, emission =>
+                Emitted<vector_placement>(renderer, emission, effect_population_role.marks,
+                    new effect_population_marks { angle = scatter.Angle, margin = scatter.Margin, reach = scatter.Reach, weight = scatter.Weight },
+                    [(effect_population_role.density, scatter.Density), (effect_population_role.directions, scatter.Directions),
+                        (effect_population_role.outline, scatter.Outline), (effect_population_role.lines, scatter.Lines)]).Map<VectorDrawing>(marks =>
+                    new VectorDrawing.Group(toSeq(marks.ToArray()).Filter(static mark => mark.tint.W > 0f).Map(mark => artwork with {
+                        Transform = artwork.Transform * mark.transform,
+                        Opacity = Fraction.Clamped(artwork.Opacity * mark.tint.W),
+                    }).Strict())));
+
+        private IO<T> Spaced<T>(PointPopulation population, float side, Vector2 center, float clearance, float contact, Func<effect_population_emission, IO<T>> emit) {
             int tiles = int.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
             return from valid in IO.lift(Fault.Unless(
                        side is > 0f and < float.PositiveInfinity && tiles is >= 1 and <= MostTiles && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center))
                        && clearance >= 0f && contact is >= 0f and <= 1f, ImagingReason.Range, (side, center, clearance, contact)))
                    from whole in IO.lift(Fault.Unless(population.Uniform, ImagingReason.Unsupported, population))
-                   from held in +Emitted(renderer, Cut(tiles)).Catch(error => Finer(error).IsSome, error => Emitted(renderer, Cut(Finer(error).IfNone(tiles))))
+                   from held in +emit(Cut(tiles)).Catch(error => Finer(error).IsSome, error => emit(Cut(Finer(error).IfNone(tiles))))
                    select held;
 
             effect_population_emission Cut(int count) => new() {
-                population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / count, clearance = clearance, contact = contact, tiles = (uint)count,
+                population = population.Parameters(static _ => default), within = Matrix3x2.CreateTranslation(-center) * Matrix3x2.CreateScale(1f / side) * Matrix3x2.CreateTranslation(new Vector2(0.5f)),
+                origin = center - new Vector2(side / 2f), tile = side / count, clearance = clearance, contact = contact, tiles = (uint)count,
             };
 
             Option<int> Finer(Error error)

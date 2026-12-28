@@ -10,6 +10,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
+#include "graphics/vector/drawings.h"
 #include "populations.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -118,6 +119,46 @@ INSTANTIATE_EFFECT(effect_population_layer);
         });
     };
     (index < count && crowded()) ? void(elements[index].share = 0.0F) : void();
+}
+
+[[kernel]] void population_marks(device vector_placement* const placements [[buffer(0)]],
+    const device effect_population_element* const elements [[buffer(1)]],
+    const device uint& count [[buffer(2)]],
+    const constant packed_float3x2& within [[buffer(3)]],
+    const constant effect_population_marks& marks [[buffer(4)]],
+    metal::texture2d<float> density [[texture(0)]],
+    metal::texture2d<float> directions [[texture(1)]],
+    metal::texture2d<float> outline [[texture(2)]],
+    metal::texture2d<float> lines [[texture(3)]]) {
+    constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const uint index = grid_index().x;
+    const auto placed = [&] {
+        const effect_population_element element = elements[index];
+        const float2 point(element.site);
+        const metal::float3x2 frame = transform(within);
+        const float2 uv = frame * float3(point, 1.0F);
+        const float chance = metal::is_null_texture(density) ? 1.0F : density.sample(lookup, uv).x;
+        const float inside = metal::is_null_texture(outline) ? INFINITY : -outline.sample(lookup, uv).x;
+        const float near = marks.reach > 0.0F ? metal::saturate(1.0F - inside / marks.reach) : 0.0F;
+        const float radius = element.size * metal::max(0.0F, 1.0F + marks.weight * near);
+        const auto clear = [&] {
+            const float2 extent = float2(texture_extent(lines));
+            const float2 x = frame[0] * extent;
+            const float2 y = frame[1] * extent;
+            const float scale =
+                metal::sqrt(0.5F * (metal::length_squared(x) + metal::length_squared(y) + metal::length(float2(metal::length_squared(x) - metal::length_squared(y), 2.0F * metal::dot(x, y)))));
+            return lines.sample(lookup, uv).x >= marks.margin + radius * scale;
+        };
+        const bool keep = inside >= 0.0F && radius > 0.0F && element.share > 0.0F && unit_draws(element.key).x < chance && (metal::is_null_texture(lines) || clear());
+        const auto stamp = [&] {
+            const float2 way = metal::is_null_texture(directions) ? float2(1.0F, 0.0F) : directions.sample(lookup, uv).xy;
+            const float heading = metal::any(way != 0.0F) ? metal::precise::atan2(way.y, way.x) : 0.0F;
+            const float2 axis = radius * bearing(heading + marks.angle);
+            return vector_placement{{{axis, float2(-axis.y, axis.x), point}}, packed_float4(1.0F, 1.0F, 1.0F, metal::saturate(element.gain * element.share))};
+        };
+        return keep ? stamp() : vector_placement{};
+    };
+    placements[index] = index < count ? placed() : vector_placement{};
 }
 
 [[kernel]] void population_relax(metal::texture2d<float, metal::access::write> output [[texture(0)]],
