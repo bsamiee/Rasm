@@ -26,6 +26,9 @@ public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, T
 
     public InputEvent.TextInput Stamp(InputEvent.TextInput input) => input with { Field = Field, Revision = Revision };
 
+    internal bool Retyped(Option<TextSession> before)
+        => (before.Filter(held => held.Field == Field).Map(static held => held.Selection.Text) || Editor.Map(static state => state.BaselineText)) != Some(Selection.Text);
+
     public bool Matches(Option<Key> field, Option<int> revision) => field.ForAll(target => target == Field) && revision.ForAll(expected => expected == Revision);
 }
 
