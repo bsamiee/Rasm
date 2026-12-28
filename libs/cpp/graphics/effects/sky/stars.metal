@@ -4,6 +4,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "picture.h"
 #include "stars.h"
 
@@ -30,7 +31,7 @@
     const metal::float3x3 turn = transform(night.turn);
     const metal::float3x3 frame = shading::basis(turn * float3(star.direction));
     const float3 heading = frame[2];
-    const auto pixel = [&](const float3 toward) { return camera_pixel(lens.view.camera, float4(toward, 0.0F)).point + float2(lens.view.jitter); };
+    const auto pixel = [&](const float3 toward) { return camera_pixel(lens.view, float4(toward, 0.0F)).point; };
     const float2 place = pixel(heading);
     const auto axis = [&](const float3 across) {
         const float2 ahead = pixel(metal::normalize(heading + reach * night.spread * across)) - place;
@@ -46,8 +47,7 @@
     });
     const float4 passed = Atmosphere{&medium, depths, metal::texture2d<float>{}}.passed(eye, heading);
     const auto shone = [&] {
-        constexpr metal::sampler smooth(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-        const float shown = metal::is_null_texture(cover) ? 1.0F : metal::saturate(cover.sample(smooth, place).x);
+        const float shown = metal::saturate(sampled_or(cover, place / extent_of(lens.view.camera.lens), float4(1.0F)).x);
         const float3 swung = night.twinkle > 0.0F ? star_twinkle(night, night.time, branch(seeded(night.seed), index), air_mass(metal::acos(metal::saturate(heading.y)))) : float3(1.0F);
         const float peak = sight.exposure * metal::exp2(night.gain) / (math_tau * night.spread * night.spread);
         return shown * peak * swung * air_seen(star_light(star, night.color) * passed);

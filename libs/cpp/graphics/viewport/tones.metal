@@ -91,13 +91,8 @@ template <typename Place, typename Bent>
         return present(metal::saturate(safe_div(held - axis.range[0], axis.range[1] - axis.range[0], float(held >= axis.range[0]))), present(held));
     };
     const auto colored = [&](const float2 place) {
-        constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const auto looked = [&] {
-            const float2 texels = float2(texture_extent(table));
-            return unpremultiply(table.sample(smooth, (place * (texels - 1.0F) + 0.5F) / texels, metal::level(0.0F)));
-        };
         const uint row = surface.identity.material;
-        const float4 tone = metal::is_null_texture(table) ? float4(float3(place.x), 1.0F) : looked();
+        const float4 tone = metal::is_null_texture(table) ? float4(float3(place.x), 1.0F) : unpremultiply(table_sample(table, place));
         const float4 material = !metal::is_null_texture(object) ? unpremultiply(object.read(pixel)) : row < tones.colors ? float4(colors[row]) : float4(1.0F);
         const float flare =
             tones.highlight > 0.0F ? tones.highlight * metal::powr(metal::saturate(metal::dot(surface.normal, safe_normalize(light + surface.eye))), metal::max(tones.shininess, 1.0F)) : 0.0F;

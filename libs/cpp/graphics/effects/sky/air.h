@@ -7,6 +7,7 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -330,12 +331,6 @@ struct Air_sample {
 
 // --- [TABLES]
 
-static inline auto air_table(const metal::texture2d<float> table, const float2 uv) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 extent = float2(texture_extent(table));
-    return table.sample(linear, (metal::saturate(uv) * (extent - 1.0F) + 0.5F) / extent);
-}
-
 static inline auto horizon_angle(const float altitude, const constant effect_sky_medium& medium) -> float {
     return -metal::precise::atan2(metal::precise::sqrt(altitude * metal::fma(2.0F, medium.radius, altitude)), medium.radius);
 }
@@ -411,9 +406,9 @@ struct Atmosphere {
 
     // --- [LOSS]
 
-    auto beyond(const Air_level level) const -> float4 { return air_table(depths, Air_mapping::covering(*medium, depths.get_height()).coordinate(level)); }
+    auto beyond(const Air_level level) const -> float4 { return table_sample(depths, Air_mapping::covering(*medium, depths.get_height()).coordinate(level)); }
 
-    auto above(const float altitude) const -> float4 { return air_table(depths, float2(0.0F, Air_rows::of(*medium, depths.get_height()).row(altitude))); }
+    auto above(const float altitude) const -> float4 { return table_sample(depths, float2(0.0F, Air_rows::of(*medium, depths.get_height()).row(altitude))); }
 
     [[gnu::always_inline]] auto passed(const float3 point, const float3 toward, const float angular_radius = 0.0F) const -> float4 {
         const Air_level level = Air_level::of(point, toward, medium->radius);
@@ -439,7 +434,7 @@ struct Atmosphere {
         const float across = 0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(cosine)), cosine);
         const uint rows = scattered.get_height() / 2U;
         const float row = Air_rows::of(*medium, rows).row(level.altitude) * float(rows - 1U);
-        const auto half_of = [&](const uint first) { return float4(body.irradiance) * air_table(scattered, float2(across, (float(first) + row) / float(2U * rows - 1U))); };
+        const auto half_of = [&](const uint first) { return float4(body.irradiance) * table_sample(scattered, float2(across, (float(first) + row) / float(2U * rows - 1U))); };
         return metal::float2x4(half_of(0U), half_of(rows));
     }
 
