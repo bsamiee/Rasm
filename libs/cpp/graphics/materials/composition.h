@@ -103,13 +103,20 @@ static_assert(sizeof(material_contribution) == 12U && sizeof(material_adjustment
 #include "graphics/shading/surfaces/properties.h"
 
 struct Sample_meeting {
-    Field_sample first;
-    Field_sample second;
-    Field_sample share;
+    const Field_sample& first;
+    const Field_sample& second;
+    const Field_sample& share;
 
-    auto before(const uint index) const -> Field_sample { return index == 1U ? first : index == 2U ? second : share; }
+    auto before(const uint index) const -> const Field_sample& { return index == 1U ? first : index == 2U ? second : share; }
 
     auto linked() const -> bool { return false; }
+
+    [[gnu::noinline]] auto combined(const Surface_location& site, const field_operation operation) const -> Field_sample {
+        const field_combination met{
+            .operation = operation, .first = 1U, .second = 2U, .mask = 3U, .first_lane = field_lane_each, .second_lane = field_lane_each, .mask_lane = field_lane_each, .share = 1.0F
+        };
+        return met(Field_site(site), *this);
+    }
 };
 
 struct Surface_rows {
@@ -146,11 +153,11 @@ struct Departure {
 
 // --- [CONTRIBUTIONS]
 
-static inline auto mixed_by(const Dual<2> first, const Dual<2> second, const Dual<2>& share) -> Dual<2> { return mix(first, second, share); }
+[[gnu::noinline]] static inline auto mixed_by(const Dual<2>& first, const Dual<2>& second, const Dual<2>& share) -> Dual<2> { return mix(first, second, share); }
 
-static inline auto mixed_by(const Differential first, const Differential second, const Dual<2>& share) -> Differential { return mix(first.field(), second.field(), share); }
+static inline auto mixed_by(const Differential first, const Differential second, const Dual<2>& share) -> Differential { return mixed_by(first.field(), second.field(), share); }
 
-static inline auto mixed_by(const Filtered first, const Filtered second, const Dual<2>& share) -> Filtered { return mix(first.field(), second.field(), share); }
+static inline auto mixed_by(const Filtered first, const Filtered second, const Dual<2>& share) -> Filtered { return mixed_by(first.field(), second.field(), share); }
 
 template <typename T>
 static inline auto mixed_by(const T first, const T second, const Dual<2>& share) -> T {
@@ -224,12 +231,7 @@ inline auto material_contribution::lanes() const -> bool4 {
         const uint named = uint(property);
         const bool replaces = operation == field_operation_over;
         const bool counted = operation == field_operation_sum || operation == field_operation_difference;
-        const auto meeting = [&](const Field_sample& own, const Field_sample& other, const Field_sample by) {
-            const field_combination met{
-                .operation = operation, .first = 1U, .second = 2U, .mask = 3U, .first_lane = field_lane_each, .second_lane = field_lane_each, .mask_lane = field_lane_each, .share = 1.0F
-            };
-            return met(Field_site(held.site), Sample_meeting{own, other, by});
-        };
+        const auto meeting = [&](const Field_sample& own, const Field_sample& other, const Field_sample& by) { return Sample_meeting{own, other, by}.combined(held.site, operation); };
         const auto met = [&](const auto own, const auto other) { return replaces ? mixed_by(own, other, share) : restored(meeting(sample_of(own), sample_of(other), share), own); };
         const auto faced = [&]() __attribute__((always_inline)) {
             const uint row = named / 4U;
