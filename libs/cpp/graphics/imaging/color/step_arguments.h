@@ -67,9 +67,6 @@ struct Step_site {
     float2 extent;
 };
 
-template <typename... Argument>
-struct Step_arguments {};
-
 struct Step_numbers {
     template <typename Record>
     [[gnu::always_inline]] auto stated(const Record plain, const uint) const -> Record {
@@ -77,19 +74,56 @@ struct Step_numbers {
     }
 };
 
-template <typename Parameters>
-struct Step_record {
-    template <typename Answers>
-    [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers& answers, const uint place) -> Parameters {
-        return answers.stated(parameters_of<Parameters>(step), place + sizeof(metal_step_header));
+struct Step_call {
+    template <auto& Only, typename Answers = Step_numbers>
+    [[gnu::always_inline]] static auto run(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
+        const auto with = [&](const auto call, const auto arguments) __attribute__((always_inline)) { return with_arguments(step, answers, place, call, arguments); };
+        return stepped<Only>(color, site, with, Only);
     }
-};
 
-template <typename Parameters>
-struct Step_record<const device Parameters&> {
-    template <typename Answers>
-    [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers&, const uint) -> const device Parameters& {
-        return *reinterpret_cast<const device Parameters*>(step + sizeof(metal_step_header));
+private:
+    template <typename... Argument>
+    struct Arguments {};
+
+    template <typename Parameters>
+    struct Record {
+        template <typename Answers>
+        [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers& answers, const uint place) -> Parameters {
+            return answers.stated(parameters_of<Parameters>(step), place + sizeof(metal_step_header));
+        }
+    };
+
+    template <typename Parameters>
+    struct Record<const device Parameters&> {
+        template <typename Answers>
+        [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers&, const uint) -> const device Parameters& {
+            return *reinterpret_cast<const device Parameters*>(step + sizeof(metal_step_header));
+        }
+    };
+
+    template <typename Answers, typename Call>
+    [[gnu::always_inline]] static auto with_arguments(const device uchar* const, const thread Answers&, const uint, const Call call, Arguments<>) {
+        return call();
+    }
+
+    template <typename Answers, typename Call, typename Parameters, typename... Payload>
+    [[gnu::always_inline]] static auto with_arguments(const device uchar* const step, const thread Answers& answers, const uint place, const Call call, Arguments<Parameters, Payload...>) {
+        return call(Record<Parameters>::of(step, answers, place), Payload{payload_after<Parameters>(step), next_record(step)}...);
+    }
+
+    template <auto& Applied, typename With, typename... Argument>
+    [[gnu::always_inline]] static auto stepped(const float4 color, const Step_site, const With with, float3 (&)(float3, Argument...)) -> float4 {
+        return float4(with([&](const Argument... held) __attribute__((always_inline)) { return Applied(color.rgb, held...); }, Arguments<Argument...>{}), color.a);
+    }
+
+    template <auto& Applied, typename With, typename... Argument>
+    [[gnu::always_inline]] static auto stepped(const float4 color, const Step_site site, const With with, float4 (&)(float4, float2, Argument...)) -> float4 {
+        return with([&](const Argument... held) __attribute__((always_inline)) { return Applied(color, site.point, held...); }, Arguments<Argument...>{});
+    }
+
+    template <auto& Applied, typename With, typename... Argument>
+    [[gnu::always_inline]] static auto stepped(const float4 color, const Step_site site, const With with, float4 (&)(float4, Step_site, Argument...)) -> float4 {
+        return with([&](const Argument... held) __attribute__((always_inline)) { return Applied(color, site, held...); }, Arguments<Argument...>{});
     }
 };
 
@@ -102,36 +136,5 @@ static inline auto table_missing(const metal_table_texture table) -> bool { retu
 static inline auto table_entry(const Step_texels table, const uint index) -> float4 {
     const uint width = metal::max(table.get_width(), 1U);
     return table.read(uint2(index % width, index / width));
-}
-
-template <typename Answers, typename Call>
-[[gnu::always_inline]] inline auto with_arguments(const device uchar* const, const thread Answers&, const uint, const Call call, Step_arguments<>) {
-    return call();
-}
-
-template <typename Answers, typename Call, typename Parameters, typename... Payload>
-[[gnu::always_inline]] inline auto with_arguments(const device uchar* const step, const thread Answers& answers, const uint place, const Call call, Step_arguments<Parameters, Payload...>) {
-    return call(Step_record<Parameters>::of(step, answers, place), Payload{payload_after<Parameters>(step), next_record(step)}...);
-}
-
-template <auto& Applied, typename With, typename... Argument>
-[[gnu::always_inline]] inline auto stepped(const float4 color, const Step_site, const With with, float3 (&)(float3, Argument...)) -> float4 {
-    return float4(with([&](const Argument... held) __attribute__((always_inline)) { return Applied(color.rgb, held...); }, Step_arguments<Argument...>{}), color.a);
-}
-
-template <auto& Applied, typename With, typename... Argument>
-[[gnu::always_inline]] inline auto stepped(const float4 color, const Step_site site, const With with, float4 (&)(float4, float2, Argument...)) -> float4 {
-    return with([&](const Argument... held) __attribute__((always_inline)) { return Applied(color, site.point, held...); }, Step_arguments<Argument...>{});
-}
-
-template <auto& Applied, typename With, typename... Argument>
-[[gnu::always_inline]] inline auto stepped(const float4 color, const Step_site site, const With with, float4 (&)(float4, Step_site, Argument...)) -> float4 {
-    return with([&](const Argument... held) __attribute__((always_inline)) { return Applied(color, site, held...); }, Step_arguments<Argument...>{});
-}
-
-template <auto& Only, typename Answers = Step_numbers>
-[[gnu::always_inline]] inline auto run(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
-    const auto with = [&](const auto call, const auto arguments) __attribute__((always_inline)) { return with_arguments(step, answers, place, call, arguments); };
-    return stepped<Only>(color, site, with, Only);
 }
 #endif

@@ -44,6 +44,58 @@ typedef struct SUBJECT(color) Grading_style_parameters {
     float saturation_scale PARAMETER(parameter_unit_one, 1e-3F, 16.0F, "Factor that brings a saturated color of the style to a saturation of about 1") USUAL(1.0F, 4.0F);
     Grading_style_code style MEANING("Numbers the picture holds");
     Log_curve_parameters encoding MEANING("Curve from light to the stops a grade of light works in, unused by the other styles");
+
+#ifdef __METAL_VERSION__
+    template <bool Inverse>
+    auto applied(const float3 color) const -> float3 {
+        return style == grading_style_code_linear ? encoding(color, Inverse) : color;
+    }
+
+    auto to_hsy(const float3 rgb, const float3 weights) const -> float3 {
+        const float luma = metal::dot(rgb, weights);
+        return float3(hexcone_hue(rgb), hsy_saturation(rgb, luma), luma);
+    }
+
+    [[gnu::always_inline]] auto from_hsy(const float3 hsy, const float3 weights) const -> float3 {
+        const float sextant = metal::fract(hsy.x - 1.0F / 6.0F + metal::select(0.0F, 0.5F, hsy.z < 0.0F)) * 6.0F;
+        const float3 hexcone = metal::saturate(float3(-1.0F, 2.0F, 2.0F) + float3(1.0F, -1.0F, -1.0F) * metal::abs(sextant - float3(3.0F, 2.0F, 4.0F)));
+        const float weight = metal::max(metal::dot(hexcone, weights), 1e-6F);
+        const float level = hsy.z != 0.0F ? hsy.z : 1.0F;
+        const float3 chroma = hexcone * (level / weight) - level;
+        return hsy.z + hsy_gain(hsy, chroma) * chroma;
+    }
+
+private:
+    auto hsy_saturation(const float3 rgb, const float luma) const -> float {
+        return saturation_scale * (style == grading_style_code_linear ? Relative_colorfulness::of(rgb, luma) : colorfulness(rgb - luma));
+    }
+
+    auto hsy_gain(const float3 hsy, const float3 chroma) const -> float {
+        const float distance = colorfulness(chroma);
+        const float saturation = safe_div(hsy.y, saturation_scale);
+        const float blend = Relative_colorfulness::brightness(hsy.z);
+        const float dark = (1.0F - blend) * distance * Relative_colorfulness::low_gain;
+        const auto linear = [&] {
+            const float bright = blend * distance;
+            const float base = Relative_colorfulness::knee + 3.0F * hsy.z;
+            const float slope = chroma.r + chroma.g + chroma.b;
+            const float floor = Relative_colorfulness::chroma_floor * distance;
+            const float difference = slope - floor;
+            const float crossing = safe_div(Relative_colorfulness::least_divisor - base, difference);
+            const float pivot = crossing * (dark + bright / metal::fma(crossing, floor, Relative_colorfulness::least_divisor));
+            const bool floored = crossing > 0.0F ? (saturation < pivot) == (difference > 0.0F) : difference != 0.0F ? difference < 0.0F : base < Relative_colorfulness::least_divisor;
+            const float constant_term = floored ? Relative_colorfulness::least_divisor : base;
+            const float slope_term = floored ? floor : slope;
+            const float a = dark * slope_term;
+            const float b = dark * constant_term + bright - saturation * slope_term;
+            const float c = saturation * constant_term;
+            const float discriminant = metal::sqrt(metal::max(metal::fma(b, b, 4.0F * a * c), 0.0F));
+            const float gain = a == 0.0F ? (b > 0.0F ? c / b : INFINITY) : b >= 0.0F ? 2.0F * c / (b + discriminant) : (discriminant - b) / (2.0F * a);
+            return blend == 1.0F ? metal::min(gain, 50.0F) : gain;
+        };
+        return saturation <= 0.0F || distance == 0.0F ? 0.0F : style != grading_style_code_linear ? saturation / distance : blend > 0.0F ? linear() : saturation / dark;
+    }
+#endif
 } Grading_style_parameters;
 
 typedef struct Imaging_exposure {
@@ -162,6 +214,16 @@ typedef struct Imaging_color_move {
     packed_float3 from MEANING("Oklab color that moves");
     packed_float3 to MEANING("Oklab color it becomes. The same color as before holds it and what lies around it");
     packed_float3 reach MEANING("Oklab distance at which the change has faded, in lightness, in chroma and across hue. Infinity takes all of an axis along");
+
+#ifdef __METAL_VERSION__
+    auto weight(const float3 place, const float3 center) const -> float {
+        const float chroma = metal::length(center.yz);
+        const float2 outward = chroma > 1e-4F ? center.yz / chroma : float2(1.0F, 0.0F);
+        const float3 offset = place - center;
+        const float left = metal::max(1.0F - metal::length_squared(float3(offset.x, metal::dot(offset.yz, outward), wedge(outward, offset.yz)) / float3(reach)), 0.0F);
+        return left * left * left;
+    }
+#endif
 } Imaging_color_move;
 
 typedef struct SUBJECT(color) Imaging_color_moves {
@@ -242,179 +304,136 @@ uint32_t imaging_tone_zones_table(imaging_tone_zones zones, Grading_style_code s
 #endif
 
 #ifdef __METAL_VERSION__
-template <bool Inverse>
-inline auto styled(const Grading_style_parameters style, const float3 color) -> float3 {
-    return style.style == grading_style_code_linear ? style.encoding(color, Inverse) : color;
-}
-
-static inline auto hsy_saturation(const Grading_style_parameters style, const float3 rgb, const float luma) -> float {
-    return style.saturation_scale * (style.style == grading_style_code_linear ? Relative_colorfulness::of(rgb, luma) : colorfulness(rgb - luma));
-}
-
-static inline auto hsy_gain(const Grading_style_parameters style, const float3 hsy, const float3 chroma) -> float {
-    const float distance = colorfulness(chroma);
-    const float saturation = safe_div(hsy.y, style.saturation_scale);
-    const float blend = Relative_colorfulness::brightness(hsy.z);
-    const float dark = (1.0F - blend) * distance * Relative_colorfulness::low_gain;
-    const auto linear = [&] {
-        const float bright = blend * distance;
-        const float base = Relative_colorfulness::knee + 3.0F * hsy.z;
-        const float slope = chroma.r + chroma.g + chroma.b;
-        const float floor = Relative_colorfulness::chroma_floor * distance;
-        const float difference = slope - floor;
-        const float crossing = safe_div(Relative_colorfulness::least_divisor - base, difference);
-        const float pivot = crossing * (dark + bright / metal::fma(crossing, floor, Relative_colorfulness::least_divisor));
-        const bool floored = crossing > 0.0F ? (saturation < pivot) == (difference > 0.0F) : difference != 0.0F ? difference < 0.0F : base < Relative_colorfulness::least_divisor;
-        const float constant_term = floored ? Relative_colorfulness::least_divisor : base;
-        const float slope_term = floored ? floor : slope;
-        const float a = dark * slope_term;
-        const float b = dark * constant_term + bright - saturation * slope_term;
-        const float c = saturation * constant_term;
-        const float discriminant = metal::sqrt(metal::max(metal::fma(b, b, 4.0F * a * c), 0.0F));
-        const float gain = a == 0.0F ? (b > 0.0F ? c / b : INFINITY) : b >= 0.0F ? 2.0F * c / (b + discriminant) : (discriminant - b) / (2.0F * a);
-        return blend == 1.0F ? metal::min(gain, 50.0F) : gain;
-    };
-    return saturation <= 0.0F || distance == 0.0F ? 0.0F : style.style != grading_style_code_linear ? saturation / distance : blend > 0.0F ? linear() : saturation / dark;
-}
-
-inline auto to_hsy(const float3 rgb, const float3 weights, const Grading_style_parameters style) -> float3 {
-    const float luma = metal::dot(rgb, weights);
-    return float3(hexcone_hue(rgb), hsy_saturation(style, rgb, luma), luma);
-}
-
-[[gnu::always_inline]] inline auto from_hsy(const float3 hsy, const float3 weights, const Grading_style_parameters style) -> float3 {
-    const float sextant = metal::fract(hsy.x - 1.0F / 6.0F + metal::select(0.0F, 0.5F, hsy.z < 0.0F)) * 6.0F;
-    const float3 hexcone = metal::saturate(float3(-1.0F, 2.0F, 2.0F) + float3(1.0F, -1.0F, -1.0F) * metal::abs(sextant - float3(3.0F, 2.0F, 4.0F)));
-    const float weight = metal::max(metal::dot(hexcone, weights), 1e-6F);
-    const float level = hsy.z != 0.0F ? hsy.z : 1.0F;
-    const float3 chroma = hexcone * (level / weight) - level;
-    return hsy.z + hsy_gain(style, hsy, chroma) * chroma;
-}
-
 template <typename T>
 inline auto smooth_edge(const T low, const T high, const T x) -> T {
     const auto ramp = high > low;
     return metal::select(T(x > low), metal::smoothstep(low, metal::select(low + 1.0F, high, ramp), x), ramp);
 }
 
-template <int N, typename Table>
-inline auto table_lanes(const Table table, const metal::vec<uint, N> rows) {
-    return [&]<int... Lane>(metal::integer_sequence<int, Lane...>) {
-        return [=](const metal::vec<uint, N> columns) { return metal::transpose(metal::matrix<float, N, 4>(table.read(uint2(columns[Lane], rows[Lane]))...)); };
-    }(metal::make_integer_sequence<int, N>{});
-}
+struct Curve_table {
+    Step_texels texels;
 
-template <int N, typename Before>
-inline auto knot_rank(const metal::vec<uint, N> count, const Before before) -> metal::vec<uint, N> {
-    const struct {
-        metal::vec<uint, N> base, span;
-    } initial{metal::vec<uint, N>(0U), count};
+private:
+    template <int N>
+    auto lanes_at(const metal::vec<uint, N> rows) const {
+        return [&]<int... Lane>(metal::integer_sequence<int, Lane...>) {
+            return [rows, table = texels](const metal::vec<uint, N> columns) { return metal::transpose(metal::matrix<float, N, 4>(table.read(uint2(columns[Lane], rows[Lane]))...)); };
+        }(metal::make_integer_sequence<int, N>{});
+    }
 
-    return fold(
-        Steps<uint(sizeof(uint) * 8U)>(),
-        initial,
-        [&](const uint, const auto current) {
-            const auto [base, span] = current;
-            const auto half_span = span / 2U;
-            return decltype(current){metal::select(base, base + span - half_span, before(metal::min(base + half_span, metal::max(count, 1U) - 1U))), half_span};
-        },
-        [](const auto current) { return metal::any(current.span > 0U); })
-        .base;
-}
+    template <int N, typename Before>
+    static auto rank(const metal::vec<uint, N> count, const Before before) -> metal::vec<uint, N> {
+        const struct {
+            metal::vec<uint, N> base, span;
+        } initial{metal::vec<uint, N>(0U), count};
 
-template <typename Lanes>
-[[gnu::always_inline]] inline auto zone_curve(const float3 t, const Lanes lanes) -> float3 {
-    const metal::float4x3 header = lanes(uint3(0U));
-    const uint3 mode = uint3(header[0]);
-    const bool3 tailed = mode == uint(zone_curve_code_tailed);
-    const metal::float4x3 tail = metal::any(tailed) ? lanes(uint3(1U)) : metal::float4x3(0.0F);
-    const bool3 forward = mode == uint(zone_curve_code_forward);
-    const bool3 identity = mode == uint(zone_curve_code_identity);
-    const bool3 tailing = tailed && t >= tail[0];
-    const bool3 settled = identity || tailing;
-    const auto solved = [&]() __attribute__((always_inline)) {
-        const float3 at = metal::select((t - header[1]) * header[2] + header[1], t, forward);
-        const auto knot = [&](const uint3 index) __attribute__((always_inline)) {
-            const metal::float4x3 raw = lanes(3U + index);
-            return metal::float3x3(metal::select(raw[1], raw[0], forward), metal::select(raw[0], raw[1], forward), raw[2]);
+        return fold(
+            Steps<uint(sizeof(uint) * 8U)>(),
+            initial,
+            [&](const uint, const auto current) {
+                const auto [base, span] = current;
+                const auto half_span = span / 2U;
+                return decltype(current){metal::select(base, base + span - half_span, before(metal::min(base + half_span, metal::max(count, 1U) - 1U))), half_span};
+            },
+            [](const auto current) { return metal::any(current.span > 0U); })
+            .base;
+    }
+
+public:
+    [[gnu::always_inline]] auto zone(const float3 t, const uint3 rows) const -> float3 {
+        const auto lanes = lanes_at(rows);
+        const metal::float4x3 header = lanes(uint3(0U));
+        const uint3 mode = uint3(header[0]);
+        const bool3 tailed = mode == uint(zone_curve_code_tailed);
+        const metal::float4x3 tail = metal::any(tailed) ? lanes(uint3(1U)) : metal::float4x3(0.0F);
+        const bool3 forward = mode == uint(zone_curve_code_forward);
+        const bool3 identity = mode == uint(zone_curve_code_identity);
+        const bool3 tailing = tailed && t >= tail[0];
+        const bool3 settled = identity || tailing;
+        const auto solved = [&]() __attribute__((always_inline)) {
+            const float3 at = metal::select((t - header[1]) * header[2] + header[1], t, forward);
+            const auto knot = [&](const uint3 index) __attribute__((always_inline)) {
+                const metal::float4x3 raw = lanes(3U + index);
+                return metal::float3x3(metal::select(raw[1], raw[0], forward), metal::select(raw[0], raw[1], forward), raw[2]);
+            };
+            const uint3 count = metal::select(uint3(lanes(uint3(2U))[0]), uint3(0U), settled);
+            const uint3 above = rank(count, [&](const uint3 index) { return knot(index)[0] <= at; });
+            const metal::float3x3 near = knot(metal::max(above, 1U) - 1U);
+            const metal::float3x3 span = knot(metal::min(above, metal::max(count, 1U) - 1U)) - near;
+            const float3 width = metal::select(span[1], span[0], forward);
+            const float3 curvature = metal::select(safe_div(0.5F * span[2], width), float3(0.0F), span[0] == 0.0F);
+            const float3 d = at - near[0];
+            const float3 root = metal::sqrt(metal::max(metal::fma(4.0F * curvature, d, near[2] * near[2]), 0.0F));
+            const float3 value = near[1] + metal::select(safe_div(2.0F * d, near[2] + root), d * metal::fma(d, curvature, near[2]), forward);
+            return metal::select(header[1] + safe_div(value - header[1], header[2]), value, forward);
         };
-        const uint3 count = metal::select(uint3(lanes(uint3(2U))[0]), uint3(0U), settled);
-        const uint3 above = knot_rank(count, [&](const uint3 index) { return knot(index)[0] <= at; });
-        const metal::float3x3 near = knot(metal::max(above, 1U) - 1U);
-        const metal::float3x3 span = knot(metal::min(above, metal::max(count, 1U) - 1U)) - near;
-        const float3 width = metal::select(span[1], span[0], forward);
-        const float3 curvature = metal::select(safe_div(0.5F * span[2], width), float3(0.0F), span[0] == 0.0F);
-        const float3 d = at - near[0];
-        const float3 root = metal::sqrt(metal::max(metal::fma(4.0F * curvature, d, near[2] * near[2]), 0.0F));
-        const float3 value = near[1] + metal::select(safe_div(2.0F * d, near[2] + root), d * metal::fma(d, curvature, near[2]), forward);
-        return metal::select(header[1] + safe_div(value - header[1], header[2]), value, forward);
-    };
-    return metal::select(metal::select(metal::all(settled) ? t : solved(), (tail[1] * t + tail[2]) * t + tail[3], tailing), t, identity);
-}
+        return metal::select(metal::select(metal::all(settled) ? t : solved(), (tail[1] * t + tail[2]) * t + tail[3], tailing), t, identity);
+    }
+
+    template <int N>
+    [[gnu::always_inline]] auto value(const metal::vec<float, N> t, const metal::vec<uint, N> rows, const metal::vec<float, N> identity) const -> metal::vec<float, N> {
+        const auto lanes = lanes_at(rows);
+        const auto header = lanes(metal::vec<uint, N>(0U));
+        const metal::vec<bool, N> present = header[0] != 0.0F;
+        const auto solved = [&]() __attribute__((always_inline)) {
+            const metal::vec<float, N> whole = metal::select(metal::vec<float, N>(0.0F), metal::floor(t), header[2] != 0.0F);
+            const metal::vec<float, N> at = t - whole;
+            const metal::vec<uint, N> count = metal::vec<uint, N>(header[0]);
+            const metal::vec<uint, N> above = rank(count, [&](const metal::vec<uint, N> index) { return lanes(1U + index)[0] <= at; });
+            const auto near = lanes(metal::max(above, 1U));
+            const auto far = lanes(1U + metal::min(above, metal::max(count, 1U) - 1U));
+            const metal::vec<bool, N> point = far[0] == near[0];
+            const metal::vec<float, N> width = metal::select(far[0] - near[0], metal::vec<float, N>(1.0F), point);
+            const metal::vec<float, N> u = (at - near[0]) / width;
+            const metal::vec<float, N> start = near[2] * width;
+            const metal::vec<float, N> end = far[2] * width;
+            const metal::vec<float, N> delta = far[1] - near[1];
+            const metal::vec<float, N> quadratic = 3.0F * delta - 2.0F * start - end;
+            const metal::vec<float, N> cubic = start + end - 2.0F * delta;
+            const metal::vec<float, N> slope = metal::select(metal::fma(u, metal::fma(u, cubic, quadratic), start), start, point);
+            return whole * header[1] + metal::fma(u, slope, near[1]);
+        };
+        return metal::select(identity, metal::any(present) ? solved() : identity, present);
+    }
+};
 
 [[gnu::always_inline]] inline auto tone_applied(const float3 color, const Tone_parameters parameters, const Step_payload payload) -> float3 {
     const auto graded = [&] {
-        const Step_texels zones = payload.texels(parameters.zones);
-        const float3 encoded = styled<false>(parameters.style, color);
-        const float3 result = fold(Steps<imaging_tone_table_rows / 4>(metal::min(parameters.zone_count, zones.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
+        const Curve_table zones{payload.texels(parameters.zones)};
+        const float3 encoded = parameters.style.applied<false>(color);
+        const float3 result = fold(Steps<imaging_tone_table_rows / 4>(metal::min(parameters.zone_count, zones.texels.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
             const uint row = 4U * zone;
-            return zone_curve(zone_curve(held, table_lanes(zones, row + uint3(0U, 1U, 2U))), table_lanes(zones, uint3(row + 3U)));
+            return zones.zone(zones.zone(held, row + uint3(0U, 1U, 2U)), uint3(row + 3U));
         });
-        return styled<true>(parameters.style, result);
+        return parameters.style.applied<true>(result);
     };
     return parameters.zone_count != 0U ? graded() : color;
 }
 
-template <int N, typename Lanes>
-[[gnu::always_inline]] inline auto curve_value(const metal::vec<float, N> t, const Lanes lanes, const metal::vec<float, N> identity) -> metal::vec<float, N> {
-    const auto header = lanes(metal::vec<uint, N>(0U));
-    const metal::vec<bool, N> present = header[0] != 0.0F;
-    const auto solved = [&]() __attribute__((always_inline)) {
-        const metal::vec<float, N> whole = metal::select(metal::vec<float, N>(0.0F), metal::floor(t), header[2] != 0.0F);
-        const metal::vec<float, N> at = t - whole;
-        const metal::vec<uint, N> count = metal::vec<uint, N>(header[0]);
-        const metal::vec<uint, N> above = knot_rank(count, [&](const metal::vec<uint, N> index) { return lanes(1U + index)[0] <= at; });
-        const auto near = lanes(metal::max(above, 1U));
-        const auto far = lanes(1U + metal::min(above, metal::max(count, 1U) - 1U));
-        const metal::vec<bool, N> point = far[0] == near[0];
-        const metal::vec<float, N> width = metal::select(far[0] - near[0], metal::vec<float, N>(1.0F), point);
-        const metal::vec<float, N> u = (at - near[0]) / width;
-        const metal::vec<float, N> start = near[2] * width;
-        const metal::vec<float, N> end = far[2] * width;
-        const metal::vec<float, N> delta = far[1] - near[1];
-        const metal::vec<float, N> quadratic = 3.0F * delta - 2.0F * start - end;
-        const metal::vec<float, N> cubic = start + end - 2.0F * delta;
-        const metal::vec<float, N> slope = metal::select(metal::fma(u, metal::fma(u, cubic, quadratic), start), start, point);
-        return whole * header[1] + metal::fma(u, slope, near[1]);
-    };
-    return metal::select(identity, metal::any(present) ? solved() : identity, present);
-}
-
 [[gnu::always_inline]] inline auto rgb_curve_applied(const float3 color, const Rgb_curve_parameters parameters, const Step_payload payload) -> float3 {
-    const Step_texels curves = payload.texels(parameters.curves);
-    const float3 encoded = styled<false>(parameters.style, color);
-    const float3 curved = curve_value(encoded, table_lanes(curves, uint3(0U, 1U, 2U)), encoded);
-    const float3 mastered = styled<true>(parameters.style, curve_value(curved, table_lanes(curves, uint3(3U)), curved));
-    return parameters.preserve_hue == 0.0F ? mastered : preserve_hue(styled<true>(parameters.style, curved), mastered, parameters.preserve_hue);
+    const Curve_table curves{payload.texels(parameters.curves)};
+    const float3 encoded = parameters.style.applied<false>(color);
+    const float3 curved = curves.value(encoded, uint3(0U, 1U, 2U), encoded);
+    const float3 mastered = parameters.style.applied<true>(curves.value(curved, uint3(3U), curved));
+    return parameters.preserve_hue == 0.0F ? mastered : Hue_preservation::applied(parameters.style.applied<true>(curved), mastered, parameters.preserve_hue);
 }
 
 [[gnu::always_inline]] inline auto hue_curve_applied(const float3 color, const Hue_curve_parameters parameters, const Step_payload payload) -> float3 {
-    const Step_texels curves = payload.texels(parameters.curves);
+    const Curve_table curves{payload.texels(parameters.curves)};
     const float3 weights = float3(parameters.luminance);
-    const float3 hsy = to_hsy(color, weights, parameters.style);
-    const float level = styled<false>(parameters.style, float3(hsy.z)).x;
-    const auto curved = [&](const auto t, const auto kinds, const auto identity) __attribute__((always_inline)) { return curve_value(t, table_lanes(curves, kinds), identity); };
-    const float3 hued = curved(float3(hsy.x), uint3(hue_curve_kind_code_hue_hue, hue_curve_kind_code_hue_sat, hue_curve_kind_code_hue_lum), float3(hsy.x, 1.0F, 1.0F));
-    const float3 leveled = curved(float3(hsy.y, level, level), uint3(hue_curve_kind_code_sat_sat, hue_curve_kind_code_lum_sat, hue_curve_kind_code_lum_lum), float3(hsy.y, 1.0F, level));
+    const float3 hsy = parameters.style.to_hsy(color, weights);
+    const float level = parameters.style.applied<false>(float3(hsy.z)).x;
+    const float3 hued = curves.value(float3(hsy.x), uint3(hue_curve_kind_code_hue_hue, hue_curve_kind_code_hue_sat, hue_curve_kind_code_hue_lum), float3(hsy.x, 1.0F, 1.0F));
+    const float3 leveled = curves.value(float3(hsy.y, level, level), uint3(hue_curve_kind_code_sat_sat, hue_curve_kind_code_lum_sat, hue_curve_kind_code_lum_lum), float3(hsy.y, 1.0F, level));
     const float3 shares = metal::max(float3(leveled.xy, hued.y), 0.0F);
     const float saturation = shares.x * shares.y * shares.z;
     const float luma_gain = 1.0F - (1.0F - metal::max(hued.z, 0.0F)) * metal::min(saturation, 1.0F);
-    const float luma = styled<true>(parameters.style, float3(leveled.z)).x;
+    const float luma = parameters.style.applied<true>(float3(leveled.z)).x;
     const float hue = metal::fract(hued.x);
-    const float2 shifts = curved(float2(saturation, hue), uint2(hue_curve_kind_code_sat_lum, hue_curve_kind_code_hue_fx), float2(1.0F, 0.0F));
+    const float2 shifts = curves.value(float2(saturation, hue), uint2(hue_curve_kind_code_sat_lum, hue_curve_kind_code_hue_fx), float2(1.0F, 0.0F));
     const float saturation_gain = metal::max(shifts.x, 0.0F);
     const float graded = metal::select(luma * luma_gain * saturation_gain, luma + (luma_gain + saturation_gain - 2.0F) * 0.1F, parameters.style.style == grading_style_code_log);
-    return from_hsy(float3(hue + shifts.y, saturation, graded), weights, parameters.style);
+    return parameters.style.from_hsy(float3(hue + shifts.y, saturation, graded), weights);
 }
 
 inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters, const Step_payload payload) -> float3 {
@@ -477,7 +496,7 @@ inline auto primary_applied(const float3 color, const Primary_parameters paramet
     const float3 raised = color + float3(parameters.offset) + float3(parameters.lift) * beneath * beneath;
     const float3 shifted = (raised - parameters.anchor) * float3(parameters.scale) + (parameters.anchor - parameters.black);
     const float3 bent = (metal::all(power == 1.0F) || span == 0.0F ? shifted : metal::copysign(metal::fast::powr(metal::abs(shifted) / span, power), shifted) * span) + parameters.black;
-    const float3 rgb = parameters.preserve_hue == 0.0F ? bent : preserve_hue(color, bent, parameters.preserve_hue);
+    const float3 rgb = parameters.preserve_hue == 0.0F ? bent : Hue_preservation::applied(color, bent, parameters.preserve_hue);
     const float high = metal::max3(rgb.r, rgb.g, rgb.b);
     const float low = metal::max(metal::min3(rgb.r, rgb.g, rgb.b), 0.0F);
     const float spread = 1.0F - safe_div(low, high);
@@ -518,13 +537,18 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
     return density != 0.0F && peak > 0.0F ? denser() : rgb;
 }
 
-[[gnu::always_inline]] inline auto selective_graded(const float4 color, const Imaging_selective_grade grade, const float share) -> float4 {
+[[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const Imaging_selective_grade grade, const Step_payload payload) -> float4 {
+    const auto picked = [&]() __attribute__((always_inline)) {
+        const Field_textures textures = Field_textures::behind(payload.first, grade.canvas.lengths(site.extent));
+        return selected(payload.first, grade.canvas.site(site.point, site.extent), Selection_host{textures, associated(color)});
+    };
+    const float share = (1.0F - grade.outside) * (grade.fields != 0U ? picked() : 1.0F);
     const float3 weights = grade.light.shares();
     const auto recolored = [&]() __attribute__((always_inline)) -> float3 {
         switch (grade.space) {
         case imaging_hue_space_hexagonal: {
-            const float3 hsy = to_hsy(color.rgb, weights, grade.style);
-            return from_hsy(float3(hsy.x + grade.turn, hsy.y * grade.chroma, hsy.z), weights, grade.style);
+            const float3 hsy = grade.style.to_hsy(color.rgb, weights);
+            return grade.style.from_hsy(float3(hsy.x + grade.turn, hsy.y * grade.chroma, hsy.z), weights);
         }
         case imaging_hue_space_perceived: {
             const float3 lab = rgb_to_oklab(color.rgb);
@@ -550,23 +574,7 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
     return float4(shown(), color.a);
 }
 
-[[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const Imaging_selective_grade grade, const Step_payload payload) -> float4 {
-    const auto picked = [&]() __attribute__((always_inline)) {
-        const Field_textures textures = Field_textures::behind(payload.first, grade.canvas.lengths(site.extent));
-        return selected(payload.first, grade.canvas.site(site.point, site.extent), Selection_host{textures, associated(color)});
-    };
-    return selective_graded(color, grade, (1.0F - grade.outside) * (grade.fields != 0U ? picked() : 1.0F));
-}
-
 // --- [MOVES]
-
-inline auto move_weight(const float3 place, const float3 center, const float3 reach) -> float {
-    const float chroma = metal::length(center.yz);
-    const float2 outward = chroma > 1e-4F ? center.yz / chroma : float2(1.0F, 0.0F);
-    const float3 offset = place - center;
-    const float left = metal::max(1.0F - metal::length_squared(float3(offset.x, metal::dot(offset.yz, outward), wedge(outward, offset.yz)) / reach), 0.0F);
-    return left * left * left;
-}
 
 [[gnu::always_inline]] inline auto color_carried(const float3 start, const Imaging_color_moves moves, const device Imaging_color_move* const rows) -> float3 {
     constexpr float margin = 2.0F;
@@ -575,7 +583,7 @@ inline auto move_weight(const float3 place, const float3 center, const float3 re
     const auto sharpness = [](const Imaging_color_move row) { return 1.0F / metal::min3(row.reach[0], row.reach[1], row.reach[2]); };
     const float held_sharpness = fold(count, 0.0F, [&](const uint at, const float sum) { return holds(rows[at]) ? sum + sharpness(rows[at]) : sum; });
     const auto free = [&](const float3 place) {
-        return fold(count, 1.0F, [&](const uint at, const float left) { return holds(rows[at]) ? left * (1.0F - move_weight(place, rows[at].from, rows[at].reach)) : left; });
+        return fold(count, 1.0F, [&](const uint at, const float left) { return holds(rows[at]) ? left * (1.0F - rows[at].weight(place, float3(rows[at].from))) : left; });
     };
     return fold(count, start, [&](const uint at, const float3 before) {
         const Imaging_color_move row = rows[at];
@@ -585,7 +593,7 @@ inline auto move_weight(const float3 place, const float3 center, const float3 re
         const float3 stride = way / float(metal::max(steps.count, 1U));
         const float reached = metal::min(1.0F, float(steps.count) / metal::max(needed, FLT_MIN));
         return fold(steps, before, [&](const uint step, const float3 place) {
-            const float weight = move_weight(place, float3(row.from) + float(step) * stride, row.reach);
+            const float weight = row.weight(place, float3(row.from) + float(step) * stride);
             return weight > 0.0F ? place + weight * reached * free(place) * stride : place;
         });
     });
