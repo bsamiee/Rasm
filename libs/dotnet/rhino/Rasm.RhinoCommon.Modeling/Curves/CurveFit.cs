@@ -8,7 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
-public sealed partial class CurvePrimitive {
+public sealed partial class CurvePrimitive : ISingleOperation<Seq<Point3d>, Curve> {
     public static readonly CurvePrimitive Line = new(static points => Calls
         .Accepted(() => (Rhino.Geometry.Line.TryFitLineToPoints(points, out Rhino.Geometry.Line fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => new LineCurve(fitted))));
@@ -24,7 +24,10 @@ public sealed partial class CurvePrimitive {
     public static readonly CurvePrimitive ParabolaFromPoints = new(static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromPoints(start, middle, end)));
 
     [UseDelegateFromConstructor]
-    internal partial IO<Curve> Fitted(Seq<Point3d> points);
+    private partial IO<Curve> Fitted(Seq<Point3d> points);
+
+    public IO<Curve> Run(Conditions conditions, Seq<Point3d> points)
+        => points.Count >= 2 ? Fitted(points) : IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, points.Count));
 
     private static IO<Curve> ByThree(Seq<Point3d> points, Func<Point3d, Point3d, Point3d, Curve?> make, [CallerArgumentExpression(nameof(make))] string expression = "")
         => points is [var start, var middle, var end]
@@ -73,11 +76,9 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
         public bool Periodic { get; init; }
     }
 
-    public sealed record Primitive(CurvePrimitive Kind) : CurveFit;
-
     public IO<Curve> Run(Conditions conditions, Seq<Point3d> points)
         => (this, points) switch {
-            (Polygonal or Controlled or Interpolated or Approximated or Hermite or SubDFriendly or Primitive, [] or [_]) =>
+            (Polygonal or Controlled or Interpolated or Approximated or Hermite or SubDFriendly, [] or [_]) =>
                 IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, points.Count)),
             (Polygonal polygon, _) =>
                 from line in IO.lift(() => new Polyline(polygon.Closed && points[0] != points[^1] ? points.Add(points[0]) : points))
@@ -91,6 +92,5 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
                 Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (Hermite fit, _) => Calls.Of<Curve>(() => NurbsCurve.CreateHSpline(points, Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (SubDFriendly fit, _) => Calls.Of<Curve>(() => NurbsCurve.CreateSubDFriendly(points, fit.Interpolate, fit.Periodic)),
-            (Primitive { Kind: var kind }, _) => kind.Fitted(points),
         };
 }

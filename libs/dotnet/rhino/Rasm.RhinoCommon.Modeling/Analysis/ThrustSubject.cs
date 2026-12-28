@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using MathNet.Numerics;
 using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -51,17 +50,9 @@ public closed record ThrustSubject {
                     && plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis, conditions.Tolerances.Angle)
                 ? Upright(ring.Intrados.PointAtStart, Vector3d.CrossProduct(plane.ZAxis, Vector3d.ZAxis))
                 : Fault.Of(RhinoReason.Mismatched, (ring.Intrados.ObjectType, ring.Extrados.ObjectType)))
-            from stations in IO.lift(new Spacing.Lengths(toSeq(Generate.LinearSpaced(ring.Blocks + 1, 0d, 1d))).On(conditions.Tolerances, ring.Intrados)
-                .Bind(found => Fault.Unless(found.Count == ring.Blocks + 1, RhinoReason.Declined, ring.Blocks).Map(_ => found)))
-            from cuts in Calls.Each(stations.Map((station, index) => {
-                Point3d inner = ring.Intrados.PointAt(station);
-                return RailOutlines.Crossing(conditions, ring.Extrados, new Line(inner, Vector3d.CrossProduct(frame.ZAxis, ring.Intrados.TangentAt(station))), inner, index)
-                    .Map(outer => (Inner: station, Outer: outer.Parameter));
-            }))
-            from regions in Scopes.Acquired(new RailOutlines(cuts).Run(conditions, (ring.Intrados, ring.Extrados)))
-            from masses in MassProperties.Area.Measure(conditions, regions.Geometry, static mass => (mass.Area, mass.Centroid))
-            from section in IO.lift(Sectioned(conditions, frame,
-                cuts.Map(cut => new Joint(ring.Intrados.PointAt(cut.Inner).ToComplex(frame), ring.Extrados.PointAt(cut.Outer).ToComplex(frame))), masses))
+            from blocks in Scopes.Acquired(new RailOutlines(new Spacing.Count(ring.Blocks + 1)).Run(conditions, (ring.Intrados, ring.Extrados)))
+            from masses in MassProperties.Area.Measure(conditions, blocks.Geometry, static mass => (mass.Area, mass.Centroid))
+            from section in IO.lift(Sectioned(conditions, frame, blocks.Cuts.Map(cut => new Joint(cut.Line.From.ToComplex(frame), cut.Line.To.ToComplex(frame))), masses))
             select section);
 
     private IO<ThrustSection> Stacked(Conditions conditions, Solids solids)

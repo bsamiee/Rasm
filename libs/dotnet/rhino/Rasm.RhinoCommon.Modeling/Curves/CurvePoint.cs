@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
@@ -11,37 +12,58 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 [SmartEnum]
 public sealed partial class CurveMeasure {
     public static readonly CurveMeasure Parameter = new(
-        static (curve, t) => Conversions.Within(curve.Domain, t),
-        static (_, _, stations) => stations.Map(static t => (t, t)).Strict());
+        static (_, span, values) => Calls.Each(values, (t, index) => Fault.Ensure(t, span.IncludesParameter, RhinoReason.OutOfRange, index)),
+        static (_, _, parameters) => parameters);
 
     public static readonly CurveMeasure NormalizedParameter = new(
-        static (curve, fraction) => Conversions.Within(new Interval(0d, 1d), fraction).Map(curve.Domain.ParameterAt),
-        static (_, span, stations) => stations.Map(t => (t, span.NormalizedParameterAt(t))).Strict());
+        static (_, span, values) => Shares(values).Map(shares => shares.Map(span.ParameterAt).Strict()),
+        static (_, span, parameters) => parameters.Map(span.NormalizedParameterAt).Strict());
 
     public static readonly CurveMeasure Length = new(
-        static (curve, length) => length is >= 0d and < double.PositiveInfinity && curve.LengthParameter(length, out double t)
-            ? t : Fault.Of(RhinoReason.OutOfRange, length),
-        static (curve, span, stations) => Spacing.Reached(curve, stations, span.T0));
+        static (curve, span, values) =>
+            from whole in Spacing.Measured(curve, span.T0, span.T1)
+            from held in Calls.Each(values, (length, index) => Fault.Ensure(length, reach => reach >= 0d && reach <= whole * (1d + RhinoMath.SqrtEpsilon), RhinoReason.OutOfRange, index))
+            from found in Walked(curve, span, held.Map(length => length > 0d ? double.Min(length / whole, 1d) : 0d))
+            select found,
+        static (curve, span, parameters) => Ascending(parameters, rising => Spacing.Reached(curve, rising, span.T0).Map(static rows => rows.Map(static row => row.Length))));
 
     public static readonly CurveMeasure NormalizedLength = new(
-        static (curve, fraction) => fraction is >= 0d and <= 1d && curve.NormalizedLengthParameter(fraction, out double t)
-            ? t : Fault.Of(RhinoReason.OutOfRange, fraction),
-        Spacing.Normalized);
+        static (curve, span, values) => Shares(values).Bind(shares => Walked(curve, span, shares)),
+        static (curve, span, parameters) => Ascending(parameters, rising => Spacing.Normalized(curve, span, rising).Map(static rows => rows.Map(static row => row.Normalized))));
 
     public static readonly CurveMeasure NurbsForm = new(
-        static (curve, parameter) => curve.GetCurveParameterFromNurbsFormParameter(parameter, out double t)
-            ? t : Fault.Of(RhinoReason.OutOfRange, parameter),
-        static (curve, _, stations) => Calls.Each(stations, (t, index) =>
-            Fault.Unless(curve.GetNurbsFormParameterFromCurveParameter(t, out double at), RhinoReason.Declined, t, index).Map(_ => (t, at))));
+        static (curve, span, values) => Calls.Each(values, (value, index) =>
+            Fault.Unless(curve.GetCurveParameterFromNurbsFormParameter(value, out double t) && span.IncludesParameter(t), RhinoReason.OutOfRange, value, index).Map(_ => t)),
+        static (curve, _, parameters) => Calls.Each(parameters, (t, index) =>
+            Fault.Unless(curve.GetNurbsFormParameterFromCurveParameter(t, out double at), RhinoReason.Declined, t, index).Map(_ => at)));
 
     [UseDelegateFromConstructor]
-    internal partial Fin<double> Resolve(Curve curve, double value);
+    private partial Fin<Seq<double>> Located(Curve curve, Interval span, Seq<double> values);
 
     [UseDelegateFromConstructor]
-    internal partial Fin<Seq<(double Parameter, double Coordinate)>> Read(Curve curve, Interval span, Seq<double> stations);
+    private partial Fin<Seq<double>> Read(Curve curve, Interval span, Seq<double> parameters);
+
+    public Fin<Seq<double>> Parameters(Curve curve, Seq<double> coordinates, Option<Interval> within = default) => curve.Subdomain(within).Bind(span => Located(curve, span, coordinates));
+
+    public Fin<Seq<double>> Coordinates(Curve curve, Seq<double> parameters, Option<Interval> within = default) => curve.Subdomain(within).Bind(span => Read(curve, span, parameters));
+
+    private static Fin<Seq<double>> Shares(Seq<double> values)
+        => Calls.Each(values, static (share, index) => Fault.Ensure(share, static held => held is >= 0d and <= 1d, RhinoReason.OutOfRange, index));
+
+    private static Fin<Seq<double>> Walked(Curve curve, Interval span, Seq<double> shares)
+        => Ascending(shares, rising => Conversions.Required(curve.NormalizedLengthParameters([.. rising], absoluteTolerance: 0d, span)).Map(static found => toSeq(found)));
+
+    private static Fin<Seq<double>> Ascending(Seq<double> values, Func<Seq<double>, Fin<Seq<double>>> solve) {
+        Seq<double> rising = toSeq(values.Distinct().Order()).Strict();
+        return rising.IsEmpty ? rising
+            : from found in solve(rising)
+              from paired in Fault.Unless(found.Count == rising.Count, RhinoReason.Mismatched, (rising.Count, found.Count))
+              let answers = rising.Zip(found).ToFrozenDictionary(static row => row.First, static row => row.Second)
+              select values.Map(value => answers[value]).Strict();
+    }
 }
 
-public readonly union CurveAddress((CurveMeasure Measure, double Value), (int Segment, double Parameter), Point3d, (Point3d To, double Within));
+public readonly union CurveAddress(double, (CurveMeasure Measure, double Value), (int Segment, double Parameter), Point3d, (Point3d To, double Within));
 
 public sealed record CurvePoint(
     double Parameter, Point3d Point, CurveEvaluationSide Side, Seq<Vector3d> Derivatives,
@@ -64,7 +86,8 @@ public static class CurvePoints {
 
         public Fin<double> Parameter(CurveAddress at)
             => at switch {
-                ValueTuple<CurveMeasure, double>(var measure, var value) => measure.Resolve(curve, value),
+                double t => Conversions.Within(curve.Domain, t),
+                ValueTuple<CurveMeasure, double>(var measure, var value) => measure.Parameters(curve, [value]).Map(static found => found[0]),
                 ValueTuple<int, double>(var segment, var t) when curve is PolyCurve polycurve =>
                     from held in polycurve.Within(ComponentIndexType.PolycurveSegment, [segment])
                     from piece in Conversions.Required(polycurve.SegmentCurve(segment), segment)

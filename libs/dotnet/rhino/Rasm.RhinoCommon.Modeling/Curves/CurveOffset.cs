@@ -129,9 +129,9 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
             => (from heights in Heights(profile)
                 from path in curve.Nurbs
                 from parameters in IO.lift(() => (curve is NurbsCurve ? CurveMeasure.Parameter : CurveMeasure.NurbsForm)
-                    .Read(curve, curve.Domain, heights.Map(static row => row.Parameter)))
+                    .Coordinates(curve, heights.Map(static row => row.Parameter)))
                 let stations = heights.Zip(parameters, static (height, parameter) =>
-                    new rhino_height { parameter = parameter.Coordinate, distance = height.Value }).Strict()
+                    new rhino_height { parameter = parameter, distance = height.Value }).Strict()
                 let limit = controlPoints.IfNone((nuint)(path.Points.Count + int.Clamp(path.SpanCount * 32, 256, 8192)))
                 from token in cancelToken
                 from made in Scopes.Transfer(IO.lift(() => Native.Cancelable(cancellation => {

@@ -31,6 +31,8 @@ public closed record Spacing {
 
     public sealed record Distance([property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing {
         public bool FromEnd { get; init; }
+
+        public bool Fitted { get; init; }
     }
 
     public sealed record Chords(Seq<double> Steps) : Spacing {
@@ -39,9 +41,7 @@ public closed record Spacing {
 
     public sealed record Contour(Point3d From, Point3d To, [property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing;
 
-    public sealed record Lengths(Seq<double> Fractions) : Spacing;
-
-    public sealed record Parameters(Seq<double> Values) : Spacing;
+    public sealed record Stations(CurveMeasure Measure, Seq<double> Values) : Spacing;
 
     public sealed record At(CurveFeature Feature) : Spacing;
 
@@ -65,22 +65,21 @@ public closed record Spacing {
            select toSeq(found.Distinct().Order()).Strict();
 
     private Fin<Seq<double>> Divided(Tolerances tolerances, Curve curve, Interval span) {
-        bool trim = span != curve.Domain && this is not (Parameters or Lengths or Discontinuities or Kinks);
+        bool trim = span != curve.Domain && this is not (Stations or Discontinuities or Kinks);
         using Curve? trimmed = trim ? curve.Trim(span) : null;
         return Conversions.Required(trim ? trimmed : curve, subject: span).Bind(piece => this switch {
             Count count when count.Stations < (piece.IsClosed ? 1 : 2) => Fault.Of(RhinoReason.OutOfRange, count.Stations),
             Distance { Step: not (> 0d and < double.PositiveInfinity) } or Contour { Step: not (> 0d and < double.PositiveInfinity) } => Fault.Of(RhinoReason.OutOfRange, this),
             Count count => Conversions.Required(piece.DivideByCount(piece.IsClosed ? count.Stations : count.Stations - 1, includeEnds: true)).Map(static divided => toSeq(divided)),
+            Distance { Fitted: true, Step: var step } => Measured(piece, piece.Domain.T0, piece.Domain.T1)
+                .Bind(length => Conversions.Required(piece.DivideByCount(int.Max(1, int.CreateSaturating(double.Round(length / step))), includeEnds: true)))
+                .Map(static divided => toSeq(divided)),
             Distance distance => Conversions.Required(piece.DivideByLength(distance.Step, includeEnds: true, distance.FromEnd)).Map(static divided => toSeq(divided)),
             Chords { Steps: [> 0d and < double.PositiveInfinity and var chord], Maximum.IsNone: true } =>
                 Conversions.Required(piece.DivideEquidistant(chord, out double[] parameters)).Map(_ => toSeq(parameters)),
             Chords chords => Walked(tolerances, piece, chords),
             Contour contour => Contoured(tolerances, piece, contour),
-            Lengths { Fractions: [] } => Seq<double>(),
-            Lengths lengths => Calls.Each(lengths.Fractions, static (fraction, index) => Fault.Ensure(fraction, static value => value is >= 0d and <= 1d, RhinoReason.OutOfRange, index))
-                .Bind(fractions => Conversions.Required(piece.NormalizedLengthParameters([.. fractions.Distinct().Order()], tolerances.Absolute, tolerances.Relative, span))
-                    .Map(static divided => toSeq(divided))),
-            Parameters values => Calls.Each(values.Values, (t, index) => Fault.Ensure(t, span.IncludesParameter, RhinoReason.OutOfRange, index)),
+            Stations { Measure: var measure, Values: var values } => measure.Parameters(piece, values, span),
             At { Feature: var feature } => feature.On(piece),
             Extremes extremes => toSeq(piece.ExtremeParameters(extremes.Direction)) switch {
                 { IsEmpty: true } when !piece.IsPeriodic => Fault.Of(RhinoReason.Missing, extremes.Direction),
@@ -136,11 +135,10 @@ public closed record Spacing {
                }).Strict();
     }
 
-    public Fin<Seq<(double Parameter, double Normalized)>> Normalized(Tolerances tolerances, Curve curve)
-        => Coordinates(tolerances, curve, CurveMeasure.NormalizedLength);
-
     public Fin<Seq<(double Parameter, double Coordinate)>> Coordinates(Tolerances tolerances, Curve curve, CurveMeasure measure)
-        => On(tolerances, curve).Bind(found => measure.Read(curve, Within.IfNone(curve.Domain), found));
+        => from parameters in On(tolerances, curve)
+           from coordinates in measure.Coordinates(curve, parameters, Within)
+           select parameters.Zip(coordinates, static (parameter, coordinate) => (Parameter: parameter, Coordinate: coordinate)).Strict();
 
     internal static Fin<Seq<(double Parameter, double Normalized)>> Normalized(Curve curve, Interval span, Seq<double> parameters)
         => from reached in Reached(curve, parameters.Add(span.T1), span.T0)

@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
@@ -54,7 +55,7 @@ public closed record FrameArray {
                 from stations in Indexed(toSeq(Range(0, polar.Count)).Map(index => polar.At(turn * index)).Strict())
                 select stations,
             Along { Rail: var rail, Spacing: var spacing } =>
-                from at in spacing.Normalized(tolerances, rail.Path)
+                from at in spacing.Coordinates(tolerances, rail.Path, CurveMeasure.NormalizedLength)
                 from frames in rail.Alignment.Frames(rail.Path, at.Map(static row => row.Parameter))
                 from stations in Indexed(frames, at)
                 select stations,
@@ -68,9 +69,9 @@ public closed record FrameArray {
             return Fault.Unless(xform.IsValid, RhinoReason.Invalid, xform, index).Map(_ => (station, xform));
         }));
 
-    private static Fin<Seq<Station>> Indexed(Seq<Plane> planes, Seq<(double Parameter, double Normalized)> at = default)
+    private static Fin<Seq<Station>> Indexed(Seq<Plane> planes, Seq<(double Parameter, double Coordinate)> at = default)
         => Calls.Each(planes, (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)
-            .Map(_ => at.IsEmpty ? new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane) : new Station(at[index].Parameter, at[index].Normalized, plane)));
+            .Map(_ => at.IsEmpty ? new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane) : new Station(at[index].Parameter, at[index].Coordinate, plane)));
 }
 
 public sealed record Arrayed(FrameArray Frames, Plane Basis) : IOperation<GeometryBase, Shapes<GeometryBase>> {

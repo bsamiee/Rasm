@@ -1,10 +1,12 @@
 using System.Collections.Generic;
 using MathNet.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Analysis;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
@@ -78,7 +80,7 @@ public sealed record EdgeFillet : IPartialOperation<EdgeRadii, Shapes<Brep>> {
            let edge = brep.Edges[index]
            let radius = Scale.Map(field => new Law(along => law.At(along) * field.Distance(edge.PointAtNormalizedLength(along).ToVector3D()))).IfNone(law)
            let length = edge.GetLength()
-           from sampled in radius.Sampled(tolerances, edge, Sampling.IfNone(() => new Spacing.Lengths(Followed(tolerances.Absolute, length, radius))))
+           from sampled in radius.Sampled(tolerances, edge, Sampling.IfNone(() => new Spacing.Stations(CurveMeasure.NormalizedLength, Followed(tolerances.Absolute, length, radius))))
            from present in Fault.Unless(!sampled.IsEmpty, RhinoReason.Missing, Sampling, index)
            from stations in Calls.Each(sampled, (station, _) => station.Value is >= 0d and < double.PositiveInfinity
                ? Fin.Succ(new BrepEdgeFilletDistance(station.Parameter, station.Value))
@@ -86,7 +88,7 @@ public sealed record EdgeFillet : IPartialOperation<EdgeRadii, Shapes<Brep>> {
            select new Arris(index, edge.PointAt(edge.Domain.Mid), length, radius, stations);
 
     private static Seq<double> Followed(double tolerance, double length, Law radius) {
-        Seq<double> keys = radius is Law.Through through ? [0d, .. through.Keys.Map(static key => key.At).Filter(static at => at is > 0d and < 1d), 1d] : [0d, 1d];
+        Seq<double> keys = radius is Response<double> response ? [0d, .. response.Knots.Map(static knot => knot.At).Filter(static at => at is > 0d and < 1d), 1d] : [0d, 1d];
         return radius is double or ValueTuple<double, double> ? keys : keys[0].Cons(keys.Zip(keys.Tail).Bind(span => Between(span.First, span.Second))).Strict();
 
         Seq<double> Between(double from, double to) {

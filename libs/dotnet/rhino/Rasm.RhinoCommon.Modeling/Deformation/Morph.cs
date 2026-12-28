@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.Traversals;
 using Rhino;
@@ -224,7 +225,7 @@ public closed record Morph {
                     .Create().Map(static Part (held) => held)),
             Cage => IO.fail<Part>(Fault.Of(RhinoReason.Missing, nameof(Cage.Source))),
             Along along => from source in IO.lift(new FrameArray.Along(along.Base, along.Sampling).Stations(conditions.Tolerances))
-                           from target in IO.lift(new FrameArray.Along(along.Target, new Spacing.Lengths(source.Map(static station => station.Normalized))).Stations(conditions.Tolerances))
+                           from target in IO.lift(new FrameArray.Along(along.Target, new Spacing.Stations(CurveMeasure.NormalizedLength, source.Map(static station => station.Normalized))).Stations(conditions.Tolerances))
                            from paired in IO.lift(Fault.Unless(source.Count >= 2 && source.Count == target.Count, RhinoReason.Mismatched, (source.Count, target.Count)))
                            from origin in RailFlow.Of(along.Base.Path, source)
                            from destination in RailFlow.Of(along.Target.Path, target)

@@ -207,7 +207,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                 from seated in IO.lift(curve.IsClosed && !found.IsEmpty && found[^1] >= curve.Domain.T1
                     ? from whole in Conversions.Required(Some(curve.GetLength()).Filter(static length => length > 0d))
                       from reached in Spacing.Measured(curve, curve.Domain.T0, found.Init.Last.IfNone(curve.Domain.T0))
-                      from seam in CurveMeasure.Length.Resolve(curve, double.Lerp(reached, whole, after / (before + after)))
+                      from seam in curve.Parameter((CurveMeasure.Length, double.Lerp(reached, whole, after / (before + after))))
                       from moved in Fault.Unless(curve.ChangeClosedCurveSeam(seam), RhinoReason.Declined, seam)
                       from again in corners.On(conditions.Tolerances, curve)
                       select again
@@ -217,11 +217,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                     let spans = reached.Init.Map(corner => new Interval(corner.Length - before, corner.Length + after)).Strict()
                     from apart in Calls.Each(0d.Cons(spans.Map(static span => span.T1)).Zip(spans.Map(static span => span.T0).Add(reached[^1].Length)),
                         static (edge, index) => Fault.Unless(edge.First < edge.Second, RhinoReason.OutOfRange, edge, index))
-                    let total = reached[^1].Length
-                    let fractions = spans.Bind(span => Seq(span.T0 / total, span.T1 / total))
-                    from located in spans.IsEmpty
-                        ? Seq<double>()
-                        : Conversions.Required(curve.NormalizedLengthParameters([.. fractions], conditions.Tolerances.Absolute)).Map(static parameters => toSeq(parameters))
+                    from located in CurveMeasure.Length.Parameters(curve, spans.Bind(static span => Seq(span.T0, span.T1)))
                     select located)
                 from chamfered in cuts.IsEmpty
                     ? IO.pure(curve)
