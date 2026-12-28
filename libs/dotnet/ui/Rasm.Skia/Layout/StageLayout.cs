@@ -242,7 +242,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
 
     private Option<(SKRect At, Option<Key> Region)> Source(Option<OpenedView> opening, PaneContent content, Pointers pointers)
         => opening.Bind(Option<(SKRect At, Option<Key> Region)> (view) =>
-                Openings.Open.Find(view.Anchor).Flatten().Map(point => (At: SKRect.Create(point, SKSize.Empty), Region: Map.Region(view.Anchor))) | Staged(view.Anchor))
+                Openings.Open.Find(view.Identity).Flatten().Map(point => (At: SKRect.Create(point, SKSize.Empty), Region: Map.Region(view.Anchor))) | Staged(view.Anchor))
             | pointers.Help.Filter(_ => content.Pane == Slots.Help).Bind(help => Staged(help.Node))
             | pointers.Rejected(Map).Filter(_ => content.Pane == Slots.Refusal).Bind(refusal => Staged(refusal.Node))
             | content.Place switch {

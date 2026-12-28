@@ -165,7 +165,7 @@ internal sealed record Mount {
         HitMap map = Laid.Map;
         HitMap was = prior.Laid.Map;
         Seq<OpenedView> triggered = map.Triggers;
-        HashMap<Seq<Key>, Option<SKPoint>> kept = Laid.Openings.Open.Filter((path, _) => triggered.Exists(held => held.Anchor == path
+        HashMap<Seq<Key>, Option<SKPoint>> kept = Laid.Openings.Open.Filter((path, _) => triggered.Exists(held => held.Identity == path
             && (held.Delay.IsNone || !Laid.Openings.Hovered.Contains(path) || Laid.Openings.Over(map, held, Pointers.Pointer)
                 || (!held.Acts.IsEmpty && Keys.Focused.Exists(focus => held.Holds(focus) || focus.StartsWith(held.Anchor))))));
         Openings openings = Laid.Openings.Kept(kept).Typing(map, Keys.Typing(map, Laid.Openings), prior.Laid.Openings, prior.Keys.Entering);
@@ -187,23 +187,23 @@ internal sealed record Mount {
     private Mount Layering(Mount prior) {
         HitMap map = Laid.Map;
         Seq<OpenedView> layers = Laid.Openings.Layers(map);
-        HashSet<Seq<Key>> was = toHashSet(prior.Laid.Openings.Layers(prior.Laid.Map).Map(static held => held.Anchor));
-        HashSet<Seq<Key>> now = toHashSet(layers.Map(static held => held.Anchor));
-        Seq<OpenedView> opened = layers.Filter(held => !Laid.Openings.Hovered.Contains(held.Anchor)
-            && (!was.Contains(held.Anchor) || prior.Laid.Openings.Hovered.Contains(held.Anchor)));
+        HashSet<Seq<Key>> was = toHashSet(prior.Laid.Openings.Layers(prior.Laid.Map).Map(static held => held.Identity));
+        HashSet<Seq<Key>> now = toHashSet(layers.Map(static held => held.Identity));
+        Seq<OpenedView> opened = layers.Filter(held => !Laid.Openings.Hovered.Contains(held.Identity)
+            && (!was.Contains(held.Identity) || prior.Laid.Openings.Hovered.Contains(held.Identity)));
         Seq<Seq<Key>> closed = toSeq(was).Filter(path => !now.Contains(path));
-        bool Completes(OpenedView held) => Laid.Openings.Completing.Exists(completion => completion.Anchor == held.Anchor);
+        bool Completes(OpenedView held) => Laid.Openings.Completing.Exists(completion => completion.Anchor == held.Identity);
         Option<OpenedView> opening = opened.Filter(held => !Completes(held) && !Keys.Focused.Exists(held.Holds)).Last;
         Option<Focus> entered = opening.Bind(Laid.Order.Entered).Map(static path => new Focus(path));
         Option<Focus> returned = Keys.Focused.Match(
             Some: static _ => Option<Focus>.None,
             None: () => closed.Choose(Laid.Openings.Returns.Find).Filter(focus => map.Speaks(focus.Node)).Head);
-        Seq<OpenedView> left = layers.Filter(held => held.Dismisses && !Completes(held) && was.Contains(held.Anchor) && held.Opening.Tier != Tier.Modal
+        Seq<OpenedView> left = layers.Filter(held => held.Dismisses && !Completes(held) && was.Contains(held.Identity) && held.Opening.Tier != Tier.Modal
             && prior.Keys.Focused.Exists(held.Holds) && Keys.Focused.Exists(focus => !held.Holds(focus)));
         Mount layered = (this with {
             Laid = Laid with {
                 Openings = Laid.Openings with {
-                    Returns = Laid.Openings.Returns.RemoveRange(closed).AddOrUpdateRange(opened.Choose(held => (Keys.Focus | prior.Keys.Focus).Map(focus => (held.Anchor, focus)))),
+                    Returns = Laid.Openings.Returns.RemoveRange(closed).AddOrUpdateRange(opened.Choose(held => (Keys.Focus | prior.Keys.Focus).Map(focus => (held.Identity, focus)))),
                 },
             },
             Keys = Keys.Refocused(entered | returned | Keys.Focus),
@@ -246,7 +246,7 @@ internal sealed record Mount {
             owner.Interaction is Interaction.Press { RepeatAction: { IsSome: true } repeat }
                 ? repeat.Map(action => helped.WithEffects([action(owner.Bounds)]).Handled)
                 : helped.Performed(map, owner, node, new Gesture.Perform(InputAction.Press)))).IfNone(helped);
-        Mount shown = pressing.Bind(anchor => map.Triggers.Find(view => view.Anchor == anchor)).Map(view => pressed.Toggled(map, view, None)).Map(static held => held with {
+        Mount shown = pressing.Bind(anchor => map.Triggers.Find(view => view.Identity == anchor)).Map(view => pressed.Toggled(map, view, None)).Map(static held => held with {
             Pointers = held.Pointers with { Capture = held.Pointers.Tracking.Map(static tracking => (PointerCapture)(tracking with { Opened = true })) | held.Pointers.Capture },
         }).IfNone(pressed);
         Mount held = holding.Bind(_ => shown.Pointers.Tracking).Map(tracking => shown with {

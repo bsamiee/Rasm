@@ -217,7 +217,7 @@ internal static class KeyboardRouting {
 
                 Option<Mount> Listed()
                     => map.Triggers.Find(view => view.Opening.Trigger is Trigger.Press && focus.StartsWith(view.Anchor))
-                        .Map(view => resting.Laid.Openings.Open.ContainsKey(view.Anchor) ? resting.Entered(view) : resting.Toggled(map, view, None));
+                        .Map(view => resting.Laid.Openings.Open.ContainsKey(view.Identity) ? resting.Entered(view) : resting.Toggled(map, view, None));
                 Option<Mount> Edit(TextEditCommand command) => resting.Performed(map, owner, focus, new Gesture.EditText(command) { Modifiers = modifiers });
                 Option<Mount> Perform(InputAction act) => resting.Performed(map, owner, focus, new Gesture.Perform(act) { Modifiers = modifiers });
             }
@@ -252,7 +252,7 @@ internal static class KeyboardRouting {
                 false => None,
                 true when mount.Keys.Entering.IsSome => mount.NumericEntry(map).Map(_ => mount.Typed(input)),
                 true => from opening in Openings.Numbered(map, mount.Keys.Focused, mount.Pointers.Hover.Head)
-                        from next in (mount.Laid.Openings.Open.ContainsKey(opening.Anchor) ? mount : mount.Toggled(map, opening, None)).Arranged(now).ToOption()
+                        from next in (mount.Laid.Openings.Open.ContainsKey(opening.Identity) ? mount : mount.Toggled(map, opening, None)).Arranged(now).ToOption()
                         let opened = next.Laid.Map
                         from tree in next.Laid.Trees.Find(opening.Pane)
                         from found in tree.Layout.Preorder.Choose(node => opened.EnabledInteractionAt(node.Path))
