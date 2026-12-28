@@ -311,25 +311,26 @@ local configured: Mapping<String, Step> = new {
     diagnostic_format = "gcc"
   }
 
-  local function standaloneClang(pattern: String, flags: String): Step = new Step {
+  ["clang-tidy"] = new Step {
     local sdk =
       if (macOS)
-        #"--extra-arg="-isysroot$(xcrun --sdk macosx --show-sdk-path)" --extra-arg="-resource-dir=$(xcrun --sdk macosx clang -print-resource-dir)""#
+        #" --extra-arg="-isysroot$(xcrun --sdk macosx --show-sdk-path)" --extra-arg="-resource-dir=$(xcrun --sdk macosx clang -print-resource-dir)""#
       else
         ""
-    glob = pattern
+    glob = if (macOS) "**/*.{c,cpp,m,mm}" else "**/*.{c,cpp}"
+    exclude = if (macOS) null else "**/macos/**"
+    workspace_indicator = "compile_flags.txt"
+    dir = "{{workspace}}"
     check =
       reads(
-        "clang-tidy-cache clang-tidy --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks='custom-*' --quiet \(sdk) {{files}} \(flags)",
+        "clang-tidy-cache clang-tidy --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks='custom-*' --quiet\(sdk) {{workspace_files}} -- $(cat compile_flags.txt)",
       )
     diagnostic_format = "gcc"
   }
 
-  ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", "-- -std=c++2d")
-
   ["gersemi"] = new Step {
     local gersemi =
-      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE" .config/cmake libs/cpp/graphics/materials/listing.cmake libs/cpp/rhino/values tests/libs/cpp/graphics/materials/documents tests/support/cpp"#
+      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE" $(rg --hidden --files-with-matches '^\s*(function|macro)\(' --glob '*.cmake' --glob CMakeLists.txt)"#
     glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
     check = reads("\(gersemi) --check --diff {{files}}")
     fix = writes("\(gersemi) --in-place {{files}}")
@@ -360,14 +361,6 @@ local configured: Mapping<String, Step> = new {
     "swiftlint lint --quiet --force-exclude --config .config/swiftlint.yml --cache-path .cache/.build/swiftlint"
 
   when (macOS) {
-    ["clang-tidy-sdk"] = standaloneClang("libs/typescript/macos/darwin/sdk.cpp", "")
-
-    ["clang-tidy-templates"] =
-      standaloneClang(
-        "plugins/**/templates/**/*.m",
-        "-- -std=c2y -fobjc-arc -fobjc-arc-exceptions -O2 -Wall -Werror",
-      )
-
     ["plutil"] = new Step {
       glob = "**/*.{plist,entitlements}"
       check = reads("plutil -lint -s {{files}}")

@@ -161,11 +161,11 @@
         <Error Condition="'@(_StaleRhinoCopy)' != ''" Text="$(MSBuildProjectName) output holds assemblies Rhino includes (@(_StaleRhinoCopy->'%(Filename)%(Extension)', ', ')); rebuild with Rhino installed at '$(RhinoApplication)'" />
     </Target>
 
-    <Target Name="BuildBackground" BeforeTargets="AssignTargetPaths" Inputs="background.m;modal_window_ordering.h;$(MSBuildProjectFullPath)"
+    <Target Name="BuildBackground" BeforeTargets="AssignTargetPaths" Inputs="background.m;modal_window_ordering.h;compile_flags.txt;$(MSBuildProjectFullPath)"
             Outputs="$(IntermediateOutputPath)libbackground.dylib"
             Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == '' and '$(DesignTimeBuild)' != 'true'">
         <MakeDir Directories="$(IntermediateOutputPath)" />
-        <Exec Command="xcrun clang -std=c2y -dynamiclib -fobjc-arc -fobjc-arc-exceptions -O2 -Wall -Werror -framework AppKit -framework ApplicationServices -o &quot;$(IntermediateOutputPath)libbackground.dylib&quot; background.m" />
+        <Exec Command="xcrun clang @compile_flags.txt -dynamiclib -framework AppKit -framework ApplicationServices -o &quot;$(IntermediateOutputPath)libbackground.dylib&quot; background.m" />
         <ItemGroup>
             <FileWrites Include="$(IntermediateOutputPath)libbackground.dylib" />
         </ItemGroup>

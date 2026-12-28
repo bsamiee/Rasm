@@ -20,7 +20,8 @@ Tests that call native Rhino through RhinoCommon need an installed, licensed Rhi
 - [06]-[GRASSHOPPERTESTS](templates/GrasshopperTests.cs): Grasshopper 2 component solved headless with outputs and messages asserted
 - [07]-[BACKGROUND](templates/background.m): Injected library keeping Rhino unfocused, refusing modal prompts, and redirecting preferences
 - [08]-[MODAL_WINDOW_ORDERING](templates/modal_window_ordering.h): Private `NSApplication` category for ordering modal windows
-- [09]-[TESTCONFIG](templates/testconfig.json): Run policy saved as `Tests/testconfig.json`, with TRX, dumps, and failing skips and warnings
+- [09]-[COMPILE_FLAGS](templates/compile_flags.txt): Compiler flags of `background.m`, which the project, clangd and clang-tidy read
+- [10]-[TESTCONFIG](templates/testconfig.json): Run policy saved as `Tests/testconfig.json`, with TRX, dumps, and failing skips and warnings
 
 Templates test a placeholder project `Library` (`Slabs.Extrude`, `Slabs.Place`, `SlabVolumeComponent`), rename them to the code under test.
 
@@ -264,7 +265,7 @@ Template project and its `testconfig.json` hold every other setting:
 - Names the shared framework also holds keep their copy, as the host loads the framework assembly unless the app carries a higher version
 - Target `MirrorRhinoRuntimeOptions` copies `configProperties` of Rhino's `dotnetstart.<major>.runtimeconfig.json` into the test runtime configuration
 - Target `ResolveRhinoApplication` runs before `ComputeRunArguments` and fails on a missing Rhino or a stale copy of its assemblies
-- Copy `background.m` and `modal_window_ordering.h` beside `Tests.csproj`. On macOS, `BuildBackground` rebuilds the library when either file changes
+- Copy `background.m`, `modal_window_ordering.h` and `compile_flags.txt` beside `Tests.csproj`. On macOS, `BuildBackground` rebuilds the library when any of them changes
 - With NuGet lock files enabled, both target frameworks share the project lock file
 
 ### [02.5]-[SHARED_HARNESS]
