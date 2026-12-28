@@ -37,7 +37,7 @@ public struct Following: Equatable, Sendable {
 
     public func scaled(from start: Double, to end: Double) -> Self {
         let place = { (share: SIMD4<Float>) in Float(start) + (Float(end) - Float(start)) * share }
-        let knots = response.knots.isEmpty ? [.init(0, .zero), .init(1, .one)] : response.knots
+        let knots: [FieldResponse.Knot] = response.knots.isEmpty ? [.init(0, 0), .init(1, 1)] : response.knots
         var copy = self
         copy.response = FieldResponse(knots: knots.map { knot in .init(knot.at, place(knot.value)) }, blend: response.knots.isEmpty ? .linear : response.blend, measure: response.measure)
         return copy
