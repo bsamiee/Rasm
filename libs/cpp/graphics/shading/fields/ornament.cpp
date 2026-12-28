@@ -691,34 +691,29 @@ auto strap_bands(const std::vector<Tile>& tiles, simd_double2 angle, double spli
     return traverse(tiles, strapped, at_entry).transform([](const auto& parts) static { return gathered(parts, std::identity{}); });
 }
 
-auto side_bands(const std::vector<Tile>& tiles) -> std::vector<Band> {
-    return mapped(sides_of(tiles), [&](const Tile_side& side) { return Band{.row = banded(still(side.line.from), still(side.line.to)), .kinds = {tiles[side.tile].kind, std::nullopt}}; });
-}
-
-auto subdivided(const std::vector<Tile>& tiles, std::span<const shading_ornament_choice> levels) -> std::expected<std::vector<Band>, field_made> {
-    const auto triangles = std::ranges::count(tiles, 3UZ, &Tile::count);
+auto side_bands(const std::vector<Tile>& tiles, std::span<const shading_ornament_choice> levels = {}) -> std::expected<std::vector<Band>, field_made> {
+    const auto triangles = static_cast<std::size_t>(std::ranges::count(tiles, 3UZ, &Tile::count));
     const auto pieces = std::ranges::fold_left(levels, 1UZ, [](std::size_t count, shading_ornament_choice) static { return std::min<std::size_t>(3UZ * count + 1UZ, shading_ornament_no_piece); });
-    return require(static_cast<std::size_t>(triangles) * pieces < shading_ornament_no_piece, refusal(shading_ornament_reason_size)).transform([&] {
-        std::vector<Tile> parts;
+    return require(triangles * pieces + tiles.size() - triangles < shading_ornament_no_piece, refusal(shading_ornament_reason_size)).transform([&] {
+        std::vector<Band> bands;
+        const auto outline = [&](const Tile& tile, std::size_t segments) {
+            std::ranges::for_each(tile.ring(), [&](const Curve& edge) {
+                const auto point = [&](std::size_t step) { return still(edge.at(static_cast<double>(step) / static_cast<double>(segments))); };
+                std::ranges::for_each(std::views::indices(segments), [&](std::size_t step) { bands.push_back({.row = banded(point(step), point(step + 1UZ)), .kinds = {tile.kind, std::nullopt}}); });
+            });
+        };
         const auto divide = [&](this const auto& again, const Tile& tile, std::span<const shading_ornament_choice> rest) -> void {
             const auto split = [&] {
                 const Tile center{.corners = mapped(tile.ring(), &Curve::middle), .kind = rest.front().choice, .skip = tile.skip};
-                const std::size_t segments = 1UZ << (rest.size() - 1UZ);
-                parts.push_back(
-                    {.corners = gathered(center.ring(),
-                         [&](const Curve& edge) {
-                             return mapped(std::views::indices(segments), [&](std::size_t step) { return edge.at(static_cast<double>(step) / static_cast<double>(segments)); });
-                         }),
-                        .kind = center.kind,
-                        .skip = center.skip});
+                outline(center, 1UZ << (rest.size() - 1UZ));
                 std::ranges::for_each(std::views::indices(tile.count()), [&](std::size_t index) {
                     again(Tile{.corners = {tile.corners[index], center.corners[index], center.corners[(index + 2UZ) % 3UZ]}, .kind = tile.kind, .skip = tile.skip}, rest.subspan(1));
                 });
             };
-            return rest.empty() || tile.count() != 3UZ ? parts.push_back(tile) : split();
+            return rest.empty() || tile.count() != 3UZ ? outline(tile, 1UZ) : split();
         };
         std::ranges::for_each(tiles, [&](const Tile& tile) { divide(tile, levels); });
-        return side_bands(parts);
+        return bands;
     });
 }
 
@@ -758,7 +753,7 @@ auto bands_of(const std::vector<Tile>& listed, const std::vector<Tile>& spread, 
     case shading_ornament_form_sides:
         return side_bands(spread);
     case shading_ornament_form_midpoints:
-        return subdivided(spread, borrowed(panel.design.choices.first, panel.design.choices.count));
+        return side_bands(spread, borrowed(panel.design.choices.first, panel.design.choices.count));
     case shading_ornament_form_contact:
         return strapped();
     case shading_ornament_form_joins:
@@ -1375,7 +1370,9 @@ auto made_of(const shading_ornament_design& design, const shading_ornament_strap
             return Made{.net = std::move(net), .choices = 1U, .contact = range};
         };
         const auto fitted = [](Made made) static {
-            return require(std::max(made.net.bands.size(), made.net.pieces.size()) < shading_ornament_no_piece, refusal(shading_ornament_reason_size)).transform([&] { return std::move(made); });
+            return require(!made.net.bands.empty(), refusal(shading_ornament_reason_empty))
+                .and_then([&] { return require(std::max(made.net.bands.size(), made.net.pieces.size()) < shading_ornament_no_piece, refusal(shading_ornament_reason_size)); })
+                .transform([&] { return std::move(made); });
         };
         return bands_of(drawn, tiles, panel, angle).and_then([&](const std::vector<Band>& held) {
             return require(!held.empty(), refusal(shading_ornament_reason_empty)).and_then([&] { return fitted(varied ? chosen(held) : fixed(held)); });
