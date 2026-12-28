@@ -4,6 +4,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/materials/fibers/interlacing.h"
 #include "graphics/materials/fibers/strands.h"
+#include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
@@ -84,6 +85,7 @@ typedef struct SUBJECT(form) material_glass_forming {
 
 typedef struct SUBJECT(relief) material_glass_roller {
     field_pressing figure MEANING("Figure engraved in the roller in ranks, its lengths in meters. Dishes strewn by a hammer are a figure of the face");
+    material_guide sway PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Lateral travel of the engraving across the ranks, as where neighboring reeds bow toward one another");
     float chill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the figure the melt left unfilled as it set, which lowers it and blunts its seams") USUAL(0.0F, 0.4F);
     float girth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Travel of the sheet over one turn of the roller, 0 where no joint shows") USUAL(0.3F, 1.5F);
     float joint PARAMETER(parameter_unit_meter, -0.002F, 0.002F, "Height of the line the joint of the engraving prints once a turn") USUAL(-0.0001F, 0.0001F);
@@ -232,7 +234,8 @@ inline auto material_glass_forming::operator()(const Surface_location& at, const
 inline auto material_glass_roller::operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2> {
     const float blunted = chill * safe_div(figure.pitch.x * figure.pitch.x, 16.0F * metal::abs(figure.depth));
     const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + blunted);
-    const Dual<2> engraved = filled_in(at, period, figure.corners.first);
+    const Surface_location face = sway.stated() ? at.moved(float3(bearing(figure.turn), 0.0F), sway(at)) : at;
+    const Dual<2> engraved = filled_in(face, period, figure.corners.first);
     const auto printed = [&] {
         constexpr float breadth = 0.0008F;
         const Repeating_guide turned = straight_guide(at, figure.turn, float2(0.0F, girth), period);
