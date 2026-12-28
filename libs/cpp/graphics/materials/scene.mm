@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -336,7 +337,7 @@ struct Shapes {
 
 struct Pending_form {
     Form form;
-    MTL4PrimitiveAccelerationStructureDescriptor* _Nullable descriptor{};
+    MTL4PrimitiveAccelerationStructureDescriptor* descriptor{};
     std::vector<Pass> passes{};
     std::vector<id<MTLAllocation>> supplied{};
     std::shared_ptr<const Form> source{};
@@ -923,7 +924,7 @@ auto structured(NSArray<MTL4AccelerationStructureGeometryDescriptor*>* geometry,
 auto describe_form(const Library& library, const Placed_shape& placed, Pending_form pending) -> std::expected<Pending_form, Failure> {
     const bool raised = placed.is_raised();
     const auto count = std::ranges::fold_left(pending.form.sections | std::views::transform(&Section::triangles), 0UZ, std::plus{});
-    const auto arranged = [&](id<MTLBuffer> _Nullable boxes) {
+    const auto arranged = [&](id<MTLBuffer> boxes) {
         NSMutableArray<MTL4AccelerationStructureGeometryDescriptor*>* const geometry = [NSMutableArray arrayWithCapacity:pending.form.sections.size()];
         auto first = 0UZ;
         const auto boxed = [&](const Section& section) {
@@ -994,8 +995,9 @@ auto rims_of(std::span<const Body_corner> corners) -> std::vector<material_rim> 
         };
         const auto way = std::ranges::fold_left(std::views::indices(miter_sweeps), simd_float3(0.0F), swept);
         const bool meets = faces.size() > 1U && simd_length(way) < longest_miter && std::ranges::all_of(faces, [&](std::uint32_t face) { return std::abs(lacking(way, face)) < miter_error; });
-        std::ranges::for_each(joined,
-            [&](std::uint32_t at) { rims[at / triangle_corners].lean[at % triangle_corners] = meets && corners[at].raised ? leaning(corners, at, way - corners[at].outward) : packed_float2{}; });
+        std::ranges::for_each(joined, [&](std::uint32_t at) {
+            std::span{rims[at / triangle_corners].lean}[at % triangle_corners] = meets && corners[at].raised ? leaning(corners, at, way - corners[at].outward) : packed_float2{};
+        });
     });
 
     // --- [EDGES]
@@ -1802,7 +1804,10 @@ auto framed(const material_bounds& bounds, const material_view& view, float aspe
     const auto away = radius * (parallel ? 2.0F : std::max(view.distance, least_distance));
     const auto eye = middle + away * toward;
     auto camera = shading_camera_look_at(stored(eye), stored(middle), given(view.up), {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear});
-    const auto axis = [&](std::size_t at) { return simd_float3{camera.view_to_world.rows[at].x, camera.view_to_world.rows[at].y, camera.view_to_world.rows[at].z}; };
+    const auto axis = [&](std::size_t at) {
+        const auto& row = std::span{camera.view_to_world.rows}[at];
+        return simd_float3{row.x, row.y, row.z};
+    };
     const auto reach = [&](std::uint32_t at) {
         const auto offset = corner_of(bounds, at) - eye;
         return std::max(std::abs(simd_dot(offset, axis(0U))) / aspect, std::abs(simd_dot(offset, axis(1U)))) / (parallel ? 1.0F : -simd_dot(offset, toward));
@@ -1974,7 +1979,7 @@ auto sampler_for(material_scene& scene, std::span<const std::shared_ptr<const Su
     auto& held = scene.samplers;
     const auto known = std::ranges::find(held, surface, &Held_sampler::surface);
     const auto fits = [&](const Held_sampler& row) {
-        return !std::ranges::contains(standing, row.surface) && row.surface->key.domain == surface->key.domain && row.surface->extent.x == surface->extent.x;
+        return !std::ranges::contains(standing, row.surface) && row.surface->key.domain == surface->key.domain && std::is_eq(row.surface->extent.x <=> surface->extent.x);
     };
     const auto own = std::ranges::find_if(held, [&](const Held_sampler& row) { return fits(row) && row.surface->source->owner == surface->source->owner; });
     const auto idle = own != held.end() ? own : std::ranges::find_if(held, fits);
