@@ -94,7 +94,7 @@ internal static class Videos {
     internal static unsafe IO<Unit> Saved(CommandScope scope, QuantizationScheme.Jpeg history, MPSImage source, MPSImage destination)
         => scope.Record(nameof(Planners.imaging_jpeg_plan), pins => new imaging_jpeg_history {
             copies = pins.Of<imaging_jpeg_copy>(history.Saves.Map(static save => new imaging_jpeg_copy {
-                save = new imaging_jpeg_save { coding = save.Coding.Parameters(), left = (uint)save.Cut.X, top = (uint)save.Cut.Y },
+                coding = save.Coding.Parameters(), left = (uint)save.Cut.X, top = (uint)save.Cut.Y,
                 width = (uint)save.Size.Map(static size => size.Width).IfNone(0), height = (uint)save.Size.Map(static size => size.Height).IfNone(0),
             }).ToArray()),
             copy_count = (nuint)history.Saves.Count,
