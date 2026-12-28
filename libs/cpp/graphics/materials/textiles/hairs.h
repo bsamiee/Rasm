@@ -33,16 +33,15 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(form) material_hairs {
     material_strands strands
         MEANING("Loose hairs, by length, width, curl and number. A pitch sets them side by side along the edge of the piece, as threads fray there, and none strews them over its face");
     material_fiber fiber;
-    material_hair_color color;
     float shorn PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length that shears took off a hair, its root colors staying");
+    material_hair_color color;
     float paling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that color against the color of what the hairs lie on");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the farthest loose hair stands at") USUAL(0.0F, 0.002F);
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground under hairs too fine to see one by one") USUAL(0.0F, 0.4F);
     float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those hairs lie, upright at 0") USUAL(0.3F, 0.8F);
 #ifdef __METAL_VERSION__
-    MEANING("Rooted gives the chance of a hair whose middle lies at a place of the stock, and chance the mean of it") template <uint Visits = material_strand_visits,
-        typename Rooted = struct Rooted_anywhere>
-    auto brushed(const Surface_state held, const Dual<2> opacity, const Rooted rooted = {}, const float chance = 1.0F) const -> struct Cloth_layer;
+    MEANING("Chance of a hair at its middle for a single hair, at the sample for hairs too fine to see apart") template <uint Visits = material_strand_visits, typename Rooted = struct Rooted_anywhere>
+    auto brushed(const Surface_state held, const Dual<2> opacity, const Rooted rooted = {}) const -> struct Cloth_layer;
 
     MEANING("Hairs that stand out from the edge of a piece, a pitch apart, their density the share of places along it that hold one. The air past the edge shows them alone") auto fringed(
         const Surface_state held) const -> Surface_state;
@@ -92,6 +91,11 @@ struct Rooted_fiber {
 // --- [ROOTS]
 
 template <typename Rooted>
+static inline auto strand_share(const thread Rooted_fiber<Rooted>& finish) -> float {
+    return finish.rooted(finish.place);
+}
+
+template <typename Rooted>
 static inline auto strand_rooted(const thread Rooted_fiber<Rooted>& finish, const Dual<2> along, const Dual<2> across, const uint key) -> bool {
     return unit_draws(key, 15U).x < finish.rooted(finish.place - finish.inverse * (along.value * along.slope + across.value * across.slope));
 }
@@ -124,12 +128,12 @@ inline auto material_hair_color::operator()(const float place, const float stret
 // --- [HAIRS]
 
 template <uint Visits, typename Rooted>
-[[gnu::always_inline]] inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity, const Rooted rooted, const float chance) const -> Cloth_layer {
+[[gnu::always_inline]] inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity, const Rooted rooted) const -> Cloth_layer {
     return by_reference([&]() __attribute__((always_inline)) -> Cloth_layer {
         const float kept = 1.0F - shorn;
         const float3 ground = held.surface.base.rgb;
         const auto loose = [&]() __attribute__((always_inline)) -> Cloth_layer {
-            const material_strands cut = with<&material_strands::length, &material_strands::density>(strands, strands.length * kept, strands.density * chance);
+            const material_strands cut = with<&material_strands::length>(strands, strands.length * kept);
             const metal::float2x2 inverse = metal::transpose(inverted(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)));
             const Dual<2> leaned = held.fold.leaned(lift * (1.0F - lie));
             const Dual<2> away = held.fold.away.field();
@@ -147,15 +151,16 @@ template <uint Visits, typename Rooted>
         };
         const Cloth_layer layer = kept > 0.0F && strands.active() ? loose() : Cloth_layer{held, opacity};
         const Surface_state covered = layer.state;
+        const float fine_share = fuzz > 0.0F ? fuzz * rooted(held.stock.point.xy) : 0.0F;
         const auto fine = [&]() __attribute__((always_inline)) {
-            const float inherited = (1.0F - fuzz) * covered.surface.fuzz.a;
-            const float share = fuzz / (inherited + fuzz);
+            const float inherited = (1.0F - fine_share) * covered.surface.fuzz.a;
+            const float share = fine_share / (inherited + fine_share);
             const float3 dyed = metal::mix(covered.surface.fuzz.rgb, metal::mix(ground, color(0.5F * kept, kept, 0U, 0.0F), paling), share);
             const float roughness = metal::mix(covered.surface.fuzz_roughness, lie, share);
             return covered.with<&Surface_state::surface>(
-                with<&shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(covered.surface, float4(dyed, inherited + fuzz), roughness));
+                with<&shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(covered.surface, float4(dyed, inherited + fine_share), roughness));
         };
-        return {fuzz > 0.0F ? fine() : covered, layer.opacity};
+        return {fine_share > 0.0F ? fine() : covered, layer.opacity};
     });
 }
 
@@ -189,7 +194,7 @@ template <uint Visits, typename Rooted>
             const float3 tint = metal::mix(held.surface.base.rgb, color(metal::saturate(beyond.value / longest), 0.0F, sample.element, 1.0F), paling);
             return sample.coverage() > 0.0F ? laid_fibers(held, sample, fiber, tint, out * raster_plane(at), 1.0F) : held;
         };
-        return strands.active() && strands.pitch * steep > 0.0F && beyond.value < longest + at.footprint() && beyond.value > -longest ? standing() : held;
+        return cut.active() && strands.pitch * steep > 0.0F && beyond.value < longest + at.footprint() && beyond.value > -longest ? standing() : held;
     });
 }
 
