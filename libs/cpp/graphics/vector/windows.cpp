@@ -688,7 +688,7 @@ private:
             const auto& window = windows_[own[rank]];
             const auto [counted, levels, placed, strips, tiles, arcs, crowded, lists, references, segments, middles, edges] = kept(resources, own[rank]);
             state(in_groups("vector_query_window", query.point_count),
-                {drawing_, levels, placed, strips, tiles, segments, points, found.written()},
+                {drawing_, levels, placed, strips, tiles, segments, points, found.written(), lists, references},
                 {Record{window.record}, Record{window.batches}, Record{part(rank)}});
         });
         state(over("vector_query_hits", query.point_count), {found, hits.written()}, {Record{part(0UZ)}});

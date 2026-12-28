@@ -813,6 +813,7 @@ struct Clip_cover {
     const uint lane [[thread_index_in_simdgroup]]) {
     struct Listing {
         uint members;
+        uint hidden;
         uint count;
         uint linear;
         uint steps;
@@ -867,14 +868,15 @@ struct Clip_cover {
         const uint slot = hides ? 0U : before.count;
         const bool plain = vector_mode_linear_below(item.blend_mode);
         const uint linear = (flags & vector_level_flags_linear) == 0 ? slot + 2U : !plain ? slot + 1U : hides ? 0U : before.linear;
-        (fits && clip.shown) ? void(references[first + slot] = {shape, here.row}) : void();
-        return clip.shown ? Listing{before.members, slot + 1U, linear, (hides ? 0U : before.steps) + 1U + 2U * clip.passed, metal::max(before.depth, clip.depth), clip}
-                          : Listing{before.members, before.count, before.linear, before.steps, before.depth, clip};
+        (fits && clip.shown) ? void(references[first + before.hidden + before.count] = {shape, here.row}) : void();
+        return clip.shown
+                   ? Listing{before.members, before.hidden + (hides ? before.count : 0U), slot + 1U, linear, (hides ? 0U : before.steps) + 1U + 2U * clip.passed, metal::max(before.depth, clip.depth), clip}
+                   : Listing{before.members, before.hidden, before.count, before.linear, before.steps, before.depth, clip};
     };
-    const Listing start{0U, 0U, 0U, 1U, 0U, {vector_none, 0U, 0U, true, true}};
+    const Listing start{0U, 0U, 0U, 0U, 1U, 0U, {vector_none, 0U, 0U, true, true}};
     const Listing ended = fold(steps, start, [&](const uint batch, const Listing before) {
         const uint members = members_of(batch);
-        const auto among = [](const uint left, const Listing held) { return Listing{left, held.count, held.linear, held.steps, held.depth, held.clip}; };
+        const auto among = [](const uint left, const Listing held) { return Listing{left, held.hidden, held.count, held.linear, held.steps, held.depth, held.clip}; };
         return fold(Steps<simd_lanes>(uint(metal::popcount(members))), among(members, before), [&](const uint, const Listing held) {
             return among(held.members & (held.members - 1U), listed(batch * simd_lanes + metal::ctz(held.members), held));
         });
@@ -885,7 +887,7 @@ struct Clip_cover {
     const uint place = reserved(counter(totals.deep), uint(is_deep));
     const auto stored = [&] {
         const uint at = tile_index(window, tile);
-        lists[at] = {first, fits ? ended.count : 0U, ended.linear, is_deep ? place : uint(vector_none)};
+        lists[at] = {first, first + (fits ? ended.hidden : 0U), fits ? ended.count : 0U, ended.linear, is_deep ? place : uint(vector_none)};
         is_deep ? void(deep[place] = at) : void();
         metal::atomic_fetch_max_explicit(&counter(totals.steps), held_steps, metal::memory_order_relaxed);
     };

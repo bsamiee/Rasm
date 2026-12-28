@@ -352,6 +352,7 @@ struct vector_reference {
 };
 
 struct vector_tile_list {
+    uint32_t bottom MEANING("First reference for picking, including the shapes a solid fill hides from compositing");
     uint32_t first;
     uint32_t count;
     uint32_t linear MEANING("First reference after which every one is linear in what lies below it");
@@ -375,7 +376,7 @@ static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 
 static_assert(sizeof(vector_placed) == 120U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
 static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_edge) == 44U && sizeof(vector_crowded_tile) == 12U);
 static_assert(sizeof(vector_found) == 44U && sizeof(vector_query_part) == 28U);
-static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 16U && sizeof(vector_row_shapes) == 8U);
+static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 20U && sizeof(vector_row_shapes) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

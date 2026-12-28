@@ -253,9 +253,11 @@ struct Painted_order {
     const device vector_segment* const segments [[buffer(5)]],
     const device packed_float2* const points [[buffer(6)]],
     device vector_found* const found [[buffer(7)]],
-    constant vector_window& window [[buffer(8)]],
-    constant vector_batch* const batches [[buffer(9)]],
-    constant vector_query_part& part [[buffer(10)]],
+    const device vector_tile_list* const lists [[buffer(8)]],
+    const device vector_reference* const references [[buffer(9)]],
+    constant vector_window& window [[buffer(10)]],
+    constant vector_batch* const batches [[buffer(11)]],
+    constant vector_query_part& part [[buffer(12)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
     constexpr float side = float(vector_tile_side);
@@ -303,20 +305,48 @@ struct Painted_order {
             {item.id, item.node, own.copy % metal::max(batch.placement_count, 1U), {cell.x, cell.y}, reached.inside ? -apart : apart, packed_float2(outward)}, own.batch, own.item, uint(reached.inside)
         };
     };
-    const Steps<vector_item_limit / simd_lanes> steps(asked.extent.x > 0U ? vector_steps(part.placed_count, simd_lanes) : 0U);
-    const uint written = fold(
-        steps,
-        0U,
-        [&](const uint batch, const uint before) {
-            const uint above = batch * simd_lanes + lane;
-            const uint shape = part.placed_count - 1U - above;
-            const Node_reach reached = above < part.placed_count ? tested(shape) : none;
-            const uint kept = uint(reached.inside || reached.squared < none.squared);
-            const uint place = before + metal::simd_prefix_exclusive_sum(kept);
-            kept != 0U && place < most ? stored(shape, reached, place) : void();
-            return before + metal::simd_sum(kept);
-        },
-        [&](const uint held) { return held < most; });
+    const auto visit = [&](const uint shape, const bool present, const uint before) {
+        const Node_reach reached = present ? tested(shape) : none;
+        const uint kept = uint(reached.inside || reached.squared < none.squared);
+        const uint place = before + metal::simd_prefix_exclusive_sum(kept);
+        kept != 0U && place < most ? stored(shape, reached, place) : void();
+        return before + metal::simd_sum(kept);
+    };
+    const auto one = [&] {
+        const vector_tile_list list = lists[tile_index(window, first)];
+        const uint end = list.first + list.count;
+        const uint count = end - list.bottom;
+        return fold(
+            Steps<vector_item_limit / simd_lanes>(vector_steps(count, simd_lanes)),
+            0U,
+            [&](const uint batch, const uint before) {
+                const uint above = batch * simd_lanes + lane;
+                return visit(above < count ? references[end - 1U - above].placed : 0U, above < count, before);
+            },
+            [&](const uint held) { return held < most; });
+    };
+    const uint cells = asked.extent.x * asked.extent.y;
+    const auto several = [&] {
+        const Steps<vector_window_tiles * vector_window_tiles / simd_lanes> groups(vector_steps(cells, simd_lanes));
+        const auto next = [&](const uint, const uint2 cursor) {
+            const uint top = fold(groups, 0U, [&](const uint group_index, const uint best) {
+                const uint at = group_index * simd_lanes + lane;
+                const auto candidate = [&] {
+                    const uint2 tile = first + uint2(at % asked.extent.x, at / asked.extent.x);
+                    const vector_tile_list list = lists[tile_index(window, tile)];
+                    const uint end = partition_point(list.bottom, list.first + list.count, [&](const uint row) { return references[row].placed < cursor.x; });
+                    return end > list.bottom ? references[end - 1U].placed + 1U : 0U;
+                };
+                return at < cells ? metal::max(best, candidate()) : best;
+            });
+            const uint ceiling = metal::simd_max(top);
+            return uint2(metal::subsat(ceiling, simd_lanes), visit(ceiling - lane - 1U, lane < ceiling, cursor.y));
+        };
+        return fold(Steps<vector_item_limit / simd_lanes>(vector_steps(part.placed_count, simd_lanes)), uint2(part.placed_count, 0U), next, [&](const uint2 cursor) {
+            return cursor.x > 0U && cursor.y < most;
+        }).y;
+    };
+    const uint written = cells == 1U ? one() : cells > 0U ? several() : 0U;
     lane == 0U ? void(each(Steps<vector_item_limit>(metal::subsat(most, written)), [&](const uint rest) { rows[written + rest].item = vector_none; })) : void();
 }
 
