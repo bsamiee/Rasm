@@ -60,6 +60,8 @@ public sealed record SnapshotState(StateName Name) : NamedState(Snapshots.Table,
 
     public bool WarnUnsaved { get; init; }
 
+    protected internal override bool CoversObjects => true;
+
     protected internal override IO<Unit> Save(RhinoDoc doc)
         => IO.lift(() => doc.Snapshots.Contains(Name)).Bind(held => held ? Saved(doc) : EditTransaction.Created(Saved(doc), _ => Snapshots.Deleted(doc, Name))).OnMainThread;
 

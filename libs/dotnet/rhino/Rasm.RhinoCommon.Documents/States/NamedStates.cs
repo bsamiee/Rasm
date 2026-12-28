@@ -44,6 +44,8 @@ public abstract record NamedState(NamedTable Table, StateName Name) {
 
     protected internal virtual IO<DocumentHold> Hold(RhinoDoc doc) => Table.Hold(doc, None);
 
+    protected internal virtual bool CoversObjects => false;
+
     protected internal virtual IO<bool> Matches(RhinoDoc doc, NamedEntry entry) => IO.pure(value: false);
 }
 
@@ -67,7 +69,12 @@ public sealed record NamedChange {
     public static NamedChange Save(NamedState state) => new(state.Table, entries => state.Table.Accepted(state.Name).Map(_ => state.Table.Including(entries, state.Name)), state.Save);
 
     public static NamedChange Restore(NamedState state)
-        => new(state.Table, entries => state.Table.Present(entries, state.Name).Map(_ => entries), doc => EditTransaction.Held(state.Hold(doc), state.Restore(doc))) { Redraws = true };
+        => new(
+            state.Table,
+            entries => state.Table.Present(entries, state.Name).Map(_ => entries),
+            doc => EditTransaction.Held(state.Hold(doc), state.Restore(doc), state.CoversObjects)) {
+            Redraws = true,
+        };
 
     public static NamedChange Rename(NamedEntry entry, StateName name)
         => new(entry.Table, entries => entry.Table.Renamed(entries, entry, name), doc => entry.Table.Rename(doc, entry, name)) {
