@@ -59,12 +59,14 @@ public sealed record MapDisplacement(
         Matrix3x2 gain = Matrix3x2.CreateScale(-Amount) * Matrix3x2.CreateRotation(-(float)Rotation.Radians);
         return Reading.Switch(
                 gradient: Lit, luma: Lit, offsets: Lit,
-                coordinates: () => Source.ToFin(Fault.Of(ImagingReason.Missing, Reading)).Bind(context.Image)
-                    .Map(static frame => new Warp(new WarpMap.Places(Picture.Of(frame.As(new PixelContent.Values())), Upward: true))),
-                motion: () => Clip.ToFin(Fault.Of(ImagingReason.Missing, Reading)).Bind(clip => context.Clip(clip).Bind(held =>
-                    clip.At(context, held).Match(Some: shown => Followed(held, shown.Index, (float)shown.Pace), None: static () => Warp.Unmoved))),
-                delay: Delayed)
+                coordinates: Coordinates, motion: Motion, delay: Delayed)
             .Map(warp => (warp with { Sampler = Sampler }).Result);
+
+        Fin<Warp> Coordinates() => Source.ToFin(Fault.Of(ImagingReason.Missing, Reading)).Bind(context.Image)
+            .Map(static frame => new Warp(new WarpMap.Places(Picture.Of(frame.As(new PixelContent.Values())), Upward: true)));
+
+        Fin<Warp> Motion() => Clip.ToFin(Fault.Of(ImagingReason.Missing, Reading)).Bind(clip => context.Clip(clip).Bind(held =>
+            clip.At(context, held).Match(Some: shown => Followed(held, shown.Index, (float)shown.Pace), None: static () => Warp.Unmoved)));
 
         Fin<Warp> Delayed() {
             double rate = context.Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
