@@ -17,6 +17,9 @@ public closed record DataTransfer {
     public sealed record Text(string Value) : DataTransfer;
 
     public sealed record Color(Unicolour Value) : DataTransfer;
+
+    [Description("Keys of the items a drag inside the panes took hold of, whatever form their list gave them")]
+    internal Seq<Key> Origin { get; init; }
 }
 
 [SmartEnum]

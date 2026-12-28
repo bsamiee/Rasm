@@ -250,20 +250,19 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         => Removable && Items.Settable && (row.Depth is 0 || WithChildren.IsSome) && !row.Item.Index.Pinned
             ? Some(Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => Rewritten(items, [row.Path], static _ => Option<T>.None)))) : None;
 
-    internal Behavior Transfers(CollectionRows<T> rows, Option<Interaction> choice = default) {
-        Lazy<HashMap<Key, Seq<T>>> chains = new(() => Keyed.Index(rows.Rows.Zip(
-            rows.Rows.Scan(Seq<T>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item.Item)).Tail,
-            static (row, chain) => (row.Key, chain))));
+    internal Behavior Transfers(CollectionRows<T> rows, Option<Interaction> choice = default)
+        => Transfers(key => rows.ByKey.Find(key).Map(static entry => (entry.Row.Path, entry.Row.Above.Add(entry.Row.Item).Map(static held => held.Item)))) with { Interaction = choice };
+
+    internal Behavior Transfers(Func<Key, Option<(Seq<Key> Path, Seq<T> Items)>> find, bool moves = false) {
         return Behavior.None with {
-            Interaction = choice,
-            Lift = Lifted.IsNone && Carried.IsNone ? None
-                : Some(Lift.Of(moving => Lifted.Map(lift => lift(Chained(moving))).IfNone(() => new DataTransfer.Keys(moving.Map(static key => Seq(key))))) with {
-                    Outside = Carried.Map<Func<Seq<Key>, Func<EditPhase, IO<bool>>>>(carry => moving => carry(Chained(moving).Choose(static chain => chain.Last))),
-                }),
+            Lift = moves || Lifted.IsSome || Carried.IsSome
+                ? Some(Lift.Of(moving => Lifted.Map(lift => lift(Held(moving, static row => row.Items))).IfNone(() => new DataTransfer.Keys(Held(moving, static row => row.Path)))) with {
+                    Outside = Carried.Map<Func<Seq<Key>, Func<EditPhase, IO<bool>>>>(carry => moving => carry(Held(moving, static row => row.Items).Choose(static items => items.Last))),
+                }) : None,
             Drop = Dropped,
         };
 
-        Seq<Seq<T>> Chained(Seq<Key> moving) => moving.Choose(key => chains.Value.Find(key)).Strict();
+        Seq<TPart> Held<TPart>(Seq<Key> moving, Func<(Seq<Key> Path, Seq<T> Items), TPart> part) => moving.Choose(find).Map(part).Strict();
     }
 
     internal Accessible CollectionSpeech(Interaction.Choose choose, AccessRole role, PhysicalAxis axis)

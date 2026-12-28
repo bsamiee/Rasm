@@ -184,8 +184,8 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                             }))) { Style = StyleRole.Header, BoxSizing = fillWidth with { Sticks = PhysicalAxis.Vertical } }, Seq<Command<Unit>>(), Option<View>.None),
                     TableEntry<T>.Datum { Value: var datum } => Filled(datum),
                 };
-                Option<Drop> drop = Moved.Map(moved => Drop.Of<DataTransfer.Keys>((transfer, _, placement) => moved(
-                    transfer.Paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, Collection.ScopeDescendants)), target, placement)) with { Nests = Collection.Children.IsSome });
+                Option<Drop> drop = Moved.Map(moved => new Drop((transfer, _, placement) => Moving(transfer).ToFin(Fault.Of(SkiaReason.Unfit, transfer))
+                    .Bind(keys => moved(keys, target, placement))) { Nests = Collection.Children.IsSome });
                 return (drop.IsSome ? new Flex(PhysicalAxis.Vertical, body) { BoxSizing = fillWidth with { Sticks = body.BoxSizing.Sticks } } : body) with {
                     Key = row.Key,
                     Behavior = body.Behavior with { Menu = menu, Drop = drop, Help = help },
@@ -210,6 +210,13 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                 }
             }
 
+            Option<Seq<Key>> Moving(DataTransfer transfer)
+                => (transfer.Origin.Filter(rows.ByKey.ContainsKey).Strict(), transfer) switch {
+                    ( { IsEmpty: false } own, _) => Some(own),
+                    (_, DataTransfer.Keys { Paths: var paths }) => Some(paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, Collection.ScopeDescendants)).Strict()),
+                    (_, DataTransfer.Files or DataTransfer.Text or DataTransfer.Color) => None,
+                };
+
             Interaction.Choose choose = new(rows.Selectable, Collection.Chosen) {
                 Hovered = Hovered,
                 Activated = Activated,
@@ -222,16 +229,12 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                 Anchor = selection.Lead,
                 BoxSizing = fillWidth,
             };
-            View content = Collection.Chosen.IsSome || Hovered.IsSome || Activated.IsSome || Moved.IsSome
+            Behavior transfers = Collection.Transfers(key => rows.ByKey.Find(key).Map(entry => (Collection.Grouped.IsSome ? entry.Row.Path.Tail : entry.Row.Path,
+                entry.Row.Above.Add(entry.Row.Item).Choose(static held => held is TableEntry<T>.Datum { Value: var item } ? Some(item) : None))), moves: Moved.IsSome);
+            View content = Collection.Chosen.IsSome || Hovered.IsSome || Activated.IsSome || transfers.Lift.IsSome
                 ? choose.Drawn(Listed) with { Spoken = Accessible.Derived }
                 : Listed(static (view, _) => view);
-            return new Scroll(PhysicalAxis.Vertical, content) {
-                KeepsEnd = Collection.Follows,
-                Behavior = Behavior.None with {
-                    Lift = Moved.Map(_ => Lift.Of(moving => new DataTransfer.Keys(moving.Choose(key =>
-                        rows.ByKey.Find(key).Map(entry => Collection.Grouped.IsSome ? entry.Row.Path.Tail : entry.Row.Path))))),
-                },
-            }.Grown();
+            return new Scroll(PhysicalAxis.Vertical, content) { KeepsEnd = Collection.Follows, Behavior = transfers }.Grown();
         }
     }
 

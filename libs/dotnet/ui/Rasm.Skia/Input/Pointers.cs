@@ -257,16 +257,19 @@ internal sealed record Pointers {
         Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> targets, DataTransfer transfer) {
         Seq<(Seq<Key> Path, Fin<IO<Unit>> Answer)> replies = targets.Map(target =>
             (target.Target, target.Drop.Accepted(transfer, target.Child, target.Placement)));
-        return replies.Find(reply => reply.Answer.Match(Succ: static _ => true,
-            Fail: error => error is not { Count: 1, Head: Fault<SkiaReason> fault }
-                || fault.Reason != Some(SkiaReason.Unfit) || !ReferenceEquals(fault.Subject, transfer))) || replies.Head;
+        return replies.Find(reply => !Unfit(reply.Answer, transfer)) || replies.Head;
     }
 
-    internal static Option<IO<Unit>> Received(HitMap map, Key pane, SKPoint at, IO<DataTransfer> lifted, Option<Seq<Key>> source)
+    private static bool Unfit(Fin<IO<Unit>> answer, DataTransfer transfer)
+        => answer.Match(Succ: static _ => false,
+            Fail: error => error is { Count: 1, Head: Fault<SkiaReason> fault } && fault.Reason == Some(SkiaReason.Unfit) && ReferenceEquals(fault.Subject, transfer));
+
+    internal static Option<IO<Unit>> Received(HitMap map, Key pane, SKPoint at, (Seq<Key> Keys, IO<DataTransfer> Transfer) lifted, Seq<Key> source)
         => from aimed in Aimed(map, pane, at)
            let targets = map.Drops(aimed.Pane, aimed.At, source)
            where !targets.IsEmpty
-           select lifted.Bind(transfer => Accepted(targets, transfer).Map(static result => IO.lift(result.Answer).Bind(identity)).IfNone(unitIO));
+           select lifted.Transfer.Map(transfer => transfer with { Origin = lifted.Keys }).Bind(transfer => Accepted(targets, transfer)
+               .Filter(result => !Unfit(result.Answer, transfer)).Map(static result => IO.lift(result.Answer).Bind(identity)).IfNone(unitIO));
 
     internal static Option<(Key Pane, SKPoint At)> Aimed(HitMap map, Key pane, SKPoint at)
         => from point in Staged(map, pane, at)
