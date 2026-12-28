@@ -61,6 +61,7 @@ using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::decode_optional;
 using data::outcomes::each;
+using data::outcomes::filled;
 using data::outcomes::find;
 using data::outcomes::present;
 using data::outcomes::require;
@@ -425,12 +426,11 @@ struct Lamp_face {
             return Lamp_face{.across = width, .up = turned_away ? -length : length};
         };
         const auto tube = [&] {
-            ON_3dVector beside;
-            beside.PerpendicularTo(length);
+            const auto beside = filled(ON_3dVector::XAxis, values::Rhino_error::invalid, [&length](ON_3dVector& upright) { return upright.PerpendicularTo(length); }).value_or(ON_3dVector::XAxis);
             return Lamp_face{.across = length, .up = std::max(width.Length(), thinnest_tube) * beside.UnitVector()};
         };
         const auto face = light.IsRectangularLight() ? std::optional{flat()} : light.IsLinearLight() ? std::optional{tube()} : std::nullopt;
-        return face && face->area() > 0.0 ? face : std::nullopt;
+        return face.and_then([](const Lamp_face& held) static { return held.area() > 0.0 ? std::optional{held} : std::nullopt; });
     }
 
     auto area() const -> double { return 4.0 * ON_CrossProduct(across, up).Length(); }
@@ -623,14 +623,15 @@ auto Shading::update(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass
                     held.redraw();
                 });
             };
-            std::ranges::for_each(made->whole ? std::nullopt : std::optional{resume}, [this](const auto& next) { meshes.workers().afterwards(next); });
+            const auto unfinished = [&] { return made->whole ? std::nullopt : std::optional{resume}; };
+            std::ranges::for_each(unfinished(), [this](const auto& next) { meshes.workers().afterwards(next); });
             latest = made;
             return made;
         };
         const auto made = [&] {
             return Layout::of(shown, pipeline, engine->memory(), std::move(source), meshes, waits ? DISPATCH_TIME_FOREVER : dispatch_time(DISPATCH_TIME_NOW, longest_wait)).transform(await);
         };
-        return kept ? std::expected<std::shared_ptr<const Layout>, values::Rhino_error>{*kept} : made();
+        return present(kept, made);
     };
     const auto placed = [&](std::shared_ptr<const Layout> layout) {
         auto motions = motions_of(pipeline);

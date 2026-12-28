@@ -113,8 +113,9 @@ auto Triangulation::add(const ON_Mesh& mesh, const ON_Xform& to_object, bool by_
     const auto base = static_cast<std::uint32_t>(positions.size());
     const auto count = mesh.VertexCount();
     const bool stated = mesh.HasVertexNormals();
-    ON_Xform turned{ON_Xform::IdentityTransformation};
-    to_object.GetSurfaceNormalXform(turned);
+    const auto turned = filled(ON_Xform{ON_Xform::IdentityTransformation}, values::Rhino_error::invalid, [&to_object](ON_Xform& normals) {
+        return to_object.GetSurfaceNormalXform(normals) != 0.0;
+    }).value_or(ON_Xform::IdentityTransformation);
     positions.append_range(std::views::indices(count) | std::views::transform([&](int index) { return to_object * mesh.Vertex(index); }));
     normals.append_range(std::views::indices(count) | std::views::transform([&](int index) { return stated ? ON_3fVector{turned * ON_3dVector{mesh.m_N[index]}} : ON_3fVector::ZeroVector; }));
     std::ranges::for_each(mesh.m_F, [&](const ON_MeshFace& face) {
@@ -363,6 +364,10 @@ auto Mesh_source::of(const CRhinoObject& object, const CRhinoDisplayPipeline& pi
     return custom ? of_custom(*std::move(custom)) : brep ? of_brep(*brep) : subd ? of_subd(*subd) : of_others();
 }
 
+auto Mesh_source::turns() const -> bool {
+    return visit<bool>(Overloaded{[](const Custom_meshes& held) static { return held.turns; }, [](const auto&) static { return false; }});
+}
+
 auto Mesh::of(const graphics::scheduling::Memory& memory, Mesh_source source) -> std::expected<Mesh, values::Rhino_error> {
     Triangulation made;
     source.visit(Overloaded{
@@ -400,11 +405,11 @@ auto Mesh::of(const graphics::scheduling::Memory& memory, Mesh_source source) ->
 }
 
 auto Mesh::triangles(const CRhinoObject& object, std::span<const ON_COMPONENT_INDEX> faces) const -> std::expected<std::vector<rhino_range>, values::Rhino_error> {
-    const auto extruded = borrowed(ON_Extrusion::Cast(object.Geometry())).transform([this](const ON_Extrusion& beam) {
-        const auto* const held = std::get_if<Render_meshes>(&source);
-        return std::pair{std::cref(beam), held != nullptr && held->meshes.size() == 1UZ ? held->meshes.front() : nullptr};
-    });
-    const auto sides = [&faces](const ON_Extrusion& beam, const std::shared_ptr<const ON_Mesh>& mesh) {
+    const auto extruded = borrowed(ON_Extrusion::Cast(object.Geometry()));
+    const auto sides = [&](const ON_Extrusion& beam) {
+        const auto mesh = source.visit<std::shared_ptr<const ON_Mesh>>(Overloaded{
+            [](const Render_meshes& held) static { return held.meshes.size() == 1UZ ? held.meshes.front() : nullptr; }, [](const auto&) static { return std::shared_ptr<const ON_Mesh>{}; }
+        });
         return require(mesh != nullptr, values::Rhino_error::unsupported)
             .and_then([&] { return traverse(faces, [&](ON_COMPONENT_INDEX face) { return triangles_of(beam, *mesh, face); }); })
             .transform([](const std::vector<std::vector<rhino_range>>& rows) static { return merged(rows | std::views::join | std::ranges::to<std::vector>()); });
@@ -439,15 +444,13 @@ auto Mesh::triangles(const CRhinoObject& object, std::span<const ON_COMPONENT_IN
     const auto chosen = [&] {
         return traverse(faces, rows_of).and_then([&](const std::vector<std::vector<std::size_t>>& rows) { return traverse(rows | std::views::join, range_of); }).transform(merged);
     };
-    return faces.empty() ? std::expected<std::vector<rhino_range>, values::Rhino_error>{std::vector{rhino_range{.first = 0U, .count = starts.back()}}}
-           : extruded    ? std::apply(sides, *extruded)
-                         : chosen();
+    return faces.empty() ? std::expected<std::vector<rhino_range>, values::Rhino_error>{std::vector{rhino_range{.first = 0U, .count = starts.back()}}} : extruded ? sides(*extruded) : chosen();
 }
 
 auto Mesh::coordinates(const graphics::scheduling::Memory& memory, const ON_TextureMapping& mapping) const -> std::expected<id<MTLBuffer>, values::Rhino_error> {
-    const auto of_mesh = [&](const ON_Mesh& mesh, const ON_Xform* _Nullable to_object) {
+    const auto of_mesh = [&](const ON_Mesh& mesh, const ON_Xform& to_object) {
         return filled(ON_SimpleArray<ON_3fPoint>{}, values::Rhino_error::declined, [&](ON_SimpleArray<ON_3fPoint>& at) {
-            return mapping.GetTextureCoordinates(mesh, at, to_object) && at.Count() == mesh.VertexCount();
+            return mapping.GetTextureCoordinates(mesh, at, &to_object) && at.Count() == mesh.VertexCount();
         }).transform([&](const ON_SimpleArray<ON_3fPoint>& at) { return at | std::views::transform(packed) | std::ranges::to<std::vector>(); });
     };
     const auto of_fragment = [&](const ON_SubDMeshFragment& fragment) {
@@ -460,9 +463,9 @@ auto Mesh::coordinates(const graphics::scheduling::Memory& memory, const ON_Text
     const auto found = source.visit<std::expected<std::vector<std::vector<packed_float3>>, values::Rhino_error>>(Overloaded{
         [&](const Render_meshes& held) {
             const auto present = [](const std::shared_ptr<const ON_Mesh>& mesh) static { return mesh != nullptr; };
-            return traverse(held.meshes | std::views::filter(present), [&](const std::shared_ptr<const ON_Mesh>& mesh) { return of_mesh(*mesh, nullptr); });
+            return traverse(held.meshes | std::views::filter(present), [&](const std::shared_ptr<const ON_Mesh>& mesh) { return of_mesh(*mesh, ON_Xform::IdentityTransformation); });
         },
-        [&](const Custom_meshes& held) { return traverse(held.parts, [&](const Custom_meshes::Part& part) { return of_mesh(*part.mesh, &part.to_object); }); },
+        [&](const Custom_meshes& held) { return traverse(held.parts, [&](const Custom_meshes::Part& part) { return of_mesh(*part.mesh, part.to_object); }); },
         [&](const Limit_mesh& held) { return traverse(fragments_of(held.mesh), [&](const ON_SubDMeshFragment& fragment) { return of_fragment(fragment); }); }
     });
     return found.and_then([&memory](const std::vector<std::vector<packed_float3>>& rows) {
@@ -516,20 +519,25 @@ auto Mesh_cache::drop_unread() -> void {
 namespace {
 
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> ON_Xform {
-    ON_Xform seen{ON_Xform::IdentityTransformation};
-    pipeline.VP().GetXform(ON::world_cs, ON::clip_cs, seen);
-    return seen;
+    return filled(ON_Xform{ON_Xform::IdentityTransformation}, values::Rhino_error::invalid, [&pipeline](ON_Xform& to_clip) {
+        return pipeline.VP().GetXform(ON::world_cs, ON::clip_cs, to_clip);
+    }).value_or(ON_Xform::IdentityTransformation);
 }
 
-auto placed_in(const Layout& layout, const Layout::Instance& instance, const ON_Xform& to_document) -> std::pair<Ball, rhino_shading_instance> {
+struct Standing {
+    Ball ball;
+    rhino_shading_instance row;
+};
+
+auto placed_in(const Layout& layout, const Layout::Instance& instance, const ON_Xform& to_document) -> Standing {
     const ON_3dPoint middle = to_document * ON_3dPoint::Origin;
     const ON_3dPoint origin = layout.meters * middle;
     const auto corner = [&](unsigned int side) {
         return (to_document * ON_3dVector{(side & 1U) != 0U ? instance.reach.x : -instance.reach.x, (side & 2U) != 0U ? instance.reach.y : -instance.reach.y, instance.reach.z}).Length();
     };
     return {
-        {.middle = middle, .radius = std::ranges::max(std::views::indices(4U) | std::views::transform(corner))},
-        {.axes = axes_of(to_document, layout.meters), .origin = packed(origin), .rest = rest_of(origin), .part = instance.part}
+        .ball = {.middle = middle, .radius = std::ranges::max(std::views::indices(4U) | std::views::transform(corner))},
+        .row = {.axes = axes_of(to_document, layout.meters), .origin = packed(origin), .rest = rest_of(origin), .part = instance.part}
     };
 }
 
@@ -631,28 +639,27 @@ auto Layout::of(const CRhinoDoc& document, const CRhinoDisplayPipeline& pipeline
         const auto& [area, slot] = row;
         slot.area = static_cast<std::uint32_t>(area);
     });
-    auto met = *surfaces | std::views::transform(meet) | std::ranges::to<std::vector>();
+    std::vector<std::expected<Met, values::Rhino_error>> met;
+    met.reserve(surfaces->size());
+    std::ranges::for_each(*surfaces, [&](const Surface& surface) { met.push_back(meet(surface)); });
     const auto formed = [](const Met& row) static { return row.entry.get().mesh.ready(); };
-    const auto mapped = [&](const auto& row) {
-        const auto& [surface, found] = row;
-        return surface.mapping != nullptr && found.has_value() && formed(*found);
-    };
-    const auto lay = [&](const Surface& surface, const Met& row) -> const Formed<id<MTLBuffer>>& { return meshes.lay(memory, row.entry, surface.mapping); };
-    std::ignore = meshes.workers().wait(until);
-    std::ranges::for_each(std::views::zip(*surfaces, met) | std::views::filter(mapped), [&](const auto& row) { lay(std::get<0>(row), *std::get<1>(row)); });
-    std::ignore = meshes.workers().wait(until);
-    std::ranges::for_each(std::views::indices(surfaces->size()), [&](std::size_t index) {
+    const auto mapped = [&](std::size_t index) { return (*surfaces)[index].mapping != nullptr && met[index].transform(formed).value_or(false); };
+    const auto laid = [&](std::size_t index) { return met[index].transform([&](const Met& row) { return meshes.lay(memory, row.entry, (*surfaces)[index].mapping).ready(); }).value_or(false); };
+    const auto rows = std::views::indices(surfaces->size());
+    meshes.workers().wait(until);
+    std::ranges::for_each(rows | std::views::filter(mapped), [&](std::size_t index) { std::ignore = laid(index); });
+    meshes.workers().wait(until);
+    std::ranges::for_each(rows, [&](std::size_t index) {
         const Surface& surface = (*surfaces)[index];
-        auto& found = met[index];
         const auto first = static_cast<std::uint32_t>(layout.instances.size());
-        const bool ready = !found || (formed(*found) && (surface.mapping == nullptr || lay(surface, *found).ready()));
-        const auto outcome = std::expected<void, values::Rhino_error>{found.transform([](const Met&) static {})}.and_then([&] {
-            layout.turns = layout.turns || found->entry.get().source.turns();
-            return ready ? add(static_cast<std::uint32_t>(index), surface, *found) : std::expected<void, values::Rhino_error>{};
+        const auto show = [&] { std::ranges::for_each(surface.whole_object(), [&](const ON_UUID& id) { layout.objects.insert_or_assign(id, first); }); };
+        const bool ready = met[index].transform(formed).value_or(true) && (!mapped(index) || laid(index));
+        const auto outcome = met[index].and_then([&](const Met& row) {
+            layout.turns = layout.turns || row.entry.get().source.turns();
+            return ready ? add(static_cast<std::uint32_t>(index), surface, row).transform(show) : std::expected<void, values::Rhino_error>{};
         });
         layout.whole = layout.whole && ready;
-        layout.paths.push_back(found ? std::move(found->at.path) : std::vector<std::reference_wrapper<const CRhinoObject>>{});
-        std::ranges::for_each(ready && outcome ? surface.whole_object() : std::nullopt, [&](const ON_UUID& id) { layout.objects.insert_or_assign(id, first); });
+        layout.paths.push_back(std::move(met[index]).transform([](Met row) static { return std::move(row.at.path); }).value_or(std::vector<std::reference_wrapper<const CRhinoObject>>{}));
         Slot& slot = layout.slots[surface.slot];
         slot.status = slot.status == rhino_status_done ? values::status_of(outcome) : slot.status;
     });
@@ -676,7 +683,9 @@ auto Scene::of(const graphics::scheduling::Memory& memory, std::shared_ptr<const
         const auto& [object, moved] = motion;
         std::ranges::for_each(held.placed.find(object)->second, [&](std::uint32_t number) {
             const Layout::Instance& instance = held.instances[number];
-            std::tie(balls[number], rows[number]) = placed_in(held, instance, moved * instance.to_document);
+            const auto [ball, row] = placed_in(held, instance, moved * instance.to_document);
+            balls[number] = ball;
+            rows[number] = row;
         });
     });
     graphics::scheduling::Storing storing{.memory = memory};
@@ -700,8 +709,7 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
         const auto port_id = std::bit_cast<ON_UUID>(metadata.viewport);
         const ON_3dPoint eye = seen.CameraLocation();
         const Layout& layout = *scene->layout;
-        const double meters = layout.meters;
-        const ON_3dPoint origin = meters * eye;
+        const ON_3dPoint origin = layout.meters * eye;
         const auto clipping = viewport::Clipping::of(pipeline);
         const auto cutting = clipping.planes
                              | std::views::filter([&](const ON_ClippingPlaneInfo& plane) { return clipping.enabled && plane.m_bEnabled; })
@@ -712,7 +720,7 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
         auto placed_in_view = before && before->scene->layout == scene->layout && before->planes == ids ? before->instances : listed();
         rhino_shading_camera lens{
             .projection =
-                {.to_clip = metal_clip(world_to_clip * ON_Xform::TranslationTransformation(eye - ON_3dPoint::Origin) * ON_Xform::DiagonalTransformation(1.0 / meters)),
+                {.to_clip = metal_clip(world_to_clip * ON_Xform::TranslationTransformation(eye - ON_3dPoint::Origin) * ON_Xform::DiagonalTransformation(1.0 / layout.meters)),
                     .eye = packed(origin),
                     .perspective = seen.IsPerspectiveProjection() ? 1.0F : 0.0F,
                     .rest = rest_of(origin),
@@ -724,8 +732,8 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
         std::ranges::transform(cutting, std::begin(lens.planes), [&](const ON_ClippingPlaneInfo& plane) {
             const auto& equation = plane.m_plane_equation;
             return rhino_shading_plane{
-                .equation = {static_cast<float>(equation.x), static_cast<float>(equation.y), static_cast<float>(equation.z), static_cast<float>(meters * equation.ValueAt(eye))},
-                .depth = plane.DepthEnabled() ? static_cast<float>(meters * plane.Depth()) : std::numeric_limits<float>::infinity()
+                .equation = {static_cast<float>(equation.x), static_cast<float>(equation.y), static_cast<float>(equation.z), static_cast<float>(layout.meters * equation.ValueAt(eye))},
+                .depth = plane.DepthEnabled() ? static_cast<float>(layout.meters * plane.Depth()) : std::numeric_limits<float>::infinity()
             };
         });
         const auto side = [cells = std::span{world_to_clip.m_xform}](std::size_t index) {

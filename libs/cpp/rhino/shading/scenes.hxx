@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -88,10 +89,7 @@ struct Mesh_source : std::variant<Render_meshes, Custom_meshes, Limit_mesh> {
 
     static auto of(const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> std::expected<Mesh_source, values::Rhino_error>;
 
-    auto turns() const -> bool {
-        const auto* const custom = std::get_if<Custom_meshes>(this);
-        return custom != nullptr && custom->turns;
-    }
+    auto turns() const -> bool;
 };
 
 struct Mesh {
@@ -123,7 +121,7 @@ public:
         return made;
     }
 
-    auto wait(dispatch_time_t until) const -> bool { return dispatch_group_wait(group_, until) == 0; }
+    auto wait(dispatch_time_t until) const -> void { std::ignore = dispatch_group_wait(group_, until); }
 
     template <std::invocable Work>
     auto afterwards(Work work) const -> void {
