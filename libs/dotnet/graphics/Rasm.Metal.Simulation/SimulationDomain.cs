@@ -79,9 +79,9 @@ public sealed record SimulationBody(SimulationShape Shape) {
     [Description("Temperature of its skin, and how quickly matter beside it takes that. Omit for a body that gives and takes no heat")]
     public Option<(UnitsNet.Temperature Skin, Frequency Rate)> Heat { get; init; }
 
-    private StatedNumber Travel => Velocity.Stated<simulation_body>(nameof(simulation_body.velocity), 3u, static way => new(way, 0f));
+    private StatedNumber Travel => Velocity.Stated(Field.Offset(static (ref simulation_body row) => ref row.velocity), 3u, static way => new(way, 0f));
 
-    private StatedNumber Gaps => Openness.Stated<simulation_body>(nameof(simulation_body.openness), 1u, static share => new(share));
+    private StatedNumber Gaps => Openness.Stated(Field.Offset(static (ref simulation_body row) => ref row.openness), 1u, static share => new(share));
 
     internal Seq<FieldPart.Following> Follows => Travel.Follows + Gaps.Follows;
 

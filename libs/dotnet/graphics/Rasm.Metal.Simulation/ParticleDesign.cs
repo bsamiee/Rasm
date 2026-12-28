@@ -88,10 +88,10 @@ public closed record ParticleSource(ParticleBirth Birth) {
         get {
             (simulation_particle_birth birth, Seq<FieldPart.Following> follows) = Birth.Stated();
             return this switch {
-                Emitted source => FollowingRecord.Of((uint)simulation_particle_origin.shape, StatedNumber.Within<simulation_particle_shape_source>(nameof(simulation_particle_shape_source.birth), follows),
+                Emitted source => FollowingRecord.Of((uint)simulation_particle_origin.shape, StatedNumber.Within(Field.Offset(static (ref simulation_particle_shape_source row) => ref row.birth), follows),
                     fields => new simulation_particle_shape_source { shape = source.Shape.Record(fields), emission = source.Emission.Parameters(), birth = birth, even = source.Even ? 1u : 0u, seed = Seed }),
-                Grid source => Crumbling(source, source.Moment.Stated<simulation_particle_grid_source>(nameof(simulation_particle_grid_source.moment), 1u, static held => new((float)held.TotalSeconds))),
-                Children source => FollowingRecord.Of((uint)simulation_particle_origin.child, StatedNumber.Within<simulation_particle_child_source>(nameof(simulation_particle_child_source.birth), follows), _ => new simulation_particle_child_source {
+                Grid source => Crumbling(source, source.Moment.Stated(Field.Offset(static (ref simulation_particle_grid_source row) => ref row.moment), 1u, static held => new((float)held.TotalSeconds))),
+                Children source => FollowingRecord.Of((uint)simulation_particle_origin.child, StatedNumber.Within(Field.Offset(static (ref simulation_particle_child_source row) => ref row.birth), follows), _ => new simulation_particle_child_source {
                     parents = source.Parents.Filter(static parent => parent is >= 0 and < ParticleTypes.simulation_particle_source_limit).Fold(0u, static (held, parent) => held | (1u << parent)),
                     occasion = source.Every.IsSome ? simulation_particle_occasion.flight : simulation_particle_occasion.death, count = source.Count,
                     every = source.Every.Map(static held => (float)held.TotalSeconds).IfNone(0f), inherited = source.Inherited, seed = Seed, birth = birth,
@@ -99,7 +99,7 @@ public closed record ParticleSource(ParticleBirth Birth) {
             };
 
             FollowingRecord Crumbling(Grid source, StatedNumber moment)
-                => FollowingRecord.Of((uint)simulation_particle_origin.grid, StatedNumber.Within<simulation_particle_grid_source>(nameof(simulation_particle_grid_source.birth), follows) + moment.Follows,
+                => FollowingRecord.Of((uint)simulation_particle_origin.grid, StatedNumber.Within(Field.Offset(static (ref simulation_particle_grid_source row) => ref row.birth), follows) + moment.Follows,
                     fields => new simulation_particle_grid_source { shape = source.Shape.Record(fields), width = (float)source.Width.Meters, moment = moment.Value.X, birth = birth, seed = Seed });
         }
     }

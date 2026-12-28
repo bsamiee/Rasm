@@ -32,8 +32,6 @@ public readonly record struct Followed<T>([property: Description("The number, or
 
     public static implicit operator Followed<T>(T value) => new(value);
 
-    internal StatedNumber Stated<TRecord>(string member, uint lanes, Func<T, Vector4> native, nint within = 0) where TRecord : unmanaged => Stated(within + StatedNumber.Place<TRecord>(member), lanes, native);
-
     internal StatedNumber Stated(nint offset, uint lanes, Func<T, Vector4> native) {
         Seq<Knot<Vector4>> points = Points.Map(point => new Knot<Vector4>(point.At, native(point.Value))).Strict();
         return new(points.Fold(native(Value), static (most, point) => Vector4.MaxMagnitude(most, point.Value)), Field.Map(field => new FieldPart.Following((int)offset, points.IsEmpty ? field
@@ -42,17 +40,15 @@ public readonly record struct Followed<T>([property: Description("The number, or
 }
 
 internal readonly record struct StatedNumber(Vector4 Value, Seq<FieldPart.Following> Follows) {
-    internal static nint Place<TRecord>(string member) where TRecord : unmanaged => Marshal.OffsetOf<TRecord>(member);
-
     [Description("Numbers of a record inside another one, as controls of the outer one name them")]
-    internal static Seq<FieldPart.Following> Within<TRecord>(string member, Seq<FieldPart.Following> numbers) where TRecord : unmanaged
-        => numbers.Map(number => number with { Offset = number.Offset + (int)Place<TRecord>(member) }).Strict();
+    internal static Seq<FieldPart.Following> Within(int offset, Seq<FieldPart.Following> numbers)
+        => numbers.Map(number => number with { Offset = number.Offset + offset }).Strict();
 }
 
 [Description("Numbers of one row of a list of its scene. The list is its place in the scene counted from 1, and 0 for the scene itself")]
 internal readonly record struct FollowedRow(nint List, int Row, Seq<FieldPart.Following> Numbers) {
-    internal static Seq<FollowedRow> Of<TScene, T>(string list, Seq<T> rows, Func<T, Seq<FieldPart.Following>> follows) where TScene : unmanaged
-        => rows.Map((row, index) => new FollowedRow(StatedNumber.Place<TScene>(list) + 1, index, follows(row)));
+    internal static Seq<FollowedRow> Of<T>(int list, Seq<T> rows, Func<T, Seq<FieldPart.Following>> follows)
+        => rows.Map((row, index) => new FollowedRow(list + 1, index, follows(row)));
 }
 
 // --- [SCENES]

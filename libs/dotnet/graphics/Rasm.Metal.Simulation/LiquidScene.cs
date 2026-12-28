@@ -42,8 +42,8 @@ public sealed record LiquidScene([property: Description("Most liquid parcels at 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {
         Seq<(simulation_fluid_source Record, Seq<FieldPart.Following> Follows)> sources = Sources.Map(static source => source.Stated(AmbientFluid.Water)).Strict();
         return from fields in BoundFields.Of(renderer, Sources.Map(static source => source.Shape) + Bodies.Map(static body => body.Shape),
-                    FollowedRow.Of<simulation_liquid_scene, (simulation_fluid_source Record, Seq<FieldPart.Following> Follows)>(nameof(simulation_liquid_scene.sources), sources, static source => source.Follows)
-                    + FollowedRow.Of<simulation_liquid_scene, SimulationBody>(nameof(simulation_liquid_scene.bodies), Bodies, static body => body.Follows))
+                    FollowedRow.Of(Field.Offset(static (ref simulation_liquid_scene row) => ref row.sources), sources, static source => source.Follows)
+                    + FollowedRow.Of(Field.Offset(static (ref simulation_liquid_scene row) => ref row.bodies), Bodies, static body => body.Follows))
                from sea in Sea.Traverse(held => BoundFields.Textured(renderer, held, MTLTextureType.k3D)).As()
                let given = Sources.Zip(sources, (source, stated) => stated.Record with { shape = source.Shape.Record(fields) }).ToArray()
                let standing = Bodies.Map(body => body.Record(fields)).ToArray()
