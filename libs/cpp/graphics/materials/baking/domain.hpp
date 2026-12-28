@@ -1,35 +1,80 @@
 #pragma once
 
-#import <Metal/MTLPixelFormat.h>
+#import <Metal/MTLBuffer.h>
 #import <Metal/MTLTexture.h>
 #import <Metal/MTLTypes.h>
 #include <objc/objc.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
-#include <functional>
-#include <map>
-#include <memory>
-#include <span>
-#include <string>
-#include <utility>
+#include <optional>
 #include <vector>
 
-#include "graphics/imaging/relief/domain.h"
-#include "graphics/materials/library.hpp"
-#include "graphics/scheduling/operations.hpp"
-#include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/queue.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "graphics/imaging/relief/erosion.h"
+#include "graphics/imaging/relief/measurement.h"
+#include "graphics/materials/bake.h"
 #include "graphics/scheduling/transients.hpp"
-#include "windows.hpp"
+#include "region.h"
 
 #pragma clang assume_nonnull begin
 
 namespace graphics::materials {
 
+struct Recorder;
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [WINDOWS]
+
+struct Texels {
+    std::int64_t x{};
+    std::int64_t y{};
+
+    constexpr auto operator[](int axis) const -> std::int64_t { return axis == 0 ? x : y; }
+
+    constexpr auto longest() const -> std::int64_t { return std::max(x, y); }
+
+    constexpr auto operator==(const Texels&) const -> bool = default;
+
+    friend constexpr auto operator+(Texels a, Texels b) -> Texels { return {.x = a.x + b.x, .y = a.y + b.y}; }
+
+    friend constexpr auto operator-(Texels a, Texels b) -> Texels { return {.x = a.x - b.x, .y = a.y - b.y}; }
+
+    friend constexpr auto operator*(Texels a, std::int64_t scale) -> Texels { return {.x = a.x * scale, .y = a.y * scale}; }
+
+    friend constexpr auto operator/(Texels a, std::int64_t scale) -> Texels { return {.x = a.x / scale, .y = a.y / scale}; }
+};
+
+struct Window {
+    Texels first{};
+    Texels size{};
+
+    auto operator==(const Window&) const -> bool = default;
+
+    auto end() const -> Texels { return first + size; }
+
+    auto texels() const -> double { return static_cast<double>(size.x) * static_cast<double>(size.y); }
+
+    auto spans(int axis, Texels extent) const -> bool { return first[axis] == 0 && size[axis] == extent[axis]; }
+
+    auto joined(const Window& other) const -> Window {
+        const Texels start{.x = std::min(first.x, other.first.x), .y = std::min(first.y, other.first.y)};
+        const Texels stop{.x = std::max(end().x, other.end().x), .y = std::max(end().y, other.end().y)};
+        return {.first = start, .size = stop - start};
+    }
+};
+
+struct Tile {
+    metal_grid_origin first;
+    std::uint32_t width;
+    std::uint32_t height;
+    Texels lattice{.x = first.x, .y = first.y};
+};
+
+// --- [DOMAIN]
 
 struct Interior {
     MTLSize origin;
@@ -74,34 +119,67 @@ struct Domain {
     auto region(const Tile& tile, std::uint32_t stride, metal_grid_origin continued = {}) const -> Material_region;
 };
 
-struct Recorder {
-    const Domain& domain;
-    std::shared_ptr<scheduling::Queue> queue;
-    scheduling::Storing storing;
-    std::function<std::expected<void, scheduling::Failure>(std::span<const scheduling::Step>)> send{};
+// --- [START]
 
-    static auto pass(
-        scheduling::Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants)
-        -> scheduling::Pass;
+struct Environment {
+    explicit Environment(const material_environment& stated)
+        : given{stated.given},
+          relaxation{data::outcomes::borrowed(stated.passes.relaxation)},
+          exposure{data::outcomes::borrowed(stated.passes.exposure)},
+          weathering{data::outcomes::borrowed(stated.passes.weathering)},
+          wash{data::outcomes::borrowed(stated.passes.wash)},
+          grouping{data::outcomes::borrowed(stated.passes.grouping)},
+          outline{data::outcomes::borrowed(stated.passes.outline)},
+          finest{stated.passes.finest} {}
 
-    auto enqueue(const scheduling::Pass& pass) -> void;
+    material_given given;
+    std::optional<Relief_relaxation> relaxation;
+    std::optional<Relief_sky_view> exposure;
+    std::optional<Relief_erosion> weathering;
+    std::optional<material_wash> wash;
+    std::optional<material_grouping> grouping;
+    std::optional<material_outline> outline;
+    float finest;
+    id<MTLBuffer> _Nullable outlines{};
+    id<MTLBuffer> _Nullable units{};
 
-    auto run(scheduling::Operation operation) -> void;
+    auto samples() const -> std::array<id<MTLTexture> _Nullable, 10U>;
 
-    auto dispatch(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<scheduling::Argument> arguments, double weight = 1.0, MTLSize origin = {}) -> void;
-
-    auto relief(std::string kernel, std::vector<id<MTLTexture> _Nullable> textures, const auto&... settings) -> id<MTLTexture> {
-        const id<MTLTexture> output = textures.front();
-        std::vector<scheduling::Argument> arguments{};
-        (arguments.push_back({.slot = arguments.size(), .value = scheduling::bytes(settings)}), ...);
-        dispatch(std::move(kernel), MTLSizeMake(output.width, output.height, 1U), std::move(textures), std::move(arguments));
-        return output;
-    }
-
-    auto image(MTLPixelFormat format, MTLSize extent) -> id<MTLTexture>;
-
-    auto image(MTLPixelFormat format, Texels size) -> id<MTLTexture>;
+    auto hold(scheduling::Storing& storing) -> void;
 };
+
+struct Placement_maps {
+    id<MTLTexture> _Nullable relief{};
+    id<MTLTexture> _Nullable distances{};
+    id<MTLTexture> _Nullable units{};
+    id<MTLBuffer> _Nullable rows{};
+    id<MTLBuffer> _Nullable stock{};
+    id<MTLBuffer> _Nullable outlines{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [WINDOWS]
+
+auto floor_of(std::int64_t value, std::int64_t step) -> std::int64_t;
+
+auto tiles_in(const Window& window, Texels extent, std::int64_t step) -> std::vector<Tile>;
+
+auto parts_of(const Window& window, Texels side) -> std::vector<Window>;
+
+// --- [START]
+
+auto complete(const material_drawing& drawing) -> bool;
+
+auto place(Recorder& recorder, const Environment& environment) -> Placement_maps;
+
+auto placement_bytes(const Domain& domain, const Environment& environment) -> Held_bytes;
+
+// --- [REGIONS]
+
+auto region_search(const Domain& domain, Region_rule rule) -> imaging_region_search;
+
+auto region_bytes() -> double;
 
 }
 

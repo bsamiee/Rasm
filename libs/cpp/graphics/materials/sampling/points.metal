@@ -1,6 +1,5 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/materials/baking/delivery.h"
-#include "graphics/materials/baking/placement.h"
 #include "graphics/materials/baking/region.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/stage.h"
