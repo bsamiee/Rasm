@@ -9,15 +9,15 @@ private func shows(light: ClosedRange<Float> = 0.01...2, detail: ClosedRange<Flo
     { _, output in [Claim("light", output.light, in: light), Claim("detail against light", output.detail / output.light, in: detail)] }
 }
 
-private let drift = SIMD2<Float>(0.05, -0.04)
+private let orbit = SIMD2<Float>(0.05, -0.04)
 
 private let scenes = [
     EffectCase(
         PointGradient(
             points: [
-                .init(position: SIMD2(0.2, 0.25), color: .blue, drift: drift), .init(position: SIMD2(0.8, 0.3), color: .purple, drift: -drift),
-                .init(position: SIMD2(0.5, 0.8), color: .orange, drift: SIMD2(drift.y, drift.x))
-            ], speed: 0.4)
+                .init(position: SIMD2(0.2, 0.25), color: .blue, orbit: orbit), .init(position: SIMD2(0.8, 0.3), color: .purple, orbit: -orbit),
+                .init(position: SIMD2(0.5, 0.8), color: .orange, orbit: SIMD2(orbit.y, orbit.x))
+            ], turnsPerSecond: 0.064)
     ) { _, output in
         let (width, height) = (output.texels.width, output.texels.height)
         let hue = { (x: Int, y: Int) in output[x, y].x / output[x, y].z }

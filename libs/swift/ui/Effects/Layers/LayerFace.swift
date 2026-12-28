@@ -31,7 +31,7 @@ public import SwiftUI
     public var skew: Angle = .zero
 }
 
-@MemberwiseInit(.public) public struct LayerFace: Equatable, Sendable {
+@MemberwiseInit(.public) public struct LayerFace: Editable, Equatable, Sendable {
     public static let plain = Self()
 
     public var ribs: LayerRibs = LayerRibs()
@@ -39,6 +39,7 @@ public import SwiftUI
     public var brushing: effect_layer_brushing = effect_layer_brushing()
     public var relief: effect_layer_relief = effect_layer_relief()
     public var beading: effect_layer_beading = effect_layer_beading()
+    public var span: EffectLength = 1
     public var foldsPerSecond: SIMD2<Double> = .zero
     public var changesPerSecond: Double = 0
     public var livesPerSecond: Double = 0
@@ -94,12 +95,17 @@ extension effect_layer_beading: NativeRecord {}
 extension LayerFace {
     internal var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 || livesPerSecond != 0 ? .clock : [] }
 
-    internal func record(in context: EffectContext, corners offset: Int) -> effect_layer_face {
-        var moved = swell
+    internal func record(in frame: EffectFrame, corners offset: Int) -> effect_layer_face {
+        let context = frame.context
+        let unit = Float(max(frame.points(span), 0))
+        var (moved, brushing, relief, beading) = (swell, brushing, relief, lived(in: context))
         moved.phase = swell.phase + SIMD2(Float(context.cycle(foldsPerSecond.x)), Float(context.cycle(foldsPerSecond.y)))
         let change = Float(context.cycle(changesPerSecond))
         (moved.wide.turn, moved.narrow.turn) = (swell.wide.turn + change, swell.narrow.turn + change)
-        return unsafe effect_layer_face(pressing: ribs.record(corners: offset), swell: moved, brushing: brushing, relief: relief, beading: lived(in: context))
+        (moved.pitch, moved.depth, moved.wide.reach, moved.narrow.reach) = (unit * swell.pitch, unit * swell.depth, unit * swell.wide.reach, unit * swell.narrow.reach)
+        (brushing.pitch, brushing.depth, relief.depth, relief.softness) = (unit * brushing.pitch, unit * brushing.depth, unit * relief.depth, unit * relief.softness)
+        (beading.size, beading.flow) = (unit * beading.size, unit * beading.flow)
+        return unsafe effect_layer_face(pressing: ribs.record(corners: offset, spanning: unit), swell: moved, brushing: brushing, relief: relief, beading: beading)
     }
 
     private func lived(in context: EffectContext) -> effect_layer_beading {
@@ -115,10 +121,10 @@ extension LayerFace {
 }
 
 extension LayerRibs {
-    fileprivate func record(corners offset: Int) -> field_pressing {
+    fileprivate func record(corners offset: Int, spanning unit: Float) -> field_pressing {
         let rows = unsafe field_section_corner_rows(first: nil, count: UInt32(corners.count), offset: UInt32(offset))
         return unsafe field_pressing(
-            corners: rows, pitch: SIMD2(Float(max(pitch.width, 0)), Float(max(pitch.height, 0))), origin: SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians), depth: Float(depth),
-            fillet: Float(max(fillet, 0)), crossing: min(max(crossing, 0), 2), alternation: min(max(alternation, 0), 1), skew: Float(skew.radians), path: 0)
+            corners: rows, pitch: unit * SIMD2(Float(max(pitch.width, 0)), Float(max(pitch.height, 0))), origin: unit * SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians),
+            depth: unit * Float(depth), fillet: unit * Float(max(fillet, 0)), crossing: min(max(crossing, 0), 2), alternation: min(max(alternation, 0), 1), skew: Float(skew.radians), path: 0)
     }
 }

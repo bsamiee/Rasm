@@ -31,7 +31,8 @@ public import SwiftUI
     public var gain: Float = 1.8
     public var bloom: Glow = Glow(color: Color(.displayP3, red: 0.95, green: 0.15, blue: 0.45), strength: 0.6, radius: 8)
     public var wall: Glow? = nil
-    public var wallOffset: CGVector = CGVector(dx: 4, dy: 4)
+    public var wallDistance: EffectLength = 5.65
+    public var wallAngle: Angle = .degrees(45)
     public var place: EffectLength = 0
     public var width: EffectLength = 5
     public var coreShare: Float = 0.65
@@ -62,7 +63,7 @@ public import SwiftUI
         let flickers = (context.time * flickersPerSecond).truncatingRemainder(dividingBy: Double(UInt16.max) + 1)
         let record = effect_layer_tube(
             gas: lit(gas), core: lit(core), glass: context.resolveLinearSRGB(glass), bloom: packed_float3(shed.light), wall: packed_float3(returned.light), bloom_reach: shed.reach,
-            wall_reach: returned.reach, wall_offset: SIMD2(Float(wallOffset.dx), Float(wallOffset.dy)), place: Float(frame.points(place)), width: Float(max(frame.points(width), 0)),
+            wall_reach: returned.reach, wall_offset: Float(frame.points(wallDistance)) * wallAngle.direction, place: Float(frame.points(place)), width: Float(max(frame.points(width), 0)),
             core_width: coreShare.unit, falloff: max(falloff, 0), power: max(power, 0), flicker: flicker.unit, flickers: flickers.isFinite ? Float(flickers) : 0,
             left: bloomAtBreak.unit, glare: max(glare, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), breaks: UInt32(gaps.count), seed: seed,
             reserved: (0, 0))
