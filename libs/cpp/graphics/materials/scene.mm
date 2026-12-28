@@ -445,9 +445,10 @@ auto repeats(const material_shape& shape, packed_float2 extent) -> bool {
 }
 
 auto surrounded(const material_shape& shape, const material_environment& around, std::size_t slot) -> std::vector<std::byte> {
-    const auto& [given, passes] = around;
+    const auto& passes = around.passes;
     const auto stated = [&] {
-        auto key = facts(given, passes.finest);
+        auto key = facts(passes.ground, passes.runoff, passes.rainfall, passes.hardness, passes.finest, around.supply_count);
+        key.append_range(std::as_bytes(data::outcomes::borrowed(around.supplies, around.supply_count)));
         const auto added = [&](const auto* _Nullable pass) {
             key.append_range(data::outcomes::borrowed(pass).transform([](const auto& held) static { return facts(true, held); }).value_or(facts(false)));
         };
