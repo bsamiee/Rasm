@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <ranges>
 
@@ -26,6 +25,10 @@ using test::metal::Picture_size;
 
 constexpr std::uint32_t side = 96U;
 constexpr float interval = 1.0F / 24.0F;
+
+auto within(std::uint32_t width, std::uint32_t margin) {
+    return std::views::indices(width * width) | std::views::filter([=](std::uint32_t at) { return std::max(at % width, at / width) < width - margin && std::min(at % width, at / width) >= margin; });
+}
 
 auto wall(double x, double y, double light = 1.0) -> std::array<float, 4> {
     return {
@@ -67,30 +70,13 @@ TEST_CASE("Flow finds a shift below a pixel, in changed light and at half the si
             {{.role = imaging_flow_role_first, .object = stage.plane([](std::uint32_t x, std::uint32_t y) static { return wall(x, y); })},
                 {.role = imaging_flow_role_second, .object = stage.plane([&](std::uint32_t x, std::uint32_t y) { return wall(x - across, y - down, gain); })}},
             found);
-        const auto margin = 12U >> halvings;
-        const auto inner = std::views::iota(margin, found.width - margin);
-        std::ranges::for_each(std::views::cartesian_product(inner, inner), [&](const auto& place) {
-            const auto [y, x] = place;
-            const auto& vector = vectors[std::size_t{y} * found.width + x];
-            CAPTURE(x, y, vector);
+        std::ranges::for_each(within(found.width, 12U >> halvings), [&](std::uint32_t at) {
+            const auto& vector = vectors[at];
+            CAPTURE(at % found.width, at / found.width, vector);
             CHECK_THAT(double{vector[0]}, WithinAbs(across / (1U << halvings), 0.1));
             CHECK_THAT(double{vector[1]}, WithinAbs(down / (1U << halvings), 0.1));
             CHECK(vector[2] == 1.0F);
         });
-    }
-}
-
-TEST_CASE("A new shot leaves no confidence anywhere, and the same shot keeps it", "[gpu][analysis]") {
-    const auto next = GENERATE(0U, 1U);
-    CAPTURE(next);
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        const auto vectors = stage.picture(imaging_flow_plan,
-            imaging_flow_footage,
-            imaging_flow_role_backward,
-            {{.role = imaging_flow_role_first, .object = stage.plane([](std::uint32_t x, std::uint32_t y) static { return shot(x, y, 0U); })},
-                {.role = imaging_flow_role_second, .object = stage.plane([&](std::uint32_t x, std::uint32_t y) { return shot(x, y, next); })}});
-        CHECK(std::ranges::all_of(vectors, [next](const auto& vector) { return (vector[2] < 0.0F) == (next != 0U); }));
     }
 }
 
@@ -120,16 +106,14 @@ TEST_CASE("A frame between two pictures stands where its things stand then, whic
                 {.role = imaging_flow_role_second, .object = stage.plane([](std::uint32_t x, std::uint32_t y) static { return wall(x - across, y - down); })},
                 {.role = static_cast<std::uint32_t>(source.leads_back ? imaging_flow_role_backward : imaging_flow_role_forward),
                     .object = stage.plane(Picture_size{.width = held_size, .height = held_size}, [&](std::uint32_t, std::uint32_t) { return source.stored; })}});
-        const auto inner = std::views::iota(8U, side - 8U);
-        std::ranges::for_each(std::views::cartesian_product(inner, inner), [&](const auto& place) {
-            const auto [y, x] = place;
-            CAPTURE(x, y);
-            CHECK_THAT(double{actual[std::size_t{y} * side + x][0]}, WithinAbs(double{wall(x - moment * across, y - moment * down)[0]}, 0.02));
+        std::ranges::for_each(within(side, 8U), [&](std::uint32_t at) {
+            CAPTURE(at % side, at / side);
+            CHECK_THAT(double{actual[at][0]}, WithinAbs(double{wall(at % side - moment * across, at / side - moment * down)[0]}, 0.02));
         });
     }
 }
 
-TEST_CASE("A frame between two shots shows the nearer one and mixes neither", "[gpu][analysis]") {
+TEST_CASE("Two shots are found to share no motion, and a frame between them shows the nearer one alone", "[gpu][analysis]") {
     const auto moment = GENERATE(0.4F, 0.6F);
     CAPTURE(moment);
     @autoreleasepool {
