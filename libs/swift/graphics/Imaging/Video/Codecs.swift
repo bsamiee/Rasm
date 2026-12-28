@@ -45,9 +45,8 @@ extension imaging_codec_stream {
         let canvas = imaging_canvas(extent: .zero, time: time, shutter: 0)
         let (record, pictures) = try AuthoredRecord(self, controls.map(FieldMember.control)).chain(on: canvas, over: picture, types: .coded, made: made)
         try RenderingError.require(!record.readsContent, .requiredInput)
-        let followed = zip(imaging_codec_role_followed.rawValue..., pictures).map { role, picture in (imaging_codec_role(rawValue: role), picture) }
-        let fields = given.merging(followed) { _, followed in followed }.merging([imaging_codec_role_picture: picture]) { _, picture in picture }
-        return Pass.Plan(size: SIMD2(picture.width, picture.height), reading: fields.mapValues { .texture($0) }, stream: stream, step: step, library: .imaging) { request, storage, size, refusal in
+        let reading = try imaging_codec_role_followed.resources(following: pictures, beside: given.merging([imaging_codec_role_picture: picture]) { _, picture in picture })
+        return Pass.Plan(size: SIMD2(picture.width, picture.height), reading: reading, stream: stream, step: step, library: .imaging) { request, storage, size, refusal in
             unsafe record.chain.withUnsafeBytes { chain in
                 unsafe withUnsafePointer(to: imaging_codec(stream: self, fields: chain.isEmpty ? nil : chain.baseAddress)) { clip in unsafe imaging_codec_plan(clip, request, storage, size, refusal) }
             }
