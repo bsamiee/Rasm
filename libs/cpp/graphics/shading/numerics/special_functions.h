@@ -18,6 +18,11 @@ struct Rational {
     Monomial below[Below];
 };
 
+struct Quadratic_roots {
+    float discriminant MEANING("Below 0 where there is no root");
+    float2 at MEANING("The root that takes the square root away, then the one that adds it. Both are the one root of a straight line");
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [EXPONENTIALS]
@@ -282,7 +287,24 @@ constexpr constant uint gamma_terms = 64U;
     return fold(Steps<below + above>(expected + above), top, lower, [&](const Count held) { return held.next <= tail; }).at;
 }
 
-// --- [RATIONAL_FUNCTIONS]
+// --- [POLYNOMIALS]
+
+static inline auto determinant(const float2 a, const float2 b) -> float {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    const float product = a.y * b.x;
+    return metal::fma(a.x, b.y, -product) + metal::fma(-a.y, b.x, product);
+}
+
+MEANING("Roots of a t² + 2 b t + c, from a, b and c") static inline auto quadratic_roots(const float3 equation) -> Quadratic_roots {
+#pragma METAL fp math_mode(safe)
+    const float discriminant = determinant(equation.yx, equation.zy);
+    const float q = -equation.y - metal::copysign(metal::precise::sqrt(metal::max(discriminant, 0.0F)), equation.y);
+    const float root = q / equation.x;
+    const float conjugate = discriminant > 0.0F && q != 0.0F ? equation.z / q : root;
+    const float2 curved = metal::copysign(1.0F, equation.y) > 0.0F ? float2(root, conjugate) : float2(conjugate, root);
+    return {discriminant, equation.x == 0.0F ? float2(-0.5F * (equation.z / equation.y)) : curved};
+}
 
 template <uint Terms>
 static inline auto polynomial(const constant Monomial (&terms)[Terms], const float3 at) -> float {
