@@ -342,7 +342,7 @@ const SwiftPackage = {
                     name: dump.name,
                     hasBenchmarks,
                     hasRemoteDependencies: remotes.length > 0,
-                    deploymentArguments: hasBenchmarks ? deploymentArguments(hostTriple, version) : [],
+                    deploymentArguments: deploymentArguments(hostTriple, version),
                     products: products.map((product) => ({ ...product, isPublished: publishedGlobs.some((glob) => Glob.match(glob, posix.join(binPath(scratchPath(cacheRoot, folder), 'Release'), product.name))) })),
                     targets,
                     requirements: remotes.flatMap(({ url, ranges }) => ranges.filter(({ lowerBound, upperBound }) => [SemVer.bumpMajor, SemVer.bumpMinor].some((bump) => SemVer.equals(upperBound, bump(SemVer.release(lowerBound))))).map(({ lowerBound }) => ({ package: folder, url, from: SemVer.format(lowerBound) }))),
