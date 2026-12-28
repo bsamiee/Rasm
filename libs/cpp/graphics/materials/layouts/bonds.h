@@ -170,22 +170,6 @@ ROWS(material_bond_drawing);
 
 // --- [BONDS]
 
-#ifdef __METAL_VERSION__
-
-struct Bond_corner {
-    uint ending MEANING("Name of the ending the rows take there, 0 for the units they lay first and last") = 0U;
-    uint turns MEANING("1 where another wall meets this one there") = 0U;
-    float flare MEANING("Longer a depth shows on a wall that is not square to the other: 1 over the sine of the angle between their faces, less 1") = 0.0F;
-};
-
-struct Bond_corners {
-    Bond_corner low;
-    Bond_corner high;
-    bool returns MEANING("Each course is laid as the next one of its height and kind, on one of two walls that meet, so each runs through in turn") = false;
-};
-
-#endif
-
 typedef struct material_bond {
     material_unit_kind_rows kinds MEANING("Kinds of unit the bond lays");
     material_unit_size_rows sizes MEANING("Sizes laid beside those of the wall, as Roman brick beside standard");
@@ -203,22 +187,18 @@ static_assert(sizeof(material_division) == 136U && sizeof(material_bond_letter) 
 
 #ifdef __METAL_VERSION__
 
-static inline auto shortest_shared(const float first, const float second) -> float {
-    const float least = (first + second) * 0x1p-12F;
-    const auto divided = [](const uint, const float2 held) { return float2(held.y, metal::abs(held.x - held.y * metal::rint(held.x / held.y))); };
-    const float2 divisor = fold(Steps<24U>(), float2(metal::max(first, second), metal::min(first, second)), divided, [&](const float2 held) { return held.y > least; });
-    return metal::min(first, second) > 0.0F ? first * safe_div(second, divisor.x) : metal::max(first, second);
-}
+struct Bond_corner {
+    uint ending MEANING("Name of the ending the rows take there, 0 for the units they lay first and last") = 0U;
+    uint turns MEANING("1 where another wall meets this one there") = 0U;
+    float flare MEANING("Longer a depth shows on a wall that is not square to the other: 1 over the sine of the angle between their faces, less 1") = 0.0F;
+    bool returns MEANING("A course begins there as the next one of its height and kind, on the second of two walls that meet. At one end alone it is reversed bond") = false;
+};
 
-static inline auto shuffled_entry(const uint index, const uint count, const uint order) -> uint {
-    const uint mask = 0xFFFFFFFFU >> metal::clz(metal::max(count, 2U) - 1U);
-    const auto mixed = [&](const uint held) {
-        const uint first = ((held ^ order) * ((order >> 8U) | 1U)) & mask;
-        const uint second = ((first ^ (first >> 1U)) + (order >> 16U)) & mask;
-        return (second * ((order >> 20U) | 1U)) & mask;
-    };
-    return fold(Steps<field_rows_limit>(), mixed(index), [&](const uint, const uint held) { return mixed(held); }, [&](const uint held) { return held >= count; });
-}
+struct Bond_corners {
+    Bond_corner low;
+    Bond_corner high;
+    uint shared MEANING("Fewest pieces a cut is shared over, as three alike in the middle of a pier, 0 for as few as its narrowest piece allows") = 0U;
+};
 
 struct Unit_box {
     metal::packed_float3 low;
@@ -241,6 +221,7 @@ struct Unit_place {
     int course MEANING("Place in the row last divided, which rows inside it shift by") = 0;
     uint parted MEANING("Axes divided so far, a bit for each") = 0U;
     uint inside MEANING("Division its inside follows, none once it is whole") = 1U;
+    uint opposite MEANING("Division its last end is laid by where that is another, as in reversed bond") = 0U;
 
     auto divided(const int lane) const -> bool { return ((parted >> uint(lane)) & 1U) != 0U; }
 
@@ -325,6 +306,23 @@ struct Bond_module {
     float2 closed MEANING("Length and height of whole repeats the period stands for, 0 where the bond runs on");
 
     // --- [ROWS]
+
+    static auto shortest_shared(const float first, const float second) -> float {
+        const float least = (first + second) * 0x1p-12F;
+        const auto divided = [](const uint, const float2 held) { return float2(held.y, metal::abs(held.x - held.y * metal::rint(held.x / held.y))); };
+        const float2 divisor = fold(Steps<24U>(), float2(metal::max(first, second), metal::min(first, second)), divided, [&](const float2 held) { return held.y > least; });
+        return metal::min(first, second) > 0.0F ? first * safe_div(second, divisor.x) : metal::max(first, second);
+    }
+
+    static auto shuffled_entry(const uint index, const uint count, const uint order) -> uint {
+        const uint mask = 0xFFFFFFFFU >> metal::clz(metal::max(count, 2U) - 1U);
+        const auto mixed = [&](const uint held) {
+            const uint first = ((held ^ order) * ((order >> 8U) | 1U)) & mask;
+            const uint second = ((first ^ (first >> 1U)) + (order >> 16U)) & mask;
+            return (second * ((order >> 20U) | 1U)) & mask;
+        };
+        return fold(Steps<field_rows_limit>(), mixed(index), [&](const uint, const uint held) { return mixed(held); }, [&](const uint held) { return held >= count; });
+    }
 
     auto spanned(const float3 span, const uint size = 0U) const -> float { return metal::dot(span, size - 1U < bond.sizes.count ? float3(bond.sizes.first[size - 1U].size) + joint : pitch); }
 
@@ -411,11 +409,11 @@ struct Bond_module {
         const float2 give = between.give() + float2(-bond_slack, bond_slack);
         const float least = spanned(float3(row.least));
 
-        const auto ended = [&](const bool stands, const Bond_corner corner, const material_division_unit_rows usual, const bool inward) -> Row_end {
+        const auto ended = [&](const bool stands, const Bond_corner corner, const material_division by, const material_division_unit_rows usual, const bool inward) -> Row_end {
             const bool meets = lane == 0 && outer;
-            const uint named = meets && corner.ending != 0U ? row_named<&material_row_ending::name>(row.endings, corner.ending) : row.endings.count;
-            const bool replaced = named < row.endings.count;
-            const material_division_unit_rows units = replaced ? row.endings.first[named].units : usual;
+            const uint named = meets && corner.ending != 0U ? row_named<&material_row_ending::name>(by.endings, corner.ending) : by.endings.count;
+            const bool replaced = named < by.endings.count;
+            const material_division_unit_rows units = replaced ? by.endings.first[named].units : usual;
             const auto cornered = [&]() -> Row_end {
                 const material_division_unit shared = units.first[0];
                 const float own = spanned(shared);
@@ -427,8 +425,10 @@ struct Bond_module {
             const bool folded = inward || replaced;
             return !stands ? Row_end{} : meets && folded && corner.turns != 0U && units.count > 0U ? cornered() : Row_end{units, summed(units), folded};
         };
-        const Row_end near = ended(ends.x, corners.low, row.first, true);
-        const Row_end far = ended(ends.y, corners.high, mirrors ? row.first : row.last, mirrors);
+        const material_division turned = row_at(bond.divisions, held.opposite);
+        const material_division other = turned.units.count > 0U && turned.axis == row.axis ? turned : row;
+        const Row_end near = ended(ends.x, corners.low, row, row.first, true);
+        const Row_end far = ended(ends.y, corners.high, other, mirrors ? other.first : other.last, mirrors);
         const Row_sum again = summed(row.units);
         const float left = high - low + between.width - near.sum.laid(stated) - far.sum.laid(stated);
         const float closers = metal::max(float(near.sum.count + far.sum.count) - 1.0F, 1.0F);
@@ -482,12 +482,12 @@ struct Bond_module {
                 const float open_side = room(spread) / halves - opened;
                 const Row_unit natural{crossing.entry, crossing.times, crossing.place, crossing.start + float(crossing.place) * grown, crossing.span + grown};
                 const float open = halves * (open_side - natural.start);
-                const float shortest = narrowest(natural.span);
+                const float widest = again.widest + spread;
+                const float shortest = metal::max(narrowest(natural.span), (float(metal::max(corners.shared, 1U)) - 1.0F) * widest);
                 const bool resumes = fits && !even;
                 const Row_unit cut = !resumes && open > bond_slack && open < shortest - bond_slack ? searched(metal::max(open_side - shortest / halves, 0.0F), spread, 0) : natural;
                 const float length = metal::max(halves * (open_side - cut.start), 0.0F);
-                const float widest = again.widest + spread;
-                const int pieces = resumes ? int(taken) : int(metal::ceil(length / widest - 0x1p-10F));
+                const int pieces = resumes ? int(taken) : length > bond_slack ? metal::max(int(metal::ceil(length / widest - 0x1p-10F)), int(corners.shared)) : 0;
                 const bool longer = pieces > 0 && length > float(pieces) * (cut.span + bond_slack);
                 return {spread, gap, opened, led, 1.0F, 0, longer ? Row_unit{again.entry, cut.times, cut.place, cut.start, widest} : cut, length, pieces};
             };
@@ -541,31 +541,25 @@ struct Bond_module {
         const int before = early || (late && far.folded) ? 0 : late ? -int(closing.count) : int(mirrored ? closing.count : begun.count) + set.led;
         const int place = mirrored ? -1 - (unit.place + before) : unit.place + before;
         const bool beside = !repeated && !shares && end.flare > 0.0F;
-        const float2 limits(repeated && ends.x    ? low + opening
-                            : beside && !mirrored ? metal::max(low, base + edge)
-                                                  : low,
-            repeated && ends.y   ? high - closure
-            : beside && mirrored ? metal::min(high, base - edge)
-                                 : high);
+        const float2 between_ends(ends.x ? low + opening : low, ends.y ? high - closure : high);
+        const float2 beside_corner(beside && !mirrored ? metal::max(low, base + edge) : low, beside && mirrored ? metal::min(high, base - edge) : high);
+        const float2 limits = repeated ? between_ends : beside_corner;
         const auto edges = [&](const float span) {
             const float2 reach(unit.start * set.scale, (unit.start + span) * set.scale - set.gap);
             return repeated && endless ? limits : mirrored ? base - reach.yx : base + reach;
         };
         const float2 seen = edges(cuts ? cut_share : unit.span);
-        const bool returns = repeated && lane == 1 && corners.returns && row.units.count > 0U;
+        const bool returns = repeated && lane == 1 && (corners.low.returns || corners.high.returns) && row.units.count > 0U;
+        const material_division_unit own = row_at(repeated ? row.units : end.units, unit.entry + 1U);
         const auto following = [&](const uint entry) { return (entry + 1U) % row.units.count; };
-        const auto unlike = [&](const uint entry) {
-            const material_division_unit own = row.units.first[unit.entry];
-            const material_division_unit next = row.units.first[entry];
-            return next.kind != own.kind || metal::abs(spanned(next) - spanned(own)) > bond_slack;
-        };
-        const auto partner = [&] {
-            return unit.times > 1U ? unit.entry : fold(Steps<field_rows_limit>(row.units.count), following(unit.entry), [&](const uint, const uint entry) { return following(entry); }, unlike);
-        };
-        const material_division_unit laid = row_at(repeated ? row.units : end.units, (returns ? partner() : unit.entry) + 1U);
+        const auto unlike = [&](const uint entry) { return row.units.first[entry].kind != own.kind || metal::abs(spanned(row.units.first[entry]) - spanned(own)) > bond_slack; };
+        const auto partner = [&] { return fold(Steps<field_rows_limit>(row.units.count), following(unit.entry), [&](const uint, const uint entry) { return following(entry); }, unlike); };
+        const material_division_unit next_course = returns && unit.times == 1U ? row_at(row.units, partner() + 1U) : own;
+        const material_division_unit laid = corners.low.returns ? next_course : own;
         Unit_place next = held.cut(lane, edges(unit.span), float2(metal::max(seen.x, limits.x), metal::min(seen.y, limits.y)), set.gap, row.joint, place);
         next.projection += row.corbel * float(place + 1);
-        next.course += int(returns);
+        next.course += int(returns && corners.low.returns);
+        next.opposite = corners.low.returns != corners.high.returns ? (corners.high.returns ? next_course : own).inside : 0U;
         next.size = laid.size != 0U ? laid.size : held.size;
         next.turned = shares ? 1U + uint(late) : held.turned;
         return filled(next, laid.kind, laid.inside, laid.quarters);
