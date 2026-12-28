@@ -166,8 +166,8 @@ internal static class FollowedNumbers {
 
         [Description("The bytes of the record with the handle of each texture where it names its picture")]
         internal Fin<ReadOnlyMemory<byte>> Named(Func<Picture, Fin<IMTLTexture>> textures)
-            => record.Handles.Traverse(handle => handle.Source is Picture picture
-                ? textures(picture).Map(texture => (handle.Offset, Handle: texture.GpuResourceId.Impl)) : Fin.Fail<(int Offset, ulong Handle)>(Fault.Of(ImagingReason.Unsupported, handle.Source.GetType())))
+            => record.Handles.Traverse(handle => Optional(handle.Source as Picture).ToFin(Fault.Of(ImagingReason.Unsupported, handle.Source.GetType()))
+                .Bind(textures).Map(texture => (handle.Offset, Handle: texture.GpuResourceId.Impl)))
                 .As().Map(ReadOnlyMemory<byte> (named) => {
                     byte[] bytes = record.Bytes.ToArray();
                     ignore(named.Iter(row => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(row.Offset), row.Handle)));
