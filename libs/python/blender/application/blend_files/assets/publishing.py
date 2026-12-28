@@ -185,8 +185,8 @@ def _parsed(text: str, path: Path, /) -> Outcome[tuple[Catalog, ...]]:
             return Ok(())
         case (header, *rows) if header == _HEADER:
             return accumulated(map(row, rows))
-        case (header, *_):
-            return Error(refused(f"it opens with {header!r}, not {_HEADER}"))
+        case lines:
+            return Error(refused(f"it opens with {lines[0]!r}, not {_HEADER}"))
 
 
 def _appended(text: str, held: tuple[Catalog, ...], paths: list[str], namespace: str, /) -> str:

@@ -282,7 +282,7 @@ def _named(struct: BpyStruct, /) -> Iterator[str]:
         for item in getattr(struct, member)
         if item is not None and item.name and not item.name.startswith(".")
     )
-    attribute = bpy.types.Attribute.bl_rna.name
+    attribute = rna_definition(bpy.types.Attribute).name
     return (f"{kind} {_key(name)}" for kind, name in rows if kind == attribute or (attribute, name) not in rows)
 
 
@@ -292,7 +292,7 @@ def _shown(value: object, /) -> str:
         case float():
             return f"{value:.3g}"
         case mathutils.Vector() | mathutils.Euler() | bpy.types.bpy_prop_array():
-            return " ".join(map(_shown, value))
+            return " ".join(map(_shown, value[:]))
         case _:
             return str(value)
 
