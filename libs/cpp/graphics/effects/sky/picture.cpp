@@ -49,7 +49,6 @@ namespace graphics::effects {
 namespace {
 
 using data::outcomes::borrowed;
-using scheduling::any_size;
 using scheduling::around;
 using scheduling::as_role;
 using scheduling::buffer;
@@ -72,6 +71,7 @@ using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::standing_whole;
+using scheduling::supplies;
 using scheduling::until_faded;
 using scheduling::within;
 using scheduling::within_limits;
@@ -933,7 +933,7 @@ auto planned(const effect_sky_scene& scene, const Seen_sky& above, const schedul
     const auto clouds = clouds_of(plan, above, rows, march, lighting, request);
     const bool airy = !bare && standing != Resource::none && depth != Resource::none && plan.wants(effect_sky_role_picture);
     const auto cast = shade_of(scene);
-    lighting.push_back(plan.supplied(effect_sky_role_shade, any_size(plan.picture(scheduling_format_any))));
+    lighting.push_back(scene.shade != nullptr ? plan.supplied(effect_sky_role_shade, laid_apart) : Resource::none);
     const std::vector lit_by{matter, seen, Record{layer}, Record{march}, listed_rows(rows), Record{cast}};
     std::ranges::for_each(std::views::repeat(plan.picture(scheduling_format_rgba16_float), plan.wants(effect_sky_role_sunlight) ? 1 : 0), [&](const scheduling_resource& sunlight) {
         plan.output(whole("effect_sky_ground"), as_role(effect_sky_role_sunlight, sunlight), {.resources = lighting, .records = lit_by, .reach = {Reach{}, Reach{}, Reach{}}});
@@ -971,7 +971,7 @@ auto planned(const effect_sky_scene& scene, const Seen_sky& above, const schedul
 }
 
 auto planned(const effect_sky_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return drawable(scene).transform([&] { return sky_of(scene, request); }).and_then([&](const Seen_sky& above) {
+    return every(drawable(scene), supplies(request, effect_sky_role_shade, "shade", scene.shade != nullptr)).transform([&] { return sky_of(scene, request); }).and_then([&](const Seen_sky& above) {
         return (scene.clouds != nullptr ? drawable(above, request) : std::expected<void, scheduling_refusal>{}).transform([&] { return planned(scene, above, request); });
     });
 }
