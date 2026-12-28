@@ -31,6 +31,6 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

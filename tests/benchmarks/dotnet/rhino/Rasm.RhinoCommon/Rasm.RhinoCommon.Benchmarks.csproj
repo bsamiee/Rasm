@@ -15,7 +15,7 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Display Harness">

@@ -7,14 +7,12 @@
             <BuildType Solution="Release|*" Project="Interface" />
         </ProjectType>
     </Configurations>
-    <Folder Name="/libs/dotnet/collections/">
-        <Project Path="libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-    </Folder>
     <Folder Name="/libs/dotnet/data/">
         <Project Path="libs/dotnet/data/Rasm.Databases/Rasm.Databases.csproj" />
         <Project Path="libs/dotnet/data/Rasm.S3/Rasm.S3.csproj" />
         <Project Path="libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.csproj" />
         <Project Path="libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+        <Project Path="libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/drawing/">
         <Project Path="libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
