@@ -303,7 +303,11 @@
         "boston_ivy": { "base": "ivy", "paths": "boston_ivy", "shoot": { "color": [0.2, 0.075, 0.05], "roughness": 0.55 }, "ripening": 1.0 }
     },
     "material_leaf": {
-        "grown_ivy": { "base": "ivy", "form": { "lobes": 0, "width": 0.045, "widest": 0.3, "slimness": 0.9 }, "source": "Metcalfe 2005: flowering shoots of ivy, from about 10 years on and in good light, bear leaves without lobes" },
+        "grown_ivy": {
+            "base": "ivy",
+            "form": { "length": 0.06, "width": 0.0458, "widest": 0.4, "spread": 0.45, "dwindling": 0.74, "webbing": 0.9 },
+            "source": "Metcalfe 2005: flowering shoots of ivy, from about 10 years on and in good light, bear leaves without lobes. Size and the 24 to 27 degrees between its five main veins from herbarium sheet NHA-541199, CC0. Widths fitted to a whole, ovate outline"
+        },
         "boston_ivy": {
             "base": "ivy",
             "form": { "length": 0.11, "width": 0.072, "widest": 0.42, "slimness": 0.7, "cup": 0.004, "ripple": 0.002, "wavelength": 0.05, "quilting": 0.0008, "stalk": 0.07, "stalk_bend": -0.3, "lobes": 3, "spread": 0.72, "dwindling": 0.78, "webbing": 0.66, "tooth": 0.002, "teeth": 2, "lesser": 0.5, "hook": 0.4 },
