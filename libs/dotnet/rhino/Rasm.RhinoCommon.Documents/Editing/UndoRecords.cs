@@ -137,7 +137,7 @@ public static class UndoRecords {
 
     public static unsafe IO<UndoState> Read(RhinoDoc doc)
         => IO.lift(() => (doc.IsLive && Native.Available
-                ? Native.Value<rhino_undo_records>(doc.RuntimeSerialNumber, records => DocumentNative.rhino_undo_records_read(doc.RuntimeSerialNumber, records))
+                ? Native.Value<rhino_undo_records>(doc.RuntimeSerialNumber, records => DocumentNative.rhino_undo_records_cull(doc.RuntimeSerialNumber, int.MaxValue, nuint.MaxValue, records))
                     .Map(static records => Some(records.bytes))
                 : Fin.Succ(Option<ulong>.None))
             .Map(bytes => new UndoState(
