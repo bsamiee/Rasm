@@ -31,22 +31,6 @@ public protocol DrawnEffect: InlineSurfaceEffect, ComputeEffect {
 
 public protocol RenderedEffect: DrawnEffect {}
 
-internal protocol KernelEffect: RenderedEffect {
-    associatedtype Kernel: BitwiseCopyable, SingleImageKernel
-
-    func kernel(in size: CGSize) -> Kernel
-}
-
-extension KernelEffect {
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let kernel = kernel(in: CGSize(width: source.width, height: source.height))
-        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in try kernel.passes(from: input, into: output)
-        }
-    }
-}
-
 extension DrawnEffect {
     public var appliesLimit: Bool { true }
 

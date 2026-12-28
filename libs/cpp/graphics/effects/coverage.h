@@ -89,6 +89,14 @@ typedef struct shader_luma_reduce_result {
 #endif
 } shader_luma_reduce_result;
 
+typedef struct shader_blur_raster {
+    simd_float4 extent;
+    shader_coverage_kind fit;
+    shader_texture_channel channel;
+    float feather;
+} shader_blur_raster;
+
+static_assert(sizeof(shader_blur_raster) == 32U && alignof(shader_blur_raster) == 16U);
 static_assert(sizeof(shader_effect_frame) == 12U && alignof(shader_effect_frame) == 4U);
 static_assert(sizeof(shader_coverage) == 48U && alignof(shader_coverage) == 16U);
 static_assert(sizeof(shader_varying) == 64U && alignof(shader_varying) == 16U);

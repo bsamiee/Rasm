@@ -13,7 +13,9 @@
 #include "graphics/imaging/filters/finishing.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
+#include "graphics/imaging/filters/sharpening.h"
 #include "graphics/imaging/painting/hatching.h"
+#include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
@@ -124,6 +126,19 @@ template <typename Layer>
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const Nearby_tone record, const Layer_site<Layer> at) -> float4 {
     return filtered(at, true, [&](const float4 center, const auto around) __attribute__((always_inline)) { return toning::viewed(center, record, around); });
+}
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const Adaptive_sharpen_parameters record, const Layer_site<Layer> at) -> float4 {
+    return filtered(at, true, [&](const float4 center, const auto around) __attribute__((always_inline)) { return sharpened_detail(center, record, around); });
+}
+
+template <typename Layer, typename Read>
+[[gnu::always_inline]] static inline auto drawn(const imaging_kuwahara record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
+    const Site site = at;
+    const float side = site.side();
+    const Kuwahara_brush brush{side * mask.amount * record.radius, record.sharpness, record.eccentricity, side * record.uniformity};
+    return filtered(at, brush.radius > 0.0F, [&](const float4, const auto around) __attribute__((always_inline)) { return kuwahara(brush, site.pixel, around); });
 }
 
 template <typename Layer>

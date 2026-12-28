@@ -20,7 +20,7 @@ public enum EffectLibrary: Sendable {
     internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
 
     private static let families: [any EffectFunction.Type] = [
-        CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, ColorFunction.self, FilterFunction.self, CameraFunction.self, OpticsFunction.self, LiquidFunction.self,
+        CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, ColorFunction.self, FilterFunction.self, CameraFunction.self, LiquidFunction.self,
         LayerFunction.self, LightFunction.self, WarpFunction.self, InterfaceMark.self, InlineFunction.self, BackgroundFunction.self, PictureFunction.self, FilmFunction.self, VideoFunction.self,
         ProceduralFunction.self
     ]
@@ -102,10 +102,12 @@ public enum EffectLibrary: Sendable {
                 output: needsEncoding ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Filtered") : nil
             )
         }
-        let imported = linear.input.map { texture in pass("blur_import_source", textures: [texture, source], buffers: [.value(shader_blur_import(origin: .zero, encoding: color.displayEncoding))]) }
-        let presented = linear.output.map { texture in pass("blur_resolve", textures: [destination, texture], buffers: [.value(color.linear.displayEncoding), .value(target.displayEncoding)]) }
-        let filtering = try passes(linear.input ?? source, linear.output ?? destination, &graph)
-        try encode([imported].compactMap(\.self) + filtering + [presented].compactMap(\.self), into: &graph)
+        func converted(_ source: any MTLTexture, into target: any MTLTexture, from: PixelColorSpace, to: PixelColorSpace) throws(RenderingError) -> [Pass] {
+            try ImagePresentation.copy(source, into: target, color: .init(from: metal_pixel_encoding(space: from), to: metal_pixel_encoding(space: to)))
+        }
+        let imported = try linear.input.map { texture throws(RenderingError) in try converted(source, into: texture, from: color, to: color.linear) } ?? []
+        let presented = try linear.output.map { texture throws(RenderingError) in try converted(texture, into: destination, from: color.linear, to: target) } ?? []
+        try encode(imported + passes(linear.input ?? source, linear.output ?? destination, &graph) + presented, into: &graph)
     }
 
     internal static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil, retiring seeds: (any MTLBuffer)? = nil) throws(RenderingError) {

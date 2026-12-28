@@ -14,7 +14,6 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ColorFunction: String, CaseIterable, EffectFunction {
-    case tone = "nearby_tone"
     case edges = "edge_matte"
 
     var usage: Shader.UsageType { .layerEffect }
@@ -158,35 +157,6 @@ public enum ColorGradeEffect: Sendable {
             case .bt2390(let source, let peak, let white, let black, let knee):
                 let record = Eetf_parameters(source: source, peak: peak, black: min(max(black, 0), 1), knee_offset: knee, signal: Dynamic_range_parameters(white: white, peak: peak))
                 return !inverted && source > 0 && peak > 0 && white > 0 ? formed(.init(record), Eetf_parameters.function, 0) : .unchanged
-            }
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Clarity: RenderedEffect {
-        public var radius: EffectLength = 8
-        public var clarity: CGFloat = 0.4
-        public var edge: Float = 0.75
-        public var shadows: Float = 0
-        public var highlights: Float = 0
-        public var noise: Float = 0.02
-        public var range: ClosedRange<Float> = -9...6
-
-        private var tone: Local_tone {
-            Local_tone(
-                contrast: .one, detail: SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1)), edge: max(.ulpOfOne, edge), noise: max(noise, 0), range: range)
-        }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = Nearby_tone(tone: tone, radius: Float(max(0, frame.points(radius))), gain: held(clarity, -1...2))
-            return EffectDraw(ColorFunction.tone, record, reach: .square(record.radius))
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            let width = Float(max(1, frame.points(radius) / Double(frame.context.pixelLength)) / Double(min(source.width, source.height)))
-            let gains = [Detail_gain(width: width / 2, gain: held(clarity, -1...2)), Detail_gain(width: width, gain: 0)]
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in [.plan(tone.plan(of: input, gains: gains, into: output))]
             }
         }
     }
@@ -381,7 +351,6 @@ public enum ColorGradeEffect: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == ColorGradeEffect.GradientMap { public static var thermal: Self { .heat } }
-extension SurfaceEffect where Self == ColorGradeEffect.Clarity { public static var clarity: Self { Self() } }
 extension SurfaceEffect where Self == ColorGradeEffect.Vignette { public static var vignette: Self { Self() } }
 extension SurfaceEffect where Self == ColorGradeEffect.ChromaKey { public static var chromaKey: Self { Self() } }
 extension SurfaceEffect where Self == ColorGradeEffect.Threshold { public static var threshold: Self { Self() } }
