@@ -142,7 +142,7 @@ extension RecordOverRows {
     ) throws(RenderingError) -> Pass.Plan where Role: Hashable {
         func numbered<Value>(_ given: [Role: Value]) -> [PlanRole: Value] { Dictionary(uniqueKeysWithValues: given.map { role, value in (PlanRole(role), value) }) }
         let shown = try device.map { device throws(RenderingError) in
-            try pictures(named: read).enumerated().map { place, picture throws(RenderingError) in
+            try self.pictures(named: read).enumerated().map { place, picture throws(RenderingError) in
                 let texture = try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
                 return (PlanRole(rawValue: pictures.rawValue + UInt32(place)), Pass.Plan.Resource?.some(.texture(texture)))
             }
