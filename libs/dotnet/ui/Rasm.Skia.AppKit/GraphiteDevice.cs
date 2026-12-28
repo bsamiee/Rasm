@@ -12,8 +12,8 @@ namespace Rasm.Skia.AppKit;
 public sealed class GraphiteDevice : IDisposable {
     internal sealed record FrameWork(
         ICAMetalDrawable Drawable,
-        SKColorType Color,
-        SKColorSpace? Space,
+        IMTLTexture Texture,
+        SKImageInfo Format,
         Func<SKCanvas, Fin<Seq<ResourceLease>>> Record,
         Action OnSubmitted,
         Action<bool> OnCompleted);
@@ -84,7 +84,7 @@ public sealed class GraphiteDevice : IDisposable {
     private Fin<Unit> Presenting(Seq<FrameWork> frames) {
         using IMTLCommandBuffer? pending = Queue.CommandBuffer();
         return Optional(pending).ToFin(Fault.Of(SkiaReason.Refused, nameof(IMTLCommandQueue.CommandBuffer))).Bind(fence =>
-            Submitted(frames.FoldM(Seq<ResourceLease>(), (leases, frame) => Recorded(frame.Drawable.Texture, frame.Color, frame.Space, frame.Record)
+            Submitted(frames.FoldM(Seq<ResourceLease>(), (leases, frame) => Recorded(frame.Texture, frame.Format.ColorType, frame.Format.ColorSpace, frame.Record)
                 .Map(added => leases + added).MapFail(error => Released(leases).RunSafe().Match(Succ: _ => error, Fail: failed => error + failed))).As(),
                 static leases => Released(leases).Run(), leases => {
                     frames.Iter(frame => fence.PresentDrawable(frame.Drawable));

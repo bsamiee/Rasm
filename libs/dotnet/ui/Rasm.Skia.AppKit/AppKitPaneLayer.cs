@@ -155,24 +155,26 @@ internal sealed class AppKitPaneLayer : IDisposable {
     [Description("Work of one frame for a layer that is stale, on the drawable its link supplied or the next one")]
     internal Fin<Option<GraphiteDevice.FrameWork>> Prepared(
         GraphiteDevice device, Option<ICAMetalDrawable> supplied, Func<bool, PaneRenderer> renderer, Func<PaneBackdrop> backdrop, Action settled) {
-        return Try.lift(() => {
+        Option<ICAMetalDrawable> acquired = supplied;
+        Fin<Option<GraphiteDevice.FrameWork>> frame = Try.lift(() => {
             if (!device.Device.Equals(Layer.Device)) Layer.Device = device.Device;
+            acquired = supplied || _shown.Bind(_ => Optional(Layer.NextDrawable()));
             return from shown in _shown
-                   from drawable in supplied || Optional(Layer.NextDrawable())
-                   let size = new SKSizeI((int)drawable.Texture.Width, (int)drawable.Texture.Height)
-                   where size == Pixels || Mismatched(drawable)
+                   from drawable in acquired
+                   let texture = drawable.Texture
+                   let size = new SKSizeI((int)texture.Width, (int)texture.Height)
+                   where size == Pixels
                    let format = AppKitPixels.Format(shown.Painting.Extended, size).Image
-                   select new GraphiteDevice.FrameWork(drawable, format.ColorType, format.ColorSpace, drawn => Recorded(drawn, shown.Painting, format), Submitted, failed => {
+                   select new GraphiteDevice.FrameWork(drawable, texture, format, drawn => Recorded(drawn, shown.Painting, format), Submitted, failed => {
                        Finished(failed);
                        settled();
                    });
         }).Run();
-
-        bool Mismatched(ICAMetalDrawable drawable) {
+        if (frame.ToOption().Flatten().IsNone) acquired.Iter(drawable => {
             drawable.Dispose();
             Invalidate();
-            return false;
-        }
+        });
+        return frame;
 
         Fin<Seq<ResourceLease>> Recorded(SKCanvas drawn, Painting painting, SKImageInfo format) {
             PaneBackdrop beneath = backdrop();
