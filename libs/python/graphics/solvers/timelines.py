@@ -17,16 +17,16 @@ from rasm.solvers.simulations import Frame, Simulation, Solver, SolverLibrary
 
 
 @final
-class Follows(msgspec.Struct, frozen=True):
-    """Place in a record for another solver of the same timeline, by its name."""
+class SolverReference(msgspec.Struct, frozen=True):
+    """Names another solver on the same timeline. List that solver first when creating the timeline."""
 
     solver: str
 
 
-class Settings(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """A solver by its kind, with the records that make it and those that drive it at each time.
+class SolverSettings(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Creation settings and time-dependent inputs for one solver.
 
-    `driven` gives the records an edit takes from the seconds since the start, and equal seconds give equal records.
+    `made` supplies the initial records. `driven` receives seconds since the start and must return the same records for the same time.
     """
 
     kind: str
@@ -44,7 +44,7 @@ class Timeline:
     library: SolverLibrary
     frame: float
     history: int
-    settings: Mapping[str, Settings]
+    settings: Mapping[str, SolverSettings]
     solvers: Mapping[str, Solver] = field(default_factory=dict, init=False)
     _simulation: Simulation | None = field(default=None, init=False)
     _driven: int = field(default=0, init=False)
@@ -71,7 +71,7 @@ class Timeline:
 
         return (self._start() if held is None or target < self._index(held.earliest) else Ok(held)).bind(reached)
 
-    def edit(self, settings: Mapping[str, Settings], /) -> Outcome[None]:
+    def edit(self, settings: Mapping[str, SolverSettings], /) -> Outcome[None]:
         """Takes other settings, and solves again from the first frame they differ at. What makes a solver starts all of them anew, as does a change that a solver refused."""
         before, simulation, self.settings = self.settings, self._simulation, settings
         same = before.keys() == settings.keys() and all(held.kind == settings[name].kind and held.made == settings[name].made for name, held in before.items())
@@ -110,7 +110,7 @@ class Timeline:
     def _drive(self, simulation: Simulation, index: int, pace: Mapping[str, float] | None, progress: Progress | None, /) -> Outcome[None]:
         """Stands at the frame before a change and hands each solver its records, which hold from the frame of the change on."""
 
-        def edited(name: str, settings: Settings, /) -> Outcome[None]:
+        def edited(name: str, settings: SolverSettings, /) -> Outcome[None]:
             return _followed(settings.driven(index * self.frame), self.solvers).bind(lambda records: self.solvers[name].edit(**records))
 
         driven = simulation.advance((index - 1) * self.frame, pace=pace, progress=progress).bind(lambda _: accumulated(starmap(edited, self.settings.items())))
@@ -122,11 +122,11 @@ class Timeline:
 
 
 def _followed(records: Mapping[str, object], solvers: Mapping[str, Solver], /) -> Outcome[dict[str, object]]:
-    """Puts each solver in the place that follows it."""
+    """Resolves solver references in nested records."""
 
     def placed(value: object, /) -> Outcome[object]:
         match value:
-            case Follows(solver=solver):
+            case SolverReference(solver=solver):
                 return named("simulation", solver, solvers)
             case Mapping():
                 return _followed({str(name): held for name, held in value.items()}, solvers)
@@ -140,4 +140,4 @@ def _followed(records: Mapping[str, object], solvers: Mapping[str, Solver], /) -
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Follows", "Settings", "Timeline"]
+__all__ = ["SolverReference", "SolverSettings", "Timeline"]

@@ -14,7 +14,7 @@ import numpy
 from rasm.bindings.library import Handle, NativeLibrary, Progress
 from rasm.bindings.metal import Buffer, Queue, Texture
 from rasm.records.faults import accumulated, Fault, keyed, named, Outcome, present, Reason
-from rasm.visual_effects.operations import Catalog, Kept, Operation, Planned, Result, Stream
+from rasm.visual_effects.operations import Catalog, Operation, OperationPlan, Result, Stream, StreamResource
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -65,17 +65,17 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
         )
         unknown = (named(result.operation.name, result.role, self.catalog.roles(result.operation.name)) for result in passed)
 
-        def planned(index: int, operation: Operation, /) -> Outcome[Planned]:
+        def planned(index: int, operation: Operation, /) -> Outcome[OperationPlan]:
             return self.catalog.planned(operation, f"{operation.name}[{index}]" if len(ordered) > 1 else "")
 
-        def drawn(plans: Mapping[Operation, Planned], stated: tuple[ctypes.Structure, ...], /) -> Outcome[tuple[Mapping[str, Texture], ...]]:
+        def drawn(plans: Mapping[Operation, OperationPlan], stated: tuple[ctypes.Structure, ...], /) -> Outcome[tuple[Mapping[str, Texture], ...]]:
             calls = (self.records.types.structure("graphics_operation") * len(stated))(*stated)
             subject, submission = ", ".join(operation.name for operation in ordered), {"pace": pace or {}, **(progress or Progress()).members}
             ran = self.call("graphics_session_run", subject, self.handle, calls, len(calls), submission=submission)
             resources = {operation: call.resources for operation, call in zip(ordered, calls, strict=True)}
             return ran.bind(lambda _: accumulated(self._pictures(operation, plans[operation], resources[operation]) for operation in operations))
 
-        def run(plans: tuple[Planned, ...], /) -> Outcome[tuple[Mapping[str, Texture], ...]]:
+        def run(plans: tuple[OperationPlan, ...], /) -> Outcome[tuple[Mapping[str, Texture], ...]]:
             held = dict(zip(ordered, plans, strict=True))
             stated = (self._stated(operation, plan, frozenset(plan.outputs.values() if operation in operations else ()), passed) for operation, plan in held.items())
             return accumulated(stated).bind(lambda stated: drawn(held, stated))
@@ -84,10 +84,10 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
 
     # --- [STREAMS]
 
-    def create_stream(self, kept: Iterable[Kept] = (), /) -> Outcome[Stream]:
-        """Creates a stream whose first frame goes on from what another one `kept`, or starts anew without it."""
+    def create_stream(self, resources: Iterable[StreamResource] = (), /) -> Outcome[Stream]:
+        """Creates an empty stream or restores the resources returned by `stream_resources`."""
 
-        def created(objects: tuple[tuple[Kept, Texture | Buffer], ...], /) -> Outcome[Stream]:
+        def created(objects: tuple[tuple[StreamResource, Texture | Buffer], ...], /) -> Outcome[Stream]:
             handle, row = self.take("graphics_stream_create"), self.records.types.structure("graphics_kept")
             if handle is None:
                 return Error(Fault.of(Reason.FAILED, "stream", "Memory ran out"))
@@ -97,21 +97,21 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
                 self.functions["graphics_stream_kept_write"](handle, (row * len(objects))(*rows), len(objects))
             return Ok(Stream(native=handle))
 
-        def uploaded(part: Kept, /) -> Outcome[tuple[Kept, Texture | Buffer]]:
+        def uploaded(part: StreamResource, /) -> Outcome[tuple[StreamResource, Texture | Buffer]]:
             held: Outcome[Texture | Buffer] = self.queue.upload_rows(part.values) if part.values.ndim == 1 else self.queue.upload(part.values, layered=part.layered)
             return held.map(lambda held: (part, held))
 
-        return accumulated(map(uploaded, kept)).bind(created)
+        return accumulated(map(uploaded, resources)).bind(created)
 
-    def kept(self, stream: Stream, /) -> Outcome[tuple[Kept, ...]]:
-        """Copies out what a stream holds behind its last frame, nothing before its first."""
+    def stream_resources(self, stream: Stream, /) -> Outcome[tuple[StreamResource, ...]]:
+        """Copies the textures and buffers retained for the next frame. A fresh stream without initial resources returns an empty tuple."""
         read = self.functions["graphics_stream_kept_read"]
         with self.pool():
             rows = (self.records.types.structure("graphics_kept") * msgspec.convert(read(stream.native, None, 0), int))()
             read(stream.native, rows, len(rows))
 
-        def copied(row: ctypes.Structure, /) -> Outcome[Kept]:
-            stated = partial(Kept, pair=row.pair, role=row.role, identity=row.identity)
+        def copied(row: ctypes.Structure, /) -> Outcome[StreamResource]:
+            stated = partial(StreamResource, pair=row.pair, role=row.role, identity=row.identity)
             if row.bytes:
                 return Ok(stated(values=self.queue.buffer(row.object, numpy.dtype(numpy.uint8), keeper=stream).read()[: row.bytes]))
             return self.queue.texture(row.object, keeper=stream).map(lambda held: stated(values=held.read(), layered=held.layered))
@@ -120,7 +120,7 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
 
     # --- [STEPS]
 
-    def _stated(self, operation: Operation, planned: Planned, outputs: frozenset[int], passed: Mapping[Result, int], /) -> Outcome[ctypes.Structure]:
+    def _stated(self, operation: Operation, planned: OperationPlan, outputs: frozenset[int], passed: Mapping[Result, int], /) -> Outcome[ctypes.Structure]:
         """States one operation with a resource for each role, the ones nothing fills left empty and a number for each picture passed on."""
         roles, (columns, rows) = self.catalog.roles(operation.name), operation.size
         handed = {roles[result.role]: number for result, number in passed.items() if result.operation is operation}
@@ -153,7 +153,7 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
         }
         return self.records.record("graphics_operation", values, operation.name)
 
-    def _pictures(self, operation: Operation, planned: Planned, resources: "ctypes._Pointer[ctypes.Structure]", /) -> Outcome[Mapping[str, Texture]]:
+    def _pictures(self, operation: Operation, planned: OperationPlan, resources: "ctypes._Pointer[ctypes.Structure]", /) -> Outcome[Mapping[str, Texture]]:
         """Reads the textures one operation handed back, those the library made now the caller's."""
 
         def picture(role: str, number: int, /) -> Outcome[Texture]:

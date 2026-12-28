@@ -52,7 +52,7 @@ from rasm.records.files import read_with, RecordFile, remove_file
 from rasm.records.hashes import content_hash, ContentHash, file_hash
 from rasm.render.execution.render import is_private
 from rasm.visual_effects.library import EffectLibrary
-from rasm.visual_effects.operations import Kept, Operation, Result, Stream
+from rasm.visual_effects.operations import Operation, Result, Stream, StreamResource
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ class _State(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """What the frame after a stored one goes on from: the picture that entered there, and what the library kept behind it."""
 
     picture: NDArray[numpy.float16]
-    kept: tuple[Kept, ...]
+    kept: tuple[StreamResource, ...]
 
 
 class _Stored(msgspec.Struct, frozen=True, kw_only=True):
@@ -327,7 +327,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         frame = fitting or (None if path is None else _Stored(path=path, source=wanted))
 
         def behind(stream: Stream) -> Outcome[_State]:
-            return effects.kept(stream).map(lambda kept: _State(picture=picture.astype(numpy.float16), kept=kept))
+            return effects.stream_resources(stream).map(lambda kept: _State(picture=picture.astype(numpy.float16), kept=kept))
 
         def kept(stream: Stream | None, values: NDArray[numpy.float32]) -> Outcome[Option[Prepared]]:
             """Answers with the stored frame where that fits, so effects after this one see the same pixels."""

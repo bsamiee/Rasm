@@ -32,7 +32,7 @@ from rasm.records.files import atomic_write, RecordFile
 from rasm.records.hashes import file_hash
 from rasm.solvers.simulations import SolverLibrary
 from rasm.visual_effects.library import EffectLibrary
-from rasm.visual_effects.scenes import changed, Layer, Playback, Scene, SolverField
+from rasm.visual_effects.scenes import edited_document, Layer, Playback, Scene, SolverField
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -121,7 +121,7 @@ def run_of(libraries: Libraries, shoot: Shoot, take: Take, folder: Path, piece: 
         clips = layers.bind(lambda layers: accumulated(clip(layers, stem, camera, ground) for stem, (camera, _, ground) in stems.items()))
         return combined(filled(scene.get("solvers", {}), supplies, "solvers"), libraries.solvers if scene.get("solvers") else Ok(None), clips).bind(partial(read, scene))
 
-    return changed(shoot.scene, take.changes).bind(played) if lacking is None else Error(Fault.of(Reason.ABSENT, lacking.parent, member=lacking.name))
+    return edited_document(shoot.scene, take.changes).bind(played) if lacking is None else Error(Fault.of(Reason.ABSENT, lacking.parent, member=lacking.name))
 
 
 def began(playback: Playback, take: Take, progress: Progress, /) -> Outcome[float]:

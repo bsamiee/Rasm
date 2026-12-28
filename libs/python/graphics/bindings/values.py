@@ -61,7 +61,7 @@ class _Place(msgspec.Struct, frozen=True, eq=False):
         return msgspec.structs.replace(self, text=text, offset=0, rows=self.offset + 1, row=index) if offset is None else msgspec.structs.replace(self, text=text, offset=self.offset + offset)
 
 
-class _Types(msgspec.Struct, frozen=True, eq=False):
+class NativeTypes(msgspec.Struct, frozen=True, eq=False):
     """C types of one set of declarations, `structure` by record, `native` by type and pointer depth and `function` by signature."""
 
     structure: Callable[[str], type[ctypes.Structure]]
@@ -80,8 +80,8 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return Listing.read(path.with_name(f"{path.name}.json")).map(lambda listing: cls(listing=listing))
 
     @cached_property
-    def types(self) -> _Types:
-        """C types of the declarations, as two of one name never fit each other."""
+    def types(self) -> NativeTypes:
+        """The ctypes classes for this listing. Reuse these classes across calls because separately created structures have distinct types."""
         return _types(self.listing.interface.records, self.listing.interface.scalars)
 
     def arguments(self, function: str, given: Mapping[str, object], place: str = "", /, *, first: int = 1) -> Outcome[tuple[object, ...]]:
@@ -435,7 +435,7 @@ def _numbers(rows: "numpy.dtype[numpy.generic]", /) -> "set[numpy.dtype[numpy.ge
 # --- [TYPES]
 
 
-def _types(records: Mapping[str, Record], scalars: Mapping[str, str], /) -> _Types:
+def _types(records: Mapping[str, Record], scalars: Mapping[str, str], /) -> NativeTypes:
     """Builds ctypes types from declarations, each record once."""
 
     def native(value: NativeType, /) -> "type[ctypes._CDataType]":
@@ -463,9 +463,9 @@ def _types(records: Mapping[str, Record], scalars: Mapping[str, str], /) -> _Typ
         fields = [(f"at_{index}", unions[f"at_{index}"]) if len(fields) > 1 else fields[0] for index, fields in enumerate(members)]
         return type(name, (ctypes.Structure,), {} if record.size is None else {"_align_": record.alignment, "_anonymous_": tuple(unions), "_fields_": fields})
 
-    return _Types(structure=structure, native=native, function=function)
+    return NativeTypes(structure=structure, native=native, function=function)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Native", "Records", "to_builtins"]
+__all__ = ["Native", "NativeTypes", "Records", "to_builtins"]

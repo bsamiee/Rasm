@@ -23,7 +23,7 @@ from rasm.records.files import make_folder
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.progress import continued
 from rasm.solvers.simulations import Frame, Solver, SolverLibrary
-from rasm.solvers.timelines import Settings, Timeline
+from rasm.solvers.timelines import SolverSettings, Timeline
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -98,7 +98,7 @@ class FluidSolver:
         def driven(time: float) -> Mapping[str, object]:
             return {"scene": _renewed(recording.moments[min(round(time / recording.step), last)])}
 
-        settings = {_FLUID: Settings(kind=_FLUID, made=recording.made, driven=driven)}
+        settings = {_FLUID: SolverSettings(kind=_FLUID, made=recording.made, driven=driven)}
         held = self._timeline
         if held is not None and held.frame == recording.step:
             return held.edit(settings).map(lambda _: held)

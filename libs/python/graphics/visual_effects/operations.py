@@ -35,11 +35,11 @@ class Stream(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     native: Handle
 
 
-class Kept(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """One picture or buffer a stream holds behind its last frame, copied out. A stream created from all of them goes on to the bit, on any machine.
+class StreamResource(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """A copy of one texture or buffer retained between frames. Pass the complete sequence to `EffectLibrary.create_stream` to resume from that frame.
 
-    - `pair`, `role`: Its numbers in the native library
-    - `identity`: Digest of what the next frame needs of it. That frame starts one anew whose digest differs, as after a change of size
+    - `pair`, `role`: Pair index in the plan and resource role in the operation
+    - `identity`: The next frame discards the resource if its plan specifies a different digest, for example after a resize
     - `values`: Rows, columns and lanes of a picture, slices first where there are some, or the bytes of a buffer in one dimension
     - `layered`: Whether the slices are an array of pictures in place of a volume
     """
@@ -90,7 +90,7 @@ class Result(msgspec.Struct, frozen=True, kw_only=True):
     role: str
 
 
-class Planned(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class OperationPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """An operation as the library takes it: its record, and each input and role by the number the library gives it."""
 
     record: ctypes.Structure
@@ -134,7 +134,7 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
         """Builds the record an operation is stated by, as `Records.record` does."""
         return named(place or "library", name, self._planned).bind(lambda records: records.record(self.operations[name], values, place))
 
-    def planned(self, operation: Operation, place: str = "", /) -> Outcome[Planned]:
+    def planned(self, operation: Operation, place: str = "", /) -> Outcome[OperationPlan]:
         """Checks an operation and builds what the library takes, drawing nothing.
 
         Args:
@@ -142,7 +142,7 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
             place: Where it stands in what the caller wrote, which each fault names.
 
         Returns:
-            Planned operation, or a fault for each unknown name with those nearest to it, for each output it is given itself, and for each value a record or role does not take.
+            A plan, or a fault for each unknown name with those nearest to it, for each output it is given itself, and for each value a record or role does not take.
         """
         at, roles = place or operation.name, self.roles(operation.name)
         volumes = tuple(dict.fromkeys(_volumes(operation.record)))
@@ -155,12 +155,12 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
             taken = role in operation.inputs and role not in operation.targets
             return Error(Fault.of(Reason.OUTSIDE, at, f"{role}, which it is given", member=f"an output of {made}")) if taken else named(at, role, roles)
 
-        def built(inputs: dict[str, int], targets: dict[str, int], outputs: dict[str, int], first: int, record: ctypes.Structure, /) -> Planned:
+        def built(inputs: dict[str, int], targets: dict[str, int], outputs: dict[str, int], first: int, record: ctypes.Structure, /) -> OperationPlan:
             supplied = ((number + index, value) for role, number in inputs.items() for index, value in enumerate(_listed(operation.inputs[role])))
             placed = ((first + index, volume.texture) for index, volume in enumerate(volumes))
-            return Planned(record=record, inputs=dict(chain(supplied, placed)), targets={number: operation.targets[role] for role, number in targets.items()}, outputs=outputs)
+            return OperationPlan(record=record, inputs=dict(chain(supplied, placed)), targets={number: operation.targets[role] for role, number in targets.items()}, outputs=outputs)
 
-        def stated(records: Records, /) -> Outcome[Planned]:
+        def stated(records: Records, /) -> Outcome[OperationPlan]:
             given = len(_listed(operation.inputs.get("grid", ())))
             grid = named(at, "grid", roles).map(lambda number: number + given) if volumes else Ok(0)
             slots = {volume: volume.numbered(index) for index, volume in enumerate(volumes, given + 1)}
@@ -209,4 +209,4 @@ def _replaced(value: Mapping[str, object], slots: Mapping[Volume, Volume], /) ->
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Catalog", "Input", "Kept", "Operation", "Result", "Stream"]
+__all__ = ["Catalog", "Input", "Operation", "OperationPlan", "Result", "Stream", "StreamResource"]
