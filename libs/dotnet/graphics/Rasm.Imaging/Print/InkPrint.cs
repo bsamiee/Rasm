@@ -95,7 +95,7 @@ public sealed record InkPrint(
     public Option<Rasterizing> Raster { get; init; }
 
     [Description("Image whose dark parts print first in every cell, in place of the drawn mark")]
-    public Option<string> Picture { get; init; }
+    public Option<string> ScreenPicture { get; init; }
 
     [Description("Image of shifts the rows of a screen follow, across in red and down in green, in meters")]
     public Option<string> Bends { get; init; }
@@ -103,7 +103,7 @@ public sealed record InkPrint(
     [Description("Times the grains of a screen push each other apart")]
     [Range(1, 32)] public int Rounds { get; init; } = 6;
 
-    public EffectNeeds Needs => Clock.Reseeding + new EffectNeeds { Images = Relief.ToSeq() + Picture.ToSeq() + Bends.ToSeq() };
+    public EffectNeeds Needs => Clock.Reseeding + new EffectNeeds { Images = Relief.ToSeq() + ScreenPicture.ToSeq() + Bends.ToSeq() };
 
     public Fin<PrintedSheet> Printed(Picture input, EffectContext context) {
         PixelExtent canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent);
@@ -112,15 +112,15 @@ public sealed record InkPrint(
         Paper_sheet sheet = Fitted ? Sheet with { size = new Vector2(canvas.Width, canvas.Height) * texel } : Sheet;
         return from plates in Process.Valid
                from valid in Fault.Unless(width is > 0d and < double.PositiveInfinity && Generations >= 0 && Rounds is >= 1 and <= 32, ImagingReason.Range, (width, Generations, Rounds))
-               from pattern in Picture.Traverse(context.Image).As()
+               from pattern in ScreenPicture.Traverse(context.Image).As()
                from bends in Bends.Traverse(context.Image).As()
                from relief in Relief.Traverse(context.Image).As()
                select new PrintedSheet(input.Converted(context.Encoding, ColorMetadata.LinearSrgb.Encoding), Process with { Seed = unchecked(Process.Seed + Clock.At(context).Period) },
                    sheet, context.Extent, texel) {
                    Window = context.Window, Rounds = Rounds, Raster = Raster,
-                   Bends = bends.Map(static frame => Imaging.Picture.Of(frame)),
-                   ScreenPicture = pattern.Map(static frame => Imaging.Picture.Of(frame)),
-                   Relief = relief.Map(static frame => Imaging.Picture.Of(frame)),
+                   Bends = bends.Map(static frame => Picture.Of(frame)),
+                   ScreenPicture = pattern.Map(static frame => Picture.Of(frame)),
+                   Relief = relief.Map(static frame => Picture.Of(frame)),
                    Copies = Copier.ToSeq().Bind(copier => toSeq(Range(0, Generations)).Map(copy => copier with { texel_size = texel, seed = unchecked(copier.seed + (uint)copy) })),
                    Scan = Scan.Map(scan => scan with { texel_size = texel, size = sheet.size, spine = scan.spine * sheet.size.X / scan.size.X }), Illumination = Illumination,
                };

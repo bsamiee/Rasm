@@ -74,7 +74,11 @@ internal static class Impressions {
                    Illumination = None,
                }
                select Work.Draw(new Impression(read, wanted, Parameters.Of(process), Words(sheet.Paper), solved.Inks, solved.Table, thresholds, lamp),
-                   new TensorImage(extent, wanted switch { PrintStage.Surface => 12, PrintStage.Proof => 4, _ => Channels(sheet.Process.Plates.Count) }), Printed);
+                   new TensorImage(extent, wanted switch {
+                       PrintStage.Separations or PrintStage.Plates or PrintStage.Impressions => Channels(sheet.Process.Plates.Count),
+                       PrintStage.Surface => 12,
+                       PrintStage.Proof => 4,
+                   }), Printed);
     }
 
     // --- [PLATES]
