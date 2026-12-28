@@ -23,7 +23,6 @@
 
 extern "C" {
 #include "graphics/reconstruction/history.h"
-#include "graphics/reconstruction/motion.h"
 }
 
 namespace imaging {
