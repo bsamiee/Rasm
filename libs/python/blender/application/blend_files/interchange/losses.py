@@ -55,20 +55,21 @@ def _parts(block: bpy.types.Object | bpy.types.Material, /) -> Iterator[str]:
 
 
 def _named(struct: BpyStruct, /) -> Iterator[str]:
-    """Names each item of a struct's collections once, as attributes list UV maps and colors a second time."""
+    """Names each item of a struct's collections, a UV map or color as the attribute it is."""
     collections = (
-        (prop, prop.fixed_type)
+        (prop.identifier, prop.fixed_type)
         for prop in rna_definition(struct).properties
         if isinstance(prop, bpy.types.CollectionProperty) and not prop.is_runtime and prop.fixed_type is not None and prop.fixed_type.name_property is not None
     )
-    kinds = {
-        item.name: kind.name
-        for prop, kind in collections
+    rows = dict.fromkeys(
+        (kind.name, item.name)
+        for member, kind in collections
         if not issubclass(type(kind), bpy.types.ID)
-        for item in getattr(struct, prop.identifier)
+        for item in getattr(struct, member)
         if item is not None and item.name and not item.name.startswith(".")
-    }
-    return (f"{kind} {_key(name)}" for name, kind in kinds.items())
+    )
+    attribute = bpy.types.Attribute.bl_rna.name
+    return (f"{kind} {_key(name)}" for kind, name in rows if kind == attribute or (attribute, name) not in rows)
 
 
 def _shown(value: object, /) -> str:
