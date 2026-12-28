@@ -98,7 +98,12 @@ private:
     };
 
     template <typename Parameters>
-    struct Record<const Parameters&> : Record<Parameters> {};
+    struct Record<const Parameters&> {
+        template <typename Answers>
+        [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers& answers, const uint place) -> Parameters {
+            return Record<Parameters>::of(step, answers, place);
+        }
+    };
 
     template <typename Parameters>
     struct Record<const device Parameters&> {
