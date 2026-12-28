@@ -40,7 +40,7 @@ def formed($book; $record; $place; $node): . as $before | $book.fields[$record] 
           | map(.key as $index | (.value | if type == "string" then {base: .} else . end) as $entry
               | first($before[] | select(.name != null and .name == $entry.name?)) // null | formed($book; $member.part; "\($at).\($entry.name? // $index)"; $entry));
       def entries($member; $at; $stated): (. // []) as $before | ($book.fields[$member.part] | to_entries | if length == 1 then .[0] else null end) as $only
-          | ($stated | if type != "array" or $only == null then . elif all(.[]; type == "number") then map({($only.key): .})
+          | ($stated | if type != "array" or $only == null then . elif all(.[]; type == "number") then ($only.value | (.lanes // 1) * (.count // 1)) as $size | [range(0; length; $size) as $first | {($only.key): .[$first:$first + $size]}]
               elif ($only.value.kind | IN("entry", "surface")) and all(.[]; type == "string") then map(explode[] | {($only.key): ([.] | implode)}) else . end) as $value
           | if $member.pointer and $member.count == 1 and ($value | type) != "array" then [$before[0] | formed($book; $member.part; $at; $value)]
             elif $member.count != null and ($value | length) > $member.count then refused($at; "has \($value | length) entries, \($member.count) fit")
