@@ -3,31 +3,24 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Finding, applying, comparing, and ordering of the Material Studio plug-in inside the installed Rhino</Description>
+        <Description>Undo steps, saved files and brick counts of the Material Studio plug-in inside the installed Rhino</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="NetTopologySuite" />
-        <PackageReference Include="SkiaSharp" />
         <PackageReference Include="UnitsNet" />
-        <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../products/apps/rhino/MaterialStudio/MaterialStudio.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </ItemGroup>
 </Project>
