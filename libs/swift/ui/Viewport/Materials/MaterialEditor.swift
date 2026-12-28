@@ -40,7 +40,7 @@ public struct MaterialEditor: View {
     @State private var meters: Float?
     @State private var form = MaterialPreview.Form.tile
     @State private var look = Look.face
-    @State private var program: MaterialProgram?
+    @State private var made: (design: MaterialDesign, program: MaterialProgram)?
     @State private var refusal: RenderingError?
     private let library: MaterialLibrary
     private let directory: URL?
@@ -73,9 +73,9 @@ public struct MaterialEditor: View {
                     }
                     Button(LocalizedStringResource("Reload images", bundle: .module), systemImage: "arrow.clockwise") { revision &+= 1 }.labelStyle(.iconOnly)
                 }
-                program.map(preview)
-                switch (refusal, program) {
-                case (let refusal?, _): MaterialFailure(error: refusal, isBrief: program != nil)
+                made.map { made in preview(made.program, of: made.design) }
+                switch (refusal, made) {
+                case (let refusal?, _): MaterialFailure(error: refusal, isBrief: made != nil)
                 case (nil, nil): ProgressView { Text("Preparing material", bundle: .module) }
                 case (nil, .some): EmptyView()
                 }
@@ -83,16 +83,16 @@ public struct MaterialEditor: View {
         }.task(id: document) { await prepare(document) }
     }
 
-    @ViewBuilder private func preview(_ program: MaterialProgram) -> some View {
+    @ViewBuilder private func preview(_ program: MaterialProgram, of design: MaterialDesign) -> some View {
         let width = Binding(get: { meters ?? program.width }, set: { meters = $0 })
         TextField(value: width, format: .number) { Text("Width (m)", bundle: .module) }
         MaterialPreview(program, as: form, spanning: width.wrappedValue, seen: look.views, by: studio)
         DisclosureGroup(LocalizedStringResource("Stages", bundle: .module)) {
             ScrollView {
                 VStack(alignment: .leading) {
-                    ForEach(program.stages.enumerated(), id: \.offset) { _, entry in
-                        Text(verbatim: [entry.stage.name, entry.preset].compactMap(\.self).joined(separator: ".")).monospaced()
-                        entry.preset.flatMap { entry.stage.presets[$0]?.source }.map { Text(verbatim: $0).foregroundStyle(.secondary) }
+                    ForEach(design.steps) { step in
+                        Text(verbatim: [step.stage.name, step.preset].compactMap(\.self).joined(separator: ".")).monospaced()
+                        step.preset.flatMap { preset in step.stage.presets[preset]?.source }.map { source in Text(verbatim: source).foregroundStyle(.secondary) }
                     }
                 }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -103,15 +103,15 @@ public struct MaterialEditor: View {
         do { try await Task.sleep(for: .seconds(theme.motion.micro.duration)) } catch { return }
         do throws(RenderingError) {
             let prepared = try await Self.program(of: document, in: library)
-            (program, refusal) = (prepared, nil)
+            (made, refusal) = (prepared, nil)
         } catch {
             refusal = error == .cancelled ? refusal : error
         }
     }
 
-    @concurrent private static func program(of document: Document, in library: MaterialLibrary) async throws(RenderingError) -> MaterialProgram {
+    @concurrent private static func program(of document: Document, in library: MaterialLibrary) async throws(RenderingError) -> (design: MaterialDesign, program: MaterialProgram) {
         try RenderingError.checkCancellation()
         let design = try MaterialDesign(document.text, in: library, relativeTo: document.directory)
-        return try await MaterialProgram(design)
+        return (design, try await MaterialProgram(design))
     }
 }

@@ -129,7 +129,6 @@ public import VectorLayout
 
     let library: MaterialLibrary
     let handle: material_program
-    package let stages: [(stage: MaterialLibrary.Stage, preset: String?)]
     public var width: Float { domain(texels: SIMD2(1, 1)).placement.texel }
 
     public var radii: [Float] {
@@ -146,12 +145,13 @@ public import VectorLayout
     @concurrent public convenience init(_ design: MaterialDesign) async throws(RenderingError) {
         try RenderingError.checkCancellation()
         let pictures = design.library.pictures
-        let sources = Set(design.images.lazy.compactMap(\.source))
-        let resolved = try await sources.concurrentMap { source async throws(RenderingError) in
-            do throws(RenderingError) { return (source, try await pictures.picture(source)) } catch { throw error.shown(at: design.images.first { image in image.source == source }?.place) }
+        let resolved = try await Set(design.images.lazy.compactMap(\.picture)).concurrentMap { picture async throws(RenderingError) in
+            do throws(RenderingError) { return (picture, try await pictures.picture(PictureCache.Source(picture: picture))) } catch {
+                throw error.shown(at: design.images.first { image in image.picture == picture }?.place)
+            }
         }
         let bindings = Dictionary(uniqueKeysWithValues: resolved)
-        try self.init(design) { image in image.source.flatMap { source in bindings[source] } }
+        try self.init(design) { image in image.picture.flatMap { picture in bindings[picture] } }
     }
 
     public convenience init(_ design: MaterialDesign, resolving resolve: (MaterialDesign.Image) throws(RenderingError) -> ImageBinding?) throws(RenderingError) {
@@ -170,13 +170,6 @@ public import VectorLayout
     }
 
     @unsafe private init(_ handle: material_program, in library: MaterialLibrary) {
-        let stated = unsafe library.runtime.program_graph_read(handle).pointee
-        stages = unsafe UnsafeBufferPointer(start: stated.nodes, count: stated.count).compactMap { node in
-            let stage = unsafe library.stages[String(cString: node.stage)]
-            let entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe MaterialDesign.Entry(entry) }
-            let preset = entries.first { entry in entry.place.isEmpty }?.preset
-            return stage.map { ($0, preset) }
-        }
         self.library = library
         unsafe self.handle = handle
     }

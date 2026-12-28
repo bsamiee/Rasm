@@ -41,7 +41,7 @@ extension MaterialLibrary {
             try RenderingError.require(!surfaces.isEmpty, .requiredInput)
             return try await surfaces.concurrentMap { surface async throws(RenderingError) in
                 let (record, extent, edges, unread) = try SurfaceReading(pictures: pictures, surface: surface, width: width).material()
-                let design = try await MaterialDesign(Material(record), in: self)
+                let design = try MaterialDesign(Material(record), in: self)
                 return MaterialImport(
                     name: surface.name, surface: .design(design), extent: extent, across: edges.0, down: edges.1, isUnwrapped: surface.statement["material:texcoord"] != nil,
                     unread: unread + self.lost(from: surface.statement))

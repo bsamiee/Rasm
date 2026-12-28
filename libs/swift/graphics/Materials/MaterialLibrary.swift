@@ -147,10 +147,10 @@ public import ShadingLayout
         }
         let sources = unsafe zip(shaders, listings).map { source, listing in
             unsafe material_shaders(
-                path: arena.copy(source.library.path(percentEncoded: false).utf8CString), bytes: nil, size: 0,
+                path: arena.text(source.library.path(percentEncoded: false)), bytes: nil, size: 0,
                 listing: UnsafeRawPointer(arena.copy(listing.text)).bindMemory(to: CChar.self, capacity: listing.text.count), listing_size: listing.text.count)
         }
-        let path = { (file: URL) in unsafe arena.copy(file.path(percentEncoded: false).utf8CString) }
+        let path = { (file: URL) in unsafe arena.text(file.path(percentEncoded: false)) }
         let opening = unsafe scheduling_opening(archives: archives.map(path), shipped: shipped.map(path), script: script.map(path), kept: 0, memory: memory)
         pictures = try PictureCache(on: queue.device)
         let handle = try unsafe runtime.made { library, error in
@@ -275,6 +275,8 @@ extension RecordArena {
     @unsafe func buffer<Value: BitwiseCopyable>(_ elements: some Collection<Value>) -> UnsafePointer<Value>? { unsafe elements.isEmpty ? nil : copy(elements) }
 
     @unsafe func stored<Value: BitwiseCopyable>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe copy(CollectionOfOne(held)) } }
+
+    @unsafe func text(_ text: String) -> UnsafePointer<CChar> { unsafe copy(text.utf8CString) }
 }
 
 @unsafe private func texts(_ first: UnsafePointer<UnsafePointer<CChar>>?, _ count: Int) -> [String] {
