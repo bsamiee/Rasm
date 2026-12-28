@@ -35,7 +35,7 @@ typedef struct ROLE(finish, 0.2F) material_marks {
     float turn PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Farthest a long one turns from the lay, every direction being equal at a quarter turn");
     float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height over which the ridge between two that overlap rounds off") USUAL(0.000001F, 0.00005F);
     uint32_t halvings PARAMETER(parameter_unit_one, 0, material_mark_halvings, "Halvings from the longest grade to the shortest");
-    uint32_t seed SEED("Draw of the marks");
+    uint32_t seed MEANING("Draw of the marks");
     STAGE
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return share * size > 0.0F && depth != 0.0F; }
@@ -47,9 +47,9 @@ private:
 #endif
 } material_marks;
 
-ROWS(material_marks);
+MATERIAL_ROWS(material_marks);
 
-static_assert(sizeof(material_marks) == 144U && alignof(material_marks) == 8U);
+static_assert(sizeof(material_marks) == 200U && alignof(material_marks) == 8U);
 
 #ifdef __METAL_VERSION__
 

@@ -4,12 +4,12 @@
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/metals/alloys.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
-#include "strokes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ typedef struct ROLE(finish, 0.3F) material_metal_leaf {
     material_tarnish tarnish MEANING("Film the metal grows in air");
     material_units leaves MEANING("Part of each leaf the next ones leave bare, its breaks tearing the leaf along its laps");
     material_strands wrinkles MEANING("Creases left where the leaf settled");
-    material_strokes burnishing MEANING("Strokes of the stone or cloth that pressed the leaf");
+    material_application burnishing MEANING("Strokes of the stone or cloth that pressed the leaf");
     material_fracture_network tears MEANING("Cracks that opened as the leaf stretched over its ground, more of them where losses run fast");
     material_fronts losses MEANING("How misses and rubbed places start and spread");
     float dose PARAMETER(parameter_unit_one, 0.0F, 1000000.0F, "Handling and age the leaf went through, in the unit of the losses, 0 for a whole one");
@@ -73,7 +73,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const Dual<2> kept = coverage(-leaf.opening) * (1.0F - (tears.active() ? cracked() : Dual<2>())) * (1.0F - (dose > 0.0F ? worn() : Dual<2>())) * (1.0F - leaf.state.wear);
 
         const Tooled_relief creases = wrinkles.drawn<material_strand_candidates, Tooled_relief>(straight_guide(stock, 0.0F));
-        const Stroke_sample hand = burnishing.laid(held.site, 0.0F);
+        const Application_sample hand = burnishing.laid(held.site, 0.0F, 0.0F, held.period);
         const float pressed = metal::saturate(burnished * hand.load.value) * hand.cover.value;
         const float ground = metal::mix(held.surface.roughness, held.surface.coat_roughness, held.surface.coat.a);
         const auto smooth = roughened(dielectric_surface(float3(1.0F), metal::mix(ground, roughness, pressed)), creases.spread + hand.spread, held.site);

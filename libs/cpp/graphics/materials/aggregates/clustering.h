@@ -7,7 +7,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
@@ -16,8 +15,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_clustering {
-    material_guide rich MEANING("Content at the middle of each body or mark over the stated one, by the value of a field. A field with no answer stated is read as a share up to 1, and no field at "
-                                "all leaves the content even");
+    material_guide rich MEANING("Field that multiplies the content at the middle of each body or mark. With no field named the content is even");
     packed_float3 reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between crowded places along x, y and z, 0 along an axis nothing changes on") USUAL(0.005F, 1.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Fall of the logarithm of their number from a crowded place to an average one, 0 for an even spread") USUAL(0.0F, 2.5F);
     float likeness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Correlation of a piece's lean, size and kind with those around it");
@@ -32,12 +30,7 @@ typedef struct material_clustering {
 private:
     auto crowds() const -> bool { return contrast > 0.0F && metal::any(float3(reach) > 0.0F); }
 
-    auto guided() const -> bool { return rich.field != 0U || rich.response.knots.count > 0U; }
-
-    auto richest() const -> float {
-        const field_knot_rows knots = rich.response.knots;
-        return fold(Steps<field_rows_limit>(knots.count), float(knots.count == 0U), [&](const uint index, const float held) { return metal::max(held, float4(knots.first[index].value).x); });
-    }
+    auto richest() const -> float { return rich.field != 0U ? metal::max(rich.least, rich.most) : 1.0F; }
 
     auto thinned(const Dual<2> standard) const -> Dual<2>;
 
@@ -45,7 +38,7 @@ private:
 #endif
 } material_clustering;
 
-static_assert(sizeof(material_clustering) == 96U && alignof(material_clustering) == 8U);
+static_assert(sizeof(material_clustering) == 152U && alignof(material_clustering) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -68,7 +61,7 @@ inline auto material_clustering::accepted(const float3 middle, const float bread
         const float standard = gradient_noise(middle * safe_div(float3(1.0F), float3(reach)), seed) / noise_deviation;
         return metal::exp(contrast * metal::min(standard - 1.0F, 0.0F));
     };
-    const float share = guided() ? metal::saturate(safe_div(rich.mean(middle.xy, metal::float2x2(breadth)), richest())) : 1.0F;
+    const float share = rich.field != 0U ? safe_div(rich.mean(middle.xy, metal::float2x2(breadth)), richest()) : 1.0F;
     return crowds() ? share * crowded() : share;
 }
 
@@ -79,7 +72,7 @@ inline auto material_clustering::content(const Surface_location at, const uint s
         const float seen = noise_visibility((at * rate).footprint());
         return thinned({seen * wave.w, seen * at.differential(wave.xyz * rate), metal::float2x2(0.0F), 1.0F - seen * seen}) / average();
     };
-    const Dual<2> share = guided() ? min(max(rich(at), 0.0F), richest()) : Dual<2>(1.0F);
+    const Dual<2> share = rich.field != 0U ? rich(at) : Dual<2>(1.0F);
     return crowds() ? share * crowded() : share;
 }
 

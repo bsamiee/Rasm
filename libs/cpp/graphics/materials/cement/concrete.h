@@ -1,10 +1,10 @@
 #pragma once
 
 #include "graphics/materials/aggregates/packing.h"
-#include "graphics/materials/coatings/strokes.h"
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/strands.h"
@@ -95,7 +95,7 @@ typedef struct ROLE(finish, 3.0F) material_ties {
 } material_ties;
 
 typedef struct ROLE(finish, 1.0F) material_trowel {
-    material_strokes passes MEANING("Last passes of the blade or float, continuous marks where no pass size is given, empty for a face left as cast");
+    material_application passes MEANING("Last passes of the blade or float, continuous marks where no pass size is given, empty for a face left as cast");
     float burnish PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of tone where the heaviest pass closed the skin") USUAL(-0.5F, 0.0F);
     float gloss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness that pass removes");
     STAGE
@@ -346,7 +346,7 @@ inline auto material_ties::operator()(const Surface_state held) const -> Surface
 
 inline auto material_trowel::operator()(const Surface_state held) const -> Surface_state {
     const auto worked = [&] {
-        const Stroke_sample hand = passes.laid(held.site, 0.0F);
+        const Application_sample hand = passes.laid(held.site, 0.0F, 0.0F, held.period);
         const float closed = metal::saturate(hand.cover.value * hand.load.value / (1.0F + passes.load));
         const auto pressed = retoned(roughened(held.surface, hand.spread, held.site), 1.0F + burnish * closed, gloss * closed);
         return held.with<&Surface_state::surface, &Surface_state::wear>(pressed, metal::max(held.wear, closed)).raised(hand.rise * hand.cover);
