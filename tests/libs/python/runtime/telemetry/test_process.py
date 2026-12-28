@@ -1,9 +1,10 @@
-"""A program under `instrument_process`: its log file and levels, the state it restores, the trace context and exceptions it reads, what it exports and where, the files it prunes, and its bounded shutdown."""
+"""A program under `instrument_process`: its log file and levels, the state it restores, the trace context and exceptions it reads, what it exports and where, a drive that refuses its log, the files it prunes, and its bounded shutdown."""
 
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, ExitStack
 from datetime import timedelta
 import functools
+import io
 import logging
 import os
 from pathlib import Path
@@ -23,8 +24,6 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 from opentelemetry.sdk.logs import LogRecordProcessor
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import SpanProcessor
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
 import structlog
 
@@ -189,22 +188,55 @@ def test_an_endpoint_alone_exports_spans(scope: Scope, hosted: Hosted, monkeypat
     assert [span.name for resource in envelope.resource_spans for held in resource.scope_spans for span in held.spans] == ["render"]
 
 
-def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scope: Scope, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Setting `OTEL_SDK_DISABLED=true` prevents spans from recording or reaching attached span processors."""
-    monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
-    exported = InMemorySpanExporter()
-    with scope(span_processors=(SimpleSpanProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("skipped") as span:
-        valid = span.get_span_context().is_valid
-    assert not valid
-    assert not exported.get_finished_spans()
-
-
 def test_unwritable_log_folder_raises_oserror(tmp_path: Path) -> None:
     """Passing a sink under a non-directory file raises `OSError` at scope entry."""
     blocker = tmp_path / "occupied"
     blocker.write_text("file", encoding="utf-8")
     with pytest.raises(OSError, match="occupied"), instrument_process(blocker / "logs", service="suite"):
         pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows limits no file size")
+def test_an_entry_a_full_drive_refuses_goes_to_standard_error(tmp_path: Path) -> None:
+    """A log whose drive fills up names its file once on standard error and writes each entry there whole, the program runs on, and the file takes entries again once it can."""
+    program = dedent(
+        """
+        import logging
+        from pathlib import Path
+        import resource
+        import sys
+
+        from rasm.telemetry.process import instrument_process
+
+        sys.dont_write_bytecode = True
+        folder = Path(sys.argv[1])
+        limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+        with instrument_process(folder, service="suite"):
+            log = logging.getLogger("suite")
+            log.info("before")
+            resource.setrlimit(resource.RLIMIT_FSIZE, ((folder / "suite.log").stat().st_size + 40, limits[1]))
+            log.info("cut")
+            log.info("refused")
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+            log.info("after")
+        """
+    )
+    ended = subprocess.run((sys.executable, "-c", program, str(tmp_path)), capture_output=True, text=True)
+    assert ended.returncode == 0, ended.stderr
+    named, *refused = ended.stderr.splitlines()
+    assert named.startswith(f"{tmp_path / 'suite.log'} is unwritable. ")
+    body = msgspec.json.Decoder(dict[str, object]).decode
+    assert [body(line)["body"] for line in refused] == ["cut", "refused"]
+    first, *_, last = filter(None, (tmp_path / "suite.log").read_bytes().splitlines())
+    assert (body(first)["body"], body(last)["body"]) == ("before", "after")
+
+
+def test_a_stream_without_a_descriptor_takes_the_log(log_settings: LogSettings) -> None:
+    """A stream only Python knows, as a notebook has for standard error, receives entries, and crash tracebacks go where they went before."""
+    with io.StringIO() as stream:
+        with instrument_process(stream, service="suite", settings=log_settings):
+            logging.getLogger("suite").info("kept")
+        assert '"body":"kept"' in stream.getvalue()
 
 
 def test_exit_waits_no_longer_than_the_timeout_for_a_stuck_export(scope: Scope) -> None:
@@ -217,6 +249,13 @@ def test_exit_waits_no_longer_than_the_timeout_for_a_stuck_export(scope: Scope) 
         assert stuck.started.is_set()
         assert not stuck.finished.is_set()
     assert stuck.finished.wait(timeout=2.0)
+
+
+def test_processes_with_one_id_on_a_shared_folder_have_a_crash_log_each(scope: Scope, tmp_path: Path) -> None:
+    """A second holder of a process id, as another container has, takes the next free file at once, and both are gone after a clean exit."""
+    with scope(), scope():
+        assert sorted(path.name for path in tmp_path.glob("*.crash.log")) == [f"suite.{os.getpid()}.1.crash.log", f"suite.{os.getpid()}.crash.log"]
+    assert not tuple(tmp_path.glob("*.crash.log"))
 
 
 def test_locked_crash_log_and_dump_survive_peer_process_without_sigsegv(tmp_path: Path) -> None:

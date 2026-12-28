@@ -114,6 +114,13 @@ def test_a_credential_nested_at_any_depth_is_redacted(path: list[tuple[str, Call
     assert msgspec.json.decode(msgspec.json.encode(nested({field: "[redacted]", "frames": 48}))).items() <= attributes.items()
 
 
+def test_a_field_keyed_by_something_else_than_text_is_written(handler: logging.Handler, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+    """A mapping JSON has no form for costs no entry, each key written as text."""
+    handler.handle(logging.makeLogRecord({"msg": "placed", "levelno": logging.INFO, "name": "suite", "pieces": {(1, 2): "arris"}}))
+    (line,) = entries()
+    assert line["attributes"] == {"pieces": {"(1, 2)": "arris"}}
+
+
 def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: logging.Handler, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
     """An exception record writes `exception.type`, `exception.message`, and a stack trace holding the cause it was raised from."""
     with pytest.raises(msgspec.DecodeError) as decoded:
@@ -221,8 +228,10 @@ def test_a_variable_supplies_each_field_an_argument_leaves_out(monkeypatch: pyte
     assert (settings.levels("suite"), settings.files, settings.size) == ({"suite": 40, "httpx": 10}, 5, 8 << 20)
 
 
-def test_a_variable_of_the_wrong_type_is_refused_by_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A size that is no number raises `ValueError` naming the variable and its value."""
+def test_a_variable_of_the_wrong_type_leaves_the_default_and_is_a_warning(log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A size that is no number keeps the default, so one bad variable stops no program, and its name and value are a warning."""
     monkeypatch.setenv("LOG_SIZE", "8 MB")
-    with pytest.raises(ValueError, match="LOG_SIZE holds '8 MB'"):
-        LogSettings()
+    settings = LogSettings()
+    settings.warn_unknown(log)
+    (reported,) = (msgspec.convert(line["attributes"], dict[str, object]) for line in entries())
+    assert (settings.size, reported["variable"], reported["value"]) == (8 << 20, "LOG_SIZE", "8 MB")

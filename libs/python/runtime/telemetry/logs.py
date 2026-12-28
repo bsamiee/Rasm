@@ -88,14 +88,14 @@ def _recorded(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) ->
 
 
 def _redacted(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
-    """Replaces the value of each field named like a credential, at the top of the entry or inside any mapping, list, or tuple its fields hold."""
+    """Replaces the value of each field named like a credential, at the top of the entry or inside any mapping, list, or tuple its fields hold, each key as text."""
 
     def masked(name: object, value: object, /) -> object:
         match value:
             case _ if _SENSITIVE.search(str(name)):
                 return "[redacted]"
             case Mapping():
-                return {key: masked(key, held) for key, held in value.items()}
+                return {str(key): masked(key, held) for key, held in value.items()}
             case list():
                 return [masked(name, held) for held in value]
             case tuple():

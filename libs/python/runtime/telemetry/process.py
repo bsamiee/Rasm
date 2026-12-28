@@ -64,6 +64,7 @@ def instrument_process(
     """Records the log, spans, metrics, warnings, exceptions, and crashes of the running program.
 
     A folder holds `<service>.log` and, for a process that dies in native code, `<service>.<pid>.crash.log`. A text stream receives both directly.
+    Processes on any number of machines can share the folder. An entry its drive refuses goes to standard error, and the program runs on.
     Beside a folder, a terminal on standard error shows each warning of another logger than the service's.
     `OTEL_*` variables configure export, declarative configuration included. An OTLP endpoint alone exports every signal without a processor given here or an exporter variable of its own.
     Spans take the trace context of the environment as parent. Leaving restores every logger, hook, and level, and shuts the providers down side by side.
