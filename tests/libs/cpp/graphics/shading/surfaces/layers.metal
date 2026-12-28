@@ -20,6 +20,19 @@ constexpr constant uint paths_per_thread = 64U;
 
 static inline auto draws(const uint lane, const uint path) -> float3 { return unit_draws(lane, path, 1U).xyz; }
 
+template <typename Response>
+[[gnu::always_inline]] static inline auto sampled_light(const Response response, const shading::Light lamp, const uint key) -> float3 {
+    const auto evaluate = [&](const float3 light) { return response.evaluate(light); };
+    return fold(Steps<paths_per_thread>(), float3(0.0F), [&](const uint path, const float3 sum) {
+        const float3 random = sample_sequence(uint2(key, 0U), 0U, 0U, paths_per_thread).triple(path);
+        const auto placed = lamp.sample(float3(0.0F), random.yz);
+        const shading::Scattered seen = evaluate(placed.direction);
+        const shading::Sampled traced = response.sample(random, evaluate);
+        const auto found = lamp.found(float3(0.0F), traced.direction);
+        return sum + seen.value * placed.radiance * safe_div(1.0F, placed.density + seen.density) + traced.throughput * found.radiance * safe_div(traced.density, traced.density + found.density);
+    }) / float(paths_per_thread);
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void albedo_probe(device packed_float4* output [[buffer(0)]],
@@ -58,8 +71,8 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const uint item = index / repeats;
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
     const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const device metal_light*>{lamps + item, 1U}, float3(0.0F)};
-    const float3 sampled = response.illuminated<paths_per_thread>(shading::Light{lamps[item]}, float3(0.0F), sample_sequence(uint2(index, 0U), 0U, 0U, paths_per_thread));
-    output[index] = packed_float2(response.lit(around).radiance.x, sampled.x);
+    const float3 sampled = sampled_light(response, shading::Light{lamps[item]}, index);
+    output[index] = packed_float2(response.lobes.lit(around).radiance.x, sampled.x);
 }
 
 [[kernel]] void divided_probe(device packed_float2* output [[buffer(0)]],
@@ -80,9 +93,9 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const uint item = index / repeats;
     const float3 side = float4(sides[item]).xyz;
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
-    const auto lit = [&](const float3 toward) { return response.lit(shading::Surroundings{Divided_room{toward}, shading::Lamps<1U>{nullptr, 0U}, float3(0.0F)}).radiance.x; };
+    const auto lit = [&](const float3 toward) { return response.lobes.lit(shading::Surroundings{Divided_room{toward}, shading::Lamps<1U>{nullptr, 0U}, float3(0.0F)}).radiance.x; };
     const float2 sampled = fold(Steps<paths_per_thread>(), float2(0.0F), [&](const uint path, const float2 held) {
-        const shading::Sampled traced = response.sample(draws(index, path));
+        const shading::Sampled traced = response.sample(draws(index, path), [&](const float3 light) { return response.evaluate(light); });
         return held + traced.throughput.x * float2(float(metal::dot(traced.direction, side) > 0.0F), 1.0F);
     });
     output[index] = packed_float2(0.5F * lit(side) / lit(float3(0.0F)), sampled.x / sampled.y);
@@ -99,8 +112,8 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const auto response = seen(held, float4(view).xyz);
     const metal_light window = with<&metal_light::picture>(metal_light(windows[index / repeats]), panes);
     const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const thread metal_light*>{&window, 1U}, float3(0.0F)};
-    const float3 sampled = response.illuminated<paths_per_thread>(shading::Light{window}, float3(0.0F), sample_sequence(uint2(index, 0U), 0U, 0U, paths_per_thread));
-    output[index] = packed_float2(response.lit(around).radiance.x, sampled.x);
+    const float3 sampled = sampled_light(response, shading::Light{window}, index);
+    output[index] = packed_float2(response.lobes.lit(around).radiance.x, sampled.x);
 }
 
 [[kernel]] void wall_probe(device packed_float2* output [[buffer(0)]],
