@@ -94,15 +94,12 @@ internal static class CameraNavigation {
     private static Timeline<(CameraCue Cue, int Frame)> KeyTimeline(Workspace workspace, QueuedRender entry, AnimationKind.Keyframes keys,
         int frames, Bound<int> playhead, bool playing) {
         Key key = new Key.Named(nameof(KeyTimeline)).Under(PanelInterface.KeyOf(entry.Id));
-        int origin = playhead.Value.IfNone(1);
-        AxisRange range = AxisRange.Validated(1 - origin, int.Max(2, frames) - origin).ThrowIfFail();
-        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(range));
+        SequenceDomain.Sampled domain = SequenceDomain.Sampled.Validated(int.Max(2, frames), first: 1).ThrowIfFail();
+        SequenceCoordinates<int> numbers = domain.Indices<int>();
         Seq<(CameraCue Cue, int Frame)> cues = keys.Schedule(frames).ToOption().IfNone([]);
         Seq<int> cuts = KeyPlanSnapshot.Held(workspace).Map(plan => plan.Cuts(entry.Id)).IfNone([]);
         Func<Guid, int, string> label = CameraMotion.CueLabels(workspace, entry, "Camera.VisitCue");
         Key Identity((CameraCue Cue, int Frame) cue) => PanelInterface.KeyOf(cue.Cue.Occurrence).Under(key);
-        float Local(int frame) => frame - origin;
-        int Exact(float at) => int.Clamp(int.CreateSaturating(double.Round((double)at + origin, MidpointRounding.AwayFromZero)), 1, frames);
         Seq<Lane<(CameraCue Cue, int Frame)>> lanes = [new Lane<(CameraCue, int)>(key, playhead.Name, cues) { Locked = playing }];
         Bound<Seq<Lane<(CameraCue Cue, int Frame)>>> edits = playing
             ? Bound.ReadOnly(key, playhead.Name, lanes)
@@ -115,14 +112,11 @@ internal static class CameraNavigation {
                     }).IfNone(item.Cue)).Strict();
                 return changed == keys.Cues ? unitIO : CameraMotion.ChangedKind(workspace, entry, keys with { Cues = changed });
             }).IfNone(unitIO));
-        Lens<(CameraCue Cue, int Frame), Cue> timed = Lens<(CameraCue Cue, int Frame), Cue>.New(
-            cue => new Cue.Point(Local(cue.Frame + 1)) { Role = cuts.Exists(cut => cut == cue.Frame) ? StyleRole.Accent : StyleRole.Mark },
-            next => cue => next is Cue.Point point ? (cue.Cue, Exact(point.At) - 1) : cue);
-        return new Timeline<(CameraCue Cue, int Frame)>(plane, edits, Identity, timed) {
-            Playhead = Some(playhead.Focused(frame => Some(Local(frame)), (_, next) => Exact(next))),
-            Guides = [new Guide(PhysicalAxis.Horizontal) {
-                Format = Some<Func<float, string>>(at => Exact(at).ToString("N0", LocalText.Culture)),
-            }],
+        return Timeline.FromDomain(domain, edits, Identity, numbers.Points(
+            Lens<(CameraCue Cue, int Frame), int>.New(static cue => cue.Frame + 1, static number => cue => (cue.Cue, number - 1)),
+            Some<Func<(CameraCue Cue, int Frame), StyleRole>>(cue => cuts.Exists(cut => cut == cue.Frame) ? StyleRole.Accent : StyleRole.Mark))).ThrowIfFail() with {
+            Playhead = numbers.Playhead(playhead),
+            SnapToCues = true,
             Face = Some<Func<(CameraCue Cue, int Frame), View>>(cue => {
                 string name = label(cue.Cue.View, cue.Frame);
                 return PanelLayout.Button(name, Conversions.Present(!playing, Seek(workspace.Document, entry, cue.Cue.Occurrence)), Some(name)) with {
