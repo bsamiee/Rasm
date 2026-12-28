@@ -80,7 +80,7 @@ typedef struct ROLE(substance, 0.5F) material_ice {
 
 #ifdef __METAL_VERSION__
 
-#include "embedded.h"
+#include "graphics/materials/structure/embedded.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
