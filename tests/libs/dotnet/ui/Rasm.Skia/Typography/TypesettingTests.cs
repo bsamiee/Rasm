@@ -25,8 +25,8 @@ public sealed class TypesettingTests(RasterFixture raster) {
             Face = new TextFace {
                 Replacement = '|',
                 LetterSpacing = 4f,
-                Palette = [(ushort.MaxValue, new ColorValue.Fixed(Css.Red))],
             },
+            TextPaint = new TextPaint { Palette = [(ushort.MaxValue, new ColorValue.Fixed(Css.Red))] },
             Text = new ColorValue.Fixed(Css.Black),
         });
         string[] passwords = ["e\u0301👩🏽‍🚀", "🇫🇷🇬🇧a", "n\u0303각🇺🇳7", "👨‍👩‍👦👋🏿💡qZ"];
