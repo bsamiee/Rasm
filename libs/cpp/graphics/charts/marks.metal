@@ -99,7 +99,7 @@ struct Placed_mark {
 };
 
 template <typename Contour>
-[[gnu::always_inline]] static inline auto outlined(const float area, const Contour contour, const metal::float2x2 step, const float4 fill, const float4 outline, const float width) -> float4 {
+static inline auto outlined(const float area, const Contour contour, const metal::float2x2 step, const float4 fill, const float4 outline, const float width) -> float4 {
     const float line = width > 0.0F ? contour().outlined(width).turned(metal::transpose(step)).area() : 0.0F;
     return source_over(fill * area, outline * line);
 }
@@ -193,7 +193,7 @@ template <typename Contour>
             return upward ? shading_value_scale_share_from(colors.scale, frame.up, held_shares.y) : shading_value_scale_share_from(colors.scale, frame.across, held_shares.x);
         };
         const float center = share(shares);
-        const auto change = [&](const float2 way) __attribute__((always_inline)) { return metal::abs(share(charts::shares_beside(frame, shares, input.at + way)) - center); };
+        const auto change = [&](const float2 way) { return metal::abs(share(charts::shares_beside(frame, shares, input.at + way)) - center); };
         return colors.over(center, change(moved[0]) + change(moved[1]));
     };
     const float4 straight = settings.follow < chart_follow_across ? input.fill : running();

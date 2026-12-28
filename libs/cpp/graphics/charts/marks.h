@@ -123,7 +123,7 @@ static inline auto shape_extent(const chart_shape shape) -> float2 {
 }
 
 template <typename Draw>
-[[gnu::always_inline]] static inline auto shape_drawn(const chart_shape shape, const float radius, const Draw draw) {
+static inline auto shape_drawn(const chart_shape shape, const float radius, const Draw draw) {
     const float2 extent = radius * shape_extent(shape);
     const float arm = shape.arm * metal::min(extent.x, extent.y);
     const Shape_bounds star{extent, metal::saturate(M_PI_4_F * radius * radius / (extent.x * extent.y))};

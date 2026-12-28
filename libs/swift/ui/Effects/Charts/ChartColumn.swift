@@ -54,12 +54,14 @@ public struct ChartColumn: Sendable {
         _ buffer: any MTLBuffer, of _: Number.Type, count: Int, offset: Int = 0, stride: Int = MemoryLayout<Number>.stride, first: Int = 0, capacity: Int = 0,
         present: (buffer: any MTLBuffer, offset: Int)? = nil, firstRow: Int = 0
     ) throws(RenderingError) {
-        let rows = max(count, capacity)
+        let indices = 0...Int(UInt32.max)
+        try RenderingError.require(indices.contains(count) && indices.contains(first) && indices.contains(capacity) && indices.contains(stride) && stride > 0, .parameters)
+        let rows = capacity == 0 ? first + count : capacity
         let size = MemoryLayout<Number>.size
-        let isPlaced: Bool = offset >= 0 && offset <= buffer.length && stride > 0 && rows <= Int(UInt32.max)
-        let isHeld: Bool = isPlaced && (rows <= 0 || size <= buffer.length - offset && rows - 1 <= (buffer.length - offset - size) / stride)
-        let isMarked = present.map { bits in bits.offset >= 0 && rows <= (bits.buffer.length - bits.offset) * 8 } ?? true
-        try RenderingError.require(count >= 0 && isHeld && isMarked && (capacity == 0 || (0..<capacity).contains(first) && count <= capacity), .parameters)
+        let isPlaced = indices.contains(rows) && (capacity == 0 || first < capacity && count <= capacity)
+        let isHeld = (0...buffer.length).contains(offset) && (rows == 0 || size <= buffer.length - offset && rows - 1 <= (buffer.length - offset - size) / stride)
+        let isMarked = present.map { bits in bits.offset >= 0 && (rows + 7) / 8 <= bits.buffer.length - bits.offset } ?? true
+        try RenderingError.require(isPlaced && isHeld && isMarked, .parameters)
         (self.count, self.firstRow) = (count, firstRow)
         memory = Memory(numbers: buffer, offset: offset, size: size, present: present) { numbers, place in unsafe numbers.contents().loadUnaligned(fromByteOffset: place, as: Number.self).number }
         let bits: UInt64 = present.map { bits in bits.buffer.gpuAddress + UInt64(bits.offset) } ?? 0
@@ -104,7 +106,7 @@ extension ChartColumn: Equatable {
     private func holdsNumbers(of other: Self) -> Bool {
         var placed = other.record
         (placed.values, placed.present) = (record.values, record.present)
-        let rows = Int(max(record.count, record.capacity))
+        let rows = record.capacity == 0 ? Int(record.first) + Int(record.count) : Int(record.capacity)
         switch (memory, other.memory) {
         case (let own?, let given?) where identical(record, placed):
             let isAlike = own.numbers.holds(given.numbers, at: own.offset, given.offset, bytes: rows == 0 ? 0 : (rows - 1) * Int(record.stride) + own.size)
@@ -149,7 +151,7 @@ public final class ChartSignal<Number: ChartNumber>: Sendable {
     }
 }
 
-// --- [READING] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ChartColumn {
     public func number(at row: Int, on renderer: Renderer) async throws(RenderingError) -> Double? { try await reader(on: renderer)(row) }
@@ -167,12 +169,12 @@ extension ChartColumn {
                 case nil: nil
                 }
             let (first, capacity, stride) = (Int(record.first), Int(record.capacity), Int(record.stride))
-            return { row in
-                let place = capacity == 0 ? row : (first + row) % capacity
+            let read: @Sendable (Int) -> Double? = { place in
                 let isPresent = marks.map { bits in unsafe bits.contents().load(fromByteOffset: (memory.present?.offset ?? 0) + place / 8, as: UInt8.self) >> (place % 8) & 1 == 1 } ?? true
-                let number = rows ~= row && isPresent ? memory.read(numbers, memory.offset + place * stride) + shift : .nan
+                let number = isPresent ? memory.read(numbers, memory.offset + place * stride) + shift : .nan
                 return number.isNaN ? nil : number
             }
+            return { row in rows.contains(row) ? read(capacity == 0 ? first + row : (first + row) % capacity) : nil }
         }
     }
 }

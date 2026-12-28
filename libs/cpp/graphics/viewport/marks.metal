@@ -132,7 +132,7 @@ inline auto faded(const float reach, const float distance) -> float {
         const float4 inside = marked(marks, rows, cuts, starts, surface, view.steps(surface), pixel, dark);
         const int2 last = int2(surfaces.extent()) - 1;
         const int rim = view.pixels(marks.outline_width, marks.pixel);
-        const auto open = [&](const int2 way) __attribute__((always_inline)) { return 1.0F - metal::saturate(surfaces.place(metal::clamp(int2(pixel) + rim * way, int2(0), last)).w); };
+        const auto open = [&](const int2 way) { return 1.0F - metal::saturate(surfaces.place(metal::clamp(int2(pixel) + rim * way, int2(0), last)).w); };
         const auto edge = [&] { return metal::max(metal::max(open(int2(1, 0)), open(int2(-1, 0))), metal::max(open(int2(0, 1)), open(int2(0, -1)))); };
         const float4 layer = marks.outline_width > 0.0F && !grounded ? source_over(inside, premultiply(float4(marks.outline), edge())) : inside;
         return layer * (surface.coverage * faded(marks.reach, view.distance(surface.position)));

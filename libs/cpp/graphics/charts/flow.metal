@@ -72,7 +72,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const float scale = metal::log2(flow.grain * metal::sqrt(metal::abs(flow.step[0] * flow.step[1])));
     const float share = metal::smoothstep(0.0F, 1.0F, metal::fract(scale));
     const float pitch = metal::exp2(metal::floor(scale)) * float(chart_flow_tile);
-    const auto noise = [&](const float2 place) __attribute__((always_inline)) {
+    const auto noise = [&](const float2 place) {
         const float2 turned = texel(place) / pitch;
         const float2 levels(tile.sample(repeating, turned).r, share > 0.0F ? tile.sample(repeating, 0.5F * turned).r : 0.5F);
         return 0.5F + metal::dot(levels - 0.5F, float2(1.0F - share, share)) / metal::length(float2(1.0F - share, share));

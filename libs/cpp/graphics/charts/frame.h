@@ -211,7 +211,7 @@ struct Interval {
     float2 gap;
     bool round;
 
-    [[gnu::always_inline]] static auto of(const chart_frame frame, const chart_interval held, const chart_edge edge) -> Interval {
+    static auto of(const chart_frame& frame, const chart_interval held, const chart_edge edge) -> Interval {
         const float2 low(held.low);
         const float2 high(held.high);
         const float2 half_gap = 0.5F * float2(edge.gap);
@@ -291,7 +291,19 @@ static inline auto shares_beside(const chart_frame frame, const float2 shares, c
 
 // --- [NUMBERS]
 
-static inline auto difference(const long number, const float2 origin) -> float { return float(number - long(origin.x) - long(origin.y)); }
+template <typename Integer>
+static inline auto difference(const Integer number, const float2 origin) -> float {
+#pragma METAL fp math_mode(safe)
+    const float coarse = (float(number) - origin.x) - origin.y;
+    const auto nearby = [&] {
+        const float2 whole = metal::trunc(origin);
+        const float2 fraction = origin - whole;
+        const auto bits = [](const float value) { return metal::abs(value) >= 0x1p64F ? 0UL : value < 0.0F ? 0UL - ulong(-value) : ulong(value); };
+        const long offset = metal::as_type<long>(ulong(number) - bits(whole.x) - bits(whole.y));
+        return (float(offset) - fraction.x) - fraction.y;
+    };
+    return metal::any(origin != 0.0F) && metal::abs(coarse) < 0x1p63F ? nearby() : coarse;
+}
 
 static inline auto difference(const float number, const float2 origin) -> float {
 #pragma METAL fp math_mode(safe)
@@ -319,8 +331,8 @@ static inline auto column_value(const chart_column column, const uint row) -> fl
     const uint before_end = column.capacity - column.first;
     const uint at = column.capacity == 0U ? column.first + row : row < before_end ? column.first + row : row - before_end;
     const float2 origin(column.origin);
-    const device uchar* const place = column.values + size_t(at) * column.stride;
     const auto read = [&]() -> float {
+        const device uchar* const place = column.values + size_t(at) * column.stride;
         switch (column.scalar) {
         case chart_scalar_constant:
             return column.number;
@@ -347,19 +359,19 @@ static inline auto column_value(const chart_column column, const uint row) -> fl
         case chart_scalar_uint32:
             return difference(long(*reinterpret_cast<const device uint*>(place)), origin);
         case chart_scalar_uint64:
-            return difference(long(*reinterpret_cast<const device ulong*>(place)), origin);
+            return difference(*reinterpret_cast<const device ulong*>(place), origin);
         }
     };
     const bool stated = column.count == 0U || row < column.count;
-    const bool held = column.scalar <= chart_scalar_row || column.present == nullptr || ((column.present[at >> 3U] >> (at & 7U)) & 1U) != 0U;
-    return stated && held ? read() : NAN;
+    const auto held = [&] { return column.scalar <= chart_scalar_row || column.present == nullptr || ((column.present[at >> 3U] >> (at & 7U)) & 1U) != 0U; };
+    return stated && held() ? read() : NAN;
 }
 
-[[gnu::always_inline]] static inline auto channel_colors(const chart_channel channel, const device field_knot* const knots) -> Value_colors {
+static inline auto channel_colors(const chart_channel channel, const device field_knot* const knots) -> Value_colors {
     return {channel.scale, channel.ranks, {{knots + channel.first, channel.knots, 0U}, channel.blend, field_measure_value}};
 }
 
-[[gnu::always_inline]] static inline auto channel_answer(const chart_channel channel, const device field_knot* const knots, const uint row) -> float4 {
+static inline auto channel_answer(const chart_channel channel, const device field_knot* const knots, const uint row) -> float4 {
     return channel_colors(channel, knots).at(column_value(channel.column, row));
 }
 

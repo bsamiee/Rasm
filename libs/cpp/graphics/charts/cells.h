@@ -323,7 +323,7 @@ struct Lattice {
 
     auto texel(const uint2 cell) const thread -> uint2 { return uint2((cell.x + held.first) % held.columns, cell.y); }
 
-    [[gnu::always_inline]] auto contour(const chart_frame frame, const int2 at, const chart_edge edge, const float shown, const float2 point) const thread -> Shape_contour {
+    auto contour(const chart_frame& frame, const int2 at, const chart_edge edge, const float shown, const float2 point) const thread -> Shape_contour {
         const auto page = [&](const float2 place) {
             const float2 share = shares(frame, place);
             return float2(chart_frame_point(frame, share.x, share.y));
@@ -382,7 +382,7 @@ static inline auto isoline_ink(const chart_isolines lines, const shading_value_s
 }
 
 template <typename Read, typename Join>
-[[gnu::always_inline]] static inline auto merged(const chart_lattice lattice, const uint2 cell, const Read read, const Join join) {
+static inline auto merged(const chart_lattice lattice, const uint2 cell, const Read read, const Join join) {
     const float2 share(lattice.merged);
     const auto across = [&](const uint row) {
         const auto own = read(uint2(cell.x, row));

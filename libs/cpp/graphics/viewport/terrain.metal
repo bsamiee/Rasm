@@ -48,7 +48,7 @@ struct Height_cell {
         const float4 across = weights(share.x);
         const float4 leaning = rates(share.x);
         const auto rowed = [&](const float4 weight) {
-            const auto row = [&](const int down) __attribute__((always_inline)) {
+            const auto row = [&](const int down) {
                 const uint start = uint(first.y + down) * side + uint(first.x);
                 return metal::dot(weight, float4(heights[start], heights[start + 1U], heights[start + 2U], heights[start + 3U]));
             };

@@ -29,8 +29,8 @@ struct Neighbor {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Bent>
-[[gnu::always_inline]] inline auto relief_at(
-    const Bent bent, const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const float4 center, const float height, const float reach, const int radius) -> Relief {
+inline auto relief_at(const Bent& bent, const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const float4 center, const float height, const float reach, const int radius)
+    -> Relief {
     constexpr uint pairs = 4U;
     const thread viewport::View& view = surfaces.view;
     const float depth = view.distance(center);

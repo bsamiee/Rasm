@@ -66,7 +66,7 @@ struct Line_source {
     constant viewport_level* levels;
 
     template <typename Visit>
-    [[gnu::always_inline]] auto each_line(const uint index, const Visit visit) const -> uint {
+    auto each_line(const uint index, const Visit& visit) const -> uint {
         return index < lines->edges ? of_edge(index, visit) : of_triangle(index - lines->edges, visit);
     }
 
@@ -91,7 +91,7 @@ private:
     }
 
     template <typename Visit>
-    [[gnu::always_inline]] auto of_edge(const uint index, const Visit visit) const -> uint {
+    auto of_edge(const uint index, const Visit& visit) const -> uint {
         const uint number = partition_point(0U, lines->bodies, [&](const uint at) { return topologies[at].first_edge <= index; }) - 1U;
         const device viewport_body& body = bodies[number];
         const device viewport_topology& topology = topologies[number];
@@ -126,7 +126,7 @@ private:
                 const int corner = sides.x == place ? 0 : sides.y == place ? 1 : 2;
                 const int far = (corner + 1) % 3;
                 const bool along = metal::all(triangle.points[corner] == start);
-                const auto cosine = [&](const int at) __attribute__((always_inline)) { return metal::dot(triangle.normals[at], view.toward_eye(triangle.points[at])); };
+                const auto cosine = [&](const int at) { return metal::dot(triangle.normals[at], view.toward_eye(triangle.points[at])); };
                 const float3 heading = triangle.points[far] - triangle.points[corner];
                 return {
                     safe_normalize(triangle.normals[corner] + triangle.normals[far]),
@@ -165,7 +165,7 @@ private:
     }
 
     template <typename Visit>
-    [[gnu::always_inline]] auto of_triangle(const uint index, const Visit visit) const -> uint {
+    auto of_triangle(const uint index, const Visit& visit) const -> uint {
         const uint number = partition_point(0U, lines->bodies, [&](const uint at) { return topologies[at].first_triangle <= index; }) - 1U;
         const device viewport_body& body = bodies[number];
         const device viewport_topology& topology = topologies[number];
@@ -186,10 +186,9 @@ private:
                     return each_corner([&](const int corner) { return plane.beyond(triangle.points[corner]); }) + (level.cut > 0U ? section.tolerance : 0.0F);
                 }
                 case viewport_field_facing:
-                    return each_corner([&](const int corner) __attribute__((always_inline)) { return metal::dot(triangle.normals[corner], view.toward_eye(triangle.points[corner])); });
+                    return each_corner([&](const int corner) { return metal::dot(triangle.normals[corner], view.toward_eye(triangle.points[corner])); });
                 case viewport_field_light:
-                    return each_corner(
-                        [&](const int corner) __attribute__((always_inline)) { return metal::dot(triangle.normals[corner], safe_normalize(light.xyz - light.w * triangle.points[corner])); });
+                    return each_corner([&](const int corner) { return metal::dot(triangle.normals[corner], safe_normalize(light.xyz - light.w * triangle.points[corner])); });
                 case viewport_field_attribute:
                     return topology.attributes != nullptr ? each_corner([&](const int corner) { return topology.attributes[body.triangles[3U * face + uint(corner)]]; }) : float3(NAN);
                 }
@@ -374,7 +373,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
     constant viewport_pen* const pens [[buffer(4)]],
     constant viewport_level* const levels [[buffer(5)]]) {
     const uint index = grid_index().x;
-    counts[index] = Line_source{bodies, topologies, lines, pens, levels}.each_line(index, [](const uint, const uint, const auto) {});
+    counts[index] = Line_source{bodies, topologies, lines, pens, levels}.each_line(index, [](const uint, const uint, const auto&) {});
 }
 
 [[kernel]] void viewport_line_room(
@@ -393,7 +392,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
     constant viewport_level* const levels [[buffer(7)]]) {
     const uint index = grid_index().x;
     const uint first = starts[index];
-    const auto written = [&](const uint rank, const uint count, const auto made) { each(Steps<viewport_most_steps>(count), [&](const uint at) { segments[first + rank + at] = made(at); }); };
+    const auto written = [&](const uint rank, const uint count, const auto& made) { each(Steps<viewport_most_steps>(count), [&](const uint at) { segments[first + rank + at] = made(at); }); };
     used > 0U && starts[index + 1U] > first ? void(Line_source{bodies, topologies, lines, pens, levels}.each_line(index, written)) : void();
 }
 
