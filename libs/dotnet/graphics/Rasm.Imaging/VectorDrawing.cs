@@ -62,6 +62,10 @@ public sealed record VectorMeshPoint(Complex Position, Unicolour Color) {
 public closed record VectorPaint {
     [Description("Units of the paint to units of the shape")] public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
     [Description("Color multiplied into the paint, its alpha the paint's opacity")] public Unicolour Tint { get; init; } = Css.White;
+    [Description("On a page of inks the RGB channels hold the first three tints. Each paint here supplies the next three with the same geometry and opacity. Missing tints leave paper bare")]
+    public Seq<VectorPaint> LaterInks { get; init; }
+    [Description("Plates left untouched where this paint has zero tint, one bit per ink starting at the low bit")]
+    public byte Overprint { get; init; }
 
     public sealed record Solid(Unicolour Color) : VectorPaint;
 
@@ -354,12 +358,13 @@ public closed record VectorDrawing {
 }
 
 public enum VectorReading {
-    [Description("Premultiplied color")] Ink,
+    [Description("Premultiplied color on a page of light, or the first four separations on a page of inks")] Ink,
     [Description("Share of each pixel the drawing covers, whatever its opacity")] Coverage,
     [Description("Pixels to the nearest edge, negative inside, then the direction out of the shape, then coverage")] Distance,
     [Description("Distance in three channels, for a map read larger than it was drawn")] MultichannelDistance,
     [Description("Place in the stroke a pixel lies on: distance along its path, pixels from its middle, negative on the left, half its width in pixels, and its heading in radians")] Stroke,
     [Description("Whole number of the topmost shape, whatever its paint, 0 on empty ground")] Shape,
+    [Description("Separations of inks five to eight, one tint per channel, with unused channels at zero")] LaterInks,
 }
 
 [Description("A drawing laid on a sheet, and the picture that shows it")]
@@ -370,6 +375,11 @@ public sealed record VectorView(VectorDrawing Drawing, PixelExtent Extent) : Pic
     [Description("Where the origin of the drawing lands on the sheet, from its top left corner")] public (UnitsNet.Length X, UnitsNet.Length Y) Origin { get; init; }
     [Description("Pixels of the sheet to pixels of the picture, perspective included")] public Matrix4x4 Projection { get; init; } = Matrix4x4.Identity;
     public ColorEncoding Encoding { get; init; } = ColorEncoding.Srgb;
+    [Description("Process inks that come before the spot inks. With neither, the page holds light")]
+    public VectorProcess Process { get; init; }
+    [Description("Number of spot inks after the process inks, up to eight inks in all")]
+    public byte SpotInks { get; init; }
+    public int InkCount => (int)Process + SpotInks;
     [Description("Pixels an outline may leave its curve by, the finest step at 0")] public float Flatness { get; init; }
     [Description("Amplitude of the noise that hides the steps of a gradient")] public float Dither { get; init; }
     [Description("Pixels from an edge at which a distance ends, more than 0 to read one. A stroke is read as far beside its line. Edges as far beside the view count")] public float Reach { get; init; }
@@ -387,6 +397,6 @@ public sealed record VectorView(VectorDrawing Drawing, PixelExtent Extent) : Pic
     [Description("The drawing in color, or what else is read of it at each pixel")]
     public Picture Picture(VectorReading reading = VectorReading.Ink) {
         Picture shown = new Picture.Generated(Extent, this with { Reading = reading });
-        return reading is VectorReading.Ink ? shown.Converted(Page, Encoding) : shown;
+        return reading is VectorReading.Ink && InkCount is 0 ? shown.Converted(Page, Encoding) : shown;
     }
 }

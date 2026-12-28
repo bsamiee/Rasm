@@ -205,7 +205,7 @@ public closed class Picture : KernelResource {
             },
             Generated { Generator: TableSlice slice } => slice.Table.Content,
             Generated { Generator: VectorView view } => view.Reading switch {
-                VectorReading.Ink => new PixelContent.Colors(AlphaConvention.Associated, Some(view.Page)),
+                VectorReading.Ink when view.InkCount is 0 => new PixelContent.Colors(AlphaConvention.Associated, Some(view.Page)),
                 VectorReading.Shape => new PixelContent.Values { Whole = true },
                 _ => s_values,
             },
