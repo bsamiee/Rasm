@@ -45,7 +45,7 @@ typedef struct ROLE(substance, 0.1F) material_compound {
 
 // --- [OPTICS]
 
-static inline auto turbid(const metal_surface_properties surface, const float3 absorption, const float scattering) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto turbid(const metal_surface_properties surface, const float3 absorption, const float scattering) -> metal_surface_properties {
     const auto clouded = [&] {
         const float whole = 1.0F + scattering;
         const Pigment added{Band_spectrum::reflecting(absorption), scattering};
@@ -59,12 +59,19 @@ static inline auto turbid(const metal_surface_properties surface, const float3 a
     return scattering > 0.0F || metal::any(absorption > 0.0F) ? clouded() : surface;
 }
 
-static inline auto refaced(const metal_surface_properties surface, const float roughness, const float share) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto refaced(const metal_surface_properties surface, const float roughness, const float share) -> metal_surface_properties {
     const float bare = share * (1.0F - surface.coat.a);
     return with<&metal_surface_properties::roughness, &metal_surface_properties::haze_roughness, &metal_surface_properties::coat_roughness>(surface,
-        metal::mix(surface.roughness, roughness, bare),
-        metal::mix(surface.haze_roughness, metal::max(surface.haze_roughness, roughness), bare),
-        metal::mix(surface.coat_roughness, roughness, share * surface.coat.a));
+        mixed_roughness(surface.roughness, roughness, bare),
+        mixed_roughness(surface.haze_roughness, metal::max(surface.haze_roughness, roughness), bare),
+        mixed_roughness(surface.coat_roughness, roughness, share * surface.coat.a));
+}
+
+[[gnu::always_inline]] static inline auto dulled(const metal_surface_properties surface, const float added, const float share) -> metal_surface_properties {
+    const float bare = share * (1.0F - surface.coat.a);
+    const auto rougher = [&](const float own, const float part) { return mixed_roughness(own, metal::min(own + added, 1.0F), part); };
+    return with<&metal_surface_properties::roughness, &metal_surface_properties::haze_roughness, &metal_surface_properties::coat_roughness>(
+        surface, rougher(surface.roughness, bare), rougher(surface.haze_roughness, bare), rougher(surface.coat_roughness, share * surface.coat.a));
 }
 
 // --- [UNEVENNESS]
@@ -75,7 +82,7 @@ static inline auto uneven(const Surface_location at, const float patch, const fl
 
 // --- [COMPOUND]
 
-inline auto material_compound::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_compound::operator()(const Surface_state held) const -> Surface_state {
     const metal_surface_properties host = held.surface;
     const auto filled = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius>(
         host, float4(float3(color), 1.0F), float4(host.conductor.rgb, 0.0F), float4(float3(color), scattered), float4(float3(radius), 0.0F));
@@ -96,7 +103,7 @@ inline auto material_compound::operator()(const Surface_state held) const -> Sur
             &metal_surface_properties::coat_darkening>(bed, float4(1.0F), ior, roughness, float2(0.0F), 1.0F);
         return held.with<&Surface_state::surface, &Surface_state::glint_density, &Surface_state::glint_roughness>(sealed, flake.share / (flake.size * flake.size), flake.roughness);
     };
-    return (flake.share > 0.0F ? flaked() : held.with<&Surface_state::surface>(face)).with<&Surface_state::hardness>(hardness);
+    return (flake.share > 0.0F ? flaked() : held.with<&Surface_state::surface>(face)).with<&Surface_state::conductor, &Surface_state::hardness>(Band_spectrum(), hardness);
 }
 
 #endif

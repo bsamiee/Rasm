@@ -43,7 +43,7 @@
         "antiozonant": { "source": "Color assumed", "color": [0.085, 0.052, 0.028], "hiding": 0.55, "roughness": 0.5, "cover": 0.35, "patch": 0.06, "contrast": 0.8, "seed": 4 }
     },
     "material_abrasion": {
-        "handled": { "source": "Assumed", "passes": [{ "wear": 2e-6, "grit": 1500.0, "hardness": 0.35, "bridging": 0.002, "pad": 0.035, "unevenness": 0.6, "seed": 8 }], "load": 1.0 },
-        "sanded_layers": { "source": "Assumed", "passes": [{ "cut": 4e-5, "grit": 220.0, "hardness": 0.95, "bridging": 0.01, "seed": 9 }], "load": 1.0 }
+        "handled": { "source": "Assumed", "passes": [{ "removal": 2e-6, "reference": 0.2, "grit": 1500.0, "hardness": 0.35, "bridging": 0.002, "pad": 0.035, "unevenness": 0.6, "seed": 8 }], "load": 1.0 },
+        "sanded_layers": { "source": "Assumed", "passes": [{ "removal": 4e-5, "bite": 0.07, "roughness": 0.5, "grit": 220.0, "hardness": 0.95, "bridging": 0.01, "seed": 9 }], "load": 1.0 }
     }
 }

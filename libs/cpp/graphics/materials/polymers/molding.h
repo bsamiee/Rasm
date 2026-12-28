@@ -149,7 +149,7 @@ inline auto material_molding::sink() const -> float {
     return 3.0F * shrinkage * (1.0F - packing) * excess;
 }
 
-inline auto material_molding::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_molding::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.site;
     const float pixel = at.footprint();
     const Dual_vector<2, 2> position{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}};
@@ -158,19 +158,25 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
     // --- [SHAPE]
 
     const auto sunken = [&] {
-        const Dual<2> across = plane_axis(at, bearing(ribs.turn)) - 0.5F * ribs.pitch;
-        return Crease_profile{wall + 0.5F * ribs.thickness, ribs.pitch}(across) * -sink();
+        const Repeating_guide standing = straight_guide(at, ribs.turn, float2(ribs.pitch, 0.0F), held.period);
+        return Crease_profile{wall + 0.5F * ribs.thickness, standing.step.x}(standing.path.along - 0.5F * standing.step.x) * -sink();
     };
     const auto parted = [&] {
-        const Strand_guide line = straight_guide({at.point - float3(float2(split.center), 0.0F), at.dx, at.dy}, split.turn);
+        const Surface_location beside = at.moved(float3(float2(split.center), 0.0F), -1.0F);
         const auto squeezed = [&](const Dual<2> from, const float odd) {
             const Dual<2> ragged = uneven(at, straying * metal::max(split.gap, pixel), split.torn, branch(seed, 3U));
             return mound(from, split.gap, pixel) * (split.flash * ragged) + (coverage(-from, split.gap) * (1.0F - 2.0F * odd) + odd) * split.mismatch;
         };
-        const auto ended = [&] { return squeezed(line.across, 0.0F) * coverage(abs(line.along) - 0.5F * split.length, 2.0F * split.gap); };
+        const auto ended = [&] {
+            const Strand_guide line = straight_guide(beside, split.turn);
+            return squeezed(line.across, 0.0F) * coverage(abs(line.along) - 0.5F * split.length, 2.0F * split.gap);
+        };
         const auto repeated = [&] {
-            const float index = metal::floor(line.across.value / split.spacing);
-            return squeezed(line.across - (index + 0.5F) * split.spacing, float(int(index) & 1));
+            const float halves = split.mismatch != 0.0F ? 2.0F : 1.0F;
+            const Repeating_guide lines = straight_guide(beside, split.turn, float2(0.0F, halves * split.spacing), held.period);
+            const float spacing = lines.step.y / halves;
+            const float index = metal::floor(lines.path.across.value / spacing);
+            return squeezed(lines.path.across - (index + 0.5F) * spacing, float(int(index) & 1));
         };
         return split.length > 0.0F ? ended() : repeated();
     };
@@ -205,24 +211,24 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
         const float strength = unit_draws(as_type<uint>(int(metal::rint(front.value))), seed, 2U).x;
         const Dual<2> stall = (cospi(front * 2.0F) + 1.0F) * (0.5F * strength);
         const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + hidden(front, M_PI_F * M_PI_F / 6.0F, seen.value);
-        return so.with<&Surface_state::surface>(refaced(so.surface, 1.0F, dulling * metal::mix(0.125F, stall.value * stall.value, seen.value))).raised(relief * ripple);
+        return so.with<&Surface_state::surface>(dulled(so.surface, dulling, metal::mix(0.125F, stall.value * stall.value, seen.value))).raised(relief * ripple);
     };
     const auto welded = [&](const Surface_state so) {
         const float lost = weld_loss * weld.value;
         const auto turned = with<&metal_surface_properties::conductor>(so.surface, float4(so.surface.conductor.rgb, so.surface.conductor.a * (1.0F - lost)));
-        return so.with<&Surface_state::surface, &Surface_state::glint_density>(refaced(turned, 1.0F, 0.25F * lost), so.glint_density * (1.0F - lost)).raised(weld * -weld_depth);
+        return so.with<&Surface_state::surface, &Surface_state::glint_density>(dulled(turned, 0.25F * weld_loss, weld.value), so.glint_density * (1.0F - lost)).raised(weld * -weld_depth);
     };
     const auto silvered = [&](const Surface_state so) {
         const Strand_contact streaks = splay.contact(round_guide(at, float2(gates[0].position)));
         return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), silvering * streaks.coverage())).raised(streaks.height);
     };
     const auto jetted = [&](const Surface_state so) {
-        const Strand_guide path = straight_guide({at.point - float3(float2(gates[0].position), 0.0F), at.dx, at.dy}, jet.turn);
+        const Strand_guide path = straight_guide(at.moved(float3(float2(gates[0].position), 0.0F), -1.0F), jet.turn);
         const Dual<2> phase = path.along * (2.0F / jet.fold);
         const Dual<2> steep = cospi(phase) * (math_tau * jet.swing / jet.fold);
         const Dual<2> beside = abs((path.across - cospi(phase - 0.5F) * jet.swing) / sqrt(1.0F + squared(steep))) - 0.5F * jet.width;
         const Dual<2> shot = coverage(-path.along) * coverage(path.along - jet.length, jet.fold);
-        return so.with<&Surface_state::surface>(refaced(so.surface, 1.0F, jet.dulling * (coverage(beside) * shot).value)).raised(mound(beside, weld_width, pixel) * shot * -weld_depth);
+        return so.with<&Surface_state::surface>(dulled(so.surface, jet.dulling, (coverage(beside) * shot).value)).raised(mound(beside, weld_width, pixel) * shot * -weld_depth);
     };
 
     // --- [MARKS]
@@ -233,14 +239,15 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
             const Dual<2> from = length(position - float2(inlet.position));
             const Dual<2> stub = scar.radius > 0.0F ? coverage(from - scar.radius, 0.25F * scar.radius) : Dual<2>();
             const Dual<2> tooth = scar.raggedness > 0.0F ? 1.0F + undulation(at, float3(0.5F * scar.radius), branch(seed, 16U + index)) * (0.5F * scar.raggedness) : Dual<2>(1.0F);
-            const auto halo = refaced(so.surface, 1.0F, scar.dulling * mound(from, scar.blush, pixel).value);
+            const auto halo = dulled(so.surface, scar.dulling, mound(from, scar.blush, pixel).value);
             return so.with<&Surface_state::surface>(turbid(halo, float3(0.0F), scar.raggedness * stub.value)).raised(stub * tooth * scar.height);
         };
         return inlet.rate > 0.0F ? scarred() : so;
     };
     const auto pushed = [&](const Surface_state so) {
+        const float2 pitch = Lattice_repeat::fitted(held.period, float2(ejectors.pitch)).pitch;
         const auto placed = position - float2(ejectors.origin);
-        const Dual<2> from = length(placed - metal::rint(placed.value() / float2(ejectors.pitch)) * float2(ejectors.pitch)) - ejectors.radius;
+        const Dual<2> from = length(placed - metal::rint(placed.value() / pitch) * pitch) - ejectors.radius;
         const float bruised = ejectors.bruise * mound(from, 0.5F * ejectors.radius, pixel).value;
         return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), bruised))
             .raised(coverage(from, ejectors.clearance) * ejectors.step + mound(from, ejectors.clearance, pixel) * ejectors.fin);
@@ -250,7 +257,7 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
         const auto opened = [&] {
             const Dual<2> inside = pin.radius - length(position - float2(pin.position));
             const auto cut = with<&metal_surface_properties::opacity>(so.surface, so.surface.opacity * (1.0F - coverage(-inside).value));
-            return so.with<&Surface_state::surface, &Surface_state::edge>(cut, max(so.edge, inside));
+            return so.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::boundary_distance>(cut, max(so.edge, inside), metal::min(so.boundary_distance, metal::abs(inside.value)));
         };
         return pin.radius > 0.0F ? opened() : so;
     };
