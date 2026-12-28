@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Looks;
 using Rasm.Editing;

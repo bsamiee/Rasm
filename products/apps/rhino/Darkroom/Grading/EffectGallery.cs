@@ -75,7 +75,7 @@ internal static class EffectGallery {
                 Terms = [text],
             }]
             : [
-                .. Cards(new Key.Named(nameof(Looks.Look.Stack)), Wording.Write(culture, "Strip.RenderLooks"), found.Looks, static look => PanelInterface.KeyOf(look.Id),
+                .. Cards(new Key.Named(nameof(Looks.Look.Stack)), Wording.Write(culture, "Strip.RenderLooks"), found.Looks, static look => Item.KeyOf(look.Id),
                     static (state, look) => state.Picture.Frame.Bind(frame => LookLibrary.ForFrame(look, state.Stack, frame).ToOption())
                         .Map<PicturePreview>(static stack => new PicturePreview.Chain(stack)),
                     static (state, look) => ApplyLook(state, look),
@@ -96,7 +96,7 @@ internal static class EffectGallery {
                         .Map(count => Wording.Write(culture, "Picture.ExistingEffects", ("count", count)))),
                     [Row.Run<Workspace>(Wording.Write(culture, "Picture.FamilyLay", ("family", group.Family.Caption)), state =>
                         TestStrip.Open(state, new StripSource.Family(group.Family)) >> CloseSearch(state, query)).Styled(icon: Overlays.IconFor("Strip"))])),
-                .. Cards(new Key.Named(nameof(Looks.Look.Single)), Wording.Write(culture, "Picture.EffectPresets"), found.Presets, static look => PanelInterface.KeyOf(look.Id),
+                .. Cards(new Key.Named(nameof(Looks.Look.Single)), Wording.Write(culture, "Picture.EffectPresets"), found.Presets, static look => Item.KeyOf(look.Id),
                     static (state, look) => TrialPreview(state, look.Effect),
                     ApplyPreset,
                     (state, look) => Face(state, look, look.Name, look.Effect, Some(look.Effect.Kind.Name).Filter(name => !string.Equals(name, look.Name, StringComparison.Ordinal)))),

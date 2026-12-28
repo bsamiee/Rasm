@@ -106,7 +106,7 @@ internal static class SceneLighting {
         => (from viewport in Optional(state.Document.Views.ActiveView?.ActiveViewport)
             from facing in Conversions.Present(viewport.GetCameraFrame(out Plane view) && view.IsValid, view)
             where CanEdit(state.Value)
-            select state.Value.SceneLights.Filter(static light => light.Editable).Choose(light => state.Under(PanelInterface.KeyOf(light.Id),
+            select state.Value.SceneLights.Filter(static light => light.Editable).Choose(light => state.Under(Item.KeyOf(light.Id),
                     workspace => workspace.SceneLights.Find(row => row.Id == light.Id),
                     static (workspace, next) => Edited(workspace, workspace.SceneLights.Map(row => row.Id == next.Id ? next : row).Strict()))
                 .Map(held => held.Grips(facing, sized: state.Value.View.SceneLight == Some(light.Id))))
@@ -125,10 +125,10 @@ internal static class SceneLighting {
         ("Add", static doc => IO.pure(Seq((Command: "PointLight", Style: LightStyle.WorldPoint), (Command: "Spotlight", Style: LightStyle.WorldSpot), (Command: "RectangularLight", Style: LightStyle.WorldRectangular),
                 (Command: "LinearLight", Style: LightStyle.WorldLinear), (Command: "DirectionalLight", Style: LightStyle.WorldDirectional))
             .Map(row => new Addition(Word(row.Style.ToString()), _ =>
-                from before in Lights.Read(doc)
+                from before in Lights.Read(doc).Map(static lights => toHashSet(lights.Map(static light => light.Id)))
                 from placed in new Macro(row.Command, []).Completed(doc)
                 from after in Lights.Read(doc)
-                from focused in Focus(doc, after.Map(static light => light.Id).Find(id => !before.Exists(held => held.Id == id)))
+                from focused in Focus(doc, after.Map(static light => light.Id).Find(id => !before.Contains(id)))
                 select unit)).Strict())),
         ("Setup", static doc => LightingSetups.Offered(doc).Map(setups => setups.Filter(static row => row.Setup.Lights.Map(static lights => !lights.IsEmpty).IfFail(false))
             .Map(row => new Addition(row.Title, side => IO.lift(row.On(side).Lights).Bind(lights => Rigged(doc, lights))) { Terms = row.Terms, Sided = true }).Strict())),
@@ -165,10 +165,8 @@ internal static class SceneLighting {
 
     private static IO<Unit> Saved(RhinoDoc doc)
         => from stood in Surrounded(doc, "PickLit")
-           from lights in LightRig.Standing(doc, stood.Subject, stood.Facing)
-           from shining in IO.lift(Fault.Unless(!lights.IsEmpty, RhinoReason.Missing, nameof(LightRig)))
-           from gamma in Lights.PreProcessGamma(doc)
-           from kept in LightingSetups.Added(doc, Word("Setup"), LightingSetup.Around(lights, gamma))
+           from setup in LightingSetup.Around(doc, stood.Subject, stood.Facing)
+           from kept in LightingSetups.Added(doc, Word("Setup"), setup)
            select kept;
 
     // --- [EDITS]
@@ -210,10 +208,10 @@ internal static class SceneLighting {
         };
 
     private static IO<T> Kept<T>(RhinoDoc doc, IO<T> work)
-        => from before in Lights.Read(doc)
+        => from before in Lights.Read(doc).Map(static lights => toHashMap(lights.Map(static light => (light.Id, light))))
            from done in work
            from after in Lights.Read(doc)
-           let edited = after.Choose(light => before.Find(held => held.Id == light.Id && held != light).Map(held => (Before: held, After: light))).Strict()
+           let edited = after.Choose(light => before.Find(light.Id).Filter(held => held != light).Map(held => (Before: held, After: light))).Strict()
            let alone = edited.Filter(static row => row.Before.Solo != row.After.Solo).Strict()
            from kept in (alone.IsEmpty ? edited : alone).IterM(row => HistoryOf(doc, row.After, "Edit").Commit(Fields(row.Before).Diff(Fields(row.After))).Map(static _ => unit))
            select done;
@@ -234,13 +232,14 @@ internal static class SceneLighting {
     private static IO<LightState> Selected(RhinoDoc doc, Option<PointEdit> edit = default)
         => from lights in Lights.Read(doc).Map(held => held.Filter(light => light.Editable && edit.ForAll(asked => asked.Fits(light))).Strict())
            from offered in IO.lift(lights.IsEmpty ? Wording.Reason(LocalText.Culture, "Command.Empty") : Fin.Succ(unit))
+           let available = toHashMap(lights.Map(static light => (light.Id, light)))
            from light in Prompt.Of(Word(edit.Map(static asked => asked.Pick).IfNone("PickLight")), new ObjectRequest(ObjectType.Light) {
                Scope = SelectionScope.None,
                PreSelect = false,
                DeselectAllBeforePostSelect = false,
                UnselectObjectsOnExit = true,
-               Filter = Some<GetObjectGeometryFilter>((item, _, _) => lights.Exists(held => held.Id == item.Id)),
-           }, refs => IO.lift(refs.Head.Bind(held => lights.Find(light => light.Id == held.ObjectId)).ToFin(Fault.Of(RhinoReason.Unwritable, nameof(LightObject)))))
+               Filter = Some<GetObjectGeometryFilter>((item, _, _) => available.ContainsKey(item.Id)),
+           }, refs => IO.lift(refs.Head.Bind(held => available.Find(held.ObjectId)).ToFin(Fault.Of(RhinoReason.Unwritable, nameof(LightObject)))))
                .Offering(lights.Map(held => (Named(held), new Func<RhinoDoc, IO<LightState>>(_ => IO.pure(held))))).Ask(doc)
            select light;
 
@@ -288,10 +287,10 @@ internal static class SceneLighting {
             .Styled(arrangement: new Arrangement.List { ExpandSelection = true }) with {
             Ordered = false,
             Removable = false,
-            Identity = Some<Func<LightState, Key>>(static light => PanelInterface.KeyOf(light.Id)),
+            Identity = Some<Func<LightState, Key>>(static light => Item.KeyOf(light.Id)),
             Selected = new Field<Workspace, Option<Key>>(
                 Property.Of(static (Workspace workspace) => workspace.View.SceneLight, static (workspace, light) => workspace with { View = workspace.View with { SceneLight = light } })
-                    .Mapped(static id => id.Map(PanelInterface.KeyOf), static key => key.Traverse(PanelInterface.IdOf).As())),
+                    .Mapped(static id => id.Map(static value => Item.KeyOf(value)), static key => key.Traverse(PanelInterface.IdOf).As())),
             Added = Row.Run<Workspace>(Word("Add"), static workspace => Editable(workspace).Map(_ =>
                 from groups in s_additions.MapM(addition => addition.Offered(workspace.Document).Map(rows => rows.Map(row => (Section: Conversions.Present(addition.Verb is not "Add", Word(addition.Verb)), Row: row))))
                 let offered = groups.Flatten().Strict()

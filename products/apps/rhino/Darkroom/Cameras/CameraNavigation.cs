@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Darkroom.Queue;
 using Rasm.Editing;
@@ -72,7 +71,7 @@ internal static class CameraNavigation {
         Option<CameraPlayback> preview = workspace.View.CameraPlayback.Filter(play => play.Entry == entry.Id);
         return [
             Frame(workspace, entry, series, preview),
-            .. PanelLayout.Settings(workspace.View, preview.IsSome ? [s_speed] : Settings, PanelInterface.KeyOf(entry.Id), CameraRows.Words, RhinoQuantities.Of(workspace.Document),
+            .. PanelLayout.Settings(workspace.View, preview.IsSome ? [s_speed] : Settings, Item.KeyOf(entry.Id), CameraRows.Words, RhinoQuantities.Of(workspace.Document),
                 Some<Func<string, Func<WorkspaceView, Fin<WorkspaceView>>, IO<Unit>>>((_, change) => Set(workspace.Document, change))),
             preview.Match<View>(
                 Some: lease => new View.Flex(PhysicalAxis.Horizontal,
@@ -85,7 +84,7 @@ internal static class CameraNavigation {
     internal static Bound<int> Standing(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview = default) {
         int frame = (preview.Map(static lease => lease.Presented.Value).Filter(static at => at >= 0)
             || workspace.View.CameraFrame.Filter(held => held.Entry == entry.Id).Map(static held => held.Frame)).IfNone(0);
-        return Bound.OnCommit(new Key.Named("Camera.Frame").Under(PanelInterface.KeyOf(entry.Id)), Wording.Write(LocalText.Culture, "Camera.Frame"), int.Clamp(frame, 0, series.Count - 1) + 1,
+        return Bound.OnCommit(new Key.Named("Camera.Frame").Under(Item.KeyOf(entry.Id)), Wording.Write(LocalText.Culture, "Camera.Frame"), int.Clamp(frame, 0, series.Count - 1) + 1,
             next => preview.Map(lease => lease.Held(motion => motion.Seek(lease.Motion.Track.Length * lease.Motion.Share(next - 1))))
                 .IfNone(() => Seek(workspace.Document, entry, next - 1))) with {
             Domain = new Domain<int>.Measured(Scale.Count.Within(1d, int.Max(2, series.Count))),
@@ -114,12 +113,12 @@ internal static class CameraNavigation {
     }
 
     private static Timeline<ScheduledCue> KeyTimeline(Workspace workspace, QueuedRender entry, AnimationKind.Keyframes keys, int frames, Bound<int> playhead, bool playing) {
-        Key key = new Key.Named(nameof(KeyTimeline)).Under(PanelInterface.KeyOf(entry.Id));
+        Key key = new Key.Named(nameof(KeyTimeline)).Under(Item.KeyOf(entry.Id));
         SequenceDomain.Sampled domain = SequenceDomain.Sampled.Validated(int.Max(2, frames), first: 1).ThrowIfFail();
         SequenceCoordinates<int> numbers = domain.Indices<int>();
         Seq<int> cuts = KeyPlanSnapshot.Cuts(workspace, entry.Id);
         Seq<Lane<ScheduledCue>> lanes = [new Lane<ScheduledCue>(key, playhead.Name, Schedule(entry.Series)) { Locked = playing }];
-        Key Identity(ScheduledCue cue) => PanelInterface.KeyOf(cue.Cue.Occurrence).Under(key);
+        Key Identity(ScheduledCue cue) => Item.KeyOf(cue.Cue.Occurrence).Under(key);
         return new(domain.Track().ThrowIfFail(), playing
             ? Bound.ReadOnly(key, playhead.Name, lanes)
             : Bound.OnCommit(key, playhead.Name, lanes, next => next.Head.Map(lane => CameraMotion.Placed(workspace, entry, keys, lane.Items)).IfNone(unitIO)),

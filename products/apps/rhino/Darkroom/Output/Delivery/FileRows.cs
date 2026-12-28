@@ -171,7 +171,7 @@ internal static class FileRows {
                 OutputTarget.Layered => "Files.Color.IntegerLayers",
                 OutputTarget.Flat or OutputTarget.Exr => target.BitDepth.Levels.IsNone ? "Files.Color.Linear" : "Files.Color.Display",
             })) { Role = TypeRole.Note }),
-            .. PanelLayout.Settings(target, target.Settings, PanelInterface.KeyOf(target.Recipe), Wording.Catalog.Scoped("Files.Setting"), format,
+            .. PanelLayout.Settings(target, target.Settings, Item.KeyOf(target.Recipe), Wording.Catalog.Scoped("Files.Setting"), format,
                 Conversions.Present<Func<string, Func<OutputTarget, Fin<OutputTarget>>, IO<Unit>>>(!busy, Update)),
         ]) {
             Key = new Key.Named(target.Recipe.ToString("N")),

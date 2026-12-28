@@ -121,17 +121,14 @@ internal static class MaterialGallery {
         => from stand in Viewports.With(state.Document, ViewportTarget.Active, view => IO.lift(() => (
                Target: new RigTarget.Fixed(view.Viewport.CameraTarget, Quantities.As(UnitsNet.Length.FromMeters(1d), state.Document.ModelUnits)),
                Basis: new RigBasis.View(view.Viewport.Id))))
-           from lights in LightRig.Standing(state.Document, stand.Target, stand.Basis)
-           from shining in IO.lift(Fault.Unless(!lights.IsEmpty, RhinoReason.Missing, nameof(LightRig)))
-           from gamma in Lights.PreProcessGamma(state.Document)
-           let setup = LightingSetup.Around(lights, gamma)
+           from setup in LightingSetup.Around(state.Document, stand.Target, stand.Basis)
            from shown in Asking(state, query => query with { Lighting = Some(setup) })
            select shown;
 
     internal static Fin<IO<Unit>> Dropped(StudioState state, DataTransfer transfer)
         => transfer switch {
             SKData picture => Pasted(state, picture),
-            Seq<FileSystemInfo> files => files.Traverse(static file => FilePath.From(file.FullName)).As().Map(paths => paths switch {
+            Seq<FileSystemInfo> files => FilePath.From(files).Map(paths => paths switch {
                 [var file] when IsPhoto(file) => Looking(state, file),
                 _ => MaterialFiles.Import(state, paths),
             }),

@@ -33,7 +33,7 @@ namespace Darkroom.Cameras;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record KeyPlanCue(ScheduledCue Stop, Point3d Eye) {
-    internal Key KeyIn(QueuedRender entry) => PanelInterface.KeyOf(Stop.Cue.Occurrence).Under(new Key.Named(nameof(KeyPlanCue)).Under(PanelInterface.KeyOf(entry.Id)));
+    internal Key KeyIn(QueuedRender entry) => Item.KeyOf(Stop.Cue.Occurrence).Under(new Key.Named(nameof(KeyPlanCue)).Under(Item.KeyOf(entry.Id)));
 
     internal IO<Unit> Visit(Workspace workspace, QueuedRender entry, Seq<KeyPlanCue> nearby) {
         IO<Unit> Seek(KeyPlanCue cue) => CameraNavigation.Seek(workspace.Document, entry, cue.Stop.Cue.Occurrence);
@@ -65,7 +65,7 @@ internal sealed record KeyPlanSnapshot(KeyPlanSnapshot.Site Model, Option<Camera
 
     // --- [READINGS]
 
-    internal static Key KeyOf(Option<Guid> entry) => entry.Map(PanelInterface.KeyOf).IfNone(s_live);
+    internal static Key KeyOf(Option<Guid> entry) => entry.Map(static value => Item.KeyOf(value)).IfNone(s_live);
 
     internal static Seq<int> Cuts(Workspace workspace, Guid entry)
         => Held(workspace).Bind(static plan => plan.Selection).Filter(held => held.Entry.Id == entry).Map(static held => held.Motion.Cuts).IfNone([]);
@@ -118,7 +118,7 @@ internal sealed record KeyPlanSnapshot(KeyPlanSnapshot.Site Model, Option<Camera
                from site in kept.Match(Some: static plan => IO.pure(plan.Model), None: () => ReadSite(doc))
                let units = site.Units.Length
                let located = (key.Views.IsEmpty ? key.Live.Map(static camera => (Key: s_live, Camera: camera)).ToSeq()
-                   : cameras.Map(static row => (Key: PanelInterface.KeyOf(row.Entry.Id), Camera: row.View))).Map(row => (row.Key, Camera: row.Camera.In(units))).Strict()
+                   : cameras.Map(static row => (Key: Item.KeyOf(row.Entry.Id), Camera: row.View))).Map(row => (row.Key, Camera: row.Camera.In(units))).Strict()
                let selected = from row in cameras.Find(row => key.Moving == Some(row.Entry.Id))
                               from motion in row.Motion
                               select (row.Entry, Motion: motion.Map(view => row.Entry.OutputCamera(view).Map(sized => sized.In(units))))

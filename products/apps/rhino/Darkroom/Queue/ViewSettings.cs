@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Drawing;
 using Darkroom.Looks;
 using Darkroom.Pictures;

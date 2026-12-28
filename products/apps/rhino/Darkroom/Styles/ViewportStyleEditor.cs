@@ -189,7 +189,7 @@ internal static class ViewportStyleEditor {
     private static View Drawn(Workspace workspace, ViewportComparison comparison, StyleVariation active, PhysicalAxis axis, Form<Workspace> form) {
         CultureInfo culture = form.State.Format.Culture;
         StateScope<Workspace, StyleVariation> scope = new(state => state.View.ViewportComparison.Bind(styles => styles.Active(state)).Filter(draft => draft.Id == active.Id)) {
-            Key = PanelInterface.KeyOf(active.Id),
+            Key = Item.KeyOf(active.Id),
             Language = (Wording.Catalog, culture),
             Write = Some<Func<Workspace, StyleVariation, Fin<Workspace>>>(static (state, next) => Drafted(state, next)),
         };
@@ -236,7 +236,7 @@ internal static class ViewportStyleEditor {
             Row.Run<Workspace>(Wording.Write(culture, "Style.Discard"), state => ViewportComparison.Discard(state.Document, active)) with { Shown = _ => active.HasEdits || !saved },
             Row.Run<Workspace>(Wording.Write(culture, "Style.Forget"), state => comparison.Forget(state.Document, active)) with { Shown = _ => saved },
             new Group<Workspace>(comparison.Registered.Map<Row<Workspace>>(mode => Row.Run<Workspace>(mode.Name, _ => DisplayModes.Remove(comparison.Owner, mode.Id)) with {
-                Key = PanelInterface.KeyOf(mode.Id),
+                Key = Item.KeyOf(mode.Id),
                 Emphasis = Emphasis.Destructive,
             })) {
                 Name = Wording.Write(culture, "Style.Registered"),

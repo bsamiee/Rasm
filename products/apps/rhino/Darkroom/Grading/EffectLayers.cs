@@ -79,8 +79,8 @@ internal sealed record EffectDifference(Workspace Room, Effect Effect, bool Emph
 
 internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : View.Component {
     private closed record Layer(Key Identity) {
-        internal sealed record Graded(Effect Effect) : Layer(PanelInterface.KeyOf(Effect.Id));
-        internal sealed record Captured(RenderGuide Guide) : Layer(PanelInterface.KeyOf(Guide.Channel.Id).Under(new Key.Named(nameof(Captured))));
+        internal sealed record Graded(Effect Effect) : Layer(Item.KeyOf(Effect.Id));
+        internal sealed record Captured(RenderGuide Guide) : Layer(Item.KeyOf(Guide.Channel.Id).Under(new Key.Named(nameof(Captured))));
         internal sealed record Render() : Layer(PanelInterface.Picture);
     }
 
@@ -226,7 +226,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 Option<PicturePreview> proof = Some<PicturePreview>(new PicturePreview.Layer(effect.Id, row.Mode));
                 bool chosen = workspace.View.Preview == proof;
                 View label = new Text(Wording.Write(culture, row.Message));
-                Bound<bool> held = new(new Key.Named(row.Mode.ToString()).Under(PanelInterface.KeyOf(effect.Id)), Wording.Write(culture, row.Message), Some(chosen),
+                Bound<bool> held = new(new Key.Named(row.Mode.ToString()).Under(Item.KeyOf(effect.Id)), Wording.Write(culture, row.Message), Some(chosen),
                     edit => IO.lift(edit.Change(chosen)).Bind(selected => Workspace.Write(workspace.Document, view => view with {
                         Preview = selected ? proof : view.Preview == proof ? None : view.Preview,
                         Tool = selected ? None : view.Tool,

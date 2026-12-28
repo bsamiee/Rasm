@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Grading;
 using Darkroom.Looks;
@@ -125,7 +124,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
                 ViewRows.Dressed(workspace, entry.Id, None) >> Referred(workspace, None)) { Current = !entry.Graded }).ToSeq()
             + Conversions.Present(worn.IsNone && target.ForAll(static entry => entry.Grade.IsSome), new TestBand(new Key.Named(nameof(Workspace.Stack)),
                 Wording.Write(culture, graded.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"), Some(graded.Stack), Referred(workspace, None)) { Current = true }).ToSeq()
-            + looks.Map(look => new TestBand(PanelInterface.KeyOf(look.Id), look.DisplayName(culture), (worn == Some(look.Id) ? graded.Stack : workspace.Picture.Frame.Match(
+            + looks.Map(look => new TestBand(Item.KeyOf(look.Id), look.DisplayName(culture), (worn == Some(look.Id) ? graded.Stack : workspace.Picture.Frame.Match(
                     Some: frame => LookLibrary.ForFrame(look, document, frame),
                     None: () => workspace.Looks.Resolve(Some(look.Id), document))).Map(Some),
                 when(worn != Some(look.Id), target.Map(entry => ViewRows.Dressed(workspace, entry.Id, Some(look)))
@@ -154,7 +153,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
     }
 
     private static Seq<TestBand> Around(Workspace workspace, Effect effect, Property<Effect> property, QuantityFormat format, Scale scale, double center, double step) {
-        Key subject = property.Key.Under(PanelInterface.KeyOf(effect.Id)).Under(new Key.Named(nameof(StripSource.Strengths)));
+        Key subject = property.Key.Under(Item.KeyOf(effect.Id)).Under(new Key.Named(nameof(StripSource.Strengths)));
         TestBand baseline = effect.On ? Unchanged(workspace, Valued(center).Under(subject), property.Said(effect, format))
             : Unchanged(workspace, new Key.Named(nameof(Effect.On)).Under(subject), Wording.Write(format.Culture, "Strip.AsItIs"));
         Seq<TestBand> bands = toSeq(scale.Around(center, step, BandCount).Choose(sample => sample.Equals(center) && effect.On
@@ -215,7 +214,7 @@ internal static class ComparisonStrip {
         return [
             .. styles.Stands(workspace) ? Menu(title, state, bands) : [Overlays.Said(title, Wording.Write(culture, "Views.StyleCompareMoved"))],
             .. styles.Stands(workspace) && styles.Editing.IsNone ? Seq<Row<Workspace>>(Row.Run<Workspace>(Wording.Write(culture, "Style.Edit"), held => styles.Edit(held,
-                state.Hovered.Bind(key => styles.Choices(held).Find(choice => PanelInterface.KeyOf(choice.Id).Under(scope) == key)).IfNone(styles.Current)))) : [],
+                state.Hovered.Bind(key => styles.Choices(held).Find(choice => Item.KeyOf(choice.Id).Under(scope) == key)).IfNone(styles.Current)))) : [],
             Row.Run<Workspace>(Wording.Write(culture, "Strip.RenderLooks"), static held => TestStrip.Open(held, new StripSource.Looks())),
             .. Pages(culture, styles.Page, styles.PageCount(workspace), (held, page) => held with { View = held.View with { ViewportComparison = Some(styles with { Page = page }) } }),
             Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"), held => styles.Cancel(held.Document)),
@@ -286,7 +285,7 @@ internal static class ComparisonStrip {
 
     private static (Key Scope, Seq<PictureBand> Bands) Laid(Workspace workspace, ViewportComparison styles, MotionLevel motion, Option<CameraView> camera = default) {
         Key scope = Scope(new ComparisonPage(styles.Session.IfNone(styles.ViewportId), styles.Page));
-        return (scope, styles.Choices(workspace).Map(choice => new PictureBand(PanelInterface.KeyOf(choice.Id).Under(scope), choice.Name,
+        return (scope, styles.Choices(workspace).Map(choice => new PictureBand(Item.KeyOf(choice.Id).Under(scope), choice.Name,
             workspace.View.ViewportComparison.IsSome ? Pick(workspace, styles, choice, motion) : styles.Apply(workspace, choice)) {
             Current = choice.Id == styles.Current.Id,
             Picture = camera.Filter(_ => choice.Id != styles.Current.Id).Map(seen =>
@@ -312,12 +311,12 @@ internal static class ComparisonStrip {
         }).Strict());
     }
 
-    private static Key Scope(ComparisonPage page) => new Key.Ordinal((uint)page.Index).Under(PanelInterface.KeyOf(page.Session));
+    private static Key Scope(ComparisonPage page) => new Key.Ordinal((uint)page.Index).Under(Item.KeyOf(page.Session));
 
     // --- [PICKS]
 
     private static IO<Unit> Pick(Workspace workspace, ViewportComparison styles, ViewportStyleChoice choice, MotionLevel motion)
-        => Filled(workspace.Document, motion, PanelInterface.KeyOf(choice.Id),
+        => Filled(workspace.Document, motion, Item.KeyOf(choice.Id),
             view => view.ViewportComparison.Filter(held => held.Session == styles.Session).Bind(static held => held.Filling),
             (view, filling) => view with { ViewportComparison = view.ViewportComparison.Map(held => held.Session == styles.Session ? held with { Filling = filling } : held) },
             view => view.ViewportComparison.Map(held => held.Apply(workspace with { View = view }, choice)).IfNone(unitIO));

@@ -81,8 +81,6 @@ internal static class PanelInterface {
     internal static Key Views { get; } = new Key.Named(nameof(Views));
     internal static Key Files { get; } = new Key.Named(nameof(Files));
 
-    internal static Key KeyOf(Guid id) => new Key.Named(id.ToString("D"));
-
     internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
 
     private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
@@ -90,16 +88,13 @@ internal static class PanelInterface {
             Some: info => InstalledPlugIns.Load(info.Id)
                 .Bind(_ => new Macro(Materials, []).Completed(document)),
             None: () => Contents.ShowMaterials(document)
-                >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));
+                >> Notice.Toast(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));
 
     internal static IO<Unit> InspectMaterials(RhinoDoc document, Seq<Guid> ids, CultureInfo culture)
         => IO.lift(() => ids.Filter(id => document.RenderMaterials.Find(id) is not null).Strict()).OnMainThread.Bind(found => found switch {
-            [] => Notify(document, Wording.Write(culture, "Part.MissingMaterials")),
+            [] => Notice.Toast(document, Wording.Write(culture, "Part.MissingMaterials")),
             _ => Contents.ShowMaterials(document, found),
         });
-
-    private static IO<Unit> Notify(RhinoDoc document, string message)
-        => Notice.Toast(document, message);
 
     internal static Arrangement.Sheets Sheets { get; } = new(
         new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
@@ -158,7 +153,7 @@ internal static class PanelInterface {
         Hide = Some<Shortcut>(new Shortcut.Pressed('/') { Modifiers = KeyModifiers.None }),
         Cancel = static (workspace, session, unhide) => workspace.Cancelled(session, unhide, change => Workspace.Write(workspace.Document, change)),
         Dropped = Some<Func<Workspace, DataTransfer, Fin<IO<Unit>>>>(static (workspace, transfer) => transfer switch {
-            Seq<FileSystemInfo> files => files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(workspace.Taking),
+            Seq<FileSystemInfo> files => FilePath.From(files).Bind(workspace.Taking),
             _ => Fault.Of(SkiaReason.Unfit, transfer),
         }),
         Theme = static host => host with {

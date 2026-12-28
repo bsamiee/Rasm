@@ -181,8 +181,16 @@ public static class FrameImaging {
 public static class SceneImaging {
     // --- [LIGHTS]
 
+    private static readonly HashMap<string, LightRigRole> s_roles = toHashMap(toSeq(Enum.GetValues<LightRigRole>()).Map(static role => (role.ToString(), role)));
+
     extension(LightingSetup setup) {
         public Fin<Seq<RigLight>> Lights => Fault.Unless(setup.Cards.IsEmpty, RhinoReason.Unsupported, nameof(LightingSetup.Cards)).Bind(_ => Standing(setup.Plain));
+
+        public static IO<LightingSetup> Around(RhinoDoc doc, RigTarget target, RigBasis basis)
+            => from lights in LightRig.Standing(doc, target, basis)
+               from shining in IO.lift(Fault.Unless(!lights.IsEmpty, RhinoReason.Missing, nameof(LightRig)))
+               from gamma in Documents.Objects.Lights.PreProcessGamma(doc)
+               select LightingSetup.Around(lights, gamma);
 
         public static LightingSetup Around(Seq<RigLight> lights, float gamma)
             => LightingSetup.Unlit with {
@@ -191,7 +199,7 @@ public static class SceneImaging {
                 }).IfNone(LightSky.None),
                 Lamps = lights.Choose(light => Lamp(light).Map(lamp => Seen(light, gamma) switch {
                     var (gel, brightness) => lamp with {
-                        Role = toSeq(Enum.GetValues<LightRigRole>()).Find(role => string.Equals(role.ToString(), light.Name, StringComparison.Ordinal)).IfNone(LightRigRole.Accent),
+                        Role = s_roles.Find(light.Name).IfNone(LightRigRole.Accent),
                         Azimuth = light.Azimuth,
                         Elevation = light.Elevation,
                         Distance = (float)light.Distance,

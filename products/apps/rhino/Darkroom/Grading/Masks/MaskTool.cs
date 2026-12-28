@@ -75,7 +75,7 @@ internal static class MaskTool {
     internal static (Widget Handles, Option<PictureKind> Picture) Drawn(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.Part tool, Effect effect) {
         QuantityFormat format = RhinoQuantities.Of(workspace.Document);
         CultureInfo culture = format.Culture;
-        Key key = new Key.Ordinal((uint)tool.Occurrence).Under(new Key.Named(tool.By.GetType().Name)).Under(new Key.Named(nameof(PictureTool.Part))).Under(PanelInterface.KeyOf(tool.Effect));
+        Key key = new Key.Ordinal((uint)tool.Occurrence).Under(new Key.Named(tool.By.GetType().Name)).Under(new Key.Named(nameof(PictureTool.Part))).Under(Item.KeyOf(tool.Effect));
         return tool.By switch {
             CoverageSource.Materials or CoverageSource.Objects => Picked(Wording.Write(culture, "Part.Title", ("effect", effect.Kind.Name)),
                 (where, sample) => Owner(sample).Id.Map(id => Toggled(where, tool, id)), sample => Owner(sample) switch {

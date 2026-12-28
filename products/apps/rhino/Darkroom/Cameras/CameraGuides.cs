@@ -1,5 +1,6 @@
 using Darkroom.Queue;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -28,7 +29,7 @@ internal static class CameraGuides {
 
     private static Property<Workspace, Seq<Point3d>> Vertices(Guid entry, bool target) {
         string name = target ? "Camera.TargetPath" : "Camera.EyePath";
-        return new(new Key.Named(name).Under(PanelInterface.KeyOf(entry)), Wording.Write(LocalText.Culture, name),
+        return new(new Key.Named(name).Under(Item.KeyOf(entry)), Wording.Write(LocalText.Culture, name),
             workspace => workspace.Chosen.Filter(held => held.Id == entry).Bind(held => Drawn(held, target)).Map(static drawn => drawn.Points.Vertices)) {
             Write = Some<Func<Workspace, Seq<Point3d>, Fin<Workspace>>>((workspace, vertices) =>
                 from held in workspace.Chosen.Filter(held => held.Id == entry && workspace.View.CameraPlayback.IsNone).ToFin(Fault.Of(FinishingReason.Missing, entry))

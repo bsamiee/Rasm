@@ -4,6 +4,7 @@ using Darkroom.Filmstrips;
 using Darkroom.Pictures;
 using Darkroom.Queue;
 using NodaTime;
+using Rasm.Editing.Fields;
 using Rasm.Imaging.Masks;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -121,8 +122,8 @@ public sealed class ViewTests(Fixtures fixtures) {
             select (bounds, read, KeyPlanSnapshot.Held(room))).OnMainThread);
 
         CameraView overhead = Assert.Single(plan.Overhead.ToSeq());
-        CameraView live = Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(east.Id)).Camera;
-        Assert.True(Across(Assert.Single(plan.Cameras, camera => camera.Key == PanelInterface.KeyOf(west.Id)).Camera) < Across(live));
+        CameraView live = Assert.Single(plan.Cameras, camera => camera.Key == Item.KeyOf(east.Id)).Camera;
+        Assert.True(Across(Assert.Single(plan.Cameras, camera => camera.Key == Item.KeyOf(west.Id)).Camera) < Across(live));
         Assert.Equal(Some(plan), held);
         Assert.Equal(double.Atan2(frustum.high, frustum.near) - double.Atan2(frustum.low, frustum.near), Assert.Single(new CameraMeasure.FieldOfView(CameraMeasureAxis.Horizontal).Of(live).ToSeq()), 1e-5);
 

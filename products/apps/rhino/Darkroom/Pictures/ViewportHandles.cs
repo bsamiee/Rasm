@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -9,6 +8,7 @@ using Darkroom.Grading.Masks;
 using Darkroom.Output.Proofs;
 using Darkroom.Queue;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -312,7 +312,7 @@ internal static class ViewportHandles {
     private static Widget Hue(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.HuePick pick) {
         CultureInfo culture = LocalText.Culture;
         string name = Wording.Write(culture, "Part.SampleHue");
-        return PickSurface(workspace, frame, new Key.Named(nameof(PictureTool.HuePick)).Under(PanelInterface.KeyOf(pick.Effect)), name, (state, at) =>
+        return PickSurface(workspace, frame, new Key.Named(nameof(PictureTool.HuePick)).Under(Item.KeyOf(pick.Effect)), name, (state, at) =>
             SceneHue(frame, at).Map(rgb => state.Edited(pick.Effect, effect => effect.AroundHue().ToFin(Fault.Of(FinishingReason.Missing, effect.Kind.Key)).Bind(around => around(rgb)))
                 .Map(static updated => updated.Tooled(None))).IfNone(state), at => (SceneHue(frame, at).IsSome ? name : Wording.Write(culture, "Part.NoHue"), Option<string>.None));
     }
@@ -369,7 +369,7 @@ internal static class ViewportHandles {
 
     private static Widget Brackets(WidgetState<Workspace> workspace, GradedFrame frame)
         => workspace.Hovered.Bind(key => {
-            Option<Effect> film = workspace.Value.Stack.Effects.Find(effect => key.Within(PanelInterface.KeyOf(effect.Id)));
+            Option<Effect> film = workspace.Value.Stack.Effects.Find(effect => key.Within(Item.KeyOf(effect.Id)));
             bool track = BaseAdjustments.IsMain(key);
             Option<UnitRect> strip = from effect in film
                                      where key.Within(new Key.Named(nameof(StripSource.Strengths)))
@@ -417,7 +417,7 @@ internal static class ViewportHandles {
             Option<KeyPlanSnapshot> plan = KeyPlanSnapshot.Held(workspace);
             return CameraGuides.RailHandles(state, entry, guides: plan.ForAll(static snapshot => snapshot.Tracks.IsEmpty)) + plan.Map(snapshot =>
                 Monoid.combine(snapshot.Tracks.Map(static trace => CameraHandles.Rail(new CameraPath.FromPoints(trace.Points), trace.Aim))) + CameraGuides.CueStations(workspace, entry, snapshot.Cues)
-                + snapshot.Displayed(workspace.View).Find(camera => camera.Key == PanelInterface.KeyOf(entry.Id))
+                + snapshot.Displayed(workspace.View).Find(camera => camera.Key == Item.KeyOf(entry.Id))
                     .Filter(camera => !workspace.Picture.LiveCamera.Exists(live => camera.Camera.SameProjection(live)))
                     .Map(static camera => CameraHandles.Frustum(camera.Camera)).IfNone(Widget.Empty)).IfNone(Widget.Empty);
         }).IfNone(Widget.Empty);

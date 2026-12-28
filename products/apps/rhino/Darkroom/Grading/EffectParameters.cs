@@ -146,7 +146,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
         return new Group<Unit>(workspace.Looks.Fitting(target.Kind).Map<Row<Unit>>(look => Row.Run<Unit>(
             Wording.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", Wording.Place(look.Location, culture))),
             _ => LookLibrary.Apply(workspace.Document, look, target.Id)))) {
-            Key = new Key.Named(nameof(EffectLooks)).Under(PanelInterface.KeyOf(target.Id)),
+            Key = new Key.Named(nameof(EffectLooks)).Under(Item.KeyOf(target.Id)),
             Name = Wording.Write(culture, "Picture.ApplyEffectLook"),
             Folded = true,
         }.Button();

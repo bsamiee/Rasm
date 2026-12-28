@@ -40,7 +40,7 @@ internal static class VariationTool {
 
     private static Property<Workspace, T> Held<T>(Guid effect, Property<Effect, T> property) where T : notnull
         => property.Under<Workspace>(state => state.Stack.Find(effect), static (state, next) => state.Edited(next.Id, _ => next))
-            with { Key = property.Key.Under(PanelInterface.KeyOf(effect)) };
+            with { Key = property.Key.Under(Item.KeyOf(effect)) };
 
     // --- [ROWS]
 
@@ -116,7 +116,7 @@ internal static class VariationTool {
         QuantityFormat format = RhinoQuantities.Of(workspace.Document);
         return (from varied in EffectVariation.Of(effect, setting).Filter(static held => held.Axis.Exists(static axis => axis is VariationAxis.Place))
                 from held in varied.Ends
-                from layer in workspace.Under(setting.Under(PanelInterface.KeyOf(effect.Id)),
+                from layer in workspace.Under(setting.Under(Item.KeyOf(effect.Id)),
                     state => state.Stack.Find(effect.Id).Bind(found => EffectVariation.Of(found, setting)).Bind(static found => found.Layers.Head),
                     (state, next) => state.Edited(effect.Id, current => Varied(current, setting).Bind(found => found.WithLayers(next.Cons(found.Layers.Skip(1))))))
                 let ends = workspace.Of(Held(effect.Id, EffectVariation.EndsOf(varied.Setting)))

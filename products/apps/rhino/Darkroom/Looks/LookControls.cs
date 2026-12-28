@@ -55,7 +55,7 @@ internal sealed record LookControls(Look.Stack Look, Seq<Look.Stack> Variations)
            from projected in Variations.Map(To).FoldM(strength, (held, change) => change.Over(held, change.Share(grade))).As()
            select projected.Differences(grade);
 
-    internal Property<EffectChain, float> Mixed(Look.Stack variation) => Control(new Key.Named(variation.Id.ToString("D")), variation.Name, To(variation));
+    internal Property<EffectChain, float> Mixed(Look.Stack variation) => Control(Item.KeyOf(variation.Id), variation.Name, To(variation));
 
     internal Property<EffectChain, Option<Guid>> Chosen(LookControl.Choice choice) {
         Seq<Look.Stack> offered = Variations.Filter(variation => choice.Looks.Exists(look => look == variation.Id)).Strict();
@@ -119,7 +119,7 @@ internal static class LookRows {
             LookControl.Setting setting =>
                 from member in setting.In(controls.Look.Effects)
                 let placed = member.Under<EffectChain>(grade => grade.Find(setting.Effect), static (grade, effect) => grade.Applied(new EffectEdit.Replace(effect)))
-                select (Row<EffectChain>)(Row.Of((placed with { Key = placed.Key.Under(PanelInterface.KeyOf(setting.Effect)), Name = setting.Name })
+                select (Row<EffectChain>)(Row.Of((placed with { Key = placed.Key.Under(Item.KeyOf(setting.Effect)), Name = setting.Name })
                     .Scaled(setting.Narrowed).Defaulted(_ => controls.Look.Effects)) with { Shown = grade => grade.Find(setting.Effect).IsSome }),
             LookControl.Section => None,
         };
@@ -176,7 +176,7 @@ internal static class LookRows {
                         (held, on) => held is LookControl.Choice choice ? choice with {
                             Looks = on ? choice.Looks.Add(variation.Id).Distinct().Strict() : choice.Looks.Filter(look => look != variation.Id).Strict(),
                         } : held,
-                        key: Some<Key>(PanelInterface.KeyOf(variation.Id)))),
+                        key: Some<Key>(Item.KeyOf(variation.Id)))),
                     LookControl.Variation or LookControl.Section => [],
                 },
             ];

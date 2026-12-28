@@ -88,7 +88,7 @@ internal static class CameraRows {
                 workspace.Queue.Sources.Exists(available => available == source) ? Source(source.View)
                 : Wording.Write(LocalText.Culture, "Camera.SourceMissing", ("name", Source(source.View))),
                 source => CameraMotion.Linked(doc, entry, source.View, source.Id)),
-            .. PlannedCameras(workspace)(entry).ToSeq().Bind(camera => PanelLayout.Settings((Entry: entry, Camera: camera), ViewSettings.Framing, PanelInterface.KeyOf(entry.Id), Words,
+            .. PlannedCameras(workspace)(entry).ToSeq().Bind(camera => PanelLayout.Settings((Entry: entry, Camera: camera), ViewSettings.Framing, Item.KeyOf(entry.Id), Words,
                 RhinoQuantities.Of(doc), Some<Func<string, Func<(QueuedRender Entry, CameraView Camera), Fin<(QueuedRender Entry, CameraView Camera)>>, IO<Unit>>>((_, change) =>
                     CameraMotion.Edited(doc, entry.Id, "Camera.EditLens", held => change((held, camera)).Map(static next => next.Entry))))),
             new View.Flex(PhysicalAxis.Horizontal, [
@@ -114,18 +114,18 @@ internal static class CameraRows {
             ]) { Gap = Gap.Inner }).ToSeq(),
         ], motion.Map<View>(static series => PanelLayout.Note(Wording.Write(LocalText.Culture, "Camera.Length",
             ("duration", Timed(series.Duration.TotalSeconds)), ("rate", series.Rate))))) with {
-            Key = new Key.Named(nameof(CameraRows)).Under(PanelInterface.KeyOf(entry.Id)),
+            Key = new Key.Named(nameof(CameraRows)).Under(Item.KeyOf(entry.Id)),
         };
     }
 
     private static Seq<View> Moving(Workspace workspace, QueuedRender entry, AnimationSeries series, Seq<Property<AnimationSeries>> settings)
-        => Settings(workspace, PanelInterface.KeyOf(entry.Id), series, settings, next => CameraMotion.Changed(workspace, entry, next));
+        => Settings(workspace, Item.KeyOf(entry.Id), series, settings, next => CameraMotion.Changed(workspace, entry, next));
 
     // --- [FRAMING]
 
     internal static Func<QueuedRender, Option<CameraView>> PlannedCameras(Workspace workspace) {
         HashMap<Key, CameraView> planned = toHashMap(KeyPlanSnapshot.Held(workspace).ToSeq().Bind(static plan => plan.Cameras).Map(static camera => (camera.Key, camera.Camera)));
-        return entry => planned.Find(PanelInterface.KeyOf(entry.Id)) || workspace.Picture.LiveCamera.Filter(_ => entry.View == RenderView.Active && entry.Opening.IsNone);
+        return entry => planned.Find(Item.KeyOf(entry.Id)) || workspace.Picture.LiveCamera.Filter(_ => entry.View == RenderView.Active && entry.Opening.IsNone);
     }
 
     // --- [CUES]
@@ -148,7 +148,7 @@ internal static class CameraRows {
         View CueRow(CameraCue cue, int index) {
             Option<ScheduledCue> held = schedule.At(index);
             string caption = held.Map(at => CueLabel(workspace, entry, at)).IfNone(() => NameOf(workspace, cue.View));
-            Key key = PanelInterface.KeyOf(cue.Occurrence).Under(new Key.Named(nameof(Cues)).Under(PanelInterface.KeyOf(entry.Id)));
+            Key key = Item.KeyOf(cue.Occurrence).Under(new Key.Named(nameof(Cues)).Under(Item.KeyOf(entry.Id)));
             IO<Unit> Apply(CameraCue next) => Changed(stops.SetItem(index, next));
             IO<Unit> Move(int to) => Changed(stops.SetItem(index, stops[to] with { Station = cue.Station }).SetItem(to, cue with { Station = stops[to].Station }));
             return new View.Opening(new View.Text(caption) { Role = TypeRole.Label, MaxLines = 1 },
@@ -211,7 +211,7 @@ internal static class CameraRows {
                 },
             ]) { Gap = Gap.Inner },
             .. drawn is CameraPath.FromPoints { Timed: false, Points.Count: > 1 } edited ? Seq<View>(Points(workspace, entry, path, edited)) : [],
-        ]) with { Key = new Key.Named(title).Under(PanelInterface.KeyOf(entry.Id)) };
+        ]) with { Key = new Key.Named(title).Under(Item.KeyOf(entry.Id)) };
     }
 
     private static View.Opening Points(Workspace workspace, QueuedRender entry, MotionPath path, CameraPath.FromPoints drawn) {
@@ -226,7 +226,7 @@ internal static class CameraRows {
                 .. Conversions.Present(points.Count > (rail.Closed ? 3 : 2), Started(doc, "Camera.RemovePoint",
                     CameraMotion.Changed(workspace, entry, path.Redrawn(rail with { Points = toSeq(points.RemoveAt(index)) })))).ToSeq(),
             ]) { Gap = Gap.Inner })) { Gap = Gap.Inner })) {
-            Key = new Key.Named(nameof(Points)).Under(new Key.Named(path.Target ? "Camera.TargetPath" : "Camera.EyePath").Under(PanelInterface.KeyOf(entry.Id))),
+            Key = new Key.Named(nameof(Points)).Under(new Key.Named(path.Target ? "Camera.TargetPath" : "Camera.EyePath").Under(Item.KeyOf(entry.Id))),
             Style = StyleRole.Button,
         };
 

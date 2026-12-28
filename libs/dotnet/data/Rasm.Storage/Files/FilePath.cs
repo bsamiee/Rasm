@@ -95,6 +95,8 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 
     public static Fin<FilePath> From(string value) => TryCreate(value, out FilePath? path, out Fault<StorageReason>? fault) ? path : fault;
 
+    public static Fin<Seq<FilePath>> From(Seq<FileSystemInfo> files) => files.Traverse(static file => From(file.FullName)).As();
+
     internal static FilePath Joined(FolderPath folder, NamePart name, FileExtension extension) => new(Path.Join(folder.To(), string.Concat(name.To(), extension.To())));
 
     public string To() => _value;

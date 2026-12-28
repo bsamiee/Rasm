@@ -96,7 +96,7 @@ internal static class GradePanel {
                     new View.Text(note) { Role = TypeRole.Note }) { Gap = Gap.Inner },
                 Some<View>(new EffectDifference(workspace, effect, emphasized)), RenderPicture.Aspect(frame.Extent), effect.On, hovered) { Key = key }).ToSeq();
             Form<Workspace> fields = form with {
-                Key = PanelInterface.KeyOf(effect.Id),
+                Key = Item.KeyOf(effect.Id),
                 Groups = effect.Read(new EffectParameters(Some(workspace))).Map(group =>
                     group.Under<Workspace>(state => state.Stack.Find(effect.Id), static (state, held) => state.Edited(held.Id, _ => held))),
             };

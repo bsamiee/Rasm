@@ -89,9 +89,9 @@ internal static class EffectRows {
 
     internal static Seq<Effect> Visible(Workspace workspace) => workspace.Stack.Effects.Filter(effect => Listed(workspace, effect)).Rev();
 
-    internal static Key DifferenceKey(Effect effect) => new Key.Named(nameof(EffectDifference)).Under(PanelInterface.KeyOf(effect.Id));
+    internal static Key DifferenceKey(Effect effect) => new Key.Named(nameof(EffectDifference)).Under(Item.KeyOf(effect.Id));
 
-    internal static Key ProofKey(Effect effect) => new Key.Named(nameof(RenderPicture.Proof)).Under(PanelInterface.KeyOf(effect.Id));
+    internal static Key ProofKey(Effect effect) => new Key.Named(nameof(RenderPicture.Proof)).Under(Item.KeyOf(effect.Id));
 
     internal static ItemPicture.Live Proof(Workspace workspace, Effect effect)
         => new((workspace.Picture.SourceId, workspace.Picture.Revision, workspace.Stack, effect.Id, workspace.View.Spot), size => {
@@ -117,14 +117,14 @@ internal static class EffectRows {
     internal static Items<Workspace, Effect> List(Snapshot<Workspace> snapshot, Func<Effect, View>? detail = null) {
         CultureInfo culture = snapshot.Format.Culture;
         Property<Workspace, Seq<Key>> opened = Property.Of(static (Workspace workspace) => workspace.View.Open)
-            .Mapped(static open => open.Map(PanelInterface.KeyOf), static keys => keys.Traverse(PanelInterface.IdOf).As());
+            .Mapped(static open => open.Map(static value => Item.KeyOf(value)), static keys => keys.Traverse(PanelInterface.IdOf).As());
         return new Items<Workspace, Effect>(new Property<Workspace, Seq<Effect>>(new Key.Named(nameof(EffectChain.Effects)), Wording.Write(LocalText.Culture, "Picture.Effects"),
             static workspace => Some(Visible(workspace))) {
             Write = Some<Func<Workspace, Seq<Effect>, Fin<Workspace>>>(static (workspace, effects) =>
                 workspace.Stack.Edited(effect => Listed(workspace, effect), effects.Rev()).Map(stack => workspace with { Stack = stack })),
         }) {
             Removable = false,
-            Identity = Some<Func<Effect, Key>>(static effect => PanelInterface.KeyOf(effect.Id)),
+            Identity = Some<Func<Effect, Key>>(static effect => Item.KeyOf(effect.Id)),
             Selected = Some<Field<Workspace>>(new Field<Workspace, Seq<Key>>(opened)),
             Face = (workspace, effect) => {
                 bool open = workspace.View.Open.Exists(id => id == effect.Id);
@@ -137,7 +137,7 @@ internal static class EffectRows {
                 View name = new View.Flex(PhysicalAxis.Horizontal,
                     new View.Layers { Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] } },
                     new View.Text(effect.Kind.Name) { Role = TypeRole.Label }) {
-                    Key = new Key.Named(nameof(EffectKind.Name)).Under(PanelInterface.KeyOf(effect.Id)),
+                    Key = new Key.Named(nameof(EffectKind.Name)).Under(Item.KeyOf(effect.Id)),
                     Align = UnitPoint.Leading,
                     Gap = Gap.Inner,
                     Style = new(None) { Opacity = ink },
