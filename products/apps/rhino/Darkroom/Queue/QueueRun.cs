@@ -97,6 +97,10 @@ internal static partial class QueueRun {
 
     internal static IO<Unit> Use(RhinoDoc doc, KeptGeneration frame) => Shown(doc, frame).Bind(job => RenderPreview.Use(doc, frame, job));
 
+    [Description("Makes the render before the newest one the view's own. Once more brings back the one it replaced")]
+    internal static IO<Unit> UseEarlier(RhinoDoc doc, Guid entry)
+        => KeptFrames.Pair(entry, 0).Bind(pair => IO.lift(pair.Previous.ToFin(Fault.Of(FinishingReason.NoEarlierRender, entry)))).Bind(kept => Use(doc, kept));
+
     private static IO<Option<Guid>> Shown(RhinoDoc doc, KeptGeneration frame)
         => Read(doc).Map(reading => reading.JobOf(frame.Entry).Filter(job => job.Completed.Exists(number => number == frame.Moment))
             .Map(static job => job.Job.Id));
