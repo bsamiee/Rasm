@@ -24,7 +24,7 @@ public sealed partial record ColorOffset : IEffect<ColorOffset> {
     public Coverage Share { get; init; } = Coverage.Whole;
 
     private bool Focused => Focus is not 0f && (float)Radius is not 0f;
-    private static bool Moving => Trail != NodaTime.Duration.Zero;
+    private bool Moving => Trail != NodaTime.Duration.Zero;
 
     public bool Idle => (float)Limit is 0f || (!Focused && !Moving) || this is { OffsetsRed: 0f, OffsetsGreen: 0f, OffsetsBlue: 0f };
 
@@ -52,7 +52,7 @@ public sealed partial record ColorOffset : IEffect<ColorOffset> {
         => from depth in context.Required(PlaneRole.Depth)
            from camera in context.WholeView
            let focus = Lens.IsSome ? FocusDistance : FocusDistance || camera.Focus.Map(static held => held.Distance) || Some(LensFocus.Default.Distance)
-           from lens in Bokeh.Depth(depth, new DefocusFilter(LensPupil.Round, 0d), camera, new VaryingNumber((float)Radius.Pixels(context.Canvas)), focus, Lens, FocusNormal)
+           from lens in Cameras.Bokeh.Depth(depth, new DefocusFilter(LensPupil.Round, 0d), camera, new VaryingNumber((float)Radius.Pixels(context.Canvas)), focus, Lens, FocusNormal)
            select lens.Map(held => held with { Window = context.Window });
 }
 
