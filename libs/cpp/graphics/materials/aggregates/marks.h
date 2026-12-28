@@ -285,7 +285,7 @@ template <typename Rich>
             const float shallow = 2.0F * (2.0F * easing - 1.0F) * (easing + 1.0F) / (3.0F * (3.0F * easing - 1.0F));
 
             const float flatness = 1.0F / (narrowing * narrowing);
-            const float order = (1.0F - flatness) * safe_div(metal::sin(2.0F * turn), 2.0F * turn, 1.0F);
+            const float order = (1.0F - flatness) * sinc(2.0F * M_1_PI_F * turn);
             const float2 heading = bearing(lay + direction);
             const float power = 2.0F * depth * depth * easing;
             const Dual<2> slanted =

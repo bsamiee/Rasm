@@ -81,10 +81,10 @@ typedef struct SUBJECT(pattern) material_strands {
     }
 
     template <uint Visits = material_strand_visits, typename Finish = struct Strand_texture>
-    auto sampled(const Strand_guide guide, const Finish finish = {}, const Strand_heading course = {}) const -> struct Strand_sample;
+    auto sampled(const Strand_guide& guide, const Finish finish = {}, const Strand_heading course = {}) const -> struct Strand_sample;
 
     template <typename Finish = struct Strand_texture>
-    auto placed(const Strand_guide middle, const uint key, const Dual<2> breadth = 1.0F, const Finish finish = {}) const -> struct Strand_sample;
+    auto placed(const Strand_guide& middle, const uint key, const Dual<2> breadth = 1.0F, const Finish finish = {}) const -> struct Strand_sample;
 
 private:
     struct Chord;
@@ -110,24 +110,24 @@ private:
 
     auto chord(const Dual<2> path, const Dual<2> beside, const float2 lean, const float half_length, const float bent, const float size, const uint key) const -> Chord;
 
-    auto laid(const struct Strand_sample upper, const struct Strand_sample lower) const -> struct Strand_sample;
+    auto laid(const struct Strand_sample& upper, const struct Strand_sample& lower) const -> struct Strand_sample;
 
     template <typename Finish>
-    auto met(const Chord chord, const Shape shape, const Weight weight, const struct Strand_sample sum, const Finish finish) const -> struct Strand_sample;
+    auto met(const Chord& chord, const Shape shape, const Weight weight, const struct Strand_sample& sum, const Finish finish) const -> struct Strand_sample;
 
     MEANING("The strands a search does not draw, which draws the widest searched of them as far as they are seen") auto undrawn(
-        const Strand_guide guide, const Shape shape, const float shown, const Dual<2> seen, const float searched, const float rooted, const float turn) const -> struct Strand_sample;
+        const Strand_guide& guide, const Shape shape, const float shown, const Dual<2> seen, const float searched, const float rooted, const float turn) const -> struct Strand_sample;
 
     template <typename Finish>
-    auto paced(const Strand_guide guide, const Finish finish, const Strand_heading course) const -> struct Strand_sample;
+    auto paced(const Strand_guide& guide, const Finish finish, const Strand_heading course) const -> struct Strand_sample;
 
     MEANING("Sets of nearly one direction a search takes them in, and how wide it looks in each") auto lanes(const bool looped, const uint most, const bool directed) const -> Lanes;
 
     template <uint Visits, typename Finish>
-    auto strewn(const Strand_guide guide, const Finish finish, const Strand_heading course) const -> struct Strand_sample;
+    auto strewn(const Strand_guide& guide, const Finish finish, const Strand_heading course) const -> struct Strand_sample;
 
     template <uint Visits, typename Finish>
-    auto found(const Strand_guide guide, const Shape shape, const Lanes lanes, const Weight weight, const float searched, const struct Strand_sample beneath, const Finish finish) const
+    auto found(const Strand_guide& guide, const Shape shape, const Lanes lanes, const Weight weight, const float searched, const struct Strand_sample& beneath, const Finish finish) const
         -> struct Strand_sample;
 #endif
 } material_strands;
@@ -172,7 +172,7 @@ struct Strand_sample {
         return metal::copysign(1.0F, metal::dot(axis, metric_relief(at, run).slope)) * axis;
     }
 
-    [[gnu::always_inline]] friend auto operator+(const Strand_sample below, const Strand_sample above) -> Strand_sample {
+    [[gnu::always_inline]] friend auto operator+(const Strand_sample& below, const Strand_sample& above) -> Strand_sample {
         const bool raised = above.order > below.order;
         const Strand_sample front = raised ? above : below;
         const Strand_sample back = raised ? below : above;
@@ -252,7 +252,7 @@ struct material_strands::Shape {
     float2 end;
     float reach MEANING("Mean square of its height over that of its slope, in half widths");
 
-    static auto of(const material_strands strands) -> Shape {
+    static auto of(const material_strands& strands) -> Shape {
         const Strand_section section = Strand_section::of(strands.displaced, strands.asymmetry, strands.flat);
         const float2 whole = section.whole();
         const float2 center = section.center();
@@ -270,6 +270,8 @@ struct material_strands::Chord {
     float size MEANING("Draw of its width and depth, from -1 to 1");
     uint key;
     Dual<2> breadth MEANING("Width and depth here over those of the whole strand") = 1.0F;
+
+    static auto component(const Strand_guide& guide, const float2 axis) -> Dual<2> { return guide.along.without_unresolved_variance() * axis.x + guide.across.without_unresolved_variance() * axis.y; }
 };
 
 struct Strand_sway {
@@ -379,23 +381,23 @@ static inline auto rested_on(const Dual<2> strand, const Dual<2> ground, const f
     const Dual<2> path, const Dual<2> beside, const float2 lean, const float half_length, const float bent, const float size, const uint key) const -> Chord {
     const Dual<2> along = path * lean.x + beside * lean.y;
     const Dual<2> across = beside * lean.x - path * lean.y;
+    const Dual<2> straight = along * safe_div(1.0F, half_length);
     const auto curved = [&]() __attribute__((always_inline)) -> Chord {
         const float draw = unit_draws(key, 8U)[uint(along.value > 0.0F)];
         const float angle = metal::clamp(bent * half_length + curl * (2.0F * draw - 1.0F), -M_PI_F, M_PI_F);
         const float rate = safe_div(angle, half_length);
         const Dual<2> x = 1.0F - rate * across;
         const Dual<2> y = rate * along;
-        const Dual<2> travel = metal::abs(angle) > FLT_EPSILON ? turn(x, y) * (math_tau / angle) : along / half_length;
+        const Dual<2> travel = metal::abs(angle) > FLT_EPSILON && (x.value != 0.0F || y.value != 0.0F) ? turn(x, y) * (math_tau / angle) : straight;
         const Dual<2> offset = (2.0F * across - rate * (squared(along) + squared(across))) / (1.0F + sqrt(squared(x) + squared(y)));
         return {along, across, travel, half_length, offset, 1.0F, size, key, thinned(travel)};
     };
-    const Dual<2> travel = along / half_length;
-    return curl > 0.0F ? curved() : Chord{along, across, travel, half_length, across - 0.5F * bent * squared(along), sqrt(1.0F + squared(bent * along)), size, key, thinned(travel)};
+    return curl > 0.0F ? curved() : Chord{along, across, straight, half_length, across - 0.5F * bent * squared(along), sqrt(1.0F + squared(bent * along)), size, key, thinned(straight)};
 }
 
 inline auto material_strands::extent() const -> float2 { return float2(length * bounded_moment(length_spread) * filling(), width * bounded_moment(width_spread)); }
 
-[[gnu::always_inline]] inline auto material_strands::laid(const Strand_sample upper, const Strand_sample lower) const -> Strand_sample {
+[[gnu::always_inline]] inline auto material_strands::laid(const Strand_sample& upper, const Strand_sample& lower) const -> Strand_sample {
     return with<&Strand_sample::height>(lower + upper, rested_on(upper.height, lower.height, upper.clear, stiffness));
 }
 
@@ -410,7 +412,7 @@ static inline auto strand_share(const thread Finish&) -> float {
 }
 
 template <typename Finish>
-[[gnu::always_inline]] inline auto material_strands::met(const Chord chord, const Shape shape, const Weight weight, const Strand_sample sum, const Finish finish) const -> Strand_sample {
+[[gnu::always_inline]] inline auto material_strands::met(const Chord& chord, const Shape shape, const Weight weight, const Strand_sample& sum, const Finish finish) const -> Strand_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
         constexpr float finest = Strand_section::finest_side;
         const float width_scale = width_spread > 0.0F ? metal::fast::exp2(width_spread * chord.size) : 1.0F;
@@ -475,7 +477,7 @@ template <typename Finish>
 }
 
 template <typename Finish>
-[[gnu::always_inline]] inline auto material_strands::placed(const Strand_guide middle, const uint key, const Dual<2> breadth, const Finish finish) const -> Strand_sample {
+[[gnu::always_inline]] inline auto material_strands::placed(const Strand_guide& middle, const uint key, const Dual<2> breadth, const Finish finish) const -> Strand_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
         const auto draws = paired_draws(pcg(uint4(key, seed, 0U, 3U)));
         const float half_length = 0.5F * length * metal::exp2(length_spread * triangular_quantile(draws[0].z));
@@ -486,18 +488,18 @@ template <typename Finish>
     });
 }
 
-[[gnu::always_inline]] static inline auto forked(const Strand_sample first, const Strand_sample second, const float parting) -> Strand_sample {
+[[gnu::always_inline]] static inline auto forked(const Strand_sample& first, const Strand_sample& second, const float parting) -> Strand_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
         const bool raised = second.height.value > first.height.value;
-        const Strand_sample front = raised ? second : first;
-        const Strand_sample back = raised ? first : second;
+        const auto& front = raised ? second : first;
+        const auto& back = raised ? first : second;
         const Dual<2> apart = smoothstep(0.0F, metal::max(parting, FLT_MIN), abs(first.offset - second.offset));
         const Dual<2> reach = (0.5F * apart) * (first.height + second.height).without_unresolved_variance();
         const Dual<2> valley = (front.height - back.height).without_unresolved_variance();
         const Dual<2> web = valley.value < reach.value ? 0.25F * reach * squared(1.0F - valley / reach) : Dual<2>();
         const bool wider = first.clear < second.clear;
-        const Strand_sample most = wider ? first : second;
-        const Strand_sample least = wider ? second : first;
+        const auto& most = wider ? first : second;
+        const auto& least = wider ? second : first;
         const Dual<2> area = min(most.area() + least.area() * apart.value, 1.0F);
         const float bared = safe_div(area.value - most.coverage(), least.coverage());
         return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge, &Strand_sample::loft>(
@@ -508,7 +510,7 @@ template <typename Finish>
 // --- [MANY_STRANDS]
 
 [[gnu::always_inline]] inline auto material_strands::undrawn(
-    const Strand_guide guide, const Shape shape, const float shown, const Dual<2> seen, const float searched, const float rooted, const float turn) const -> Strand_sample {
+    const Strand_guide& guide, const Shape shape, const float shown, const Dual<2> seen, const float searched, const float rooted, const float turn) const -> Strand_sample {
     return rooted > 0.0F ? by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
         constexpr float squared_fullness = 13.0F / 35.0F;
         const auto varied = [](const float octaves) {
@@ -520,9 +522,8 @@ template <typename Finish>
         const float2 sides = extent();
         const float places = pitch > 0.0F ? metal::min(density, 1.0F) * rooted : 0.0F;
         const float covering = places > 0.0F ? places * float(ways()) * sides.x * sides.y / (pitch * (longest() + gap)) : density * rooted;
-        const float alignment = safe_div(metal::sin(orientation_spread), orientation_spread, 1.0F);
-        const float spread = curl > 0.0F ? safe_div(metal::sin(curl), curl) : 1.0F;
-        const float2 heading = bearing(2.0F * (orientation + turn)) * (alignment * alignment * metal::cos(crossing) * spread);
+        const float alignment = metal::min(sinc(orientation_spread * M_1_PI_F), 1.0F);
+        const float2 heading = bearing(2.0F * (orientation + turn)) * (alignment * alignment * metal::cos(crossing) * sinc(curl * M_1_PI_F));
         const float astray = metal::length(float3(metal::sqrt(1.0F - alignment), metal::sin(metal::abs(orientation + turn) + 0.5F * crossing), 0.2F * curvature_spread * sides.x + 0.5F * curl));
         const float one = varied(length_spread) * varied(metal::max(width_spread, depth_spread)) - places;
         const float4 octaves = float4(width_spread, width_spread, -width_spread, width_spread) + depth_spread * float4(0.0F, 1.0F, 2.0F, 2.0F);
@@ -532,7 +533,7 @@ template <typename Finish>
         const Dual<2> left = 1.0F - seen * (1.0F - narrow.x);
         const float unseen = (1.0F - seen.value * seen.value * (1.0F - narrow.x)) * (1.0F - frequency_clamp(guide.footprint()[0].value / sides.y));
         const Shot_noise number = shot_noise(guide, sides, one / covering * safe_div(unseen, left.value * left.value), branch(seed, 2U), astray);
-        const float2 strayed = heading + number.aside * metal::sqrt(0.5F * (1.0F - metal::length_squared(heading)));
+        const float2 strayed = heading + number.aside * metal::sqrt(0.5F * metal::saturate(1.0F - metal::length_squared(heading)));
         const float2 turned = strayed / metal::max(metal::length(strayed), 1.0F);
         const float fullness = (1.0F - (1.0F - squared_fullness) * narrowed()) * (1.0F - thinning * (1.0F - thinning / 3.0F)) / filling();
         const float crowd = covering * number.share * width / sides.y;
@@ -553,7 +554,7 @@ template <typename Finish>
 // --- [STRANDS_AT_A_PITCH]
 
 template <typename Finish>
-[[gnu::always_inline]] inline auto material_strands::paced(const Strand_guide guide, const Finish finish, const Strand_heading course) const -> Strand_sample {
+[[gnu::always_inline]] inline auto material_strands::paced(const Strand_guide& guide, const Finish finish, const Strand_heading course) const -> Strand_sample {
     constexpr float averaged = float(material_strand_lines) - 2.0F;
     const bool closed = guide.closed;
     const Shape shape = Shape::of(*this);
@@ -563,7 +564,7 @@ template <typename Finish>
     const float reach = lanes(closed, 1U, course.directed).farthest + 0.5F * (wander * pitch + pixel);
     const Dual<2> seen = frequency_clamp(guide.footprint()[0] / (averaged * pitch));
 
-    const auto along_way = [&](const uint way, const Strand_sample held) __attribute__((always_inline)) -> Strand_sample {
+    const auto along_way = [&](const uint way, const Strand_sample& held) __attribute__((always_inline)) -> Strand_sample {
         const float side = (float(way) - 0.5F * float(ways() - 1U)) * crossing;
         const auto stated = rotation(closed ? 0.0F : orientation + side);
         const Repeating_lattice tile = guide.fitted(metal::float2x2(stated[0] * (repeat > 0.0F ? repeat : least_stride), stated[1] * pitch));
@@ -571,12 +572,10 @@ template <typename Finish>
         const auto axes = closed ? stated : rotation(tile.cell[0] / run);
         const float2 step = closed ? float2(0.0F, pitch) : tile.cell[1] * axes;
         const int rows = tile.rows();
-        const auto component = [&](const float2 axis)
-                                   __attribute__((always_inline)) { return guide.along.without_unresolved_variance() * axis.x + guide.across.without_unresolved_variance() * axis.y; };
-        const Dual<2> x = component(axes[0]);
-        const Dual<2> y = component(axes[1]);
+        const Dual<2> x = Chord::component(guide, axes[0]);
+        const Dual<2> y = Chord::component(guide, axes[1]);
         const float first = metal::max(metal::ceil((y.value - reach) / step.y), metal::rint(y.value / step.y) - float(material_strand_lines / 2U));
-        const auto met_on = [&](const uint index, const Strand_sample sum) __attribute__((always_inline)) -> Strand_sample {
+        const auto met_on = [&](const uint index, const Strand_sample& sum) __attribute__((always_inline)) -> Strand_sample {
             const float line = first + float(index);
             const int row = wrapped_index(int(line), rows);
             const float2 set = unit_draws(pcg(uint4(as_type<uint>(row), way, seed, 5U)).xy);
@@ -593,7 +592,7 @@ template <typename Finish>
             const float half_length = 0.5F * fit * length * metal::exp2(length_spread * triangular_quantile(draws[0].z));
             const float shift = (position - site - 0.5F) * stride - (draws[0].x - 0.5F) * metal::max(stride - gap - 2.0F * half_length, 0.0F);
             const float2 lean = bearing((closed ? orientation + side : 0.0F) + orientation_spread * triangular_quantile(draws[1].y) + course.at(axes * float2(shift, y.value - offset)));
-            const Dual<2> path = closed ? Dual<2>(shift / offset, math_tau * x.slope, math_tau * x.curvature) * y : Dual<2>(shift, x.slope, x.curvature);
+            const Dual<2> path = closed ? Dual<2>(safe_div(shift, offset), math_tau * x.slope, math_tau * x.curvature) * y : Dual<2>(shift, x.slope, x.curvature);
             const Chord own = chord(path, y - offset, lean, half_length, bend(draws) + course.bend(axes * lean, longest), triangular_quantile(draws[0].w), words.x);
             const bool present = draws[1].x < density && fit > 0.0F && (!closed || offset > 0.0F) && metal::abs(own.travel.value) < 1.0F;
             return present ? met(own, shape, Weight{.seen = seen, .order = draws[1].w * seen.value}, sum, finish) : sum;
@@ -633,7 +632,7 @@ inline auto material_strands::lanes(const bool looped, const uint most, const bo
 }
 
 template <uint Visits, typename Finish>
-[[gnu::always_inline]] inline auto material_strands::strewn(const Strand_guide guide, const Finish finish, const Strand_heading course) const -> Strand_sample {
+[[gnu::always_inline]] inline auto material_strands::strewn(const Strand_guide& guide, const Finish finish, const Strand_heading course) const -> Strand_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
         constexpr float sparing = 0.8F;
         constexpr float steady = 8.0F;
@@ -660,7 +659,7 @@ template <uint Visits, typename Finish>
         const float cutting = shape.section.crossing();
         const float shown = metal::mix(1.0F, exprel(density * (sparing * 2.0F * cutting * (1.0F - cutting) - 1.0F)), effaced);
         const Strand_sample drawn =
-            fold(Steps<material_strand_grades>(seen.value > 0.0F ? grades.count : 0U), Strand_sample{}, [&](const uint grade, const Strand_sample sum) __attribute__((always_inline)) {
+            fold(Steps<material_strand_grades>(seen.value > 0.0F ? grades.count : 0U), Strand_sample{}, [&](const uint grade, const Strand_sample& sum) __attribute__((always_inline)) {
                 const material_strands own = graded(grade);
                 return own.template found<Visits>(guide, shape, own.lanes(looped, most, course.directed), Weight{.seen = seen, .shown = shown, .course = course}, searched, sum, finish);
             });
@@ -670,7 +669,7 @@ template <uint Visits, typename Finish>
 
 template <uint Visits, typename Finish>
 [[gnu::always_inline]] inline auto material_strands::found(
-    const Strand_guide guide, const Shape shape, const Lanes lanes, const Weight weight, const float searched, const Strand_sample beneath, const Finish finish) const -> Strand_sample {
+    const Strand_guide& guide, const Shape shape, const Lanes lanes, const Weight weight, const float searched, const Strand_sample& beneath, const Finish finish) const -> Strand_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
         constexpr float finest = Strand_section::finest_side;
         constexpr float bundle_span = 2.5F;
@@ -754,7 +753,7 @@ template <uint Visits, typename Finish>
             const float draw = unit_draws(pcg(uint3(as_type<uint2>(int2(column, bundle)), ~key))).x;
             return metal::fast::exp2(density_spread * (triangular_quantile(draw) - 1.0F)) * richest;
         };
-        const auto visited = [&](const Family among, const uint row, const Laid laid) __attribute__((always_inline)) -> Laid {
+        const auto visited = [&](const Family among, const uint row, const Laid& laid) __attribute__((always_inline)) -> Laid {
             const float line = among.lowest + float(row);
             const float circuit = circled ? math_tau * (line + 0.5F) * spacing : repeat;
             const float sites = looped ? metal::max(1.0F, metal::ceil(circuit / longest)) : 1.0F;
@@ -790,7 +789,7 @@ template <uint Visits, typename Finish>
                 Strand_sample sum;
                 uint mask;
             };
-            const auto candidate = [&](const uint, const Pending pending) __attribute__((always_inline)) -> Pending {
+            const auto candidate = [&](const uint, const Pending& pending) __attribute__((always_inline)) -> Pending {
                 const uint choice = metal::ctz(pending.mask);
                 const uint4 words = looped ? (choice == 0U ? left : right) : column_words(cells.x, choice + 1U);
                 const auto draws = paired_draws(words);
@@ -816,10 +815,8 @@ template <uint Visits, typename Finish>
                     return speed > ending || apart * apart <= met * met * (1.0F + tilt * tilt);
                 };
                 const auto crossed = [&]() __attribute__((always_inline)) -> Strand_sample {
-                    const auto component = [&](const float2 axis)
-                                               __attribute__((always_inline)) { return guide.along.without_unresolved_variance() * axis.x + guide.across.without_unresolved_variance() * axis.y; };
-                    const Dual<2> linear = component(among.axes[0]);
-                    const Dual<2> radial = with<&Dual<2>::value>(component(among.axes[1]), drop);
+                    const Dual<2> linear = Chord::component(guide, among.axes[0]);
+                    const Dual<2> radial = with<&Dual<2>::value>(Chord::component(guide, among.axes[1]), drop);
                     const Dual<2> angle(turn, math_tau * guide.along.slope, math_tau * guide.along.curvature);
                     const Dual<2> path = circled ? angle * guide.across.without_unresolved_variance() : Dual<2>(distance, linear.slope, linear.curvature);
                     const Chord straight = chord(path, radial, way, half_length, bent, size, words.x);
@@ -844,7 +841,7 @@ template <uint Visits, typename Finish>
 // --- [SAMPLES]
 
 template <uint Visits, typename Finish>
-[[gnu::always_inline]] inline auto material_strands::sampled(const Strand_guide guide, const Finish finish, const Strand_heading course) const -> Strand_sample {
+[[gnu::always_inline]] inline auto material_strands::sampled(const Strand_guide& guide, const Finish finish, const Strand_heading course) const -> Strand_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
         const metal::float2x2 sides = tile_sides(guide.tile);
         const float2 widths = metal::select(float2(INFINITY), float2(metal::length(sides[0]), metal::length(sides[1])), guide.repeats());

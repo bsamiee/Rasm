@@ -270,7 +270,7 @@ struct material_run::Course {
     const float coating = metal::max(film - gone.value, 0.0F);
     const Dual<2> depth = max(standing + swell - gone, coating);
     const bool flooded = standing.value > film;
-    const float filmed = 1.0F - metal::exp(-safe_div(film, metal::max(held.pores.value, porosity) * skin));
+    const float filmed = -expm1(-safe_div(film, metal::max(held.pores.value, porosity) * skin));
     const Dual<2> damp = max(flooded || rise <= 0.0F ? Dual<2>(float(flooded)) : 1.0F - smootherstep(saturate(ground / rise)), filmed);
     const auto imbibed = [&]() __attribute__((always_inline)) {
         return held.with<&Surface_state::pores, &Surface_state::moisture, &Surface_state::moisture_ior>(

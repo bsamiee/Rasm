@@ -148,9 +148,9 @@ struct Deposit {
     }
 
     MEANING("The layer over the area in view, raising the face by its mean extent over the texel") auto laid(
-        const Surface_state held, const material_deposit matter, const Dual<2> area, const Dual<2> mean, const uint kind) const -> Surface_state;
+        const Surface_state& held, const material_deposit& matter, const Dual<2> area, const Dual<2> mean, const uint kind) const -> Surface_state;
 
-    [[gnu::always_inline]] auto laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const uint kind) const -> Surface_state {
+    [[gnu::always_inline]] auto laid(const Surface_state& held, const material_deposit& matter, const Dual<2> area, const uint kind) const -> Surface_state {
         return laid(held, matter, area, area, kind);
     }
 };
@@ -181,7 +181,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     return fresh.turned(aged, turned).turned(dried, dry).turned(sealed, closed);
 }
 
-[[gnu::always_inline]] static inline auto shade_deposit(const shading_surface_properties host, const material_deposit matter, const Deposit layer, const Band_spectrum reflected = 1.0F)
+[[gnu::always_inline]] static inline auto shade_deposit(const shading_surface_properties& host, const material_deposit& matter, const Deposit layer, const Band_spectrum reflected = 1.0F)
     -> shading_surface_properties {
     return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
         constexpr float micrometers = 1.0e+6F;
@@ -213,7 +213,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     });
 }
 
-[[gnu::always_inline]] inline auto Deposit::laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const Dual<2> mean, const uint kind) const -> Surface_state {
+[[gnu::always_inline]] inline auto Deposit::laid(const Surface_state& held, const material_deposit& matter, const Dual<2> area, const Dual<2> mean, const uint kind) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const material_tone shown = matter.tone(*this);
         const shading_surface_properties cover = shade_deposit(held.surface, matter, *this);
@@ -239,7 +239,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     });
 }
 
-[[gnu::always_inline]] static inline auto stained(const Surface_state held, const material_deposit matter, const Dual<2> depth) -> Surface_state {
+[[gnu::always_inline]] static inline auto stained(const Surface_state& held, const material_deposit& matter, const Dual<2> depth) -> Surface_state {
     return depth.value * matter.scattering > FLT_EPSILON ? Deposit{depth}.laid(held, matter, 1.0F, held.constituent) : held;
 }
 
@@ -275,11 +275,12 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const auto grains_fallen = with<&material_marks::share, &material_marks::seed>(specks, metal::min(gathered * shadow, buried), branch(seed, specks.seed));
     const Impression flecks = grains_fallen.landed(held.site);
     const float covered = flecks.pressed.value;
-    const float doubled = metal::exp2(metal::ceil(metal::log2(elapsed)));
+    const float doubled = elapsed > 0.0F ? metal::exp2(metal::ceil(metal::log2(elapsed))) : 0.0F;
     const float fallen = safe_div(elapsed, doubled) * spared;
     const Strand_sample hairs = with<&material_strands::density>(lint, lint.density * doubled).sampled<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period), Fiber_left{fallen});
     const float lying_there = left * metal::saturate(fallen + safe_div(hairs.texture.tone, hairs.coverage()));
-    const float hidden = 1.0F - metal::exp(-fine) * (1.0F - covered) * (1.0F - hairs.coverage() * lying_there);
+    const float coarse = covered + (1.0F - covered) * hairs.coverage() * lying_there;
+    const float hidden = coarse - (1.0F - coarse) * expm1(-fine);
     const material_tone shown = matter.tone(layer);
     const shading_surface_properties grains = matter.face(shown);
     const auto lying = [&](const float depth) __attribute__((always_inline)) {

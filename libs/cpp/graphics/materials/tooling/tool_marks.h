@@ -110,7 +110,7 @@ typedef struct SUBJECT(relief) material_scratch_pattern {
     auto landed(const struct Tool_path& path) const -> Dual<2>;
 
     MEANING("How far its grooves keep to one direction, 0 for a tool that leaves none, as water, acid and a hand") auto alignment() const -> float {
-        const float axial = grooves.length > 0.0F ? safe_div(metal::sin(grooves.orientation_spread), grooves.orientation_spread, 1.0F) : 0.0F;
+        const float axial = grooves.length > 0.0F ? sinc(grooves.orientation_spread * M_1_PI_F) : 0.0F;
         return metal::saturate(axial * axial);
     }
 
@@ -277,7 +277,7 @@ struct Tool_path {
             const metal::float2x2 own = metal::transpose(back) * marks.slope_covariance * back;
             const float mean = 0.5F * (own[0].x + own[1].y);
             const float2 leaning(0.5F * (own[0].x - own[1].y), own[0].y);
-            const float kept = metal::mix(safe_div(metal::sin(2.0F * fan), 2.0F * fan, 1.0F), 1.0F, seen * seen);
+            const float kept = metal::mix(sinc(2.0F * M_1_PI_F * fan), 1.0F, seen * seen);
             const float2 mixed = kept * (rotation(-2.0F * turned * (1.0F - seen * seen)) * leaning);
             const metal::float2x2 joined(float2(mean + mixed.x, mixed.y), float2(mixed.y, mean - mixed.x));
             return with<&Dual<2>::slope_covariance>(marks, metal::transpose(steps) * joined * steps);

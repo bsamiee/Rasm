@@ -52,7 +52,7 @@ static_assert(sizeof(material_eaves) == 12U);
     const Dual<2> lying = max(held.surroundings.loose - held.surroundings.worn, 0.0F);
     const auto laid = [&]() __attribute__((always_inline)) {
         return worn.with<&Surface_state::surroundings>(with<&Surface_surroundings::loose>(held.surroundings, Dual<2>()))
-            .strewn(lying, dielectric_surface(held.surroundings.matter, loose_roughness), 1.0F - exp(lying * (-1.0F / opaque)), loose_pores);
+            .strewn(lying, dielectric_surface(held.surroundings.matter, loose_roughness), -expm1(lying * (-1.0F / opaque)), loose_pores);
     };
     return weather.storm.storms > 0.0F ? laid() : worn;
 }

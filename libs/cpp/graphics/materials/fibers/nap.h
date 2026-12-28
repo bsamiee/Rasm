@@ -116,7 +116,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
 
     [[gnu::always_inline]] auto lying(const struct Nap_ground& ground) const -> struct Nap_lie;
 
-    [[gnu::always_inline]] auto raised(const Surface_state held, const struct Nap_tuft tuft) const -> Surface_state;
+    [[gnu::always_inline]] auto raised(const Surface_state& held, const struct Nap_tuft& tuft) const -> Surface_state;
 
     [[gnu::always_inline]] auto tufted(const struct Nap_ground& ground) const -> struct Nap_tuft;
 
@@ -265,7 +265,7 @@ struct Nap_lie {
         return {metal::mix(aside, lean, kept.value), change * kept.value + Dual<2>::outer(lean - aside, kept.slope)};
     }
 
-    [[gnu::always_inline]] auto combed(const shading_surface_properties surface, const Surface_location at) const -> shading_surface_properties {
+    [[gnu::always_inline]] auto combed(const shading_surface_properties& surface, const Surface_location& at) const -> shading_surface_properties {
         return with<&shading_surface_properties::fuzz_lean>(surface, leaning() * raster_plane(at));
     }
 
@@ -280,7 +280,7 @@ struct Nap_ground {
     float turn MEANING("Radians the form of the body turns the lie by there") = 0.0F;
     Surface_fold fold MEANING("Nearest fold of the sheet, its distance changing over a meter to the right and down"){};
 
-    MEANING("A place on a sheet, beside the one its state was formed at") [[gnu::always_inline]] static auto over(const Surface_state held, const Surface_location there) -> Nap_ground {
+    MEANING("A place on a sheet, beside the one its state was formed at") [[gnu::always_inline]] static auto over(const Surface_state& held, const Surface_location& there) -> Nap_ground {
         const float2 rate = held.fold.away.field().pulled_back(inverted(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy))).slope;
         const float away = held.fold.away.value + metal::dot(rate, there.point.xy - held.stock.point.xy);
         return {.at = there, .fold = with<&Surface_fold::away>(held.fold, Dual<2>(away, rate))};
@@ -787,7 +787,7 @@ MEANING("The tufts over a place as one, told being the share of their own leans 
     const Nap_lie lie, const float told, const float grown, const float looped) const -> Tuft_growth {
     constexpr float uniform = 0.40824829F;
     const float astray = metal::length(float2(disorder * metal::sqrt(1.0F - told * told), uniform * turning * metal::length(lie.lean)));
-    return {lie.lean * safe_div(metal::sin(turning), turning, 1.0F), astray, grown, looped, cover, INFINITY, branch(seed, 5U)};
+    return {lie.lean * sinc(turning * M_1_PI_F), astray, grown, looped, cover, INFINITY, branch(seed, 5U)};
 }
 
 MEANING("The tufts whose fibers reach a place, by the lie there and the most one of them leans away from it. The lie is asked a step in meters away") template <typename Lying>
@@ -887,7 +887,7 @@ MEANING("The tuft whose cell holds a point") inline auto material_tufts::over(co
         const float2 extent = spread * spacing * shortened + rooted + (metal::abs(lean) + 0.9F * disorder) * stand.value + strand_width + course + 2.0F * cut * swing(spacing);
         const float2 share = extent / spacing;
         const float2 even = metal::min(share, 1.0F);
-        const float random = 1.0F - metal::exp(-share.x * share.y);
+        const float random = -expm1(-share.x * share.y);
         const float mixing = metal::saturate(scatter + growth.disorder * stand.value / metal::min(spacing.x, spacing.y));
         const auto band = [&](const int axis) {
             return periodic_coverage(Dual<2>::variable(point[axis] - 0.5F * (spacing[axis] + lean[axis] * stand.value), axis), spacing[axis], extent[axis], footprint);
@@ -938,14 +938,14 @@ MEANING("The tuft whose cell holds a point") inline auto material_tufts::over(co
 
 // --- [SHADE]
 
-[[gnu::always_inline]] inline auto material_nap::raised(const Surface_state held, const Nap_tuft tuft) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_nap::raised(const Surface_state& held, const Nap_tuft& tuft) const -> Surface_state {
     const auto laid = [&]() __attribute__((always_inline)) {
-        const Surface_location at = held.stock;
+        const auto& at = held.stock;
         const Dual<2> stand = tuft.lie.upright();
         const float bare = metal::max(1.0F - cover, FLT_EPSILON);
         const float shaded = 1.0F - bare * lost(-metal::log(bare) / metal::max(metal::tan(lean), FLT_EPSILON));
         const auto matted = [&](const float smooth) { return metal::mix(smooth, 1.0F, cover); };
-        const auto beneath = held.surface;
+        const auto& beneath = held.surface;
         const auto surface =
             with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(
                 beneath, matted(beneath.roughness), matted(beneath.diffuse_roughness), float4(metal::sqrt(beneath.base.rgb), cover), metal::mix(0.8F, 0.25F, stand.value));

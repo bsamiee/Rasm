@@ -68,6 +68,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -97,25 +98,19 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
     const auto crystallized = [&]() __attribute__((always_inline)) {
         const Front front = growth(held, hours);
         const float pixel = held.site.footprint();
-        struct Stem {
-            Dual<2> along;
-            Dual<2> across;
-            Dual<2> extent;
-            uint name;
-        };
-
-        const auto radial = [&]() __attribute__((always_inline)) -> Stem {
+        const auto radial = [&]() __attribute__((always_inline)) -> Branch {
             const Dual<2> distance = length(front.offset);
             const Dual<2> turn = math_tau * front.draws.y - curl * distance * (2.0F * front.draws.x - 1.0F);
-            const float stem = distance.value > 0.0F ? metal::rint((metal::precise::atan2(front.offset[1].value, front.offset[0].value) - turn.value) * stems / math_tau) : 0.0F;
-            const float2 heading = bearing(stem * math_tau / stems + turn.value);
+            const float count = metal::max(metal::rint(stems), 1.0F);
+            const float stem = distance.value > 0.0F ? metal::rint((metal::precise::atan2(front.offset[1].value, front.offset[0].value) - turn.value) * count / math_tau) : 0.0F;
+            const float2 heading = bearing(stem * math_tau / count + turn.value);
             const Dual<2> cosine = turn.mapped(heading.x, -heading.y, -heading.x);
             const Dual<2> sine = turn.mapped(heading.y, heading.x, -heading.y);
             const Dual<2> along = front.offset[0] * cosine + front.offset[1] * sine;
             const Dual<2> across = front.offset[1] * cosine - front.offset[0] * sine;
-            return {along, across, max(front.depth + distance, pixel), branch(front.parent, as_type<uint>(int(stem)))};
+            return {.along = along, .across = across, .length = max(front.depth + distance, pixel), .pitch = pitch, .name = branch(front.parent, uint(wrapped_index(int(stem), int(count))))};
         };
-        const auto comb = [&]() __attribute__((always_inline)) -> Stem {
+        const auto comb = [&]() __attribute__((always_inline)) -> Branch {
             const bool measured = growth.line.distance.stated();
             const Dual<2> path = measured ? growth.line.distance(held.site).without_unresolved_variance() : hours - front.age;
             const float2 slope = metric_relief(held.site, path).slope;
@@ -128,19 +123,19 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             const Dual<2> distance = max(path, 0.0F) * (measured ? 1.0F : speed);
             const int axis = highest_lane(metal::abs(tangent));
             const float foot = held.site.point[axis] - distance.value * normal[axis];
-            const float gap = metal::max(2.0F * pitch, growth.grain / stems);
+            const float gap = metal::max(2.0F * pitch, safe_div(growth.grain > 0.0F ? growth.grain : growth.sites.spacing, stems));
             const float row = metal::rint(foot / gap);
             const uint name = branch(growth.seed, as_type<uint>(int(row)));
             const float2 draw = unit_draws(name, uint(axis)).xy - 0.5F;
             const Dual<2> bend = distance * distance * (curl * draw.x);
             const float start = gap * disorder * draw.y;
             const float space = gap * (0.5F - disorder * metal::abs(draw.y));
-            const Dual<2> across = held.site.along(tangent).mapped(foot - row * gap, tangent[axis]) - start - bend * space / (space + abs(bend));
+            const Dual<2> across = held.site.along(tangent).mapped(foot - row * gap, tangent[axis]) - start - safe_div(bend * space, space + abs(bend));
             const Dual<2> left = measured ? front.depth : front.age * speed;
-            return {distance, across, max(distance + left, pixel), name};
+            return {.along = distance, .across = across, .length = max(distance + left, pixel), .pitch = pitch, .name = name};
         };
-        const auto [along, across, extent, name] = growth.line.stated() && metal::length_squared(front.offset.value()) <= 0.0F ? comb() : radial();
-        const Dual<2> taper = extent.value > 0.0F ? saturate(along / extent) : Dual<2>(1.0F);
+        const Branch stem = front.from_line ? comb() : radial();
+        const Dual<2> taper = saturate(safe_div(stem.along, stem.length, Dual<2>(1.0F)));
         const float2 lean = bearing(angle);
         const auto ridged = [&](const Dual<2> offset, const float spacing, const Dual<2> left) __attribute__((always_inline)) {
             const Dual<2> width = left * (0.5F * breadth * spacing);
@@ -149,8 +144,8 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
             return unresolved_slopes(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
         };
-        const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, name};
-        const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) __attribute__((always_inline)) {
+        const Branch trunk = with<&Branch::ridge, &Branch::hidden>(stem, ridged(stem.across, pitch, 1.0F - taper), unresolved(stem.across, pitch, pitch, 1.0F));
+        const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch& parent) __attribute__((always_inline)) {
             const float2 lesser = metal::powr(float2(slimming, lowering), float(step + 1U));
             const float hand = metal::copysign(1.0F, parent.across.value);
             const Dual<2> beside = parent.across * hand;

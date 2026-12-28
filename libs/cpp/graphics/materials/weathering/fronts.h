@@ -72,9 +72,9 @@ typedef struct SUBJECT(age) material_fronts {
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return line.stated() || metal::min(sites.spacing, sites.speed) > 0.0F; }
 
-    auto operator()(const Surface_state held, const Dual<2> dose, const float edge_delay = 0.0F, const Dual<2> vigor = 1.0F) const -> struct Front;
+    auto operator()(const Surface_state& held, const Dual<2> dose, const float edge_delay = 0.0F, const Dual<2> vigor = 1.0F) const -> struct Front;
     auto within(const material_nucleation_sites others, const uint index) const -> material_fronts;
-    auto drawn(const Surface_state held, const Dual<2> vigor = 1.0F) const -> struct Front_ground;
+    auto drawn(const Surface_state& held, const Dual<2> vigor = 1.0F) const -> struct Front_ground;
 #endif
 } material_fronts;
 
@@ -146,6 +146,7 @@ struct Front {
     uint parent;
     float size;
     float since;
+    bool from_line = false;
 
     auto beyond(const float reach) const -> Dual<2> { return reach > 0.0F ? exp(min(depth, 0.0F) * (1.0F / reach)) : Dual<2>(); }
 };
@@ -392,7 +393,9 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
             const Dual<2> covered = reached + spotted;
             const Dual<2> behind = spotted.value > 0.0F ? (passed * reached + closed_in.age * spotted) / covered : passed;
             const Dual<2> depth = mix(passed, closed_in.age, spotted) * sites.speed;
-            return {.age = behind / rate, .depth = depth, .seam = depth, .radius = entry.path, .covered = covered, .parent = entry.name, .since = dose.value - entry.wait / rate.value};
+            return {
+                .age = behind / rate, .depth = depth, .seam = depth, .radius = entry.path, .covered = covered, .parent = entry.name, .since = dose.value - entry.wait / rate.value, .from_line = true
+            };
         };
         const auto spread = [&]() __attribute__((always_inline)) -> Front {
             const Steps<material_nucleation_generations> sizes(metal::max(sites.generations, 1U));
@@ -486,8 +489,7 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
             const Dual<2> reached = shape_coverage(-passed);
             const Dual<2> spotted = (1.0F - reached) * mean.share;
             const Dual<2> covered = reached + spotted;
-            const Dual<2> minority = min(reached, spotted);
-            const Dual<2> smaller = minority.value > 0.0F ? minority / covered : Dual<2>();
+            const Dual<2> smaller = safe_div(min(reached, spotted), covered);
             const bool nearer = reached.value >= spotted.value;
             const Dual<2> seen = nearer ? 1.0F - smaller : smaller;
             const Dual<2> unresolved = nearer ? smaller : 1.0F - smaller;
@@ -503,7 +505,8 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
                 {0.5F + draws.x * seen, 0.5F + draws.y * seen, 0.5F + draws.z * seen.value, 0.5F + draws.w * seen.value},
                 words.x,
                 metal::ldexp(sites.spacing, -race.winner.w),
-                metal::mix(mean.age.value, exposure.value - first.wait, seen.value) / rate.value
+                metal::mix(mean.age.value, exposure.value - first.wait, seen.value) / rate.value,
+                from_entry
             };
         };
         return metal::min(sites.spacing, sites.speed) > 0.0F ? spread() : entry.open ? entered() : Front{};
@@ -514,7 +517,7 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
     return {.sites = others, .grain = grain, .wander = wander, .seed = branch(seed, index)};
 }
 
-[[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state held, const Dual<2> vigor) const -> Front_ground {
+[[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state& held, const Dual<2> vigor) const -> Front_ground {
     return by_reference([&]() __attribute__((always_inline)) -> Front_ground {
         const Ground_frame frame = Ground_frame::of(held);
         const float2 pulled = frame.pull * drift;
@@ -555,7 +558,7 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
     });
 }
 
-[[gnu::always_inline]] inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose, const float edge_delay, const Dual<2> vigor) const -> Front {
+[[gnu::always_inline]] inline auto material_fronts::operator()(const Surface_state& held, const Dual<2> dose, const float edge_delay, const Dual<2> vigor) const -> Front {
     const bool bordered = edge_delay > 0.0F && sites.speed > 0.0F && held.edge.value > -FLT_MAX;
     const auto spread = [&]() __attribute__((always_inline)) {
         const Front_ground ground = drawn(held, vigor);
