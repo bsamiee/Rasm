@@ -458,7 +458,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         using NSAutoreleasePool pool = new();
         try {
             _ = Interlocked.Exchange(ref _onComplete, value: null);
-            _readings.Values.AsIterable().Iter(static reading => reading.Shared.Dispose());
+            toSeq(_readings).Iter(static reading => reading.Shared.Dispose());
             _readings.Clear();
             Interlocked.Exchange(ref _onDrop, value: null)?.Invoke();
         } finally {
