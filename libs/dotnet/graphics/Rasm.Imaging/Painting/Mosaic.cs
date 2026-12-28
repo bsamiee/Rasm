@@ -59,7 +59,7 @@ public closed record Tiling : ProceduralField {
     }
 }
 
-public sealed record Glass(
+public sealed record MosaicGlass(
     Unicolour Color,
     [property: Description("Share of its color the glass returns as a mirror does, 1 for gold leaf")][property: Range(0d, 1d)] float Mirror = 0f);
 
@@ -68,10 +68,10 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
     public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f, Hold = Hold.MinValue };
 
     [Description("Glasses on hand, of which every piece takes the nearest. Without any it keeps the color of the picture")]
-    public Seq<Glass> Glasses { get; init; }
+    public Seq<MosaicGlass> Glasses { get; init; }
 
     [Description("Glasses of the rows beside a contour, from the contour outward")]
-    public Seq<Glass> Borders { get; init; }
+    public Seq<MosaicGlass> Borders { get; init; }
 
     [Description("What rows of tesserae run along, in place of what the picture shows by itself")]
     public Option<FormGuides> Form { get; init; }
@@ -97,7 +97,7 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
                    Form = form, Detail = detail, Drawing = drawing, Glasses = glasses, Borders = borders,
                }));
 
-        Fin<Option<Picture>> Table(Seq<Glass> held)
+        Fin<Option<Picture>> Table(Seq<MosaicGlass> held)
             => held.IsEmpty
                 ? Option<Picture>.None
                 : Picture.Table([.. held.Map(glass => context.Working.Linear(glass.Color) with { W = glass.Mirror })]).Map(Some);
