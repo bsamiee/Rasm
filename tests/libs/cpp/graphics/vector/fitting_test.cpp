@@ -45,8 +45,9 @@ TEST_CASE("A circle drawn by hand takes the time people take for it", "[vector]"
 }
 
 TEST_CASE("The first stem stops where it enters the cutout in the panel", "[vector]") {
-    constexpr std::array verbs{vector_verb_move, vector_verb_line, vector_verb_line, vector_verb_line, vector_verb_close,
-        vector_verb_move, vector_verb_line, vector_verb_line, vector_verb_line, vector_verb_close};
+    constexpr std::array verbs{
+        vector_verb_move, vector_verb_line, vector_verb_line, vector_verb_line, vector_verb_close, vector_verb_move, vector_verb_line, vector_verb_line, vector_verb_line, vector_verb_close
+    };
     constexpr std::array<packed_float2, 8> corners{{{0, 0}, {40, 0}, {40, 24}, {0, 24}, {26, 2}, {36, 2}, {36, 22}, {26, 22}}};
     constexpr vector_path outline{.verb_count = verbs.size()};
     const vector_paths panel{.paths = &outline, .path_count = 1U, .verbs = verbs.data(), .verb_count = verbs.size(), .points = corners.data(), .point_count = corners.size()};

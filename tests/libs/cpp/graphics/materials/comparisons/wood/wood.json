@@ -171,13 +171,7 @@
             { "stage": "material_oiling", "base": "red_brown", "roughness": 0.36 }
         ]
     },
-    {
-        "name": "pear-tirano",
-        "reference": "Pear Tirano_Flying Arch",
-        "width": 1,
-        "source": "Estimated width. Quartered Pyrus communis with a honey oil stain, through the fine rays along the stem.",
-        "formed": [{ "chain": "stained_pear_veneer" }]
-    },
+    { "name": "pear-tirano", "reference": "Pear Tirano_Flying Arch", "width": 1, "source": "Estimated width. Quartered Pyrus communis with a honey oil stain, through the fine rays along the stem.", "formed": [{ "chain": "stained_pear_veneer" }] },
     {
         "name": "pine-avola-white",
         "reference": "Pine Avola White_Flying Arch",

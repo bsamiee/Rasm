@@ -17,15 +17,21 @@
     "material_mix": {
         "linoleum": {
             "source": "US2224238A, https://patents.google.com/patent/US2224238A/en, 30–40 percent oxidized oil and resin cement by mass with organic flour, mineral filler and pigment. The matrix includes mineral fines. Estimated particle volume, split of wood and cork, sieve sizes, pressing and relief. Cured binder index estimated within 1.48–1.57 per the Getty source for drying_oil. Brown color estimated from CC0 Linoleum Brown, Poly Haven.",
-            "matrix": {
-                "body": { "color": [0.319, 0.195, 0.099], "ior": 1.52, "roughness": 0.48, "hardness": 0.2 },
-                "mottle": 0.12, "patch": 0.043, "mottle_hurst": 0.33, "speckle": 0.1, "pitch": 0.0012, "relief": 0.000018, "hurst": 0.56, "porosity": 0.028, "seed": 2
-            },
+            "matrix": { "body": { "color": [0.319, 0.195, 0.099], "ior": 1.52, "roughness": 0.48, "hardness": 0.2 }, "mottle": 0.12, "patch": 0.043, "mottle_hurst": 0.33, "speckle": 0.1, "pitch": 0.0012, "relief": 0.000018, "hurst": 0.56, "porosity": 0.028, "seed": 2 },
             "aggregate": {
                 "packing": {
-                    "grading": { "sieves": [{ "opening": 0.0012, "passing": 1 }, { "opening": 0.00045, "passing": 0.74 }, { "opening": 0.00015, "passing": 0 }] },
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.0012, "passing": 1 },
+                            { "opening": 0.00045, "passing": 0.74 },
+                            { "opening": 0.00015, "passing": 0 }
+                        ]
+                    },
                     "shape": { "base": "crushed", "fading": 0.24 },
-                    "volume": 0.46, "film": 0.000012, "alignment": 0.84, "seed": 8
+                    "volume": 0.46,
+                    "film": 0.000012,
+                    "alignment": 0.84,
+                    "seed": 8
                 },
                 "parts": [
                     { "name": "wood_flour", "kind": { "body": { "color": [0.44, 0.28, 0.15], "roughness": 0.51, "ior": 1.53, "hardness": 0.2 }, "coloring": "host", "pale": [1.31, 1.23, 1.27], "dark": [0.84, 0.73, 0.68], "variety": 0.14 }, "share": 0.72, "fining": 0.42 },
@@ -33,16 +39,14 @@
                 ]
             }
         },
-        "ochre_linoleum": {
-            "base": "linoleum",
-            "source": "Estimated ochre and broad marbling from CC0 Old Linoleum Flooring 01, Poly Haven.",
-            "matrix": { "body": { "color": [0.434, 0.228, 0.078] }, "patch": 0.086, "mottle": 0.22, "mottle_hurst": 0.62 }
-        }
+        "ochre_linoleum": { "base": "linoleum", "source": "Estimated ochre and broad marbling from CC0 Old Linoleum Flooring 01, Poly Haven.", "matrix": { "body": { "color": [0.434, 0.228, 0.078] }, "patch": 0.086, "mottle": 0.22, "mottle_hurst": 0.62 } }
     },
     "material_layer": {
         "calendered": {
             "source": "ERFMI EPD-ERF-2013811-E, https://media.tarkett-image.com/docs/CR_EN_Generic_EPD_Tarkett.pdf. Oxidatively cured paste rolled onto a fibrous backing, sheet thickness 2–2.5 mm. Allow 0.5 mm for compressed jute in a 2.5 mm sheet. Leveling estimated.",
-            "share": 1, "thickness": 0.002, "leveling": 0.98
+            "share": 1,
+            "thickness": 0.002,
+            "leveling": 0.98
         }
     },
     "chains": {
@@ -51,7 +55,14 @@
             "source": "Brown linoleum on plain woven jute. Two meter roll and fine surface texture are finish choices.",
             "stages": [
                 { "stage": "material_weave", "base": "hessian" },
-                { "stage": "material_layer", "base": "calendered", "with": [{ "stage": "material_mix", "base": "linoleum" }, { "stage": "material_marks", "base": "vdi_24" }] },
+                {
+                    "stage": "material_layer",
+                    "base": "calendered",
+                    "with": [
+                        { "stage": "material_mix", "base": "linoleum" },
+                        { "stage": "material_marks", "base": "vdi_24" }
+                    ]
+                },
                 { "stage": "material_fading", "base": "drying_oil" }
             ]
         },
@@ -62,9 +73,28 @@
             "stages": [
                 { "stage": "material_units", "base": "wall_tile", "size": [0.166, 0.166], "joint": [0.0015, 0.0015], "depth": 0.0002, "bond": "octagon", "tolerance": { "thickness": 0 } },
                 { "stage": "material_weave", "base": "hessian" },
-                { "stage": "material_layer", "base": "calendered", "with": [{ "stage": "material_mix", "base": "ochre_linoleum" }, { "stage": "material_marks", "base": "vdi_18" }] },
+                {
+                    "stage": "material_layer",
+                    "base": "calendered",
+                    "with": [
+                        { "stage": "material_mix", "base": "ochre_linoleum" },
+                        { "stage": "material_marks", "base": "vdi_18" }
+                    ]
+                },
                 { "stage": "material_fading", "base": "drying_oil", "years": 15, "hidden": { "field": "covered" } },
-                { "stage": "material_abrasion", "base": "trodden", "years": 15, "passes": [{ "base": "foot_traffic", "tool": { "removal": 0.000018 }, "roughness": 0.28 }], "load": { "field": "covered", "knots": [[0, 1], [1, 0]] } },
+                {
+                    "stage": "material_abrasion",
+                    "base": "trodden",
+                    "years": 15,
+                    "passes": [{ "base": "foot_traffic", "tool": { "removal": 0.000018 }, "roughness": 0.28 }],
+                    "load": {
+                        "field": "covered",
+                        "knots": [
+                            [0, 1],
+                            [1, 0]
+                        ]
+                    }
+                },
                 { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.28, "length": 0.085, "depth": 0.0013, "aperture": 0.00014, "segment": 0.016, "seed": 9 } },
                 { "stage": "material_scratches", "base": "nicks" },
                 { "stage": "material_scratches", "base": "hairlines" }

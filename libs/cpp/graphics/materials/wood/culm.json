@@ -161,7 +161,10 @@
             "title": "Thatching reed",
             "source": "Phragmites communis stem sizes from https://link.springer.com/article/10.1007/s10853-023-08996-1, diameter 3–8 mm, walls under 1 mm. A 5 mm stem with a 0.5 mm wall. Skin, node proportions, splitting and finish estimated for dry thatch.",
             "base": "dried",
-            "radius": 0.0025, "wall": 0.0005, "skin_depth": 0.000056, "skin_roughness": 0.85,
+            "radius": 0.0025,
+            "wall": 0.0005,
+            "skin_depth": 0.000056,
+            "skin_roughness": 0.85,
             "nodes": { "spacing": 0.16, "width": 0.0014, "rise": 0.00016, "branched_rise": 0.0002, "lip": 0.00013, "sway": 0.0001, "buds": 0 },
             "split": 0.00014
         },

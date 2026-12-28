@@ -90,32 +90,22 @@ def install_surface(
 
 
 def sheet_mesh(
-    maps: MaterialMaps,
-    points: NDArray[numpy.float64],
-    normals: Plane,
-    quads: NDArray[numpy.int32],
-    chart: Plane,
-    namespace: str,
-    /,
-    *,
-    meters_per_unit: float = 1.0,
-    scope: ExitStack | None = None,
+    maps: MaterialMaps, points: NDArray[numpy.float64], normals: Plane, quads: NDArray[numpy.int32], chart: Plane, namespace: str, /, *, meters_per_unit: float = 1.0, scope: ExitStack | None = None
 ) -> Outcome[bpy.types.Mesh | None]:
     """Lifts both faces of a free sheet along the normals of a grid and closes its edges, including those around openings.
 
     The grid runs across and down. Each quad starts at the upper left and runs down first. Its chart gives UV at
-    every point. A height is measured from that point on the undisplaced body. Where no cell carries a sheet
-    there is no second mesh.
+    every point. A height is measured from that point on the undisplaced body.
+
+    Returns:
+        A mesh with a material on each face, or no mesh where no cell carries a sheet.
     """
     cover = maps.sampled("sheet_coverage")
     if cover is None or cover.max() < 0.5:
         return Ok(None)
-    face = MaterialMaps(
-        maps.listing,
-        {**{name: plane for name, plane in maps.values.items() if name.startswith(("sheet_", "reverse_"))}, COVERAGE: cover},
-        maps.extent,
-        uv_map=maps.uv_map,
-    ).extended(2.0**0.5, periodic=maps.repeats if maps.uv_map is None else (False, False))
+    face = MaterialMaps(maps.listing, {**{name: plane for name, plane in maps.values.items() if name.startswith(("sheet_", "reverse_"))}, COVERAGE: cover}, maps.extent, uv_map=maps.uv_map).extended(
+        2.0**0.5, periodic=maps.repeats if maps.uv_map is None else (False, False)
+    )
     uv = chart.reshape(-1, 2)
     mode: Literal["grid-wrap", "nearest"] = "grid-wrap" if maps.uv_map is None else "nearest"
 

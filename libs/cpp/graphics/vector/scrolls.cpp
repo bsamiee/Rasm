@@ -330,8 +330,14 @@ struct Scroll {
     auto trace(const Path_record& path, const Joint& joint) -> std::vector<Edge> {
         const vector_path row{.verb_count = static_cast<std::uint32_t>(path.verbs.size())};
         const vector_paths stroke{
-            .paths = &row, .path_count = 1UZ, .verbs = path.verbs.data(), .verb_count = path.verbs.size(), .points = path.points.data(), .point_count = path.points.size(),
-            .weights = path.weights.data(), .weight_count = path.weights.size()
+            .paths = &row,
+            .path_count = 1UZ,
+            .verbs = path.verbs.data(),
+            .verb_count = path.verbs.size(),
+            .points = path.points.data(),
+            .point_count = path.points.size(),
+            .weights = path.weights.data(),
+            .weight_count = path.weights.size()
         };
         return trace(stroke, {}, joint);
     }

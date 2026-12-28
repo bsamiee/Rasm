@@ -148,12 +148,7 @@
                     "stage": "field_shape",
                     "place": { "origin": [0.25, 0.25, 0] },
                     "depth": 2,
-                    "figures": [
-                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.05, 0], "[1]": [0, 0.5] } } } },
-                        { "base": "band", "shape": { "first": [0.0125, 0.115, 1, 0] } },
-                        { "base": "band", "shape": { "first": [0.175, 0.12, 0.34, 0] } },
-                        { "shape": { "operation": "intersection" } }
-                    ]
+                    "figures": [{ "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.05, 0], "[1]": [0, 0.5] } } } }, { "base": "band", "shape": { "first": [0.0125, 0.115, 1, 0] } }, { "base": "band", "shape": { "first": [0.175, 0.12, 0.34, 0] } }, { "shape": { "operation": "intersection" } }]
                 },
                 "bars": { "stage": "field_combination", "operation": "least", "first": "slots", "second": { "stage": "field_combination", "operation": "product", "first": "frame", "other": -1, "share": 1 }, "share": 1 }
             },
@@ -163,20 +158,68 @@
                 { "stage": "material_growth", "base": "moss", "years": { "age": 15 } },
                 {
                     "stage": "material_litter",
-                    "leaves": [{ "name": "ivy", "base": "ivy_cover", "heap": { "share": 0.45, "depth": 0.006, "standoff": 0.001, "stature": { "field": "frame", "knots": [[-0.05, 1], [-0.02, 0]], "blend": "linear" } } }]
+                    "leaves": [
+                        {
+                            "name": "ivy",
+                            "base": "ivy_cover",
+                            "heap": {
+                                "share": 0.45,
+                                "depth": 0.006,
+                                "standoff": 0.001,
+                                "stature": {
+                                    "field": "frame",
+                                    "knots": [
+                                        [-0.05, 1],
+                                        [-0.02, 0]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            }
+                        }
+                    ]
                 },
-                { "stage": "material_displacement", "name": "bed", "height": { "field": "frame", "knots": [[-0.018, -0.09], [-0.012, -0.005], [0.002, -0.005], [0.005, 0.023]], "blend": "linear" } },
+                {
+                    "stage": "material_displacement",
+                    "name": "bed",
+                    "height": {
+                        "field": "frame",
+                        "knots": [
+                            [-0.018, -0.09],
+                            [-0.012, -0.005],
+                            [0.002, -0.005],
+                            [0.005, 0.023]
+                        ],
+                        "blend": "linear"
+                    }
+                },
                 {
                     "stage": "material_layer",
                     "base": "grating",
                     "name": "cover",
-                    "share": { "field": "bars", "knots": [[-0.0005, 0], [0.0005, 1]], "blend": "linear" },
+                    "share": {
+                        "field": "bars",
+                        "knots": [
+                            [-0.0005, 0],
+                            [0.0005, 1]
+                        ],
+                        "blend": "linear"
+                    },
                     "with": [
                         { "stage": "material_alloy", "base": "iron" },
                         { "chain": "sand_cast_skin" },
                         { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
                         { "stage": "material_corrosion", "base": "layered_rust", "age": 15 },
-                        { "stage": "material_displacement", "height": { "field": "bars", "knots": [[0, -0.002], [0.003, 0]], "blend": "linear" } },
+                        {
+                            "stage": "material_displacement",
+                            "height": {
+                                "field": "bars",
+                                "knots": [
+                                    [0, -0.002],
+                                    [0.003, 0]
+                                ],
+                                "blend": "linear"
+                            }
+                        },
                         { "stage": "material_abrasion", "base": "handled" }
                     ]
                 }

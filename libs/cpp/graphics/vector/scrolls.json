@@ -17,7 +17,13 @@
         "spandrel": {
             "base": "islimi",
             "source": "Original diagonal stem through the widest clear part of a panel. A third of a millimeter for the line and its clearance and a five millimeter leaf suit a small compartment. Successive ranks keep four fifths of the weight and fill down to the clearance.",
-            "width": 0.33333334, "clearance": 0.33333334, "leaf": 5, "bearing": 0.7853982, "crossing": 1, "taper": 0.8, "balance": 0
+            "width": 0.33333334,
+            "clearance": 0.33333334,
+            "leaf": 5,
+            "bearing": 0.7853982,
+            "crossing": 1,
+            "taper": 0.8,
+            "balance": 0
         },
         "rinceau": {
             "base": "islimi",

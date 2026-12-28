@@ -6,11 +6,5 @@
         "source": "Jute-backed sheet with wood flour and cork in oxidized linseed oil and resin. Light household dust after about eleven days.",
         "formed": [{ "chain": "linoleum_sheet" }, { "stage": "material_dust", "base": "household", "years": 0.031, "up": [0, 0, 1] }]
     },
-    {
-        "name": "polyhaven-old-linoleum-flooring-01",
-        "reference": "Old Linoleum Flooring 01_Poly Haven",
-        "width": 1.9900001287460327,
-        "source": "Pressed ochre octagons with worn traffic lanes and darker sheltered areas.",
-        "formed": [{ "chain": "linoleum_tiles" }]
-    }
+    { "name": "polyhaven-old-linoleum-flooring-01", "reference": "Old Linoleum Flooring 01_Poly Haven", "width": 1.9900001287460327, "source": "Pressed ochre octagons with worn traffic lanes and darker sheltered areas.", "formed": [{ "chain": "linoleum_tiles" }] }
 ]

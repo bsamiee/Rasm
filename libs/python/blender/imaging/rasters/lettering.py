@@ -46,38 +46,39 @@ class Cartouches(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
         ends = margin + height + gap
         if not self.text or height < 1 or unit - 2 * ends <= height:
             return Ok(picture)
+
+        @cache
+        def marked(line: str, width: int, /) -> NDArray[numpy.float32]:
+            font, buffer = Font(face), Buffer()
+            buffer.add_str(line)
+            buffer.guess_segment_properties()
+            if self.language:
+                buffer.language = self.language
+            shape(font, buffer)
+            positions = buffer.glyph_positions
+            at = islice(accumulate((position.x_advance for position in positions), initial=0), len(positions))
+            glyphs = tuple((item.codepoint, x + position.x_offset, position.y_offset) for item, position, x in zip(buffer.glyph_infos, positions, at, strict=True))
+            boxes = tuple((x + box.x_bearing, y + box.y_bearing, box.width, box.height) for glyph, x, y in glyphs if (box := font.get_glyph_extents(glyph)) is not None)
+            left, right = min(x for x, _, _, _ in boxes), max(x + w for x, _, w, _ in boxes)
+            bottom, top = min(y + h for _, y, _, h in boxes), max(y for _, y, _, _ in boxes)
+            scale = min((width - height) / (right - left), self.lettering * height / (top - bottom))
+            pen = RasterDraw()
+            for glyph, x, y in glyphs:
+                pen.transform = (scale, 0, 0, scale, scale * (x - left), scale * (y - bottom))
+                pen.draw_glyph(font, glyph)
+            image = pen.render()
+            if image is None:
+                raise ValueError(line)
+            bounds = image.extents
+            mask = numpy.frombuffer(image.buffer, numpy.uint8).reshape(bounds.height, bounds.stride)[::-1, : bounds.width]
+            return mask.astype(numpy.float32) / numpy.iinfo(numpy.uint8).max
+
         try:
-            file = Path(self.font)
-            source = file if file.is_file() else Path(subprocess.check_output(("fc-match", "--format=%{file}", "--", self.font), text=True))
+            path = Path(self.font)
+            source = path if path.is_file() else Path(subprocess.check_output(("fc-match", "--format=%{file}", "--", self.font), text=True))
             face = Face(source.read_bytes())
             page = picture.copy()
             border, ground, ink = (numpy.asarray((*color, 1.0), dtype=numpy.float32) for color in (self.border, self.ground, self.ink))
-
-            @cache
-            def marked(line: str, width: int, /) -> NDArray[numpy.float32]:
-                font, buffer = Font(face), Buffer()
-                buffer.add_str(line)
-                buffer.guess_segment_properties()
-                buffer.language = self.language or buffer.language
-                shape(font, buffer)
-                positions = buffer.glyph_positions
-                at = islice(accumulate((position.x_advance for position in positions), initial=0), len(positions))
-                glyphs = tuple((item.codepoint, x + position.x_offset, position.y_offset) for item, position, x in zip(buffer.glyph_infos, positions, at, strict=True))
-                boxes = tuple((x + box.x_bearing, y + box.y_bearing, box.width, box.height) for glyph, x, y in glyphs if (box := font.get_glyph_extents(glyph)) is not None)
-                left, right = min(x for x, _, _, _ in boxes), max(x + w for x, _, w, _ in boxes)
-                bottom, top = min(y + h for _, y, _, h in boxes), max(y for _, y, _, _ in boxes)
-                scale = min((width - height) / (right - left), self.lettering * height / (top - bottom))
-                pen = RasterDraw()
-                for glyph, x, y in glyphs:
-                    pen.transform = (scale, 0, 0, scale, scale * (x - left), scale * (y - bottom))
-                    pen.draw_glyph(font, glyph)
-                image = pen.render()
-                if image is None:
-                    raise ValueError(line)
-                bounds = image.extents
-                mask = numpy.frombuffer(image.buffer, numpy.uint8).reshape(bounds.height, bounds.stride)[::-1, : bounds.width]
-                return mask.astype(numpy.float32) / numpy.iinfo(numpy.uint8).max
-
             inscriptions = cycle(self.text)
             for turn in range(4):
                 strip = numpy.rot90(page, turn)[margin : margin + height, ends:-ends]
