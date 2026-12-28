@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;
@@ -140,6 +141,25 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
         Follows(s_painted, mirrored * member, Assert.Single(rows.Filter(row => row.Path is [var root, _, _] && root == overridden)).Value);
         Assert.Equal(own, Assert.Single(rows.Filter(static row => row.Path.Count is 1)).Value.ThrowIfFail());
         Assert.Equal(3, rows.Count);
+    }
+
+    [Fact]
+    public async Task PiecesOfAnEditedBlockKeepTheirStrokesAndStandWithThemAfterExploding() {
+        using Point mark = new(Point3d.Origin);
+        Transform outer = Transform.Scale(Plane.WorldXY, 2, 4, 8) * Transform.Translation(7, 11, 13);
+        Seq<(Seq<Guid> Path, Fin<Brick> Value)> pieces = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            (from attributes in use(static () => new ObjectAttributes())
+             from painted in s_bricks.Save<ObjectAttributes>(s_painted).Run(attributes)
+             from definition in Definitions.Add(doc, new DefinitionMetadata("Brick"), Point3d.Origin, [new GeometryPair(mark, Some(attributes))])
+             from renamed in Definitions.EditMembers(doc, definition, static _ => [
+                 Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, name) => held.Name = name, "Repaired"),
+             ])
+             from placed in Instances.Place(doc, definition, [outer])
+             from exploded in Instances.Explode(doc, new ObjectTarget.Ids(placed))
+             from read in s_bricks.Read(doc, new ObjectTarget.Ids(exploded))
+             select read).Bracket()));
+
+        Follows(s_painted, outer, Assert.Single(pieces).Value);
     }
 
     // --- [OWNERSHIP]
