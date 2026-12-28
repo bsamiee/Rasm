@@ -151,6 +151,7 @@ typedef struct material_path_view {
     uint32_t round MEANING("Dispatches this sample already took");
     uint32_t rounds MEANING("Dispatches the sample may take");
     uint32_t reserved;
+    uint64_t formed MEANING("Bit of every row formed at the pixels of this picture, 0 to read all from the maps");
 } material_path_view;
 
 static_assert(sizeof(material_relief) == 52U && alignof(material_relief) == 4U);
@@ -161,7 +162,7 @@ static_assert(sizeof(material_shape_instance) == 120U && alignof(material_shape_
 static_assert(sizeof(material_tables) == 16U && alignof(material_tables) == 8U);
 static_assert(sizeof(material_triangles) == 64U && alignof(material_triangles) == 8U);
 static_assert(sizeof(material_path) == 136U && alignof(material_path) == 4U);
-static_assert(sizeof(material_path_view) == 408U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);
+static_assert(sizeof(material_path_view) == 416U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
