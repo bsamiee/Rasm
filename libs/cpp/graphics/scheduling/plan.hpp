@@ -601,6 +601,8 @@ constexpr auto halved(scheduling_resource content, std::uint32_t times = 1U) -> 
     return content;
 }
 
+auto listed(const std::ranges::contiguous_range auto& rows, const auto& absent) -> Record { return std::ranges::empty(rows) ? Record{absent} : Record{rows}; }
+
 // --- [ARGUMENTS]
 
 constexpr auto texture(std::uint32_t slot, Resource held, scheduling_access access = scheduling_access_read, std::uint32_t level = 0U) -> scheduling_argument {
