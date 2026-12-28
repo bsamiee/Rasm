@@ -62,6 +62,8 @@ def staged(name: str, /) -> bpy.types.Scene:
                 "cycles.adaptive_threshold": BOUND,
                 "cycles.adaptive_min_samples": CHECKED,
                 "cycles.use_denoising": False,
+                "cycles.sample_clamp_indirect": 0.0,
+                "cycles.blur_glossy": 0.0,
                 **{f"cycles.{kind}_bounces": 256 for kind in ("max", "diffuse", "glossy", "transmission", "volume", "transparent_max")},
             },
         )
