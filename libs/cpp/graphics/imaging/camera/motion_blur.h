@@ -10,6 +10,11 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
+#else
+#include <stddef.h>
+#include <stdint.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -43,6 +48,20 @@ static_assert(__builtin_offsetof(imaging_motion_blur, motion) == 24U && __builti
 
 #ifndef __METAL_VERSION__
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_motion_blur_role : uint32_t {
+    imaging_motion_blur_role_scene MEANING("Linear light, premultiplied"),
+    imaging_motion_blur_role_motion MEANING("Picture of motion, of any size. Without one only the camera moves"),
+    imaging_motion_blur_role_depth MEANING("Distance along the view to each surface, which says what hides what. Without one all lies at one distance"),
+    imaging_motion_blur_role_behind MEANING("Picture this operation made of what the scene hides. The alpha of the scene is then the share of a pixel it holds"),
+    imaging_motion_blur_role_exposed MEANING("Finished picture of the part of the exposure before this one, read where the light of this one starts above 0"),
+    imaging_motion_blur_role_picture MEANING("The finished picture, the mean over the exposure so far")
+} imaging_motion_blur_role;
+
+typedef struct imaging_motion_blur_scene {
+    imaging_motion_blur blur;
+    const metal_packed_float4x4* _Nullable poses MEANING("Each takes a pixel of the finished picture to the place in the scene's picture the camera sees there at that moment, for row vectors");
+} imaging_motion_blur_scene;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #pragma clang diagnostic push
@@ -60,7 +79,36 @@ static inline imaging_motion_tiles imaging_motion_blur_tiles(const imaging_motio
     return imaging_motion_tiled(imaging_shutter_span(blur.shutter, blur.light), blur.reach * (float)(width < height ? width : height), width, height);
 }
 
+static inline metal_packed_float4x4 imaging_camera_turned(const shading_camera_lens lens, const metal_packed_quaternion turn) {
+    const packed_float3 right = {1.0F - 2.0F * (turn.y * turn.y + turn.z * turn.z), 2.0F * (turn.x * turn.y + turn.z * turn.w), 2.0F * (turn.x * turn.z - turn.y * turn.w)};
+    const packed_float3 up = {2.0F * (turn.x * turn.y - turn.z * turn.w), 1.0F - 2.0F * (turn.x * turn.x + turn.z * turn.z), 2.0F * (turn.y * turn.z + turn.x * turn.w)};
+    const packed_float3 back = {2.0F * (turn.x * turn.z + turn.y * turn.w), 2.0F * (turn.y * turn.z - turn.x * turn.w), 1.0F - 2.0F * (turn.x * turn.x + turn.y * turn.y)};
+    const packed_float2 step = {lens.size.x / (float)lens.width, lens.size.y / (float)lens.height};
+    const packed_float2 corner = {lens.center.x - 0.5F * lens.size.x, lens.center.y + 0.5F * lens.size.y};
+    const packed_float3 first = {corner.x * right.x + corner.y * up.x - back.x, corner.x * right.y + corner.y * up.y - back.y, corner.x * right.z + corner.y * up.z - back.z};
+    const metal_packed_float4x4 pose = {
+        .rows = {
+            {right.x + corner.x * right.z, -(right.y + corner.y * right.z) * step.x / step.y, 0.0F, -step.x * right.z},
+            {-(up.x + corner.x * up.z) * step.y / step.x, up.y + corner.y * up.z, 0.0F, step.y * up.z},
+            {0.0F, 0.0F, 1.0F, 0.0F},
+            {(first.x + corner.x * first.z) / step.x, -(first.y + corner.y * first.z) / step.y, 0.0F, -first.z}
+        }
+    };
+    return pose;
+}
+
 #pragma clang diagnostic pop
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Passes that expose a picture while the camera and what it sees move") size_t imaging_motion_blur_plan(
+    const imaging_motion_blur_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
 
 #else
 

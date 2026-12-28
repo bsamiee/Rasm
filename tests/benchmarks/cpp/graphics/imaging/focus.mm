@@ -22,7 +22,7 @@
 
 extern "C" {
 #include "graphics/imaging/camera/defocus.h"
-#include "graphics/imaging/camera/motion_plan.h"
+#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/imaging/camera/point_spread.h"
 }
 

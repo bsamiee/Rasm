@@ -18,7 +18,6 @@
 
 extern "C" {
 #include "graphics/imaging/camera/motion_blur.h"
-#include "graphics/imaging/camera/motion_plan.h"
 }
 
 namespace {
