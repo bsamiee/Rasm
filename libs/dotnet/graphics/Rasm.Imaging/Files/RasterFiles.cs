@@ -212,10 +212,10 @@ internal static class RasterFiles {
                Recovery = converts && !reading.Partial ? RecoveryMode.Strict : RecoveryMode.Lenient,
                ConvertColorTo = converts ? ColorProfile.Srgb : basis.ConvertColorTo,
            }
-           let content = reading.Values ? new PixelContent.Values()
-               : Colored(source.Declared.IfNone(source.Info.Layout.HasAlpha ? AlphaConvention.Straight : AlphaConvention.Opaque), stated.IfNone(ColorEncoding.Srgb), source.Metadata)
-           let limited = !reading.Values && source.Metadata.CodePoints is { FullRange: false, MatrixCoefficients: 0 } ? Some(Expanding.Of(source.Info.Layout.BitsPerChannel)) : None
            from rows in use(() => new Rows(() => RasterDecoder.Open(PictureFile.Reader(source.Bytes), source.Context, options)))
+           let content = reading.Values ? new PixelContent.Values()
+               : Colored(source.Declared.IfNone(rows.Layout.HasAlpha ? AlphaConvention.Straight : AlphaConvention.Opaque), stated.IfNone(ColorEncoding.Srgb), source.Metadata)
+           let limited = !reading.Values && source.Metadata.CodePoints is { FullRange: false, MatrixCoefficients: 0 } ? Some(Expanding.Of(rows.Layout.BitsPerChannel)) : None
            select PixelReader.Decoded(extent, content, source.Path, reading.Partial, (region, canvas, token) => {
                ImmutableArray<PixelDamage> damage = rows.Read(region, canvas, token);
                limited.Iter(kernel => Range(0, canvas.Height).Iter(y => canvas.Span.GetRowSpan(y).Into(canvas.Span.GetRowSpan(y), kernel)));
@@ -223,15 +223,15 @@ internal static class RasterFiles {
            }).Turned((int)source.Info.Orientation);
 
     private static IO<PixelReader> Expanded(Source source, ImageReading reading)
-        => (from raster in use(() => Raster.Load<RgbaF32>(PictureFile.Reader(source.Bytes), s_context, new ReaderOptions { Hdr = new HdrDecode() }))
+        => (from raster in use(() => Raster.Load(PictureFile.Reader(source.Bytes), source.Context, source.Basis with { Hdr = new HdrDecode() }))
             from encoding in IO.lift(EncodingOf(raster.Metadata))
             from frame in Frame(raster, Colored(AlphaConvention.Opaque, encoding.IfNone(ColorEncoding.LinearSrgb), raster.Metadata))
             from judged in IO.lift(frame.Checked(source.Path, reading.Partial, Noted(raster.Metadata, source.Metadata.Warnings.Count, frame.Window)))
             select (PixelReader)judged.Turned((int)source.Info.Orientation)).Bracket();
 
-    private static IO<PixelFrame> Frame(Raster<RgbaF32> raster, PixelContent content)
-        => IO.lift(PixelExtent.Validated(raster.Width, raster.Height)).Bind(extent => PixelFrame.Filled(extent, content, canvas => IO.lift(() =>
-            Range(0, canvas.Height).Iter(y => MemoryMarshal.Cast<RgbaF32, Vector4>(raster.Row(y)).CopyTo(canvas.Span.GetRowSpan(y))))));
+    private static IO<PixelFrame> Frame(Raster raster, PixelContent content)
+        => IO.lift(PixelExtent.Validated(raster.Width, raster.Height)).Map(extent => new PixelFrame(default, extent, extent, content,
+            pixels => raster.CopyToTensor(pixels, new() { Layout = TensorLayout.Hwc, Channels = TensorChannels.Rgba })));
 
     private static IO<Option<EmbeddedGainMap>> Gains(Source source) {
         IO<Option<GainMap>> held = source.Metadata.GainMap is { } known ? IO.pure(Some(known))
@@ -239,21 +239,21 @@ internal static class RasterFiles {
                 .Map(static raster => Optional(raster.Metadata.GainMap)).Bracket();
         return held.Bind(found => found.Traverse(map =>
             (from samples in use(() => map.ToRaster(source.Context))
-             from values in use(samples.As<RgbaF32>)
-             from frame in Frame(values, new PixelContent.Values())
+             from frame in Frame(samples, new PixelContent.Values())
              select new EmbeddedGainMap(frame.Turned((int)source.Info.Orientation), Settings(map), map.Info.UseBaseColorSpace,
                  Optional(map.Info.AlternateProfile).Bind(EncodingOf).Map(static encoding => encoding.Gamut))).Bracket()).As());
     }
 
     private static Color.Views.GainMap Settings(GainMap map) {
         GainMapInfo info = map.Info;
-        float low = (float)double.Exp2(double.Min(info.HdrCapacityMin, info.HdrCapacityMax));
-        float high = (float)double.Exp2(double.Max(info.HdrCapacityMin, info.HdrCapacityMax));
+        float first = (float)double.Exp2(info.HdrCapacityMin);
+        float second = (float)double.Exp2(info.HdrCapacityMax);
+        bool reverse = info.BaseRenditionIsHdr && first < second;
         return new() {
             PerChannel = map.Channels is 3, ChannelMetadata = true,
             MinimumLogGain = Channels(info.GainMapMin), MaximumLogGain = Channels(info.GainMapMax), Gamma = Channels(info.Gamma),
             StandardOffset = Channels(info.OffsetSdr), AlternateOffset = Channels(info.OffsetHdr),
-            StandardHeadroom = info.BaseRenditionIsHdr ? high : low, AlternateHeadroom = info.BaseRenditionIsHdr ? low : high,
+            StandardHeadroom = reverse ? second : first, AlternateHeadroom = reverse ? first : second,
         };
 
         static Vector3 Channels(GainMapValues values) => new((float)values.Red, (float)values.Green, (float)values.Blue);
@@ -294,6 +294,8 @@ internal static class RasterFiles {
         private readonly Lock _gate = new();
         private RasterDecoder _decoder = open();
         private int _next;
+
+        internal PixelLayoutInfo Layout => _decoder.Info.Layout;
 
         internal ImmutableArray<PixelDamage> Read(Rectangle region, Memory2D<Vector4> canvas, CancellationToken token) {
             lock (_gate) {

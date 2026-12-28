@@ -531,9 +531,12 @@ struct Afterglow {
     float3 tail;
     float3 slowing;
 
-    auto trailed(const float3 since) const -> float3 { return expm1(slowing * log1p(since / fall)); }
+    auto trailed(const float3 since) const -> float3 {
+        const float3 elapsed = log1p(since / fall);
+        return elapsed * exprel(slowing * elapsed);
+    }
 
-    auto lasting() const -> float3 { return 1.0F / ((1.0F - tail) / fall + tail * slowing / (fall * trailed(float3(1.0F)))); }
+    auto lasting() const -> float3 { return fall / (1.0F - tail + tail / trailed(float3(1.0F))); }
 
     auto given(const float3 since, const bool begun) const -> float3 {
         const float3 ended = metal::floor(since) + 1.0F;
@@ -545,9 +548,7 @@ struct Afterglow {
 };
 
 static inline auto afterglow(const imaging_display_phosphor phosphor, const float rate) -> Afterglow {
-    constexpr float least = 0x1p-10F;
-    const float3 slowing = 1.0F - float3(phosphor.power);
-    return {metal::max(rate * float3(phosphor.decay), FLT_EPSILON), float3(phosphor.tail), metal::select(slowing, float3(least), metal::abs(slowing) < least)};
+    return {metal::max(rate * float3(phosphor.decay), FLT_EPSILON), float3(phosphor.tail), 1.0F - float3(phosphor.power)};
 }
 
 static inline auto emitted(const float3 energy, const float3 prior, const Afterglow glow, const float duty, const float3 phase, const float2 window, const float peak) -> float3 {

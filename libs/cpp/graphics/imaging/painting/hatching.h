@@ -125,8 +125,8 @@ PRESET(imaging_hatch_layer, dotted) = {.marks = {.width = 0.8F, .full = 1.0F, .b
 PRESET(imaging_hatch_layer, cut) = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.6108652F, .tool = imaging_hatch_tool_knife};
 PRESET(imaging_hatch_layer, engraved_between) = {.marks = {.width = 0.35F, .onset = 0.25F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F, .phase = 0.5F};
 PRESET(imaging_hatch_layer, engraved_dots) SOURCE(
-    "Loose ticks in the gaps of two crossing families, a habit of Hendrick Goltzius. Size from 313 of them in his Farnese Hercules (Cleveland Museum of Art, CC0), which "
-    "end near 0.65 of ink. He fills a fifth to a quarter of the gaps, and this look every one") = {
+    "Loose ticks in the gaps of two crossing families, as in the Farnese Hercules by Hendrick Goltzius (Cleveland Museum of Art, CC0). Size from 313 ticks, which "
+    "end near 0.65 of ink. The print fills a fifth to a quarter of the gaps, and this look every one") = {
     .marks = {.length = 0.45F, .width = 0.2F, .onset = 0.65F, .full = 0.5F, .pressure = {0.0F, 1.0F}, .taper = {1.0F, 0.0F}},
     .spacing = 6.0F,
     .pitch = 1.0F,

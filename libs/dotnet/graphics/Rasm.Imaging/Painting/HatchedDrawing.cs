@@ -24,7 +24,7 @@ public sealed record HatchedDrawing(
 
     public static HatchedDrawing Default { get; } = new([HatchLayer.Engraved, HatchLayer.EngravedCrossing]);
     public static HatchedDrawing AlongForm { get; } = Default with { Form = Some(new FormGuides()), Toning = 1f };
-    [Description("Engraving after Hendrick Goltzius. Where the second family of lines breaks off toward the light, dots stand in the lozenges between the two")]
+    [Description("Engraving after the Farnese Hercules by Hendrick Goltzius. Where the second family of lines breaks off toward the light, dots stand in the lozenges between the two")]
     public static HatchedDrawing DotAndLozenge { get; } = AlongForm with {
         Layers = [HatchLayer.Engraved, HatchLayer.EngravedCrossing with { Marks = HatchLayer.EngravedCrossing.Marks with { Breaking = 0.7f }, Counted = 1 }, HatchLayer.EngravedDots],
     };

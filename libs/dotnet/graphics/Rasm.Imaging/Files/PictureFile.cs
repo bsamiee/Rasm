@@ -52,7 +52,7 @@ public sealed record EmbeddedGainMap(PixelFrame Samples, Color.Views.GainMap Set
     public Fin<Picture> Decode(PixelFrame basis, float displayHeadroom)
         => from encoding in basis.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, basis.Content))
            from gamut in (UsesBaseColorSpace ? Some(encoding.Gamut) : AlternateGamut).ToFin(Fault.Of(ImagingReason.Missing, nameof(AlternateGamut)))
-           from shown in Settings.Decode(Picture.Of(basis, ColorEncoding.Linear(gamut)), Picture.Of(Samples), displayHeadroom, basis.Size, Some((basis.Extent, basis.Origin)))
+           from shown in Settings.Decode(Picture.Of(basis.Rebased(), ColorEncoding.Linear(gamut)), Picture.Of(Samples), displayHeadroom, basis.Size, Some((basis.Extent, basis.Origin)))
            select shown;
 }
 

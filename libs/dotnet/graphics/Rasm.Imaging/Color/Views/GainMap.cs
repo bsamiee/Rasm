@@ -43,8 +43,7 @@ public sealed record GainMap : IEffect<GainMap>, IDomains<GainMap> {
                 Vector3.GreaterThanOrEqual(MinimumLogGain, new Vector3(-126f)) & Vector3.LessThanOrEqual(MaximumLogGain, new Vector3(126f))
                 & Vector3.LessThanOrEqual(MinimumLogGain, MaximumLogGain)
                 & Vector3.GreaterThan(Gamma, Vector3.Zero) & Vector3.IsFinite(Gamma) & Vector3.IsFinite(Vector3.One / Gamma)
-                & Vector3.GreaterThanOrEqual(StandardOffset, Vector3.Zero) & Vector3.IsFinite(StandardOffset)
-                & Vector3.GreaterThanOrEqual(AlternateOffset, Vector3.Zero) & Vector3.IsFinite(AlternateOffset)),
+                & Vector3.IsFinite(StandardOffset) & Vector3.IsFinite(AlternateOffset)),
             ImagingReason.Range, this);
 
     public Fin<Picture> Encode(Picture standard, Picture alternate, Gamut gamut, PixelExtent extent)
