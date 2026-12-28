@@ -22,7 +22,8 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.screens.arrangements import EditorState
 from rasm.addons.screens.image_editor import reveal_render, shown_image
-from rasm.datablocks.ids.blocks import remove_ids, rename_id
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import context_member
@@ -155,7 +156,7 @@ class RenderHistory:
         opened = self.images.acquire(
             self.addon.manifest.id,
             lambda: load_image(self.stored.files(render.key).frame, settings, check_existing=False),
-            fill=lambda image: rename_id(image, render.title).map(lambda _: image),
+            fill=lambda image: bpy_call(image, image.rename, render.title).map(lambda _: image),
             content=render.key,
         )
 
