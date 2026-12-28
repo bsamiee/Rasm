@@ -178,7 +178,7 @@ internal closed record OutputExport {
            let top = int.Min(grid.Height - output.Height, (int)double.Round(region.Top * down, MidpointRounding.ToEven))
            let cropped = new Rectangle(left, top, output.Width, output.Height)
            let lensView = new Projection.Rectilinear(grid, projection.Window, projection.Distortion)
-           let identity = new CoordinateMap.Planar(Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))
+           let identity = new CoordinateMap.Planar(Matrix3x2.Identity, new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp))
            let maps = lenses.Map(lens => lens.State.Map(lensView)).Strict()
            let map = maps.Head.Map(first => maps.Tail.Fold(first, static (prior, lens) => new CoordinateMap.Composed(prior, lens))).IfNone(identity)
            let pass = (PixelPass)new PixelPass.Generated(grid, new ProceduralField.STMap(map, grid))

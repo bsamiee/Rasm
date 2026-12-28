@@ -3,8 +3,8 @@ using System.Text.Json.Serialization.Metadata;
 using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Effects.Video;
-using Rasm.Imaging.Effects.Warping;
 using Rasm.Imaging.Print;
+using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Effects;
 
@@ -62,21 +62,22 @@ public sealed class EffectCatalog {
         Registered("f7d32275-fcbc-4c8a-ad36-8826d09678a5", EffectStage.SceneLight, EffectFamily.Warping,
             ["fisheye", "panini", "projection", "360"], static (Panorama state) => state.Heading),
         Registered("30219496-aff4-482e-91cc-8059f0a1532e", EffectStage.SceneLight, EffectFamily.Warping, ["swirl", "vortex", "spiral", "twist"], static (Twirl state) => state.Angle),
-        Registered("44c0cd28-8f52-44c7-b508-946cf6cd29cc", EffectStage.SceneLight, EffectFamily.Warping, ["pinch", "bloat", "magnify", "swell"], static (Bulge state) => state.Amount),
+        Registered("44c0cd28-8f52-44c7-b508-946cf6cd29cc", EffectStage.SceneLight, EffectFamily.Warping, ["pinch", "bloat", "magnify", "swell", "spherize"], static (Bulge state) => state.Amount),
         Registered("651cc9ac-db9d-48b7-935b-142916a94f16", EffectStage.SceneLight, EffectFamily.Warping,
-            ["ripple", "waves", "water", "wobble"], static (WaveWarp state) => state.MaxAmplitude),
+            ["ripple", "waves", "water", "wobble", "zigzag", "pond"], static (WaveWarp state) => state.MaxAmplitude),
         Registered("3017b4d2-68e3-46f7-984e-daafecefe685", EffectStage.SceneLight, EffectFamily.Warping,
-            ["heat haze", "shimmer", "distort", "wavy"], static (Turbulence state) => state.Rate),
+            ["heat haze", "shimmer", "distort", "wavy"], static (Turbulence state) => state.Noise.DriftY),
+        Registered<Liquify>("0f6c2f0e-52a1-4d0b-8f0c-6d1b7e2f9a34", EffectStage.SceneLight, EffectFamily.Warping, ["push", "smudge", "forward warp", "brush"]),
+        Registered("b7d4a9c1-3e58-4f27-9c6a-15e0d8b2f743", EffectStage.SceneLight, EffectFamily.Warping,
+            ["scroll", "roll", "curled paper"], static (EdgeCurl state) => state.Curl),
         Registered<MapDisplacement>("3833180c-a491-44a2-961d-a875bc57874b", EffectStage.SceneLight, EffectFamily.Warping, ["displace", "stmap", "uv map", "refract"]),
         Registered("52c0caf8-262f-49d1-90d0-0bac92cedbc8", EffectStage.SceneLight, EffectFamily.Warping,
             ["raindrops", "frosted", "refraction", "wet"], static (Glass state) => state.Strength),
         Registered("d21a93e6-91f0-497e-b9f9-21f030037564", EffectStage.SceneLight, EffectFamily.Warping, ["mirror", "symmetry", "prism"], static (Kaleidoscope state) => state.Mirrors),
         Registered<PolarCoordinates>("1f0dfd6b-db2d-41e6-8b94-0bc199d18cab", EffectStage.SceneLight, EffectFamily.Warping, ["little planet", "polar", "wrap"]),
         Registered("2840e7bd-5137-4e50-99c2-82efcea276b7", EffectStage.SceneLight, EffectFamily.Warping,
-            ["scale", "rotate", "pan", "skew", "crop"], static (AffineTransform state) => state.Zoom),
+            ["scale", "rotate", "pan", "skew", "crop", "handheld", "jitter", "tremor"], static (AffineTransform state) => state.Zoom),
         Registered<CornerPin>("106fb69d-480f-430a-95f0-cc9ee4bea176", EffectStage.SceneLight, EffectFamily.Warping, ["perspective", "keystone", "quad", "tilt"]),
-        Registered("4c2a5565-2369-462c-91cf-2b52ce565040", EffectStage.SceneLight, EffectFamily.Warping,
-            ["handheld", "jitter", "tremor"], static (CameraShake state) => state.Motion.Shake.Rate),
         Registered<ChannelMixer>("570b0a76-a94d-4749-b0a7-b9ec2e1fc36f", EffectStage.SceneLight, EffectFamily.Grading, ["rgb mixer", "monochrome", "black and white"]),
         Registered("556b0475-308d-4a3d-b366-f541d6666a00", EffectStage.SceneLight, EffectFamily.Grading,
             ["lift gamma gain", "shadows", "grade"], static (ColorWheels state) => state.Wheels.Global.Master),

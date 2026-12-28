@@ -117,7 +117,7 @@ public sealed class PictureTests {
         PixelExtent extent = PixelExtent.Validated(32, 3).ThrowIfFail();
         PixelPass input = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => p.X is 16 ? Vector4.One : Vector4.UnitW), extent);
         PixelPass share = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => new Vector4(new Vector3(p.Y / 2f), 1f)), extent);
-        CoordinateMap.Planar shift = new(Matrix3x2.CreateTranslation(8f, 0f), Sampling.Nearest, (WrapMode.Clamp, WrapMode.Clamp));
+        CoordinateMap.Planar shift = new(Matrix3x2.CreateTranslation(8f, 0f), new(Sampling.Nearest, WrapMode.Clamp, WrapMode.Clamp));
         PixelPass.Warped moved = new(input, [new WarpSample(shift, Vector4.One)]) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
         PixelFrame image = MetalRenderer.Rendered(moved, extent).Run();
 

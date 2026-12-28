@@ -1,9 +1,9 @@
 using System.ComponentModel;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Warping;
 using Rasm.Skia.Editing.Values;
 
-namespace Rasm.Imaging.Effects.Warping;
+namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ public sealed record CornerPin([property: Description("Pulls these points out to
     public UnitPoint TopRight { get; init; } = s_frame.TopRight;
     public UnitPoint BottomRight { get; init; } = s_frame.BottomRight;
     public UnitPoint BottomLeft { get; init; } = s_frame.BottomLeft;
-    public Resampling Resampling { get; init; } = Resampling.Default;
+    public Sampler Sampler { get; init; } = Sampler.Default;
 
     public static CornerPin Default { get; } = new(Inverse: true) {
         TopLeft = new(Fraction.Clamped(0.055f), Fraction.MinValue),
@@ -27,8 +27,8 @@ public sealed record CornerPin([property: Description("Pulls these points out to
                context.Extent.Point(TopLeft.Vector), context.Extent.Point(TopRight.Vector), context.Extent.Point(BottomRight.Vector), context.Extent.Point(BottomLeft.Vector))
            let pinned = ((TopLeft, TopRight, BottomRight, BottomLeft) == s_frame, Inverse) switch {
                (true, _) => Option<CoordinateMap.Planar>.None,
-               (false, false) => Some(CoordinateMap.Planar.Pinned(quad, context.Extent, Resampling.Sampling, Resampling.Edges)),
-               (false, true) => Some(CoordinateMap.Planar.Unpinned(quad, context.Extent, Resampling.Sampling, Resampling.Edges)),
+               (false, false) => Some(CoordinateMap.Planar.Pinned(quad, context.Extent, Sampler)),
+               (false, true) => Some(CoordinateMap.Planar.Unpinned(quad, context.Extent, Sampler)),
            }
            select pinned.Map(EffectResult (map) => new EffectResult.Movement(map));
 }

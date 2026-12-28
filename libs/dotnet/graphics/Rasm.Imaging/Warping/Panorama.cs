@@ -1,12 +1,11 @@
 using System.ComponentModel.DataAnnotations;
-using System.Numerics;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Warping;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using UnitsNet;
 
-namespace Rasm.Imaging.Effects.Warping;
+namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +18,7 @@ public sealed record Panorama : IEffect<Panorama>, IDomains<Panorama> {
     public Angle Heading { get; init; } = Angle.Zero;
     public Angle Elevation { get; init; } = Angle.Zero;
     public Angle Roll { get; init; } = Angle.Zero;
-    public Resampling Resampling { get; init; } = Resampling.Default;
+    public Sampler Sampler { get; init; } = Sampler.Default;
 
     public static Panorama Default { get; } = new() { Heading = Angle.FromDegrees(5) };
 
@@ -29,7 +28,7 @@ public sealed record Panorama : IEffect<Panorama>, IDomains<Panorama> {
             where Output is not PanoramaProjection.Rectilinear || (Heading, Elevation, Roll) != (Angle.Zero, Angle.Zero, Angle.Zero)
             select (Camera: camera, Rendering: rendering))
             .Traverse(view => Output.Of(view.Rendering).Map(EffectResult (projection) => new EffectResult.Movement(CoordinateMap.Reprojection.Panorama(
-                view.Camera, projection, new PanoramaView(Heading, Elevation, Roll), Resampling.Sampling, Resampling.Edges))))
+                view.Camera, projection, new PanoramaView(Heading, Elevation, Roll), Sampler))))
             .As();
 }
 
@@ -52,9 +51,9 @@ public closed record PanoramaProjection {
 
     public sealed record Equisolid(float FullTurn = 2f * 10.5f / 12f) : PanoramaProjection {
         public Angle Sweep { get; init; } = Angle.FromDegrees(180);
-    }
 
-    public sealed record MirrorBall : PanoramaProjection;
+        public static Equisolid MirrorBall { get; } = new(FullTurn: 1f) { Sweep = Angle.FromDegrees(360) };
+    }
 
     public sealed record Stereographic : PanoramaProjection, IDomains<Stereographic> {
         public Angle Sweep { get; init; } = Angle.FromDegrees(180);
@@ -79,7 +78,6 @@ public closed record PanoramaProjection {
             Equisolid equisolid => Projection.Equisolid.Validated(
                     rendering.Extent, equisolid.Sweep, equisolid.FullTurn * Projection.Equisolid.MirrorBall(rendering.Extent).FocalRatio)
                 .Map(static Projection (projection) => projection),
-            MirrorBall => Projection.Equisolid.MirrorBall(rendering.Extent),
             Stereographic stereographic => Projection.Stereographic.Validated(rendering.Extent, stereographic.Sweep).Map(static Projection (projection) => projection),
             Panini panini => Projection.Panini.Validated(rendering.Extent, panini.Field, panini.Distance, panini.Compression).Map(static Projection (projection) => projection),
         };

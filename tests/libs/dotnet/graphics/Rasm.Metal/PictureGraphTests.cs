@@ -30,8 +30,8 @@ public sealed class PictureGraphTests(TestHost host) {
     public void ACompositeReportsTheRangeFaultOfItsWarpedChild() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         PixelPass frame = new PixelPass.Frame();
-        PixelPass invalid = frame.Through(new CoordinateMap.Displacement(
-            new Displacement.Turbulence(NoiseSource.Default, Vector2.One, double.NaN, default), Vector2.Zero, Sampling.Nearest, (WrapMode.Clamp, WrapMode.Clamp)));
+        PixelPass invalid = frame.Through(new CoordinateMap.Displaced(
+            new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, extent, double.NaN));
         PixelPass composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
 
         Expect.FailedReason(MetalRenderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);

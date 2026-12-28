@@ -5,7 +5,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Xunit;
 

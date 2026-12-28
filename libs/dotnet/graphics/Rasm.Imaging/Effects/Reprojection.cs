@@ -13,9 +13,11 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ShutterCurve(
-    [property: Description("Time from the first light to the last")] NodaTime.Duration Exposure,
-    [property: Description("Time between the two moments a motion vector joins")] NodaTime.Duration Interval) {
+public sealed record ShutterCurve([property: Description("Time from the first light to the last")] NodaTime.Duration Exposure) : IDomains<ShutterCurve> {
+    public static Seq<DomainRule<ShutterCurve>> Domains { get; } = [
+        DomainRule.Of(static (ShutterCurve held) => held.Exposure, static _ => new Scale(new Notation.Time(NodaTime.Duration.FromMilliseconds(1))).Above(0d)),
+    ];
+
     [Description("Share of the exposure the blades take to open")]
     [Range(0f, 1f)] public float Opening { get; init; }
 
@@ -25,11 +27,12 @@ public sealed record ShutterCurve(
     [Description("Exposures from the pictured moment to the middle of the exposure, -0.5 to end on it")]
     [Range(-1f, 1f)] public float Phase { get; init; }
 
-    [Description("Seconds from the first column and row to the last, as a rolling shutter reads them")]
-    public Vector2 Readout { get; init; }
+    public bool IsValid => Exposure >= NodaTime.Duration.Zero && Opening is >= 0f and <= 1f && Closing is >= 0f and <= 1f && float.IsFinite(Phase);
 
-    public bool IsValid => Exposure >= NodaTime.Duration.Zero && Interval > NodaTime.Duration.Zero && Opening is >= 0f and <= 1f && Closing is >= 0f and <= 1f
-        && float.IsFinite(Phase) && float.IsFinite(Readout.X) && float.IsFinite(Readout.Y);
+    internal float Opened(float moment) {
+        Vector2 blades = new Vector2(Opening, Closing) / float.Max(Opening + Closing, 1f);
+        return float.Min(1f, float.Min(moment / blades.X, (1f - moment) / blades.Y));
+    }
 }
 
 public sealed record FlowSettings {
@@ -62,6 +65,7 @@ public closed record Reprojection : ProceduralField {
     [Description("Blur along the motion of each point to its place an interval of the shutter ago, as Velocity and Flow measure it")]
     public sealed record Blur(
         PixelPass Picture, PixelPass Motion, ShutterCurve Shutter,
+        [property: Description("Time between the two moments a motion vector joins")] NodaTime.Duration Interval,
         [property: Description("Farthest a point moves from its pictured place, at most 32 tiles")] ShortSideLength Radius,
         int Taps, int Tile) : Reprojection {
         [Description("Meters to the surface of each pixel, which sorts what hides what")]
@@ -69,6 +73,9 @@ public closed record Reprojection : ProceduralField {
 
         [Description("Meters between surfaces that hide one another")]
         public float Discontinuity { get; init; } = 1f;
+
+        [Description("Seconds from the first column and row to the last, as a rolling shutter reads them")]
+        public Vector2 Readout { get; init; }
     }
 
     [Description("Pixels from each point to its place under the previous camera, trust from 0 to 1, and the change of distance in meters")]
@@ -182,8 +189,7 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
 
 public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<CameraMotionBlur> {
     public static Seq<DomainRule<CameraMotionBlur>> Domains { get; } = [
-        .. DomainRule.Each(static (CameraMotionBlur state) => state.Shutter, static _ => new Scale(new Notation.Time(NodaTime.Duration.FromMilliseconds(1))).Above(0d),
-            static shutter => shutter.Exposure, static shutter => shutter.Interval),
+        DomainRule.Of(static (CameraMotionBlur state) => state.Interval, static _ => new Scale(new Notation.Time(NodaTime.Duration.FromMilliseconds(1))).Above(0d)),
         DomainRule.Of(static (CameraMotionBlur state) => state.Pan, static _ => Scale.Angle),
         DomainRule.Of(static (CameraMotionBlur state) => state.Tilt, static _ => Scale.Angle),
         DomainRule.Of(static (CameraMotionBlur state) => state.Discontinuity, static _ => Scale.Length.Above(0d)),
@@ -191,7 +197,13 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
 
     public static CameraMotionBlur Default { get; } = new();
 
-    public ShutterCurve Shutter { get; init; } = new(NodaTime.Duration.FromSeconds(1d / 48d), NodaTime.Duration.FromSeconds(1d / 24d));
+    public ShutterCurve Shutter { get; init; } = new(NodaTime.Duration.FromSeconds(1d / 48d));
+
+    [Description("Time between this frame and the one before it")]
+    public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(1d / 24d);
+
+    [Description("Seconds from the first column and row to the last, as a rolling shutter reads them")]
+    public Vector2 Readout { get; init; }
 
     public ShortSideLength MaximumRadius { get; init; } = ShortSideLength.Create(0.06f);
     public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
@@ -207,7 +219,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
     [Description("Camera travel in local meters when the render has no previous camera")]
     public Vector3 Travel { get; init; }
 
-    private bool Moving => (Shutter.Exposure != NodaTime.Duration.Zero || Shutter.Readout != Vector2.Zero) && Taps is not 1 && (float)MaximumRadius > 0f;
+    private bool Moving => (Shutter.Exposure != NodaTime.Duration.Zero || Readout != Vector2.Zero) && Taps is not 1 && (float)MaximumRadius > 0f;
 
     public EffectNeeds Needs => Moving ? new() { Guides = [GuideRole.Depth] } : EffectNeeds.None;
 
@@ -223,8 +235,8 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
               from effect in camera == previous
                   ? Option<EffectResult>.None
                   : context.Required(GuideRole.Depth).Map(depth => Some(context.Picture(
-                      new Reprojection.Blur(input, context.Field(new Reprojection.Velocity(depth, camera, previous)), Shutter, MaximumRadius, Taps, Tile) {
-                          Depth = depth, Discontinuity = (float)Discontinuity.Meters,
+                      new Reprojection.Blur(input, context.Field(new Reprojection.Velocity(depth, camera, previous)), Shutter, Interval, MaximumRadius, Taps, Tile) {
+                          Depth = depth, Discontinuity = (float)Discontinuity.Meters, Readout = Readout,
                       })))
               select effect;
 }

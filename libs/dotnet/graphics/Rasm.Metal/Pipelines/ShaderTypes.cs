@@ -357,17 +357,14 @@ public static partial class ShaderTypes {
 
     internal static partial Reference_scene Parameters(this ReferenceLighting source);
 
-    internal static partial Pose_shake_parameters Parameters(this PoseShake source);
+    internal static partial Pose_shake_parameters Parameters(this Shake source, metal_seed_parameters seed);
 
-    internal static partial Twirl_parameters Parameters(this Displacement.Twirl source);
+    internal static partial Twirl_parameters Parameters(this Twirl source);
 
-    internal static partial Bulge_parameters Parameters(this Displacement.Bulge source);
+    internal static partial Bulge_parameters Parameters(this Bulge source);
 
-    internal static partial Brush_stroke Parameters(this Displacement.Brush source);
-
-    internal static partial Edge_curl Parameters(this Displacement.EdgeCurl source);
-
-    internal static partial Kaleidoscope_parameters Parameters(this Displacement.Kaleidoscope source);
+    [MapProperty(nameof(Kaleidoscope.Mirrors), nameof(Kaleidoscope_parameters.count))]
+    internal static partial Kaleidoscope_parameters Parameters(this Kaleidoscope source);
 
     internal static partial Lines_parameters Parameters(this ImageFilter.Lines source, metal_varying_parameters width);
 

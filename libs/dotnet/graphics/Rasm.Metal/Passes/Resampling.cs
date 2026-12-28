@@ -2,7 +2,6 @@ using MathNet.Numerics;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;

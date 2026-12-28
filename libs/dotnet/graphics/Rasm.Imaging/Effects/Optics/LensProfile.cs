@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json;
-using Rasm.Imaging.Effects.Warping;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Skia.Editing.Properties;
@@ -23,7 +22,7 @@ public sealed record LensProfile(double Dispersion = 0.05d, [property: Range(0d,
     public int Order { get; init; } = 2;
     public LensDistortion Lens { get; init; } = LensDistortion.Create(-0.05d, 0d, 0d, 0d, 0d);
     public LensDirection Direction { get; init; } = LensDirection.Distort;
-    public Resampling Resampling { get; init; } = Resampling.Default with { Wrap = WrapMode.Clamp };
+    public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (from camera in context.Camera
@@ -46,7 +45,7 @@ public sealed record LensProfile(double Dispersion = 0.05d, [property: Range(0d,
 
     private CoordinateMap.Reprojection Varied(Projection.Rectilinear rendering, LensDistortion lens) {
         (Projection output, Projection input) = Direction.Paired(rendering with { Distortion = lens }, new Projection.Fitted(rendering with { Distortion = Lens }, Fit));
-        return new CoordinateMap.Reprojection(output, input, Quaternion.Identity, Resampling.Sampling, Resampling.Edges);
+        return new CoordinateMap.Reprojection(output, input, Quaternion.Identity, Sampler);
     }
 }
 

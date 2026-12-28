@@ -256,7 +256,7 @@ internal static class Filtering {
                 new PixelPass.Frame(),
                 [new WarpSample(
                     new CoordinateMap.Planar(
-                        Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), sampling, (WrapMode.Clamp, WrapMode.Clamp)),
+                        Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), new(sampling, WrapMode.Clamp, WrapMode.Clamp)),
                     Vector4.One)])))
             .Bind(dispatch => target.Dispatch(dispatch, [target.Source]));
 

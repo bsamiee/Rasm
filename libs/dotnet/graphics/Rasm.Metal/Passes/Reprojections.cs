@@ -36,7 +36,7 @@ internal static class Reprojections {
                     })])).ToArray(),
                 }, [light.Picture, light.Depth, light.Normal.IfNone(light.Depth), light.Albedo.IfNone(light.Depth)]),
             Reprojection.Blur blur =>
-                from valid in Fault.Unless(blur.Shutter.IsValid && blur.Taps is > 0 and <= (int)ShadingTypes.metal_motion_most_taps
+                from valid in Fault.Unless(blur.Shutter.IsValid && blur.Interval > NodaTime.Duration.Zero && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(blur.Readout)) && blur.Taps is > 0 and <= (int)ShadingTypes.metal_motion_most_taps
                     && blur.Tile is > 0 and <= (int)ShadingTypes.metal_motion_most_tile && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
                 let depth = blur.Depth.IfNone(Flat)
                 let record = new Camera_blur {
@@ -44,8 +44,8 @@ internal static class Reprojections {
                     discontinuity = blur.Discontinuity,
                     motion = Tiled(blur.Radius, blur.Tile) with {
                         shutter = new metal_shutter {
-                            exposure = (float)blur.Shutter.Exposure.TotalSeconds, interval = (float)blur.Shutter.Interval.TotalSeconds,
-                            opening = blur.Shutter.Opening, closing = blur.Shutter.Closing, phase = blur.Shutter.Phase, readout = blur.Shutter.Readout,
+                            exposure = (float)blur.Shutter.Exposure.TotalSeconds, interval = (float)blur.Interval.TotalSeconds,
+                            opening = blur.Shutter.Opening, closing = blur.Shutter.Closing, phase = blur.Shutter.Phase, readout = blur.Readout,
                         },
                         taps = (uint)blur.Taps,
                     },

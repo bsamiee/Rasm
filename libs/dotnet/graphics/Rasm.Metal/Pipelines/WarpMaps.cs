@@ -48,7 +48,7 @@ internal static class WarpMaps {
 
         Fin<(Seq<Parameters>, long, long)> Placed(CoordinateMap section) {
             PixelPass Probe(Vector2 offset) => new PixelPass.Placed(frame, section) { Probe = Some(offset) };
-            bool nearest = map.Sampling == Sampling.Nearest;
+            bool nearest = map.Sampler.Sampling == Sampling.Nearest;
             Parameters points = Parameters.Of(bind => new Placed_map_parameters {
                 map = Header(section) with { kind = Coordinate_map_code.placed },
                 center = bind(Probe(Vector2.Zero)),
@@ -62,12 +62,12 @@ internal static class WarpMaps {
         }
     }
 
-    private static bool Turbulent(CoordinateMap map) => map is CoordinateMap.Displacement { Field: Displacement.Turbulence };
+    private static bool Turbulent(CoordinateMap map) => map is CoordinateMap.Displaced { Field: Turbulence };
 
     private static (Seq<CoordinateMap> Prefix, Seq<CoordinateMap> Suffix) Sections(CoordinateMap map, bool includeField) {
         Seq<CoordinateMap> empty = [];
         (Seq<CoordinateMap> prefix, Seq<CoordinateMap> field, Seq<CoordinateMap> tail) = Components([map], []).Run()
-            .Fold((Prefix: empty, Field: empty, Tail: empty), (held, step) => Turbulent(step)
+            .Fold((Prefix: empty, Field: empty, Tail: empty), (held, step) => Turbulent(step) || held.Tail.Count >= (int)InternalMetalTypes.warp_map_limit / 2 - 1
                 ? (held.Prefix + held.Field, held.Tail.Add(step), empty) : (held.Prefix, held.Field, held.Tail.Add(step)));
         return includeField ? (prefix, field + tail) : (prefix + field, tail);
     }
@@ -76,7 +76,7 @@ internal static class WarpMaps {
         => parts.Tail.Fold(parts[0], static (before, after) => new CoordinateMap.Composed(after, before));
 
     private static bool Grouped(WarpSample sample)
-        => 2 * int.Max(1, sample.Map.Sampling.Reach) + 1 <= (int)InternalMetalTypes.warp_group_axis
+        => 2 * int.Max(1, sample.Map.Sampler.Sampling.Reach) + 1 <= (int)InternalMetalTypes.warp_group_axis
             && Components([sample.Map], []).Run() is { Count: <= (int)InternalMetalTypes.warp_group_maps } parts
             && !parts.Exists(Turbulent)
             && ImageReads(parts[^1]) is 1L;
@@ -87,8 +87,8 @@ internal static class WarpMaps {
         => map switch {
             CoordinateMap.Composed composed => ImageReads(Components([composed], []).Run()[^1]),
             CoordinateMap.Gradient gradient => gradient.Light.IsSome ? 2L * Wavelengths(gradient) + 1L : Wavelengths(gradient),
-            CoordinateMap.Polar polar => polar.Inverse && polar.Feather.Revolutions > 0 ? 2L : 1L,
-            CoordinateMap.STMap or CoordinateMap.Offsets or CoordinateMap.Planar or CoordinateMap.Reprojection or CoordinateMap.Displacement or CoordinateMap.Shaken => 1L,
+            CoordinateMap.Displaced { Field: PolarCoordinates { ToRectangular: false, Feather.Revolutions: > 0d } } => 2L,
+            CoordinateMap.STMap or CoordinateMap.Offsets or CoordinateMap.Planar or CoordinateMap.Reprojection or CoordinateMap.Displaced or CoordinateMap.Shaken => 1L,
         };
 
     private static Trampoline<Seq<CoordinateMap>> Components(Seq<CoordinateMap> pending, Seq<CoordinateMap> steps)
@@ -100,12 +100,12 @@ internal static class WarpMaps {
 
     private static long WarpCost(CoordinateMap map, long trace, long sample, VaryingNumber share) {
         long reads = ImageReads(map);
-        double limit = double.Min(2d * map.Sampling.Reach + 1d, double.Floor(double.Sqrt(InternalMetalTypes.warp_axis_limit * InternalMetalTypes.warp_axis_limit / reads)));
+        double limit = double.Min(2d * map.Sampler.Sampling.Reach + 1d, double.Floor(double.Sqrt(InternalMetalTypes.warp_axis_limit * InternalMetalTypes.warp_axis_limit / reads)));
         long footprint = map is CoordinateMap.Planar { Homography: { M14: 0f, M24: 0f, M44: > 0f } matrix }
             && share is { Value: 1f, IsVarying: false }
             ? Axis(matrix.M11, matrix.M12, matrix.M44) * Axis(matrix.M21, matrix.M22, matrix.M44)
             : (long)(limit * limit);
-        long traces = map.Sampling == Sampling.Nearest ? 1L : 5L;
+        long traces = map.Sampler.Sampling == Sampling.Nearest ? 1L : 5L;
         long coverage = share.IsVarying ? long.Max(9L, 4L * (traces is 1L ? 1L : traces + footprint)) : 0L;
         return traces * trace + footprint * sample + coverage;
 
@@ -113,15 +113,15 @@ internal static class WarpMaps {
     }
 
     private static Map_parameters Header(CoordinateMap map)
-        => new() { sampling = map.Sampling.Code, across = map.Wrap.Across.Code, down = map.Wrap.Down.Code, reach = map.Sampling.Reach };
+        => new() { sampling = map.Sampler.Sampling.Code, across = map.Sampler.Across.Code, down = map.Sampler.Down.Code, reach = map.Sampler.Sampling.Reach };
 
     private static long Support(Sampling sampling) => long.Max(1L, 4L * sampling.Reach * sampling.Reach);
 
     private static long Texels(CoordinateMap map)
-        => map.Sampling == Sampling.Linear && map.Wrap.Across == map.Wrap.Down && map.Wrap.Across != WrapMode.Black ? 1L : Support(map.Sampling);
+        => map.Sampler.Sampling == Sampling.Linear && map.Sampler.Across == map.Sampler.Down && map.Sampler.Across != WrapMode.Black ? 1L : Support(map.Sampler.Sampling);
 
     private static Fin<(Seq<Parameters> Steps, long Work, long FinalReads)> Lower(CoordinateMap map) {
-        long window = Support(map.Sampling);
+        long window = Support(map.Sampler.Sampling);
         long read = Texels(map);
         Map_parameters header = Header(map);
         return map switch {
@@ -129,7 +129,7 @@ internal static class WarpMaps {
                 .Map(parts => (parts.Bind(static part => part.Steps), parts.Sum(static part => part.Work), parts[^1].FinalReads)),
             CoordinateMap.STMap st => (Seq(Parameters.Of(bind => new St_map_map_parameters {
                 map = header with { kind = Coordinate_map_code.st_map }, coordinates = bind(st.Coordinates),
-            })), map.Wrap.Across == WrapMode.Periodic || map.Wrap.Down == WrapMode.Periodic ? 5L : 4L, read),
+            })), map.Sampler.Across == WrapMode.Periodic || map.Sampler.Down == WrapMode.Periodic ? 5L : 4L, read),
             CoordinateMap.Offsets offsets => (Seq(Parameters.Of(bind => new Offsets_map_parameters {
                 map = header with { kind = Coordinate_map_code.offsets }, plane = bind(offsets.Plane), gain = offsets.Gain,
             })), window, read),
@@ -152,20 +152,11 @@ internal static class WarpMaps {
                     output_window = output.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
                     input_window = input.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
                 })), 1L + 4L * (output.IsSome.Flag + input.IsSome.Flag), read),
-            CoordinateMap.Displacement displacement =>
-                from field in Lower(displacement.Field)
-                let record = Parameters.Of(new Displacement_map_parameters {
-                    map = header with { kind = Coordinate_map_code.displacement }, center = displacement.Center, field = field.Code,
-                }).Record(field.Value)
-                select (Seq(record), field.Work, read),
-            CoordinateMap.Polar polar => (Seq(Parameters.Of(new Polar_map_parameters {
-                map = header with { kind = Coordinate_map_code.polar },
-                inverse = polar.Inverse.Flag, center = polar.Center, feather = (float)polar.Feather.Revolutions,
-            })), 1L, ImageReads(polar) * read),
+            CoordinateMap.Displaced displaced => Moved(displaced, header, read),
             CoordinateMap.Shaken shaken => PixelExtent.Validated(1, 1).Map(texel => (Seq(Parameters.Of(bind => new Posed_map_parameters {
                 map = header with { kind = Coordinate_map_code.posed },
                 pose = bind(new PixelPass.Kernel(new PixelKernel<Shake_pose>(
-                    new Shake_pose { shake = shaken.Shake.Parameters(), time = shaken.Time }, 8L * (1L + (long)float.Ceiling(shaken.Shake.Octaves.Detail))), [], texel)),
+                    new Shake_pose { shake = shaken.Shake.Parameters(HashSeed.Of<Shake>(shaken.Shake.Seed).Parameters()), time = shaken.Time }, 8L * (1L + (long)float.Ceiling(shaken.Shake.Octaves.Detail))), [], texel)),
                 motion = shaken.Motion, placed = shaken.Placed,
             })), 1L, read)),
         };
@@ -177,22 +168,38 @@ internal static class WarpMaps {
                 new PixelPass.Kernel(new PixelKernel<Fitted_edges>(new Fitted_edges { lens = fitted.Distorted.Parameters() }), [], extent), new ImageFilter.RowMinimum())))
             : Option<PixelPass>.None;
 
-    private static Fin<(Displacement_code Code, Parameters Value, long Work)> Lower(Displacement field)
-        => field switch {
-            Displacement.Twirl twirl => (Displacement_code.twirl, Parameters.Of(twirl.Parameters()), 1L),
-            Displacement.Bulge bulge => (Displacement_code.bulge, Parameters.Of(bulge.Parameters()), 1L),
-            Displacement.Wave wave => (Displacement_code.wave, Parameters.Of(new Wave_parameters {
-                profile = wave.Profile.Code, count = wave.Count, wavelength = new Vector2(wave.Wavelength.Low, wave.Wavelength.High),
-                amplitude = new Vector2(wave.Amplitude.Low, wave.Amplitude.High), amount = wave.Amount, direction = wave.Direction, spread = wave.Spread, shift = wave.Shift,
-                decay = wave.Decay, turn = wave.Rings.Map(static ring => (float)ring.Turn.Radians).IfNone(0f),
-                radius = wave.Rings.Map(static ring => (float)ring.Radius).IfNone(0f), seed = wave.Seed.Parameters(),
+    private static Fin<(Seq<Parameters> Steps, long Work, long FinalReads)> Moved(CoordinateMap.Displaced displaced, Map_parameters header, long read) {
+        return displaced.Field switch {
+            PolarCoordinates polar => (Seq(Parameters.Of(new Polar_map_parameters {
+                map = header with { kind = Coordinate_map_code.polar },
+                inverse = (!polar.ToRectangular).Flag, center = polar.Center, feather = (float)polar.Feather.Revolutions,
+            })), 1L, ImageReads(displaced) * read),
+            Twirl twirl => Step(Displacement_code.twirl, Parameters.Of(twirl.Parameters()), 1L),
+            Bulge bulge => Step(Displacement_code.bulge, Parameters.Of(bulge.Parameters()), 1L),
+            WaveWarp wave => Step(Displacement_code.wave, Parameters.Of(new Wave_parameters {
+                profile = wave.Profile.Code, count = wave.Count, wavelength = new Vector2(wave.MinWavelength, wave.MaxWavelength),
+                amplitude = new Vector2(wave.MinAmplitude, wave.MaxAmplitude), amount = wave.Amount,
+                direction = (float)wave.Direction.Radians, spread = (float)wave.Spread.Radians,
+                shift = (float)wave.Phase.Revolutions - wave.Rate * (float)displaced.Time, decay = wave.Decay,
+                turn = wave.Ring.Map(static turn => (float)turn.Radians).IfNone(0f), radius = wave.Ring.Map(_ => (float)wave.Radius).IfNone(0f),
+                seed = HashSeed.Of<WaveWarp>(wave.Seed).Parameters(),
             }), long.Max(wave.Count, 1)),
-            Displacement.Turbulence turbulence => turbulence.Source.Parameters(turbulence.Time)
-                .Map(source => (Displacement_code.turbulence, Parameters.Of(new Turbulence_parameters {
-                    source = source, amount = turbulence.Amount, seed = turbulence.Seed.Parameters(),
+            Turbulence turbulence => turbulence.Noise.Parameters(displaced.Time)
+                .Map(source => Step(Displacement_code.turbulence, Parameters.Of(new Turbulence_parameters {
+                    source = source, amount = turbulence.Amount, seed = HashSeed.Of<Turbulence>(turbulence.Seed).Parameters(),
                 }), (source is { basis: metal_noise_basis_code.perlin, perlin.fractal: metal_fractal_code.fbm } ? 2L : 4L) * source.Units)),
-            Displacement.Brush brush => (Displacement_code.brush, Parameters.Of(brush.Parameters()), 1L),
-            Displacement.EdgeCurl edges => (Displacement_code.edge_curl, Parameters.Of(edges.Parameters()), 1L),
-            Displacement.Kaleidoscope kaleidoscope => (Displacement_code.kaleidoscope, Parameters.Of(kaleidoscope.Parameters()), 1L),
+            BrushStroke stroke => Step(Displacement_code.brush, Parameters.Of(new Brush_stroke {
+                travel = stroke.Travel, radius = stroke.Radius, pressure = stroke.Pressure, turn = (float)stroke.Turn.Radians, falloff = stroke.Falloff,
+            }), 1L),
+            EdgeCurl edges => Step(Displacement_code.edge_curl, Parameters.Of(new Edge_curl {
+                half_height = 0.5f * displaced.Frame.Height / displaced.Frame.ShortSide, band = edges.Band, curl = edges.Curl, pinch = edges.Pinch,
+            }), 1L),
+            Kaleidoscope kaleidoscope => Step(Displacement_code.kaleidoscope, Parameters.Of(kaleidoscope.Parameters()), 1L),
         };
+
+        (Seq<Parameters> Steps, long Work, long FinalReads) Step(Displacement_code field, Parameters value, long work)
+            => (Seq(Parameters.Of(new Displacement_map_parameters {
+                map = header with { kind = Coordinate_map_code.displacement }, center = displaced.Field.Center, field = field,
+            }).Record(value)), work, read);
+    }
 }

@@ -398,7 +398,7 @@ internal static class Statistics {
             from view in target.Scope.Scratch(latLong.Lens.Extent)
             from warp in IO.lift(WarpMaps.Encode(new PixelPass.Warped(
                 new PixelPass.Frame(),
-                [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, Sampling.Nearest, panorama.Wrap), Vector4.One)])))
+                [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, new(Sampling.Nearest, panorama.Wrap.Across, panorama.Wrap.Down)), Vector4.One)])))
             from warped in target.Scope.Dispatch(warp, view, [target.Source])
             from sampled in target.Dispatch(dispatch, [view])
             select sampled).Bracket();

@@ -7,7 +7,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Effects.Video;
-using Rasm.Imaging.Effects.Warping;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Media;
