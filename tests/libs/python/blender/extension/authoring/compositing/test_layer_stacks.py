@@ -21,6 +21,7 @@ from rasm.compositing.stacks.layers import Adjustment, LayerStack, RenderPass, S
 from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.recombination import LightGroup, LightGroups
 from rasm.compositing.stacks.store import SceneStacks
+from rasm.compositing.strips import StripEffects
 from rasm.datablocks.animation.curves import numeric_value, sample
 from rasm.datablocks.rna.values import parse_length
 from rasm.datablocks.snapshots.records import Snapshot
@@ -64,7 +65,7 @@ TAIL = CompositorEffect(_Tail, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"
 CATALOG = EffectCatalog(phases=(Phase(key="first", members=(GLARE,)), Phase(key="rivals", members=(RIVALS,)), Phase(key="last", members=(TAIL,))))
 
 
-def _order(effects: SceneEffects) -> list[str]:
+def _order(effects: SceneEffects | StripEffects) -> list[str]:
     return [held.effect.kind for held in effects.entries()]
 
 
@@ -106,6 +107,19 @@ def test_effects_run_in_order_and_hold_scene_settings_until_the_last_one_goes(sc
     assert scene.render.film_transparent is True
     settled(effects.remove(second.owner.name))
     assert scene.render.film_transparent is False
+
+
+def test_a_rival_on_a_strip_leaves_its_place_and_blend_to_the_one_that_replaces_it(scene: bpy.types.Scene) -> None:
+    """Swap one effect of a strip for its rival, between two others."""
+    editor = scene.sequence_editor_create()
+    strip = editor.strips.new_effect("Plate", "COLOR", 1, 1, length=24)
+    effects = StripEffects(strip, CATALOG, STUDIO)
+    for record in (_Tail(), _RivalA(), _Glare()):
+        settled(effects.place(Entry(record, blend=Blend(opacity=0.5))))
+    assert _order(effects) == ["glare", "rival_a", "tail"]
+    replaced = settled(effects.place(Entry(_RivalB())))
+    assert _order(effects) == ["glare", "rival_b", "tail"]
+    assert settled(replaced.read()).blend == Blend(opacity=0.5)
 
 
 def test_a_key_stays_with_its_layer_effect_and_mask_through_every_edit() -> None:

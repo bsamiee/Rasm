@@ -20,14 +20,13 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
-from rasm.compositing.effects.catalog import EffectCatalog
+from rasm.compositing.effects.catalog import EffectCatalog, EffectSequence
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
-from rasm.compositing.effects.entries import group_context, PlacedEffect, Toward
+from rasm.compositing.effects.entries import group_context, PlacedEffect
 from rasm.compositing.effects.graphs import effect_group, GroupContext
 from rasm.compositing.panels.effect_commands import Choice
 from rasm.datablocks.animation.curves import clear_animation, copy_animation
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals, Present
@@ -38,8 +37,8 @@ from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
-from rasm.records.fields import Identifier, Name
+from rasm.records.faults import combined, Fault, Outcome, Reason, typed
+from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.compositor_effects import shares_action, strip_users
 
@@ -68,147 +67,57 @@ class StripEffect[R: CompositorRecord = CompositorRecord](PlacedEffect[R], froze
 
 
 @final
-class StripEffects(msgspec.Struct, frozen=True, dict=True):
-    """Compositor effects of one strip, by the catalog they come from and the namespace that owns their groups.
+class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
+    """Compositor effects of one strip. A modifier of the strip runs each one, and a compositor strip runs one more itself, ahead of them, which stays where it is."""
 
-    A modifier of the strip runs each one, and a compositor strip runs one more itself, ahead of them. Every operation takes effect at once and answers
-    with a fault that leaves the strip as it was. A `scope` undoes a success too when it closes, except the removal of an effect, which Blender cannot take back.
-    """
-
-    strip: bpy.types.Strip
-    catalog: EffectCatalog
-    namespace: str
-
-    # --- [READS]
+    form = StripEffect
 
     @property
-    def scene(self) -> bpy.types.Scene:
-        """Scene that holds the strip."""
-        match self.strip.id_data:
-            case bpy.types.Scene() as scene:
-                return scene
-            case other:
-                raise TypeError(other)
-
-    def entries[R: CompositorRecord](self, effect: CompositorEffect[R] | None = None, /) -> tuple[StripEffect[R], ...]:
-        """Returns the effects of the catalog in the order they run, those of one kind when given."""
-        return tuple(
-            StripEffect(effect=held, scene=self.scene, owner=owner, namespace=self.namespace)
-            for owner in strip_users(self.strip)
-            for held in option.of_optional(self.catalog.running(owner, self.namespace)).to_list()
-            if effect is None or held.kind == effect.kind
-        )
-
-    def find[R: CompositorRecord](self, name: str, effect: CompositorEffect[R] | None = None, /) -> Outcome[StripEffect[R]]:
-        """Returns the effect of a name, which has to be of one kind when given."""
-        found = next((held for held in self.entries(effect) if held.owner.name == name), None)
-        return option.of_optional(found).to_result_with(partial(Fault.of, Reason.ABSENT, self.strip, member=name))
-
-    def read(self) -> Outcome[dict[Name, Entry]]:
-        """Reads every effect with all of its values by name, in the order they run."""
-        return accumulated(held.read().map(lambda entry: (held.owner.name, entry)) for held in self.entries()).map(dict[Name, Entry])
+    @override
+    def _users(self) -> tuple[StripUser, ...]:
+        return strip_users(self.holder)
 
     @property
-    def _order(self) -> tuple[Identifier | None, ...]:
-        kinds = {held.owner.name: held.effect.kind for held in self.entries() if isinstance(held.owner, bpy.types.SequencerCompositorModifierData)}
-        return tuple(kinds.get(modifier.name) for modifier in self.strip.modifiers)
+    @override
+    def _slots(self) -> bpy.types.bpy_prop_collection:
+        return self.holder.modifiers
 
-    def _modifier(self, name: str, /) -> Outcome[StripEffect]:
-        def held(found: StripEffect) -> Outcome[StripEffect]:
-            return Ok(found) if isinstance(found.owner, bpy.types.SequencerCompositorModifierData) else Error(Fault.of(Reason.OUTSIDE, self.strip, name, member="the effect of a modifier here"))
+    @override
+    def _added[R: CompositorRecord](self, effect: CompositorEffect[R], entry: Entry[R], index: int, name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
+        def modified(group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[bpy.types.SequencerCompositorModifierData]:
+            made = catch(self.holder.modifiers.new, exception=RuntimeError)(name=name or effect.title, type="COMPOSITOR").map_error(partial(Fault.of, BlenderReason.REFUSED, self.holder))
+            return self._taken(made, rollback).bind(lambda modifier: write(modifier, {"node_group": group}).bind(lambda _: self._moved(modifier.name, index)).map(lambda _: modifier))
 
-        return self.find(name).bind(held)
+        with ExitStack() as rollback:
+            return commit(_attached(effect, entry, self.scene, self.namespace, modified, whole=False, scope=rollback), rollback, scope)
 
-    # --- [EDITS]
+    def _taken(self, made: Outcome[bpy.types.StripModifier], rollback: ExitStack, /) -> Outcome[bpy.types.SequencerCompositorModifierData]:
+        return remove_on_exit(rollback, self.holder.modifiers.remove, made).bind(partial(typed, bpy.types.SequencerCompositorModifierData, self.holder))
 
-    def place[R: CompositorRecord](self, entry: Entry[R], /, *, name: str | None = None, scope: ExitStack | None = None) -> Outcome[StripEffect[R]]:
-        """Adds an effect as a modifier, at its place in the processing order.
-
-        Where its rank takes one effect at a time, the one there changes to the entry, or goes for one of another kind and leaves its position.
-
-        Returns:
-            The effect in place, or a fault that leaves the strip as it was, as for an effect that reads render passes.
-        """
-
-        def placed(effect: CompositorEffect[R]) -> Outcome[StripEffect[R]]:
-            others = (held for held in self.entries() if isinstance(held.owner, bpy.types.SequencerCompositorModifierData))
-            rival = next((held for held in others if self.catalog.exclusive(effect) and self.catalog.rank(held.effect) == self.catalog.rank(effect)), None)
-            if rival is not None and rival.effect.kind == effect.kind:
-                return rival.write(entry, scope=scope).map(lambda _: rival)
-            order = self._order
-            index = self.catalog.position(order, effect) if rival is None else self.strip.modifiers.find(rival.owner.name)
-            ordered = self.catalog.check_order((*order[:index], effect.kind, *order[index + (rival is not None) :]), effect.title)
-            with ExitStack() as rollback:
-                made = ordered.bind(lambda _: _attached(effect, entry, self.scene, self.namespace, partial(self._added, name or effect.title, index), whole=False, scope=rollback))
-                return commit(made.bind(lambda held: (Ok(None) if rival is None else self._dropped(rival)).map(lambda _: held)), rollback, scope)
-
-        return self.catalog.find(type(entry.record)).bind(placed)
-
-    def _added(self, name: str, index: int, group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[bpy.types.SequencerCompositorModifierData]:
-        modifiers = self.strip.modifiers
-        made = catch(modifiers.new, exception=RuntimeError)(name=name, type="COMPOSITOR").map_error(partial(Fault.of, BlenderReason.REFUSED, self.strip))
-        return (
-            remove_on_exit(rollback, modifiers.remove, made)
-            .bind(partial(typed, bpy.types.SequencerCompositorModifierData, self.strip))
-            .bind(lambda modifier: write(modifier, {"node_group": group}).bind(lambda _: self._moved(modifier.name, index)).map(lambda _: modifier))
-        )
-
-    def change[R: CompositorRecord](self, effect: CompositorEffect[R], edit: Callable[[R], Outcome[R]], /, *, scope: ExitStack | None = None) -> Outcome[StripEffect[R]]:
-        """Edits the first effect of a kind as it is now, or places one from its first values where the strip has none."""
-        held = next(iter(self.entries(effect)), None)
-        if held is not None:
-            return held.change(edit, scope=scope).map(lambda _: held)
-        return effect.seeded(self.scene).bind(edit).bind(lambda record: self.place(Entry(record), scope=scope))
-
-    def move(self, name: str, toward: Toward | None = None, /) -> Outcome[bool]:
-        """Moves an effect one step, or to its place in the processing order, answering whether it sat elsewhere."""
-
-        def moved(held: StripEffect) -> Outcome[bool]:
-            order, index = self._order, self.strip.modifiers.find(name)
-            others = (*order[:index], *order[index + 1 :])
-            target = self.catalog.position(others, held.effect) if toward is None else toward.stepped(index, len(order))
-            return self.catalog.check_order((*others[:target], held.effect.kind, *others[target:]), name).bind(lambda _: self._moved(name, target))
-
-        return self._modifier(name).bind(moved)
-
+    @override
     def _moved(self, name: str, index: int, /) -> Outcome[bool]:
-        return Ok(False) if self.strip.modifiers.find(name) == index else self._operated(bpy.ops.sequencer.strip_modifier_move_to_index, name, index=index).map(lambda _: True)
+        return Ok(False) if self.holder.modifiers.find(name) == index else self._operated(bpy.ops.sequencer.strip_modifier_move_to_index, name, index=index).map(lambda _: True)
 
-    def duplicate(self, name: str, /, *, scope: ExitStack | None = None) -> Outcome[StripEffect]:
-        """Adds a copy after an effect, with a group, values, keyframes and drivers of its own."""
+    @override
+    def _copied(self, held: PlacedEffect, rollback: ExitStack, /) -> Outcome[StripUser]:
+        name, modifiers = held.owner.name, self.holder.modifiers
+        made = self._operated(bpy.ops.sequencer.strip_modifier_duplicate, name).map(lambda _: modifiers[-1])
+        return self._taken(made, rollback).bind(lambda owner: copy_animation(held.owner, owner).bind(lambda _: self._moved(owner.name, modifiers.find(name) + 1)).map(lambda _: owner))
 
-        def copied(held: StripEffect) -> Outcome[StripEffect]:
-            if self.catalog.exclusive(held.effect):
-                return Error(Fault.of(BlenderReason.TAKEN, held.effect.title, member="one effect at a time"))
-            modifiers = self.strip.modifiers
-            with ExitStack() as rollback:
-                made = self._operated(bpy.ops.sequencer.strip_modifier_duplicate, name).map(lambda _: modifiers[-1])
-                copy = (
-                    remove_on_exit(rollback, modifiers.remove, made)
-                    .bind(partial(typed, bpy.types.SequencerCompositorModifierData, self.strip))
-                    .bind(lambda owner: copy_animation(held.owner, owner).bind(lambda _: self._moved(owner.name, modifiers.find(name) + 1)).map(lambda _: msgspec.structs.replace(held, owner=owner)))
-                )
-                return commit(copy.bind(lambda found: found.isolate(scope=rollback).map(lambda _: found)), rollback, scope)
+    @override
+    def _removed(self, held: PlacedEffect, /) -> Outcome[None]:
+        cleared = Ok(0) if shares_action(self.scene) else clear_animation(held.owner)
+        return cleared.bind(lambda _: catch(self.holder.modifiers.remove, exception=RuntimeError)(held.owner).map_error(partial(Fault.of, BlenderReason.REFUSED, self.holder)))
 
-        return self._modifier(name).bind(copied)
-
-    def remove(self, name: str, /) -> Outcome[None]:
-        """Removes an effect with its keyframes, drivers and group."""
-        return self._modifier(name).bind(self._dropped)
-
-    def _dropped(self, held: StripEffect, /) -> Outcome[None]:
-        def removed(tree: bpy.types.NodeTree) -> Outcome[None]:
-            cleared = Ok(0) if shares_action(self.scene) else clear_animation(held.owner)
-            gone = cleared.bind(lambda _: catch(self.strip.modifiers.remove, exception=RuntimeError)(held.owner).map_error(partial(Fault.of, BlenderReason.REFUSED, self.strip)))
-            return gone.bind(lambda _: Ok(None) if tree.users else remove_ids((tree,)).map(lambda _: None))
-
-        return held.group.bind(removed)
+    @override
+    def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
+        return Ok(False)
 
     def _operated(self, operator: Callable[..., object], name: str, /, *, index: int | None = None) -> Outcome[object]:
         """Runs an operator on a modifier, which Blender looks for on the active strip of the sequencer's scene."""
         editor = option.of_optional(self.scene.sequence_editor).to_result_with(partial(Fault.of, Reason.ABSENT, self.scene, member="sequence_editor"))
         with ExitStack() as scope, bpy.context.temp_override(scene=self.scene, sequencer_scene=self.scene):
-            return editor.bind(lambda held: write(held, {"active_strip": self.strip}, scope=scope)).bind(lambda _: call_operator(operator, {"modifier": name, "index": index}))
+            return editor.bind(lambda held: write(held, {"active_strip": self.holder}, scope=scope)).bind(lambda _: call_operator(operator, {"modifier": name, "index": index}))
 
 
 class Placement(Enum):
@@ -268,7 +177,7 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 return Error(Fault.of(Reason.ABSENT, call.context.workspace, member=ACTIVE_STRIP_PATH.partition(".")[2]))
 
-        def placed(entry: Entry) -> Outcome[StripEffect]:
+        def placed(entry: Entry) -> Outcome[PlacedEffect]:
             match Placement[call.properties.placement]:
                 case Placement.MODIFIER:
                     return StripEffects(strip, self.catalog, namespace).place(entry)

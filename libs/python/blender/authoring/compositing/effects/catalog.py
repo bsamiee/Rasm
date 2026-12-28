@@ -1,11 +1,12 @@
 """The effects a scene can take and their order, and the ones it has: placed, changed, moved, duplicated and removed."""
 
+from abc import abstractmethod
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from functools import cached_property, partial, reduce
 from operator import or_
 from types import MappingProxyType
-from typing import final
+from typing import ClassVar, final, override
 
 import bpy
 from expression import Error, Ok, option
@@ -136,57 +137,109 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return tuple(effect for effect in self.effects if effect.kind in kinds)
 
 
-@final
-class SceneEffects(msgspec.Struct, frozen=True, dict=True):
-    """Compositor effects of one scene, by the catalog they come from and the namespace that owns their groups.
+class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, frozen=True, dict=True):
+    """Compositor effects a scene or a strip runs one after another, by the catalog they come from and the namespace that owns their groups.
 
-    Every operation takes effect at once and answers with a fault that leaves the scene as it was. A `scope` undoes a success
+    Every operation takes effect at once and answers with a fault that leaves the holder as it was. A `scope` undoes a success
     too when it closes, except the removal of an effect, which Blender cannot take back.
     """
 
-    scene: bpy.types.Scene
+    form: ClassVar[type[PlacedEffect]] = PlacedEffect
+    holder: O
     catalog: EffectCatalog
     namespace: str
+
+    # --- [HOLDER]
+
+    @property
+    def scene(self) -> bpy.types.Scene:
+        """Scene that holds the effects."""
+        match self.holder.id_data:
+            case bpy.types.Scene() as scene:
+                return scene
+            case other:
+                raise TypeError(other)
+
+    @property
+    @abstractmethod
+    def _slots(self) -> bpy.types.bpy_prop_collection:
+        """Collection an edit adds to, moves in and removes from."""
+
+    @property
+    def _users(self) -> Iterable[GroupUser]:
+        """Everything that can run an effect, in the order it runs."""
+        return self._slots
+
+    @property
+    def _order(self) -> tuple[Identifier | None, ...]:
+        """Key of what each slot runs, `None` for one that belongs to nobody here."""
+        kinds = {held.owner.name: held.effect.kind for held in self._slotted}
+        return tuple(kinds.get(slot.name) for slot in self._slots)
+
+    @abstractmethod
+    def _added[R: CompositorRecord](self, effect: CompositorEffect[R], entry: Entry[R], index: int, name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]: ...
+
+    @abstractmethod
+    def _moved(self, name: str, index: int, /) -> Outcome[bool]: ...
+
+    @abstractmethod
+    def _copied(self, held: PlacedEffect, rollback: ExitStack, /) -> Outcome[GroupUser]:
+        """Adds a copy of a slot after it, with its values, keyframes and drivers."""
+
+    @abstractmethod
+    def _removed(self, held: PlacedEffect, /) -> Outcome[None]:
+        """Removes a slot with its keyframes and drivers."""
+
+    @abstractmethod
+    def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
+        """Brings the settings effects hold on their holder to what the ones in use need."""
 
     # --- [READS]
 
     def entries[R: CompositorRecord](self, effect: CompositorEffect[R] | None = None, /) -> tuple[PlacedEffect[R], ...]:
-        """Returns the effects of the catalog in stack order, those of one kind when given."""
+        """Returns the effects of the catalog in the order they run, those of one kind when given."""
         return tuple(
-            PlacedEffect(effect=held, scene=self.scene, owner=owner, namespace=self.namespace)
-            for owner, tag in tagged(self.scene, self.namespace).items()
-            for held in option.of_optional(self.catalog.keyed.get(tag.key)).to_list()
+            self.form(effect=held, scene=self.scene, owner=owner, namespace=self.namespace)
+            for owner in self._users
+            for held in option.of_optional(self.catalog.running(owner, self.namespace)).to_list()
             if effect is None or held.kind == effect.kind
         )
 
     def find[R: CompositorRecord](self, name: str, effect: CompositorEffect[R] | None = None, /) -> Outcome[PlacedEffect[R]]:
         """Returns the effect of a name, which has to be of one kind when given."""
         found = next((held for held in self.entries(effect) if held.owner.name == name), None)
-        return option.of_optional(found).to_result_with(partial(Fault.of, Reason.ABSENT, self.scene.compositor_effects, member=name))
-
-    def read(self) -> Outcome[dict[Name, Entry]]:
-        """Reads every effect with all of its values by name, in stack order."""
-        return accumulated(held.read().map(lambda entry: (held.owner.name, entry)) for held in self.entries()).map(dict[Name, Entry])
+        return option.of_optional(found).to_result_with(partial(Fault.of, Reason.ABSENT, self.holder, member=name))
 
     @property
-    def _order(self) -> tuple[Identifier | None, ...]:
-        tags = tagged(self.scene, self.namespace)
-        return tuple(tags[owner].key if owner in tags else None for owner in self.scene.compositor_effects)
+    def _slotted(self) -> tuple[PlacedEffect, ...]:
+        """Effects beside others, which an edit can move, copy and remove."""
+        return tuple(held for held in self.entries() if self._slots.get(held.owner.name) == held.owner)
+
+    def _slot(self, name: str, /) -> Outcome[PlacedEffect]:
+        return self.find(name).filter_with(lambda held: held in self._slotted, lambda _: Fault.of(Reason.OUTSIDE, self.holder, name, member="an effect beside others"))
+
+    def read(self) -> Outcome[dict[Name, Entry]]:
+        """Reads every effect with all of its values by name, in the order they run."""
+        return accumulated(held.read().map(lambda entry: (held.owner.name, entry)) for held in self.entries()).map(dict[Name, Entry])
+
+    def refresh(self, evaluated: bpy.types.Scene | None = None, /) -> Outcome[bool]:
+        """Writes the hidden inputs of every effect, from an evaluated copy of the scene when one is given, answering whether one changed."""
+        return accumulated(held.refresh(evaluated) for held in self.entries()).map(any)
 
     # --- [EDITS]
 
     def place[R: CompositorRecord](self, entry: Entry[R], /, *, name: str | None = None, scope: ExitStack | None = None) -> Outcome[PlacedEffect[R]]:
-        """Puts an effect at its place in the processing order, and makes it the active one.
+        """Puts an effect at its place in the processing order, and makes it the active one of a scene.
 
         Where its rank takes one effect at a time, the one there changes to the entry. An effect of another kind goes, and
         leaves its position, flags, blend, masks and the keyframes on them, unless the entry states its own.
 
         Returns:
-            The effect in place, or a fault that leaves the scene as it was.
+            The effect in place, or a fault that leaves what runs the effects as it was.
         """
 
         def placed(effect: CompositorEffect[R]) -> Outcome[PlacedEffect[R]]:
-            rival = next((held for held in self.entries() if self.catalog.exclusive(effect) and self.catalog.rank(held.effect) == self.catalog.rank(effect)), None)
+            rival = next((held for held in self._slotted if self.catalog.exclusive(effect) and self.catalog.rank(held.effect) == self.catalog.rank(effect)), None)
             if rival is None:
                 index = self.catalog.position(self._order, effect)
                 order = (*self._order[:index], effect.kind, *self._order[index:])
@@ -197,9 +250,6 @@ class SceneEffects(msgspec.Struct, frozen=True, dict=True):
 
         return self.catalog.find(type(entry.record)).bind(placed).bind(lambda held: self.settle(scope=scope).map(lambda _: held))
 
-    def _added[R: CompositorRecord](self, effect: CompositorEffect[R], entry: Entry[R], index: int | None, name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
-        return add_group(effect, entry, self.scene, self.namespace, name=name, index=index, scope=scope)
-
     def _replaced[R: CompositorRecord](self, rival: PlacedEffect, effect: CompositorEffect[R], entry: Entry[R], name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
         def inherited(prior: Entry) -> Entry[R]:
             blend = prior.blend if entry.blend is None and effect.mix is not Mix.REPLACE and rival.effect.mix is not Mix.REPLACE else entry.blend
@@ -209,13 +259,13 @@ class SceneEffects(msgspec.Struct, frozen=True, dict=True):
             kept = () if entry.blend is not None or wanted.blend is None else tuple(key for key, _ in controls(wanted.blend, Entry.blend))
             return accumulated(combined(rival.input(key), made.input(key)).bind(copy_animation) for key in kept).map(lambda _: made)
 
-        index = self.scene.compositor_effects.find(rival.owner.name)
+        index = self._slots.find(rival.owner.name)
         with ExitStack() as rollback:
             made = rival.read().map(inherited).bind(lambda wanted: self._added(effect, wanted, index, name, rollback).bind(partial(animated, wanted=wanted)))
             return commit(made.bind(lambda held: self._dropped(rival).map(lambda _: held)), rollback, scope)
 
     def change[R: CompositorRecord](self, effect: CompositorEffect[R], edit: Callable[[R], Outcome[R]], /, *, scope: ExitStack | None = None) -> Outcome[PlacedEffect[R]]:
-        """Edits the first effect of a kind as it is now, or places one from its first values where the scene has none."""
+        """Edits the first effect of a kind as it is now, or places one from its first values where there is none."""
         held = next(iter(self.entries(effect)), None)
         if held is not None:
             return held.change(edit, scope=scope).map(lambda _: held)
@@ -225,12 +275,12 @@ class SceneEffects(msgspec.Struct, frozen=True, dict=True):
         """Moves an effect one step, or to its place in the processing order, answering whether it sat elsewhere."""
 
         def moved(held: PlacedEffect) -> Outcome[bool]:
-            order, index = self._order, self.scene.compositor_effects.find(name)
+            order, index = self._order, self._slots.find(name)
             others = (*order[:index], *order[index + 1 :])
             target = self.catalog.position(others, held.effect) if toward is None else toward.stepped(index, len(order))
-            return self.catalog.check_order((*others[:target], held.effect.kind, *others[target:]), name).bind(lambda _: move_effect(self.scene, held.owner, target))
+            return self.catalog.check_order((*others[:target], held.effect.kind, *others[target:]), name).bind(lambda _: self._moved(name, target))
 
-        return self.find(name).bind(moved)
+        return self._slot(name).bind(moved)
 
     def duplicate(self, name: str, /, *, scope: ExitStack | None = None) -> Outcome[PlacedEffect]:
         """Adds a copy after an effect, with a group, values, keyframes and drivers of its own."""
@@ -239,20 +289,51 @@ class SceneEffects(msgspec.Struct, frozen=True, dict=True):
             if self.catalog.exclusive(held.effect):
                 return Error(Fault.of(BlenderReason.TAKEN, held.effect.title, member="one effect at a time"))
             with ExitStack() as rollback:
-                made = duplicate_effect(self.scene, held.owner, scope=rollback).map(lambda owner: msgspec.structs.replace(held, owner=owner))
+                made = self._copied(held, rollback).map(lambda owner: msgspec.structs.replace(held, owner=owner))
                 return commit(made.bind(lambda copy: copy.isolate(scope=rollback).map(lambda _: copy)), rollback, scope)
 
-        return self.find(name).bind(copied)
+        return self._slot(name).bind(copied)
 
     def remove(self, name: str, /) -> Outcome[None]:
         """Removes an effect with its keyframes, drivers and group, and gives back the settings it held."""
-        return self.find(name).bind(self._dropped).bind(lambda _: self.settle()).map(lambda _: None)
+        return self._slot(name).bind(self._dropped).bind(lambda _: self.settle()).map(lambda _: None)
 
     def _dropped(self, held: PlacedEffect, /) -> Outcome[None]:
-        def purged(tree: bpy.types.NodeTree) -> Outcome[None]:
-            return Ok(None) if tree.users else remove_ids((tree,)).map(lambda _: None)
+        return held.group.bind(lambda tree: self._removed(held).bind(lambda _: Ok(None) if tree.users else remove_ids((tree,)).map(lambda _: None)))
 
-        return held.group.bind(lambda tree: remove_effect(self.scene, held.owner).bind(lambda _: purged(tree)))
+
+@final
+class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
+    """Compositor effects of one scene, with the settings they hold on it."""
+
+    @property
+    @override
+    def _slots(self) -> bpy.types.bpy_prop_collection:
+        return self.holder.compositor_effects
+
+    @property
+    @override
+    def _order(self) -> tuple[Identifier | None, ...]:
+        tags = tagged(self.scene, self.namespace)
+        return tuple(tags[owner].key if owner in tags else None for owner in self.scene.compositor_effects)
+
+    @override
+    def _added[R: CompositorRecord](self, effect: CompositorEffect[R], entry: Entry[R], index: int, name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
+        return add_group(effect, entry, self.scene, self.namespace, name=name, index=index, scope=scope)
+
+    @override
+    def _moved(self, name: str, index: int, /) -> Outcome[bool]:
+        return move_effect(self.scene, self.scene.compositor_effects[name], index)
+
+    @override
+    def _copied(self, held: PlacedEffect, rollback: ExitStack, /) -> Outcome[GroupUser]:
+        return duplicate_effect(self.scene, held.owner, scope=rollback)
+
+    @override
+    def _removed(self, held: PlacedEffect, /) -> Outcome[None]:
+        return remove_effect(self.scene, held.owner)
+
+    # --- [RECIPES]
 
     def write(self, recipe: Mapping[Name, Entry], /, *, locks: Mapping[Name, frozenset[str]] = MappingProxyType({}), scope: ExitStack | None = None) -> Outcome[bool]:
         """Gives the effects of these names the entries of a recipe in its order, and adds those the scene lacks.
@@ -305,14 +386,11 @@ class SceneEffects(msgspec.Struct, frozen=True, dict=True):
 
     # --- [SCENE]
 
+    @override
     def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Brings the settings effects hold on the scene and on the cameras to what the ones in use need."""
         used = self.catalog.used(self.scene, self.namespace) if self.scene.is_editable else ()
         return hold_settings(self.scene, self.namespace, (effect.holds for effect in used), scope=scope)
-
-    def refresh(self, evaluated: bpy.types.Scene | None = None, /) -> Outcome[bool]:
-        """Writes the hidden inputs of every effect, from an evaluated copy of the scene when one is given, answering whether one changed."""
-        return accumulated(held.refresh(evaluated) for held in self.entries()).map(any)
 
     def repair(self) -> Outcome[bool]:
         """Gives each effect a group of its own again, and puts back a group that keeps an end of the stack, answering whether anything changed."""
@@ -356,4 +434,4 @@ def merged(current: Mapping[Name, Entry], recipe: Mapping[Name, Entry], locks: M
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EffectCatalog", "Phase", "SceneEffects", "merged"]
+__all__ = ["EffectCatalog", "EffectSequence", "Phase", "SceneEffects", "merged"]

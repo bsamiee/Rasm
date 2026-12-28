@@ -118,7 +118,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
     def at(self, scene: bpy.types.Scene, /) -> Self:
         """Returns the same stack in an evaluated copy of its scene, and a nested one as it is."""
         owner = scene.compositor_effects[self.owner.name] if isinstance(self.owner, bpy.types.SceneCompositorEffect) else self.owner
-        return msgspec.structs.replace(self, effects=msgspec.structs.replace(self.effects, scene=scene), owner=owner)
+        return msgspec.structs.replace(self, effects=msgspec.structs.replace(self.effects, holder=scene), owner=owner)
 
     # --- [VALUES]
 
